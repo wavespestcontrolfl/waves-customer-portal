@@ -31802,7 +31802,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
         && !bandCadences[bandFrequencyForIntent(ladder.engineFrequency)]) {
         continue;
       }
-      const inputsForFrequency = JSON.parse(JSON.stringify(engineInputs));
+      const inputsForFrequency = { ...engineInputs, ...JSON.parse(JSON.stringify(engineInputs)) }; // the spread keeps the quoted-price symbols JSON drops
       inputsForFrequency.services = inputsForFrequency.services || {};
       inputsForFrequency.services.pest = {
         ...(inputsForFrequency.services.pest || {}),

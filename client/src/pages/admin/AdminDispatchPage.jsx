@@ -147,7 +147,7 @@ function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
   const create = { label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate };
   return (
     <div className="shrink-0">
-      <AdminCommandHeader title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
+      <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
         navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>

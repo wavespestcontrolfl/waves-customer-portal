@@ -35,7 +35,7 @@ export default function BidsPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         variant="workspace"
         title="Bids"
         icon={Gavel}

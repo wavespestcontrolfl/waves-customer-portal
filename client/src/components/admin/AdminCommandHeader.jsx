@@ -2,6 +2,7 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import AdminSectionNav, { revealRowButton } from "./AdminSectionNav";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
+import { keysOf, TabSwipe } from "./PageSwipe";
 import { ChevronDown } from "lucide-react";
 import { Button, cn, useUiDensity } from "../ui";
 
@@ -163,6 +164,7 @@ function orderHeaderActions(actions, action) {
 
 // workspaceKey: a stable name for page CSS (data-workspace-key), so a page can
 // rename its visible title without losing its styles.
+// swipe: on a phone, a sideways finger on the page opens the next section. The header must be a direct child of the page.
 export default function AdminCommandHeader(rawProps) {
   const {
     title,
@@ -246,7 +248,7 @@ export default function AdminCommandHeader(rawProps) {
         "relative z-20 mb-4 md:mb-5 md:bg-surface-page md:pb-3",
         className,
       )}
-    >
+    ><TabSwipe on={rawProps.swipe} sections={keysOf(sections)} active={activeKey} onSelect={onSectionChange} secondary={{ sections: keysOf(secondarySections), active: secondaryActiveKey, onSelect: onSecondaryChange }} />
       <div className={presentation.frame} data-workspace={title} data-workspace-key={rawProps.workspaceKey}>
         <div
           className={cn(

@@ -28,6 +28,7 @@ export default function DocumentsHeader({ section, ...headerProps }) {
   };
   return (
     <AdminCommandHeader
+      swipe
       {...headerProps}
       title="Documents"
       icon={FileText}

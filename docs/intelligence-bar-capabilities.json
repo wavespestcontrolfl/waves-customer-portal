@@ -22902,7 +22902,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarViewsV2.jsx",
-        "line": 495,
+        "line": 475,
         "handler": "MonthViewV2"
       },
       "operation": {
@@ -22911,7 +22911,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "4vVFIXGIA4a585dTBu5r_S1RU8O8aga6TwDdn1JFRow",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ArivoJgvpslzkmY2wNrtnNfsf2kEISKOqo_gyZM_n7o",
+      "exception": {
+        "review": "Owner 2026-12-26 (simpler drag confirm): the month drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text.",
+        "reason": "Dragging a block is a screen gesture. The bar moves visits with its own schedule tools (move_stops_to_day, with customer_asked_time); it has no staff-lock release, which stays on the Schedule screens."
+      }
     },
     {
       "id": "89b4af57c568cc1dce774ba2",
@@ -24321,7 +24326,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/TimeGridDays.jsx",
-        "line": 941,
+        "line": 952,
         "handler": "TimeGridDays"
       },
       "operation": {
@@ -24330,7 +24335,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "Fvf4Flgor2aCTSb9AcOgjbHN2k596eaNCwbccuH2-vk",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "jU_06m7Vg7pJR-Sp2B2TCoyPScAq4-KHw56NHKa0C0E",
+      "exception": {
+        "review": "Owner 2026-12-26 (simpler drag confirm): the week drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text.",
+        "reason": "Dragging a block is a screen gesture. The bar moves visits with its own schedule tools (move_stops_to_day, with customer_asked_time); it has no staff-lock release, which stays on the Schedule screens."
+      }
     },
     {
       "id": "925b909f6957fcf51117d59b",
@@ -41102,12 +41112,12 @@
       "baselineSource": "eddaec47e1dca289b4d951a430b5e9594c6b81de",
       "relocatedFrom": "1c5be0beb88be31493ab0835",
       "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change.",
-      "reviewedFingerprint": "oCoeH4_YXWkwJRQaCjAbgctEd29wKzSjQLjNBGm_tg8",
+      "reviewedFingerprint": "4sPwikvdiS09ktAjTVT4NTvUyS8eQjrJBt_3FxvP4ZM",
       "evidence": [
         "client/src/pages/admin/PhotoAssessmentsPage.customer-picker.test.jsx"
       ],
       "exception": {
-        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs. 2026-12-24 (owner \"fix it\"): a lawn assessment also sends the new-sod date; admin-photo-assessments.test.js covers it.",
+        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs. 2026-12-24 (owner \"fix it\"): a lawn assessment also sends the new-sod date; admin-photo-assessments.test.js covers it. 2026-12-24 (owner \"ok go\"): a lawn assessment made of photo cards also sends three optional staff picks (grass, sprinklers, mowing), each checked against a fixed list on the server; lawn-cards.test.js covers it.",
         "reason": "Existing New assessment POST to /admin/photo-assessments/:type (requireAdmin). It runs a paid photo analysis, so it starts only on a staff member's Run analysis click. No assistant tool is added."
       }
     },

@@ -1691,7 +1691,7 @@ export default function TimeGridDay({
     });
   }, [allServices, technicians, techList, date]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
     if (!pending) return;
     const { svc, toTech } = pending;
     const fromTech = svc.technicianId || '__unassigned__';
@@ -1715,6 +1715,7 @@ export default function TimeGridDay({
           reasonCode: 'dispatch_drag',
           reasonText: 'Rescheduled via drag-and-drop on Day grid',
           notifyCustomer,
+          ...lockFields,
           scope: pending.technicianChange ? 'this_only' : (scope || 'this_only'),
           // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): same-day drags never
           // widen the move, but a refusal still carries the modal's ack back in.
@@ -2076,9 +2077,8 @@ export default function TimeGridDay({
         toMinutes={pending?.toMin}
         isRecurring={!!pending?.svc?.isRecurring && !pending?.technicianChange}
         technicianChange={pending?.technicianChange}
-        serviceId={pending?.svc?.id}
+        service={pending?.svc}
         toWindow={pending?.newWindow}
-        customerId={pending?.svc?.customerId || pending?.svc?.customer_id}
         durationMinutes={pending?.svc ? bookedLength(pending.svc) : undefined}
         technicianId={pending?.toTech && pending.toTech !== '__unassigned__' ? pending.toTech : undefined}
         pickTimes

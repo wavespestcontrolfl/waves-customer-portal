@@ -4,7 +4,7 @@
 - Inside, Antapex WSG and the growth regulator (Gentrol, its backup Tekko Pro, and Tekko Pro in a vehicle) go in one tank: one tap on the gallons fills both.
 - One Low / Moderate / High tap sets the strength of the tank, per gallon: Antapex WSG 10, 20 or 30 g; Gentrol Complete EC3 1.3, 2.6 or 5.2 fl oz. The sheet opens at Low.
 - Plain Gentrol IGR (EPA 2724-351) is another product with one label rate, 1 fl oz per gallon, so no level changes it. Tekko Pro stays at its card's 2 fl oz.
-- The visit card and the stock check still plan Gentrol at 2.6 fl oz per gallon, the label's clean-out rate.
+- The visit card shows Gentrol at 1.3 to 5.2 fl oz per gallon, as it shows Antapex at 10 to 30 g (owner, same day). The stock check plans the low end, as for every range.
 - Gel bait is listed but off. A follow-up lists Antapex and the gel, both off, and no growth regulator.
 - Palmetto bugs: Crosscheck at the house 0.625 fl oz per gallon, with gallons planned from the feet around the home. Antapex is listed but off. Advion granules show 2.3 lb per 1,000 sq ft; the technician enters the pounds, since no bed size is kept.
 

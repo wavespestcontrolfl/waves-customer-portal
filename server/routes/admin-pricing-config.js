@@ -1563,6 +1563,7 @@ function rodentWaveguardGateFlags(configKey) {
     ...(fg.roofEntryReadLive?.() === true ? { roofEntryRead: true } : {}),
     ...(fg.exclusionRoofStylePricingLive?.() === true ? { exclusionRoofStyle: true } : {}),
     ...(fg.exclusionPricingV2Live?.() === true ? { exclusionPricingV2: true } : {}),
+    ...(fg.sealSpotPrice175Live() ? { sealSpotPrice: require('../services/pricing-engine/seal-spot-price').SEAL_SPOT_PRICE } : {}),
   };
 }
 

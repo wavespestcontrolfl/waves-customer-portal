@@ -1970,8 +1970,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Roaches: roach card rate. Not for Pharaoh ants. 3 days between applications",
@@ -2029,8 +2028,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Not for Pharaoh ants, inside or outside",
@@ -2248,8 +2246,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Not for Pharaoh ants, inside or outside",
@@ -2842,8 +2839,8 @@
     "safety_rules": [
       "No spraying in rain, or when the wind is over 15 mph (PolyZone label). In the wet season, do mosquito stops before about 1 PM.",
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
-      "No fogger and no space spray. The mist blower or the 4-gal backpack does all of it.",
-      "Invatech mist blower (3.7-gal tank): fill to 3 gal working batch for headspace and whole-number mixing. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft.",
+      "No fogger and no space spray. The Invatech mist blower does all of it.",
+      "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft.",
       "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
       "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
       "Document standing water sources that cannot be corrected.",
@@ -2921,8 +2918,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
             "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
@@ -2936,8 +2932,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "epa": "53883-335"
@@ -3068,8 +3063,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
             "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
@@ -3083,8 +3077,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "epa": "53883-335"
@@ -3146,8 +3139,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "7 days between applications at this rate (10 mph max on mist blower)",
@@ -3241,8 +3233,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "28 days after any bifenthrin at the home; no spray above 15 mph wind (10 mph max on mist blower)",
@@ -3315,8 +3306,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "mist_blower_3_gal",
-              "flowzone_4_gal"
+              "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
@@ -3748,9 +3738,10 @@
             ],
             "completionApplicationMethod": "spot_treatment",
             "labelRatePerGallon": {
-              "amount": 2.6,
+              "amount": 1.3,
+              "amountMax": 5.2,
               "unit": "fl_oz",
-              "use": "German cockroaches, clean-out",
+              "use": "German cockroaches, maintenance to severe",
               "epa": "89459-119",
               "carrierGalPer1000": 1
             }
@@ -3796,8 +3787,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",
@@ -3807,12 +3797,12 @@
             "product": "Gentrol Complete EC3",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
-              "amount": 2.6,
+              "amount": 1.3,
+              "amountMax": 5.2,
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between applications. Indoors only; add it to the tank last",
@@ -3827,8 +3817,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "epa": "53883-335"
@@ -3997,8 +3986,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "keep off electrical parts",
@@ -4118,8 +4106,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "keep off electrical parts",
@@ -4233,8 +4220,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "epa": "91234-401"
@@ -4247,8 +4233,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between inside applications",
@@ -4396,8 +4381,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",
@@ -4471,8 +4455,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",

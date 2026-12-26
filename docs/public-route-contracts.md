@@ -159,7 +159,11 @@ case) and lockbox or keypad shorthand ("lockbox 42") are masked.
 
 **Pest and bait station visits finished together (rodent: `GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24; termite: `GATE_FINISH_PEST_AND_TERMITE`, owner 2026-12-26; both ship DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` (the rodent visit) or `structured_notes.joinedTermiteRecordId` (the termite visit), or both, prints each of those bait station visits of the same customer as one more `companionReports` entry, termite first (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names every service, `applications` also lists those visits' products (with the label facts each completion froze), and `stationMap` reads those visits' station checks. With both joined, `stationMap` is the termite map and `extraStationMaps` (an array, absent otherwise) holds the rodent map in the same shape. Each key is written only at completion, only while its own gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after a gate goes off. Each bait station visit keeps its own token and report. Every other report is unchanged.
 
+**New Appointment books each service as its own visit (`GATE_BOOK_EACH_SERVICE`, owner 2026-12-26, ships DARK by default):** no public route, auth, header or payload changes. The staff-only `GET /api/admin/schedule/card-request-availability` carries `visitPerService`, the service kinds the form splits, only while the gate is on.
+
 **One finished-visit text per stop (`GATE_ONE_TEXT_PER_STOP`, owner 2026-12-26, ships DARK by default; `server/services/stop-reports.js`):** no route, auth or header changes. `GET /api/reports/:token/data` in live mode may carry `sameStopServices`, an array of `{ name, reportPath }`: the other services of the same customer, saved address, ET day and technician. `reportPath` is that service's own `/report/<token>` link, or `null` while it is still to be finished today, so a holder of one report of a stop can open the stop's other reports. A report kept from the customer (internal only, held) and a visit that was not performed are never listed. The key is absent when there is nothing to list. A visit that sent no text of its own keeps `structured_notes.stopTextOnServiceRecordId`, the record whose text told the customer; reports linked that way stay linked after the gate goes off. PDF, static and text-preview renders never carry the key.
+
+**One report email per stop (`GATE_ONE_REPORT_EMAIL_PER_STOP`, owner 2026-12-26, ships DARK by default; `server/services/service-report/stop-email.js`):** no route, auth, header or payload changes. The `service.report_ready` emails of the services finished at one stop (same customer, saved address, ET day and technician) wait until every one is finished, or 60 minutes after the first, and go out as one email that carries each service's own `/report/<token>` link and PDF. Each address gets only the reports it would have been emailed separately. Off = one email per report, as before.
 
 Symptom and ingestion questions (behavior change to the public route, owner review round 5, 2026-10-05; narrowed by owner option A, 2026-10-05): a question that reports a symptom, an ingestion or eye/skin contact ("the spray made me dizzy", "my dog ate the bait", "got it in my eyes", "I can't breathe", a rash) gets one fixed `answer` on every report (pest, lawn, tree & shrub) **whether `GATE_REPORT_ASK_AI` is on or off**, and never reaches a model. The fixed-rule answers had no medical handling ("the spray made me dizzy" answered "No product applications were recorded"). The answer: call Poison Control at 1-800-222-1222 (free, confidential, 24/7), call 911 in a medical emergency, call a veterinarian or emergency animal hospital for a pet, then text or call Waves at (941) 297-5749. A deterministic cue list (`medicalExposureAnswer`, `report-ask-ai.js`) decides; the reply shape, the recorded event and its `topic` are unchanged. A question that mentions spray plus a person, a pet or a body part from the cue list (`exposureSafetyLine`) and reports no symptom keeps its normal answer, with the fixed line "If anyone or a pet was exposed or feels unwell, call Poison Control at 1-800-222-1222 (free, confidential, 24/7). In an emergency, call 911." in front, gate on or off (owner 2026-10-05, option A); an unlisted word gets no line.
 
@@ -5273,6 +5277,8 @@ A technician's own estimates (staff-only, not public): `GET /api/tech/walkup-est
 
 Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, owner 2026-12-26): `GET /api/admin/schedule/:id/next-visit?serviceId=` answers `{ price, place }` (`place` is the saved home it will book at: `propertyId`, `lat`, `lng`; `{}` = the customer's own address), and `POST` to the same path books one one-time visit from `{ serviceId, date, start, note, price }`. Only a technician, only from a visit on their own route, else 404; gate off is 404 too. It runs the office's create handler with a fixed list of fields, so a typed price, discount, series, prepayment or confirmation in the body is ignored. A price that no longer matches, a visit already booked for that day, or an unknown home is a 409. No public or token route changes.
 
+Technician cancels a visit (staff-only, not public; `GATE_TECH_CANCEL_VISITS`, owner 2026-12-26): `PUT /api/admin/dispatch/:serviceId/status` with `cancelled` or `skipped`, and `GET /api/admin/dispatch/:serviceId/card-hold`, accept the technician the visit is assigned to; gate off, or another technician's visit, is a 403 as before. Same body, same replies and same customer effects as the office's. The admins get a bell. No public or token route changes.
+
 Customer contact corrections (staff-only, not public): `PUT /api/admin/customers/:id/contact` (staff sign-in; a technician only for a customer on their own route, else 403) takes `phone` and/or `email` and runs the office's customer update with those two fields alone. A blank or invalid value is a 400. A value another customer has is a 409 without that customer's name. A technician's change rings the admins with the old and the new value (owner 2026-12-26). The phone and email are also how the customer signs in and gets messages, as with the office's save. No public or token route changes.
 
 Settings switch names (staff-only, not public): `GET /api/admin/settings/gates` (admin sign-in) gives each gate a `label`, its plain name from `server/config/gate-names.json`, or `null`. Its `summary` is the sentence from that file when there is one. No public or token route changes.
@@ -6205,7 +6211,7 @@ staff-created assessment recorded sod that is still rooting; fixed text in
 named. A finding whose stored confidence is missing or unrecognized never names
 a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
-photo cards (nothing writes them yet; a stored card
+photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
 [{ id, title, see, could_be, visit, photos }], healthy,
 sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
@@ -6631,6 +6637,14 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Spot sealing price (`GATE_SEAL_SPOT_PRICE_175`, owner 2026-12-25 "175", dark):
+with the gate on, a new rodent spot repair priced by staff charges $175 for each
+standard or roof spot; a roof spot on a two-story or tile home keeps its higher
+rate ($225, or $337.50 for both), and a whole-home seal keeps its older rates.
+The public price ranges follow it. `/api/public/quote/calculate` sends no spots
+to the sealing pricer, so its answers do not change. Same request and response
+fields. Estimates already made keep their spot prices, on their public estimate
+page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price

@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_LAWN_ASSESSMENT_CARDS=true (owner 2026-12-24 "ok go", about 15 to 20 cents in paid AI per assessment staff create, dark by default because it spends on paid AI and opens a new customer page: a lawn assessment created in admin or from a visit runs the card analysis [Gemini reads the photos, Claude says what is wrong, code decides what we may promise, fixed checks last] and its report page shows photo cards. Off = today's analysis; any failed step also runs today's analysis. The public form, texted photos and the technician route never use it)
  *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. On: the Same-day jobs box with the office's Link and Unlink, and a finished linked job waits (no invoice, charge, text or email) until the last one of the day is done; then one invoice, one charge, one text and one email go out. A group still waiting when its day ends goes out only when the office taps Send; the office gets a Billing alert at 7 AM. Off = no box, every close sends its own as before; jobs already waiting still go out. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
@@ -67,6 +68,7 @@
  *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
  *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
+ *   GATE_SEAL_SPOT_PRICE_175=true (owner 2026-12-25 "175", $0/mo, dark by default because it raises a price: new rodent spot-repair sealing quotes charge $175 a spot in place of $75 ground and $150 roof [services/pricing-engine/seal-spot-price.js]. Roof spots on a two-story or tile home, whole-home seals, bird boxes, mesh, minimums and the inspection keep their prices; quotes already made keep theirs through the legacySealSpotPrice stamp. Read at call time via sealSpotPrice175Live(), strict 'true'. Off = the old spot prices on new quotes; quotes made at $175 keep it. Kill = unset.)
  *   GATE_MOSQUITO_PLAN_PRICES=true (owner 2026-12-25 "new prices", $0/mo, dark by default because it raises prices: new seasonal and monthly mosquito quotes use the frozen price table by lot size [services/pricing-engine/mosquito-plan-prices.js, monthly $76 to $436 a visit], never above the one-time price for the same lot. Quotes already made, current customers, one-time and commercial mosquito keep their prices through the legacyMosquitoPlanPrices stamp. Read at call time via mosquitoPlanPricesLive(), strict 'true'. Off = the old prices on new quotes; quotes made at the new prices keep them. Kill = unset.)
  *   GATE_PALM_PRICING_V2=true (owner 2026-12-02 "all rec", $0/mo: retires trunk palm nutrition on new quotes, enforces $150 standalone / $95 stacked visit minimum, removes Gold/Platinum $10/palm flat credit [and suppresses its tier-upgrade email bullet], marks insecticide & Tree-Age assessment-only, and enables optional Lethal Bronzing UF lab pass-through [$100 pool / $60 per palm]. Read at call time via palmPricingV2Live(), strict 'true', dark by default; pre-gate quotes replay unchanged via stamped palmPricingV2. Off = V1 palm pricing byte-identical. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
@@ -272,6 +274,7 @@
  *   GATE_STAFF_REVIEW_TEXT=true (owner 2026-12-21 "ok go, build": a technician or the office texts a review link to a known customer from the Review code, and finds that customer by name; off = no search and no send; dark by default via staffReviewTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
  *   GATE_TECH_BOOK_VISIT=true (owner 2026-12-26 "Yes." to technicians booking visits for customers on their route: Book in the stop menu, one one-time visit for themselves at the server's price; the customer gets the usual reminders, no confirmation; off = the office books; dark by default via techBookVisitLive(), owner flips; kill = unset)
+ *   GATE_TECH_CANCEL_VISITS=true (owner 2026-12-26 "give him availability to cancel or skip a visit": a technician cancels or skips a visit on their own route, or ends its plan, and decides on the late-cancel fee; the customer gets the office's own cancellation text and the admins a bell each time; off = the office cancels; dark by default via techCancelVisitsLive(), owner flips; kill = unset)
  *   GATE_WALKUP_LINK_TEXT=true (owner 2026-12-21 "ok go, build": a person types their own number on a staff phone and gets one text with the quote link; off = no button and no send; dark by default via walkupLinkTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_QUICK_LINK_TEXTS=true (owner 2026-12-21 "ok go, build": a technician may text a customer on their own route that customer's personal link from Quick Links; off = the link shows as a QR code only and POST /sms refuses a technician's text that carries one; dark by default via techQuickLinkTextsLive(), about $0.0083 a segment, owner flips; kill = unset)
  *   GATE_PARTNER_REFERRAL_TEXTS=true (owner 2026-12-18: enables the optional second-tap zero-customer-PII heads-up SMS to an opted-in referral partner after staff sends a customer referral text from Quick Links; dark by default via partnerReferralTextsLive(), ~$0.0083/segment on existing Twilio line, owner flips after checking A2P fit; kill = unset)
@@ -303,6 +306,8 @@
  *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: New Appointment books a rodent bait station service added to a pest visit as its own appointment, same day, time and technician; a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_FINISH_PEST_AND_TERMITE=true (owner 2026-12-26: New Appointment books a termite bait station service added to a pest visit as its own appointment, same day, time and technician; a termite bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; with GATE_FINISH_PEST_AND_BAIT also on, a stop with pest, rodent and termite visits is finished on one sheet; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndTermiteLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_ONE_TEXT_PER_STOP=true (owner 2026-12-26 "Okay, go ahead": two or more of a customer's services finished at one saved address on one ET day by one technician send ONE finished-visit text, the first one's, and each report of the stop lists the others with a link; pest, lawn, tree and shrub, mosquito, termite stations and treatments, rodent stations, trapping and exclusion, and other pests, in any mix; each visit keeps its own completion, record, report, report email, price and invoice, and a bill that needs its pay link still sends its own text. Has a gate because it changes which texts a customer gets; services/stop-reports.js; read at call time via oneTextPerStopLive(), dark by default; reports already linked stay linked when it goes off)
+ *   GATE_BOOK_EACH_SERVICE=true (owner 2026-12-26 "I want to do double for all, and I want to do triple for all": New Appointment saves each service of a double or triple stop as its own appointment, same day, time and technician, so each keeps its own report, price and invoice and the stop shares one finished-visit text; the services are the ones services/stop-reports.js lists; a booking from an estimate stays one appointment. Has a gate because it changes how visits, bills and customer texts are split; read at call time via bookEachServiceLive(), dark by default; off = only the bait stations GATE_FINISH_PEST_AND_TERMITE / _BAIT name are split; appointments already booked stay as booked)
+ *   GATE_ONE_REPORT_EMAIL_PER_STOP=true (owner 2026-12-26 "That's fine": the report emails of two or more services finished at one stop (GATE_ONE_TEXT_PER_STOP's stop and services) go out as ONE email, when every service there is finished or 60 minutes after the first one, listing each service with its own re-entry and pet instructions, report link and PDF; a service finished later sends its own; texts, reports, prices and invoices are unchanged. Has a gate because it changes which emails a customer gets and when; services/service-report/stop-email.js; read at call time via oneReportEmailPerStopLive(), dark by default; off = every waiting email goes out on its own at the next five-minute run)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
  *   GATE_DAY_REMINDER_FIRST_STOP=true (owner 2026-12-24 "yes, build it": a customer with 2+ visits on one ET day, at several homes or at one, gets ONE standard 72-hour and ONE standard 24-hour reminder, about the first stop, rental or not, when at least one visit that day has that reminder on; the appointment page it links to lists the day. Needs GATE_APPOINTMENT_PAGE. services/day-visits.js; dayReminderFirstStopLive(); $0; kill: unset)
  *   GATE_FIRST_STOP_RUN_TEXT=true (owner 2026-12-24 "yes, build it": one customer's homes back to back with one technician on one ET day get ONE on-the-way text and ONE arrived text, from the first stop tapped, rental or not (the standard texts, no new wording), and the tracker page that text links to lists the day's homes; only on an account whose links reach the holder alone; only when at least one home of the run has that text on; never across customers; reminders, confirmations and reports unchanged. Has a gate because it changes which customer texts go out; services/first-stop-run.js; read at call time via firstStopRunTextLive(), strict 'true', dark by default, needs GATE_ONE_TEXT_PER_CUSTOMER_DAY; off = each home judged alone, as before; kill: unset)
@@ -9480,6 +9485,11 @@ function callScreenPopLive() {
 }
 // GATE_CALL_SCREEN_POP reader, on its own line so gate PRs never conflict.
 module.exports.callScreenPopLive = callScreenPopLive;
+// GATE_SEAL_SPOT_PRICE_175 read at CALL time (owner 2026-12-25 "175", dark by default): strict 'true'.
+function sealSpotPrice175Live() {
+  return process.env.GATE_SEAL_SPOT_PRICE_175 === 'true';
+}
+module.exports.sealSpotPrice175Live = sealSpotPrice175Live;
 // GATE_MOSQUITO_PLAN_PRICES read at CALL time (owner 2026-12-25 "new prices", dark by default): strict 'true'.
 function mosquitoPlanPricesLive() {
   return process.env.GATE_MOSQUITO_PLAN_PRICES === 'true';
@@ -10418,6 +10428,16 @@ function assessmentEstimatePageLive(env = process.env) {
 // GATE_ASSESSMENT_ESTIMATE_PAGE reader, on its own line so gate PRs never conflict.
 module.exports.assessmentEstimatePageLive = assessmentEstimatePageLive;
 
+// GATE_LAWN_ASSESSMENT_CARDS read at CALL time (owner 2026-12-24 "ok go", DARK by default). Strict 'true'.
+// A lawn assessment staff create (sources admin and visit) runs the card analysis (services/lawn-cards/): about
+// 15 to 20 cents each in paid AI, and its customer page shows photo cards. Off = today's analysis. A saved card report
+// keeps its page either way. Turned on after the owner has seen one real result. Kill = unset.
+function lawnAssessmentCardsLive(env = process.env) {
+  return env.GATE_LAWN_ASSESSMENT_CARDS === 'true';
+}
+// GATE_LAWN_ASSESSMENT_CARDS reader, on its own line so gate PRs never conflict.
+module.exports.lawnAssessmentCardsLive = lawnAssessmentCardsLive;
+
 // GATE_TECH_QUICK_LINK_TEXTS read at CALL time (owner 2026-12-21 "ok go, build", DARK by default).
 // Strict 'true'. Lets a technician put a customer's personal link (review, pay balance, report, reschedule, ...) in a
 // text to a customer on their own route. Off = the link shows as a QR code only, and POST /sms refuses a technician's
@@ -10453,6 +10473,12 @@ function techBookVisitLive(env = process.env) {
   return env.GATE_TECH_BOOK_VISIT === 'true';
 }
 module.exports.techBookVisitLive = techBookVisitLive;
+
+// GATE_TECH_CANCEL_VISITS read at CALL time (owner 2026-12-26, DARK by default): a technician cancels their own visits.
+function techCancelVisitsLive(env = process.env) {
+  return env.GATE_TECH_CANCEL_VISITS === 'true';
+}
+module.exports.techCancelVisitsLive = techCancelVisitsLive;
 
 // GATE_TECH_ESTIMATE_DISCOUNTS read at CALL time (owner 2026-12-24 "Yes, they can give discounts", DARK by default).
 // Strict 'true'. A technician may put one set discount from the Discounts list on a walk-up estimate
@@ -10552,6 +10578,20 @@ function oneTextPerStopLive(env = process.env) {
 }
 // GATE_ONE_TEXT_PER_STOP reader, on its own line so gate PRs never conflict.
 module.exports.oneTextPerStopLive = oneTextPerStopLive;
+
+// GATE_BOOK_EACH_SERVICE read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. Changes how visits, bills and texts are split.
+function bookEachServiceLive(env = process.env) {
+  return env.GATE_BOOK_EACH_SERVICE === 'true';
+}
+// GATE_BOOK_EACH_SERVICE reader, on its own line so gate PRs never conflict.
+module.exports.bookEachServiceLive = bookEachServiceLive;
+
+// GATE_ONE_REPORT_EMAIL_PER_STOP read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. Changes customer emails.
+function oneReportEmailPerStopLive(env = process.env) {
+  return env.GATE_ONE_REPORT_EMAIL_PER_STOP === 'true';
+}
+// GATE_ONE_REPORT_EMAIL_PER_STOP reader, on its own line so gate PRs never conflict.
+module.exports.oneReportEmailPerStopLive = oneReportEmailPerStopLive;
 
 // GATE_FINISH_PEST_AND_TERMITE read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. Changes customer texts and emails.
 function finishPestAndTermiteLive(env = process.env) {

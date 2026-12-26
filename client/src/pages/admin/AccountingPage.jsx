@@ -134,7 +134,7 @@ export default function AccountingPage() {
       className="max-w-7xl mx-auto [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
         [&_h3]:min-w-0 [&_h3]:text-[var(--waves-navy)] [&_.ui-records-table_td[data-label]::before]:text-[var(--text-secondary)]"
     ><MobileActionScope className="space-y-4">
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         title="Ledger"
         icon={BookOpen}
         sticky={false}

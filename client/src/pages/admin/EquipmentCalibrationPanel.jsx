@@ -278,7 +278,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
     }} className="p-4 mb-3">
         {" "}
         <Field label="Equipment system" className="min-w-0">
-          <Select value={selectedSystemId} onChange={e => setSelectedSystemId(e.target.value)} style={{
+          <Select data-swipe-free value={selectedSystemId} onChange={e => setSelectedSystemId(e.target.value)} style={{
           marginBottom: 0
         }} disabled={busy}>
             {" "}

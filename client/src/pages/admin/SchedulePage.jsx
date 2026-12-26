@@ -7370,8 +7370,8 @@ function ProductSheetBody({ right, aside, summary, children }) {
 function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
   const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
-  const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
+  // What a short row is short of: the plan's amount, even when no dose is stated, or one full tank when none is planned.
+  const shortOf = p.tankNeed ? `. One ${p.tankNeed.gallons}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
   const stock = pending ? null : stockWord(p);
   const right = (
     <>

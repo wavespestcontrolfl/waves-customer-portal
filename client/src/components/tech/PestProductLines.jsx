@@ -78,7 +78,7 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
       {!sharesGallons(rows, row) && (
         <>
           {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}
-          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
+          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices || PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
         </>
       )}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}

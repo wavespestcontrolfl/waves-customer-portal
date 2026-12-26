@@ -59,6 +59,19 @@ describe('a saved German roach quote keeps what it was sold with', () => {
     expect(cleanout(generateEstimate(fresh))).toMatchObject({ price: 350, visits: 2 });
   });
 
+  test('a technician walk-up preview over a saved quote reads the same terms, from a trusted row only', async () => {
+    const { keepIntakePriceLists } = require('../services/estimate-tree-shrub-knob-replay');
+    const db = require('../models/db');
+    const preview = async (row) => {
+      db.mockImplementationOnce(() => ({ where: () => ({ first: async () => ({ ...row, estimate_data: saved('heavy', 550, 4) }) }) }));
+      const v1 = inputs();
+      await keepIntakePriceLists(v1, 'e1');
+      return cleanout(generateEstimate(v1));
+    };
+    expect(await preview({ status: 'draft', pricing_authority: 'SERVER' })).toMatchObject({ price: 550, visits: 4 });
+    expect(await preview({ status: 'draft', pricing_authority: 'CLIENT_FALLBACK' })).toMatchObject({ price: 350, visits: 2 });
+  });
+
   test('an unsent draft the browser priced sets no price on a revision', async () => {
     const planted = saved('heavy', 888, 1);
     const row = { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' };

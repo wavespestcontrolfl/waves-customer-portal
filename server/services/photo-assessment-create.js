@@ -54,6 +54,7 @@ const {
   buildTreeShrubTechFindings,
 } = require('./tree-shrub-assessment');
 const { staffBackground, resolveAssessmentSod } = require('./lawn-assessment-background');
+const lawnCards = require('./lawn-cards');
 const { buildTreeShrubVisualCategories } = require('./service-report/tree-shrub-visual-categories');
 const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic');
 const { overallStatusLabel } = require('../utils/public-report-egress');
@@ -65,6 +66,8 @@ let PhotoService;
 try { PhotoService = require('./photos'); } catch { PhotoService = null; }
 
 const MAX_PHOTOS = 5;
+// A lawn assessment made of photo cards reads one photo more (lawn-cards/).
+const maxPhotosFor = (type, source, photoCards) => (type === 'lawn' && source === 'admin' && photoCards && lawnCards.cardsApply(source) ? lawnCards.MAX_PHOTOS : MAX_PHOTOS);
 const MAX_PHOTO_CHARS = 6_000_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIBRARY_BY_SLUG = new Map(PEST_LIBRARY.map((e) => [e.slug, e]));
@@ -316,7 +319,7 @@ const TYPES = {
     listFields: (row) => ({ headline: overallStatusLabel(row.overall_score) }),
     techView: (row, contract) => ({ contract }),
     customerPreview: (row, opts) => buildPublicLawnReport(row, opts),
-    analyze: (photos, prospectNote, source, sod) => runLawnAnalysis(photos, prospectNote, source, sod),
+    analyze: (photos, prospectNote, source, sod, place) => runLawnAnalysis(photos, prospectNote, source, sod, place),
   },
   pest: {
     table: 'pest_identifications',
@@ -492,7 +495,10 @@ function normalizePhotos(rawPhotos) {
 // release repair) — one analysis implementation, three front doors (tech,
 // public funnel, admin-created). A staff-created one also gives the analysis what
 // staff know: their note and the new-sod date (lawn-assessment-background.js).
-async function runLawnAnalysis(photos, prospectNote, source, sod) {
+async function runLawnAnalysis(photos, prospectNote, source, sod, { photoCards, ...place } = {}) {
+  // GATE_LAWN_ASSESSMENT_CARDS, created by office staff only. Null (off for this request, or a step failed) runs the analysis below.
+  const cards = photoCards && lawnCards.cardsApply(source) ? await lawnCards.runLawnCards({ photos, note: prospectNote, source, sod, ...place }) : null;
+  if (cards) return cards;
   const background = staffBackground({ source, note: prospectNote, sod });
   const season = lawnAssessment.getSeason(etParts(new Date()).month);
   const { findings, findingsSource, fallbackReason, provenance } = await runFindingsLadder({
@@ -713,14 +719,14 @@ async function runTreeShrubAnalysis(photos, prospectNote, source) {
 // { error, status }. Owns every count/size/shape check for BOTH sources so
 // createAdminAssessment makes exactly one decision (did this fail) instead of
 // re-checking the combined list at each stage.
-async function resolveRequestPhotos(body) {
+async function resolveRequestPhotos(body, limit = MAX_PHOTOS) {
   const rawPhotos = Array.isArray(body.photos) ? body.photos.filter(Boolean) : [];
   const messagePhotoRequests = Array.isArray(body.message_photos) ? body.message_photos.filter(Boolean) : [];
   if (!rawPhotos.length && !messagePhotoRequests.length) {
     return { error: 'At least one photo is required', status: 400 };
   }
-  if (rawPhotos.length + messagePhotoRequests.length > MAX_PHOTOS) {
-    return { error: `At most ${MAX_PHOTOS} photos per assessment`, status: 400 };
+  if (rawPhotos.length + messagePhotoRequests.length > limit) {
+    return { error: `At most ${limit} photos per assessment`, status: 400 };
   }
 
   // Pulled BEFORE the vision ladder runs — a bad key or an unreachable S3
@@ -733,8 +739,8 @@ async function resolveRequestPhotos(body) {
   if (!photos.length || !photos.some((photo) => photo.data)) {
     return { error: 'At least one photo is required', status: 400 };
   }
-  if (photos.length > MAX_PHOTOS) {
-    return { error: `At most ${MAX_PHOTOS} photos per assessment`, status: 400 };
+  if (photos.length > limit) {
+    return { error: `At most ${limit} photos per assessment`, status: 400 };
   }
   if (photos.some((photo) => photo.data && photo.data.length > MAX_PHOTO_CHARS)) {
     return { error: 'One of the photos is too large — resize it and retry.', status: 413 };
@@ -838,11 +844,11 @@ function buildSnapshots(body, customerContact = null) {
 // is stamped server-side by each caller ('admin' or 'visit' for the route,
 // 'auto_triage' for inbound photo-text triage) — never read from a request
 // body. No lead, attribution row, or email is ever created here.
-async function createAdminAssessment({ type, source, ...body }) {
+async function createAdminAssessment({ type, source, photoCards = false, ...body }) {
   const config = configFor(type);
   if (!config) return { error: 'Unknown assessment type', status: 404 };
 
-  const requestPhotos = source === 'visit' ? await resolveVisitPhotos(body) : await resolveRequestPhotos(body);
+  const requestPhotos = source === 'visit' ? await resolveVisitPhotos(body) : await resolveRequestPhotos(body, maxPhotosFor(type, source, photoCards));
   if (requestPhotos.error) return requestPhotos;
   const { photos, messageCustomerId } = requestPhotos;
 
@@ -867,7 +873,7 @@ async function createAdminAssessment({ type, source, ...body }) {
   // error to tell a free failure from a spent one.
   try {
     return await analyzeAndStore({
-      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId, sod,
+      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId, sod, staff: body.lawn_facts, photoCards,
     });
   } catch (err) {
     err.analysisStarted = true;
@@ -876,9 +882,9 @@ async function createAdminAssessment({ type, source, ...body }) {
 }
 
 async function analyzeAndStore({
-  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId, sod,
+  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId, sod, staff, photoCards,
 }) {
-  const analysis = await config.analyze(photos, prospectNote, source, sod);
+  const analysis = await config.analyze(photos, prospectNote, source, sod, { customerId, visitId, address: addressSnapshot, staff, photoCards });
   if (analysis.error) return { error: analysis.error, status: 503, analysisStarted: true };
 
   const [row] = await db(config.table).insert({
@@ -899,7 +905,7 @@ async function analyzeAndStore({
     fkColumn: config.photoFk,
     rowId: row.id,
     keyPrefix: config.photoKeyPrefix,
-    photos,
+    photos: analysis.photos || photos,
   });
 
   logger.info(`[photo-assessment-create] ${source} ${type} assessment ${row.id}`);

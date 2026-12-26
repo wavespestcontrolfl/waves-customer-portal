@@ -143,7 +143,7 @@ function LedgerReport({ reportType, basis, range, ready, controls }) {
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
+      <div data-swipe-free className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
         {controls}
         <ExportActions reportType={reportType} range={range} basis={basis} disabled={!ready} onError={setExportError} />
       </div>

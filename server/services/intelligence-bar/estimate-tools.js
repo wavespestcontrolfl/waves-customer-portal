@@ -1454,13 +1454,13 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, mosquitoRule } = {}) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...mosquitoRule, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
-// A draft keeps the mosquito price list it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
+// A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
 // compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request. An archived
 // draft is replaced by a new quote, never revised. A server-priced German roach cleanout stays as sold too; its terms go to the
 // pricer apart from the inputs, which may never carry a price.
@@ -1469,10 +1469,11 @@ async function termsSoldOnDraft(input, lead) {
   const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
   if (draft?.status !== 'draft' || draft.archived_at) return {};
   const saved = parseStoredJson(draft.estimate_data);
+  const replay = require('../estimate-floor-signal-replay');
   const trusted = require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(draft);
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
-    mosquitoRule: require('../estimate-floor-signal-replay').quotedMosquitoRule(saved),
+    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved) },
     cleanoutTerms: trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {},
   };
 }

@@ -646,9 +646,11 @@ function noRecipientReason(prefs, contactsOnly) {
   return contactsOnly ? 'Suppressed: this report is in the same-day reports email' : 'No service report recipient email';
 }
 
+const SENDS_ALONE = { rendered: async () => {}, sendTemplate: (args) => EmailTemplateLibrary.sendTemplate(args) };
+
 async function sendServiceReportV1Email(recordId, {
   token, reportUrl, pdfUrl, forceFreshPdf = false, verifyBeforeSend = null, verifySendSealHeld = null,
-  idempotencyKeySuffix = '',
+  idempotencyKeySuffix = '', meet, // the stop's other reports, when they share one email (stop-email.js)
   contactsOnly, // the account holder gets one email that lists every report of the day (linked-day-messages.js)
   // #3168: the assessment the caller's fence sealed. Pinning it on the render
   // is what makes the attachment's content provable — the renderer navigates
@@ -892,10 +894,10 @@ async function sendServiceReportV1Email(recordId, {
     // the renderer's selection while the worker sealed the previous one. The
     // fence can only be trusted if it seals the copy the customer is actually
     // about to receive, so the render's own answer is passed back to it.
-    const stillSafe = await verifyBeforeSend({
+    const stillSafe = await { ...SENDS_ALONE, ...meet }.rendered().then(() => verifyBeforeSend({
       renderedAssessmentId: data?.lawnAssessment?.assessmentId || null,
       ...(propertyHistoryEnabled ? { renderedLawnHistoryIdentity } : {}),
-    });
+    }));
     if (!stillSafe) {
       return { ok: false, error: 'Report copy changed during render — deferring send', retryable: true };
     }
@@ -944,7 +946,7 @@ async function sendServiceReportV1Email(recordId, {
 
   const serviceLabel = serviceDisplayName(data);
   const templateOutcomes = await Promise.allSettled(
-    recipients.map((recipient) => EmailTemplateLibrary.sendTemplate({
+    recipients.map((recipient) => ({ ...SENDS_ALONE, ...meet }).sendTemplate({
         templateKey: 'service.report_ready',
         to: recipient.email,
         payload: serviceReportTemplatePayload({
@@ -968,7 +970,7 @@ async function sendServiceReportV1Email(recordId, {
         // Fires immediately before the provider call; false aborts the queued
         // row before dispatch (read as `sent: false` → blocked below).
         onQueued: () => contactStillAllows(recipient),
-      }).then((result) => ({ recipient, result }))),
+      }, { agreement: recipient.role === 'primary' ? pendingAgreementAppend : null }).then((result) => ({ recipient, result }))),
   );
   const sent = [];
   const blocked = [];
