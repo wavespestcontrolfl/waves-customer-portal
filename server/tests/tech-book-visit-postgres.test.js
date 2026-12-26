@@ -184,6 +184,15 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     expect((await made()).filter(({ id }) => id !== elsewhere.id)).toEqual([]);
   });
 
+  test("refuses when the linked home's address changed after the stop was made", async () => {
+    const main = await home('1 Main St', true);
+    const moved = await visit({ property_id: main.id, service_address_line1: '1 Main St', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    await trx('customer_properties').where({ id: main.id }).update({ address_line1: '22 Rental Ave' });
+    expect((await call('POST', ask(), { id: moved.id })).status).toBe(409);
+    await trx('customer_properties').where({ id: main.id }).update({ address_line1: '1 Main St' });
+    expect((await call('POST', ask(), { id: moved.id })).status).toBe(201);
+  });
+
   test('buys no road times', async () => {
     const buy = jest.spyOn(require('../services/scheduling/save-road-buy'), 'buyRoadsBeforeSave').mockResolvedValue(null);
     await trx('customers').where({ id: customerId }).update({ latitude: 27.49, longitude: -82.57 });

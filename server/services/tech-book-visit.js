@@ -27,16 +27,17 @@ async function ownStop(req, lock = (query) => query, conn = db) {
   return stop;
 }
 
-// The saved home the stop is at: its own link, else the one home its stamped address or its estimate names. A stop with
-// none of those is at the customer's only home (null: the create handler places it). Anything unclear goes to the office.
+// The saved home the stop is at: the one home its stamped address, link or estimate names. A linked home must still be at
+// the stamped address (the office may have changed the home's address since). A stop with none of those is at the
+// customer's only home (null: the create handler places it). Anything unclear goes to the office.
 async function homeOf(stop) {
   await require('./customer-properties').soleActivePropertyId(stop.customer_id); // saves a first home that was never recorded
   const homes = await db('customer_properties').where({ customer_id: stop.customer_id, active: true })
     .select('id', 'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude');
   const { key, hasEvidence } = await resolveVisitPropertyScope(stop, db);
   if (!hasEvidence && homes.length < 2) return null;
-  const at = homes.filter((home) => (stop.property_id ? home.id === stop.property_id
-    : sameResolvedProperty(key, normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip))));
+  const at = homes.filter((home) => (!stop.property_id || home.id === stop.property_id)
+    && sameResolvedProperty(key, normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip)));
   if (at.length !== 1) refuse(409, "This stop's address does not match one saved home. Ask the office to book it.");
   return at[0];
 }
