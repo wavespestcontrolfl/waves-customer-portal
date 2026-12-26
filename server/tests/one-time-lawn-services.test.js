@@ -85,7 +85,8 @@ test('the three new entries carry the names in use, and follow the general entry
     TREATMENTS.filter(([treatment]) => treatment !== 'pest').map(([treatment, key]) => [key, names.lawnTreatmentName(treatment)]),
   );
   expect(names.GENERAL_LAWN_KEYS).toEqual(['lawn_care_one_time', ...SERVICES.map((one) => one.service_key)]);
-  for (const key of names.GENERAL_LAWN_KEYS) expect(funnelKeyForCatalogKey(key)).toBe('lawn_care');
+  // A texted booking offer books the treatment itself, never a plain Lawn Care visit.
+  for (const { service_key: key } of SERVICES) expect(policy.UNLOCKED_FUNNEL_CATALOG_KEYS[funnelKeyForCatalogKey(key)]).toBe(key);
 });
 
 test('a phone call can be drafted for each treatment; insects keep their own line', () => {

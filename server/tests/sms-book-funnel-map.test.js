@@ -4,7 +4,7 @@ const { funnelKeyForCatalogKey, FUNNEL_KEY_BY_CATALOG_KEY } = require('../servic
 // server/models/migrations, plus the admin-created prod row
 // one_time_pest_control). Only a row whose job is the /book funnel's job is
 // mapped; everything else is withheld on purpose.
-const FUNNEL_KEYS = ['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite', 'rodent', 'bora_care'];
+const FUNNEL_KEYS = ['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite', 'rodent', 'bora_care', 'lawn_weed_one_time', 'lawn_fertilization_one_time', 'lawn_fungus_one_time'];
 
 describe('funnelKeyForCatalogKey', () => {
   test.each([
@@ -18,6 +18,9 @@ describe('funnelKeyForCatalogKey', () => {
     ['lawn_care_6week', 'lawn_care'],
     ['lawn_care_monthly', 'lawn_care'],
     ['lawn_care_one_time', 'lawn_care'],
+    ['lawn_weed_one_time', 'lawn_weed_one_time'],
+    ['lawn_fertilization_one_time', 'lawn_fertilization_one_time'],
+    ['lawn_fungus_one_time', 'lawn_fungus_one_time'],
     ['mosquito_monthly', 'mosquito'],
     ['mosquito_seasonal', 'mosquito'],
     ['mosquito_one_time', 'mosquito'],
