@@ -1,7 +1,7 @@
-// 20261226010000: every new layout sends with the data its senders already pass, and an email the office edited keeps its text.
+// 20261226030000: every new layout sends with the data its senders already pass, and an email the office edited keeps its text.
 const migration = require('../models/migrations/20261226030000_customer_email_plain_layouts');
 
-const { LAYOUTS, FINGERPRINTS, fingerprint, sweepBlocks, nextVersion, words } = migration._copy;
+const { LAYOUTS, FINGERPRINTS, LINE_FINGERPRINTS, fingerprint, sweepBlocks, nextVersion, words } = migration._copy;
 const blocksOf = (key) => (typeof LAYOUTS[key] === 'function' ? LAYOUTS[key]([]).blocks : LAYOUTS[key].blocks);
 const textOf = (key) => JSON.stringify(blocksOf(key));
 const keys = Object.keys(LAYOUTS);
@@ -55,6 +55,24 @@ test('an email the office edited gets the shared words and nothing else', () => 
     { type: 'cta', label: 'Pay invoice', url_variable: 'autopay_url' },
     { type: 'signature', content: 'Thank you,\nThe Waves Team' },
   ]);
+});
+
+test('every layout that changes the subject or preview is tied to the lines it replaces', () => {
+  const changes = keys.filter((key) => { const made = typeof LAYOUTS[key] === 'function' ? LAYOUTS[key]([]) : LAYOUTS[key]; return made.subject || made.preview; });
+  expect(Object.keys(LINE_FINGERPRINTS).sort()).toEqual(changes.sort());
+});
+
+test.each([
+  ['subject', { subject: 'Our own subject', preview_text: 'Your Waves service appointment is cancelled.' }, { subject: 'Our own subject', preview_text: 'Your Waves service appointment is canceled.' }],
+  ['preview', { subject: 'Your Waves appointment is cancelled', preview_text: 'Our own preview' }, { subject: 'Your Waves appointment is canceled', preview_text: 'Our own preview' }],
+])('an office-edited %s is kept when the blocks are still ours', (_name, lines, expected) => {
+  const key = 'appointment.cancelled';
+  const blocks = [{ type: 'paragraph', content: 'shipped' }];
+  const shipped = FINGERPRINTS[key];
+  FINGERPRINTS[key] = fingerprint(blocks);
+  try {
+    expect(nextVersion(key, { ...lines, blocks })).toMatchObject({ ...expected, laidOut: true });
+  } finally { FINGERPRINTS[key] = shipped; }
 });
 
 test('shared words never touch a variable name', () => {

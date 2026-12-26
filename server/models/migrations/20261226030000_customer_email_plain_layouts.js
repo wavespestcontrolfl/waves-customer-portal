@@ -247,6 +247,21 @@ const FINGERPRINTS = {
   'estimate.engage_return_visit': '6dbc6788e375',
 };
 
+// The same for [subject, preview], where a layout changes either: an edited line stays even when the blocks are ours.
+const LINE_FINGERPRINTS = {
+  'appointment.cancelled': 'f0f0a7a875b4',
+  'invoice.sent': '2bc2e2109ff6',
+  'estimate.accepted_signup': 'e98c2a7fbf98',
+  'estimate.accepted_onboarding': 'e98c2a7fbf98',
+  'estimate.engage_unopened': 'efbfabc79c8c',
+  'estimate.engage_expiring_unseen': '5678b198c494',
+  'estimate.engage_expiring': 'd2a7ab479d20',
+  'estimate.engage_gone_quiet': '1c085b2472df',
+  'estimate.engage_high_intent': '80dc7a3662d8',
+  'estimate.engage_return_after_dark': '1140e712f495',
+  'estimate.engage_return_visit': 'd384083820cc',
+};
+
 const parse = (value) => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; } };
 const list = (value) => { const parsed = parse(value); return Array.isArray(parsed) ? parsed : []; };
 const canonical = (value) => {
@@ -294,9 +309,10 @@ function nextVersion(templateKey, prior) {
   const blocks = list(prior.blocks);
   const layout = FINGERPRINTS[templateKey] === fingerprint(blocks) ? LAYOUTS[templateKey] : null;
   const made = typeof layout === 'function' ? layout(blocks) : layout;
+  const lines = LINE_FINGERPRINTS[templateKey] === fingerprint([prior.subject, prior.preview_text]) ? made : null;
   return {
-    subject: made?.subject || words(prior.subject),
-    preview_text: made?.preview || words(prior.preview_text),
+    subject: lines?.subject || words(prior.subject),
+    preview_text: lines?.preview || words(prior.preview_text),
     blocks: made?.blocks || sweepBlocks(blocks, templateKey),
     laidOut: Boolean(made),
   };
@@ -400,4 +416,4 @@ exports.down = async function down(knex) {
   await eachTemplate(knex, (template, current) => restore(knex, template, current));
 };
 
-exports._copy = { MARKER, LAYOUTS, FINGERPRINTS, fingerprint, sweepBlocks, nextVersion, words };
+exports._copy = { MARKER, LAYOUTS, FINGERPRINTS, LINE_FINGERPRINTS, fingerprint, sweepBlocks, nextVersion, words };
