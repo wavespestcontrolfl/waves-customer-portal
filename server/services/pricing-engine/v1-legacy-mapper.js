@@ -1072,8 +1072,7 @@ function mapV1ToLegacyShape(v1Result) {
 
   // Mosquito → R.mq, R.mqMeta
   if (mqLI) {
-    const selectedIndex = (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier);
-    let ri = selectedIndex >= 0 ? selectedIndex : 0;
+    const ri = Math.max(0, (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier));
     R.mq = (mqLI.tiers || []).map((t, i) => {
       const selected = !!(t.isSelected ?? t.selected);
       const recommended = !!(t.isRecommended ?? t.recommended);
@@ -1100,9 +1099,8 @@ function mapV1ToLegacyShape(v1Result) {
       recommendationReasons: Array.isArray(mqLI.recommendationReasons) ? mqLI.recommendationReasons : [],
       addOns: mqLI.addOns || null,
       // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
-      belowMarginFloor: mqLI.belowMarginFloor === true,
       finalMargin: mqLI.finalMargin,
-      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat']),
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'belowMarginFloor']),
       ri,
     };
   }

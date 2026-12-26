@@ -1282,8 +1282,7 @@ export function collectMarginReviewNotes(E) {
     : Array.isArray(E.recurring?.marginWarnings)
       ? E.recurring.marginWarnings
       : [];
-  for (const w of warnings) {
-    if (!w) continue;
+  for (const w of warnings.filter(Boolean)) {
     if (w.type === "manual_discount_below_margin_floor") {
       const m = pct(w.margin);
       const floor = pct(w.marginFloor);
@@ -1320,14 +1319,13 @@ export function collectMarginReviewNotes(E) {
   // Skipped when a discount warning above already covers the mosquito line.
   if (!notes.some((n) => n.startsWith("Mosquito Control"))) lineSignals.push({ row: results.mqMeta, name: "Mosquito Control", floorAnn: null });
   for (const { row, name, floorAnn } of lineSignals) {
-    if (!row || typeof row !== "object") continue;
-    if (row.belowMarginFloor === true) {
+    if (row?.belowMarginFloor === true) {
       const m = pct(row.finalMargin);
       notes.push(
         `${name}: post-discount margin${m ? ` ${m}` : ""} is below the margin review floor. Price stands as discounted — adjust the line if needed.`,
       );
     }
-    if (row.belowProgramFloor === true) {
+    if (row?.belowProgramFloor === true) {
       const floor = money(floorAnn);
       notes.push(
         `${name}: discounted annual is below the program-floor reference for its cadence${floor ? ` (${floor}/yr)` : ""}.`,
