@@ -215,7 +215,7 @@ it('lists a tree & shrub product by name and place, with its warning but not its
   show([{ id: 'ace', name: product.name, verdict: 'ok' }]);
   expect(screen.getByText('Leaf-feeding caterpillars')).toBeVisible();
   expect(screen.getByText(/Label rate not yet verified/)).toBeVisible();
-  expect(screen.getByText('Do not spray blooms.')).toBeVisible();
+  expect(within(screen.getByRole('region', { name: 'Safety' })).getByText('Do not spray blooms.')).toBeVisible();
   expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Wear gloves.')).toBeVisible();
   expect(screen.queryByText(/fl oz|tsp/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Mix size')).not.toBeInTheDocument();
@@ -242,4 +242,15 @@ it('keeps every service\'s safety lines on the stop itself, each once', () => {
   render(<VisitProtocol card={{ ...card, protocol: { procedure: flea, addons: [{ name: 'Lawn', procedure: lawn }, { name: 'Shrubs', procedure: { ...procedure, safetyRules: [sign] } }] } }} D={D} />);
   const lines = within(screen.getByRole('region', { name: 'Safety' })).getAllByRole('listitem').map((line) => line.textContent);
   expect(lines).toEqual(['Cover fish tanks.', sign, 'Use the deflector shield.', 'Keep a 10 ft band from water.']);
+});
+
+it("shows the month's own prohibitions of a tree & shrub visit without opening the SOP", () => {
+  const months = protocols.tree_shrub.visits.filter((visit) => visit.fieldGuide?.dont?.length);
+  expect(months.length).toBeGreaterThan(5);
+  for (const { fieldGuide } of months) {
+    render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide }, addons: [] } }} D={D} />);
+    const safety = screen.getByRole('region', { name: 'Safety' });
+    for (const line of fieldGuide.dont) expect(within(safety).getByText(line)).toBeInTheDocument();
+    cleanup();
+  }
 });

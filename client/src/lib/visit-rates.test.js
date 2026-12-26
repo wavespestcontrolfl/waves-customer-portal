@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { atVisitRate, keepVisitRates, visitGallonRate, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
@@ -78,4 +78,13 @@ it("a dry product measured out in teaspoons keeps the label's own weight for the
   const [{ steps }] = visitProductRates({ procedure: { mixRates: [row] } }, { id: "d" }, 1);
   expect(steps.map(({ text }) => text)).toEqual(["2 tsp", "3 tsp", "4 tsp"]);
   expect(steps.map(({ each }) => [each.amount, each.unit])).toEqual([[0.08, "oz"], [0.12, "oz"], [0.16, "oz"]]);
+});
+
+it("a phone that will not store the change still finishes at the strength just picked", () => {
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+  keepVisitRates("v-full", { p: { label: "High", amount: 30, unit: "g", per: "gallon" } }, true);
+  expect(visitRate("v-full", "p")).toMatchObject({ amount: 30 });
+  full.mockRestore();
+  keepVisitRates("v-full", { q: { label: "Low", amount: 1, unit: "g", per: "gallon" } }, true);
+  expect(visitRate("v-full", "p")).toMatchObject({ amount: 30 });
 });

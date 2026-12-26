@@ -44,3 +44,14 @@ it("a termite stop keeps its product cards: the work order names one product", (
   render(<ServiceMixSheet colors={{}} card={{ serviceLine: "termite", products: [], protocol: {} }}>cards</ServiceMixSheet>);
   expect(screen.getByText("cards")).toBeInTheDocument();
 });
+
+it("every mix says the gallons its amounts are for, and how a product is let down when the program says so", () => {
+  show("mosquito", 1);
+  expect(screen.getByText("Amounts for 3.7 gal.")).toBeInTheDocument();
+  expect(screen.getByText(/^1 gal per 1,500 sq ft/)).toBeInTheDocument();
+  cleanup();
+  show("bed_bug", 2);
+  expect(screen.getByText("Amounts for 1 gal.")).toBeInTheDocument();
+  expect(screen.getByText("1 gal covers 1,000 sq ft.")).toBeInTheDocument();
+  expect(screen.getByText("13 fl oz plus 115 fl oz of water makes 1 gal")).toBeInTheDocument();
+});

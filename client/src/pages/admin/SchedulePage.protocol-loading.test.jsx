@@ -571,3 +571,15 @@ describe("Job card Tank search warnings (owner 2026-11-26: warned, never blocked
     expect(screen.getByText(/the same tank would cover 110,000 sq ft/)).toBeVisible();
   });
 });
+
+it("opens the Brief from Products where the schedule has no Brief button of its own, and only there", async () => {
+  vi.stubGlobal("fetch", vi.fn((url) => reply(fixture(url))));
+  const onBrief = vi.fn();
+  render(<AdminPortalShellContext.Provider value="admin-shell-v2"><ProtocolPanel service={service} onClose={() => {}} onBrief={onBrief} /></AdminPortalShellContext.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Brief" }));
+  expect(onBrief).toHaveBeenCalledWith(service);
+  cleanup();
+  render(<AdminPortalShellContext.Provider value="admin-shell-v2"><ProtocolPanel service={service} onClose={() => {}} /></AdminPortalShellContext.Provider>);
+  await screen.findByRole("button", { name: "Close" });
+  expect(screen.queryByRole("button", { name: "Brief" })).toBeNull();
+});

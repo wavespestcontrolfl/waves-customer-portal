@@ -96,7 +96,7 @@ function SopSheet({ procedure, products, onJobTab, onClose, D }) {
 const FERTILIZER = 'Fertilizer safety: ';
 // Every service's safety lines, each once.
 const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) => [
-  ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
+  ...(procedure?.fieldGuide?.dont || []), ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
   ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
 ]))];
 

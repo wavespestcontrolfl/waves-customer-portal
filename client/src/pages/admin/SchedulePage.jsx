@@ -7593,7 +7593,19 @@ const PROTOCOL_THEME = {
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 // `onLawnSaved`: a grass type or lawn size was saved on the Job tab, so the schedule's bar has to be read again.
-export function ProtocolPanel({ service, onClose, initialSection = null, onLawnSaved }) {
+// Brief (the customer and the home) shows on a computer, whose schedule has no Brief button of its own; a phone has it on the visit.
+function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
+  const phone = useIsMobile();
+  const openBrief = () => { onClose(); onBrief(service); };
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
+      <button type="button" onClick={onClose} style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}>Close</button>
+    </div>
+  );
+}
+
+export function ProtocolPanel({ service, onClose, onBrief, initialSection = null, onLawnSaved }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
@@ -7963,13 +7975,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             </div>
           )}
         </div>{" "}
-        <button
-          type="button"
-          onClick={onClose}
-          style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}
-        >
-          Close
-        </button>{" "}
+        <ProtocolPanelButtons service={service} onBrief={onBrief} onClose={onClose} D={D} />
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>

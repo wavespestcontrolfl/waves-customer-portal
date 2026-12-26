@@ -66,6 +66,7 @@ export function visitProductRates(protocol, product, gallons = null) {
       condition,
       tank: tanks.length > 0,
       steps: picked.length === 1 ? rateSteps(row, picked[0]) : null,
+      size: picked.length === 1 ? picked[0] : null,
       tanks: allowed,
       volume: row.sprayVolume || null,
       rules: [row.note, row.limit].filter(Boolean),

@@ -8,6 +8,8 @@ import { visitProductRates } from "../../lib/visit-product-rates";
 
 // The products a pest visit uses only when something is seen or needed, each with its amount, warnings and instructions.
 
+const stepText = ({ steps, size }, step) => `${steps[step].text} in ${size} gal`;
+
 // One place a product goes: its amount, on a slider where the label gives a range.
 function RateLines({ rate, name, productId, lines, where }) {
   const [step, setStep] = useVisitRate({ leadId: productId, steps: rate.steps, start: 0, ratesAt: (at) => ({ [productId]: rate.steps[at].each }) });
@@ -15,7 +17,7 @@ function RateLines({ rate, name, productId, lines, where }) {
     <div>
       {where && <div style={{ ...MUTED, marginTop: 6 }}>{where}</div>}
       {rate.steps
-        ? <><RateSlider steps={rate.steps} step={step} onStep={setStep} name={name} /><Line label="" value={`Add ${rate.steps[step].text}`} /></>
+        ? <><RateSlider steps={rate.steps} step={step} onStep={setStep} name={name} /><Line label="" value={`Add ${stepText(rate, step)}`} /></>
         : lines.map((line) => <Line key={line.label + line.value} label={line.label} value={line.value} />)}
     </div>
   );
@@ -25,10 +27,10 @@ function RateLines({ rate, name, productId, lines, where }) {
 export const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
 
 const linesOf = (rate) => (rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines);
-// The one amount that goes beside the name: the slider's, or the only line when it says no place.
-function amountBeside({ steps }, lines, step, gallons) {
-  if (steps) return steps[step].text;
-  return lines.length === 1 && !lines[0].label ? lines[0].value.replace(gallons ? / in \d+ gal$/ : /$^/, "") : null;
+// The one amount that goes beside the name, with the gallons it is for: the slider's, or the only line when it says no place.
+function amountBeside(rate, lines, step) {
+  if (rate.steps) return stepText(rate, step);
+  return lines.length === 1 && !lines[0].label ? lines[0].value : null;
 }
 
 function SeenProduct({ product, protocol, gallons, condition }) {
@@ -38,7 +40,7 @@ function SeenProduct({ product, protocol, gallons, condition }) {
   // One amount with no place of its own goes beside the name, like every other product's.
   const only = rates.length === 1 ? rates[0] : null;
   const [step, setStep] = useVisitRate({ leadId: product.id, steps: only?.steps, start: 0, ratesAt: (at) => ({ [product.id]: only.steps[at].each }) });
-  const beside = only && amountBeside(only, linesOf(only), step, gallons);
+  const beside = only && amountBeside(only, linesOf(only), step);
   return (
     <div>
       {only?.steps && <RateSlider steps={only.steps} step={step} onStep={setStep} name={product.name} />}

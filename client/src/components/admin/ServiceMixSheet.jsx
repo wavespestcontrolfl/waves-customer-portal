@@ -33,8 +33,11 @@ function mixesOf(rows) {
   return leads.map((lead) => [lead, ...rows.filter((row) => joins(row) && leads.find((one) => holds(one, partnerOf(row))) === lead)]);
 }
 
-// "4 gal covers 4,000 sq ft." when the whole mix goes out at a gallon per 1,000 sq ft.
-const coversLine = (mix, gallons) => (mix.every(({ rates }) => /^1 gal per 1,000 sq ft/.test(rates[0].volume || "")) ? `${gallons} gal covers ${(gallons * 1000).toLocaleString("en-US")} sq ft.` : null);
+// The amounts always say the gallons they are for: "4 gal covers 4,000 sq ft." when the whole mix goes out at a gallon per 1,000 sq ft.
+const PER_1000 = "1 gal per 1,000 sq ft";
+const coversLine = (mix, gallons) => (mix.every(({ rates }) => rates[0].volume === PER_1000) ? `${gallons} gal covers ${(gallons * 1000).toLocaleString("en-US")} sq ft.` : `Amounts for ${gallons} gal.`);
+// How a product is let down or put out, when it is not the plain gallon per 1,000 sq ft. One tank says it once.
+const instructionsOf = ({ volume, rules }, first) => sentences([...(first && volume && volume !== PER_1000 ? [volume.charAt(0).toUpperCase() + volume.slice(1)] : []), ...rules]);
 
 function Mix({ title, mix, protocol }) {
   const tanks = [...new Set(mix.flatMap(({ rates }) => rates[0].tanks))].filter((size) => mix.every(({ rates }) => rates[0].tanks.includes(size))).sort((a, b) => a - b);
@@ -47,21 +50,18 @@ function Mix({ title, mix, protocol }) {
     start: Math.max(0, ...slides.map(({ rate }) => rate.steps.findIndex(({ house }) => house))),
     ratesAt: (at) => Object.fromEntries(slides.map(({ product, rate }) => [product.id, rate.steps[at].each])),
   });
-  const covers = coversLine(mix, gallons);
   return (
     <Section title={title} above={tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={setGallons} />}>
-      {(covers || slides.length > 0) && (
-        <Row>
-          {covers && <div style={MUTED}>{covers}</div>}
-          {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
-        </Row>
-      )}
-      {rows.map(({ product, rate }) => (
+      <Row>
+        <div style={MUTED}>{coversLine(mix, gallons)}</div>
+        {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
+      </Row>
+      {rows.map(({ product, rate }, i) => (
         <Row key={product.rowId || product.id}>
           <ProductName product={product} amount={`Add ${rate.steps ? rate.steps[step].text : rate.amounts[0].replace(/ in [\d.]+ gal$/, "")}`} />
           {rate.where && <div style={MUTED}>{rate.where}</div>}
           {[...new Set([product.amountNote, rate.warning].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
-          <Instructions tech={sentences(rate.rules)} />
+          <Instructions tech={instructionsOf(rate, i === 0)} />
         </Row>
       ))}
     </Section>

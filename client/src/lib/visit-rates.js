@@ -7,14 +7,16 @@ import { VISIT_RATES_KEY } from './visit-rates-key';
 
 const KEEP_MS = 48 * 60 * 60 * 1000;
 let memory = {};
+let unsaved = false; // the phone would not store the last change, so this page's own copy is the newer one
 
 function readAll() {
+  if (unsaved) return memory;
   try { memory = JSON.parse(localStorage.getItem(VISIT_RATES_KEY) || '{}') || {}; } catch { /* storage unavailable: this page's own copy */ }
   return memory;
 }
 function writeAll(all) {
   memory = Object.fromEntries(Object.entries(all).filter(([, { at }]) => Date.now() - at < KEEP_MS));
-  try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); } catch { /* storage unavailable or full */ }
+  try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); unsaved = false; } catch { unsaved = true; }
 }
 
 const unitKey = (unit) => String(unit || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/^lbs$/, 'lb');
