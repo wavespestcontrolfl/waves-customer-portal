@@ -160,7 +160,7 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
       await trx('scheduled_services').where({ id: stop.id }).update({ technician_id: other.id });
       await req.assertNotBooked(trx);
     };
-    await expect(bookNextVisit(req, { on: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
+    await expect(bookNextVisit(req, { on: () => {}, json: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
   });
 
   test.each([
