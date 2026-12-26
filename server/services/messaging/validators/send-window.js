@@ -21,8 +21,12 @@
  *     it defeats the window and is a review-blocking bug.
  *   - EVERY text a staff member sends by hand, office or technician, at any
  *     hour (owner 2026-12-26: "for text we manually send out should be
- *     completely off"). Reminders and other automatic texts stay fenced
- *     unless the customer just engaged us.
+ *     completely off").
+ *   - contactState.changeNoticeAfterContact — the notice of a booking, move,
+ *     cancellation or started plan, to a customer who was just in touch by
+ *     text, call, email or the portal (owner 2026-12-26). The shared sender
+ *     reads it from our own records (../recent-engagement.js); no caller may
+ *     pass it. Reminders and other unprompted texts never qualify.
  *   - resolved identity trust 'admin_operator' — an operator clicking send
  *     (manual SMS, estimate sends, IB drafts) chose the moment on purpose;
  *     the owner works nights and the moratorium is for machine-initiated
@@ -62,7 +66,8 @@ const { isWithinSendWindowET, nextSendWindowOpenET } = require('../send-window')
 // the authenticated origin signal. Deliberately ABSENT:
 //   - admin_recurring_appointment_created — a side-effect of a booking
 //     save, not a send click; night schedule edits blasting texts is the
-//     incident this window exists to stop.
+//     incident this window exists to stop. It goes at night only to a
+//     customer who was just in touch (../recent-engagement.js).
 //   - every cron/webhook/automation entry point — those are the fence's
 //     subjects. New operator surfaces must opt in here (fail closed).
 //   - scheduled_sms_cron — the queue carries BOTH operator-composed rows
@@ -210,7 +215,7 @@ function checkSendWindow(input, policy, contactState, now = new Date()) {
       };
     }
   }
-  if (isExemptSendOrigin(input, contactState)) return { ok: true };
+  if (contactState?.changeNoticeAfterContact === true || isExemptSendOrigin(input, contactState)) return { ok: true };
   if (isWithinSendWindowET(now)) return { ok: true };
 
   const nextAllowedAt = nextSendWindowOpenET(now);

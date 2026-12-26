@@ -383,6 +383,13 @@ function reminderSendWindowHold(channel, { smsEnabled = true } = {}) {
   return !isWithinSendWindowET();
 }
 
+// The confirmation's hold: a customer who was just in touch gets it at any hour (owner 2026-12-26).
+async function confirmationHeldForMorning(customerId, channel, prefs) {
+  if (!reminderSendWindowHold(channel, { smsEnabled: prefs.smsEnabled })) return false;
+  const customer = await db('customers').where({ id: customerId }).first('phone');
+  return !(await require('./messaging/recent-engagement').customerJustEngaged({ customerId, phone: customer?.phone }));
+}
+
 // Office-lane hand-off with a VERIFIED result (codex on-merge round):
 // notification-service catches persistence errors and resolves null, so a
 // bare call can log a successful hand-off while no notification exists —
@@ -3514,7 +3521,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       // request, owner rulings 2026-08-29 and 2026-11-02): the customer chose
       // the moment, so the account holder's text goes now. The sweep's later
       // re-calls never pass it and stay inside the window.
-      if (!customerInitiated && reminderSendWindowHold(confirmationChannel, { smsEnabled: prefs.smsEnabled })) {
+      if (!customerInitiated && await confirmationHeldForMorning(customerId, confirmationChannel, prefs)) {
         // 'both': the customer's requested EMAIL is not subject to the SMS
         // window — send it NOW and defer only the SMS leg via the unmarked
         // row. Idempotent per occurrence, so the sweep's replay (which

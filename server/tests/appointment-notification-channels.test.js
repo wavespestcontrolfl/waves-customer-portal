@@ -616,6 +616,20 @@ describe('resolveConfirmationChannel — new client gets text AND email', () => 
       expect(AppointmentEmail.sendAppointmentConfirmationEmail).not.toHaveBeenCalled();
     });
 
+    test('a customer who was just in touch gets the confirmation at night (owner 2026-12-26)', async () => {
+      const engagement = require('../services/messaging/recent-engagement');
+      const logger = require('../services/logger');
+      const inTouch = jest.spyOn(engagement, 'customerJustEngaged').mockResolvedValue(true);
+      try {
+        tableAwareDb({ completedRow: { id: 'done-1' }, customerPhone: '+19415550001' });
+        await run();
+        expect(inTouch).toHaveBeenCalledWith({ customerId: 'c1', phone: '+19415550001' });
+        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('outside 8AM-8PM ET send window'));
+      } finally {
+        inTouch.mockRestore();
+      }
+    });
+
     // Owner 2026-11-02: the customer's own online booking confirms at once,
     // at any hour. Only the inline first attempt carries the marker; the
     // sweep's re-calls (no marker) keep the window, as the first run shows.

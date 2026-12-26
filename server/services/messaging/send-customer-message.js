@@ -1003,6 +1003,9 @@ async function sendCustomerMessageCore(input) {
     ? { ...sendInput, to: contactState.customer.phone || null }
     : sendInput;
   contactState = await loadSuppressionState(suppressionInput, contactState);
+  // Read once per send; every later send-window check of this attempt uses this answer.
+  const justInTouch = { changeNoticeAfterContact: await require('./recent-engagement').changeNoticeAfterContact(sendInput) };
+  Object.assign(contactState, justInTouch);
   if (!suppressionInput.to && sendInput.metadata?.billingDeliveryLeg) contactState.suppressionLoaded = true;
   if (sendInput.channel === 'sms' && Boolean(sendInput.to) && !contactState?.prefs && ['customer', 'lead', 'applicant'].includes(sendInput.audience)) {
     policy = { ...policy, requireVerifiedSuppression: true, requireVerifiedSuppressionForNoPrefs: true };
@@ -1553,7 +1556,7 @@ async function sendCustomerMessageCore(input) {
       // Acquiring the handoff's locks can straddle the send-window cutoff:
       // re-judge the window on the fresh state immediately before the
       // provider request so a wait across it returns the ordinary hold.
-      const windowVerdict = checkSendWindow(sendInput, policy, currentState);
+      const windowVerdict = checkSendWindow(sendInput, policy, { ...currentState, ...justInTouch });
       if (!windowVerdict || windowVerdict.ok !== true) return windowVerdict;
       // Awaited: the caller's durable pre-provider transition must commit
       // before the SDK request.
