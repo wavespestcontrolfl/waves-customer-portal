@@ -6650,6 +6650,7 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
       estimateId: claimRecord.estimate_id || null,
       origin: `voided invoice ${invoiceRow.id}; no visit will bill it`,
       alertContext: { sourceInvoiceId: String(invoiceRow.id) },
+      ...(await require("./termite-station-setup").officeHandoffEvidence(conn, claimRecord)),
     });
   }
   logger.info(`[invoice] voided invoice ${invoiceRow.id}: ${label} setup fee ($${amount.toFixed(2)}) owed again on series ${anchorId}`);
