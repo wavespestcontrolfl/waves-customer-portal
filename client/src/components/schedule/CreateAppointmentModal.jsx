@@ -40,6 +40,7 @@ import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedSe
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
+import NoteBox, { useNotePhotos } from './NoteBox';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -59,10 +60,8 @@ import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import AddressAskBox from './AddressAskBox';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
-import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { AppointmentSearchInput } from './AppointmentSearchInput';
-import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
@@ -938,7 +937,7 @@ const AUTO_TIER_ELIGIBLE = ['Silver', 'Gold', 'Platinum'];
 //
 // `offeredDiscounts` is exactly what the line's own manual picker offers —
 // the same scope/stack-group/tier-exclusivity-filtered catalog rows
-// (offeredLineDiscounts below, shared with matchingLineDiscounts) — never a
+// (offeredLineDiscounts below, shared with the line's drop-down) — never a
 // second, parallel eligibility computation. If a conflicting tier already
 // sits elsewhere in the same submit group, that catalog row is simply
 // absent from `offeredDiscounts` and this returns null exactly like the
@@ -2646,8 +2645,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // still loading or after its fetch failed. Retried via discountCatalogAttempt.
   const [discountCatalogStatus, setDiscountCatalogStatus] = useState('loading');
   const [discountCatalogAttempt, setDiscountCatalogAttempt] = useState(0);
-  const [lineDiscountQueries, setLineDiscountQueries] = useState({});
-  const [lineDiscountOpenIdx, setLineDiscountOpenIdx] = useState(null);
   // Appointment-level discount slot, on top of each line's own slot — always
   // scoped by the chosen preset's OWN catalog service_key_filter /
   // service_category_filter (no operator override; see the PR body's "Not
@@ -2762,7 +2759,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Notes & Confirm state
   const [customerNotes, setCustomerNotes] = useState('');
-  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
+  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const notePhotos = useNotePhotos(); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
   const [sendSms, setSendSms] = useState(true);
   // Secure-card / Auto Pay setup text — OFF by default (owner call): the
   // office opts in per booking; server-side policy (payer exemption,
@@ -2944,7 +2941,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (quoteId && autoLinkedOpenQuoteRef.current === quoteId
       && !services.some((line, i) => i !== idx && String(line.sourceEstimateId ?? '') === quoteId)) setLinkedEstimate(null);
     setServices((arr) => arr.filter((_, i) => i !== idx));
-    setLineDiscountOpenIdx((current) => (current === idx ? null : current));
     // The booster menu is keyed by stable lineId, but manual lines fall back
     // to an index key — close it outright on any removal so a reindex can
     // never leave it pointing at a different line.
@@ -3323,7 +3319,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   //
   // The FULL scope/stack-group/tier-exclusivity-filtered catalog for one
   // line, with no search-query filter and no display cap — shared by
-  // matchingLineDiscounts (the picker) and autoTierDiscountForLine (the
+  // the line's own drop-down and autoTierDiscountForLine (the
   // auto-preselect effect below) so both ask the exact same "would this
   // line's picker offer it" question.
   const offeredLineDiscounts = (idx) => {
@@ -3332,15 +3328,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       ...lineLaneRows(idx),
       appointmentDiscountSpansLine(appointmentDiscountGroup, svc) ? laneRow(appointmentDiscount, { spansAll: true }) : null,
     ], { scope: `line:${idx}` });
-  };
-  const matchingLineDiscounts = (idx) => {
-    const svc = services[idx];
-    const key = svc?.lineId || idx;
-    return rankDiscounts(
-      offeredLineDiscounts(idx),
-      lineDiscountQueries[key] || '',
-      formatDiscountLabel,
-    ).slice(0, 10);
   };
   // A custom preset takes the operator's amount, like a line pick.
   const pickAppointmentDiscount = (presetId, customAmount) => {
@@ -3470,9 +3457,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         max_discount_dollars: discount.max_discount_dollars,
       },
     } : s)));
-    const key = services[idx]?.lineId || idx;
-    setLineDiscountQueries((prev) => ({ ...prev, [key]: '' }));
-    setLineDiscountOpenIdx(null);
   };
   const clearLineDiscount = (idx) => {
     if (partialCommitLocked) return;
@@ -5378,17 +5362,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         prepayNotice,
         foldedCount: results.filter((r) => r?.reserviceFold).length,
       }));
-      const apptWarnings = [
-        ...committedWarnings,
-        ...prepayWarnings,
-      ];
+      const apptWarnings = [...committedWarnings, ...prepayWarnings];
       // A guarded estimate (one-time/recurring choice, invoice-mode, expired,
       // pending manager approval) books fine but couldn't be auto-accepted — tell
       // the operator so they can record the win from the Estimates page.
       showBookingWarnings(apptWarnings, 'Appointment saved.\n\n');
-      // "Customer saves it here, now": keep the modal open on the Booked sheet.
-      // The callers close on a non-background report, so report the save as
-      // background (their lists still refresh) and let the sheet's Done close.
+      notePhotos.save(submitCustomerId);
+      // "Customer saves it here, now": keep the modal open on the Booked sheet. The callers close on a non-background
+      // report, so report the save as background (their lists still refresh) and let the sheet's Done close.
       // The card request belongs to the booking's FIRST group (the parent visit
       // the confirmation text and card link also ride on). Its id and lines come
       // from the same group, held across retries in createdGroupKeysRef.
@@ -7052,42 +7033,13 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 })()}
 
                 {!svc.lineDiscount && lineDiscountPresets.length > 0 && (
-                  <div
-                    style={{ gridColumn: !newCallerBookMode && svc.cadence && svc.cadence !== 'one_time' ? '2 / -1' : '1 / -1', position: 'relative', padding: '0 0 2px' }}
-                    // Close only when focus leaves the whole picker: the options are
-                    // real buttons now, so Tab must be able to reach them.
-                    onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
-                  >
+                  <div style={{ gridColumn: !newCallerBookMode && svc.cadence && svc.cadence !== 'one_time' ? '2 / -1' : '1 / -1', padding: '0 0 2px' }}>
                     {serviceFieldLabel('Discount')}
-                    <InlineSearchInput icon={lineDiscountPresets.length > 0}
-                      value={lineDiscountQueries[svc.lineId || idx] || ''}
-                      onChange={(e) => {
-                        setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
-                        if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx);
-                      }}
-                      onFocus={() => { if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx); }}
-                      aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`} placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : undefined}
-                      disabled={lineDiscountPresets.length === 0}
-                      style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', opacity: lineDiscountPresets.length === 0 ? 0.65 : 1 }}
-                    />
-                    {lineDiscountOpenIdx === idx && (
-                      <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, zIndex: 18, maxHeight: 220, overflow: 'auto', marginTop: 4, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
-                        {matchingLineDiscounts(idx).length === 0 ? (
-                          <div style={{ padding: '10px 12px', color: D.muted, fontSize: 14 }}>No discounts match.</div>
-                        ) : matchingLineDiscounts(idx).map((d) => (
-                          <button type="button"
-                            key={d.id}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => applyLineDiscount(idx, d)}
-                            className="u-focus-ring"
-                            style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '10px 12px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
-                          >
-                            <span style={{ color: D.text, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-                            <span style={{ color: D.text, fontFamily: ROBOTO_STACK, fontSize: 14, whiteSpace: 'nowrap' }}>{formatDiscountLabel(d)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <select value="" aria-label={`Discount for ${svc.name}`} style={inputStyle}
+                      onChange={(e) => applyLineDiscount(idx, lineDiscountPresets.find((d) => String(d.id) === e.target.value))}>
+                      <option value="">None</option>
+                      {offeredLineDiscounts(idx).map((d) => <option key={d.id} value={d.id}>{d.name} - {formatDiscountLabel(d)}</option>)}
+                    </select>
                   </div>
                 )}
               </div>
@@ -7554,14 +7506,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               />
             </div>
           )}
-          <div style={{ marginBottom: 10 }}>
-            <label htmlFor="new-appt-customer-notes" style={labelStyle}>Customer notes</label>
-            <textarea id="new-appt-customer-notes" value={customerNotes} onChange={e => setCustomerNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
-          </div>
-          <div style={{ marginBottom: 12 }}>
-            <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.muted }}>Internal notes</label>
-            <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
-          </div>
+          <NoteBox id="new-appt-customer-notes" label="Customer notes" value={customerNotes} onChange={setCustomerNotes} labelStyle={labelStyle} style={inputStyle} disabled={saving} />
+          <NoteBox id="new-appt-internal-notes" label="Internal notes" value={internalNotes} onChange={setInternalNotes} photos={notePhotos} noHome={newCallerBookMode} labelStyle={labelStyle} style={inputStyle} disabled={saving} />
           <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (

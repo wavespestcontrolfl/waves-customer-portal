@@ -8,6 +8,9 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   useDiscountStackingState: vi.fn(() => ({ enabled: false, known: true, retry: vi.fn() })),
   ensureStackingFresh: vi.fn(async () => ({ enabled: false, known: true })),
 }));
+vi.mock('../../utils/ibImages', () => ({
+  MAX_ATTACHMENTS: 4, filesToImageParts: async () => ({ parts: [{ data: 'nest', name: 'nest.jpg', previewUrl: 'blob:nest' }], failed: [], skipped: 0 }),
+}));
 import CreateAppointmentModal from './CreateAppointmentModal.jsx';
 import { SHARED } from '../../../../server/services/stop-reports.js';
 
@@ -125,4 +128,16 @@ it('keeps each price, one start and one technician, and the first visit holds th
   expect(posts.map(({ windowStart, windowEnd }) => [windowStart, windowEnd])).toEqual([['09:00', '10:45'], ['09:00', '09:30'], ['09:00', '09:45']]);
   expect(posts[0].sameTechnicianServices.map(({ name }) => name)).toEqual(['Lawn plan', 'Shrub plan']);
   expect(posts.slice(1).map(({ technicianId }) => technicianId)).toEqual(['tech-1', 'tech-1']);
+});
+
+it('saves a picture on the internal note once, after every visit of the stop is booked', async () => {
+  const { save } = await book(['Pest plan', 'Termite stations']);
+  const photoPosts = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/home-note/photos'));
+  fireEvent.change([...document.querySelectorAll('input[type=file]')].at(-1), { target: { files: [new File(['x'], 'nest.jpg', { type: 'image/jpeg' })] } });
+  await screen.findByAltText('nest.jpg');
+  expect(photoPosts()).toHaveLength(0);
+  await save(2);
+  await waitFor(() => expect(photoPosts()).toHaveLength(1));
+  expect(String(photoPosts()[0][0])).toContain('/admin/customers/c/home-note/photos');
+  expect(JSON.parse(photoPosts()[0][1].body)).toEqual({ data: 'nest', expectedCustomerId: 'c' });
 });
