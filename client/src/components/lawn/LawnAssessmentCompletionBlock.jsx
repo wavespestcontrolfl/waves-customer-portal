@@ -142,12 +142,13 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
 
 // Which known trouble area the problem photo shows, asked once there is one (owner 2026-12-26): the side, then the problem only when
 // that side has more than one. A second tap takes it off (a new spot).
-function ProblemSpotAnchorRow({ show, troubleAnchor, disabled, confirming }) {
+function ProblemSpotAnchorRow({ show = true, photos, shotList, troubleAnchor, disabled, confirming }) {
   const [side, setSide] = useState(null);
   const spots = troubleAnchor?.spots || [];
   const active = spots.find((spot) => spot.id === troubleAnchor.activeId);
   const shownSide = active?.place ?? side;
-  if (!show || (!spots.length && !troubleAnchor?.zoomWarn)) return null;
+  const hasPhoto = photos.some((photo) => !shotList || photo.zone === "trouble");
+  if (!show || !hasPhoto || (!spots.length && !troubleAnchor?.zoomWarn)) return null;
   const at = (place) => spots.filter((spot) => spot.place === place);
   const pickSide = (place) => {
     const off = shownSide === place;
@@ -629,7 +630,7 @@ function LawnAssessmentCompletionBlock({
             <span className="text-14 text-zinc-500">{photos.length}/{photoCap}</span>
           </>
         )}
-        {!hasResult && !modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
+        {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
         {showGaugeReading && !gaugeInSlots && (
           <>
             <span className="text-14 font-medium text-zinc-500">Lawn length</span>
@@ -649,7 +650,7 @@ function LawnAssessmentCompletionBlock({
               disabled={disabled} confirming={confirming}
               onAddSlot={(key) => { pendingShotRef.current = key; fileRef.current?.click(); }}
               onRemovePhoto={(idx) => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-              troubleRow={<ProblemSpotAnchorRow show={photos.some((photo) => !shotList || photo.zone === "trouble")} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
+              troubleRow={<ProblemSpotAnchorRow photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
               gaugeRow={showGaugeReading && gaugeInSlots ? (
                 <li data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
                   <div className="min-w-0 flex-1 text-14 font-medium text-zinc-900">Lawn length (inches)</div>
@@ -658,7 +659,7 @@ function LawnAssessmentCompletionBlock({
               ) : null}
             />
           )}
-          <ProblemSpotAnchorRow show={!showQuickSlots && photos.length > 0} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
+          <ProblemSpotAnchorRow show={!showQuickSlots} photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
           {photos.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {photos.map((photo, index) => (
