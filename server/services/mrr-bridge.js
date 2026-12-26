@@ -196,8 +196,9 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
   const db = conn || require('../models/db');
   const { etMonthStart, etDateString } = require('../utils/datetime-et');
   const { CONVERSION_DATE_SQL, CUSTOMER_STAGES } = require('./customer-stages');
-  const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+  const { whereNotInternalTestCustomer } = require('./internal-test-customers');
   const { MONTHLY_LANE_SQL } = require('./billing-lane');
+  const { planRateOf } = require('./recurring-plans-bridge');
 
   const n = Math.max(2, Math.min(12, parseInt(months, 10) || 6));
   const currentMonthKey = etMonthStart();
@@ -310,26 +311,27 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
   if (degradedKeys.length) {
     const rangeStart = degradedKeys[0];
     try {
-      const qb = db('customers')
+      const rows = await db('customers')
+        .modify(whereNotInternalTestCustomer, 'customers.id')
         .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant'])
-        .where('monthly_rate', '>', 0)
-        .whereRaw(MONTHLY_LANE_SQL);
-      if (INTERNAL_TEST_CUSTOMERS.length) {
-        qb.whereNotIn(
-          db.raw("LOWER(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))"),
-          INTERNAL_TEST_CUSTOMERS,
+        .where((priced) => priced
+          .where((live) => live.where('monthly_rate', '>', 0).whereRaw(MONTHLY_LANE_SQL))
+          // The cancel flow clears the rate and the tier: the price is saved in churn_mrr, and a member who paid monthly
+          // dues keeps billing_mode monthly_membership, or NULL when the lane came from the tier.
+          .orWhere((left) => left.where('churn_mrr', '>', 0).whereRaw('COALESCE(monthly_rate, 0) = 0')
+            .where((lane) => lane.where('billing_mode', 'monthly_membership')
+              .orWhere((byTier) => byTier.whereNull('billing_mode').whereNull('waveguard_tier')))))
+        .select(
+          'monthly_rate',
+          'churn_mrr',
+          'active',
+          'deleted_at',
+          'pipeline_stage',
+          db.raw(`to_char(${CONVERSION_DATE_SQL}, 'YYYY-MM') as conv_month`),
+          db.raw("to_char(churned_at, 'YYYY-MM') as churned_month"),
+          db.raw("to_char((pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as stage_changed_month"),
+          db.raw("to_char((deleted_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as deleted_month"),
         );
-      }
-      const rows = await qb.select(
-        'monthly_rate',
-        'active',
-        'deleted_at',
-        'pipeline_stage',
-        db.raw(`to_char(${CONVERSION_DATE_SQL}, 'YYYY-MM') as conv_month`),
-        db.raw("to_char(churned_at, 'YYYY-MM') as churned_month"),
-        db.raw("to_char((pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as stage_changed_month"),
-        db.raw("to_char((deleted_at AT TIME ZONE 'America/New_York')::date, 'YYYY-MM') as deleted_month"),
-      );
       const degradedSet = new Set(degradedKeys.map(ymOf));
       const entry = (key) => {
         if (!degradedByMonth.has(key)) {
@@ -338,7 +340,7 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
         return degradedByMonth.get(key);
       };
       for (const r of rows) {
-        const rate = parseFloat(r.monthly_rate) || 0;
+        const rate = planRateOf(r);
         if (r.conv_month && degradedSet.has(r.conv_month)) {
           const e = entry(`${r.conv_month}-01`);
           e.newMrr += rate;

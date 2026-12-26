@@ -18,7 +18,10 @@ const { etDateString } = require('../utils/datetime-et');
 
 // One paid payments row, net of refunds; one estimate deposit, net of refunds (see the header). Both
 // LIFETIME_REVENUE_SQL and netCollections read these, so a lifetime and a windowed sum never disagree.
-const PAYMENT_NET_SQL = 'p.amount - COALESCE(p.refund_amount, 0)';
+// paymentNetSql is every screen's rule for collected money (Dashboard, Banking, Waves AI): a partial refund leaves the row
+// 'paid' and only stamps refund_amount, so it comes off the day the payment was made, where a full refund already comes off.
+const paymentNetSql = (alias = 'payments') => `${alias}.amount - COALESCE(${alias}.refund_amount, 0)`;
+const PAYMENT_NET_SQL = paymentNetSql('p');
 const DEPOSIT_NET_SQL = `GREATEST(d.amount - COALESCE(d.refunded_amount, 0), 0)
       + COALESCE(CASE WHEN d.refunded_surcharge IS NOT NULL
           THEN GREATEST(COALESCE(d.card_surcharge, 0) - d.refunded_surcharge, 0)
@@ -63,4 +66,4 @@ async function netCollections(knex, customerIds, from) {
   ];
 }
 
-module.exports = { LIFETIME_REVENUE_SQL, lifetimeRevenueFor, netCollections };
+module.exports = { paymentNetSql, LIFETIME_REVENUE_SQL, lifetimeRevenueFor, netCollections };
