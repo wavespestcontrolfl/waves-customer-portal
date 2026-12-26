@@ -14,6 +14,8 @@
 // commercial  what differs on a commercial property (flat plans with their own line names and visit counts)
 // flag     the availability switch that must be on for this service to be offered
 
+import { ONE_TIME_LAWN_TREATMENTS } from './oneTimeLawnTreatment';
+
 const freq = (field, options) => ({ field, label: 'How many a year?', options });
 const perYear = (...counts) => counts.map((n) => ({ value: String(n), label: String(n), count: n }));
 
@@ -22,6 +24,7 @@ const MOSQUITO_PROGRAM = {
   label: 'How many a year?',
   options: [{ value: 'seasonal9', label: '9', count: 9 }, { value: 'monthly12', label: '12', count: 12 }],
 };
+const LAWN_TREATMENT = { field: 'otLawnType', label: 'Treatment', options: ONE_TIME_LAWN_TREATMENTS.map(({ value, label }) => ({ value, label })) };
 const PALMS = { field: 'palmTreatmentCount', label: 'How many palms?', number: true, unless: (form) => Number(form.palmCount) > 0 };
 const DRILL_POINTS = [['5', '1 to 5'], ['10', '6 to 10'], ['15', '11 to 15'], ['20', 'Over 15']].map(([value, label]) => ({ value, label }));
 const NEEDS_DETAILS = (label, ready) => ({ label, details: true, ready });
@@ -68,7 +71,7 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_lawn'], change: COMMERCIAL_LAWN } },
   { key: 'svcOnetimeLawn', label: 'One-time lawn care', group: 'Lawn', lines: ['one_time_lawn'], size: 'lawn',
     say: ['one time lawn', 'one time fertilizer', 'single lawn treatment'],
-    change: { field: 'otLawnType', label: 'Which one?', options: [{ value: 'FERT', label: 'Fertilizer' }, { value: 'WEED', label: 'Weeds' }, { value: 'PEST', label: 'Insects' }, { value: 'FUNGICIDE', label: 'Fungus' }] } },
+    ask: [LAWN_TREATMENT], change: LAWN_TREATMENT, commercial: { ask: [], change: null } },
   { key: 'svcPlugging', label: 'Lawn plugging', group: 'Lawn', lines: ['plugging'], details: true,
     say: ['plugging', 'plugs', 'sod plugs', 'grass plugs'],
     ask: [{ field: 'plugArea', label: 'How many sq ft to plug?', number: true }] },

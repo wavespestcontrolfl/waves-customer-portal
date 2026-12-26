@@ -279,13 +279,53 @@ describe('automated draft service prefill (null inputs)', () => {
       inputs: null,
       result: null,
       engineRequest: null,
-      serviceInterest: 'Lawn Pest Control',
+      serviceInterest: 'One-Time Lawn Insect Control',
       draftRequestedServices: { svcOnetimeLawn: true, otLawnType: 'PEST' },
     };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
     expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
-    expect(screen.getByDisplayValue('Lawn Pest (+30%)')).toHaveValue('PEST');
+    expect(screen.getByRole('button', { name: 'Insects' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('The customer picked Insects.')).toBeInTheDocument();
+    expect(screen.queryByText('Pick a treatment to get the price.')).not.toBeInTheDocument();
+  });
+
+  it('asks for the treatment when the office adds a one-time lawn visit', async () => {
+    // The saved form still holds the old Fertilizer default, which nobody picked.
+    currentSource = { ...structuredClone(source) };
+    currentSource.inputs = { ...currentSource.inputs, svcOnetimeLawn: false, otLawnType: 'FERT' };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true }));
+    expect(screen.getByText('Pick a treatment to get the price.')).toBeInTheDocument();
+    for (const name of ['Weeds', 'Fertilizer', 'Insects', 'Fungus']) expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    // No price is asked of the server before the pick.
+    const priced = () => fetcher.mock.calls.filter(([url]) => String(url).endsWith('/calculate-estimate'));
+    const before = priced().length;
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Generate|Regenerate|Update)/ })[0]);
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(priced()).toHaveLength(before);
+    for (const ok of screen.queryAllByRole('button', { name: 'OK' })) fireEvent.click(ok);
+    fireEvent.click(screen.getByRole('button', { name: 'Fungus' }));
+    expect(screen.getByRole('button', { name: 'Fungus' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Generate|Regenerate|Update)/ })[0]);
+    await waitFor(() => expect(priced().length).toBe(before + 1));
+    const sent = JSON.parse(priced().at(-1)[1].body);
+    expect(JSON.stringify(sent)).toContain('"onetimeLawnType":"FUNGICIDE"');
+  });
+
+  it('starting an estimate from a lead selects the treatment that customer picked', async () => {
+    renderEditor({ initialLeadId: 'synthetic-lead', initialCustomerName: 'Dana Sample', initialServiceInterest: 'One-Time Lawn Insect Control' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true }));
+    expect(screen.getByRole('button', { name: 'Insects' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('a quote that sold a one-time lawn visit keeps the treatment it was priced on', async () => {
+    currentSource = { ...structuredClone(source) };
+    currentSource.inputs = { ...currentSource.inputs, svcOnetimeLawn: true, otLawnType: undefined };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByRole('button', { name: 'Fertilizer' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each(['quarterly', 'annual_monitoring'])('a termite bait draft with no saved form opens on the plan it was priced on: %s', async (termitePlan) => {
