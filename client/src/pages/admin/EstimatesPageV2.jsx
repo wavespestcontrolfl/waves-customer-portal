@@ -97,7 +97,6 @@ import {
   FilePlus2,
   Check,
   X,
-  ArrowLeft,
   Plus,
   Trash2,
   CalendarCheck,
@@ -1615,13 +1614,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       navigate,
     }),
     markLostMenuItem(estimate, on.lost),
-    archiveMenuItem(estimate, on.archive),
-    estimate.archivedAt && {
-      key: "unarchive",
-      label: "Unarchive",
-      icon: <ArrowLeft size={16} strokeWidth={1.75} />,
-      onClick: () => on.unarchive(estimate),
-    },
+    archiveMenuItem(estimate, on),
     estimate.status === "draft" && {
       key: "delete",
       label: "Delete draft",

@@ -4,6 +4,7 @@
 import React, { Suspense, useCallback, useState } from "react";
 import {
   Archive,
+  ArrowLeft,
   CalendarCheck,
   CalendarPlus,
   Check,
@@ -247,14 +248,16 @@ export function markLostMenuItem(estimate, onMarkLost) {
   );
 }
 
-export function archiveMenuItem(estimate, onArchive) {
+export function archiveMenuItem(estimate, on) {
+  if (estimate.archivedAt) {
+    return { key: "unarchive", label: "Unarchive", icon: <ArrowLeft {...ICON} />, onClick: () => on.unarchive(estimate) };
+  }
   return (
-    !estimate.archivedAt &&
     ["sent", "viewed", "declined", "expired", "accepted"].includes(estimate.status) && {
       key: "archive",
       label: "Archive",
       icon: <Archive {...ICON} />,
-      onClick: () => onArchive?.(estimate),
+      onClick: () => on.archive(estimate),
     }
   );
 }
