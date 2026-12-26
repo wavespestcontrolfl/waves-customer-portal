@@ -33,11 +33,15 @@ postgres('retire top dressing and dethatching migration (PostgreSQL)', () => {
     for (const table of ['services', 'pricing_config', 'pricing_config_audit']) {
       await db.raw('CREATE TABLE ?? (LIKE ?? INCLUDING ALL)', [table, `public.${table}`]);
     }
-    // The rows as production held them on 2026-12-26.
+    // Both offered, with their own flags.
     await db('services').insert(KEYS.map((key) => ({
       service_key: key, name: key, category: 'lawn_care', is_active: true, customer_visible: true, public_quote_selectable: key !== 'top_dressing',
     })));
-    await migration.down(db);
+    // Prices an operator changed, never the shipped defaults.
+    await db('pricing_config').insert([
+      { config_key: 'onetime_topdress', name: 'Custom top dressing', category: 'one_time', sort_order: 41, description: 'edited', data: JSON.stringify({ eighth_floor: 275 }) },
+      { config_key: 'onetime_dethatch', name: 'Custom dethatching', category: 'one_time', sort_order: 42, data: JSON.stringify({ floor: 165 }) },
+    ]);
     await db('pricing_config').insert({ config_key: 'onetime_plugging', name: 'Lawn Plugging Service', category: 'one_time', sort_order: 16, data: JSON.stringify({ floor: 250 }) });
     await db('pricing_config_audit').del();
   }, 30000);
@@ -63,9 +67,23 @@ postgres('retire top dressing and dethatching migration (PostgreSQL)', () => {
       { service_key: 'top_dressing', ...off },
     ]);
     expect((await config()).map((row) => row.config_key)).toEqual(['onetime_plugging']);
-    expect(await db('pricing_config_audit').orderBy('config_key').pluck('config_key')).toEqual(['onetime_dethatch', 'onetime_topdress']);
+    expect(await db('pricing_config_audit').orderBy('config_key').pluck('config_key')).toEqual(
+      ['onetime_dethatch', 'onetime_topdress', 'service:dethatching', 'service:top_dressing'],
+    );
 
     await migration.down(db);
     expect({ flags: await flags(), config: await config() }).toEqual(before);
+  });
+
+  test('down leaves a row that was missing missing, and a service that was off, off', async () => {
+    await db('pricing_config').where({ config_key: 'onetime_topdress' }).del();
+    await db('services').where({ service_key: 'top_dressing' }).update({ is_active: false, customer_visible: false });
+    await db('services').where({ service_key: 'dethatching' }).update({ is_active: false });
+    const before = { flags: await flags(), config: await config() };
+    await migration.up(db);
+    await migration.down(db);
+    await migration.down(db);
+    expect({ flags: await flags(), config: await config() }).toEqual(before);
+    expect(before.config.map((row) => row.config_key)).toEqual(['onetime_dethatch', 'onetime_plugging']);
   });
 });

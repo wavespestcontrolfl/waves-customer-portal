@@ -86,7 +86,7 @@ describe('labelAnimalWarningsForVisit: lawn treatment visits only', () => {
     expect(await labelAnimalWarningsForVisit(LAWN_SVC, { pets_structured: PETS }, dbh(null))).toHaveLength(1);
   });
 
-  test.each(['Quarterly Pest Control', 'Mosquito Control', 'Lawn Plugging', 'Tree & Shrub Care', '', null])('%s: none', async (serviceType) => {
+  test.each(['Quarterly Pest Control', 'Mosquito Control', 'Lawn Dethatching', 'Tree & Shrub Care', '', null])('%s: none', async (serviceType) => {
     expect(await labelAnimalWarningsForVisit({ ...LAWN_SVC, service_type: serviceType }, { pets_structured: PETS }, dbh(null))).toEqual([]);
   });
 

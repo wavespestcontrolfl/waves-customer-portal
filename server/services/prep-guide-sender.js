@@ -133,11 +133,12 @@ const PREP_CONFIG = Object.freeze({
     // children and pets off treated turf — a "Lawn Health Inspection" /
     // "Lawn Inspect" evaluation (service library) or a lawn assessment
     // applies nothing, so it gets no treatment prep (GH Codex #3856 r22 P1).
-    // Mechanical lawn work — "Lawn Plugging"
+    // Mechanical / material lawn work — "Lawn Dethatching" (catalog: no
+    // pesticide application), "Lawn Plugging", "Lawn Top Dressing"
     // (20260808080000) — applies no product either: the guide's dry-time
     // and post-treatment irrigation steps do not describe that visit
     // (GH Codex #3856 r31 P1).
-    excludeKeywords: ['plugging', inspectionOnly('inspect'), inspectionOnly('assess')],
+    excludeKeywords: ['dethatch', 'plugging', 'top dress', inspectionOnly('inspect'), inspectionOnly('assess')],
     emailTemplateKey: 'prep.lawn',
     smsStandaloneKey: null,
   },

@@ -57,6 +57,7 @@
 // menu for its own reasons.
 
 const { TREE_SHRUB, LAWN_TIERS } = require('./constants');
+const { storedEstimateContainer } = require('../estimate-result-container');
 
 function isRetiredLawnStandard() {
   return LAWN_TIERS?.standard?.hidden !== false;
@@ -184,12 +185,14 @@ function labelMayNameRetiredSale(text) {
     || activeRetired.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
 }
 
-// A saved quote that prices top dressing or dethatching cannot be reopened by the customer: accepting it would sell the job.
-function estimateSellsRetiredLawnWork(estimateData) {
-  const roots = [estimateData, estimateData?.result, estimateData?.engineResult];
-  return roots.flatMap((root) => [root?.lineItems, root?.oneTime?.items, root?.oneTime?.specItems, root?.specItems])
+// A saved quote that prices top dressing or dethatching cannot be reopened by the customer: accepting it would
+// sell the job. Reads the container the quote page shows, so a line a revision removed does not count.
+function estimateSellsRetiredLawnWork(estimateData, { pricing_authority: pricingAuthority = null } = {}) {
+  const container = storedEstimateContainer(estimateData, { pricingAuthority });
+  return [container, container?.oneTime, container?.results?.oneTime]
+    .flatMap((from) => [from?.items, from?.specItems, from?.lineItems, from?.quoteRequiredItems])
     .flatMap((rows) => (Array.isArray(rows) ? rows : []))
-    .some((row) => namesRetiredLawnWork(`${row?.service || ''} ${row?.name || ''}`.replace(/_/g, ' ')));
+    .some((row) => [row?.service, row?.label, row?.displayName, row?.name].some(namesRetiredLawnWork));
 }
 
 module.exports = {

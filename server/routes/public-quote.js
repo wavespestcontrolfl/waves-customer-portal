@@ -1209,6 +1209,13 @@ function keyedLeadLabel(keyedService, services = {}) {
 // still names one (an older open page) reaches the office as a lawn question, never priced.
 const LAWN_QUESTION_LABEL = 'Lawn Care Consultation';
 const asksRetiredLawnWork = (services) => !!(services?.topDressing || services?.dethatching);
+// An older form can post one as its catalog key, which the catalog no longer sells: read it as the same nested request.
+const RETIRED_LAWN_KEYS = { top_dressing: 'topDressing', dethatching: 'dethatching' };
+function requestedQuoteProduct(body) {
+  const key = String(body?.serviceKey ?? body?.service_key ?? '').trim().toLowerCase() || null;
+  if (Object.hasOwn(RETIRED_LAWN_KEYS, key || '')) return { requestedServiceKey: null, bodyServices: { [RETIRED_LAWN_KEYS[key]]: true } };
+  return { requestedServiceKey: key, bodyServices: body?.services };
+}
 const lawnQuestionLine = () => ({
   service: 'lawn_question', name: LAWN_QUESTION_LABEL, quoteRequired: true, reason: 'quote_on_request',
 });
@@ -1548,7 +1555,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       leadId, firstName, lastName, email, phone, address, city, zip, homeSqFt: postedHomeSqFt,
       buildingSizeConfirmed,
       lotSqFt, lotSizeConfirmed, stories, propertyType, category, isCommercial, commercialSubtype,
-      enriched, services: bodyServices, attribution,
+      enriched, attribution,
     } = req.body || {};
     // A posted home size is a finite number or a numeric string. Anything else is no size and takes the 2,000 sq ft default: text
     // that is not a number, an infinite value, and a boolean, array or object (Number() would read true as 1 and [24000] as 24000).
@@ -1565,7 +1572,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // composes cadence/tier options and can never receive another product's
     // price. Resolved here; a selectable-but-not-instant key is answered as
     // quote-on-request AFTER contact validation, with the lead captured.
-    const requestedServiceKey = String(req.body?.serviceKey ?? req.body?.service_key ?? '').trim().toLowerCase() || null;
+    const { requestedServiceKey, bodyServices } = requestedQuoteProduct(req.body);
     let keyedService = null;
     if (requestedServiceKey) {
       if (!/^[a-z0-9_]{1,80}$/.test(requestedServiceKey)) return res.status(400).json({ error: 'Unknown service.' });

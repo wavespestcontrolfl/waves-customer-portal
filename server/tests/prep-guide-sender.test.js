@@ -839,14 +839,15 @@ describe('sendPrepToCustomer', () => {
     expect(ex.every((e) => e.unless.includes('%treatment%'))).toBe(true);
   });
 
-  test('the lawn visit match excludes mechanical work — "Lawn Plugging" applies no product and gets no dry-time / irrigation prep (GH Codex #3856 r31 P1)', async () => {
-    upcomingVisitRow = { ...VISIT, service_type: 'Lawn Plugging' };
+  test('the lawn visit match excludes mechanical work — "Lawn Dethatching", "Lawn Plugging" and "Lawn Top Dressing" apply no product and get no dry-time / irrigation prep (GH Codex #3856 r31 P1)', async () => {
+    upcomingVisitRow = { ...VISIT, service_type: 'Lawn Dethatching' };
     await sendPrepToCustomer({ customerId: 'cust-1', pestType: 'lawn', channel: 'email' });
     const plain = scheduledQueries.flatMap((q) => q.whereRaw.mock.calls
       .filter(([sql]) => sql === 'LOWER(service_type) NOT LIKE ?')
       .map(([, args]) => args[0]));
-    // Unconditional: no treatment cue lifts it.
-    expect(plain).toEqual(expect.arrayContaining(['%plugging%']));
+    // Unconditional: no treatment cue lifts these (a top dressing is never
+    // an application).
+    expect(plain).toEqual(expect.arrayContaining(['%dethatch%', '%plugging%', '%top dress%']));
   });
 
   test('losing the prep-page claim (another guide keyed the row after the read) refuses the text', async () => {
@@ -1013,7 +1014,7 @@ describe('which guide a visit gets (prepConfigMatches, prepFamilyForServiceType,
     });
   });
   const SERVICE_TYPES = [
-    'Pest Control', 'Quarterly Pest Control', 'Lawn Pest Control', 'Lawn Care', 'Lawn Plugging', 'Lawn Health Inspection',
+    'Pest Control', 'Quarterly Pest Control', 'Lawn Pest Control', 'Lawn Care', 'Lawn Dethatching', 'Lawn Plugging', 'Lawn Top Dressing', 'Lawn Health Inspection',
     'Lawn Inspection & Treatment', 'Lawn Assessment', 'Termite Inspection', 'Termite Liquid Treatment & Inspection', 'Termite Bond Renewal', 'Termite Monitoring',
     'Termite Foam Treatment', 'WDO Inspection', 'Rodent Control', 'Pest Control & Rodent Exclusion', 'Pest Rodent Control', 'Rodent Sanitation Service',
     'Rodent Trapping & Sanitation', 'Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal', 'Dead Rodent Removal & Bait Station', 'Waves Pest Control Appointment', 'Mosquito Control',

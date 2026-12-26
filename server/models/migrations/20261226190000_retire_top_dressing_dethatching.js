@@ -2,74 +2,58 @@
 // dressing, and we probably need to remove this from the code completely", then "We also don't do dehatching").
 //
 // The service rows stay for the records that point at them, switched off and hidden. The price rows go: nothing
-// reads them any more. down() puts back exactly what was there (read from production 2026-12-26).
+// reads them any more. up() writes each row it changes to pricing_config_audit first, and down() puts back
+// exactly those rows: a row that was already missing, or already off, stays that way.
 
 const TAG = 'migration:20261226190000';
-const SERVICES = Object.freeze([
-  { service_key: 'top_dressing', was: { is_active: true, customer_visible: true, public_quote_selectable: false } },
-  { service_key: 'dethatching', was: { is_active: true, customer_visible: true, public_quote_selectable: true } },
-]);
-const CONFIG_ROWS = Object.freeze([
-  {
-    config_key: 'onetime_topdress',
-    name: 'Lawn Top Dressing Service',
-    category: 'one_time',
-    sort_order: 17,
-    data: {
-      eighth_sand_rate: 4.09,
-      eighth_delivery_rate: 2.62,
-      eighth_margin_divisor: 0.4,
-      eighth_floor: 250,
-      quarter_sand_rate: 4.09,
-      quarter_delivery_rate: 5.24,
-      quarter_margin_divisor: 0.35,
-      quarter_floor: 450,
-    },
-  },
-  {
-    config_key: 'onetime_dethatch',
-    name: 'Lawn Dethatching Service',
-    category: 'one_time',
-    sort_order: 18,
-    data: { floor: 150, margin_divisor: 0.4, material_per_1k: 2.1, equip_cost: 27.91 },
-  },
-]);
+const REMOVED = 'No longer sold (owner 2026-12-26)';
+const RESTORED = 'Rollback: restored';
+const SERVICES = ['top_dressing', 'dethatching'];
+const FLAGS = ['is_active', 'customer_visible', 'public_quote_selectable'];
+const CONFIGS = ['onetime_topdress', 'onetime_dethatch'];
 
-async function audit(knex, configKey, oldValue, newValue, reason) {
-  if (!(await knex.schema.hasTable('pricing_config_audit'))) return;
-  await knex('pricing_config_audit').insert({
-    config_key: configKey,
-    old_value: oldValue && JSON.stringify(oldValue),
-    new_value: newValue && JSON.stringify(newValue),
-    changed_by: TAG,
-    reason,
-  });
+const record = (knex, key, reason, { from = null, to = null }) => knex('pricing_config_audit').insert({
+  config_key: key,
+  old_value: from && JSON.stringify(from),
+  new_value: to && JSON.stringify(to),
+  changed_by: TAG,
+  reason,
+});
+
+// What the latest up() removed under this key, unless a down() already put it back.
+async function removedValue(knex, key) {
+  const last = await knex('pricing_config_audit').where({ config_key: key, changed_by: TAG }).orderBy('id', 'desc').first();
+  return last && last.reason === REMOVED ? JSON.parse(last.old_value) : null;
 }
 
 exports.up = async function up(knex) {
-  if (await knex.schema.hasTable('services')) {
-    await knex('services').whereIn('service_key', SERVICES.map((s) => s.service_key))
+  for (const key of SERVICES) {
+    const row = await knex('services').where({ service_key: key }).first(FLAGS);
+    if (!row || !FLAGS.some((flag) => row[flag])) continue;
+    await record(knex, `service:${key}`, REMOVED, { from: row });
+    await knex('services').where({ service_key: key })
       .update({ is_active: false, customer_visible: false, public_quote_selectable: false, updated_at: knex.fn.now() });
   }
-  if (!(await knex.schema.hasTable('pricing_config'))) return;
-  for (const { config_key: key } of CONFIG_ROWS) {
+  for (const key of CONFIGS) {
     const row = await knex('pricing_config').where({ config_key: key }).first();
     if (!row) continue;
+    await record(knex, key, REMOVED, { from: row });
     await knex('pricing_config').where({ config_key: key }).del();
-    await audit(knex, key, typeof row.data === 'string' ? JSON.parse(row.data) : row.data, null, 'No longer sold (owner 2026-12-26)');
   }
 };
 
 exports.down = async function down(knex) {
-  if (await knex.schema.hasTable('services')) {
-    for (const { service_key: key, was } of SERVICES) {
-      await knex('services').where({ service_key: key }).update({ ...was, updated_at: knex.fn.now() });
-    }
+  for (const key of SERVICES) {
+    const was = await removedValue(knex, `service:${key}`);
+    if (!was) continue;
+    await knex('services').where({ service_key: key }).update({ ...was, updated_at: knex.fn.now() });
+    await record(knex, `service:${key}`, RESTORED, { to: was });
   }
-  if (!(await knex.schema.hasTable('pricing_config'))) return;
-  for (const row of CONFIG_ROWS) {
-    if (await knex('pricing_config').where({ config_key: row.config_key }).first()) continue;
-    await knex('pricing_config').insert({ ...row, data: JSON.stringify(row.data), updated_at: knex.fn.now() });
-    await audit(knex, row.config_key, null, row.data, 'Rollback: price row restored');
+  for (const key of CONFIGS) {
+    const was = await removedValue(knex, key);
+    if (!was) continue;
+    const data = typeof was.data === 'string' ? was.data : JSON.stringify(was.data);
+    await knex('pricing_config').insert({ ...was, data }).onConflict('config_key').ignore();
+    await record(knex, key, RESTORED, { to: was });
   }
 };

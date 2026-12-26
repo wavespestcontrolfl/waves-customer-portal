@@ -23235,7 +23235,7 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // auto-extension would revive the expired token's frozen dollars with no
   // recompute in the loop.
   if (estimate.source === 'plan_restart') return false;
-  if (estimateSellsRetiredLawnWork(parseEstimateDataSafe(estimate))) return false;
+  if (estimateSellsRetiredLawnWork(estimate.estimate_data, estimate)) return false;
   // A plan offer's quote ends on its own date (owner 2026-11-19); the customer's way back is the office.
   if (require('../services/plan-offer-estimate').planOfferOf(estimate.estimate_data)) return false;
   // A held row (clarify re-price) is ineligible too — the renderer refuses

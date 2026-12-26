@@ -87,7 +87,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
     return data.engineInput;
   };
 
-  const calculate = async (homeSqFt, stories, services = { pest: { frequency: 'quarterly' } }, lotSqFt = 9000, unit = undefined) => {
+  const calculate = async (homeSqFt, stories, services = { pest: { frequency: 'quarterly' } }, lotSqFt = 9000, unit = undefined, extra = {}) => {
     db.__recorded.length = 0;
     const res = await fetch(`${base}/calculate`, {
       method: 'POST',
@@ -95,7 +95,7 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
       body: JSON.stringify({
         firstName: 'Casey', lastName: 'Sample', email: 'casey.sample@example.com', phone: '9415550142',
         address: '123 Sample St, Parrish, FL 34219', city: 'Parrish', zip: '34219',
-        unit, homeSqFt, ...(lotSqFt === null ? {} : { lotSqFt }), stories, services,
+        unit, homeSqFt, ...(lotSqFt === null ? {} : { lotSqFt }), stories, services, ...extra,
       }),
     });
     const json = await res.json();
@@ -154,11 +154,13 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
   });
 
   test.each([
-    ['top dressing', { topDressing: {} }],
-    ['dethatching', { dethatching: {} }],
-    ['both', { topDressing: {}, dethatching: {} }],
-  ])('a request for %s, which we do not offer, is saved as one unpriced lawn question for the office', async (_label, services) => {
-    const { status, json } = await calculate(2000, 1, services);
+    ['top dressing', { topDressing: {} }, {}],
+    ['dethatching', { dethatching: {} }, {}],
+    ['both', { topDressing: {}, dethatching: {} }, {}],
+    ['dethatching by its catalog key', {}, { serviceKey: 'dethatching' }],
+    ['top dressing by its catalog key, with no services', undefined, { service_key: 'top_dressing', services: undefined }],
+  ])('a request for %s, which we do not offer, is saved as one unpriced lawn question for the office', async (_label, services, extra) => {
+    const { status, json } = await calculate(2000, 1, services, 9000, undefined, extra);
     expect(status).toBeLessThan(300);
     expect(json).toMatchObject({ quote_required: true, reason: 'quote_on_request' });
     expect(JSON.stringify(json)).not.toMatch(/dethatch|top dress/i);

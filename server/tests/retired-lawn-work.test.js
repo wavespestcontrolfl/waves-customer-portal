@@ -61,9 +61,15 @@ describe('the expired quotes that priced one', () => {
   test.each([
     ['a mapped result', { result: { oneTime: { items: [row('top_dressing', 'Top Dressing', 250)] } } }],
     ['a spec row', { result: { oneTime: { specItems: [row('dethatching', 'Dethatching', 165)] } } }],
+    ['a nested breakdown', { result: { results: { oneTime: { items: [row('lawn', 'x', 250)].map((r) => ({ ...r, label: 'Lawn Top Dressing' })) } } } }],
     ['raw engine lines', { engineResult: { lineItems: [row('dethatching', 'Dethatching', 165)] } }],
   ])('%s is recognized, so the customer cannot reopen it', (_label, data) => {
     expect(estimateSellsRetiredLawnWork(data)).toBe(true);
+  });
+
+  test('a line a revision removed no longer counts: only the shown container is read', () => {
+    const revised = { result: { oneTime: { items: [row('plugging', 'Plugging', 400)] } }, engineResult: { lineItems: [row('dethatching', 'Dethatching', 165)] } };
+    expect(estimateSellsRetiredLawnWork(revised)).toBe(false);
   });
 
   test('plugging, lawn care and an empty quote are not', () => {
