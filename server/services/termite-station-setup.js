@@ -79,14 +79,14 @@ const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name:
 // The setup an acceptance invoice must bill: its first application covers the termite first year. One held slot bills
 // only its own program, so a pest slot leaves the setup to the termite visit. setup_fee_claims holds one fee per
 // invoice, so beside a rodent bait setup the termite one also waits for its visit.
-function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, heldServiceKey = null, otherSetupAmount = 0 }) {
-  if (otherSetupAmount > 0) return 0;
+function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false }) {
+  if (treatAsOneTime) return 0;
   const billed = list(rowAmounts).filter((row) => Number(row?.amount) > 0);
   const services = list(recurringServices);
-  const covered = heldServiceKey
-    ? heldServiceKey === TERMITE_KEY
+  const covered = heldVisit?.serviceKey
+    ? heldVisit.serviceKey === TERMITE_KEY
     : (billed.length ? billed.some(isTermiteRow) : services.length === 1 && isTermiteRow(services[0]));
-  return covered ? frozenTermiteStationSetup(estimateData) : 0;
+  return covered ? besideNoRodentSetup(frozenTermiteStationSetup(estimateData), estimateData) : 0;
 }
 
 const setupInvoiceLine = (amount) => (amount > 0 ? [{ description: TERMITE_SETUP_LINE, quantity: 1, unit_price: amount }] : []);
@@ -237,6 +237,15 @@ async function rootWithQueuedSetup(conn, visit) {
   return toCents(disclosedSetup(estimate?.estimate_data)) === Math.abs(toCents(root.pending_setup_fee)) ? root : null;
 }
 
+// The fee stamped on the visit's series, as the completion reads it to bill it, once this visit's setup is queued:
+// `fee` is signed (negative = a closeout holds it), `identity` what its bill and claim record say of it.
+async function setupFeeToClaim(database, visit) {
+  await queueSetupForVisit(database, visit);
+  const row = await database('scheduled_services').where({ id: visit.recurring_parent_id || visit.id }).first('pending_setup_fee', 'updated_at');
+  const fee = Number(row?.pending_setup_fee) || null;
+  return { ...row, fee, identity: fee ? await claimedFeeIdentity(database, visit) : null };
+}
+
 // What the completion bill and its claim record say of the fee it claimed. Under its own name the setup never settles
 // another fee, such as the WaveGuard one, and its claim names the estimate even when only the series root does.
 async function claimedFeeIdentity(conn, visit) {
@@ -320,10 +329,11 @@ async function setupAlreadyTaken(conn, estimate) {
 // it. The caller holds the estimate row, which acceptance writes; the series roots are locked here, so a closeout queueing
 // the setup waits. `pricing` is the booking's own priced lines.
 async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
+  if (!(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
   const primary = pricing.primaryServiceKey;
   const posted = primary === SETUP_SERVICE_KEY || (primary === TERMITE_KEY && !isRecurring)
     || list(pricing.addonLines).some((line) => line.serviceKey === SETUP_SERVICE_KEY || (line.serviceKey === TERMITE_KEY && line.recurringPattern === 'one_time'));
-  if (!posted || !(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
+  if (!posted) return;
   const rootIds = await termiteRootIds(trx, { estimateId: estimate.id, customerId: estimate.customer_id });
   await trx('scheduled_services').whereIn('id', rootIds).orderBy('id').forUpdate().select('id');
   if (!(await setupAlreadyTaken(trx, estimate))) return;
@@ -362,5 +372,5 @@ module.exports = {
   frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine,
   recordSetupOnAcceptInvoice, setupOwedAtVisit, queueSetupForVisit, withoutBilledSetupLine,
   termiteSetupClaim, voidedSetupNeedsOffice, setupBilledElsewhere, withSetupPreview,
-  assertSetupNotTaken, claimedFeeIdentity, setupForCombinedInvoice, pricingBesideAppointment,
+  assertSetupNotTaken, setupFeeToClaim, setupForCombinedInvoice, pricingBesideAppointment,
 };

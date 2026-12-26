@@ -6429,8 +6429,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       )
       .catch(() => []);
     const serviceIndex = indexServicesForSchedule(serviceRows);
-    const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate,
-      await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex)));
+    const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate, await priceLikeOnlineAccept(estimate, scheduleLinesFromEstimate(estimate, serviceIndex)));
 
     // Already linked to a live appointment?
     let linked = null;

@@ -323,6 +323,12 @@ function excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys,
   };
 }
 
+// What a slot read tells the page besides its times.
+function reportSlotRead(body, { onMultiHourStatus, onFirstServiceBooked }) {
+  onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
+  onFirstServiceBooked?.(body?.metadata?.serviceProfile?.selectedFirstService || null);
+}
+
 export default function SlotPicker({
   website = false,
   token,
@@ -342,9 +348,8 @@ export default function SlotPicker({
   // the pest cadence.
   serviceCadences = null,
   firstVisitService,
-  onFirstVisitServiceChange,
-  // Which service these times book, also before the customer picks one (null = one visit does everything).
-  onFirstServiceBooked,
+  // onFirstServiceBooked: which service these times book, also before the customer picks one (null = one visit does everything).
+  onFirstVisitServiceChange, onFirstServiceBooked,
   onMultiHourStatus,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
@@ -508,8 +513,7 @@ export default function SlotPicker({
         if (cancelled) return;
         if (body === PAGE_TOOK_REFUSAL) { setLoading(false); return; }
         if (isContactReview(body)) { setLoading(false); reportContactReview(body); return; }
-        onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
-        onFirstServiceBooked?.(body?.metadata?.serviceProfile?.selectedFirstService || null);
+        reportSlotRead(body, { onMultiHourStatus, onFirstServiceBooked });
         setData(body);
         setLoading(false);
       })

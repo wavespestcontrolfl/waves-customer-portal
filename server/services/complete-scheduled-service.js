@@ -13504,13 +13504,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
     let setupFeeClaimInFlight = false;
     if (shouldInvoice && !isBackfillCompletion && !svc.is_callback) {
       try {
-        // The yearly termite plan's station setup bills with its first year (owner 2026-12-26): queue it now if owed.
-        await require('../services/termite-station-setup').queueSetupForVisit(db, svc);
         const setupParentId = svc.recurring_parent_id || svc.id;
-        const parentRow = await db('scheduled_services')
-          .where({ id: setupParentId })
-          .first('pending_setup_fee', 'updated_at');
-        const rawFee = parentRow?.pending_setup_fee != null ? Number(parentRow.pending_setup_fee) : null;
+        // The yearly termite plan's station setup bills with its first year (owner 2026-12-26): queued here first if owed.
+        const parentRow = await require('../services/termite-station-setup').setupFeeToClaim(db, svc);
+        const rawFee = parentRow.fee;
         // A deferred WaveGuard setup fee an annual prepay covering this visit
         // waives (owner 2026-10-01, decide at the visit) is not claimed: the
         // stamp waits for a visit no prepay covers.
@@ -13594,7 +13591,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               setupFeeClaimInFlight = true;
             }
           }
-          if (secureSetupFee) Object.assign(secureSetupFee, await require('../services/termite-station-setup').claimedFeeIdentity(db, svc));
+          if (secureSetupFee) Object.assign(secureSetupFee, parentRow.identity);
         }
       } catch (e) {
         // The claim (or the prepay-coverage read that decides it) could not
@@ -14453,10 +14450,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     if (billsVisit && visitPerformed && require('../services/setup-fee-obligation').isPlanApplicationRow(svc) && !isIncompleteVisit && !isBackfillCompletion
       && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type)) {
       try {
-        await require('../services/termite-station-setup').queueSetupForVisit(db, svc);
         const feeParentId = svc.recurring_parent_id || svc.id;
-        const feeParent = await db('scheduled_services').where({ id: feeParentId }).first('pending_setup_fee');
-        if (Number(feeParent?.pending_setup_fee) > 0) {
+        const feeParent = await require('../services/termite-station-setup').setupFeeToClaim(db, svc);
+        if (feeParent.fee > 0) {
           const { parkSetupFeeStampForOffice } = require('../services/setup-fee-obligation');
           const parked = await db.transaction((trx) => parkSetupFeeStampForOffice(trx, {
             parentId: feeParentId, rawAmount: feeParent.pending_setup_fee, customerId: svc.customer_id,

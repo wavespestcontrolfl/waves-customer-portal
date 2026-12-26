@@ -3721,8 +3721,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate,
-        await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex)));
+      const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate, await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex)));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;

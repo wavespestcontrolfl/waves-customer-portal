@@ -1246,6 +1246,28 @@ export function pricingForFirstBill(pricing, firstVisitService) {
   return { ...pricing, termiteStationSetupFee: null };
 }
 
+// Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
+function upFrontInvoiceRows(pricing, firstBillPricing) {
+  return [
+    ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
+      ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
+      : []),
+    // The yearly termite plan's station setup bills with the first year.
+    ...(Number(firstBillPricing?.termiteStationSetupFee?.amount) > 0
+      ? [{ label: firstBillPricing.termiteStationSetupFee.label, amount: Number(firstBillPricing.termiteStationSetupFee.amount) }]
+      : []),
+    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
+    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
+    ...(Number(pricing?.mistingInstallFee?.amount) > 0
+      ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
+      : []),
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    ...(Number(pricing?.palmLabTestFee?.amount) > 0
+      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
+      : []),
+  ];
+}
+
 // The first bill's treatment rows on a quote with the yearly termite plan: only the service booked first, as acceptance
 // bills it. Whether the plan has a setup fee does not matter (a takeover home has none).
 export function frequencyForFirstBill(frequency, firstVisitService) {
@@ -9619,24 +9641,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const firstBilledService = pricing.bookedFirstService || firstVisitService || firstServiceBooked;
   const firstBillPricing = pricingForFirstBill(pricing, firstBilledService);
   const firstBillFrequency = frequencyForFirstBill(combinedFrequency, firstBilledService);
-  const rodentSetupInvoiceRows = [
-    ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
-      ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
-      : []),
-    // The yearly termite plan's station setup bills with the first year.
-    ...(Number(firstBillPricing?.termiteStationSetupFee?.amount) > 0
-      ? [{ label: firstBillPricing.termiteStationSetupFee.label, amount: Number(firstBillPricing.termiteStationSetupFee.amount) }]
-      : []),
-    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
-    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
-    ...(Number(pricing?.mistingInstallFee?.amount) > 0
-      ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
-      : []),
-    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
-    ...(Number(pricing?.palmLabTestFee?.amount) > 0
-      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
-      : []),
-  ];
+  const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing, firstBillPricing);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only

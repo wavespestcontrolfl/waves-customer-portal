@@ -6511,6 +6511,43 @@ async function acquireInvoiceCreateLocks(database, { linkedScheduledServiceId, s
   }
 }
 
+// The setup claim an invoice carries, marked when it is the termite station setup.
+async function setupClaimOfInvoice(conn, invoiceId) {
+  const claim = await conn("setup_fee_claims").where({ invoice_id: invoiceId }).first("id", "amount", "scheduled_service_id", "estimate_id");
+  return require("./termite-station-setup").termiteSetupClaim(conn, claim);
+}
+
+// Whether the termite station setup of a voided invoice is now billed or booked elsewhere, so the invoice cannot come
+// back: a staff restore (strict) is refused, the payment webhook logs it.
+async function termiteSetupTakenSinceVoid(conn, claimRecord, invoiceId, strict) {
+  if (!claimRecord?.termite) return false;
+  if (!(await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceId))) return false;
+  const message = `Cannot restore invoice ${invoiceId}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
+  if (strict) throw new Error(message);
+  logger.error(`[invoice] FIX: ${message}`);
+  return true;
+}
+
+// The customer's one rodent series that can still bill, or null. A UNIQUE match only (codex #3591 r51 local P0): a
+// customer with multiple rodent series must never have an unrelated series' stamp/claim mutated. A termite setup claim
+// with no series yet is never matched to it.
+async function onlyRodentRootId(conn, invoiceRow, claimRecord) {
+  if (claimRecord?.termite) return null;
+  // Shared liveness predicate, not a status filter (codex #3591 r73 P1): a cancelled root with a live child can still
+  // consume, the same rule as the revival lookup.
+  const { seriesCanStillConsume, isRodentBaitProgramKey, authoritativeServiceKey } = require("./secure-appointment-plans");
+  const roots = await conn("scheduled_services")
+    .where({ customer_id: invoiceRow.customer_id })
+    .whereNull("recurring_parent_id")
+    .select("id", "service_type", "service_id", "status");
+  const baitRoots = [];
+  for (const root of roots || []) {
+    if (!(await seriesCanStillConsume(conn, root))) continue;
+    if (isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
+  }
+  return baitRoots.length === 1 ? baitRoots[0] : null;
+}
+
 async function claimSeriesIsRodentBait(conn, claimRecord) {
   if (!claimRecord?.scheduled_service_id) return null;
   const own = await conn("scheduled_services")
@@ -12963,8 +13000,7 @@ const InvoiceService = {
     // from its own reversal. The editable description only decides for
     // claim-less invoices (unsent accept drafts).
     let completionClaimToConsume = null;
-    const { termiteSetupClaim } = require("./termite-station-setup");
-    const claimRecord = await termiteSetupClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13423,9 +13459,8 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    const { termiteSetupClaim } = require("./termite-station-setup");
     for (const row of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at", "amount", "estimate_id")) || []) {
-      const claim = await termiteSetupClaim(conn, row);
+      const claim = await require("./termite-station-setup").termiteSetupClaim(conn, row);
       if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
@@ -13489,7 +13524,7 @@ const InvoiceService = {
     // restored, or the restored stamp / replacement invoice stays
     // collectible as a second charge once the webhook re-flips this one to
     // paid. The editable line decides only for claim-less invoices.
-    const claimRecord = await termiteSetupClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13540,34 +13575,10 @@ const InvoiceService = {
         : own;
       if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
     }
-    // A termite setup claim with no series yet is never matched to the customer's rodent series.
-    if (!anchorId && !claimRecord?.termite) {
-      // Shared liveness predicate, not a status filter (codex #3591 r73
-      // P1): a cancelled root with a live child can still consume — same
-      // rule as the revival lookup above.
-      const { seriesCanStillConsume } = require("./secure-appointment-plans");
-      const roots = await conn("scheduled_services")
-        .where({ customer_id: invoiceRow.customer_id })
-        .whereNull("recurring_parent_id")
-        .select("id", "service_type", "service_id", "status");
-      const baitRoots = [];
-      for (const root of roots || []) {
-        if (!(await seriesCanStillConsume(conn, root))) continue;
-        if (require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
-      }
-      // A UNIQUE match only (codex #3591 r51 local P0): a customer with
-      // multiple rodent series must never have an unrelated series'
-      // stamp/claim mutated — ambiguity stays anchor-less/paged.
-      if (baitRoots.length === 1) anchorId = baitRoots[0];
-    }
+    if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow, claimRecord);
     // Checked before the sibling cleanup below: that voids an unpaid replacement whole, and the install's bill also
     // carries the first year.
-    if (claimRecord?.termite && await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceRow.id)) {
-      const message = `Cannot restore invoice ${invoiceRow.id}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
-      if (strict) throw new Error(message);
-      logger.error(`[invoice] FIX: ${message}`);
-      return { retired: false, voidedRebills: 0 };
-    }
+    if (await termiteSetupTakenSinceVoid(conn, claimRecord, invoiceRow.id, strict)) return { retired: false, voidedRebills: 0 };
     let retired = 0;
     if (anchorId) {
       const parent = await conn("scheduled_services").where({ id: anchorId }).forUpdate().first("id", "pending_setup_fee");

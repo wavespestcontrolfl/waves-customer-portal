@@ -432,6 +432,12 @@ function linkedMemberInvoices(trx, members) {
   });
 }
 
+// Every billed visit's own lines, and the yearly termite plan's station setup, which bills with its first year.
+async function combinedLineItems(trx, billed) {
+  const setupClaim = await setupForCombinedInvoice(trx, billed.map(({ member }) => member).filter(memberPerformedForSetupClaim));
+  return { setupClaim, lineItems: [...billed.flatMap((entry) => entry.lineItems), ...setupInvoiceLine(setupClaim?.amount)] };
+}
+
 async function mintPacketInvoiceInner({ packet, visit, members, customer, trx }) {
   const billed = [];
   const feeReviewCandidates = [];
@@ -596,16 +602,13 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
     retained.get(family).lineItems.push(...lineItems);
   }
   const offers = [];
-  const lineItems = billed.flatMap((entry) => entry.lineItems);
+  const { lineItems, setupClaim } = await combinedLineItems(trx, billed);
   for (const group of retained.values()) {
     const offer = await InvoiceService.applyRetentionOfferUnderSavepoint({
       customerId: customer.id, scheduledServiceId: group.member.id, lineItems: group.lineItems, trx,
     });
     if (offer) { offers.push(offer); lineItems.push(offer.lineItem); }
   }
-  // The yearly termite plan's station setup bills with its first year on this one invoice.
-  const termiteSetup = await setupForCombinedInvoice(trx, billed.map(({ member }) => member).filter(memberPerformedForSetupClaim));
-  if (termiteSetup) lineItems.push(...setupInvoiceLine(termiteSetup.amount));
   const sourceEstimateId = sourceIds[0];
   // The packet already holds customer, visit and billed-member locks. Keep
   // the deposit key through the read, invoice insert and exact consumption;
@@ -627,7 +630,6 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
   }, { packetId: packet.id });
   // create() resolves Bill-To itself: it must land on the payer this mint decided on (none = self-pay).
   if (String(invoice.payer_id || '') !== String(payerId || '')) throw new Error('Visit Bill-To changed during invoice creation');
-  if (termiteSetup) await recordSetupFeeClaimForInvoice(trx, { invoiceId: invoice.id, ...termiteSetup });
   const applied = Number(invoice.applied_deposit_credit) || 0;
   if (applied > 0) {
     const consumed = await consumeDepositCredit({ estimateId: sourceEstimateId, amount: applied, invoiceId: invoice.id, trx });
@@ -638,12 +640,13 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
       .stampRetentionApplied({ offerId: offer.offerId, ref: invoice.id }, trx);
     if (!stamped) throw new Error('Visit retention allocation could not be linked');
   }
-  await linkPacketInvoice({ packet, invoice, members: billed.map(({ member }) => member), customer, trx });
+  await linkPacketInvoice({ packet, invoice, members: billed.map(({ member }) => member), customer, trx, setupClaim });
   return { state: 'invoice_ready', invoiceId: invoice.id, total: Number(invoice.total) };
 }
 
-async function linkPacketInvoice({ packet, invoice, members, customer, trx, acceptedLineItems }) {
+async function linkPacketInvoice({ packet, invoice, members, customer, trx, acceptedLineItems, setupClaim }) {
   const memberIds = members.map((member) => member.id);
+  if (setupClaim) await recordSetupFeeClaimForInvoice(trx, { invoiceId: invoice.id, ...setupClaim });
   await trx('visit_completion_packet_items').where({ packet_id: packet.id })
     .whereIn('scheduled_service_id', memberIds)
     .update({ invoice_id: invoice.id, updated_at: trx.fn.now() });
