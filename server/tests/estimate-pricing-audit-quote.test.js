@@ -651,6 +651,7 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     test.each([
       ['a monthly plan, mapped', mapped({ name: 'Mosquito' }, 12), ['Mosquito Treatment - Monthly Plan']],
       ['a seasonal plan, mapped', mapped({ name: 'Mosquito' }, 9), ['Mosquito Treatment - Seasonal Plan']],
+      ['a seasonal plan, mapped, with only its visit count saved', mapped({ name: 'Mosquito', visitsPerYear: 9 }), ['Mosquito Treatment - Seasonal Plan']],
       ['a monthly plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 12 }), ['Mosquito Treatment - Monthly Plan']],
       ['a seasonal plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 9 }), ['Mosquito Treatment - Seasonal Plan']],
       ['a commercial program, mapped by name', mapped({ name: 'Commercial Mosquito' }, 9), TANK],

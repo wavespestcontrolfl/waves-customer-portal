@@ -557,7 +557,7 @@ function normalizeRecurringLines(result) {
       const selectedMosquito = Array.isArray(result?.results?.mq)
         ? result.results.mq[mqMeta.ri ?? 1]
         : null;
-      line.visitsPerYear = Number(selectedMosquito?.v || 0) || undefined;
+      line.visitsPerYear = Number(selectedMosquito?.v || 0) || line.visitsPerYear;
       const cogs = mosquitoCogs(mqMeta.program, mqMeta.addOns || {}, { identity: [svc.service, svc.name].join(' '), visits: line.visitsPerYear });
       line.cogsServiceTypes = cogs.serviceTypes;
       line.cogsServiceTypeFixedMultipliers = cogs.serviceTypeFixedMultipliers;
