@@ -122,6 +122,30 @@ describe('check-domain-rules promoted AST gates', () => {
     });
   });
 
+  describe('close-is-an-x', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test('flags a button that shows the word Close, always or in one state', () => {
+      for (const jsx of [
+        '<Button onClick={onClose}>Close</Button>',
+        '<button type="button">\n  Close\n</button>',
+        "<Button>{open ? 'Close' : 'Edit'}</Button>",
+        "<Button>{open ? 'Close' : saved ? 'Edit' : 'Add'}</Button>",
+        "<Button>{open && 'Close'}</Button>",
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['close-is-an-x']);
+    });
+
+    test('allows the X and labels where Close is part of the work', () => {
+      for (const jsx of [
+        '<CloseButton onClick={onClose} />',
+        '<button aria-label="Close"><X /></button>',
+        '<Button>Close without cancelling</Button>',
+        '<Button>Close project</Button>',
+        '<Go label="Close" to={finish} />',
+      ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual([]);
+    });
+  });
+
   describe('no-direct-node-cron', () => {
     const file = 'server/services/sample-job.js';
 
