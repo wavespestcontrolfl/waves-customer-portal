@@ -5372,13 +5372,7 @@ function priceMosquito(property, options = {}) {
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
   );
-  const diagCosting = computeMosquitoAnnualAndMargin({
-    materialPerVisit,
-    minutes: estimatedOnSiteMinutes,
-    visits,
-    addOnCost,
-    annual,
-  });
+  const diagCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: estimatedOnSiteMinutes, visits, addOnCost, annual });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
     const pv = resolveTierPerVisit(idx);
