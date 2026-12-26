@@ -32,7 +32,7 @@ postgres('the edit of a social clip', () => {
   const { runEdits, blurProblems } = require('../services/social-videos/edit');
   const heard = (words) => ({ status: 'completed', text: words.map((w) => w.text).join(' '), timedWords: words });
   const TALK = heard([{ text: 'A', start: 0.5, end: 0.8 }, { text: 'nest.', start: 0.9, end: 1.2 }, { text: 'Gone.', start: 2.6, end: 3 }]);
-  const CLEAN = { headline: 'Wasps by the door', caption: 'A nest came down today.', problems: [] };
+  const CLEAN = { headline: 'Wasps by the door', caption: 'A nest came down today.', said: [], seen: [] };
   const minutesAgo = (n) => new Date(Date.now() - n * 60000);
   let id;
   const clip = async (over = {}) => {
@@ -147,24 +147,42 @@ postgres('the edit of a social clip', () => {
       expect(customer).toBeUndefined();
     });
 
-    it('holds what the check found, and on Blur smears it, keeps the caption and checks again', async () => {
+    it('holds what the check found, and on Blur smears it, keeps the word check and looks again', async () => {
       const plate = { text: 'License plate', at: 0, until: 1.5, box: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } };
       await filmed();
-      mockCheck.mockResolvedValueOnce({ ...CLEAN, problems: [plate] });
+      mockCheck.mockResolvedValueOnce({ ...CLEAN, seen: [plate] });
       await runEdits();
       const held = await row();
       expect(held).toMatchObject({ status: 'held', problems: [plate] });
       expect(edges(shot(held.cut_key, 0.5))).toBeGreaterThan(500);
 
-      mockCheck.mockResolvedValue({ headline: 'Another', caption: 'Another', problems: [] });
       expect(await blurProblems(id)).toBe(true);
       await runEdits();
       const done = await row();
       expect(done).toMatchObject({ status: 'ready', headline: CLEAN.headline, caption: CLEAN.caption, problems: [], cut_key: held.cut_key });
       expect(edges(shot(done.video_key, 0.5))).toBe(0);
       expect(mockHear).toHaveBeenCalledTimes(1);
+      expect(mockCheck.mock.calls.map(([{ copy }]) => copy)).toEqual([null, { headline: CLEAN.headline, caption: CLEAN.caption, said: [] }]);
       expect([...mockStorage.keys()].sort()).toEqual([done.clip_key, done.cut_key, done.poster_key, done.video_key].sort());
       expect(mockCheck.mock.calls[1][0].frames[0].data).not.toBe(mockCheck.mock.calls[0][0].frames[0].data);
+    });
+
+    it('still holds what was said after a blur cleared the picture', async () => {
+      const name = { text: 'Name said', at: 0, until: 0.3 };
+      await filmed();
+      mockCheck.mockImplementation(async ({ copy }) => (copy ? { ...copy, seen: [] }
+        : { ...CLEAN, said: [name], seen: [{ text: 'Face', at: 0, until: 1, box: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } }] }));
+      await runEdits();
+      await blurProblems(id);
+      await runEdits();
+      expect(await row()).toMatchObject({ status: 'held', problems: [name] });
+    });
+
+    it('is not made, ready or held, when the check did not run', async () => {
+      await filmed();
+      mockCheck.mockResolvedValue(null);
+      await runEdits();
+      expect(await row()).toMatchObject({ status: 'failed', video_key: null, problems: [{ text: 'The privacy check did not run' }] });
     });
 
     it('takes back what it stored when the storage refuses the next file', async () => {

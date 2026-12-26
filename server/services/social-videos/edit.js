@@ -76,8 +76,10 @@ async function makeVideo(row, dir, stored, knex) {
     shown = file('blurred.mp4');
     await blurAreas(file('cut.mp4'), row.blurs, shown);
   }
-  const checked = await checkVideo({ frames: await framesOf(shown), words, customer: await customerOf(row, knex) });
-  const headline = row.headline || checked.headline;
+  const copy = row.said && { headline: row.headline, caption: row.caption, said: row.said };
+  const checked = await checkVideo({ frames: await framesOf(shown), words, customer: await customerOf(row, knex), copy });
+  if (!checked) throw new EditProblem('The privacy check did not run');
+  const { headline, caption, said, seen } = checked;
   await dress(shown, { words, headline }, file('video.mp4'));
   await coverOf(file('video.mp4'), file('poster.jpg'));
   const base = row.clip_key.replace(/\.\w+$/, `-${crypto.randomBytes(4).toString('hex')}`);
@@ -86,7 +88,7 @@ async function makeVideo(row, dir, stored, knex) {
   if (made.cut_key) await uploadFrom(made.cut_key, file('cut.mp4'), 'video/mp4');
   await uploadFrom(made.video_key, file('video.mp4'), 'video/mp4');
   await uploadFrom(made.poster_key, file('poster.jpg'), 'image/jpeg');
-  return { made, change: { words: JSON.stringify(words), seconds, headline, caption: row.caption || checked.caption }, problems: checked.problems };
+  return { made, change: { words: JSON.stringify(words), seconds, headline, caption, said: JSON.stringify(said) }, problems: [...seen, ...said] };
 }
 
 // Only this attempt may finish the row: it can have been taken off, or taken up again, meanwhile.

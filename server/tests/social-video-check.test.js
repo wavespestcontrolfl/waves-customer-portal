@@ -13,8 +13,8 @@ const hit = (frame, over) => ({ frame, kind: 'license_plate', left: 0.4, top: 0.
 // Answers as the real dispatcher does: an answer the caller's own check refuses is no answer.
 let pictures;
 let copy;
-const check = (text = 'We took a wasp nest down') => checkVideo({ frames, words: words(text), customer });
-const texts = async (text) => (await check(text)).problems.map((problem) => problem.text);
+const check = (text = 'We took a wasp nest down', kept = undefined) => checkVideo({ frames, words: words(text), customer, copy: kept });
+const texts = async (text) => (await check(text)).said.map((problem) => problem.text);
 
 beforeEach(() => {
   pictures = () => ({ found: [] });
@@ -26,14 +26,14 @@ beforeEach(() => {
 });
 
 it('passes a clean video with its headline and caption, having sent every frame', async () => {
-  expect(await check()).toEqual({ headline: COPY.headline, caption: COPY.caption, problems: [] });
+  expect(await check()).toEqual({ headline: COPY.headline, caption: COPY.caption, said: [], seen: [] });
   const sent = mockAsk.mock.calls.filter(([, payload]) => payload.images).flatMap(([, payload]) => payload.images.map((image) => image.label));
   expect(sent).toEqual(frames.map((frame) => `Frame ${frame.number}`));
 });
 
 it('makes one problem of a thing seen in a row, with a box around all of it, and another when it comes back', async () => {
   pictures = ({ images }) => ({ found: images.length === 24 ? [hit(3), hit(4, { left: 0.3 }), hit(20)] : [] });
-  const { problems } = await check();
+  const { seen: problems } = await check();
   expect(problems.map(({ text, at, until }) => [text, at, until])).toEqual([['License plate', 1, 1.5], ['License plate', 9.5, 9.5]]);
   expect(problems[0].box.x).toBe(0.3);
   expect(problems[0].box.w).toBeCloseTo(0.3);
@@ -41,21 +41,27 @@ it('makes one problem of a thing seen in a row, with a box around all of it, and
 
 it('covers the whole frame when the edges make no sense', async () => {
   pictures = ({ images }) => ({ found: images.length === 24 ? [hit(1, { left: 412, right: 630 })] : [] });
-  expect((await check()).problems[0].box).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+  expect((await check()).seen[0].box).toEqual({ x: 0, y: 0, w: 1, h: 1 });
 });
 
-it('holds a video when any picture read fails or answers about a frame it was not sent', async () => {
+it('has no answer when any picture read fails or answers about a frame it was not sent', async () => {
   pictures = ({ images }) => (images.length === 24 ? { found: [] } : null);
-  expect(await texts()).toEqual(['Picture check did not run']);
+  expect(await check()).toBeNull();
   pictures = () => ({ found: [hit(99)] });
-  expect(await texts()).toEqual(['Picture check did not run']);
+  expect(await check()).toBeNull();
 });
 
-it('holds a video when the word check fails or points at words that were not said', async () => {
-  copy = () => null;
-  expect(await check()).toMatchObject({ headline: null, caption: null, problems: [{ text: 'Word check did not run' }] });
-  copy = () => ({ ...COPY, said: [{ kind: 'name', first_word: 2, last_word: 40 }] });
-  expect(await texts()).toEqual(['Word check did not run']);
+it('has no answer when the word check fails, points at words that were not said, or writes a claim', async () => {
+  for (const answer of [null, { ...COPY, said: [{ kind: 'name', first_word: 2, last_word: 40 }] }, { ...COPY, caption: 'Guaranteed 100% effective.' }, { ...COPY, headline: 'Guaranteed 100% effective' }]) {
+    copy = () => answer;
+    expect(await check()).toBeNull();
+  }
+});
+
+it('keeps what the word check answered before, asking only about the pictures', async () => {
+  const kept = { headline: 'Wasps', caption: 'A nest.', said: [{ text: 'Name said', at: 1, until: 2 }] };
+  expect(await check('Hello Bob', kept)).toEqual({ ...kept, seen: [] });
+  expect(mockAsk.mock.calls.every(([, payload]) => payload.images)).toBe(true);
 });
 
 it("finds the customer's name and house number itself, and sends neither", async () => {
@@ -67,12 +73,10 @@ it("finds the customer's name and house number itself, and sends neither", async
 
 it('says what was said and when, quoting a claim', async () => {
   copy = () => ({ ...COPY, said: [{ kind: 'code', first_word: 1, last_word: 2 }, { kind: 'claim', first_word: 3, last_word: 5 }] });
-  const { problems } = await check('Gate 4471 this always works');
+  const { said: problems } = await check('Gate 4471 this always works');
   expect(problems).toEqual([{ text: 'Code said', at: 0, until: 1.5 }, { text: '“this always works”', at: 2, until: 4.5 }]);
 });
 
-it('holds a promise the model missed, in the words or in its own caption', async () => {
+it('finds a promise the model missed', async () => {
   expect(await texts('This is guaranteed 100% effective')).toEqual(['Price or promise said']);
-  copy = () => ({ ...COPY, caption: 'Guaranteed 100% effective.' });
-  expect(await texts()).toEqual(['Caption makes a claim']);
 });

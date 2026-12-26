@@ -3,7 +3,7 @@
 //
 // Pictures: two a second of the cut, read for faces, house numbers, plates and codes. Words: read for names,
 // addresses and claims, and matched here against the customer's own name and house number, which are never sent out.
-// Fails closed: a read that did not happen is itself a problem.
+// Fails closed: when a read did not happen, or the caption it wrote makes a claim, there is no answer at all.
 //
 // A problem is { text, at, until, box? }: `at` and `until` in seconds on the cut, `box` as { x, y, w, h } from 0 to 1
 // around everything seen, for Blur. A problem with no box cannot be blurred.
@@ -41,8 +41,6 @@ You get what a technician said in a short vertical video, one numbered word at a
 - headline: at most 6 words shown over the first seconds, about what the viewer will see. Plain and specific, no hashtags or emoji.
 - caption: one caption used on Instagram, Facebook and YouTube. 1 to 3 short sentences, then 3 or 4 hashtags on a new line. Only what the technician said, no prices and no web address.
 - said: every place the words give away or claim too much. name: a customer's or neighbor's name (not the technician's own). address: a street, house number or community name. code: a gate, garage or alarm code. claim: a promise, a price, or a statement that a treatment or product is safe, organic or always works.`;
-
-const failed = (text) => [{ text, at: null, until: null }];
 
 async function askPictures(frames) {
   const known = new Set(frames.map((frame) => frame.number));
@@ -84,7 +82,7 @@ async function checkPictures(frames) {
   const calls = [];
   for (let i = 0; i < frames.length; i += FRAMES_A_CALL) calls.push(askPictures(frames.slice(i, i + FRAMES_A_CALL)));
   const answers = await Promise.all(calls);
-  if (!answers.length || answers.includes(null)) return failed('Picture check did not run');
+  if (!answers.length || answers.includes(null)) return null;
   return seenProblems(answers.flat(), frames);
 }
 
@@ -110,7 +108,7 @@ function saidProblems(said, words) {
 
 async function checkWords(words, customer) {
   const inRange = (hit) => hit.first_word >= 1 && hit.last_word >= hit.first_word && hit.last_word <= words.length;
-  const usable = (json) => json?.headline?.trim() && json.caption?.trim() && Array.isArray(json.said) && json.said.every(inRange);
+  const written = (json) => json?.headline?.trim() && json.caption?.trim() && validateContent(`${json.headline}\n${json.caption}`, 'instagram').valid;
   const answer = await dispatchWithFallback(MODELS.TEXT_POLICIES.customerCopy, {
     system: WORDS_SYSTEM,
     text: words.map((word, i) => `${i + 1} ${word.text}`).join('\n'),
@@ -118,22 +116,23 @@ async function checkWords(words, customer) {
     jsonSchema: WORDS_SCHEMA,
     maxTokens: 2048,
     laneId: 'social_video_copy',
-  }, { validate: (res) => (usable(res?.json) ? null : 'bad_shape') });
-  const own = customerSaid(words, customer);
-  const spoken = validateContent(sentence(words), 'youtube').valid ? [] : [{ text: 'Price or promise said', at: null, until: null }];
-  if (!answer?.ok) return { headline: null, caption: null, problems: [...own, ...spoken, ...failed('Word check did not run')] };
+  }, { validate: ({ json }) => (written(json) && Array.isArray(json.said) && json.said.every(inRange) ? null : 'bad_shape') });
+  if (!answer?.ok) return null;
   const { headline, caption, said } = answer.json;
-  const claims = saidProblems(said, words);
-  const written = validateContent(`${headline}\n${caption}`, 'instagram').valid ? [] : failed('Caption makes a claim');
+  const missed = !said.length && !validateContent(sentence(words), 'youtube').valid;
   return {
-    headline: headline.trim(), caption: caption.trim(), problems: [...own, ...claims, ...(claims.length ? [] : spoken), ...written],
+    headline: headline.trim(),
+    caption: caption.trim(),
+    said: [...customerSaid(words, customer), ...saidProblems(said, words), ...(missed ? [{ text: 'Price or promise said', at: null, until: null }] : [])],
   };
 }
 
-// `frames` are { number, at, data } with `data` a base64 JPEG; `words` are timed on the same cut.
-async function checkVideo({ frames, words, customer }) {
-  const [seen, { headline, caption, problems }] = await Promise.all([checkPictures(frames), checkWords(words, customer)]);
-  return { headline, caption, problems: [...seen, ...problems] };
+// `frames` are { number, at, data } with `data` a base64 JPEG; `words` are timed on the same cut. `copy` is what the
+// word check answered for these words before: they do not change with a blur, so neither does what it found.
+// Null when a check did not run.
+async function checkVideo({ frames, words, customer, copy }) {
+  const [seen, wrote] = await Promise.all([checkPictures(frames), copy || checkWords(words, customer)]);
+  return seen && wrote && { ...wrote, seen };
 }
 
 module.exports = { checkVideo };
