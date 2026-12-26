@@ -1080,7 +1080,7 @@ postgres('payroll Mercury paychecks', () => {
       await poll(ctx.client, new Date('2026-09-22T12:00:00Z'));
       const bell = await trx('notifications').where({ recipient_type: 'admin', category: 'payroll' }).first();
       expect(bell).toBeTruthy();
-      expect(bell.metadata).toMatchObject({ dedupeKey: `payroll-pay:${row.id}:rejected`, area: 'Billing', who: 'person', severity: 'needs-you' });
+      expect(bell.metadata).toMatchObject({ dedupeKey: `payroll-pay:${row.id}:rejected`, area: 'Billing', who: 'person', severity: 'needs-you', ownerOnly: true });
       expect(bell.title).toMatch(/^Billing — /);
     });
   });

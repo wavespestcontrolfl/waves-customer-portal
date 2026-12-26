@@ -395,4 +395,18 @@ describe('tech-scorecard-siteone-use', () => {
         .rejects.toThrow(SiteOneProductUseError);
     });
   });
+
+  test('visits that share the name Mosquito Control Service read the list of their saved catalog key', () => {
+    const { resolveUsageRowsForVisit } = require('../services/tech-scorecard-siteone-use');
+    const usage = new Map(Object.entries({
+      'mosquito treatment - monthly plan': [{ product_id: 'monthly' }],
+      'mosquito treatment - seasonal plan': [{ product_id: 'seasonal' }],
+      'mosquito treatment - essential barrier': [{ product_id: 'barrier' }],
+      'mosquito treatment - igr': [{ product_id: 'igr' }],
+    }));
+    const products = (key) => resolveUsageRowsForVisit({ service_type: 'Mosquito Control Service', service_key_snapshot: key }, usage).map((row) => row.product_id);
+    expect(products('mosquito_monthly')).toEqual(['monthly']);
+    expect(products('mosquito_seasonal')).toEqual(['seasonal']);
+    for (const key of ['mosquito_one_time', 'mosquito_event', 'mosquito_misting_service', null]) expect(products(key)).toEqual(['barrier', 'igr']);
+  });
 });

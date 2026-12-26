@@ -6741,7 +6741,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
         <span class="plan-terms-detail">${planTermsNeutral ? 'Unused applications on the 12-month prepay plan are refunded on a prorated basis.' : 'On the 12-month prepay plan, cancel anytime and we refund every application you haven&rsquo;t used yet, prorated.'}</span>
       </li>` : ''}
       ${planTermsNeutral ? '' : `<li class="plan-terms-item">
-        <span class="plan-terms-term">Money-back guarantee</span>
+        <span class="plan-terms-term">90-day money-back guarantee</span>
         <span class="plan-terms-detail">If a covered problem comes back between visits, we re-treat free. If we can&rsquo;t solve it, we refund your most recent service payment.</span>
       </li>`}
     </ul>

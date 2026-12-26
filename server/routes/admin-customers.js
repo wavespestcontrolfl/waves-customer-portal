@@ -18,6 +18,7 @@ const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('..
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { sendCharts } = require('../services/chart-window');
 const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
@@ -3017,6 +3018,9 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
 // office messages (tech-messages.js).
 const isMessagesRecipientSearch = (req) => readsAllMessages(req) && req.query.suggest === '1' && Boolean(String(req.query.search || '').trim());
 
+// GET /api/admin/customers/charts?period=6m: the Dashboard tab
+router.get('/charts', requireAdmin, sendCharts('6m', (period) => require('../services/customer-charts').customerCharts(period)));
+
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {
   try {
@@ -4949,8 +4953,9 @@ const customerUpdateHandler = async (req, res, next) => {
       // transition. This retains the existing audit/lane behavior while
       // preventing a stale editor from auditing or messaging a transition
       // another request already committed.
-      changed.splice(0, changed.length, ...Object.keys(updates)
-        .filter((field) => committedBefore[field] !== committedAfter[field]));
+      changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
+      // What this save itself changed, for services/tech-customer-contact.js.
+      req.committedSave = { before: committedBefore, after: committedAfter };
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084
@@ -5152,6 +5157,10 @@ const customerUpdateHandler = async (req, res, next) => {
   }
 };
 router.put('/:id', requireAdmin, customerUpdateHandler);
+// Phone and email alone, also for a technician whose route the customer is on (services/tech-customer-contact.js).
+router.put('/:id/contact', (req, res, next) => {
+  require('../services/tech-customer-contact').saveContact(req, res, next, { save: customerUpdateHandler, isEmailLike }).catch(next);
+});
 
 // PUT /api/admin/customers/:id/notification-prefs
 //

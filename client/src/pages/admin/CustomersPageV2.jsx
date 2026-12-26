@@ -23,6 +23,8 @@ import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTabl
 import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { customerSlides } from "./customer-slides";
 import PageSwipe from "../../components/admin/PageSwipe";
 
 const NewCustomerDialog = lazyPanel(
@@ -251,12 +253,24 @@ function customerSectionFromLink(params) {
   return params.get("healthRisk") === "at_risk" ? "at_risk" : null;
 }
 
-const CUSTOMER_SECTION_KEYS = CUSTOMER_SECTIONS.map(({ key }) => key);
+// The charts are no list, so the table never saves them as its section.
+const CUSTOMER_TABS = [...CUSTOMER_SECTIONS, { key: "dashboard", label: "Dashboard" }];
+const CUSTOMER_TAB_KEYS = CUSTOMER_TABS.map(({ key }) => key);
+// The list stays read behind the charts. `pick` answers whether the tab picked is the charts.
+function useChartsTab(section) {
+  const [open, setOpen] = useState(false);
+  const pick = (key) => {
+    setOpen(key === "dashboard");
+    return key === "dashboard";
+  };
+  return { tab: open ? "dashboard" : section, pick, close: () => setOpen(false) };
+}
+
 function CustomerSections({ value, onChange }) {
   return (
     <Tabs value={value} onValueChange={onChange} className="mb-3">
       <TabList scrollable className="max-md:justify-center" aria-label="Customer lists">
-        {CUSTOMER_SECTIONS.map(({ key, label }) => <Tab key={key} value={key}>{label}</Tab>)}
+        {CUSTOMER_TABS.map(({ key, label }) => <Tab key={key} value={key}>{label}</Tab>)}
       </TabList>
     </Tabs>
   );
@@ -366,7 +380,7 @@ function directoryCounts({ totalCustomers: exact, approximateCount: suggested },
 }
 
 function CustomerDirectoryView({
-  preview, held, view, compact, count,
+  tab, preview, held, view, compact, count,
   totalCustomers,
   sortBy,
   sortDir,
@@ -386,6 +400,7 @@ function CustomerDirectoryView({
   loading,
   searchActive,
 }) {
+  if (tab === "dashboard") return <ChartsTab path="/admin/customers/charts" usual="6m" slides={customerSlides} />;
   return (
     view === "directory" && (
       <>
@@ -412,9 +427,7 @@ function CustomerDirectoryView({
           </Card>
         ) : filteredSorted.length === 0 ? (
           <Card>
-            {" "}
             <CardBody className="p-12 text-center">
-              {" "}
               <div className="text-14 text-ink-primary mb-1">
                 No customers found
               </div>{" "}
@@ -474,7 +487,7 @@ function CustomersWorkspacePage({
   overlays,
 }) {
   return (
-    <PageSwipe {...swipe} disabled={swipe.disabled || Boolean(selectedId)} sections={CUSTOMER_SECTION_KEYS} className={selectedId ? "h-full" : "min-h-[calc(100%-5rem)]"}>
+    <PageSwipe {...swipe} disabled={swipe.disabled || Boolean(selectedId)} sections={CUSTOMER_TAB_KEYS} className={selectedId ? "h-full" : "min-h-[calc(100%-5rem)]"}>
     <UiSurface density="comfortable" className={selectedId ? "c360-workspace-page" : "c360-directory-page"}>
       {selectedId ? (
         <Customer360Workspace
@@ -640,7 +653,7 @@ export default function CustomersPageV2() {
     sortBy,
     sortDir,
     page,
-    pageSize: selectedPageSize,
+    pageSize,
     visibleColumns,
   } = isMobile ? { ...tableState, ...PHONE_TABLE } : tableState;
   const setTableField = (field, value, { resetPage = true } = {}) => {
@@ -650,7 +663,8 @@ export default function CustomersPageV2() {
       ...(resetPage ? { page: 1, scrollTop: 0 } : {}),
     }));
   };
-  const setSearch = (value) => setTableField("search", value);
+  const charts = useChartsTab(section);
+  const setSearch = (value) => { charts.close(); setTableField("search", value); };
   // Staff's own choice drops the link that opened a list, so the list they chose stays.
   const leaveLinkedList = () => {
     if (!linkedSection) return;
@@ -658,6 +672,7 @@ export default function CustomersPageV2() {
     setSearchParams(withoutFilterLinks, { replace: true });
   };
   const chooseSection = (key) => {
+    if (charts.pick(key)) return;
     setTableField("section", key);
     leaveLinkedList();
   };
@@ -669,7 +684,6 @@ export default function CustomersPageV2() {
   }));
   const setSelectedPageSize = (value) => setTableField("pageSize", value);
   usePublishIntelligenceBarPageData({ customer_id: selected360Id });
-  const pageSize = selectedPageSize;
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -789,6 +803,7 @@ export default function CustomersPageV2() {
     const previous = linkedSectionRef.current;
     linkedSectionRef.current = linkedSection;
     if (linkedSection === previous) return;
+    charts.close();
     if (linkedSection) setTableState((current) => openLinkedList(current, linkedSection));
     else setTableField("section", "all");
   }, [linkedSection]);
@@ -843,10 +858,6 @@ export default function CustomersPageV2() {
       });
   const sorted = [...sortedExact, ...approximateCustomers];
 
-  // The server applies the list and the search before it
-  // counts and pages, so the sorted page is exactly what the count describes.
-  const filteredSorted = sorted;
-
   if (directory.initialLoad) {
     return (
       <div className="p-16 text-center text-ui-body text-ink-secondary">
@@ -864,7 +875,7 @@ export default function CustomersPageV2() {
 
   return (
     <CustomersWorkspacePage
-      selectedId={selected360Id} swipe={{ active: section, onSelect: chooseSection, disabled: !showSections }}
+      selectedId={selected360Id} swipe={{ active: charts.tab, onSelect: chooseSection, disabled: !showSections }}
       // The open record asks about its own draft before it calls either of these.
       onSelect={selectCustomer}
       onClose={() => selectCustomer(null, { replace: true })}
@@ -900,7 +911,6 @@ export default function CustomersPageV2() {
         </>
       }
     >
-      {/* ======================= HEADER ======================= */}
       <CustomersCommandHeader
         compact={compactDirectory}
         onAddCustomer={openAddCustomer}
@@ -915,10 +925,9 @@ export default function CustomersPageV2() {
         onSearchChange={setSearch}
         {...directoryOptions}
       />
-      {showSections && <CustomerSections value={section} onChange={chooseSection} />}</div>
-
-      {/* ======================= DIRECTORY ======================= */}
+      {showSections && <CustomerSections value={charts.tab} onChange={chooseSection} />}</div>
       <CustomerDirectoryView
+        tab={charts.tab}
         compact={compactDirectory}
         count={counts.list}
         preview={directory.preview} held={directory.held}
@@ -929,7 +938,7 @@ export default function CustomersPageV2() {
         handleSort={handleSort}
         error={error}
         loadCustomers={loadCustomers}
-        filteredSorted={filteredSorted}
+        filteredSorted={sorted}
         onOpenCustomerProfile={selectCustomer}
         onEmail={(email) => setEmailRequest({ email })}
         isAdmin={isAdmin}

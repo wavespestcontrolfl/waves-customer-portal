@@ -1123,6 +1123,7 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
 module.exports = {
   runLeadSpeedSlaAlarm,
   leadsForList,
+  loadOfficeCalendar,
   runUnsentDraftQuotesAlarm,
   settleUnsentDraftQuotesAlarm,
   selectOverdueDigitalLeads,

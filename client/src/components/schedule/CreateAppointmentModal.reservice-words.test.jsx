@@ -195,7 +195,7 @@ describe('mixed booking: words show only where they would be saved', () => {
     const fetcher = installFetch({ services: CATALOG });
     mount();
     await addLine('Search services', 'Quarterly', 'Quarterly Pest Control');
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     await addLine('Search to add service', 'Re-Service', 'Pest Re-Service');
     await waitFor(() => expect(suggestionCalls(fetcher)).toHaveLength(1));
     // The probe may have answered; the box still stays hidden because the

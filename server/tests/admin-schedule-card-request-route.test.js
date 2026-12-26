@@ -318,6 +318,22 @@ describe('Book at the Table (GATE_IN_PERSON_CARD)', () => {
     });
   });
 
+  test('availability: names the station visits a pest sheet finishes, by their own gates', async () => {
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).stationsWithPest;
+      try {
+        process.env.GATE_FINISH_PEST_AND_TERMITE = 'true';
+        expect(await read()).toEqual(['termite']);
+        process.env.GATE_FINISH_PEST_AND_BAIT = 'true';
+        expect(await read()).toEqual(['termite', 'rodent']);
+      } finally {
+        delete process.env.GATE_FINISH_PEST_AND_TERMITE;
+        delete process.env.GATE_FINISH_PEST_AND_BAIT;
+      }
+    });
+  });
+
   test('availability: gate off keeps the exact old body (no inPerson key)', async () => {
     stubTables({});
     await withServer(async (baseUrl) => {

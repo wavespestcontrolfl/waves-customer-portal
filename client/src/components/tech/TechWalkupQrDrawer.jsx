@@ -7,7 +7,7 @@ import { Share2 } from 'lucide-react';
 import { Button, Tab, TabList, TabPanel, Tabs } from '../ui';
 import { shareDocumentLink } from '../DocumentActionBar';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import { getAdminAuthToken } from '../../lib/adminAuth';
+import useWalkupSetup from '../../hooks/useWalkupSetup';
 import { currentReviewCodeUrl } from '../../lib/reviewCode';
 import { FindReviewCustomer, ReviewTextCompose, useReviewTextOn } from './ReviewTextPanel';
 import QuoteLinkTextScreen, { useQuoteLinkText } from './QuoteLinkTextScreen';
@@ -16,7 +16,6 @@ import './tech-field.css';
 
 export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
 const QR_NAVY = '#1b2c5b'; // --waves-navy in light mode; the code never changes with the theme
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BTN_CLASS = 'flex-1 !px-2 whitespace-nowrap !h-12 !min-h-[48px] !rounded-[10px] text-14 font-semibold';
 const TAB_CLASS = 'flex-1 min-h-[48px] !bg-transparent !border-0 !border-b-[3px] border-solid border-transparent aria-selected:!border-[var(--waves-ocean)]';
@@ -90,26 +89,6 @@ function CodePanel({ label, getUrl, shareTitle, branded = false, children }) {
       </div>
     </div>
   );
-}
-
-function useWalkupSetup(open) {
-  const [walkupSetup, setWalkupSetup] = useState(null);
-
-  useEffect(() => {
-    if (!open || typeof fetch !== 'function') return undefined;
-    let cancelled = false;
-    const token = getAdminAuthToken();
-    fetch(`${API_BASE}/tech/walkup-estimates/setup`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      cache: 'no-store',
-    })
-      .then((r) => (r.ok ? r.json() : { enabled: false }))
-      .then((d) => { if (!cancelled) setWalkupSetup(d?.enabled === true ? d : { enabled: false }); })
-      .catch(() => { if (!cancelled) setWalkupSetup({ enabled: false }); });
-    return () => { cancelled = true; };
-  }, [open]);
-
-  return walkupSetup;
 }
 
 // The code, then (staff only) a customer found by name, then the text to them.

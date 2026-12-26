@@ -307,7 +307,7 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
     });
   });
 
-  test('evaluateServiceMargins verifies both required mosquito mappings, recognizes Liquid Termite Perimeter in trenching, amortizes fixedCost, and flags missing revenue', () => {
+  test('evaluateServiceMargins verifies every product on the mosquito plan list, recognizes Liquid Termite Perimeter in trenching, amortizes fixedCost, and flags missing revenue', () => {
     const { inventoryCostFromRows: realInventoryCostFromRows } = require('../services/estimate-pricing-audit');
     const trenchingCogs = realInventoryCostFromRows('trenching', { homeSqFt: 2000 }, {
       available: true,
@@ -340,13 +340,13 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
     };
     const inventoryCostFromRows = (serviceKey) => {
       if (serviceKey === 'pest_control') return { status: 'ok', totalPerVisit: 10, fixedCost: 40, lines: [], warnings: [] };
-      // Only IGR mapped (Barrier missing!) -> MUST flag missingCogs on mosquito!
+      // Only one of the plan list's three products mapped -> MUST flag missingCogs on mosquito!
       if (serviceKey === 'mosquito') {
         return {
           status: 'ok',
           totalPerVisit: 3,
           fixedCost: 0,
-          lines: [{ serviceType: 'Mosquito Treatment - IGR', cost: 3, warning: null }],
+          lines: [{ serviceType: 'Mosquito Treatment - Monthly Plan', cost: 3, warning: null }],
           warnings: [],
         };
       }
@@ -364,7 +364,7 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
     expect(lowMargins.map((m) => m.serviceKey)).toEqual(['pest_control']);
     expect(lowMargins[0].materialCost).toBe(20);
     expect(missingCogs.map((m) => m.serviceKey)).toEqual(['mosquito', 'rodent_trapping', 'stinging']);
-    expect(missingCogs[0].missingServiceTypes).toEqual(['Mosquito Treatment - Essential Barrier']);
+    expect(missingCogs[0].missingServiceTypes).toEqual(['Mosquito Treatment - Monthly Plan']);
     expect(incompleteChecks.map((c) => c.serviceKey)).toEqual(['bora_care']);
   });
 
@@ -385,10 +385,7 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
       totalPerVisit: 10,
       fixedCost: 0,
       lines: serviceKey === 'mosquito'
-        ? [
-          { serviceType: 'Mosquito Treatment - Essential Barrier', cost: 6, warning: null },
-          { serviceType: 'Mosquito Treatment - IGR', cost: 4, warning: null },
-        ]
+        ? [5, 3, 2].map((cost) => ({ serviceType: 'Mosquito Treatment - Monthly Plan', cost, warning: null }))
         : [{ serviceType: serviceKey, cost: 10, warning: null }],
       warnings: [],
     });
@@ -447,10 +444,7 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
       totalPerVisit: 5,
       fixedCost: 0,
       lines: serviceKey === 'mosquito'
-        ? [
-          { serviceType: 'Mosquito Treatment - Essential Barrier', cost: 3, warning: null },
-          { serviceType: 'Mosquito Treatment - IGR', cost: 2, warning: null },
-        ]
+        ? [3, 1, 1].map((cost) => ({ serviceType: 'Mosquito Treatment - Monthly Plan', cost, warning: null }))
         : [],
       warnings: [],
     });

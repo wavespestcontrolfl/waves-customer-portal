@@ -91,6 +91,12 @@ async function joinPestReport({ body, record, notes, findingsType, payLinkOwed, 
   }
 }
 
+/** Joins a finished visit to the stop's reports: a bait station section on the pest report, then the stop's one text. */
+async function joinReports(input, conn) {
+  const alreadyTold = await joinPestReport(input, conn);
+  return require('./stop-reports').joinStop({ ...input, alreadyTold }, conn);
+}
+
 // Every section's record a pest report names, in the order it prints them.
 function joinedSections(service) {
   const notes = parseJsonObject(service?.structured_notes);
@@ -146,4 +152,4 @@ function joinedStationMap(service) {
 const finishWithPestOffered = (profile) => sectionLive(profile?.findingsType)
   && require('./visit-station-facts').stationFastCompleteEnabled(profile);
 
-module.exports = { joinPestReport, reportSections, joinedSections, joinedStationMap, finishWithPestOffered };
+module.exports = { joinReports, joinPestReport, reportSections, joinedSections, joinedStationMap, finishWithPestOffered };
