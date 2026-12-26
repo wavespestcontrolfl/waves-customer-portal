@@ -35,7 +35,7 @@ async function verifyCustomerMobilePortal(page, ctx) {
     [`${baseUrl}/`, 'customer /', () => page.getByText("Today's visit", { exact: true }).waitFor()],
     [`${baseUrl}/?tab=visits`, 'customer visits', () => page.getByRole('button', { name: 'Upcoming', exact: true }).waitFor()],
     [`${baseUrl}/?tab=billing`, 'customer billing', () => page.locator('#billing-payment-methods').waitFor()],
-    [`${baseUrl}/?tab=plan`, 'customer plan', () => page.getByText('Account Options', { exact: true }).waitFor()],
+    [`${baseUrl}/?tab=plan`, 'customer plan', () => page.getByRole('button', { name: 'Cancel plan', exact: true }).waitFor()],
   ]) {
     await page.goto(tabUrl);
     await waitForTab();
