@@ -75,7 +75,7 @@ export function groupPeople({ leads, openLeads = [], found, estimates }) {
   });
   return [...people.values()].filter((p) => p.shown).map(({ shown, ...person }) => {
     const estimate = mainEstimate(person.estimates, foundIds);
-    return { ...person, estimate, last: lastEvent(person.lead, estimate) };
+    return { ...person, estimate, last: lastEvent(person.lead, person.estimates) };
   });
 }
 
@@ -104,7 +104,6 @@ const outcomeWord = (key) => CALL_OUTCOMES.find((o) => o.key === key)?.label;
 const helpWord = (key) => (Object.hasOwn(STILL_DECIDING_HELP, String(key)) ? STILL_DECIDING_HELP[key] : null);
 
 function estimateEvents(e) {
-  if (!e) return [];
   const help = helpWord(e.stillDeciding?.reason);
   const outcome = outcomeWord(e.lastCallOutcome?.outcome);
   return [
@@ -132,10 +131,10 @@ function leadEvents(lead) {
   ];
 }
 
-/** What happened last, with its date and time: "Sent Dec 21, 11:30 AM, not opened". A time still ahead is not an event. */
-export function lastEvent(lead, estimate, now = Date.now()) {
+/** What happened last with a person, on any of their estimates, with its date and time: "Sent Dec 21, 11:30 AM, not opened". A time still ahead is not an event. */
+export function lastEvent(lead, estimates, now = Date.now()) {
   let last = { at: 0, text: "" };
-  for (const [stamp, say] of [...leadEvents(lead), ...estimateEvents(estimate)]) {
+  for (const [stamp, say] of [...leadEvents(lead), ...estimates.flatMap(estimateEvents)]) {
     const at = time(stamp);
     if (at && at <= now && at >= last.at) last = { at, text: say(eventTime(at)) };
   }

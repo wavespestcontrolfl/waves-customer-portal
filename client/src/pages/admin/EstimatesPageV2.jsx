@@ -217,6 +217,12 @@ async function fetchEstimateAnalyticsRows() {
   };
 }
 
+// The estimate a link asks for, archived or not, with every live one: its person may have another out.
+async function fetchLinkedEstimateRows(id) {
+  const [linked, live] = await Promise.all([fetchEstimatePipelineRows("all", id), fetchEstimateAnalyticsRows()]);
+  return { rows: linked.rows.length ? mergeEstimateRows(linked.rows, live.rows) : [], truncated: linked.truncated };
+}
+
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
@@ -1753,8 +1759,8 @@ function useEstimateRows(filter, selectedId) {
       setError(null);
     }
     const loadFilter = activeFilterRef.current;
-    const ownRead = selectedId || loadFilter === "archived";
-    (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedId) : fetchEstimateAnalyticsRows())
+    const read = loadFilter === "archived" ? () => fetchEstimatePipelineRows(loadFilter) : fetchEstimateAnalyticsRows;
+    (selectedId ? fetchLinkedEstimateRows(selectedId) : read())
       .then(({ rows, truncated: capped }) => {
         if (!current()) return;
         setLoadedKind(loadFilter === "archived" ? "archived" : "open");
@@ -1933,7 +1939,7 @@ function useEstimateDesk({ search, selectedId }) {
   const actionLocks = useActionLocks();
   const { call, ...saveRow } = useEstimateSaves({ confirm, notify: setNotice, refreshEstimates, actionLocks });
   const found = useMemo(
-    () => (selectedId ? estimates : findEstimates(estimates, search, typed, callOutcomes)),
+    () => (selectedId ? estimates.filter((e) => String(e.id) === selectedId) : findEstimates(estimates, search, typed, callOutcomes)),
     [selectedId, estimates, search, typed, callOutcomes],
   );
   const send = async (e) => {
@@ -1960,7 +1966,7 @@ function useEstimateDesk({ search, selectedId }) {
   return {
     on, found, estimates, typed, failed: Boolean(error), held, blank, error, truncated, saves,
     loaded: !loading,
-    selectedLeadId: selectedId ? estimates[0]?.leadId : null,
+    selectedLeadId: selectedId ? found[0]?.leadId : null,
     dialogs: (
       <>
         {confirmDialog}

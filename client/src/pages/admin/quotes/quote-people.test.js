@@ -59,7 +59,7 @@ describe("what happened last", () => {
     [{}, { lastCallOutcome: { outcome: "no_answer", at: "2026-12-25T14:42:00Z" } }, "No answer, Dec 25, 9:42 AM"],
     [{}, { lastCalledAt: "2027-01-05T14:42:00Z" }, "Sent Dec 21, 11:30 AM, not opened"], // a time still ahead has not happened
   ])("%j %j reads %s", (l, e, text) => {
-    expect(lastEvent(lead("l1", l), e && estimate("e1", e), now).text).toBe(text);
+    expect(lastEvent(lead("l1", l), e ? [estimate("e1", e)] : [], now).text).toBe(text);
   });
 });
 
@@ -70,6 +70,14 @@ it("orders by what happened last, by amount when asked, and Call today by who wa
   expect(keys({ list: "all" })).toEqual(["new", "old"]);
   expect(keys({ list: "all", sort: "amount-desc" })).toEqual(["old", "new"]);
   expect(keys({ list: "call_today" })).toEqual(["old", "new"]);
+});
+
+it("says and orders by the latest event on any of a person's estimates", () => {
+  const [older, newer] = [estimate("older", { customerId: "c1", createdAt: "2026-12-01T15:00:00Z", viewedAt: "2026-12-23T15:00:00Z" }), estimate("newer", { customerId: "c1", createdAt: "2026-12-10T15:00:00Z" })];
+  const other = estimate("other", { customerId: "c2", sentAt: "2026-12-22T15:00:00Z" });
+  const people = orderPeople(groupPeople({ leads: [], found: [older, newer, other], estimates: [older, newer, other] }));
+  expect(people.map((p) => p.estimate.id)).toEqual(["newer", "other"]);
+  expect(people[0].last.text).toMatch(/^Opened/);
 });
 
 it("puts the next step first and history last", () => {

@@ -318,19 +318,20 @@ it("Won and Lost on a row are the estimate's own, and a lead is won or lost with
   expect(requests[1].body).toEqual({ reason: "price", seen_status: "estimate_sent", seen_updated_at: lead.updated_at });
 });
 
-it("keeps the lead open when the person has another estimate out", async () => {
+it.each(["", "?tab=estimates&selectedQuote=two-1"])("keeps the lead open when the person has another estimate out %s", async (query) => {
   const lead = { id: "lead-1", first_name: "Lead", last_name: "Customer", status: "estimate_sent", updated_at: "2026-12-20T12:00:00Z", customer_id: "c1" };
-  listRows = [quote("two-1", "Lead Customer", { customerId: "c1" }), quote("two-2", "Lead Customer", { customerId: "c1", createdAt: ago(9 * DAY) })];
+  listRows = [quote("two-1", "Lead Customer", { customerId: "c1", leadId: "lead-1" }), quote("two-2", "Lead Customer", { customerId: "c1", createdAt: ago(9 * DAY) })];
   const serve = globalThis.fetch.getMockImplementation();
   globalThis.fetch.mockImplementation(async (url, init = {}) => (
     String(url).includes("/admin/leads?") ? response({ leads: [lead], total: 1 }) : serve(url, init)));
-  const { container } = renderPage(1440);
+  const { container } = renderPage(1440, query);
+  await waitFor(() => expect(container.querySelector('[data-person="lead:lead-1"]')).not.toBeNull());
   fireEvent.change(await screen.findByRole("combobox", { name: "Stage for Lead Customer" }), { target: { value: "lost" } });
   fireEvent.click(await screen.findByLabelText("Too expensive"));
+  const before = listReads();
   fireEvent.click(screen.getByRole("button", { name: "Lost" }));
-  await waitFor(() => expect(requests).toHaveLength(1));
-  await waitFor(() => expect(screen.queryByLabelText("Too expensive")).toBeNull());
-  expect(requests[0].path).toBe("/api/admin/estimates/two-1");
+  await waitFor(() => expect(listReads()).toBeGreaterThan(before)); // read again once everything is saved
+  expect(requests.map((r) => r.path)).toEqual(["/api/admin/estimates/two-1"]);
   expect(container.querySelectorAll("[data-person]")).toHaveLength(1);
 });
 
