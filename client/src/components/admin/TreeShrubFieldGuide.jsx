@@ -222,7 +222,7 @@ function StopGuide({ guide, safetyRules, products }) {
   return <div className={`${ROOT} ${TEXT.tech}`} data-testid="tree-shrub-field-guide">
     <p className="text-18 font-medium">{guide.month} · {guide.title}</p>
     {guide.dont.length > 0 && <section className="mt-3 rounded-md bg-zinc-50 p-3">
-      <h3 className={`${title} mb-1`}><span className="text-alert-fg mr-2" aria-hidden="true">●</span>Don’t</h3>
+      <h3 className={`${title} mb-1`}><span className="text-alert-fg">Don’t</span></h3>
       <ul className="list-disc pl-5 space-y-1">{guide.dont.map(line => <li key={line}>{line}</li>)}</ul>
     </section>}
     {hasTankAmount(guide) && <MixSize guide={guide} tank={tank} setTank={setTank} labelClass={LABEL.tech} />}
@@ -278,7 +278,7 @@ function MonthGuide({ guide, safetyRules, products }) {
         </div>;
       })}
     </section>)}
-    {guide.dont.length > 0 && <section className="mb-6"><h3 className={`${labelClass} mb-2`}><span className="text-alert-fg mr-2" aria-hidden="true">●</span>Don’t</h3><ul className="space-y-1">{guide.dont.map(line => <li key={line}>{line}</li>)}</ul></section>}
+    {guide.dont.length > 0 && <section className="mb-6"><h3 className={`${labelClass} mb-2`}><span className="text-alert-fg">Don’t</span></h3><ul className="space-y-1">{guide.dont.map(line => <li key={line}>{line}</li>)}</ul></section>}
     {guide.palmChart.length > 0 && <PalmChart rows={guide.palmChart} labelClass={labelClass} />}
     {guide.palmTypes && <PalmTypes palmTypes={guide.palmTypes} labelClass={labelClass} />}
     {safetyRules.length > 0 && <section aria-label="Program safety rules" className="mt-5 border-t border-hairline border-b-0 border-x-0 border-solid border-zinc-200 pt-4">

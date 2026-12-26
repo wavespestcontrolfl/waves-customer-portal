@@ -87,7 +87,7 @@ export function gallonsPatches(rows, row, each, patch) {
   return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
 }
 
-export const LEVEL_NAMES = ['Low', 'Moderate', 'High'];
+export const LEVEL_NAMES = ['Low', 'Medium', 'High'];
 
 // Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
 function strengthPatch(row, amount) {
