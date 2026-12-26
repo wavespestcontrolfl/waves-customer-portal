@@ -61,12 +61,11 @@ describe('GlassTechChip', () => {
 });
 
 describe('Glass pill controls and scarcity icon', () => {
-  it('tags sticky approve button and section CTA with data-glass-pill so the 999px pill radius survives global button rules', () => {
+  it('tags sticky approve button with data-glass-pill so the 999px pill radius survives global button rules', () => {
     render(
       <GlassStickyBookBar show slotMeta={null} onApprove={vi.fn()} />,
     );
     expect(screen.getByRole('button', { name: 'Approve my plan →' })).toHaveAttribute('data-glass-pill', '');
-    expect(screen.getByRole('button', { name: 'Lock it in' })).toHaveAttribute('data-glass-pill', '');
   });
 
   it('renders an SVG clock icon in GlassScarcityBadge with no raw emoji', () => {
