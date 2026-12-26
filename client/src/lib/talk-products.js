@@ -1,11 +1,13 @@
 // client/src/lib/talk-products.js
 //
-// The talk-first pest Complete sheet (owner 2026-12-26): it opens with no products, the technician says what was used, and
-// the list fills in. Pure helpers: what "the usual" means, and which house-mix rows the words bring.
+// The talk-first pest Complete sheet (owner 2026-12-26): it opens on the usual mix, the technician says what was used, and
+// the list follows the words. Pure helpers: what "the usual" means, and which house-mix rows the words bring or take off.
 //
 //   - "the usual" is the whole house mix, less Taurus at a home already at its yearly limit;
 //   - a house-mix product that is named comes sized for the home's linear feet, unless an amount was said for it;
 //   - Crosscheck is mixed with the surfactant, so naming Crosscheck brings it. Taurus alone never does;
+//   - the mix the sheet or the words put on (`fromMix`) follows the note: words that name part of it, or say the usual was not
+//     done, take the rest back off;
 //   - nothing else is ever added.
 import { PEST_DEFAULT_MIX, pestDefaultMixSelections } from './pest-default-mix';
 import { applyPropertySizedPestRows } from './fast-complete-dosage';
@@ -23,6 +25,17 @@ const FEET_RE = /\b(?:linear|square)(?:\s+(?:linear|square))*\s+f(?:ee|oo)t(?:ag
 const FILLER_RE = /\b(?:i|we|it|a|an|and|the|our|my|did|do|used|using|sprayed|spray|treated|put|down|applied|applying|based|on|by|from|of|with|for|to|as|home|house|homes|whole|around|outside|exterior|perimeter|mix|treatment|service|products?|today|same|all)\b|[^a-z0-9]+/gi;
 
 const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+/);
+
+// "Didn't do the usual", "the usual was not used". "Will do the usual next visit" says nothing of today, and "didn't see the
+// usual spiders" nothing of the mix.
+const USUAL_THING_RE = /^\s+(?!(?:mix|spray|treatment|outside|exterior|perimeter|service|products?|was|were|is|did|had|today|this|because|since|as|so|and|but|at|on|due)\b|\w+n['’]?t\b)\w/i;
+function saysNoUsualMix(note) {
+  return sentencesOf(note).some((sentence) => {
+    const match = USUAL_RE.exec(sentence);
+    return !!match && !USUAL_THING_RE.test(sentence.slice(match.index + match[0].length)) && !OTHER_VISIT_RE.test(sentence.replace(SAME_AS_LAST_RE, ''))
+      && (NOT_BEFORE_RE.test(sentence.slice(0, match.index)) || NOT_AFTER_RE.test(sentence.slice(match.index + match[0].length)));
+  });
+}
 
 /** True when the note says the usual mix went down on this visit. "Didn't do the usual" does not. */
 export function saysUsualMix(note) {
@@ -88,7 +101,7 @@ function isAnswered(heard, usual, leftOut) {
 }
 
 /** What every other visit gets: the words bring nothing along, and a picked product is the sheet's own row. */
-export const NO_TALK = { on: false, usual: () => [], rowFor: () => null, pick: () => null, rules: (fill, note, rows) => ({ ...fill, kept: rows, dropped: [] }), planCtx: (ctx) => ctx };
+export const NO_TALK = { on: false, rowFor: () => null, pick: () => null, rules: (fill, note, rows) => ({ ...fill, kept: rows, dropped: [] }), planCtx: (ctx) => ctx };
 
 const mixKeyOf = (name) => PEST_DEFAULT_MIX.find(({ pattern }) => pattern.test(String(name || '').trim()))?.key || null;
 
@@ -124,6 +137,13 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const contradicted = rows.filter((row) => row.active !== false && !said.has(id(row.productId)) && without(id(row.productId)));
   // An amount the technician set by hand is theirs: that one is asked about.
   const dropped = contradicted.filter((row) => !row.amountPicked).map((row) => id(row.productId));
+  // Words that name what was used replace the mix on the sheet; a note that names none of it leaves it there.
+  const named = products.some((product) => keyOf.has(id(product.productId)));
+  const crosscheckSaid = [...said].some((key) => keyOf.get(key) === 'crosscheck');
+  const stands = (row) => said.has(id(row.productId)) || row.amountPicked || (crosscheckSaid && mixKeyOf(row.name) === 'surfactant');
+  if (!usual && (named || saysNoUsualMix(note))) {
+    dropped.push(...rows.filter((row) => row.fromMix && row.active !== false && !stands(row)).map((row) => id(row.productId)).filter((key) => !dropped.includes(key)));
+  }
   const bring = (row) => {
     const key = id(row.productId);
     if (said.has(key) || onSheet.has(key) || without(key)) return;
