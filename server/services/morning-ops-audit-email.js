@@ -19,6 +19,8 @@ const { isInternalEmailRecipient } = require('../utils/internal-email-recipients
 const { etDateString, formatETDayDate, formatETTime } = require('../utils/datetime-et');
 const { runMorningOpsChecks } = require('./morning-ops-audit-checks');
 const { alertAuditLines } = require('./morning-ops-alert-audit');
+const { agentAuditLines } = require('./morning-ops-agent-audit');
+const { emailTitle: lsaTitle } = require('./ads/lsa-simulation');
 const { loadNightWorkerLines } = require('./night-worker-lines');
 
 const SEND_MARKER_KEY = 'morning-ops-audit-email';
@@ -142,12 +144,13 @@ function formatBacklogLine({ isDay1, oldBacklogCount, oldBacklogDollars }) {
   return `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})${dollars}`;
 }
 
-function buildSubject({ brokenCount, surfacedCount, totalDollars, nowDate }) {
+function buildSubject({ brokenCount, surfacedCount, totalDollars, missedAgents = 0, nowDate }) {
   const dayLabel = formatETDayDate(nowDate).replace(',', '');
   let raw;
   if (brokenCount > 0) raw = `CHECK BROKE · ${brokenCount} failed · ${dayLabel}`;
   else if (surfacedCount > 0 && totalDollars > 0) raw = `FIX ${surfacedCount} · ${fmtDollars(totalDollars)} open · ${dayLabel}`;
   else if (surfacedCount > 0) raw = `FIX ${surfacedCount} · ${dayLabel}`;
+  else if (missedAgents > 0) raw = `DID NOT RUN · ${missedAgents} agent${missedAgents === 1 ? '' : 's'} · ${dayLabel}`;
   else raw = `OK · 0 new issues · ${dayLabel}`;
   return raw.length <= 45 ? raw : raw.slice(0, 45);
 }
@@ -188,31 +191,32 @@ function renderLinesBlock(title, lines, color = '#0f172a') {
   };
 }
 
-function renderQuietBody(subject, backlogLine, footerLine, lsaSimulation = [], alertAudit = []) {
-  const blocks = [renderLinesBlock('ALERTS AND REPLIES', alertAudit), renderLinesBlock('LSA SIMULATION', lsaSimulation)];
+function renderQuietBody({ subject, backlogLine, footerLine, agentAudit, alertAudit, lsaSimulation, lsaHeading }) {
+  const blocks = [renderLinesBlock('AGENTS', agentAudit), renderLinesBlock('ALERTS AND REPLIES', alertAudit), renderLinesBlock(lsaHeading, lsaSimulation)];
   const recapBlock = { text: blocks.flatMap((b) => b.text), html: blocks.flatMap((b) => b.html) };
   const text = [subject, ...recapBlock.text, ...(backlogLine ? ['', backlogLine] : []), ...(recapBlock.text.length ? [''] : []), footerLine].join('\n');
   const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${recapBlock.html.join('\n')}${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
   return { text, html };
 }
 
-function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, agentAudit, alertAudit, lsaSimulation, lsaHeading, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
   const base = portalUrl();
   const blocks = [
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
     renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
     renderSection('STILL OPEN', stillOpen, stillOpen.length, base),
-    renderLinesBlock('LSA SIMULATION', lsaSimulation),
+    renderLinesBlock(lsaHeading, lsaSimulation),
     renderLinesBlock('FRIDAY SUPPLIES', fridaySupplies),
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
   ];
+  const agents = renderLinesBlock('AGENTS', agentAudit);
   const audit = renderLinesBlock('ALERTS AND REPLIES', alertAudit);
   const night = renderLinesBlock('NIGHT WORKER: READY FOR YOU (nothing was sent)', nightLines);
   const textParts = [
     subject, ...night.text, ...blocks[0].text, ...blocks[1].text, ...blocks[2].text,
     ...(oldestHoldLine ? ['', oldestHoldLine] : []),
-    ...audit.text, ...blocks[3].text, ...blocks[4].text, ...blocks[5].text, ...blocks[6].text,
+    ...agents.text, ...audit.text, ...blocks[3].text, ...blocks[4].text, ...blocks[5].text, ...blocks[6].text,
     ...(backlogLine ? ['', backlogLine] : []), '', footerLine,
   ];
   const htmlParts = [
@@ -220,19 +224,22 @@ function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, ol
     `<p style="margin:0 0 12px;font-size:18px;"><strong>${esc(subject)}</strong></p>`,
     ...night.html, ...blocks[0].html, ...blocks[1].html, ...blocks[2].html,
     ...(oldestHoldLine ? [`<p style="margin:14px 0;padding:10px 12px;background:#fef3c7;border-left:4px solid #d97706;"><strong>${esc(oldestHoldLine)}</strong></p>`] : []),
-    ...audit.html, ...blocks[3].html, ...blocks[4].html, ...blocks[5].html, ...blocks[6].html,
+    ...agents.html, ...audit.html, ...blocks[3].html, ...blocks[4].html, ...blocks[5].html, ...blocks[6].html,
     ...(backlogLine ? [`<p style="margin:16px 0 4px;font-size:14px;color:#475569;">${esc(backlogLine)}</p>`] : []),
     `<p style="margin:6px 0 0;font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`,
   ];
   return { text: textParts.join('\n'), html: htmlParts.join('\n') };
 }
 
+const metaOf = (checks, key) => checks.find((c) => c.key === key)?.meta || {};
+
 function extractMetaLines(checks, isFriday, nowDate) {
-  const oldestHoldLine = formatHoldLine(checks.find((c) => c.key === 'holds_promises_comms')?.meta?.oldestHold, nowDate);
-  const lsaSimulation = checks.find((c) => c.key === 'ads_and_leads')?.meta?.lsaSimulation || [];
-  const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
-  const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
-  return { oldestHoldLine, alertAudit: alertAuditLines(checks), lsaSimulation, fridaySupplies, fridayHygiene };
+  const oldestHoldLine = formatHoldLine(metaOf(checks, 'holds_promises_comms').oldestHold, nowDate);
+  const lsaSimulation = metaOf(checks, 'ads_and_leads').lsaSimulation || [];
+  const fridaySupplies = isFriday ? (metaOf(checks, 'friday_supplies_audit').lines || []) : [];
+  const fridayHygiene = isFriday ? (metaOf(checks, 'friday_bell_ads_hygiene').lines || []) : [];
+  const missedAgents = metaOf(checks, 'agents_missed').missed || 0;
+  return { oldestHoldLine, missedAgents, agentAudit: agentAuditLines(checks), alertAudit: alertAuditLines(checks), lsaSimulation, lsaHeading: lsaTitle(nowDate), fridaySupplies, fridayHygiene };
 }
 
 const SEEN_LIST_BROKE = { key: 'seen_items', label: 'What you have already seen', ok: false, error: 'not readable, so everything open is listed', items: [], meta: {} };
@@ -247,14 +254,14 @@ function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDi
   const adamAll = surfaced.filter((i) => i.bucket === 'adam');
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
-  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, nowDate });
-  const { oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
+  const { oldestHoldLine, fridaySupplies, fridayHygiene, missedAgents, ...sections } = extractMetaLines(checks, isFriday, nowDate);
+  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, missedAgents, nowDate });
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
-  const isQuiet = !nightLines.length && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
+  const isQuiet = !nightLines.length && !missedAgents && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
-    ? renderQuietBody(subject, backlogLine, footerLine, lsaSimulation, alertAudit)
-    : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, alertAudit, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+    ? renderQuietBody({ subject, backlogLine, footerLine, ...sections })
+    : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine, ...sections });
   const shownKeys = [...adamAll.slice(0, MAX_PER_BUCKET), ...officeAll.slice(0, MAX_PER_BUCKET)].flatMap(seenKeysOf);
   const priorSeen = Array.isArray(priorState?.seenKeys) ? priorState.seenKeys : [];
   const activeKeySet = new Set(allItems.flatMap(seenKeysOf));

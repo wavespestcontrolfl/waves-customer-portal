@@ -961,7 +961,7 @@ function mapV1ToLegacyShape(v1Result) {
         minimumAfterDiscountPerVisit: t.minimumAfterDiscountApplied ? t.minimumAfterDiscountPerVisit : null,
         bermudaSuppressionPerApp: t.bermudaSuppressionPerApp ?? null,
         margin: t.costFloorDetails && Number(t.annual) > 0
-          ? Math.round((1 - (t.costFloorDetails.annualCost + (Number(t.bermudaRemovalAnnualCost) || 0)) / t.annual) * 1000) / 1000
+          ? Math.round((1 - ((t.costFloorDetails.reportedCost ?? t.costFloorDetails).annualCost + (Number(t.bermudaRemovalAnnualCost) || 0)) / t.annual) * 1000) / 1000
           : null,
       },
     }));
@@ -1072,8 +1072,7 @@ function mapV1ToLegacyShape(v1Result) {
 
   // Mosquito → R.mq, R.mqMeta
   if (mqLI) {
-    const selectedIndex = (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier);
-    let ri = selectedIndex >= 0 ? selectedIndex : 0;
+    const ri = Math.max(0, (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier));
     R.mq = (mqLI.tiers || []).map((t, i) => {
       const selected = !!(t.isSelected ?? t.selected);
       const recommended = !!(t.isRecommended ?? t.recommended);
@@ -1099,7 +1098,9 @@ function mapV1ToLegacyShape(v1Result) {
       tierWasForced: !!mqLI.tierWasForced,
       recommendationReasons: Array.isArray(mqLI.recommendationReasons) ? mqLI.recommendationReasons : [],
       addOns: mqLI.addOns || null,
-      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat']),
+      // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
+      finalMargin: mqLI.finalMargin,
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'belowMarginFloor']),
       ri,
     };
   }

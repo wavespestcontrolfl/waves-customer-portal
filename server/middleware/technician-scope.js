@@ -54,6 +54,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // Access codes of one assigned visit (owner 2026-10-05); the route pins the
   // technician to their own visit. Every other access-codes route is admin-only.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/access-codes\/visits\/[^/]+$/ },
+  // The clip a technician adds on Complete service, on their own visit (the router scopes it).
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST', 'DELETE'], pattern: /^\/api\/admin\/social-videos\/visits\/[^/]+\/clip(\/.*)?$/ },
   // Schedule > Reports: past service reports of EVERY customer, read-only (owner 2026-12-20, "Yes, every
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },

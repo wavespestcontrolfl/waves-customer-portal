@@ -121,6 +121,12 @@ const PREVIEW_ENDINGS = {
 };
 
 // The sheets' fake admin API.
+let clip = null;
+async function socialClip({ method, body }) {
+  if (method === 'POST') { await wait(1200); clip = { id: 'clip-preview', url: URL.createObjectURL(body), removable: true }; }
+  if (method === 'DELETE') clip = null;
+  return { clip };
+}
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
@@ -141,6 +147,7 @@ async function request(path, options = {}) {
   return {};
 }
 
+const previewRequest = (path, options = {}) => (path.includes('/social-videos/') ? socialClip(options) : request(path, options));
 // The container's own reads go through adminFetch (window.fetch); answer them locally.
 const MEMBERS = [
   { id: LAWN_ID, serviceType: 'Every 6 Weeks Lawn Care Service', status: 'confirmed', requiresForm: true },
@@ -169,7 +176,7 @@ function Preview() {
   return (
     <FastCompleteSheet
       service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true }}
-      request={request}
+      request={previewRequest}
       operatorId="preview-op"
       voiceFillEnabled
       onClose={() => setClosed('Closed.')}

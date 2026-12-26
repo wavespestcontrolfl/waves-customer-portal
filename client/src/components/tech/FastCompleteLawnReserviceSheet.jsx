@@ -717,7 +717,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
               <Chip disabled={locked} key={label} label={label} pressed={form.condition === label} onClick={() => setField('condition', label)} />
             ))}
           </ChoiceSection>
-          <CloseoutExtras wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} clip={{ service, request, locked }} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}

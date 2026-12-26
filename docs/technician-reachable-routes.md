@@ -329,6 +329,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/sms-templates` | admin-sms-templates |
 | GET | `/api/admin/sms-templates/:id` | admin-sms-templates |
 | GET | `/api/admin/sms-templates/:templateKey/variants` | admin-sms-templates |
+| GET | `/api/admin/social-videos/visits/:visitId/clip` | admin-social-videos |
+| POST | `/api/admin/social-videos/visits/:visitId/clip` | admin-social-videos |
+| DELETE | `/api/admin/social-videos/visits/:visitId/clip/:id` | admin-social-videos |
 | GET | `/api/admin/technicians` | index.js |
 | GET | `/api/admin/timetracking` | admin-timetracking |
 | GET | `/api/admin/timetracking/technicians` | admin-timetracking |
