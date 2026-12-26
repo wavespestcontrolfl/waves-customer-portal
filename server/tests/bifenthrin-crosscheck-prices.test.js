@@ -5,7 +5,6 @@
 process.env.NODE_ENV = 'test';
 
 const { pricePreSlabTermiticide, priceTrenching, pricePestControl } = require('../services/pricing-engine/service-pricing');
-const constants = require('../services/pricing-engine/constants');
 
 const SLABS = [3000, 3500, 4500, 6832, 10000, 13500];
 const preslab = (sqft, productKey) => pricePreSlabTermiticide({ slabSqFt: sqft }, { productKey }).price;
