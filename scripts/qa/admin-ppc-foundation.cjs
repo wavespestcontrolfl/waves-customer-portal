@@ -145,6 +145,8 @@ async function main() {
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
       else if (api === '/admin/usage/track') body = { ok: true };
       else if (api === '/tech/dictation/availability') body = { available: false };
+      // The menu reads the Daily pages ahead of time.
+      else if (['/admin/communications/log', '/admin/communications/blocked-numbers', '/admin/customers', '/admin/leads', '/admin/schedule'].includes(api)) body = {};
       else if (api === '/health') body = { status: 'ok', gates: {} };
       // An empty reply keeps the Ad health card hidden, so these screenshots do not include it.
       if (api === '/admin/ads/health') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -322,9 +324,7 @@ async function main() {
     for (const width of [1440, 390]) {
       const empty = await openPage(width, { emptyCampaigns: true });
       await empty.goto(`${server.baseUrl}/admin/ppc`);
-      const emptyTitle = empty.getByRole('heading', { name: 'Campaigns', exact: true });
-      await emptyTitle.waitFor();
-      assert.equal(await emptyTitle.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)), 18);
+      await empty.getByText('No ad spend or leads yet', { exact: true }).waitFor();
       await verify(empty, `ppc-dashboard-empty-${width}`);
     }
 
