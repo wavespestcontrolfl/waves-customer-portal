@@ -637,7 +637,7 @@ const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|bo
 const TOLD_NOT_TO = new RegExp(`\\b(?:not|don t|dont|didn t|never|won t|can t|shouldn t|wouldn t|no need to)(?: (?:you|to|ever|even|please|go|going|gonna|ahead|and|want|need|have|like|let|supposed|us|me|him|her|them|anyone)){0,8} ${ACTS}\\b`);
 const ONLY_IF = /\b(?:if|unless|whether)\b/;
 // "I should have pushed her visit", "I almost canceled it": told, not asked.
-const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
+const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
 // Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
 const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;

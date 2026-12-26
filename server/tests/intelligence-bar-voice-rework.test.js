@@ -125,6 +125,7 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
+    ["I was gonna push Jane Doe's stop tomorrow to Thursday, actually just move it to 1:30 PM", { action: 'move_visit', person: 'Jane Doe', current_day: '2026-12-22', day: '2026-12-24', time: '13:30' }],
     ["take me off Jane Doe's visit tomorrow", { ...cancel, current_day: '2026-12-22' }],
     ["take him off Jane Doe's appointment tomorrow", { ...cancel, current_day: '2026-12-22' }],
     ["cancel Jane Doe's visit, book her for March 22", { ...cancel, current_day: '2027-03-22' }],
