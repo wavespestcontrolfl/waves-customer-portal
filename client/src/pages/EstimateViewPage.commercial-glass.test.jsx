@@ -238,12 +238,12 @@ describe('commercial first visit on the proposal page', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)));
     render(<EstimateViewPage />);
     expect(await screen.findByText('Tuesday, November 3 at 9 AM')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('You’re booked');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('your plan is booked');
   });
 });
 
 describe('residential estimate page is unchanged', () => {
-  it('still renders the Waves AI card, the app pitch, the reviews and the old next-steps card', async () => {
+  it('keeps the property card, the reviews and the questions, and never the proposal card', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(residentialQuotePayload())));
     render(<EstimateViewPage />);
     await screen.findByText('Sample property review title');

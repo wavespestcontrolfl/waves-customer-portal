@@ -273,7 +273,7 @@ const TERMINAL_HERO = {
   accepted: { h1: 'Hello {first}, your plan is booked!', eyebrow: 'Your Waves plan' },
   quote_required: { h1: 'Hello {first}, your custom quote is in the works.', eyebrow: 'Your custom quote' },
   declined: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
-  expired: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
+  expired: { h1: 'This estimate has expired', eyebrow: null },
 };
 
 // Small uppercase section kicker — same treatment as "How often?" /
