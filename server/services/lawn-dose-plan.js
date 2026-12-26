@@ -7,12 +7,12 @@
 const { rateSteps, STEP_WORDS } = require('../config/label-rate-steps');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
-// "Arena 50 WDG — chinch bugs found at the edge (count first), 0.147 oz per 1,000 sq ft in 4 gal into the thatch, recheck at
-// 5 days; a second application no sooner than 8 weeks later" is for "Chinch bugs found at the edge (count first)". Everything
+// "Arena 50 WDG — chinch bugs found at the edge (count first), 6.2 g per 1,000 sq ft in 4 gal into the thatch, recheck at
+// 5 days; one application per lawn per year" is for "Chinch bugs found at the edge (count first)". Everything
 // after that stays, watering in and waiting times included: only what the row already says is taken out (its rate, the tool,
 // chemistry group and EPA numbers, a price). Past the first semicolon the text is another use or rule, kept word for word.
 const CODES = /\s*\((?=[^)]*\b(?:Group|EPA|IRAC|FRAC)\b)[^;,)]*(?:,[^)]*)?\)/g;
-const RATE = /^(?:[\d.]+(?: to [\d.]+)? (?:fl oz|oz|lb) per 1,000 sq ft(?: of treated area)?|[\d.]+% of the spray volume)(?:\s+\([^)]*\))?\s*/;
+const RATE = /^(?:[\d.]+(?: to [\d.]+)? (?:fl oz|oz|lb|g) per 1,000 sq ft(?: of treated area)?|[\d.]+% of the spray volume)(?:\s+\([^)]*\))?\s*/;
 const ON_THE_ROW = /^(?:|hose|spreader|in the (?:Celsius )?weed mix)$/i;
 const sentence = (text) => text[0].toUpperCase() + text.slice(1);
 const partsOf = (text) => (text.match(/(?:\([^)]*\)|\d,\d{3}|[^,(])+/g) || []).map((part) => part.trim());

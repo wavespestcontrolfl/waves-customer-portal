@@ -188,7 +188,7 @@ function amountHistoryProducts(query, database, product, limit) {
 // One earlier application as a share of a v13 yearly amount cap (the synthetic row of lawn-v13-count-caps):
 // the ledger's own reading only (the recorded rate, else the quantity over the treated area), and when the
 // ledger cannot size it the row's FIXED fallback rate (Arena: the old 0.29 oz, the whole year) - never the
-// catalog default, which an admin can change (to the new 0.147) and so halve what an unreadable full-rate pass counts.
+// catalog default, which an admin can change (to the new 0.2203) and so halve what an unreadable full-rate pass counts.
 function v13AmountShare(row, limit) {
   const sized = capShare({ ...row, default_rate_per_1000: null, limit_value: limit.limit_value, limit_unit: limit.limit_unit });
   if (sized) return sized;
@@ -1010,7 +1010,7 @@ class ApplicationLimitChecker {
   }
 
   // The program's dose of a product, by product id: the highest rate any staged v13 protocol row states for it (the plan's
-  // own rows; Arena 0.147 oz). { ratePer1000: null } when no row states one: the caller counts the cap's fallback rate.
+  // own rows; Arena 0.2203 oz). { ratePer1000: null } when no row states one: the caller counts the cap's fallback rate.
   async programDose(database, productId) {
     const row = await database('lawn_protocol_products as p')
       .join('lawn_protocol_windows as w', 'p.lawn_protocol_window_id', 'w.id')
@@ -1042,7 +1042,7 @@ class ApplicationLimitChecker {
     const amountUsed = Math.round(used * cap * 10000) / 10000;
     // The application being planned. A named dose is read in the cap's unit (`unit`, or `rateUnit` as the plan rows spell it). A
     // proposal (opts.proposal: the compliance route, the plan's selected products) whose dose is missing or unreadable counts the
-    // program's own dose for the product, by product id, from ANY staged v13 window (Arena 0.147 oz even in October, a month
+    // program's own dose for the product, by product id, from ANY staged v13 window (Arena 0.2203 oz even in October, a month
     // that has no Arena row), and failing that the fixed fallback rate: a proposal never reads as fitting when it does not.
     // A status read (the compliance page, a read after the ledger write) names no dose, is no proposal, and adds nothing.
     const capUnit = capUnitOf(limit.limit_unit);

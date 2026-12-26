@@ -5142,7 +5142,7 @@
         "visit_type": "Lawn insect spot (one-time add-on)",
         "main_goal": "One insect spot treatment of damaged St. Augustine turf and its green edge.",
         "primary": "Spray the damaged area and the green edge into the thatch.",
-        "secondary": "Confirm St. Augustine turf and Florida 2(ee) bulletin on file before spraying\nTreat the active margin beyond damaged grass into the thatch layer",
+        "secondary": "Confirm St. Augustine turf before spraying\nTreat the active margin beyond damaged grass into the thatch layer",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "St. Augustine only. The grass on the estimate must be St. Augustine.",
@@ -5156,19 +5156,19 @@
         "labelFacts": {
           "soldAreaNoun": "of treated lawn",
           "requiresGrass": "st_augustine",
-          "rate": "0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal of water per 1,000 sq ft. St. Augustine only.",
-          "ratePer1000": 0.147,
+          "rate": "6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.",
+          "ratePer1000": 0.2203,
           "rateUnit": "oz",
           "area": "Treated square feet: the damaged area plus the green edge.",
-          "limit": "Repeat no sooner than 8 weeks. Season limit 12.8 oz per acre (0.29 oz per 1,000 sq ft): 2 applications.",
-          "safety": "Technician instruction: carry the Florida FIFRA 2(ee) sheet when you apply (it expires 2028-12-31 and is on file in Staff documents)."
+          "limit": "Once a year on each lawn. The label's yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).",
+          "safety": "Keep it off blooming plants. Children and pets off until the spray has dried."
         },
         "mixRates": [
           {
             "product": "Arena 50 WDG",
             "where": "Damaged St. Augustine turf plus green margin, sprayed into thatch",
-            "dose": "0.147 oz (4.2 g by weight, never tsp) per 1,000 sq ft in 4 gal water per 1,000 sq ft. St. Augustine only.",
-            "limit": "Repeat no sooner than 8 weeks; max 12.8 oz/acre (0.29 oz/1,000 sq ft) per season (2 apps). Carry FL FIFRA 2(ee) (expires 2028-12-31).",
+            "dose": "6.2 g by weight, never tsp, per 1,000 sq ft in 4 gal water per 1,000 sq ft. St. Augustine only.",
+            "limit": "Once a year; the label's yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).",
             "epa": "59639-152"
           }
         ]

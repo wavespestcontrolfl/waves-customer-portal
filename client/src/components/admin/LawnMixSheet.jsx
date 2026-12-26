@@ -68,7 +68,7 @@ function SprayTank({ waterGal, sqft, products }) {
   );
 }
 
-// Celsius comes with a cup marked in ounces.
+// Celsius comes with a cup marked in ounces, so it is said in ounces; every other dry product is weighed in grams (owner 2026-12-26: one unit).
 function cupOunces({ rate, rateSteps }, gallons) {
   if (!rateSteps?.[0].cup || rate?.unit !== "oz" || !(rate.galPer1000 > 0)) return null;
   return `${Number(((rate.ratePer1000 / rate.galPer1000) * gallons).toPrecision(3))} oz`;
@@ -76,7 +76,7 @@ function cupOunces({ rate, rateSteps }, gallons) {
 
 // What goes in the tank is something to add; a rate for the ground ("3 lb per 1,000 sq ft") is said as it is.
 function spotAmount(dose, gallons) {
-  const amount = [cupOunces(dose, gallons), spotText(dose, gallons, { bare: true })].filter(Boolean).join(" or ");
+  const amount = cupOunces(dose, gallons) || spotText(dose, gallons, { bare: true });
   if (!amount) return "No rate on file";
   return spotText(dose, gallons) === spotText(dose, gallons, { bare: true }) ? amount : `Add ${amount}`;
 }

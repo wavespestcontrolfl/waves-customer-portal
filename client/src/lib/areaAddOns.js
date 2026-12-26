@@ -101,7 +101,7 @@ export function isGovernedProduct(governed, product) {
   return governed?.productId != null && product?.id != null && String(governed.productId) === String(product.id);
 }
 
-// "0.147 oz per 1,000 sq ft" for the governed rate shown beside an add-on, or null when there is none.
+// "0.2203 oz per 1,000 sq ft" for the governed rate shown beside an add-on, or null when there is none.
 export function governedRateText(governed) {
   const rate = Number(governed?.ratePer1000);
   if (!(rate > 0) || governed?.withheld) return null;
@@ -109,7 +109,7 @@ export function governedRateText(governed) {
 }
 
 // A product row built for an area add-on, with the GOVERNED rate in place of the catalog's default rate
-// (Arena 0.29 oz and Acelepryn 0.05 fl oz per 1,000 sq ft are not the add-on rates: 0.147 and 0.184). The
+// (Arena 0.29 oz and Acelepryn 0.05 fl oz per 1,000 sq ft are not the add-on rates: 0.2203 and 0.184). The
 // row prefills the governed rate and unit, and the governed rate is its ceiling for the existing high-rate
 // review. Only the add-on's own product has a governed rate, found by the catalog ID the server resolved (never the
 // name: a product renamed in the Service Library is still the same product): any other product on the row, a rate the

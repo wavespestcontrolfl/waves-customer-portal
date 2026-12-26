@@ -38,7 +38,7 @@ function yearUseOf({ uses = [], blocks = [], visitDay }) {
   // Short beside a warning, so the two fit one line on a phone.
   const text = count ? `${count.current} of ${count.max} used${alert ? '' : ` ${count.when}`}` : amountText;
   const interval = uses.filter((use) => use.type === INTERVAL).sort((a, b) => b.limit - a.limit)[0];
-  const details = [count && amountText, interval && `At least ${interval.limit} days between treatments`].filter(Boolean);
+  const details = [count && amountText, interval && count?.max !== 1 && `At least ${interval.limit} days between treatments`].filter(Boolean);
   return text || alert || details.length ? { text, alert, details } : null;
 }
 

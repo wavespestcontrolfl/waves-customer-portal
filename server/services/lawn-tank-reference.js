@@ -50,15 +50,17 @@ function concentrationPercent(row, raw) {
   return found && Number(found[1]) > 0 ? Number(found[1]) : null;
 }
 
-// The rate the recipe line states ("0.147 oz per 1,000 sq ft"), for a line whose staged row states none (a label-rate row, or no
+// The rate the recipe line states ("6.2 g per 1,000 sq ft"), for a line whose staged row states none (a label-rate row, or no
 // row): the recipe's first stated rate, never the catalog default beside it. A range first ("0.5 to 0.7 oz") states no one rate.
-const LINE_RATE = /(\d+(?:\.\d+)?)(\s*to\s*\d+(?:\.\d+)?)?\s*(fl\.?\s*oz|oz|lb)\s+per\s+1,?000\s*sq\.?\s*ft/i;
+const LINE_RATE = /(\d+(?:\.\d+)?)(\s*to\s*\d+(?:\.\d+)?)?\s*(fl\.?\s*oz|oz|lb|g)\s+per\s+1,?000\s*sq\.?\s*ft/i;
 function recipeRateOptions(row, raw) {
   const options = v13RateOptions(row);
   if (options.protocolRate || options.deriveNutrientFirst) return { options, lineRate: false };
   const found = String(raw || '').match(LINE_RATE);
   if (!found || found[2]) return { options, lineRate: false };
-  return { options: { protocolRate: { rate: Number(found[1]), unit: found[3].replace(/\.\s*|\s+/g, ' ').trim() } }, lineRate: true };
+  // A line in grams ("6.2 g per 1,000 sq ft") is worked out in ounces, the unit every rate is kept in.
+  const stated = /^g$/i.test(found[3]) ? { rate: Number((Number(found[1]) / 28.3495).toFixed(4)), unit: 'oz' } : { rate: Number(found[1]), unit: found[3].replace(/\.\s*|\s+/g, ' ').trim() };
+  return { options: { protocolRate: stated }, lineRate: true };
 }
 
 // How the program mixes the product: added to another product's mix (gates.tankMixWith), or applied alone (gates.applyAlone). A

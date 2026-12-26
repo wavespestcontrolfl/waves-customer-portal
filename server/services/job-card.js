@@ -2214,7 +2214,7 @@ function mergeProductLines(lines) {
  * The label text of an area add-on for the card (protocols.json area_addon
  * `labelFacts`) and what the estimate sold (`scope`, the booked
  * area_addon_scope). The rate always shows, with the reason beside it as a warning while the spray check holds, the catalog
- * label is unverified, or a rate bound to one grass (the Arena 2(ee) rate) has
+ * label is unverified, or a rate bound to one grass (the Arena rate) has
  * no matching grass on the visit (owner 2026-11-26: warned, never blocked).
  * Area basis, limit and safety stay. `sold` and
  * `grass` are the "Sold: up to 2,000 sq ft of bed" and "Grass on the estimate:
@@ -2228,7 +2228,7 @@ function soldLine(governed, scope) {
 }
 
 const GRASS_NAMES = { st_augustine: 'St. Augustine' };
-// The grass restriction on a governed rate (the Arena 2(ee) rate is St. Augustine only), or null when it holds or the line has none.
+// The grass restriction on a governed rate (the Arena rate is St. Augustine only), or null when it holds or the line has none.
 // One text for the card and the tank search (owner 2026-11-26: a warning, never a block).
 function governedGrassWarning(governed, scope) {
   const required = governed?.requiresGrass;
@@ -2844,7 +2844,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // The booked area add-ons' rates ride under their service names even when the lawn plan is the amount's source (owner 2026-11-26).
   const governedRows = addonLine?.governedRows || [];
   const plan = protocolLine && !lawnPlan?.error ? null : lawnPlan;
-  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.147 oz, not the catalog's 0.29 oz).
+  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.2203 oz, not the catalog's 0.29 oz).
   const ratePer1000 = plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000;
   const rateUnit = plannedRate?.rateUnit || product.rate_unit;
   // Pest / tree products whose label rate is per gallon of finished spray

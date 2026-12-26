@@ -11055,7 +11055,7 @@ function priceAreaAddOn(addOnKey, options = {}) {
       ...(limitVerdict.nextAllowedOn ? { limit: { count: limitVerdict.count, max: limitVerdict.max, lastAppliedOn: limitVerdict.lastAppliedOn, nextAllowedOn: limitVerdict.nextAllowedOn } } : {}),
     });
   }
-  // A label-bound row (the Arena 2(ee) rate is St. Augustine only) prices
+  // A label-bound row (the Arena rate is St. Augustine only) prices
   // only for that verified grass; another or unknown grass is a custom quote.
   if (cfg.requiresGrassTrack && grassTrack !== cfg.requiresGrassTrack) {
     return customQuote('area_addon_grass_not_covered_by_label_rate', { areaSqFt, tierSqFt, grassTrack });
@@ -11087,7 +11087,7 @@ function priceAreaAddOn(addOnKey, options = {}) {
     price,
     areaSqFt,
     tierSqFt,
-    // The grass that authorized a grass-bound rate (the Arena 2(ee) rate is St. Augustine only):
+    // The grass that authorized a grass-bound rate (the Arena rate is St. Augustine only):
     // the booked visit carries it so the technician sees the evidence, not only the price.
     ...(cfg.requiresGrassTrack ? { grassType: grassTrack } : {}),
     manualReviewReasons: [],
