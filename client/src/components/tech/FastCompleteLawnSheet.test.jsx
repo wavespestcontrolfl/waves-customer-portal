@@ -2551,6 +2551,24 @@ describe('weed spots and the spot area', () => {
     expect(sentProduct(P_TALAK).rate).toBeUndefined();
   });
 
+  test('whole-lawn gallons left empty, zero or impossible never keep the earlier amount, and Complete asks for them', async () => {
+    const whole = { ...PLANNED[0], amount: 5, treatedSqft: 5000, ratePer1000: 1, carrierGalPer1000: 2 };
+    await open(weedContext(MIX(), { plannedProducts: { source: 'plan', items: [whole], month: 10, weedMix: MIX(), addOns: [] } }));
+    const line = editorFor('Talak 7.9%');
+    const typed = (value) => fireEvent.change(spotGallons('Talak 7.9%').getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value } });
+    await analyze();
+    fireEvent.click(spotGallons('Talak 7.9%').getByRole('button', { name: 'Other' }));
+    expect(within(line).queryByText(/5 fl oz$/)).toBeNull();
+    for (const bad of ['3', '', '3', '0', '3', '5000']) {
+      typed(bad);
+      if (bad === '3') expect(within(line).getByText('3 gal · 1.5 fl oz')).toBeTruthy();
+      else {
+        expect(within(line).getByText('How much?')).toBeTruthy();
+        expect(footerNote()).toBe('Pick how many gallons of Talak 7.9% you sprayed.');
+      }
+    }
+  });
+
   test('the same product found in the search opens in gallons too, not as an amount in grams', async () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }));
     fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: 'Lead WG' } });

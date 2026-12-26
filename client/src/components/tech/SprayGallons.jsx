@@ -6,7 +6,7 @@ import React, { useId } from 'react';
 import { AmountEntry } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import { MOST_LAWN_GALLONS, inUsageUnit, lawnRateText } from '../../lib/lawn-sheet-rows';
-import { perGallonOf } from '../../lib/lawn-weed-gallons';
+import { gallonsOf, perGallonOf } from '../../lib/lawn-weed-gallons';
 
 export default function SprayGallons({ row, locked, onChange }) {
   const amountId = useId();
@@ -21,13 +21,15 @@ export default function SprayGallons({ row, locked, onChange }) {
   );
 }
 
-/** A whole-lawn spray in the same look: `tank` is lawnTank's answer for the row. Picked gallons change the amount; the area stays the lawn's. */
+/** A whole-lawn spray in the same look: `tank` is lawnTank's answer for the row. Picked gallons change the amount, and
+ * gallons left empty or not usable clear it, so an earlier amount is never recorded for them; the area stays the lawn's. */
 export function LawnGallons({ row, tank, locked, onChange }) {
   const { each, gallons } = tank;
-  const change = (patch) => onChange({
-    ...patch,
-    ...(patch.sprayedGallons > 0 ? { totalAmount: Math.round(patch.sprayedGallons * each * 1000) / 1000, amountUnit: row.amountUnit, amountPicked: true } : {}),
-  });
+  const change = (patch) => {
+    if (!('sprayedGallons' in patch)) return onChange(patch);
+    const picked = gallonsOf(patch, MOST_LAWN_GALLONS);
+    return onChange({ ...patch, totalAmount: picked ? Math.round(picked * each * 1000) / 1000 : '', amountUnit: row.amountUnit, amountPicked: true });
+  };
   return (
     <>
       <p className="tech-visit-muted">{lawnRateText(row, { rate: Number(each.toPrecision(3)), unit: `${row.amountUnit}/gal` })}</p>

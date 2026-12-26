@@ -1279,12 +1279,13 @@ const noProductNoteJoined = (note, rows, newSod) => {
 const spotAsk = (row) => {
   const amountAsk = `Enter the amount used for ${row.name}.`;
   if (isWeedSpot(row)) return weedSpotAsk(row, amountAsk);
-  return isGallonSpot(row) ? `Pick how many gallons of ${row.name} you sprayed.` : amountAsk;
+  return isGallonSpot(row) || row.gallonsOther ? `Pick how many gallons of ${row.name} you sprayed.` : amountAsk;
 };
 
 function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, photosSkipped, assessed, assessmentId, assessmentReady, ctx, unusable, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
-  const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
+  // So does a whole-lawn spray whose gallons were opened with Other and left empty.
+  const missingSpot = rows.find((row) => !hasAmount(row) && (row.spotRule ? !row.spotExempt && !(row.spotArea > 0) : row.gallonsOther));
   const [, reason = ''] = [
     // The rooted tick is being saved, or the holds could not be read again after it.
     [sodWait, sodWait],
@@ -2520,7 +2521,7 @@ function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
   // A program spray is a spot spray; one added from the search can be moved to the whole lawn.
   if (isGallonSpot(row)) return <><SprayGallons row={row} locked={locked} onChange={onChange} />{!row.fromProtocol && how}</>;
   const tank = tankOf(row);
-  const asksAmount = editing || (tank ? !hasAmount(row) : !isWorkedOut(row));
+  const asksAmount = editing || !(tank || isWorkedOut(row));
   return (
     <>
       {tank ? <LawnGallons row={shown} tank={tank} locked={locked} onChange={onChange} /> : rate && <p className="tech-visit-muted">{rate}</p>}
