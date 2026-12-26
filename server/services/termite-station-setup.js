@@ -96,6 +96,8 @@ const addSetupToDraft = (draft, amount) => (amount > 0 ? {
 } : draft);
 
 const isTermiteSetupLine = (line) => /^termite station setup\b/i.test(String(line?.description || '').trim());
+const carriesOtherSetupLine = (invoice) => list(parseJson(invoice?.line_items, []))
+  .some((line) => /^\s*(?:bait station setup|waveguard|.*\brodent\b)/i.test(line?.description || ''));
 const carriesTermiteSetupLine = (invoice) => list(parseJson(invoice?.line_items, [])).some(isTermiteSetupLine);
 
 // The series roots of the estimate's live or finished yearly termite visits, and of its cancelled ones when asked for: they
@@ -139,7 +141,7 @@ async function termiteSetupClaim(conn, claim) {
 }
 
 // A claim is this setup's when it sits on the termite series for the whole amount, or on the estimate with the setup's own line (or, on an
-// invoice staff reworded before any visit existed, its exact amount).
+// invoice staff reworded before any visit existed, its exact amount, unless the invoice names another setup fee).
 async function setupClaimed(conn, { estimateId, rootIds, amount, exceptInvoiceId = null }) {
   const claims = await conn('setup_fee_claims as c').join('invoices as i', 'i.id', 'c.invoice_id')
     .where((q) => q.where('c.estimate_id', estimateId).orWhereIn('c.scheduled_service_id', rootIds))
@@ -147,7 +149,7 @@ async function setupClaimed(conn, { estimateId, rootIds, amount, exceptInvoiceId
   return claims.some((claim) => !UNCOLLECTED.has(lower(claim.status)) && String(claim.invoice_id) !== String(exceptInvoiceId)
     && ((rootIds.some((id) => String(id) === String(claim.scheduled_service_id)) && toCents(claim.amount) >= toCents(amount))
       || carriesTermiteSetupLine(claim)
-      || (!claim.scheduled_service_id && toCents(claim.amount) === toCents(amount))));
+      || (!claim.scheduled_service_id && toCents(claim.amount) === toCents(amount) && !carriesOtherSetupLine(claim))));
 }
 
 // An inspection, a declined or an unfinished visit installed nothing.

@@ -643,6 +643,12 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
     });
 
+    test.each([['Bait Station Setup — one-time setup fee', true], ['Setup, as agreed', false]])('a claim for the same amount on a bill whose line says "%s": still owed = %s', async (description, owed) => {
+      const { f, invoice } = await acceptedEarly();
+      await mockPg('invoices').where({ id: invoice.id }).update({ line_items: JSON.stringify([{ description, quantity: 1, unit_price: SETUP, amount: SETUP }]) });
+      expect(Boolean(await setupOwedAtVisit(mockPg, await visitRow(f.rootId)))).toBe(owed);
+    });
+
     test('voided before the install: the install bills it, and the customer\'s rodent series is never handed it', async () => {
       const { f, invoice } = await acceptedEarly();
       await InvoiceService.restoreRodentSetupObligationForReversedInvoice(mockPg, await setStatus(invoice.id, 'void'));
