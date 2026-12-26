@@ -7,6 +7,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/scheduling/find-time', () => ({ findAvailableSlots: jest.fn() }));
+jest.mock('../services/weather-forecast', () => ({ getDailyRainOutlookBounded: jest.fn(async () => null) }));
 jest.mock('../services/scheduling/occupancy', () => ({ listOccupiedWindows: jest.fn() }));
 
 const db = require('../models/db');

@@ -315,7 +315,7 @@ function applyDriveLimit(svc, elig, limited, whole = limited.availability) {
   if (!whole || !driveLimitCovers(svc, elig)) return limited;
   const { availability, replaced } = driveLimit.applyDriveLimit(whole, limited.availability);
   const moveLimit = limited.payload.moveLimit;
-  if (moveLimit?.noTimeSoon === undefined) return { ...limited, availability, replaced };
+  if (!moveLimit) return { ...limited, availability, replaced };
   const noTimeSoon = moveLimits.noTimeSoon(driveLimit.applyDriveLimit(whole, whole).availability);
   return { availability, replaced, payload: { ...limited.payload, moveLimit: { ...moveLimit, noTimeSoon } } };
 }

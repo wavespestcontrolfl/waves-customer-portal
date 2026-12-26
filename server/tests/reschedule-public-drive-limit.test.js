@@ -246,8 +246,11 @@ describe('with the late-move limit (GATE_RESCHEDULE_MOVE_LIMITS)', () => {
   test('"nothing open soon" is read off the times left', async () => {
     calendar = { [FAR]: [time('16:00', 61)], ...Object.fromEntries([9, 10, 11].map((n) => [day(n), [time('09:00', 12)]])) };
     expect((await call()).body.moveLimit.noTimeSoon).toBe(true);
+    // The search answers it too, read off the same whole range.
+    expect((await search(FAR)).body.moveLimit.noTimeSoon).toBe(true);
     calendar[day(4)] = [time('09:00', 12)];
     expect((await call()).body.moveLimit.noTimeSoon).toBe(false);
+    expect((await search(FAR)).body.moveLimit.noTimeSoon).toBe(false);
   });
 });
 
