@@ -59,7 +59,7 @@ postgres('review text from the app', () => {
     other = await tech('Sample Bravo');
     office = { techRole: 'admin', technicianId: await tech('Sample Office') };
   });
-  afterEach(() => trx.rollback());
+  afterEach(() => { jest.restoreAllMocks(); return trx.rollback(); });
   afterAll(() => database?.destroy());
 
   test('a technician texts his own visit: one text, one link, his name on the request, no Day-3 reminder', async () => {
@@ -377,14 +377,41 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(1);
   });
 
-  test('before the visit is finished: the text goes, and completion starts no automatic text', async () => {
+  test.each([['cadences on', true], ['cadences off', false]])('before the visit is finished: the text goes, and completion starts no automatic text (%s)', async (_label, on) => {
+    jest.replaceProperty(require('../config/feature-gates').gates, 'reviewSequences', on);
     const id = await customer();
     const visitId = await visit(id, matt, { status: 'on_site' });
     await sendIt(asTech(matt), { visitId });
     const started = await Review.enrollPostService({ customerId: id, scheduledServiceId: visitId, serviceType: 'Pest Control', techName: 'Sample Alpha', technicianId: matt });
     expect(started).toMatchObject({ started: false, reason: 'staff_texted_this_visit' });
     expect(await trx('review_sequences').where({ customer_id: id })).toEqual([]);
+    expect(await trx('review_requests').where({ customer_id: id })).toHaveLength(1);
     expect(texts()).toBe(1);
+  });
+
+  describe('an open Quick Links draft', () => {
+    const hoursAgo = (h) => new Date(Date.now() - h * 3600000);
+    const draftFor = (id, patch) => add('review_requests', { customer_id: id, token: randomUUID().replace(/-/g, ''), status: 'pending', triggered_by: 'auto_inline', ...patch });
+    const mint = (id) => Review.createInline({ customerId: id, armSafetyNet: false, allowReviewed: true });
+
+    test('older than the "left a review" mark is closed, and the new link is newer than the mark', async () => {
+      const id = await customer({ has_left_google_review: true, review_marked_at: hoursAgo(1) });
+      const old = await draftFor(id, { created_at: hoursAgo(2) });
+      const { requestId } = await mint(id);
+      expect(requestId).not.toBe(old);
+      expect((await trx('review_requests').where({ id: old }).first()).status).toBe('suppressed');
+      expect((await mint(id)).requestId).toBe(requestId);
+    });
+
+    test.each([
+      ['made after the mark', { created_at: hoursAgo(0.5) }],
+      ['being sent right now', { created_at: hoursAgo(2), status: 'sending', claimed_at: new Date() }],
+    ])('%s is reused', async (_label, patch) => {
+      const id = await customer({ has_left_google_review: true, review_marked_at: hoursAgo(1) });
+      const draft = await draftFor(id, patch);
+      expect((await mint(id)).requestId).toBe(draft);
+      expect((await trx('review_requests').where({ id: draft }).first()).status).toBe(patch.status || 'pending');
+    });
   });
 
   test('a staff text for an earlier visit does not stop the next visit\'s automatic text', async () => {

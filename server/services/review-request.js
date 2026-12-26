@@ -732,18 +732,45 @@ async function disabledEmailEnrollmentReason(customerId, reviewChannel) {
 }
 
 // A staff member already texted the review link for this very visit (a technician on site, before the finish):
-// the visit's automatic ask would be a second text for the same job. A text for any earlier visit does not count.
+// the visit's automatic ask would be a second text for the same job, in either mode. A text for any earlier visit does
+// not count. A failed lookup asks nothing now and reads as a passing failure, so a recovery path can try again.
 async function staffTextedThisVisitReason({ customerId, serviceRecordId, scheduledServiceId }) {
-  const record = scheduledServiceId || !serviceRecordId ? null
-    : await db("service_records").where({ id: serviceRecordId }).first("scheduled_service_id");
-  const visitId = scheduledServiceId || record?.scheduled_service_id;
-  const visit = visitId ? await db("scheduled_services").where({ id: visitId }).first("scheduled_date") : null;
-  if (!visit?.scheduled_date) return null;
-  const texted = await db("review_requests")
-    .where({ customer_id: customerId, triggered_by: "staff_review_text", service_date: dateOnlyString(visit.scheduled_date) })
-    .whereNotNull("sms_sent_at")
-    .first("id");
-  return texted ? "staff_texted_this_visit" : null;
+  try {
+    const record = scheduledServiceId || !serviceRecordId ? null
+      : await db("service_records").where({ id: serviceRecordId }).first("scheduled_service_id");
+    const visitId = scheduledServiceId || record?.scheduled_service_id;
+    const visit = visitId ? await db("scheduled_services").where({ id: visitId }).first("scheduled_date") : null;
+    if (!visit?.scheduled_date) return null;
+    const texted = await db("review_requests")
+      .where({ customer_id: customerId, triggered_by: "staff_review_text", service_date: dateOnlyString(visit.scheduled_date) })
+      .whereNotNull("sms_sent_at")
+      .first("id");
+    if (!texted) return null;
+    logger.info(`[review] Post-service ask skipped (customerId=${customerId} reason=staff_texted_this_visit)`);
+    return "staff_texted_this_visit";
+  } catch (err) {
+    logger.warn(`[review] staff-text lookup failed (customerId=${customerId}): ${err.message}`);
+    return "error";
+  }
+}
+
+// The composer's open draft for this customer, reused so there is only ever one live link. A draft older than the
+// "left a review" mark opens a finished page, so it is closed and the caller mints a new link; one being sent is kept.
+async function reusableComposerDraft(customer) {
+  const draft = await db("review_requests")
+    .where({ customer_id: customer.id, triggered_by: "auto_inline" })
+    .whereIn("status", ["pending", "sending"])
+    .whereNull("sms_sent_at")
+    .whereNull("scheduled_for")
+    .whereNull("service_record_id")
+    .orderBy("created_at", "desc")
+    .first();
+  if (!draft || !customer.has_left_google_review || !customer.review_marked_at
+    || ClickGuard.askNewerThanReviewMark(draft, customer)) return draft;
+  const closed = await db("review_requests").where({ id: draft.id, status: "pending" }).whereNull("sms_sent_at")
+    .whereNotExists(activeSendReservation)
+    .update({ status: "suppressed" });
+  return closed ? null : draft;
 }
 
 // A customer marked as having left a review is skipped, unless a staff member makes the send themselves
@@ -2239,8 +2266,9 @@ const ReviewService = {
     reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
-    const emailBlock = await disabledEmailEnrollmentReason(customerId, reviewChannel);
-    if (emailBlock) return { started: false, reason: emailBlock };
+    const earlySkip = await disabledEmailEnrollmentReason(customerId, reviewChannel)
+      || await staffTextedThisVisitReason({ customerId, serviceRecordId, scheduledServiceId });
+    if (earlySkip) return { started: false, reason: earlySkip };
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed
@@ -2289,9 +2317,8 @@ const ReviewService = {
           .catch(() => null);
         if (sr) { svcType ||= sr.service_type; tName ||= sr.tech_name; }
       }
-      // Skip when SMS cannot send (email review requests disabled, opted out, no phone), or staff already texted this visit.
-      const preSkip = await enrollSmsUnavailableReason(customerId, reviewChannel)
-        || await staffTextedThisVisitReason({ customerId, serviceRecordId, scheduledServiceId });
+      // Skip when SMS cannot send (email review requests disabled, opted out, no phone).
+      const preSkip = await enrollSmsUnavailableReason(customerId, reviewChannel);
       if (preSkip) {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${preSkip})`);
         return { started: false, reason: preSkip };
@@ -3399,14 +3426,7 @@ const ReviewService = {
     // second ask ride past the claim gate; reusing it hands back the same
     // token, whose send the claim gate then serializes.
     if (!serviceRecordId && !armSafetyNet) {
-      const existing = await db("review_requests")
-        .where({ customer_id: customerId, triggered_by: "auto_inline" })
-        .whereIn("status", ["pending", "sending"])
-        .whereNull("sms_sent_at")
-        .whereNull("scheduled_for")
-        .whereNull("service_record_id")
-        .orderBy("created_at", "desc")
-        .first();
+      const existing = await reusableComposerDraft(customer);
       if (existing) {
         const url = await buildReviewUrl(existing, customerId);
         return { url, requestId: existing.id, token: existing.token };
