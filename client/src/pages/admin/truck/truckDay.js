@@ -114,7 +114,7 @@ function buildRow({ technicianId, name, services, truck, gas, water, onTruck }, 
   const products = mergeProducts(checks);
   // A sprayer carries the water its visits take. A lawn nobody measured is not in the lawn tank's gallons, so those are counted beside them.
   const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
-    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_spray_gun' ? water?.lawnsNotMeasured : undefined }));
+    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_gun_tip' ? water?.lawnsNotMeasured : undefined }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
   return { technicianId, name, truck, stops, stock, tools, gates, products, onTruck, load: loadOf(products, stock, onTruck), bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };

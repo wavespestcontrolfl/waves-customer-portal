@@ -4,6 +4,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
+const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
 const protocols = require('../config/protocols.json');
 
 const use = (product, over = {}) => ({ product, selected: true, sprayers: [], tank: false, ...over });
@@ -13,14 +14,29 @@ const tool = (kit_key) => ({ kit_key, label: `${kit_key} label` });
 const keys = (name, { required = [], products = [], ...over } = {}) => gearFor({ services: [{ name }], required: [required], products, ...over }).map((item) => item.key);
 
 describe('visit gear', () => {
-  test('granules bring the spreader; a lawn visit with only liquids leaves it and brings the spray gun', () => {
-    const lawn = { required: [tool('push_spreader'), tool('soil_probe')], isLawn: true };
-    expect(keys('Lawn Care Treatment', { ...lawn, products: [granule] })).toEqual(['push_spreader', 'soil_probe', 'milwaukee_batteries']);
-    expect(keys('Lawn Care Treatment', { ...lawn, products: [liquid] })).toEqual(['soil_probe', 'lawn_spray_gun', 'milwaukee_batteries']);
+  test('granules bring the spreader; a lawn visit with only liquids leaves it and brings the tip for the spray gun; every one brings the gauges and the spot sprayers', () => {
+    const lawn = { required: [tool('push_spreader')], isLawn: true };
+    expect(keys('Lawn Care Treatment', { ...lawn, products: [granule] })).toEqual(['push_spreader', 'sprinkler_gauges', 'weed_backpack', 'bg_sprayer', 'flowzone_battery', 'milwaukee_batteries']);
+    expect(keys('Lawn Care Treatment', { ...lawn, products: [liquid] })).toEqual(['sprinkler_gauges', 'weed_backpack', 'bg_sprayer', 'lawn_gun_tip', 'flowzone_battery', 'milwaukee_batteries']);
     // No products known: the checklist stands.
-    expect(keys('Lawn Care Treatment', lawn)).toEqual(['push_spreader', 'soil_probe', 'milwaukee_batteries']);
+    expect(keys('Lawn Care Treatment', lawn)).toEqual(['push_spreader', 'sprinkler_gauges', 'weed_backpack', 'bg_sprayer', 'flowzone_battery', 'milwaukee_batteries']);
+    // An assessment and a fire ant job bring their own tools only.
+    expect(keys('Lawn Assessment', { required: [tool('soil_probe')], isLawn: true })).toEqual(['soil_probe', 'milwaukee_batteries']);
+    expect(keys('Fire Ant Yard Treatment', { isLawn: true, products: [granule] })).not.toContain('sprinkler_gauges');
     // One only "if needed" keeps the checklist's spreader and adds none.
     expect(keys('Quarterly Pest Control', { products: [{ ...granule, selected: false }] })).toEqual([]);
+  });
+
+  test('lawn and pest on one day bring the weed backpack, the pest backpack and the B&G', () => {
+    const pest = keys('Quarterly Pest Control', { required: [tool('bg_sprayer'), tool('backpack_sprayer')] });
+    const day = new Set([...keys('Lawn Care Treatment', { isLawn: true, products: [liquid] }), ...pest]);
+    expect([...day]).toEqual(expect.arrayContaining(['weed_backpack', 'backpack_sprayer', 'bg_sprayer']));
+    expect(pest).not.toContain('weed_backpack');
+  });
+
+  test('the web duster brings its pole, and a visit without one does not', () => {
+    expect(keys('Quarterly Pest Control', { required: [tool('cobweb_duster')] })).toEqual(['cobweb_duster', 'extension_pole']);
+    expect(keys('Quarterly Pest Control', { required: [tool('bg_sprayer')] })).not.toContain('extension_pole');
   });
 
   test('a roach treatment brings the B&G and its own tools, not the rest of the pest checklist', () => {
@@ -59,7 +75,7 @@ describe('visit gear', () => {
 
   test('the FlowZone battery, the glue boards, the Invatech and the air injector show their own stock pictures', () => {
     const photos = gearPhotos();
-    for (const key of ['flowzone_battery', 'glue_boards', 'mist_blower', 'injector']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
+    for (const key of ['flowzone_battery', 'glue_boards', 'mist_blower', 'injector', 'lawn_gun_tip', 'sprinkler_gauges', 'weed_backpack']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });
 
@@ -70,6 +86,15 @@ describe('visit gear', () => {
     expect(after).toEqual([{ category: 'Baits', items: [bait] }, groups[1]]);
     expect(withoutBaitGun(after)).toBeNull();
     expect(withoutBaitGun(null)).toBeNull();
+  });
+
+  test('the soil tools turn optional on the lawn checklist and nothing else changes', () => {
+    const groups = [{ category: 'Measurement', items: [{ item: 'Soil probe (thatch)', required: true, kit_key: 'soil_probe' }, { item: 'Soil thermometer', kit_key: 'soil_thermometer' }, { item: 'Coffee can', required: true }] }, { category: 'Granular', items: [{ item: 'Spreader', required: true, kit_key: 'push_spreader' }] }];
+    const after = withSoilToolsOptional(groups);
+    expect(after[0].items.map((item) => item.required)).toEqual([false, false, true]);
+    expect(after[1]).toEqual(groups[1]);
+    expect(withSoilToolsOptional(after)).toBeNull();
+    expect(withSoilToolsOptional(null)).toBeNull();
   });
 
   test('a failed read leaves the gear out and never fails the check', async () => {

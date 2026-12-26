@@ -503,6 +503,14 @@ describe('tool gaps by kit key', () => {
     expect(truckKit.requirementsFor('Fire Ant Yard Treatment', { serviceKey: 'area_addon_fire_ant_yard', serviceCategory: 'lawn_care' })).toEqual({ lines: ['lawn'], promote: new Set(), restrict: { lawn: new Set(['push_spreader']) } });
   });
 
+  test('the optional soil tools are asked for on a lawn assessment, never on lawn care', async () => {
+    db.__state.equipment_checklists = [CHECKLIST('lawn', [
+      { item: 'Soil probe (thatch)', required: false, kit_key: 'soil_probe' }, { item: 'Soil thermometer', required: false, kit_key: 'soil_thermometer' }])];
+    db.__state.equipment.find((e) => e.id === METER).kit_key = 'moisture_meter';
+    expect(await truckKit.toolGapIssue({ technicianId: TECH, serviceType: 'Lawn Care Service' })).toBeNull();
+    expect((await truckKit.toolGapIssue({ technicianId: TECH, serviceType: 'Lawn Assessment', serviceKey: 'lawn_inspection' })).tools).toEqual(['soil_probe', 'soil_thermometer']);
+  });
+
   test('mechanical lawn work and the web sweep need no treatment tools', () => {
     expect(truckKit.serviceLinesFor('Lawn Dethatching Service')).toEqual([]);
     expect(truckKit.serviceLinesFor('Core Aeration', { serviceKey: 'lawn_aeration' })).toEqual([]);

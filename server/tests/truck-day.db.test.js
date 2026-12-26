@@ -210,8 +210,8 @@ postgres('truck day', () => {
     await visit(alex);
 
     const { water } = await truckDay({ conn: trx, now });
-    expect(water[sam]).toEqual({ gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 });
-    expect(water[alex]).toEqual({ gallons: { lawn_spray_gun: 0, backpack_sprayer: 3, bg_sprayer: 0.5 }, lawnsNotMeasured: 0 });
+    expect(water[sam]).toEqual({ gallons: { lawn_gun_tip: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 });
+    expect(water[alex]).toEqual({ gallons: { lawn_gun_tip: 0, backpack_sprayer: 3, bg_sprayer: 0.5 }, lawnsNotMeasured: 0 });
     expect(Object.keys((await truckDay({ technicianId: sam, conn: trx, now })).water)).toEqual([sam]);
 
     jest.spyOn(require('../services/tech-mix-plan'), 'buildRouteMixPlan').mockRejectedValueOnce(new Error('synthetic outage'));

@@ -18,16 +18,22 @@ const { productThumb } = require('./product-thumbs');
 const GEAR = {
   bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S' },
   backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1' },
+  // Weed killers have their own backpack, so a day with lawn and pest takes two.
+  weed_backpack: { name: 'FlowZone #1, weeds', machine: 'FlowZone Typhoon 3.0 #1' },
   flowzone_battery: { name: 'FlowZone battery', machine: 'FlowZone 18V battery' },
   milwaukee_batteries: { name: 'Milwaukee batteries', machine: 'Milwaukee M18 battery' },
-  lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
+  // The gun stays on the truck (owner 2026-12-26); its screw-on tip is what to bring. Yellow is LESCO's 2 gpm tip (009510) for this gun
+  // (007433), the one the lawn tank's 2 gal per 1,000 sq ft is set for.
+  lawn_gun_tip: { name: 'Yellow 2 gpm tip', machine: 'LESCO yellow 2 gpm lawn gun tip' },
+  sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
   mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection' },
   soil_probe: { name: 'Soil probe' },
   soil_thermometer: { name: 'Soil thermometer' },
-  cobweb_duster: { name: 'Webster duster' },
+  cobweb_duster: { name: 'Webster duster', machine: 'Vitever cobweb duster head twist-on' },
+  extension_pole: { name: 'Extension pole', machine: 'JT Eaton Pro Line aluminum extension pole 20 ft' },
   flashlight: { name: 'Flashlight' },
   probe: { name: 'Probe or screwdriver' },
   moisture_meter: { name: 'Moisture meter' },
@@ -83,9 +89,10 @@ const VISIT_GEAR = {
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
 const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_7_gal: 'mist_blower' };
-// Charged the night before: the backpack's own, and the ones the lawn blower runs on.
-function batteriesFor(keys, isLawn) {
-  return [keys.has('backpack_sprayer') && 'flowzone_battery', isLawn && keys.size > 0 && 'milwaukee_batteries'].filter(Boolean);
+// What goes with the rest: the web duster's pole (owner 2026-12-26), then what is charged the night before, the backpacks' battery and
+// the ones the lawn blower runs on.
+function pairedWith(keys, isLawn) {
+  return [keys.has('cobweb_duster') && 'extension_pole', (keys.has('backpack_sprayer') || keys.has('weed_backpack')) && 'flowzone_battery', isLawn && keys.size > 0 && 'milwaukee_batteries'].filter(Boolean);
 }
 
 const SPREADERS = ['push_spreader', 'hand_spreader'];
@@ -95,12 +102,16 @@ const isGranular = (product) => {
   return /granul/i.test(text) && !NOT_SPREAD.test(text);
 };
 
+// A lawn care visit measures the sprinklers and sprays spots: weeds with their own backpack, the rest with the B&G (owner 2026-12-26).
+const LAWN_GEAR = { keys: ['sprinkler_gauges', 'weed_backpack', 'bg_sprayer'] };
+
 // One service's own gear, beside its checklist. A consultation brings nothing.
 // `protocolVisit`: the program and visit, when they are known already (an SOP); else the booked name gives them.
 function gearOfService({ name, serviceKey = null, protocolVisit = null }) {
   if (truckKit.isConsultation(name, serviceKey)) return { keys: [] };
   const match = protocolVisit ? null : matchServiceProtocol(protocols, name, { serviceKey });
-  return VISIT_GEAR[protocolVisit || `${match?.programKey}/${match?.matchedVisit?.visit}`] || { keys: [] };
+  const visit = protocolVisit || `${match?.programKey}/${match?.matchedVisit?.visit}`;
+  return visit.startsWith('lawn/') ? LAWN_GEAR : VISIT_GEAR[visit] || { keys: [] };
 }
 
 // What the products add: a spreader for granules, and a sprayer the mix row names when none brought so far is one of them.
@@ -111,7 +122,7 @@ function gearOfProducts(uses, keys, isLawn) {
     const fits = [...new Set(sprayers.map((key) => SPRAYER_GEAR[key]).filter(Boolean))];
     if (isGranular(product)) { if (!SPREADERS.some(has)) out.push(isLawn ? 'push_spreader' : 'hand_spreader'); }
     else if (fits.length) { if (!fits.some(has)) out.push(fits[0]); }
-    else if (isLawn && tank && !has('lawn_spray_gun')) out.push('lawn_spray_gun');
+    else if (isLawn && tank && !has('lawn_gun_tip')) out.push('lawn_gun_tip');
   }
   return out;
 }
@@ -131,7 +142,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
-  batteriesFor(keys, isLawn).forEach((key) => keys.add(key));
+  pairedWith(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null }));
 }
 
