@@ -31,7 +31,6 @@ ai_services(id, name, is_active, base_price numeric$)
 ai_review_requests(id, customer_id, submitted_at timestamptz, status [submitted|pending|...], score int 1-10, rating int, created_at)  -- internal CSAT survey
 ai_reviews(id, star_rating int 1-5, review_created_at timestamptz, location_id, customer_id, dismissed bool, created_at)  -- public Google reviews
 ai_estimates(id, customer_id, status [draft|sent|viewed|accepted|declined|expired], monthly_total numeric$, annual_total numeric$, onetime_total numeric$, service_interest, category, source, sent_at, accepted_at, declined_at, created_at)
-ai_mrr_snapshots(period_month date, total_mrr numeric$, committed_mrr, at_risk_mrr, customer_count int, captured_at)
 ai_kpi_snapshots(snapshot_date date, metric text, value numeric, captured_at)`;
 
 function buildSystemPrompt() {
@@ -52,7 +51,9 @@ Hard rules for "sql" (queries that break these are rejected):
 
 Canonical sources — pick the RIGHT one so the same question always returns the same number (the wrong source silently returns a different total):
 - Revenue: "collected/paid" → ai_payments.amount (status='paid'); "billed" → ai_invoices.total WHERE status='paid' (exclude void/unpaid unless asked); "service/delivered" revenue & margin → ai_service_records.revenue.
-- Current/point-in-time MRR and customer_count → the latest ai_mrr_snapshots row. MRR/customer-count OVER TIME → the ai_mrr_snapshots series. Only compute from ai_customers when snapshots can't answer it.
+- Active customers now → COUNT(*) FROM ai_customers WHERE is_live_customer = true. A "how many" question is one number: a kpi, never a trend.
+- Monthly recurring revenue (MRR) now → SUM(monthly_rate) FROM ai_customers WHERE active AND deleted_at IS NULL AND monthly_rate > 0 AND regexp_replace(lower(COALESCE(waveguard_tier, '')), '[^a-z0-9]+', '', 'g') NOT IN ('', 'none', 'onetime', 'na', 'no', 'notset', 'commercial').
+- The number of active customers, or MRR, OVER TIME is not kept here: set "error" to "The Dashboard shows how customers and recurring revenue change over time." New customers by month (member_since) can be charted.
 
 Domain rules (using the wrong one silently returns wrong/zero rows):
 - A real/active customer = is_live_customer = true (do NOT use "active" alone — it's true for CRM leads). Use it for current-book metrics ("active customers", "customer count").

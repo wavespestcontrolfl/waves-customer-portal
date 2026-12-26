@@ -99,7 +99,7 @@ When a name search (no digits) finds nothing exact on the first page, it falls b
       properties: {
         filters: {
           type: 'object',
-          description: 'Key-value filters. Keys: city, state, zip, tier (waveguard_tier), stage (pipeline_stage), lead_source, active (boolean), has_email (boolean), has_city (boolean), has_phone (boolean), has_address (boolean), service_type (string to match in service_records), tag (string). Use null_city, null_email, null_phone, null_address for missing data queries.',
+          description: 'Key-value filters. Keys: city, state, zip, tier (waveguard_tier), stage (pipeline_stage), lead_source, current_customer (boolean; true = real customers only, as the Dashboard counts them: use this for "active customers"), active (boolean; the record is not switched off, so true also covers leads who never became customers), has_email (boolean), has_city (boolean), has_phone (boolean), has_address (boolean), service_type (string to match in service_records), tag (string). Use null_city, null_email, null_phone, null_address for missing data queries.',
           properties: {
             city: { type: 'string' },
             state: { type: 'string' },
@@ -107,6 +107,7 @@ When a name search (no digits) finds nothing exact on the first page, it falls b
             tier: { type: 'string', enum: ['Bronze', 'Silver', 'Gold', 'Platinum', 'none'] },
             stage: { type: 'string' },
             lead_source: { type: 'string' },
+            current_customer: { type: 'boolean', enum: [true], description: 'true = active customers as the Dashboard counts them, without leads' },
             active: { type: 'boolean' },
             has_email: { type: 'boolean' },
             has_city: { type: 'boolean' },
@@ -580,6 +581,7 @@ function applyCustomerFilters(query, filters) {
   for (const [key, column] of Object.entries({ state: 'state', zip: 'zip', stage: 'pipeline_stage', lead_source: 'lead_source', active: 'active' })) {
     if (filters[key] != null) query = query.where(column, filters[key]);
   }
+  if (filters.current_customer) query = query.modify(whereLiveCustomer);
   if (filters.city) query = query.whereILike('city', `%${filters.city}%`);
   if (filters.tier === 'none') query = query.whereNull('waveguard_tier');
   else if (filters.tier) query = query.where('waveguard_tier', filters.tier);
