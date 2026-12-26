@@ -96,9 +96,9 @@ const claim = (id, { platforms, caption }, knex) => knex.transaction(async (trx)
 const saidNo = (message) => /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
 
 // One history entry a video, saved with the site's answer: a server that stops can not leave one without the other.
-async function addToHistory({ video, caption, platform, postId }, trx) {
+async function addToHistory({ video, caption, answer }, trx) {
   const entry = { source_type: 'social_video', source_guid: `social-video:${video.id}` };
-  const site = JSON.stringify([{ platform, success: true, postId }]);
+  const site = JSON.stringify([answer]);
   const added = await trx('social_media_posts').where(entry).update({ platforms_posted: trx.raw('platforms_posted || ?::jsonb', [site]) });
   if (added) return;
   await trx('social_media_posts').insert({
@@ -107,10 +107,11 @@ async function addToHistory({ video, caption, platform, postId }, trx) {
 }
 
 async function askSite({ id, platform }, { video, url, caption }, knex) {
+  let answer;
   let change;
   try {
-    const { postId } = await SITES[platform](caption, url);
-    change = { status: 'posted', post_id: postId };
+    answer = await SITES[platform](caption, url);
+    change = { status: 'posted', post_id: answer.postId };
   } catch (err) {
     logger.error(`[social-videos] ${platform} post failed: ${err.message}`);
     change = { status: saidNo(err.message) ? 'failed' : 'unsure' };
@@ -119,7 +120,7 @@ async function askSite({ id, platform }, { video, url, caption }, knex) {
     // The video first, as claim and reject lock it: two sites answering together take turns.
     await trx('social_videos').where({ id: video.id }).forUpdate().first('id');
     await trx('social_video_posts').where({ id }).update({ ...change, updated_at: trx.fn.now() });
-    if (change.status === 'posted') await addToHistory({ video, caption, platform, postId: change.post_id }, trx);
+    if (answer) await addToHistory({ video, caption, answer }, trx);
   });
 }
 

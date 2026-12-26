@@ -3,6 +3,7 @@ const { randomUUID } = require('crypto');
 
 const mockReel = jest.fn();
 const mockFacebook = jest.fn();
+const REEL = { platform: 'instagram', postId: 'ig1', success: true, mediaType: 'reel' };
 const mockSign = jest.fn(async (_s3, command) => `https://storage.test/${command.input.Key}`);
 const mockJudge = jest.fn();
 const mockRunEdits = jest.fn();
@@ -27,6 +28,7 @@ const postgres = SKIP ? describe.skip : describe;
 postgres('the office reviewing social videos', () => {
   const db = require('../models/db');
   const { waiting, post, retry, reject } = require('../services/social-videos/review');
+  const { engagementTargets } = require('../services/social-engagement');
   const BOTH = { platforms: ['instagram', 'facebook'], caption: 'A nest came down today.' };
   let id;
   const video = async (over = {}) => {
@@ -47,8 +49,8 @@ postgres('the office reviewing social videos', () => {
     mockFlags.dryRun = false;
     mockReady.mockReset().mockResolvedValue({ ready: true });
     mockJudge.mockReset().mockResolvedValue({ ok: true, compliant: true, violations: [] });
-    mockReel.mockReset().mockResolvedValue({ postId: 'ig1' });
-    mockFacebook.mockReset().mockResolvedValue({ postId: 'fb1' });
+    mockReel.mockReset().mockResolvedValue(REEL);
+    mockFacebook.mockReset().mockResolvedValue({ platform: 'facebook', postId: 'fb1', success: true, mediaType: 'video' });
     await clean();
     await video();
   });
@@ -62,6 +64,8 @@ postgres('the office reviewing social videos', () => {
     const [logged] = await db('social_media_posts').where({ source_type: 'social_video' });
     expect(logged).toMatchObject({ title: 'Wasps', description: BOTH.caption, status: 'published' });
     expect(logged.platforms_posted.map((site) => site.postId).sort()).toEqual(['fb1', 'ig1']);
+    // What the likes and views sweep reads: Facebook answers for a video only when it is asked for as one.
+    expect(engagementTargets(logged)).toEqual(expect.arrayContaining([{ platform: 'facebook', platformPostId: 'fb1', mediaType: 'video' }]));
     expect((await waiting()).videos).toEqual([]);
   });
 
@@ -71,7 +75,7 @@ postgres('the office reviewing social videos', () => {
     const { sent } = await post(id, BOTH);
     while ((await sites()).facebook !== 'posted') await new Promise((resolve) => { setTimeout(resolve, 10); });
     expect(await history()).toEqual([['facebook']]);
-    answer({ postId: 'ig1' });
+    answer(REEL);
     await sent;
     expect(await history()).toEqual([['facebook', 'instagram']]);
   });
