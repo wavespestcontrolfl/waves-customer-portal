@@ -60,7 +60,7 @@ const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) =>
 // "at 5:30 pm", "see you between three and five": a time of day, which is not an amount. A bare "at six" is one only in a
 // sentence about somebody arriving, or right after "what time?"; "let's do it at six" could be an offer. A number word anywhere else is not plain talk.
 const HOUR = String.raw`(?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b(?![ -](?:one|two|three|four|five|six|seven|eight|nine|\d|\w+teen|\w+ty|hundred|dollar|buck)))`;
-const CLOCK_RE = new RegExp(String.raw`\b(?:(?:between|from) ${HOUR} (?:and|to) ${HOUR}|(?:at|by|around) ${HOUR})`, 'gi');
+const CLOCK_RE = new RegExp(String.raw`\b(?:(?:between|from) ${HOUR} (?:and|to) ${HOUR}|(?:at|by|around|for(?= \d[\d:]* ?[ap]\.?m\b)) ${HOUR})`, 'gi');
 const ARRIVAL_RE = /\b(?:arriv\w*|be (?:there|here|out)|see you|schedul\w*|tech\w*|(?:we|i|he|she|they)(?:'ll| will| can) come(?: out)? (?:at|by|around|between|from))\b/i;
 const withoutTimes = (said, before = '') => (PRICE_TALK_RE.test(said) ? said
   : said.replace(CLOCK_RE, (time) => (/:\d|\d ?[ap]\.?m\b/i.test(time) || ARRIVAL_RE.test(said) || (asks(before) && TIME_QUESTION_RE.test(before)) ? '' : time)));
@@ -99,7 +99,9 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   const amounts = amountsIn(said).join();
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
-  if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
+  // "If you want us to come out today, there's an extra $75" is how the fee is explained; any other "if" is a condition.
+  const only = /\bif\b(?! you (?:want|need) us (?:to come|out|there|today)\b)/i.test(said);
+  if (sum && !only && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
   // Included in the price of its own sentence, or "that includes" the one right before it, with no other price in either.
   const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
   return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || (pricedAt(run[i - 1]) && /^(?:(?:and|so) )?(?:that|this|it)\b/i.test(one.text))))
@@ -123,7 +125,7 @@ function leavesItIn({ text, staff }, before, amounts) {
   if (staff) return agrees || saysItAgain(text, amounts) || isVisitQuestion(text);
   if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
   const last = before[before.length - 1];
-  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && (inSmallWords(ANSWER_WORDS, text) || isName(text, last.text)));
+  return agrees || (!talksPrice(text) && last?.staff && isVisitQuestion(last.text) && (inSmallWords(ANSWER_WORDS, text) || isName(text, last.text)));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
@@ -141,7 +143,9 @@ function feeInPrice(price, serviceKey, sentences) {
   if (!run) return false;
   // From the first time staff named the fee: what they gave up before the quote, they may still have given up.
   const quoted = sentences.indexOf(run[0]);
-  const from = Math.min(quoted, sentences.findIndex((one) => one.staff && namesFee(one.text)));
+  const named = sentences.findIndex((one) => one.staff && namesFee(one.text));
+  // Said in halves ("plus $75" / "for same day"), no one sentence names it.
+  const from = named < 0 ? quoted : Math.min(quoted, named);
   return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && one.staff && states(one)) || leavesItIn(one, rest.slice(0, i), amounts));
 }
 
