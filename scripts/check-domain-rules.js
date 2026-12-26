@@ -474,13 +474,18 @@ function checkReloadingAdminLink(file, src, ast) {
 }
 
 const UNKNOWN_TEXT = ['\u2026']; // {name}: some text, but not known here
-const isScreenReaderOnly = (node) => /\bsr-only\b/.test(jsxAttribute(node.openingElement, 'className')?.value);
+// Hidden at every width: max-md:sr-only and md:not-sr-only still show the text on some screens.
+const isScreenReaderOnly = (node) => {
+  const classes = String(jsxAttribute(node.openingElement, 'className')?.value || '').split(/\s+/);
+  return classes.includes('sr-only') && !classes.some((name) => name.endsWith('not-sr-only'));
+};
 const joinedLabels = (children) => children.reduce(
   (starts, child) => [...new Set(starts.flatMap((start) => shownLabels(child).map((end) => start + end)))],
   [''],
 );
 
 // Every label a node can show, one for each state of {a ? 'x' : 'y'} and {a && 'x'}.
+// Two conditions in one label count as independent: write such a label as one string.
 const LABELS_BY_TYPE = {
   JSXText: (node) => [node.value],
   StringLiteral: (node) => [node.value],
@@ -491,7 +496,7 @@ const LABELS_BY_TYPE = {
   JSXFragment: (node) => joinedLabels(node.children),
   JSXExpressionContainer: (node) => shownLabels(node.expression),
   ConditionalExpression: (node) => [...shownLabels(node.consequent), ...shownLabels(node.alternate)],
-  LogicalExpression: (node) => [...(node.operator === '&&' ? [''] : UNKNOWN_TEXT), ...shownLabels(node.right)],
+  LogicalExpression: (node) => [...(node.operator === '&&' ? [''] : shownLabels(node.left).filter(Boolean)), ...shownLabels(node.right)],
 };
 
 function shownLabels(node) {
