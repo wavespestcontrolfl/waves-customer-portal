@@ -121,7 +121,7 @@ async function termiteSetupClaim(conn, claim) {
   const estimate = await conn('estimates').where({ id: estimateId }).first('customer_id', 'estimate_data');
   const disclosed = disclosedSetup(estimate?.estimate_data);
   const amount = anchor ? disclosed : besideNoRodentSetup(disclosed, estimate?.estimate_data);
-  if (!(amount > 0) || toCents(amount) !== toCents(claim.amount)) return claim;
+  if (toCents(amount) !== toCents(claim.amount)) return claim; // a recorded claim is never $0
   const [rootId] = anchor ? [claim.scheduled_service_id] : await termiteRootIds(conn, { estimateId, customerId: estimate.customer_id });
   return { ...claim, termite: true, estimate_id: estimateId, scheduled_service_id: rootId || null };
 }
