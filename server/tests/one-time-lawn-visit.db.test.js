@@ -3,7 +3,8 @@ const { priceOneTimeLawn } = require('../services/pricing-engine/service-pricing
 const { oneTimeLawnVisits, oneTimeLawnNamer, oneTimeLawnVisit } = require('../services/one-time-lawn-visit');
 
 // The real read against real rows: visit -> source estimate -> the treatment that estimate sold.
-const run = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const run = SKIP ? describe.skip : describe;
 
 run('what a one-time lawn visit treats', () => {
   let conn;
