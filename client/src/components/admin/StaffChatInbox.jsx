@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, cn } from "../ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { adminFetch } from "../../utils/admin-fetch";
+import { useSwipeHold } from "./PageSwipe";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useMicOffWhenHidden, useStaffChatRead, useVisiblePoll } from "./StaffChat";
 
@@ -136,6 +137,7 @@ export function EmptyTextList({ chat, loadError }) {
 // whether a row or a notification link opened it. Words already spoken still land in the customer draft.
 export function StaffInboxPane({ chat, dictation, className, children }) {
   useMicOffWhenHidden(!chat.openId, dictation);
+  useSwipeHold(Boolean(chat.openId));
   return (
     <div className={className}>
       {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} active={chat.active} startNew={chat.startNew} onBack={chat.close} /> : children}

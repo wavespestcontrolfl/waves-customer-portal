@@ -19,6 +19,7 @@ import {
 import { platformLabel, safeHttpHref } from "./social/labels";
 import PostHistory from "./social/PostHistory";
 import SocialAnalytics from "./social/SocialAnalytics";
+import SocialVideos from "./social/SocialVideos";
 import { AutomationStatus, FailureAlert } from "./social/SocialStatus";
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -252,9 +253,8 @@ export default function SocialMediaPage() {
         navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
         variant="workspace"
       />
-      {readError && (
-        <ActionFeedback error onRetry={loadData} className="mb-4">{readError}</ActionFeedback>
-      )}
+      {readError && <ActionFeedback error onRetry={loadData} className="mb-4">{readError}</ActionFeedback>}
+      <SocialVideos />
       <FailureAlert
         alert={alert}
         onDismiss={async () => {

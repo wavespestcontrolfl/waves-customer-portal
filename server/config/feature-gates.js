@@ -2665,12 +2665,6 @@ const gates = {
   // boolean is the "lane is on at all" view for status surfaces; the runner
   // reads the mode itself (services/review-reply/runner.js). Kill = unset.
   reviewAutoReply: ['shadow', 'auto'].includes(String(process.env.GATE_REVIEW_AUTO_REPLY || '').trim().toLowerCase()),
-  // Autopay charge failure → payment_failed sequence, REPLACING the
-  // transactional retry-notice email (owner rule: one email; the failure SMS
-  // with the card-update link is unchanged). 14-day dedupe = one enrollment
-  // per failure episode across the retry ladder. Unset = retry-notice email
-  // returns.
-  paymentFailedEnroll: process.env.GATE_PAYMENT_FAILED_ENROLL === 'true',
   // GATE_SERVICE_RENEWAL_ENROLL removed 2026-07-13: the renewal announcement
   // lane was scrapped (owner: no-term services never get "renewal" language;
   // termite-bond SMS reminders remain in workflows/renewal-reminder.js, and

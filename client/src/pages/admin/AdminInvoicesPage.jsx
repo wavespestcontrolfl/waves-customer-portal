@@ -136,6 +136,8 @@ import {
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
 import BoxWithTools from "../../components/admin/BoxWithTools";
+import useIsMobile from "../../hooks/useIsMobile";
+import PageSwipe from "../../components/admin/PageSwipe";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
 const INVOICE_SECTIONS = [
@@ -148,6 +150,7 @@ const INVOICE_SECTIONS = [
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
 ];
+const SECTION_KEYS = INVOICE_SECTIONS.map(({ key }) => key);
 // V2 token pass: teal/blue/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly — sent/viewed were both #0A7EC2 in V1, stay identical post-fold.
 
@@ -1120,12 +1123,7 @@ export default function AdminInvoicesPage() {
   // Set when an already-delivered invoice was just edited: the list view
   // opens the resend modal for this id so the customer gets the new version.
   const [promptResendId, setPromptResendId] = useState(null);
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
-  useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth < 768);
-    window.addEventListener("resize", handler);
-    return () => window.removeEventListener("resize", handler);
-  }, []);
+  const isMobile = useIsMobile();
 
   // Bumped when something outside InvoiceList settles an invoice (the Zelle
   // notice card or paper check modal) so the list refetches instead of showing it still open.
@@ -1149,6 +1147,7 @@ export default function AdminInvoicesPage() {
   // Another URL of this page keeps the form mounted, so only leaving the page asks.
   useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
   return (
+    <PageSwipe sections={SECTION_KEYS} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-zinc-900 u-nums"
@@ -1228,6 +1227,7 @@ export default function AdminInvoicesPage() {
         )}
       </div>{" "}
     </UiSurface>
+    </PageSwipe>
   );
 }
 

@@ -739,6 +739,8 @@ describe('CustomersPageV2 workflow state', () => {
     expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
     expect(screen.getByTestId('directory-url')).toHaveTextContent('fixture=1');
     expect(screen.getByTestId('directory-url')).toHaveTextContent('customerId=customer-a');
+    // The swipe wrapper passes the page's height on, so a long record scrolls inside itself.
+    expect(document.querySelector('.c360-workspace-page').parentElement).toHaveClass('h-full');
     fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
     await screen.findByRole('searchbox', { name: 'Customers search' });
     expect(screen.getByTestId('directory-url')).toHaveTextContent('?fixture=1');

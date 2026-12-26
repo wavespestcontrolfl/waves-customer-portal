@@ -31,6 +31,7 @@ const {
   saveEstimatePricingAuditSnapshot,
   quotedFieldsFrom,
   dimensionsFrom,
+  SERVICE_MAP,
 } = require('../services/estimate-pricing-audit');
 
 function fixtureEstimate() {
@@ -365,7 +366,7 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
             // monthly must derive from it, not the stale monthlyAfterDiscount.
             { service: 'tree_shrub', name: 'Tree & Shrub', monthly: 40, monthlyAfterDiscount: 40, annual: 480, manualFinalAnnual: 420 },
             // RAW agent shape: gross annual, net in annualAfterDiscount.
-            { service: 'mosquito', name: 'Mosquito', monthly: 80, monthlyAfterDiscount: 72, annual: 960, annualAfterDiscount: 864, visits: 12, program: 'monthly12', addOns: { stationCount: 3 } },
+            { service: 'mosquito', name: 'Mosquito', monthly: 80, monthlyAfterDiscount: 72, annual: 960, annualAfterDiscount: 864, visits: 12, program: 'precision', addOns: { stationCount: 3 } },
           ],
         },
       },
@@ -388,8 +389,7 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     const mq = audit.lines.find((l) => l.serviceKey === 'mosquito');
     // Net wins the price; gross survives as priceBeforeDiscount.
     expect(mq).toMatchObject({ price: 864, monthly: 72, priceBeforeDiscount: 960, discount: 0.1 });
-    // A plan costs the rotation's list, not the one-time PolyZone + Tekko Pro tank.
-    expect(mq.cogsServiceTypes).toEqual(['Mosquito Treatment - Monthly & Seasonal Plans', 'Mosquito Treatment - Stations']);
+    expect(mq.cogsServiceTypes).toEqual(expect.arrayContaining(['Mosquito Treatment - Stations']));
     expect(mq.cogsServiceTypeFixedMultipliers).toMatchObject({ 'Mosquito Treatment - Stations': 3 });
     const lawnLine = audit.lines.find((l) => l.serviceKey === 'lawn_care');
     expect(lawnLine.price).toBe(660); // annual:null falls through to monthly*12, never 0
@@ -641,12 +641,33 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     })).toMatchObject({ homeSqFt: 2600 });
   });
 
-  test('a one-time mosquito spray keeps the PolyZone + Tekko Pro tank, not the plan rotation', async () => {
-    const audit = await buildEstimatePricingAudit({
-      id: 'est-ot-mosquito', onetime_total: '199', estimate_data: { result: { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } } },
+  describe('which mosquito product list a saved line is costed from', () => {
+    const TANK = ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'];
+    const listsFor = async (result) => (await buildEstimatePricingAudit({ id: 'est-mosquito', estimate_data: { result } }))
+      .lines.find((l) => /mosquito/i.test(l.label)).cogsServiceTypes;
+    const mapped = (svc, v) => ({ recurring: { services: [{ ...svc, monthly: 80 }] }, ...(v ? { results: { mq: [{ v }], mqMeta: { ri: 0 } } } : {}) });
+    const raw = (item) => ({ lineItems: [{ annual: 960, ...item }] });
+
+    test.each([
+      ['a monthly plan, mapped', mapped({ name: 'Mosquito' }, 12), ['Mosquito Treatment - Monthly Plan']],
+      ['a seasonal plan, mapped', mapped({ name: 'Mosquito' }, 9), ['Mosquito Treatment - Seasonal Plan']],
+      ['a seasonal plan, mapped, with only its visit count saved', mapped({ name: 'Mosquito', visitsPerYear: 9 }), ['Mosquito Treatment - Seasonal Plan']],
+      ['a monthly plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 12 }), ['Mosquito Treatment - Monthly Plan']],
+      ['a seasonal plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 9 }), ['Mosquito Treatment - Seasonal Plan']],
+      ['a commercial program, mapped by name', mapped({ name: 'Commercial Mosquito' }, 9), TANK],
+      ['a commercial program, mapped by key', mapped({ service: 'commercial_mosquito', name: 'Mosquito' }, 9), TANK],
+      ['a commercial program, raw by name', raw({ name: 'Commercial Mosquito', visits: 9 }), TANK],
+      ['a commercial program, raw by key', raw({ service: 'commercial_mosquito', name: 'Mosquito', visits: 9 }), TANK],
+      ['misting system service', raw({ service: 'mosquito_misting_service', name: 'Mosquito misting service', visits: 12 }), TANK],
+      ['a one-time spray', { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } }, TANK],
+    ])('%s', async (_label, result, lists) => {
+      expect(await listsFor(result)).toEqual(lists);
     });
-    expect(audit.lines.find((l) => l.serviceKey === 'one_time_mosquito').cogsServiceTypes)
-      .toEqual(['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR']);
+
+    test('lines with no cost list of their own fall back to the one-time tank, never a plan list', () => {
+      expect(SERVICE_MAP.mosquito.serviceTypes).toEqual(TANK);
+      expect(SERVICE_MAP.one_time_mosquito.serviceTypes).toEqual(expect.arrayContaining(TANK));
+    });
   });
 
   test('one-time engine packages honor their explicit visit count in COGS', async () => {

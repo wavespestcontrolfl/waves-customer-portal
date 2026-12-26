@@ -1,12 +1,16 @@
-// Migration 20261226090000 on real Postgres. Runs inside a transaction that is always rolled back.
+// Migrations 20261226090000, 20261226110000 and 20261226120000 on real Postgres. Each test runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
-(SKIP ? describe.skip : describe)('the mosquito plans have their own usage list (real PG)', () => {
-  const migration = require('../models/migrations/20261226090000_mosquito_plan_rotation_usage');
+(SKIP ? describe.skip : describe)('each mosquito plan has its own usage list (real PG)', () => {
+  const shared = require('../models/migrations/20261226090000_mosquito_plan_rotation_usage');
+  const split = require('../models/migrations/20261226110000_mosquito_plan_usage_by_visits');
+  const referenceLot = require('../models/migrations/20261226120000_mosquito_plan_usage_reference_lot');
   const { MOSQUITO } = require('../services/pricing-engine/constants');
+  const { MOSQUITO_PLAN_LISTS } = require('../services/estimate-pricing-audit');
   const { usageAmountForArea } = require('../services/product-costing');
   const { priceMosquito } = require('../services/pricing-engine/service-pricing');
-  const PLAN = 'Mosquito Treatment - Monthly & Seasonal Plans';
+  const SHARED = 'Mosquito Treatment - Monthly & Seasonal Plans';
+  const LISTS = [SHARED, ...Object.values(MOSQUITO_PLAN_LISTS)];
   const COST = { 'Suspend Polyzone': 'polyzoneOz', 'LESCO Crosscheck Plus': 'bifenthrinOz', 'Tekko Pro IGR': 'tekkoProOz' };
   let db;
   beforeAll(() => { db = require('../models/db'); });
@@ -20,34 +24,53 @@ const SKIP = !process.env.DATABASE_URL;
           await trx('products_catalog').insert({ name, category: 'insecticide', active: true });
         }
       }
-      await trx('service_product_usage').where({ service_type: PLAN }).del();
+      await trx('service_product_usage').whereIn('service_type', LISTS).del();
       await work(trx);
       throw rollback;
     })).rejects.toBe(rollback);
   };
-  const list = (trx) => trx('service_product_usage as u').join('products_catalog as p', 'p.id', 'u.product_id')
-    .where('u.service_type', PLAN).select('p.name', 'u.*').orderBy('p.name');
+  const list = (trx, types = LISTS) => trx('service_product_usage as u').join('products_catalog as p', 'p.id', 'u.product_id')
+    .whereIn('u.service_type', types).select('p.name', 'u.*').orderBy('p.name');
+  const upAll = async (trx) => { await shared.up(trx); await split.up(trx); await referenceLot.up(trx); };
 
-  test('the list costs a 12-visit plan what the quote reports, and a second run adds nothing', () => rolledBack(async (trx) => {
-    await migration.up(trx);
-    await migration.up(trx);
-    const rows = await list(trx);
+  test.each([[12, 'monthly12'], [9, 'seasonal9']])('the %i-visit list costs a visit what the quote reports', (visits, tier) => rolledBack(async (trx) => {
+    await upAll(trx);
+    const rows = await list(trx, [MOSQUITO_PLAN_LISTS[visits]]);
     expect(rows.map((row) => row.name).sort()).toEqual(Object.keys(COST).sort());
     for (const lotSqFt of [5000, 10000, 20000]) {
       const cost = rows.reduce((sum, row) => sum + usageAmountForArea(row, lotSqFt) * MOSQUITO.productCosts[COST[row.name]], 0);
-      const quoted = priceMosquito({ lotSqFt, homeSqFt: 2000 }, { tier: 'monthly12' }).costs.materialPerVisit;
+      const quoted = priceMosquito({ lotSqFt, homeSqFt: 2000 }, { tier }).costs.materialPerVisit;
       expect(Math.abs(cost - quoted)).toBeLessThan(0.02);
     }
   }));
 
-  test('a list that is already there, or a missing product, is left alone', () => rolledBack(async (trx) => {
+  test('without a lot size a row reads its 10,000 sq ft amount, and an amount the office set stays', () => rolledBack(async (trx) => {
+    await shared.up(trx);
+    await split.up(trx);
+    const [edited] = await list(trx, [MOSQUITO_PLAN_LISTS[9]]);
+    await trx('service_product_usage').where({ id: edited.id }).update({ usage_amount: 2 });
+    await referenceLot.up(trx);
+    await referenceLot.up(trx);
+    for (const row of await list(trx)) {
+      expect(usageAmountForArea(row)).toBeCloseTo(row.id === edited.id ? 2 : usageAmountForArea(row, 10000), 4);
+    }
+  }));
+
+  test('the shared list is gone afterwards, and running the split again adds nothing', () => rolledBack(async (trx) => {
+    await upAll(trx);
+    await split.up(trx);
+    expect(await list(trx, [SHARED])).toEqual([]);
+    expect(await list(trx)).toHaveLength(6);
+  }));
+
+  test('a missing product, or a list the office changed first, is left alone', () => rolledBack(async (trx) => {
     await trx('products_catalog').where({ name: 'LESCO Crosscheck Plus' }).update({ active: false });
-    await migration.up(trx);
+    await upAll(trx);
     expect(await list(trx)).toEqual([]);
     const { id } = await trx('products_catalog').where({ name: 'Suspend Polyzone', active: true }).first('id');
-    await trx('service_product_usage').insert({ service_type: PLAN, product_id: id, usage_amount: 2, usage_unit: 'fl_oz' });
+    await trx('service_product_usage').insert({ service_type: SHARED, product_id: id, usage_amount: 2, usage_unit: 'fl_oz' });
     await trx('products_catalog').where({ name: 'LESCO Crosscheck Plus' }).update({ active: true });
-    await migration.up(trx);
-    expect(await list(trx)).toHaveLength(1);
+    await upAll(trx);
+    expect((await list(trx)).map((row) => row.service_type)).toEqual([SHARED]);
   }));
 });

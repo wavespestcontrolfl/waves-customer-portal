@@ -23,6 +23,7 @@ import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTabl
 import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PageSwipe from "../../components/admin/PageSwipe";
 
 const NewCustomerDialog = lazyPanel(
   () => import("../../components/admin/NewCustomerDialog"),
@@ -250,6 +251,7 @@ function customerSectionFromLink(params) {
   return params.get("healthRisk") === "at_risk" ? "at_risk" : null;
 }
 
+const CUSTOMER_SECTION_KEYS = CUSTOMER_SECTIONS.map(({ key }) => key);
 function CustomerSections({ value, onChange }) {
   return (
     <Tabs value={value} onValueChange={onChange} className="mb-3">
@@ -461,6 +463,7 @@ function CustomerDirectoryView({
 // editor drafts survive opening a workspace or switching the selected record.
 function CustomersWorkspacePage({
   selectedId,
+  swipe,
   onSelect,
   onClose,
   onCustomerMutation,
@@ -471,6 +474,7 @@ function CustomersWorkspacePage({
   overlays,
 }) {
   return (
+    <PageSwipe {...swipe} disabled={swipe.disabled || Boolean(selectedId)} sections={CUSTOMER_SECTION_KEYS} className={selectedId ? "h-full" : "min-h-[calc(100%-5rem)]"}>
     <UiSurface density="comfortable" className={selectedId ? "c360-workspace-page" : "c360-directory-page"}>
       {selectedId ? (
         <Customer360Workspace
@@ -487,6 +491,7 @@ function CustomersWorkspacePage({
       )}
       {overlays}
     </UiSurface>
+    </PageSwipe>
   );
 }
 
@@ -859,7 +864,7 @@ export default function CustomersPageV2() {
 
   return (
     <CustomersWorkspacePage
-      selectedId={selected360Id}
+      selectedId={selected360Id} swipe={{ active: section, onSelect: chooseSection, disabled: !showSections }}
       // The open record asks about its own draft before it calls either of these.
       onSelect={selectCustomer}
       onClose={() => selectCustomer(null, { replace: true })}
@@ -901,7 +906,7 @@ export default function CustomersPageV2() {
         onAddCustomer={openAddCustomer}
         isAdmin={isAdmin}
       />
-      <CustomerDirectoryToolbar
+      <div data-swipe-still><CustomerDirectoryToolbar
         view={view}
         compact={compactDirectory}
         onAdd={isAdmin ? openAddCustomer : null}
@@ -910,7 +915,7 @@ export default function CustomersPageV2() {
         onSearchChange={setSearch}
         {...directoryOptions}
       />
-      {showSections && <CustomerSections value={section} onChange={chooseSection} />}
+      {showSections && <CustomerSections value={section} onChange={chooseSection} />}</div>
 
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView

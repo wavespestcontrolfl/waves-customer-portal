@@ -1211,7 +1211,10 @@ describe('lawn/tree_shrub/palm subject: picker, chips, guided shots (L5 — dark
     expect(screen.getByText('The edge where bad meets good, from about 3 feet away')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: /grass type/i })).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole('group', { name: 'Watering, days per week' })).getByRole('button', { name: '3+ days' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Watering, days per week' })).getByRole('button', { name: '3+' }));
+    // The picked answer wears the app's gold accent: the theme has no other selected surface, and white words vanish on it.
+    expect(screen.getByRole('button', { name: '3+' })).toHaveAttribute('data-glass-accent');
+    expect(screen.getByText('Up to 3 photos.')).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('group', { name: 'Anything applied in the last 2 weeks, by anyone' })).getByRole('button', { name: 'Fertilizer' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'When did it start' })).getByRole('button', { name: 'Weeks' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Is it spreading' })).getByRole('button', { name: 'Yes' }));
