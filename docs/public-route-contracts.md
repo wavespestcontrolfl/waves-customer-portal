@@ -5290,6 +5290,8 @@ Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, 
 
 Technician books a plan or sets a price (staff-only, not public; `GATE_TECH_BOOK_SERIES`, owner 2026-12-26): the `next-visit` pair above also takes `repeat` (`weekly`, `biweekly`, `monthly`, `every_6_weeks`, `bimonthly`, `quarterly`, `triannual`, `semiannual`, `annual`, `seasonal_feb_oct`) on both, and `ownPrice` (dollars, a number) on the `POST`. The `GET` adds `plans: true` and `covered` (a monthly membership pays for that plan, so `price` is null). Gate off, neither key is in the answer and either field in a request is a 403. An unknown repeat or a bad price is a 400; a plan the customer already has is the office's own 409. No public or token route changes.
 
+Technician changes a plan (staff-only, not public; `GATE_TECH_CHANGE_PLAN`, owner 2026-12-26): `GET /api/admin/schedule/:id/plan` answers `{ repeat, repeats, price, from }` for the plan of a visit on the technician's own route; `PUT` takes `{ repeat, price, was, version }`. A new `repeat` without `version` answers `{ preview }` and changes nothing; with it, it saves that outcome alone. The customer app's frequency routes and their payloads are unchanged.
+
 Technician moves a whole plan (staff-only, not public; `GATE_TECH_MOVE_SERIES`, owner 2026-12-26): `POST /api/admin/dispatch/:serviceId/reschedule`, `GET /api/admin/dispatch/:serviceId/rain-out-options` and `POST /api/admin/dispatch/:serviceId/rain-out` accept a date change on a recurring visit from the technician it is assigned to, when **Can move visits** is on for them; gate off is a 403 as before. Same body, same replies and same customer text as the office's. The admins get a bell. No public or token route changes.
 
 Technician cancels a visit (staff-only, not public; `GATE_TECH_CANCEL_VISITS`, owner 2026-12-26): `PUT /api/admin/dispatch/:serviceId/status` with `cancelled` or `skipped`, and `GET /api/admin/dispatch/:serviceId/card-hold`, accept the technician the visit is assigned to; gate off, or another technician's visit, is a 403 as before. Same body, same replies and same customer effects as the office's. The admins get a bell. No public or token route changes.
@@ -6228,10 +6230,10 @@ a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
 photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
-[{ id, title, see, could_be, visit, photos }], healthy,
-sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
-`sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
-ids; the written lines are screened again at egress and one that fails is left
+[{ id, title, see, could_be, short, visit, fixes: [{ when, text }], first, photos }],
+healthy, plan: { based_on, steps: [{ when, what }] } | null, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
+`fixes`, `first`, `plan` and `tips` are fixed copy in `server/services/lawn-cards/`
+picked by stored ids and the causes `could_be` names; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible
 photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
 key),

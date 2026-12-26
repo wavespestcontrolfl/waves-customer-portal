@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import {
   ActionFeedback,
   Badge,
@@ -421,7 +422,7 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
 function BrowseFilters({ isMobile, showStatus, searchQuery, setSearchQuery, filterStatus, setFilterStatus }) {
   const controlDensity = isMobile ? "touch" : undefined;
   const statusSelect = showStatus ? (
-    <Select
+    <Select data-swipe-free
       aria-label="Status"
       density={controlDensity}
       value={filterStatus}
@@ -640,7 +641,7 @@ export default function BrowseTab({
 
   if (isMobile && selected) {
     return (
-      <div>
+      <div {...swipeHold(true)}>
         <Button variant="ghost" className="mb-3" onClick={closeEntry}>Back</Button>
         <KnowledgeEntryDetail {...detailProps} />
         {confirmDialog}

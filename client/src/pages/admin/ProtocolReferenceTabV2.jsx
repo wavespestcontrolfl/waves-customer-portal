@@ -1373,7 +1373,7 @@ export default function ProtocolReferenceTabV2() {
                     <label className="u-label text-ink-tertiary block mb-1">
                       Equipment
                     </label>{" "}
-                    <Select
+                    <Select data-swipe-free
                       value={equipmentSystemId}
                       onChange={(e) => setEquipmentSystemId(e.target.value)}
                     >

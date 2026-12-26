@@ -27,8 +27,8 @@ intro: one or two sentences on what matters most and why it comes first. Under $
 findings: one for each finding you are given, in the same order, with its "n".
 - title: what is wrong and where, no cause. Under ${LIMITS.title} characters, no period.
 - see: one to three sentences on what the photos show, and nothing else. No cause and no plant or grass name other than the lawn's own grass. Under ${LIMITS.see} characters.
-- could_be: two sentences. The first starts "It could be" and only lists the one to three causes, most likely first, joined by "or": "It could be dry soil, chinch bugs or a dull mower blade." Never "and" between causes, and no "which", "that" or "because" after one. The second says what in the photo points that way or what a close look would settle, and names no cause, pest, disease or weed again: "The edges by the pavement fade first." Do not end every finding with the same words. Under ${LIMITS.could_be} characters.
-- photo_id: the finding's clearest photo. second_photo_id: another of its photos when it shows something more, else "".
+- could_be: one sentence. It starts "It could be" and only lists the one to three causes you were given, most likely first, joined by "or": "It could be sod that has not rooted yet, large patch fungus or chinch bugs." Give each cause its plain everyday name and nothing more: "large patch fungus", "chinch bugs", "dry soil", "a dull mower blade", "bermudagrass", "sod that has not rooted yet". Never "and" between causes, and no "which", "that" or "because" after one, except in "sod that has not rooted yet". Under ${LIMITS.could_be} characters.
+- photo_id: the finding's clearest photo.
 - action_ids: from "actions", what we would do about this finding on a first visit, in order. One to ${MAX_ACTIONS}. Checking comes before treating. Every cause you name needs its check: the roots for a root disease or sod that has not rooted, the blades for any other disease, insects for an insect.
 tip_ids: from "tips", up to ${MAX_TIPS} things the homeowner can do now that fit these findings.
 
@@ -39,7 +39,7 @@ const schemaFor = (allowed, findings) => object({
   headline: text,
   intro: text,
   findings: listOf(object({
-    n: { type: 'integer' }, title: text, see: text, could_be: text, photo_id: text, second_photo_id: text,
+    n: { type: 'integer' }, title: text, see: text, could_be: text, photo_id: text,
     action_ids: listOf(findings.length ? { type: 'string', enum: allowed.actionIds } : text),
   })),
   tip_ids: listOf({ type: 'string', enum: allowed.tipIds }),
@@ -64,13 +64,12 @@ const photoIndex = (photoId) => Number(photoId.slice('photo-'.length)) - 1;
 function readFinding(raw, finding, allowed) {
   const offered = new Set(allowed.actionIds);
   const lead = finding.photo_ids.includes(raw.photo_id) ? raw.photo_id : finding.photo_ids[0];
-  const second = raw.second_photo_id !== lead && finding.photo_ids.includes(raw.second_photo_id) ? raw.second_photo_id : null;
   return {
     title: clip(raw.title, 400).replace(/\.$/, ''),
     see: clip(raw.see, 800),
     could_be: clip(raw.could_be, 800),
     action_ids: [...new Set(raw.action_ids || [])].filter((id) => offered.has(id)).slice(0, MAX_ACTIONS),
-    photos: [lead, second].filter(Boolean).map(photoIndex),
+    photos: [photoIndex(lead)],
   };
 }
 
@@ -138,7 +137,7 @@ async function writeCards(route, input) {
       maxTokens: WRITE_MAX_TOKENS,
       timeoutMs: WRITE_TIMEOUT_MS,
       laneId: 'lawn_assessment_cards',
-      promptVersion: 'lawn-cards-write-v3',
+      promptVersion: 'lawn-cards-write-v4',
     });
     if (!result?.ok) return { ok: false, reason: result?.reason || 'error', problems: last.problems };
     last = readCards(result.json, { findings, allowed, checks });

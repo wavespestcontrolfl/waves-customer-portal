@@ -28,6 +28,7 @@ const VisualNotesSheet = stopToolSheet('VisualNotesSheet', 'Visual notes');
 const ClipsSheet = stopToolSheet('ClipsSheet', 'Clips');
 const TreatTodaySheet = stopToolSheet('TreatTodaySheet', 'Treat today');
 const BookVisitSheet = lazyPanel(() => import('./BookVisitSheet'), { dialog: 'Book' });
+const PlanSheet = lazyPanel(() => import('./PlanSheet'), { dialog: 'Plan' });
 const NoShowSheet = stopToolSheet('NoShowSheet', 'No-show');
 
 // The estimate tool's setup is read once, the first time a menu with tools opens. Off means no Estimate row.
@@ -60,11 +61,12 @@ function toolsFor(visit, setup, flags, open) {
     ['SOP', ClipboardList],
     ...onSiteTools(visit, flags),
     flags.book && visit.customerId && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Book', CalendarPlus],
+    flags.plan && visit.isRecurring && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Plan', CalendarPlus],
     canTellNoShow(visit, flags.office) && ['No-show', UserRound],
   ].filter(Boolean).map(([label, Icon]) => ({ label, Icon, onOpen: () => open({ name: label, service: visit }) }));
 }
 
-const SCREENS = { SOP: ({ service, onClose }) => <VisitSopSheet visit={service} onClose={onClose} />, 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, 'No-show': NoShowSheet };
+const SCREENS = { SOP: ({ service, onClose }) => <VisitSopSheet visit={service} onClose={onClose} />, 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, Plan: PlanSheet, 'No-show': NoShowSheet };
 
 function ToolScreen({ tool, setup, onOpen, onClose, ...shared }) {
   const { name, service, prospect, onChanged } = tool;
@@ -81,7 +83,7 @@ function ToolScreen({ tool, setup, onOpen, onClose, ...shared }) {
 }
 
 function OwnStopMenu({ setup, staffId, ...menu }) {
-  const flags = { visualNotes: useFeatureFlag('visual_service_notes_enabled', false), clips: useFeatureFlag('pest-recap-v1', false), office: menu.office, book: menu.canBook && !menu.office };
+  const flags = { visualNotes: useFeatureFlag('visual_service_notes_enabled', false), clips: useFeatureFlag('pest-recap-v1', false), office: menu.office, book: menu.canBook && !menu.office, plan: menu.canChangePlan && !menu.office };
   const recovery = useRecapRecovery();
   const [tool, setTool] = useState(null);
   const close = useCallback(() => setTool(null), []);

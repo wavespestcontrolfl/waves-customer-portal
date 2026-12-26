@@ -15,7 +15,7 @@ const CHART_TOOL_NAME = 'make_chart';
 
 const CHART_TOOLS = [{
   name: CHART_TOOL_NAME,
-  description: `Show a chart, a graph, a trend over time, a comparison or a table of the business's own numbers (revenue, visits, customers, leads, estimates, reviews, monthly recurring revenue) under the operator's question. Use it whenever the operator asks to chart, graph, plot, draw or see numbers over time or side by side, or attaches a picture of a chart to copy. It writes its own read-only query, so look nothing up first. It holds no names, phone numbers or addresses. The operator sees the finished chart with its own headline; you are not given the numbers, so never state, guess or describe one.
+  description: `Show a chart, a graph, a trend over time, a comparison or a table of the business's own numbers (revenue, visits, customers, leads, estimates, reviews, monthly recurring revenue) under the operator's question. Use it whenever the operator asks to chart, graph, plot, draw or see numbers over time or side by side, or attaches a picture of a chart to copy. It writes its own read-only query, so look nothing up first, and when the operator asks "how many" as a chart, the chart is the whole answer: do not count it yourself as well. It holds no names, phone numbers or addresses. The operator sees the finished chart with its own headline; you are not given the numbers, so never state, guess or describe one.
 Use for: "Chart mosquito revenue by month", "Graph new customers this year", "Show me leads by source", "Make this chart with our numbers"`,
   input_schema: {
     type: 'object',

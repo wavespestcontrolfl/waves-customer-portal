@@ -8,9 +8,7 @@ import { X } from 'lucide-react';
 import { Button, buttonStyles } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
-import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
-import CancelFeeNotice from './CancelFeeNotice';
-import SkipVisitOption from './SkipVisitOption';
+import CancelVisitDialog from './CancelVisitDialog';
 import { TIMEZONE } from '../../lib/timezone';
 import { appointmentHistory as buildAppointmentHistory } from './customerAppointments';
 import CallBridgeLink from '../admin/CallBridgeLink';
@@ -138,12 +136,6 @@ function sidebarMessagesHref(phone, customerId, officeActions) {
     : `${base}&customerId=${encodeURIComponent(customerId)}&thread=${encodeURIComponent(customerId)}`;
 }
 
-const CANCEL_SCOPES = [
-  ['this_only', 'This appointment only'],
-  ['following', 'This and following appointments'],
-  ['series', 'All appointments in series'],
-];
-
 function SidebarPaymentOnFileSection({ show, cards }) {
   if (!show) return null;
   return (
@@ -188,10 +180,6 @@ export default function ScheduleCustomerSidebar({
   const [savingNote, setSavingNote] = useState(false);
   const savedNote = Boolean(noteSavedAt);
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [cancelScope, setCancelScope] = useState('this_only');
-  const [notificationType, setNotificationType] = useState('text');
-  const [notificationMessage, setNotificationMessage] = useState('');
-  const [cancelling, setCancelling] = useState(false);
   // Book next, Edit, Take payment and Payment on file are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
@@ -295,8 +283,6 @@ export default function ScheduleCustomerSidebar({
   const address = addressText(c, service?.address);
   const phone = service?.customerPhone || c.phone || '';
   const email = c.email || '';
-  const customerFirstName = (service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'customer').split(' ')[0];
-  const customerDisplayName = service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Customer';
   // Legacy series rows carry recurring_pattern without is_recurring; the
   // dispatch status route accepts either as series evidence.
   const canCancelSeries = !!(service?.isRecurring || service?.recurringPattern);
@@ -329,44 +315,6 @@ export default function ScheduleCustomerSidebar({
       showScheduleSaveNotice('Failed to save note: ' + err.message);
     } finally {
       setSavingNote(false);
-    }
-  };
-
-  const cancelAppointment = async () => {
-    if (!service?.id || cancelling) return;
-    if (!canCancelAppointment) return;
-    if (cancelScope !== 'this_only' && !canCancelSeries) return;
-    // Busy BEFORE the async card-hold preview — a slow preview must not
-    // leave the cancel button active for a re-entrant click.
-    setCancelling(true);
-    // Card-hold visits inside the late-cancel window: ask whether this is a
-    // business-initiated cancel (waive the fee) before committing.
-    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(service.id, { scope: cancelScope });
-    if (!proceed) { setCancelling(false); return; }
-    try {
-      const reasonParts = [];
-      if (notificationType !== 'none') reasonParts.push(`Notification requested: ${notificationType.replace('_', ' ')}`);
-      if (notificationMessage.trim()) reasonParts.push(`Message: ${notificationMessage.trim()}`);
-      const notifyCustomer = notificationType === 'text';
-      const r = await adminFetch(`/admin/dispatch/${service.id}/status`, {
-        method: 'PUT',
-        body: {
-          status: 'cancelled',
-          scope: cancelScope,
-          notes: reasonParts.join('\n') || 'Cancelled from appointment sidebar',
-          notifyCustomer,
-          waiveCardHoldFee,
-        },
-      });
-      if (!r.ok) {
-        const json = await r.json().catch(() => ({}));
-        throw new Error(json?.error || `HTTP ${r.status}`);
-      }
-      onCancel?.(service);
-    } catch (err) {
-      showScheduleSaveNotice('Failed to cancel appointment: ' + err.message);
-    } finally {
-      setCancelling(false);
     }
   };
 
@@ -567,125 +515,8 @@ export default function ScheduleCustomerSidebar({
       </aside>
 
       {showCancelModal && (
-        <div className="pointer-events-auto fixed inset-0 z-[1010] flex items-center justify-center bg-black/40 px-0 sm:px-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cancel-appointment-title"
-            className="w-full h-full sm:h-auto max-w-none sm:max-w-[520px] max-h-none sm:max-h-[calc(100vh-48px)] overflow-y-auto rounded-none sm:rounded-sm bg-white shadow-2xl box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-          >
-            <div className="border-b border-hairline border-zinc-200 px-6 py-4 flex items-center justify-between gap-3">
-              <h2 id="cancel-appointment-title" className="text-18 font-medium text-zinc-900">
-                Cancel appointment
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowCancelModal(false)}
-                aria-label="Close cancel appointment dialog"
-                className="min-h-11 min-w-11 inline-flex items-center justify-center text-ink-primary u-focus-ring"
-              >
-                <X size={17} strokeWidth={1.75} />
-              </button>
-            </div>
-
-            <div className="px-6 py-5">
-              <p className="text-14 font-medium text-zinc-900">
-                Are you sure you want to cancel {customerFirstName}'s appointment?
-              </p>
-              <p className="mt-3 text-14 leading-6 text-ink-secondary">
-                This appointment will be removed from your calendar and will appear as canceled in {customerDisplayName}'s appointment history.
-              </p>
-
-              <div className="mt-6">
-                <div className="text-14 font-medium text-zinc-900 mb-3">Apply changes to</div>
-                <div className="space-y-2">
-                  {CANCEL_SCOPES.map(([value, label]) => {
-                    const disabled = value !== 'this_only' && !canCancelSeries;
-                    return (
-                      <label
-                        key={value}
-                        className={`flex items-center gap-3 rounded-sm border-hairline px-3 py-3 text-14 ${disabled ? 'border-zinc-100 text-ink-tertiary bg-zinc-50' : 'border-zinc-200 text-zinc-900 bg-white'}`}
-                      >
-                        <input
-                          type="radio"
-                          name="cancel-scope"
-                          value={value}
-                          checked={cancelScope === value}
-                          disabled={disabled}
-                          onChange={() => setCancelScope(value)}
-                          className="h-5 w-5"
-                        />
-                        <span>{label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                {!canCancelSeries && (
-                  <div className="mt-2 text-14 text-ink-tertiary">Series options are available for recurring appointments.</div>
-                )}
-                <SkipVisitOption key={service.id} service={service} enabled origin="appointment sidebar" onSkipped={onCancel} />
-              </div>
-
-              <div className="mt-6">
-                <div className="text-14 font-medium text-zinc-900 mb-3">Client booking notifications</div>
-                <div className="text-14 font-medium text-ink-tertiary mb-2">Notification type</div>
-                <div className="space-y-2">
-                  {[
-                    ['text', 'Text message (preferred)'],
-                    ['none', "Don't send a notification"],
-                  ].map(([value, label]) => (
-                    <label key={value} className="flex items-center gap-3 text-14 text-zinc-900">
-                      <input
-                        type="radio"
-                        name="notification-type"
-                        value={value}
-                        checked={notificationType === value}
-                        onChange={() => setNotificationType(value)}
-                        className="h-5 w-5"
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-6">
-                <label className="block text-14 font-medium text-zinc-900 mb-2" htmlFor="cancel-notification-message">
-                  Notification message
-                </label>
-                <textarea
-                  id="cancel-notification-message"
-                  value={notificationMessage}
-                  onChange={(e) => setNotificationMessage(e.target.value)}
-                  rows={4}
-                  className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                />
-                <div className="mt-2 text-14 leading-5 text-ink-tertiary">
-                  This message is saved with the cancellation note. A cancellation text is sent when a reminder record exists.
-                </div>
-              </div>
-              <CancelFeeNotice serviceId={service.id} scope={cancelScope} />
-            </div>
-
-            <div className="border-t border-hairline border-zinc-200 p-3 grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                onClick={() => setShowCancelModal(false)}
-                variant="ghost" density="comfortable" className="w-full min-h-11 whitespace-normal"
-              >
-                Return to editing
-              </Button>
-              <Button
-                type="button"
-                onClick={cancelAppointment}
-                disabled={cancelling || (cancelScope !== 'this_only' && !canCancelSeries)}
-                variant="primary" density="comfortable" className="w-full min-h-11 whitespace-normal"
-              >
-                {cancelling ? 'Cancelling...' : 'Cancel appointment(s)'}
-              </Button>
-            </div>
-          </div>
-        </div>
+        <CancelVisitDialog key={service.id} service={service} series={canCancelSeries} offerSkip origin="appointment sidebar"
+          onClose={() => setShowCancelModal(false)} onDone={(visit) => { setShowCancelModal(false); onCancel?.(visit); }} />
       )}
     </div>,
     document.body,

@@ -1391,7 +1391,7 @@ export function ExpensesTab() {
         >
           {" "}
           <Field label="Tax year" className="min-w-0">
-            <Select
+            <Select data-swipe-free
               value={yearFilter}
               onChange={(e) => setYearFilter(e.target.value)}
               style={{
@@ -1913,7 +1913,7 @@ export function FilingCalendarTab({ onSaved }) {
                 </span>
               )}{" "}
               <Field label="Filing status" className="min-w-0">
-                <Select
+                <Select data-swipe-free
                   value={f.status}
                   onChange={(e) => handleStatusChange(f.id, e.target.value)}
                   style={{
@@ -2997,7 +2997,7 @@ export function MileageTab() {
         }}
       >
         <Field label="Show" className="min-w-0">
-          <Select
+          <Select data-swipe-free
             value={purposeFilter}
             onChange={(e) => setPurposeFilter(e.target.value)}
             disabled={!!pendingAction}
@@ -3456,7 +3456,7 @@ function ExportsTab() {
           >
             {" "}
             <Field label="Tax year" className="min-w-0">
-              <Select
+              <Select data-swipe-free
                 value={year}
                 onChange={(e) => setYear(e.target.value)}
                 style={{
@@ -3502,7 +3502,7 @@ function ExportsTab() {
         }}
       >
         <Field label="Start date" className="min-w-0">
-          <Input
+          <Input data-swipe-free
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
@@ -3521,7 +3521,7 @@ function ExportsTab() {
           to
         </span>{" "}
         <Field label="End date" className="min-w-0">
-          <Input
+          <Input data-swipe-free
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
@@ -4632,7 +4632,7 @@ export function BankImportTab() {
         }}
       >
         <Field label="Account label" className="min-w-0">
-          <Input
+          <Input data-swipe-free
             style={{
               width: 180,
             }}
@@ -4644,7 +4644,7 @@ export function BankImportTab() {
           />
         </Field>
         <Field label="Account type" className="min-w-0">
-          <Select
+          <Select data-swipe-free
             value={accountType}
             onChange={(e) => setAccountType(e.target.value)}
             title="Card statements book created expenses as 'card'; bank statements as 'ach'"
@@ -4725,7 +4725,7 @@ export function BankImportTab() {
         </Button>
         </div>
         <Field label="Status" className="min-w-0">
-          <Select
+          <Select data-swipe-free
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             disabled={!!busy}
@@ -4743,7 +4743,7 @@ export function BankImportTab() {
           </Select>
         </Field>
         <Field label="Coverage year" className="min-w-0">
-          <Select
+          <Select data-swipe-free
             value={covYear}
             onChange={(e) => setCovYear(e.target.value)}
             title="Coverage year: switch when backfilling a prior tax year"
@@ -5677,7 +5677,7 @@ export default function TaxPage() {
         title="Taxes"
         icon={Receipt}
       />
-      <MoneySectionNav
+      <MoneySectionNav swipe
         label="Taxes section"
         sections={tabGroups.map((g) =>
           g.tabs.includes("advisor") && d?.pendingAlerts?.high

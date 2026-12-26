@@ -69,6 +69,18 @@ async function fenceTechRoute(trx, tech, customerId) {
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
+// A bill that belongs to a third-party payer stays with the office: billed to one, on a payer's statement, withdrawn to one, or
+// owned by the payer now set on the customer, the visit or any visit it bills together. Not known = refused.
+async function refusePayerInvoice(conn, tech, invoice) {
+  if (!tech) return;
+  const { invoicePayerOwnership } = require('./invoice-payer-ownership');
+  const owner = await invoicePayerOwnership(invoice, conn);
+  if (owner === 'payer_unverifiable') throw new Error('Cannot void: who pays this invoice could not be checked. Try again, or ask the office.');
+  if (owner || await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn)) {
+    throw new Error('Cannot void an invoice billed to a third party. Ask the office.');
+  }
+}
+
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
 // cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
 async function whileOnRoute(tech, customerId, send) {
@@ -198,5 +210,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

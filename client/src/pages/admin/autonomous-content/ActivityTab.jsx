@@ -348,7 +348,7 @@ function ActivityList({
     <div className={cn(mobileDetailOpen ? "hidden" : "block", "lg:block")}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <Field label="Status" className="w-full sm:w-64">
-          <Select
+          <Select data-swipe-free
             aria-label="Activity status"
             value={status}
             onChange={(event) => {

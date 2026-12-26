@@ -22,7 +22,7 @@ function ProductDetails({ product, equipment, mode, tank, onTankChange }) {
     {options.length > 0 && <div>
       <label className="block space-y-1">
         <span className={labelClass}>Equipment</span>
-        <Select className="min-h-11 text-14" aria-label={`Equipment for ${product.name}`} value={chosen}
+        <Select data-swipe-free className="min-h-11 text-14" aria-label={`Equipment for ${product.name}`} value={chosen}
           onChange={e => product.mix ? onTankChange(e.target.value) : setLocalChosen(e.target.value)}>
           {options.map(key => <option key={key} value={key}>{equipment[key].name}</option>)}
         </Select>
@@ -171,7 +171,7 @@ function PalmChart({ rows, labelClass }) {
 function MixSize({ guide, tank, setTank, labelClass, className = '' }) {
   return <label className={`block mt-3 max-w-xs space-y-1 ${className}`}>
     <span className={labelClass}>Mix size</span>
-    <Select aria-label="Mix size" className="min-h-11 text-14" value={tank} onChange={e => setTank(e.target.value)}>
+    <Select data-swipe-free aria-label="Mix size" className="min-h-11 text-14" value={tank} onChange={e => setTank(e.target.value)}>
       {TANKS.map(t => <option key={t.id} value={t.id}>{guide.equipment[t.id].name}</option>)}
     </Select>
   </label>;

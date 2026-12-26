@@ -80,6 +80,7 @@ export default function PricingHubPage() {
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <AdminCommandHeader variant="workspace"
           title="Pricing"
+          swipe
           icon={Calculator}
           sections={visibleAreas}
           activeKey={activeArea}
@@ -87,7 +88,7 @@ export default function PricingHubPage() {
           ariaLabel="Pricing areas"
       />
       {flagged}
-      {pricesOpened && <PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} />}
+      {pricesOpened && <div data-swipe-free className="contents"><PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} /></div>}
       {activeArea !== "prices" && (pages[activeArea] || <ActionFeedback className="min-h-20">Loading pricing…</ActionFeedback>)}
     </UiSurface>
   );

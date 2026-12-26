@@ -48,6 +48,9 @@ function CardFields({ card, index, limits, disabled, onLine, onShow }) {
       {card.hidden || !card.visit ? null : (
         <div className="text-ui-caption text-ink-secondary">On your first visit: {card.visit}</div>
       )}
+      {card.hidden ? null : (card.fixes || []).map((fix) => (
+        <div key={fix.when} className="text-ui-caption text-ink-secondary">{fix.when}: {fix.text}</div>
+      ))}
     </fieldset>
   );
 }
