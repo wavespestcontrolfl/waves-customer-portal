@@ -934,7 +934,7 @@ export default function TimeGridDays({
     onChange?.();
   }, [monday, onChange]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
     if (!pending) return;
     const { mode, svc } = pending;
     // A time tapped in the confirm's open-times list replaces the drop.
@@ -957,6 +957,7 @@ export default function TimeGridDays({
             reasonCode: 'dispatch_drag',
             reasonText: 'Rescheduled via drag-and-drop on multi-day grid',
             notifyCustomer,
+            ...lockFields,
             scope: scope || 'this_only',
             // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
             // previewed set; the server binds this move to it.
@@ -1094,9 +1095,8 @@ export default function TimeGridDays({
         toMinutes={pending?.toMinutes}
         isRecurring={!!pending?.svc?.isRecurring && pending?.mode !== 'assign'}
         technicianChange={pending?.technicianChange}
-        serviceId={pending?.svc?.id}
+        service={pending?.svc}
         toWindow={pending?.newWindow}
-        customerId={pending?.svc?.customerId || pending?.svc?.customer_id}
         durationMinutes={pending?.svc ? effectiveDuration(pending.svc) : undefined}
         technicianId={pending?.mode === 'assign'
           ? undefined
