@@ -12315,8 +12315,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
           : (sameDayVisitTotal || recurringFirstVisitAmount || null)))
       : null;
-    // The termite station setup, when this accept's invoice bills the termite first year (else its visit does).
-    const quotedTermiteSetupAmount = TermiteStationSetup.setupForAcceptInvoice({ estimateData: acceptedEstDataForPricing, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime });
     // Manual-discount itemization for the accept-generated invoice (owner
     // 2026-07-11: the labeled credit the estimate promised follows onto the
     // invoice; totals unchanged — the parent line grosses UP by exactly the
@@ -13851,7 +13849,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // Recurring public accepts continue through the invoice payment page;
       // the payment method is captured on /pay/:token.
 
-      const acceptTermiteSetupAmount = await TermiteStationSetup.setupOwedAtAccept(trx, quotedTermiteSetupAmount, { id: estimate.id, customer_id: customerId, estimate_data: acceptedEstDataForPricing });
+      // The termite station setup, when this accept's invoice bills the termite first year (else its visit does).
+      const acceptTermiteSetupAmount = await TermiteStationSetup.setupForAcceptInvoice(trx, { estimate: { id: estimate.id, customer_id: customerId, estimate_data: acceptedEstDataForPricing }, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime });
       let invoiceModeResult = false;
       let invoiceIdResult = null;
       let invoiceAmountResult = null;

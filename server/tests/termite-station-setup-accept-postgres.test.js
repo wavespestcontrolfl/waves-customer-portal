@@ -311,13 +311,13 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(addSetupToDraft(draft, 0)).toBe(draft);
   });
 
-  test('beside a rodent bait setup the first bill leaves the termite one to its own visit', () => {
+  test('beside a rodent bait setup the first bill leaves the termite one to its own visit', async () => {
     const { setupForAcceptInvoice } = require('../services/termite-station-setup');
     const estimateData = quote({ ...YEARLY, ...PEST });
-    const bill = () => setupForAcceptInvoice({ estimateData, rowAmounts: [], recurringServices: [{ service: 'termite_bait' }] });
-    expect(bill()).toBe(setupRowOf(estimateData).price);
+    const bill = () => setupForAcceptInvoice(mockTransaction, { estimate: { id: randomUUID(), customer_id: null, estimate_data: estimateData }, rowAmounts: [], recurringServices: [{ service: 'termite_bait' }] });
+    expect(await bill()).toBe(setupRowOf(estimateData).price);
     const rodent = jest.spyOn(require('../services/estimate-converter'), 'frozenRodentBaitSetupAmount').mockReturnValue(99);
-    try { expect(bill()).toBe(0); } finally { rodent.mockRestore(); }
+    try { expect(await bill()).toBe(0); } finally { rodent.mockRestore(); }
   });
 
   test('a takeover home (setup waived) is never billed one', async () => {

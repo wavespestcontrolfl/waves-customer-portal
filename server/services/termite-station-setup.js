@@ -73,16 +73,18 @@ function withSetupPreview(bundle, estimateData) {
 
 const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name: row?.name }) === TERMITE_KEY;
 
-// The setup an acceptance invoice must bill: its first application covers the termite first year. One held slot bills
-// only its own program, so a pest slot leaves the setup to the termite visit.
-function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false }) {
+// The setup an acceptance invoice must bill: its first application covers the termite first year, and the office neither
+// booked nor billed the setup before the customer accepted. One held slot bills only its own program, so a pest slot leaves
+// the setup to the termite visit. The caller holds the estimate row, so a staff booking waits.
+async function setupForAcceptInvoice(trx, { estimate, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false }) {
   if (treatAsOneTime) return 0;
   const billed = list(rowAmounts).filter((row) => Number(row?.amount) > 0);
   const services = list(recurringServices);
   const covered = heldVisit?.serviceKey
     ? heldVisit.serviceKey === TERMITE_KEY
     : (billed.length ? billed.some(isTermiteRow) : services.length === 1 && isTermiteRow(services[0]));
-  return covered ? besideNoRodentSetup(frozenTermiteStationSetup(estimateData), estimateData) : 0;
+  const amount = covered ? besideNoRodentSetup(frozenTermiteStationSetup(estimate.estimate_data), estimate.estimate_data) : 0;
+  return amount > 0 && !(await setupAlreadyTaken(trx, estimate)) ? amount : 0;
 }
 
 const setupInvoiceLine = (amount) => (amount > 0 ? [{ description: TERMITE_SETUP_LINE, quantity: 1, unit_price: amount }] : []);
@@ -316,12 +318,6 @@ async function pricingBesideAppointment(conn, estimate, bundle, serviceKey) {
   return { ...rest, ...(serviceKey ? { bookedFirstService: serviceKey } : {}), ...(billed ? { termiteStationSetupFee: setup } : {}) };
 }
 
-// What acceptance bills of the quoted setup: nothing when the office booked or billed it before the customer accepted. The
-// caller holds the estimate row, so a staff booking waits.
-async function setupOwedAtAccept(trx, amount, estimate) {
-  return amount > 0 && !(await setupAlreadyTaken(trx, estimate)) ? amount : 0;
-}
-
 // Whether the estimate's setup is already on a bill or an appointment, or with the office, whatever the gate says now.
 async function setupAlreadyTaken(conn, estimate) {
   const amount = disclosedSetup(estimate?.estimate_data);
@@ -393,5 +389,5 @@ module.exports = {
   frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine, addSetupToDraft,
   recordSetupOnAcceptInvoice, setupOwedAtVisit, queueSetupForVisit, withoutBilledSetupLine,
   termiteSetupClaim, voidedSetupNeedsOffice, setupBilledElsewhere, withSetupPreview,
-  assertSetupNotTaken, assertEditAddsNoTakenSetup, setupOwedAtAccept, setupFeeToClaim, setupForCombinedInvoice, pricingBesideAppointment,
+  assertSetupNotTaken, assertEditAddsNoTakenSetup, setupFeeToClaim, setupForCombinedInvoice, pricingBesideAppointment,
 };
