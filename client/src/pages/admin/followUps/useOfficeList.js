@@ -19,7 +19,7 @@ export async function readPages(path, lists) {
   return all;
 }
 
-/** One list of the page, read again when `version` goes up. A failed read keeps what is known. A new question drops what the one before
+/** One list of the page, read again when `version` changes. With no question it reads nothing. A failed read keeps what is known. A new question drops what the one before
  *  it answered, also when that answer is still on its way. `read` asks the question of now, also for a caller who got it earlier. */
 export default function useOfficeList(question, version = 0) {
   const [state, setState] = useState({}); // { ask, data, failed }
@@ -29,6 +29,7 @@ export default function useOfficeList(question, version = 0) {
     latest.current += 1;
     const mine = latest.current;
     const ask = asked.current;
+    if (!ask) return;
     const data = await ask().catch(() => null);
     if (mine === latest.current) setState((had) => ({ ask, data: data || (had.ask === ask ? had.data : null), failed: !data }));
   }, []);

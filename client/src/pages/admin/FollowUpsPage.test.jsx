@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Follow-ups view of Schedule: every list open, one card each (owner 2026-12-24).
+// The Follow-ups tab of Schedule: every list open, one card each, and how many there are (owner 2026-12-26).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
 import FollowUpsPage from './FollowUpsPage';
+import useFollowUps from './followUps/useFollowUps';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 // The visit's own fields, read before the move opens.
@@ -20,6 +21,10 @@ vi.mock('./SchedulePage', () => ({
     </div>
   ),
 }));
+
+// The closeouts this phone holds.
+const phone = vi.hoisted(() => ({ attempts: new Map(), checkPending: false }));
+vi.mock('../../hooks/useSavedFastCompletions', async (original) => ({ ...(await original()), default: () => phone }));
 
 const VISITS = '/admin/command-center/stale-visits';
 const MONEY = '/admin/schedule/forgotten-money';
@@ -68,7 +73,12 @@ function Where() {
   return <output data-testid="where">{pathname + search + hash}</output>;
 }
 
-const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}><FollowUpsPage /><Where /></MemoryRouter>);
+function Tab() {
+  const followUps = useFollowUps({ enabled: true, operatorId: 't1', open: true });
+  return <><output data-testid="count">{followUps.settled ? followUps.count : 'reading'}</output><FollowUpsPage followUps={followUps} /></>;
+}
+const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=follow-ups']}><Tab /><Where /></MemoryRouter>);
+const unsent = (...rows) => { phone.attempts = new Map(rows.map(([serviceId, storedAt]) => [serviceId, { serviceId, storedAt: Date.parse(storedAt) }])); };
 const section = (name) => screen.getByRole('region', { name });
 const rowsOf = (name) => within(section(name)).getAllByRole('listitem').map((row) => row.textContent);
 const buttonsIn = (name) => within(section(name)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'));
@@ -81,6 +91,7 @@ const asked = (path) => adminFetch.mock.calls.filter(([url]) => url.split('?')[0
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-25T15:00:00Z'), toFake: ['Date'] });
   answers = nothing();
+  phone.attempts = new Map();
   write = vi.fn(async () => ({ success: true }));
   adminFetch.mockReset().mockImplementation(async (url, options) => {
     if (options?.method) return write(`${options.method} ${url}`, JSON.parse(options.body || '{}'));
@@ -143,6 +154,8 @@ describe('Follow-ups', () => {
     expect(rowsOf('To bill')).toEqual(['Bill SampleCockroach TreatmentDec 16$149.00', 'Billing recovery']);
     expect(rowsOf('Stuck charges')).toEqual(['Check Stripe before charging again. Nothing is retried on its own.', 'Card SampleWPC-900$129.00']);
     expect(rowsOf('Older, not closed out')).toEqual(['Old SampleQuarterly Pest ControlNov 2, Tech OneClose']);
+    // One for every visit, booking, quote and charge on the page.
+    expect(screen.getByTestId('count')).toHaveTextContent(/^9$/);
     // Nothing on the page waits behind a button.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Move', 'Release']);
   });
@@ -154,6 +167,33 @@ describe('Follow-ups', () => {
     expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&appointment=v1');
     fireEvent.click(screen.getByRole('link', { name: 'Close Sam Sample' }));
     expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1');
+  });
+
+  it('puts a closeout this phone could not send first, once, with Open and no Missed', async () => {
+    answers[VISITS].visits = [late('v1', 'Sam Sample', '2026-12-24'), late('v2', 'Old Sample', '2026-11-02')];
+    answers[ALERTS].alerts = [flagged('a1', 'Sam Sample', '2026-12-24', { job_id: 'v1' }), flagged('a2', 'Pat Sample', '2026-12-24', { job_id: 'v3' })];
+    answers['/admin/schedule/list'] = { services: [{ id: 'v4', customerName: 'Lee Sample', serviceType: 'Lawn Care', scheduledDate: '2026-12-25', technicianName: 'Tech One', status: 'on_site' }] };
+    unsent(['v2', '2026-12-23T15:00:00Z'], ['v1', '2026-12-24T15:00:00Z'], ['v4', '2026-12-25T14:00:00Z']);
+    open();
+    await screen.findByText('Lee Sample');
+    await waitFor(() => expect(rowsOf('Not closed out')).toEqual([
+      'Lee SampleLawn CareToday, Tech One, arrivedNot sentOpen',
+      'Sam SampleQuarterly Pest ControlYesterday, Tech OneNot sentOpen',
+      'Old SampleQuarterly Pest ControlNov 2, Tech OneNot sentOpen',
+      'Pat SampleQuarterly Pest ControlYesterday, Tech OneCloseMissed',
+    ]));
+    expect(screen.queryByRole('region', { name: 'Older, not closed out' })).toBeNull();
+    expect(screen.getByTestId('count')).toHaveTextContent(/^4$/);
+    expect(linkTo('Open Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-24', savedCloseout: 'v1' }]);
+  });
+
+  it('still lists and opens an unsent closeout with no signal', async () => {
+    for (const path of [VISITS, MONEY, HELD, ALERTS, '/admin/schedule/list']) answers[path] = new TypeError('Failed to fetch');
+    unsent(['v1', '2026-12-24T15:00:00Z']);
+    open();
+    await screen.findByText('Closeout');
+    expect(rowsOf('Not closed out')).toEqual(['CloseoutDec 24, 10:00 AMNot sentOpen']);
+    expect(linkTo('Open Closeout')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' }]);
   });
 
   it('keeps a started visit that only the money list knows', async () => {
