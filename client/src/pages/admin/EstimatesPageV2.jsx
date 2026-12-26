@@ -461,7 +461,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
         <Button
           key={o.key}
           size="sm"
-          variant="secondary"
+          variant="row"
           className="whitespace-nowrap"
           disabled={saving}
           onClick={(evt) => {

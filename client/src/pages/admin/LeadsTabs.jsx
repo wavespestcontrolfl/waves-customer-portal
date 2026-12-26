@@ -716,7 +716,7 @@ function SuggestedReply({ lead, activities, onReview }) {
     <div className="mb-3">
       <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">Suggested reply</h4>
       <p className="m-0 mb-2 text-ui-body text-zinc-900">{suggestedReply}</p>
-      {lead.phone && <Button variant="secondary" onClick={() => onReview(lead, suggestedReply)}>Review</Button>}
+      {lead.phone && <Button variant="row" onClick={() => onReview(lead, suggestedReply)}>Review</Button>}
     </div>
   );
 }
@@ -1460,7 +1460,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
     if (!link) return null;
     return (
       <div className="mb-3">
-        <Button variant="secondary" disabled={link.loading || link.minting || !link.available} onClick={() => sendConsultationLink(lead)}>
+        <Button variant="row" disabled={link.loading || link.minting || !link.available} onClick={() => sendConsultationLink(lead)}>
           Consultation link
         </Button>
         {/* Why the link is off: a phone has no hover text. */}

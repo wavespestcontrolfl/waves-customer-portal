@@ -1,0 +1,42 @@
+[
+  {
+    "id": "fc1f93e9f36cdff957fbf509",
+    "module": "email",
+    "ui": {
+      "file": "client/src/pages/admin/email/EmailLike.jsx",
+      "line": 24,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/email/message/:param/like",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ag0KcrNERA-wYPAEw6MEelsoJdCXCqCWZDCNt6BRj5M",
+    "exception": {
+      "review": "client/src/pages/admin/email/EmailLike.test.jsx; server/tests/email-like.test.js; docs/design/decisions/2026-12-25-email-like.md",
+      "reason": "Emails the sender one thumbs-up, only from a person's tap and only while GATE_EMAIL_LIKE is on. It reaches a customer and cannot be taken back, so the Intelligence Bar has no tool for it."
+    }
+  },
+  {
+    "id": "5c306457e9e1c9376adbd59f",
+    "module": "email",
+    "ui": {
+      "file": "client/src/pages/admin/email/MessageBody.jsx",
+      "line": 36,
+      "handler": "PicturedBody"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email/message/:param/pictures",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "nL7L68ipP_F5qv9c4yxWdfWYV2548vI8JpTLxjUKSyQ",
+    "exception": {
+      "review": "client/src/pages/admin/email/MessageBody.test.jsx; docs/design/decisions/2026-12-25-email-pictures.md",
+      "reason": "Fetches one email's own pictures from Gmail to show them in the open email. A read: it changes no record and sends nothing."
+    }
+  }
+]

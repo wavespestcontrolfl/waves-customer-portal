@@ -14,7 +14,7 @@ import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
 import { lineTag } from './ScheduleAccess';
-import { homeNoteFor } from '../../pages/tech/HomeNoteSection';
+import HomeNoteSection from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
 import { NOT_OCCUPYING } from './openHours';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
@@ -51,7 +51,7 @@ function useStopBriefs(services) {
   // A request the customer sends on the drive over shows on the way back from Maps, and within a minute at the door.
   useVisiblePageRefresh(load, { intervalMs: 60_000 });
   // Another stop's answer never shows on this one.
-  return state.key === key ? state : EMPTY;
+  return { ...(state.key === key ? state : EMPTY), reload: load };
 }
 
 function accessRow(service) {
@@ -100,17 +100,19 @@ function contextRows(memberBits) {
   return [...why, ...open.values()];
 }
 
-// "About this home", kept off the card when the visit has moved to another customer since the answer.
-function homeNoteRow(services, byService) {
-  const carried = homeNoteFor(services, byService);
-  const service = carried && services.find((s) => s.id === carried.id);
-  if (!carried?.note?.body || carried.customerId !== (service.customerId || service.customer_id)) return null;
-  return { key: 'home', label: 'Home', text: carried.note.body, clamp: true };
-}
-
 function awayRows(services, byService) {
   const lines = services.map((s) => byService[s.id]?.brief?.awayWatch?.lines).find((l) => l?.length) || [];
   return lines.map((text) => ({ key: `away: ${text}`, label: 'Away', text }));
+}
+
+// The AI's notes ahead of a WDO inspection: a list per question, one line each.
+function wdoRows(wdo) {
+  if (!wdo) return [];
+  const risk = [wdo.risk_score, wdo.risk_reason].filter(Boolean).join('. ');
+  return [
+    ['Risk', [risk]], ['Look at', wdo.top_3_priorities], ['Weak spots', wdo.vulnerabilities],
+    ['Find out', wdo.top_3_unknowns], ['Ask', wdo.homeowner_questions],
+  ].map(([label, lines]) => ({ key: `wdo: ${label}`, label, text: (lines || []).filter(Boolean).join('\n') })).filter((row) => row.text);
 }
 
 // What the call booking writes ahead of the customer's own words: how it was booked, the call's code, who was assigned.
@@ -171,8 +173,8 @@ function briefRows(services, memberBits, byService) {
     ...notes.filter((row) => row.warn),
     ...carefulRows(memberBits),
     ...contextRows(memberBits),
+    ...memberBits.flatMap((m) => wdoRows(m.wdo)),
     accessRow(primary),
-    homeNoteRow(services, byService),
     ...awayRows(services, byService),
     ...notes.filter((row) => !row.warn),
     ...visitRows(memberBits),
@@ -207,11 +209,12 @@ function LongText({ text }) {
   );
 }
 
-function MoreBrief({ services, memberBits, byService, loaded, failed, onOpenDetails }) {
+function MoreBrief({ services, memberBits, byService, loaded, failed, onSaved, onDraft, onOpenDetails }) {
   return (
     <div className="stop-brief-more">
       {!loaded && <p role="status" className="stop-brief-status">Loading the rest…</p>}
       {failed && <p role="status" className="stop-brief-status">Some of this visit could not load.</p>}
+      <HomeNoteSection request={adminFetch} stopKey={services.map((s) => s.id).join()} services={services} byService={byService} onSaved={onSaved} onDraft={onDraft} />
       <CustomerAskedSection memberBits={memberBits} />
       <StopBriefPhotos memberBits={memberBits} />
       {services.map((s) => <VisitTextsSection key={s.id} service={s} byService={byService} request={adminFetch} />)}
@@ -221,9 +224,12 @@ function MoreBrief({ services, memberBits, byService, loaded, failed, onOpenDeta
   );
 }
 
-export function StopBrief({ services, onOpenDetails }) {
-  const { byService, loaded, failed } = useStopBriefs(services);
-  const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
+export function StopBrief({ services, onDraft, onOpenDetails }) {
+  const { byService, loaded, failed, reload } = useStopBriefs(services);
+  const memberBits = services.map((service) => {
+    const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
+    return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
+  });
   const rows = briefRows(services, memberBits, byService);
   return (
     <div className="stop-brief" data-testid="stop-brief">
@@ -240,7 +246,7 @@ export function StopBrief({ services, onOpenDetails }) {
           </div>
         ))}
       </dl>}
-      <MoreBrief services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onOpenDetails={onOpenDetails} />
+      <MoreBrief services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onSaved={reload} onDraft={onDraft} onOpenDetails={onOpenDetails} />
     </div>
   );
 }
@@ -253,10 +259,11 @@ function membersOf(visit, dayServices) {
 }
 
 export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onClose }) {
+  const [drafting, setDrafting] = useState(false);
   if (!visit) return null;
   const services = membersOf(visit, dayServices);
   return (
-    <Sheet open onClose={onClose} swipeToClose ariaLabel={`Brief for ${visit.customerName || 'visit'}`}>
+    <Sheet open onClose={onClose} swipeToClose={!drafting} ariaLabel={`Brief for ${visit.customerName || 'visit'}`}>
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
         <SheetHeader>
           <div className="min-w-0">
@@ -266,7 +273,7 @@ export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onCl
           <Button variant="ghost" onClick={onClose}>Close</Button>
         </SheetHeader>
         <SheetBody className="bg-[var(--surface-page)]">
-          <StopBrief services={services} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />
+          <StopBrief services={services} onDraft={setDrafting} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />
         </SheetBody>
       </UiSurface>
     </Sheet>

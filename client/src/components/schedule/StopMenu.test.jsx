@@ -16,15 +16,17 @@ vi.mock('../tech/TechTreatmentZoneModal', () => ({ default: (props) => <div role
 vi.mock('../tech/FieldLeadModal', () => ({ default: ({ service, initialProspect, onClose }) => <div role="dialog" aria-label={`Flag ${service.id} ${initialProspect?.phone || ''}`.trim()}><button type="button" onClick={onClose}>Done</button></div> }));
 vi.mock('../tech/TechEstimateSheet', () => ({ default: ({ service, onHandOff }) => <button type="button" onClick={() => onHandOff({ service, prospect: { phone: '555' } })}>Hand off</button> }));
 vi.mock('../../hooks/useLinkLibrary', () => ({ default: () => ({}) }));
+const adminFetch = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
 import StopMenu from './StopMenu';
 
 const VISIT = { id: 'v1', customerId: 'c1', customerName: 'Dana Sample', status: 'confirmed', technicianId: 't1', propertyId: 'h1', serviceType: 'Lawn care' };
-const TOOLS = ['Photos', 'Zone', 'Flag', 'Estimate'];
+const TOOLS = ['Photos', 'Photo check', 'Zone', 'Fertilizer', 'Flag', 'Estimate'];
 const menu = (visit, more = {}) => (
   <MemoryRouter><StopMenu staffId="t1" service={visit} onClose={vi.fn()} dayActions={visit && { visit, technicians: [], onRefresh: vi.fn() }} {...more} /></MemoryRouter>
 );
-const shown = () => TOOLS.filter((name) => screen.queryByRole('button', { name }));
-const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const shown = () => TOOLS.filter((name) => screen.queryByRole('button', { name, exact: true }));
+const tap = (name) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
 
 beforeEach(() => { setup.reads = 0; setup.value = { services: [{ key: 'pest' }] }; });
 afterEach(cleanup);
@@ -32,7 +34,10 @@ afterEach(cleanup);
 it.each([
   ['an own stop', VISIT, TOOLS],
   ['an own stop on site', { ...VISIT, status: 'on_site' }, TOOLS],
-  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Flag', 'Estimate']],
+  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Photo check', 'Fertilizer', 'Flag', 'Estimate']],
+  ['a tree visit', { ...VISIT, serviceType: 'Tree & Shrub Care' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate']],
+  ['a pest visit', { ...VISIT, serviceType: 'Pest Control' }, ['Photos', 'Zone', 'Flag', 'Estimate']],
+  ['a finished lawn visit', { ...VISIT, status: 'completed' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate']],
   ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag']],
   ["someone else's stop", { ...VISIT, technicianId: 't2' }, []],
 ])('offers the tools of %s', (_, visit, tools) => {
@@ -46,7 +51,7 @@ it('has no Estimate while the tool is off, and reads its setup once, only for an
   rerender(menu({ ...VISIT, technicianId: 't2' }));
   expect(setup.reads).toBe(0);
   rerender(menu(VISIT));
-  expect(shown()).toEqual(['Photos', 'Zone', 'Flag']);
+  expect(shown()).toEqual(TOOLS.slice(0, -1));
   rerender(menu(null));
   rerender(menu(VISIT));
   expect(setup.reads).toBe(1);
@@ -78,4 +83,29 @@ it('hands an estimate only the office can price on as a flag, with what was type
   expect(await screen.findByRole('dialog', { name: 'Flag v1 555' })).toBeInTheDocument();
   tap('Done');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+const openTool = (name) => {
+  const { rerender } = render(menu(VISIT));
+  tap(name);
+  rerender(menu(null));
+};
+
+it('opens the photo check ready for photos, and shows a check already done instead', async () => {
+  adminFetch.mockResolvedValue({ facts: {} });
+  openTool('Photo check');
+  expect(await screen.findByRole('button', { name: 'Front' })).toBeEnabled();
+  cleanup();
+  adminFetch.mockResolvedValue({ facts: { lawnPreSprayBrief: { photoBrief: { assessmentId: 'a1', status: 'complete', summary: 'Dry spots by the drive.' } } } });
+  openTool('Photo check');
+  expect(await screen.findByText('Dry spots by the drive.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Front' })).toBeNull();
+  expect(adminFetch).toHaveBeenLastCalledWith('/admin/schedule/v1/visit-brief?peek=1');
+});
+
+it("opens the fertilizer map of the stop's property", async () => {
+  adminFetch.mockResolvedValue({ map: null, version: 0 });
+  openTool('Fertilizer');
+  expect(await screen.findByRole('button', { name: /Row 1, column 1/ })).toBeEnabled();
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/v1/property-areas/fertilizer-map');
 });

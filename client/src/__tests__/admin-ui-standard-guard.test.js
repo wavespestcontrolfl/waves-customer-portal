@@ -27,10 +27,6 @@ const RULES = [
   { label: 'rule 6: search placeholder text', re: /placeholder\s*=\s*\{?\s*['"`]\s*(?:search|find|filter)\b/i },
 ];
 
-// On a row of people in Quotes only the next step is yellow, and the other buttons are white (owner 2026-12-25,
-// docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md). These files draw those rows.
-const WHITE_BUTTON_FILES = ['pages/admin/quotes/PersonRow.jsx', 'pages/admin/EstimatesPageV2.jsx', 'pages/admin/LeadsTabs.jsx'];
-
 export function findViolations(src) {
   const hits = [];
   src.split('\n').forEach((text, idx) => {
@@ -94,8 +90,7 @@ describe('phone-first admin standard guard', () => {
 
   for (const { rel, src } of markedFiles) {
     it(`${rel} follows the standard`, () => {
-      const checked = WHITE_BUTTON_FILES.includes(rel) ? src.replace(/(['"])secondary\1/g, '"white"') : src;
-      expect(findViolations(checked)).toEqual([]);
+      expect(findViolations(src)).toEqual([]);
     });
   }
 });

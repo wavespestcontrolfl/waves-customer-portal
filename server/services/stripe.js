@@ -2075,7 +2075,7 @@ const StripeService = {
     }
 
     if (!card || !card.stripe_payment_method_id) {
-      throw new Error('No Stripe autopay payment method on file');
+      throw Object.assign(new Error('No Stripe autopay payment method on file'), { code: 'NO_AUTOPAY_METHOD' });
     }
     if (typeof assertSelectedMethod === 'function') assertSelectedMethod(card);
 

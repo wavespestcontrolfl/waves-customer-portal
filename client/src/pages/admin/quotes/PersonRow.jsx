@@ -81,7 +81,7 @@ const Urgent = () => <span className="shrink-0 text-14 font-semibold text-alert-
 /** The row's buttons in order, without the ones that do not apply. Only the first is yellow. */
 export function rowButtons(person, buttons) {
   return buttonOrder(person).map((key) => buttons[key] && { key, ...buttons[key] }).filter(Boolean)
-    .map((button, i) => ({ ...button, variant: i ? "secondary" : "primary" }));
+    .map((button, i) => ({ ...button, variant: i ? "row" : "primary" }));
 }
 
 export default function PersonRow({ person, desk, buttons, service, contact, open, highlighted, onToggle, onStage, outcomes, children }) {
