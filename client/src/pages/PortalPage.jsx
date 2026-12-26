@@ -9,10 +9,10 @@ import { usePageTitle } from '../hooks/useNoIndexMeta';
 import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
-import { SAVED_READ_KEYS, homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
+import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
 import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
-import { OfflineHomeCard, PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
+import { OfflineCard, PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
@@ -3002,12 +3002,12 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
   };
   if (nextRead.offline) {
     return <>
-      <OfflineHomeCard title="Next visit" titleAs="h1">
+      <OfflineCard title="Next visit" titleAs="h1" read={nextRead}>
         {nextService ? <SavedVisitDetails visits={[nextService]} /> : <p style={{ fontSize: 16 }}>{nextRead.data ? 'No upcoming visit was listed when last checked.' : 'Open Home while connected to load your next visit.'}</p>}
-      </OfflineHomeCard>
-      <OfflineHomeCard title="Last visit">
+      </OfflineCard>
+      <OfflineCard title="Last visit" read={lastRead}>
         {lastService ? <SavedVisitDetails visits={[lastService]} /> : <p style={{ fontSize: 16 }}>{lastRead.data ? 'No completed visit was listed when last checked.' : 'Open Home while connected to load your latest visit.'}</p>}
-      </OfflineHomeCard>
+      </OfflineCard>
     </>;
   }
 
@@ -3677,7 +3677,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
 
   if (historyRead.saved || historyRead.offline) {
     return <div>
-      <SavedPortalRead title="Saved completed visits" read={historyRead}>
+      <SavedPortalRead title="Saved completed visits" offlineTitle="Completed visits" read={historyRead}>
         <SavedVisitDetails visits={historyRead.data?.services || []} />
       </SavedPortalRead>
       {previewOverlay}
@@ -5326,7 +5326,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   };
 
   if (scheduleRead.saved || scheduleRead.offline) {
-    return <SavedPortalRead title="Saved upcoming visits" read={scheduleRead}>
+    return <SavedPortalRead title="Saved upcoming visits" offlineTitle="Upcoming visits" read={scheduleRead}>
       <SavedVisitDetails visits={scheduleRead.data?.upcoming || []} />
     </SavedPortalRead>;
   }
@@ -14284,7 +14284,7 @@ function DocumentsTab({ customer, onSwitchTab }) {
 
   if (documentsRead.saved || documentsRead.offline) {
     return <div>
-      <SavedPortalRead title="Saved documents" titleAs="h1" read={documentsRead}>
+      <SavedPortalRead title="Saved documents" offlineTitle="Documents" titleAs="h1" read={documentsRead}>
         {Object.values(docs).flat().length ? <ul style={{ paddingLeft: 20, fontSize: 16, lineHeight: 1.6 }}>
           {Object.values(docs).flat().map(doc => <li key={doc.id}>{doc.title || 'Document'}</li>)}
         </ul> : <p style={{ fontSize: 16 }}>{documentsRead.data ? 'No documents were listed when last checked.' : 'Open Documents while connected to load your document list.'}</p>}
@@ -17907,7 +17907,7 @@ export default function PortalPage() {
             {headerNavItems.map(headerNavButton)}
           </nav>
         )}
-        <PortalRefreshArea available={['dashboard', 'visits', 'billing', 'plan', 'documents'].includes(activeTab)} savedKeys={{ dashboard: SAVED_READ_KEYS }[activeTab]}>
+        <PortalRefreshArea available={['dashboard', 'visits', 'billing', 'plan', 'documents'].includes(activeTab)}>
         <AppAlertsInvite key={`alerts-${customer.id}`} customerId={customer.id} quiet={appRatingQuiet} />
         {activeTab === 'dashboard' && !cancelledAccount && <DashboardTab key={`dashboard-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} onOpenPlanService={openPlanService} onOpenPets={() => navigate('/?tab=property#pets')} onOpenAccess={() => navigate('/?tab=property#access')} onRescheduleRequest={(prefill) => { setReportIssuePrefill(prefill); setShowReportIssue(true); }} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties}  focusRequestId={new URLSearchParams(location.search).get('requestId')} />}
         {activeTab === 'plan' && <MyPlanTab key={`plan-${propertyRenderKey}`} customer={customer} focusService={planFocusService} onOpenRequest={() => setShowReportIssue(true)} refreshCustomer={refreshCustomer} currentEntry={activeProperty} savedScope={portalProperties.some((p) => p.key)} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} messagesEnabled={messagesGate.enabled} onSwitchTab={switchTab} />}
