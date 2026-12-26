@@ -5212,6 +5212,16 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
+// Each program's price per visit. Quotes made before the 2026-12-25 prices keep the treatable-area curve; a caller that names no rule
+// (public ranges) follows the live gate.
+function mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor }) {
+  const legacy = options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
+  if (legacy) return (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+  const oneTimePrice = priceOneTimeMosquito(property).price;
+  return (idx) => require('./mosquito-plan-prices')
+    .planVisitPrice({ program: MOSQUITO.programs[idx], lotSqFt: lotSqFtUsed, yardFactor, oneTimePrice });
+}
+
 function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
   if (!isLegacy) {
     // Owner ruling 2026-12-01 ("mosquito flat 10"): flat +10% when water touches
@@ -5340,7 +5350,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+  let resolveTierPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: waterRes.pressure });
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty

@@ -1256,6 +1256,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   const priorMosquitoWaterFlat = require('../services/estimate-floor-signal-replay').savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoWaterFlat', priorMosquitoWaterFlat);
+  const priorMosquitoPlanPrices = require('../services/estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(estimateData);
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoPlanPrices', priorMosquitoPlanPrices.legacyMosquitoPlanPrices);
   const priorBedBugSubcontractFloor = require('../services/estimate-floor-signal-replay').savedLegacyBedBugSubcontractFloorSignal(estimateData).legacyBedBugSubcontractFloor;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyBedBugSubcontractFloor', priorBedBugSubcontractFloor);
   const priorMemberWasp = require('../services/estimate-floor-signal-replay').savedMemberFreeTier1WaspSignal(estimateData);
@@ -1329,6 +1331,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
     sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     sendSnapshot.legacyMosquitoWaterFlat = priorMosquitoWaterFlat === true;
+    Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(priorMosquitoPlanPrices, ['legacyMosquitoPlanPrices']));
     sendSnapshot.legacyBedBugSubcontractFloor = priorBedBugSubcontractFloor === true;
     Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(priorMemberWasp, ['memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']));
     preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, sendSnapshot);

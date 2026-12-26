@@ -831,6 +831,7 @@ function gateSignature() {
     String(fg.turfPricingV2Live?.() === true),
     String(fg.palmPricingV2Live?.() === true),
     String(fg.exclusionPricingV2Live?.() === true),
+    String(fg.mosquitoPlanPricesLive() === true),
   ].join('|');
 }
 

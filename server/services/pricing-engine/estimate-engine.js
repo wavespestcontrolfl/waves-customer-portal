@@ -1395,13 +1395,23 @@ function legacyMosquitoWaterFlat(input, serviceKey = null) {
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
 }
 
+// Mosquito plan prices by lot size (owner 2026-12-25 "new prices", GATE_MOSQUITO_PLAN_PRICES, new quotes only): a saved quote replays the
+// rule it was priced under; mosquito added to a quote that never had it, and every new quote, follow the live gate. true = the old prices.
+function legacyMosquitoPlanPrices(input) {
+  const added = Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('mosquito');
+  if (!added && typeof input?.legacyMosquitoPlanPrices === 'boolean') return input.legacyMosquitoPlanPrices;
+  return !require('../../config/feature-gates').mosquitoPlanPricesLive();
+}
+
 function legacyBedBugSubcontractFloor(input, serviceKey = null) {
   return input?.legacyBedBugSubcontractFloor === true
     && !(serviceKey === 'bed_bug' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('bed_bug'));
 }
 
-function stampMosquitoWaterFlatOnLine(line, input) {
-  if (line && line.service === 'mosquito') line.legacyMosquitoWaterFlat = legacyMosquitoWaterFlat(input, 'mosquito');
+function stampMosquitoRulesOnLine(line, input) {
+  if (line?.service !== 'mosquito') return;
+  line.legacyMosquitoWaterFlat = legacyMosquitoWaterFlat(input, 'mosquito');
+  line.legacyMosquitoPlanPrices = legacyMosquitoPlanPrices(input);
 }
 
 // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, owner 2026-11-05 + 2026-11-27):
@@ -2047,6 +2057,7 @@ function generateEstimate(rawInput, opts) {
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
+    legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -2448,6 +2459,7 @@ function generateEstimate(rawInput, opts) {
         legacySpecialty1126: legacySpecialty1126(input, 'mosquito'),
         // A quote priced before 2026-12-01 keeps graduated water multipliers and irrigation pressure.
         legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input, 'mosquito'),
+        legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
         // A lot above 2 acres is priced from the SAME home at exactly 2 acres (its own hardscape, lot category and treatable area),
         // plus $85 per added acre. Built here because the profile owns those derivations.
         twoAcreProperty: mosquitoTwoAcreProperty(property, propertyProfileInput),
@@ -4373,7 +4385,7 @@ function generateEstimate(rawInput, opts) {
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
     stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
-    stampMosquitoWaterFlatOnLine(line, input);
+    stampMosquitoRulesOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 

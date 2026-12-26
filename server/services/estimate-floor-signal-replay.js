@@ -691,6 +691,16 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+// Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): the mosquito line's own stamp, else the estimate's. A priced or
+// input-only mosquito quote with no stamp was made before them and keeps its price.
+function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
+  const line = (container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+  if (typeof line?.legacyMosquitoPlanPrices === 'boolean') return { legacyMosquitoPlanPrices: line.legacyMosquitoPlanPrices };
+  return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
+}
+
 // Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
 // priced before the floor replay their exact original price through pricingMetadata.legacyBedBugSubcontractFloor.
 function storedRequestsBedBug(estData) {
@@ -888,6 +898,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
+  ['legacyMosquitoPlanPrices', (data) => savedLegacyMosquitoPlanPricesSignal(data).legacyMosquitoPlanPrices],
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
@@ -1150,7 +1161,7 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
-  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
+  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
@@ -1211,6 +1222,7 @@ module.exports = {
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
+  savedLegacyMosquitoPlanPricesSignal,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,

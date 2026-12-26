@@ -297,6 +297,8 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 
 **Visits/yr:** seasonal9 = 9 · monthly12 = 12
 
+**New quotes (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25):** priced from the frozen table by LOT size in `mosquito-plan-prices.js` (monthly $76 at 3,000 sq ft, $98 at 10,000, $148 at 20,000, $250 at an acre, $436 at two acres; seasonal is $6 to $15 more), a straight line between rows, times the yard factors below without the lot-size ones, and never above the one-time price for the same lot. Past two acres it is that price plus $85 an acre. The table and factors above it keep pricing quotes made before (`legacyMosquitoPlanPrices`). Settings does not edit the new table.
+
 **Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping). The year is the planned rotation (`MOSQUITO.productUsage.mixes`): visit 1 is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz a gallon at 1,500 sq ft a gallon; the rest take turns at 1,000 sq ft a gallon, LESCO Crosscheck Plus 1 fl oz first, then PolyZone 0.75 fl oz. 12 visits = 1 / 6 / 5, 9 = 1 / 4 / 4. The figure is the average visit. **Reported visit (`MOSQUITO.visitCost`, owner 2026-12-25):** 10 min + 15 min per 1,600 sprayed sq ft + 5 min per refill of the 14 L tank, rounded up to 5 min, plus 10 min drive at `GLOBAL.LABOR_RATE`, $5 vehicle and equipment, $3 callback reserve. Scheduling minutes are separate. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
 
 **Pressure factors (add % to base):** trees heavy +15%, trees moderate +5%, complexity complex +10%, complexity moderate +5%, pool +5%, nearWater +10%, irrigation +8%, lot acre +15%, lot half +5%.
