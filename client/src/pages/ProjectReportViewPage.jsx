@@ -508,9 +508,8 @@ export default function ProjectReportViewPage() {
     }}>
       {/* ---------- liquid glass ----------
           useGlassSurface sets html[data-glass-theme]; every rule below is
-          scoped under it so the non-glass report stays pixel-identical. Card
-          material comes from glass-theme.css via the data-glass attributes —
-          this block only clears the page wash and adds the print reset. */}
+          scoped under it. Card material comes from glass-theme.css —
+          this block clears the page wash and adds the print reset. */}
       <style>{`
         html[data-glass-theme] .project-report-page { background: transparent !important; }
         /* the glass ::before/::after specular layers position against the card */
@@ -780,8 +779,7 @@ export default function ProjectReportViewPage() {
           </div>
         )}
 
-        {/* Questions come last (owner 2026-12-26), and never on the WDO / pre-treat
-            paper documents (owner 2026-07-16). */}
+        {/* Questions come last, and never on a WDO / pre-treat document. */}
         {!isPaperDocument && <ProjectAskWaves token={token} />}
 
         {/* Closing strip — owner ruling 2026-07-16: every report ends with the
