@@ -1121,6 +1121,14 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   }
 }
 
+// Mosquito kept on a revised quote stays on the price list it was quoted from (owner 2026-12-25: new prices are for new quotes); mosquito
+// added to a quote without it takes today's.
+function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
+  delete v1Input.legacyMosquitoPlanPrices;
+  const { storedHasMosquito, savedLegacyMosquitoPlanPricesSignal } = require('./estimate-floor-signal-replay');
+  if (services.mosquito && storedHasMosquito(storedEstimateData)) Object.assign(v1Input, savedLegacyMosquitoPlanPricesSignal(storedEstimateData));
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
 // from the trusted stored estimate on both revision preview and save.
@@ -1157,6 +1165,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData);
   applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
   applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
+  applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData);
   return v1Input;
 }
 

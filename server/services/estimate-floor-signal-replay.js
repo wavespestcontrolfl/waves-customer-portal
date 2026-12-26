@@ -691,12 +691,18 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+const storedMosquitoLine = (container) => [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+const storedHasMosquito = (rawEstData) => {
+  const estData = normalizeStored(rawEstData);
+  return Boolean(storedMosquitoLine(readRuleStamp(estData, 'legacyMosquitoPlanPrices').container)) || storedRequestsMosquito(estData);
+};
+
 // Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): the mosquito line's own stamp, else the estimate's. A priced or
 // input-only mosquito quote with no stamp was made before them and keeps its price.
 function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
   const estData = normalizeStored(rawEstData);
   const { container, flag } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
-  const line = [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+  const line = storedMosquitoLine(container);
   if (typeof line?.legacyMosquitoPlanPrices === 'boolean') return { legacyMosquitoPlanPrices: line.legacyMosquitoPlanPrices };
   return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
 }
@@ -1223,6 +1229,7 @@ module.exports = {
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
   savedLegacyMosquitoPlanPricesSignal,
+  storedHasMosquito,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,
