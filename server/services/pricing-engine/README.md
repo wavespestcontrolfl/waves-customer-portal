@@ -297,7 +297,7 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 
 **Visits/yr:** seasonal9 = 9 · monthly12 = 12
 
-**Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping) at 1,500 sq ft a gallon, rounded up to a whole gallon; a gallon is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz, about $6.59. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
+**Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping) at 1,500 sq ft a gallon; a gallon is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz, about $6.59. **Reported visit (`MOSQUITO.visitCost`, owner 2026-12-25):** 10 min + 15 min per 1,600 sprayed sq ft + 5 min per refill of the 14 L tank, rounded up to 5 min, plus 10 min drive at `GLOBAL.LABOR_RATE`, $5 vehicle and equipment, $3 callback reserve. Scheduling minutes are separate. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
 
 **Pressure factors (add % to base):** trees heavy +15%, trees moderate +5%, complexity complex +10%, complexity moderate +5%, pool +5%, nearWater +10%, irrigation +8%, lot acre +15%, lot half +5%.
 

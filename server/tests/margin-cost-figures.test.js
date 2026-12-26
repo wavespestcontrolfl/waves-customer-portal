@@ -20,17 +20,40 @@ const HARD = {
 };
 
 describe('mosquito', () => {
-  test('a visit costs the card mix on 20% of the lot, in whole gallons', () => {
-    const gallons = { 5000: 1, 7500: 1, 10000: 2, 15000: 2, 20000: 3, 30000: 4, 43560: 6 };
-    for (const [lot, count] of Object.entries(gallons)) {
-      expect(mosquito(Number(lot), 'monthly12').costs.materialPerVisit).toBeCloseTo(count * 6.59, 1);
+  test('a visit costs the card mix on 20% of the lot, at 1,500 sq ft a gallon', () => {
+    const material = { 5000: 4.39, 8000: 7.03, 10000: 8.79, 15000: 13.18, 20000: 17.57, 43560: 38.27 };
+    for (const [lot, dollars] of Object.entries(material)) {
+      expect(mosquito(Number(lot), 'monthly12').costs.materialPerVisit).toBe(dollars);
     }
+  });
+
+  test('labor is the owner standard: minutes by lot size plus 10 of drive, at $35 an hour', () => {
+    const onSite = { 5000: 20, 8000: 25, 10000: 30, 15000: 40, 20000: 50, 43560: 100 };
+    for (const [lot, minutes] of Object.entries(onSite)) {
+      const { costs } = mosquito(Number(lot), 'monthly12');
+      expect(costs.laborPerVisit).toBeCloseTo(35 * (minutes + 10) / 60, 2);
+      expect([costs.vehiclePerVisit, costs.callbackReservePerVisit]).toEqual([5, 3]);
+    }
+  });
+
+  test('a refill of the 14 L tank adds five minutes, and only past a full tank', () => {
+    // 27,000 sq ft is 3.60 gallons and 60.6 minutes; 28,000 is 3.73 gallons, 62.5 minutes and one refill.
+    const minutes = (lot) => Math.round(mosquito(lot, 'monthly12').costs.laborPerVisit * 60 / 35) - 10;
+    expect([minutes(27000), minutes(28000)]).toEqual([65, 70]);
+  });
+
+  test('the year adds up from the visit parts, and scheduling keeps its own minutes', () => {
+    const line = mosquito(10000, 'monthly12');
+    expect(line.costs.annualCost).toBeCloseTo((8.79 + 35 * 40 / 60 + 5 + 3) * 12 + 51, 2);
+    expect(line.margin).toBe(0.375);
+    expect(line.estimatedOnSiteMinutes).toBe(30);
+    expect(mosquito(43560, 'monthly12').estimatedOnSiteMinutes).not.toBe(100);
   });
 
   test('the sprayed share is of the lot, not the area left after the house and hardscape', () => {
     const line = priceMosquito({ lotSqFt: 15100, mosquitoTreatableSqFt: 12000 }, { tier: 'monthly12' });
-    expect(line.mosquitoTreatableSqFt).toBe(12000); // 2 gallons if this were the base
-    expect(line.costs.materialPerVisit).toBe(19.77); // 3 gallons
+    expect(line.mosquitoTreatableSqFt).toBe(12000); // $10.54 if this were the base
+    expect(line.costs.materialPerVisit).toBe(13.27);
     expect(mosquito(12000, 'monthly12').costs.adulticide).toBe('Deltamethrin');
   });
 
@@ -49,12 +72,12 @@ describe('mosquito', () => {
   });
 
   test('a margin a few cents under the floor still gets the office note', () => {
-    productCosts.polyzoneOz = 387 / 128;
+    productCosts.polyzoneOz = 419.93 / 128;
     const line = generateEstimate({
-      homeSqFt: 2000, lotSqFt: 17000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
+      homeSqFt: 2000, lotSqFt: 10000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
     }).lineItems.find((item) => item.service === 'mosquito');
-    expect(line.annual).toBe(900);
-    expect(line.costs.annualCost).toBeCloseTo(585.12, 2); // 34.99%; whole dollars read 35%
+    expect(line.annual).toBe(828);
+    expect(line.costs.annualCost).toBeCloseTo(538.24, 2); // 34.995%; whole dollars read 35%
     expect(line.belowMarginFloor).toBe(true);
   });
 

@@ -5236,9 +5236,18 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+// Minutes on site behind the reported mosquito cost (MOSQUITO.visitCost); a full tank exactly used needs no refill.
+function mosquitoCostMinutes(sprayedSqFt, gallons) {
+  const std = MOSQUITO.visitCost;
+  const refills = Math.max(0, Math.ceil(gallons / std.tankGallons - 1e-9) - 1);
+  const minutes = std.fixedMinutes + std.fieldMinutes * sprayedSqFt / std.fieldSqFt + std.refillMinutes * refills;
+  return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
+}
+
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
-  const laborPerVisitCost = laborCost(minutes);
-  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const { driveMinutes, vehicle, callbackReserve } = MOSQUITO.visitCost;
+  const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + driveMinutes) / 60;
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost + vehicle + callbackReserve) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
   return {
     laborPerVisitCost,
@@ -5353,22 +5362,17 @@ function priceMosquito(property, options = {}) {
   // Cost estimate
   const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const gallons = Math.max(1, Math.ceil(lotSqFtUsed * usage.sprayedLotShare / usage.sprayedSqFtPerGallon));
+  const sprayedSqFt = lotSqFtUsed * usage.sprayedLotShare;
+  const gallons = sprayedSqFt / usage.sprayedSqFtPerGallon;
   const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
   const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: mosquitoCostMinutes(sprayedSqFt, gallons), visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
   );
-  const diagCosting = computeMosquitoAnnualAndMargin({
-    materialPerVisit,
-    minutes: estimatedOnSiteMinutes,
-    visits,
-    addOnCost,
-    annual,
-  });
+  const diagCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: estimatedOnSiteMinutes, visits, addOnCost, annual });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
     const pv = resolveTierPerVisit(idx);
@@ -5459,11 +5463,13 @@ function priceMosquito(property, options = {}) {
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
       laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      vehiclePerVisit: MOSQUITO.visitCost.vehicle,
+      callbackReservePerVisit: MOSQUITO.visitCost.callbackReserve,
       annualCost: prodCosting.annualCost,
     },
     margin: prodCosting.margin,
     marginFloorOk: prodCosting.marginFloorOk,
-    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    // Read-only calibrated duration & shadow diagnostic margin (scheduling's minutes; never mutates laborCost or marginFloorOk).
     estimatedOnSiteMinutes,
     diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
     diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,
