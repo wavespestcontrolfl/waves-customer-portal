@@ -1,6 +1,7 @@
 import { AlertTriangle, CloudRain, HelpCircle, Package } from 'lucide-react';
 import { fieldName } from '../../lib/field-names';
 import { cn } from '../ui';
+import './phoneSchedule.css';
 
 // Red is for holds only: a rain caution and a low stock reminder stay monochrome, each with its own icon.
 function stripIcon(issues) {
@@ -10,13 +11,36 @@ function stripIcon(issues) {
   return has('low') ? Package : HelpCircle;
 }
 
+// Two or more products with a caution scroll past in the Day ticker's own loop (owner 2026-12-26). It stops while pressed or
+// hovered, and is a swipe under prefers-reduced-motion. Words they all share stay still below; else each carries its own.
+function ScrollingProducts({ several, words }) {
+  const shared = several.every((item) => item.words === words);
+  const group = several.map((item) => (
+    <span key={item.product} className="shrink-0 whitespace-nowrap">
+      <span className="phone-gauge-title block">{fieldName(item.product)}</span>
+      {!shared && <span className="block text-14 text-alert-fg">{item.words}</span>}
+    </span>
+  ));
+  return <>
+    <span className="schedule-status-ticker block" data-testid="caution-products">
+      <span className="schedule-status-ticker__track" style={{ '--ticker-duration': `${several.length * (shared ? 5 : 8)}s` }}>
+        <span className="schedule-status-ticker__group">{group}</span>
+        <span className="schedule-status-ticker__group schedule-status-ticker__clone" aria-hidden="true">{group}</span>
+      </span>
+    </span>
+    {shared && <span className="block text-14 text-alert-fg">{words}</span>}
+  </>;
+}
+
 // The weather's own sentence, in the shape of a low product's row: the short name, then small red words.
 function WeatherWords({ issue, onOpen, className }) {
   return (
     <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }}
       className={cn('phone-stock-info block w-full', className)}>
-      {issue.product && <span className="phone-gauge-title block">{fieldName(issue.product)}</span>}
-      <span className="block text-14 text-alert-fg">{issue.words}</span>
+      {issue.several ? <ScrollingProducts several={issue.several} words={issue.words} /> : <>
+        {issue.product && <span className="phone-gauge-title block">{fieldName(issue.product)}</span>}
+        <span className="block text-14 text-alert-fg">{issue.words}</span>
+      </>}
     </button>
   );
 }

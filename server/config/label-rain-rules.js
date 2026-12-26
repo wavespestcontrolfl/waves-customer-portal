@@ -43,7 +43,14 @@ const DRY_4H = 'Avoid making applications when rainfall is expected before the p
 const LABEL_RAIN_RULES = Object.freeze({
   '53883-279': { product: 'Taurus SC', label: '053883-00279-20200617.pdf', duringRain: { page: 16, quote: 'Do not make treatments during times of precipitation.' } },
   '93182-23': { product: 'Navigator SC', label: '093182-00023-20240708.pdf', duringRain: { page: 19, quote: 'DO NOT make treatments during times of precipitation.' } },
-  '91234-145': { product: 'Atticus Talak 7.9 F', label: '083520-00003-20130321.pdf', olderLabel: true, duringRain: { page: 3, quote: 'Do not make applications during rain.' } },
+  // The wind line is from the label filed 2026-11-05 (091234-00145-20261105.pdf).
+  '91234-145': {
+    product: 'Atticus Talak 7.9 F',
+    label: '083520-00003-20130321.pdf',
+    olderLabel: true,
+    duringRain: { page: 3, quote: 'Do not make applications during rain.' },
+    wind: { mph: 10, services: /\btermite\b/i, page: 8, quote: 'Do not make on-grade applications when sustained wind speeds are above 10 mph (at application site) at nozzle end height.', text: 'no on-grade spraying above 10 mph' },
+  },
   // Read 2026-11-18 from the label PDF the catalog row's label_url names (SiteOne item D00001542; PDF pages). Owner 2026-11-18:
   // LESCO Crosscheck Plus is the house bifenthrin now; the Talak rule above stays for old records and leftover stock.
   '10404-120': {
@@ -454,10 +461,23 @@ const NAMED_RULES = Object.freeze([
   },
 ]);
 
+// The other EPA number of a registration that moved to a new company (EPA PPLS transfer history): the same product, so it
+// reads the rule above. A catalog row or a jug can carry either one.
+const SAME_REGISTRATION = Object.freeze({
+  '432-1507': '101563-141', // Celsius WG
+  '279-3411': '101563-327', // Blindside
+  '101563-284': '279-3295', // Dismiss
+  '279-3383': '101563-315', // Dismiss NXT
+  '432-1513': '101563-142', // Armada
+  '432-1514': '101563-143', // Suspend PolyZone
+  '432-1591': '101563-196', // Tetrino
+  '279-3612': '101563-363', // Scion
+});
+
 // A registered product by its EPA number only; a name match is for a product with no registration.
 function labelRainRuleFor(product) {
   const key = String(product?.epa_reg_number || '').trim();
-  if (/^\d/.test(key)) return LABEL_RAIN_RULES[key] || null;
+  if (/^\d/.test(key)) return LABEL_RAIN_RULES[SAME_REGISTRATION[key] || key] || null;
   const name = String(product?.name || '');
   return NAMED_RULES.find((entry) => entry.name.test(name))?.rule || null;
 }
