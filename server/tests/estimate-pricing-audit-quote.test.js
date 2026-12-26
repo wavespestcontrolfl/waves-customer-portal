@@ -641,11 +641,19 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     })).toMatchObject({ homeSqFt: 2600 });
   });
 
-  test('a one-time mosquito spray keeps the PolyZone + Tekko Pro tank, not the plan rotation', async () => {
+  test.each([[{ service: 'one_time_mosquito', name: 'One-Time Mosquito' }], [{ name: 'OT Mosquito' }], [{ name: 'One-Time Mosquito Control Service' }]])('a one-time mosquito spray saved as %j keeps the PolyZone + Tekko Pro tank, not the plan rotation', async (saved) => {
     const audit = await buildEstimatePricingAudit({
-      id: 'est-ot-mosquito', onetime_total: '199', estimate_data: { result: { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } } },
+      id: 'est-ot-mosquito', onetime_total: '199', estimate_data: { result: { oneTime: { items: [{ ...saved, price: 199 }] } } },
     });
     expect(audit.lines.find((l) => l.serviceKey === 'one_time_mosquito').cogsServiceTypes)
+      .toEqual(['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR']);
+  });
+
+  test.each([[{ service: 'commercial_mosquito', name: 'Commercial Mosquito' }], [{ name: 'Commercial Mosquito' }]])('a commercial mosquito line saved as %j keeps the PolyZone + Tekko Pro tank', async (saved) => {
+    const audit = await buildEstimatePricingAudit({
+      id: 'est-commercial-mosquito', monthly_total: '300', estimate_data: { result: { recurring: { services: [{ ...saved, monthly: 300 }] } } },
+    });
+    expect(audit.lines.find((l) => /mosquito/.test(l.serviceKey)).cogsServiceTypes)
       .toEqual(['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR']);
   });
 

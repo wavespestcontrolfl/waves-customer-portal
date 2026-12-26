@@ -330,6 +330,8 @@ function indexUsageRows(usageRows) {
 function resolveServiceKey(visit) {
   const snap = String(visit.service_key_snapshot || '').trim().toLowerCase();
   if (snap && SERVICE_MAP[snap]) return snap;
+  // One-time and plan mosquito visits can share a name, so the saved key decides.
+  if (snap.includes('mosquito')) return keyFromName(snap);
   return keyFromName(String(visit.service_type || '').trim());
 }
 

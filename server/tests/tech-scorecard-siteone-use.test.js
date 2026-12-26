@@ -395,4 +395,19 @@ describe('tech-scorecard-siteone-use', () => {
         .rejects.toThrow(SiteOneProductUseError);
     });
   });
+
+  test('a one-time mosquito visit that shares its name with a plan visit is checked against the one-time list', () => {
+    const { resolveUsageRowsForVisit } = require('../services/tech-scorecard-siteone-use');
+    const list = (product_id) => [{ product_id }];
+    const usage = new Map([
+      ['mosquito treatment - monthly & seasonal plans', list('plan')],
+      ['mosquito treatment - essential barrier', list('barrier')],
+      ['mosquito treatment - igr', list('igr')],
+    ]);
+    const products = (service_key_snapshot) => resolveUsageRowsForVisit({ service_type: 'Mosquito Control Service', service_key_snapshot }, usage)
+      .map((row) => row.product_id);
+    expect(products('mosquito_one_time')).toEqual(['barrier', 'igr']);
+    expect(products('mosquito_monthly')).toEqual(['plan']);
+    expect(products('mosquito_seasonal')).toEqual(['plan']);
+  });
 });

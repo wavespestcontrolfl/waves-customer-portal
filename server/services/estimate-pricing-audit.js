@@ -129,6 +129,8 @@ const NAME_TO_KEY = [
   // here as lawn_care; keep that mapping so the audit doesn't flag a false
   // "Missing COGS" on the renamed line.
   [/lawn|turf/i, 'lawn_care'],
+  // A one-time spray by any saved name ("OT Mosquito", "One-Time Mosquito Control", mosquito_one_time) is not a plan visit.
+  [/\bot mosquito|one[-\s_]?time.*mosquito|mosquito.*one[-\s_]?time/i, 'one_time_mosquito'],
   [/mosquito/i, 'mosquito'],
   // Rodent-led bait names must resolve BEFORE the generic "bait station"
   // termite pattern — "Rodent Bait Stations" is a recurring.services row
@@ -148,7 +150,6 @@ const NAME_TO_KEY = [
   [/flea/i, 'flea'],
   [/roach/i, 'german_roach'],
   [/stinging|wasp/i, 'stinging'],
-  [/mosquito/i, 'one_time_mosquito'],
   [/pest/i, 'pest_control'],
 ];
 
@@ -278,10 +279,11 @@ function keyFromName(name) {
   return slugKey(value);
 }
 
-// A plan visit costs the rotation's average visit; a one-time or commercial spray, the PolyZone + Tekko Pro tank.
-function mosquitoCogs(serviceKey, program, addOns = {}) {
+// A home plan visit costs the rotation's average visit; a one-time or commercial spray, the PolyZone + Tekko Pro tank.
+// `identity` is the line's service key, its name, or both.
+function mosquitoCogs(identity, program, addOns = {}) {
   const raw = String(program || '').toLowerCase();
-  const barrier = serviceKey === 'mosquito' ? [...SERVICE_MAP.mosquito.serviceTypes] : ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'];
+  const barrier = /commercial|one_time|misting/i.test(identity) ? ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'] : [...SERVICE_MAP.mosquito.serviceTypes];
   const serviceTypes = raw.includes('precision') || raw.includes('scion') || raw.includes('residual')
     ? ['Mosquito Treatment - Precision Barrier', 'Mosquito Treatment - IGR']
     : barrier;
@@ -553,7 +555,7 @@ function normalizeRecurringLines(result) {
       const selectedMosquito = Array.isArray(result?.results?.mq)
         ? result.results.mq[mqMeta.ri ?? 1]
         : null;
-      const cogs = mosquitoCogs(serviceKey, mqMeta.program, mqMeta.addOns || {});
+      const cogs = mosquitoCogs([svc.service, svc.name].join(' '), mqMeta.program, mqMeta.addOns || {});
       line.cogsServiceTypes = cogs.serviceTypes;
       line.cogsServiceTypeFixedMultipliers = cogs.serviceTypeFixedMultipliers;
       line.visitsPerYear = Number(selectedMosquito?.v || 0) || undefined;
