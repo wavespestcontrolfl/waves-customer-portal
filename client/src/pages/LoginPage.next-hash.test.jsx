@@ -26,7 +26,7 @@ vi.mock('../hooks/useAuth', () => ({
   }),
 }));
 vi.mock('../glass/glass-engine', () => ({ useGlassSurface: vi.fn() }));
-vi.mock('../native/platform', () => ({ isNativeApp: () => false }));
+vi.mock('../native/platform', () => ({ isNativeApp: () => false, isInAppReportViewer: () => false }));
 vi.mock('../components/Icon', () => ({ default: () => null }));
 
 import LoginPage from './LoginPage';

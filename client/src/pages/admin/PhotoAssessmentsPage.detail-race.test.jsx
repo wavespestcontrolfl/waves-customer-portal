@@ -7,6 +7,7 @@ import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -23,7 +24,6 @@ const detail = (id, first) => ok({ assessment: { ...row(id, first), can_release:
 function routeFetch() {
   const pending = {};
   adminFetch.mockImplementation((path) => {
-    if (path.startsWith("/admin/photo-assessments/funnel")) return Promise.resolve(ok({ lawn: {}, pest: {} }));
     if (path.startsWith("/admin/photo-assessments?")) return Promise.resolve(ok({ assessments: [row(A, "Alice"), row(B, "Blair")] }));
     if (path.endsWith("/send-report")) return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: "fixture stop" }) });
     return new Promise((resolve) => { pending[path] = resolve; });

@@ -45,7 +45,7 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
  const nav=within(screen.getByRole('navigation',{name:'Newsletter section'}));
- expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations']);
+ expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations','Dashboard']);
  fireEvent.click(nav.getByRole('button',{name:/^History/}));
  await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
@@ -70,7 +70,7 @@ it('shows four sections in one row, with no counts and no second row',async()=>{
  await screen.findByText('Synthetic sent issue');
  expect(screen.getAllByRole('navigation').map(n=>n.getAttribute('aria-label'))).toEqual(['Newsletter section']);
  const nav=within(screen.getByRole('navigation',{name:'Newsletter section'}));
- expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations']);
+ expect(nav.getAllByRole('button').map(b=>b.textContent)).toEqual(['History','Subscribers','Events','Automations','Dashboard']);
  expect(requestedPaths().filter(({path})=>path.endsWith('/subscribers'))).toEqual([]);
 });
 it.each([
@@ -78,7 +78,7 @@ it.each([
  ['?tab=subscribers','Subscribers'],
  ['?tab=events','Events'],
  ['?tab=automations','Automations'],
- ['?tab=dashboard','History'],
+ ['?tab=dashboard','Dashboard'],
 ])('the link "%s" opens %s',async(query,section)=>{
  render(<MemoryRouter initialEntries={[`/admin/newsletter${query}`]}><NewsletterPage/></MemoryRouter>);
  const nav=within(await screen.findByRole('navigation',{name:'Newsletter section'}));

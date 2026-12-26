@@ -13,9 +13,9 @@ struct WavesVisitCardBundle: WidgetBundle {
     }
 }
 
-// Waves brand colors (docs/design/waves-customer-facing-design-brief.md): Blue Deeper and Gold.
+// The blue the rest of the app uses (#04395E), and Waves gold.
 private enum Brand {
-    static let navy = Color(red: 27.0 / 255.0, green: 44.0 / 255.0, blue: 91.0 / 255.0)
+    static let navy = Color(red: 4.0 / 255.0, green: 57.0 / 255.0, blue: 94.0 / 255.0)
     static let gold = Color(red: 1.0, green: 215.0 / 255.0, blue: 0.0)
 }
 

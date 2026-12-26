@@ -5,8 +5,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DocumentActionBar from './DocumentActionBar';
 
-const shell = vi.hoisted(() => ({ native: false, plugins: false, session: false }));
-vi.mock('../native/platform', () => ({ hasSessionToken: () => shell.session }));
+const shell = vi.hoisted(() => ({ native: false, plugins: false, session: false, viewer: false }));
+vi.mock('../native/platform', () => ({ hasSessionToken: () => shell.session, isNativeApp: () => shell.native, isInAppReportViewer: () => shell.viewer }));
 vi.mock('../native/nativeFile', () => ({
   isNativeApp: () => shell.native,
   canSaveNative: () => shell.native && shell.plugins,
@@ -50,5 +50,13 @@ describe('DocumentActionBar account link', () => {
     expect(screen.getByRole('link', { name: 'My account' })).toHaveAttribute('href', '/');
     expect(screen.queryByRole('link', { name: 'Portal Login' })).toBeNull();
     shell.session = false;
+  });
+
+  it('leaves out the account link and Print inside the app\'s report viewer', () => {
+    shell.viewer = true;
+    render(<DocumentActionBar pdfUrl="/x.pdf" />);
+    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument();
+    for (const name of ['Portal Login', 'My account', 'Print']) expect(screen.queryByLabelText(name)).toBeNull();
+    shell.viewer = false;
   });
 });

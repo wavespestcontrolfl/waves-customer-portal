@@ -5,6 +5,7 @@ import HeaderStoreLinks from './HeaderStoreLinks';
 import { HeaderBackToAccount } from './BackToAccount';
 import TrustFooter from './TrustFooter';
 import { WavesShellContext } from './WavesShellContext';
+import { isInAppReportViewer, isNativeApp } from '../../native/platform';
 
 // Page chrome for customer + admin surfaces.
 //
@@ -17,6 +18,7 @@ import { WavesShellContext } from './WavesShellContext';
 //                      universal footer) — pages never mount their own.
 // variant="admin"    → neutral tone, stripped footer ("Internal system ...").
 // topBar="solid"     → surface-on-page top bar (default).
+// In the app's own report viewer the viewer has the only bar (owner 2026-12-26).
 // topBar="transparent" → transparent top bar for /login video hero; phone
 //                        reverses to white.
 // native + signed in → a "My account" control in the left slot (BackToAccount).
@@ -68,6 +70,9 @@ const WAVES_SHELL_STYLES = `
   .waves-shell-right {
     margin-left: auto;
   }
+  .waves-shell-nav[data-in-app] > * { order: 1; }
+  .waves-shell-nav[data-in-app] > .waves-shell-logo { order: 2; position: static; transform: none; margin: 0 auto 0 10px; }
+  .waves-shell-nav[data-in-app] > .waves-shell-right { order: 3; }
   @media (max-width: 420px) {
     .waves-shell-nav {
       padding-left: calc(4px + env(safe-area-inset-left, 0px));
@@ -101,6 +106,59 @@ const WAVES_SHELL_STYLES = `
   }
 `;
 
+// In the app (owner 2026-12-26) the bar is glass like the account's own bar, with
+// the logo on the left: there are no store links there to balance it.
+function ShellTopBar({ isTransparent, locked }) {
+  const inApp = isNativeApp() && !isTransparent;
+  const tone = isTransparent ? 'light' : 'dark';
+  const topBarStyle = {
+    // Sticky (owner 2026-07-06) — the bar stays pinned while scrolling.
+    position: isTransparent ? 'absolute' : 'sticky',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+    background: isTransparent ? 'transparent' : 'var(--surface)',
+    borderBottom: isTransparent ? 'none' : '1px solid var(--border)',
+    // viewport-fit=cover: keep the bar's content below a notch/status bar.
+    paddingTop: 'env(safe-area-inset-top, 0px)',
+  };
+  return (
+    // data-waves-shell-header: EstimateGlassTheme's classify walker must NOT
+    // pill-compact the standard shell bar (it hides the icon row behind the logo).
+    <header data-waves-shell-header="" data-glass={inApp ? 'soft' : undefined} style={topBarStyle}>
+      <style>{WAVES_SHELL_STYLES}</style>
+      <nav aria-label="Waves" className="waves-shell-nav" data-in-app={inApp || undefined}>
+        {/* Logo first in DOM so reading order matches the visual
+            hierarchy; absolute positioning keeps the flex layout of the
+            in-flow store links + phone CTA unchanged. */}
+        <img
+          src="/waves-logo.png"
+          alt="Waves"
+          className="waves-shell-logo"
+          style={{
+            filter: isTransparent ? 'brightness(0) invert(1)' : 'none',
+          }}
+        />
+        {locked ? null : <HeaderStoreLinks tone={tone} />}
+        {/* Native app + signed in: a labeled way back to the account (the
+            shell has no address bar). Renders nothing otherwise, and
+            never when locked (it checks the context's `locked`). */}
+        {locked ? null : <HeaderBackToAccount tone={tone} />}
+        {/* marginLeft:auto keeps the phone CTA on the right even when
+            HeaderStoreLinks renders null inside the native app (the
+            logo is absolutely positioned, so space-between alone would
+            pull the lone in-flow child to the left edge). */}
+        {locked ? null : (
+          <span className="waves-shell-right">
+            <HelpPhoneLink tone={tone} />
+          </span>
+        )}
+      </nav>
+    </header>
+  );
+}
+
 export default function WavesShell({
   children,
   variant = 'customer',
@@ -114,21 +172,7 @@ export default function WavesShell({
   if (parentShell?.inShell) return <>{children}</>;
 
   const isTransparent = topBar === 'transparent';
-  const phoneTone = isTransparent ? 'light' : 'dark';
   const resolvedFooterTone = footerTone || (isTransparent ? 'light' : 'dark');
-
-  const topBarStyle = {
-    // Sticky (owner 2026-07-06) — the bar stays pinned while scrolling.
-    position: isTransparent ? 'absolute' : 'sticky',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-    background: isTransparent ? 'transparent' : 'var(--surface)',
-    borderBottom: isTransparent ? 'none' : '1px solid var(--border)',
-    // viewport-fit=cover: keep the bar's content below a notch/status bar.
-    paddingTop: 'env(safe-area-inset-top, 0px)',
-  };
 
   return (
     <WavesShellContext.Provider value={{ variant, inShell: true, locked, setFooterNoGuarantee }}>
@@ -145,39 +189,7 @@ export default function WavesShell({
         {/* First focusable element: hidden-until-focus skip link past the
             header chrome (styles in index.css). */}
         <a href="#waves-shell-main" className="waves-skip-link">Skip to content</a>
-        {/* data-waves-shell-header: EstimateGlassTheme's classify walker must
-            NOT pill-compact the standard shell bar (it hides the icon row
-            behind the centered logo). */}
-        <header data-waves-shell-header="" style={topBarStyle}>
-          <style>{WAVES_SHELL_STYLES}</style>
-          <nav aria-label="Waves" className="waves-shell-nav">
-            {/* Logo first in DOM so reading order matches the visual
-                hierarchy; absolute positioning keeps the flex layout of the
-                in-flow store links + phone CTA unchanged. */}
-            <img
-              src="/waves-logo.png"
-              alt="Waves"
-              className="waves-shell-logo"
-              style={{
-                filter: isTransparent ? 'brightness(0) invert(1)' : 'none',
-              }}
-            />
-            {locked ? null : <HeaderStoreLinks tone={phoneTone} />}
-            {/* Native app + signed in: a labeled way back to the account (the
-                shell has no address bar). Renders nothing otherwise, and
-                never when locked (it checks the context's `locked`). */}
-            {locked ? null : <HeaderBackToAccount tone={phoneTone} />}
-            {/* marginLeft:auto keeps the phone CTA on the right even when
-                HeaderStoreLinks renders null inside the native app (the
-                logo is absolutely positioned, so space-between alone would
-                pull the lone in-flow child to the left edge). */}
-            {locked ? null : (
-              <span className="waves-shell-right">
-                <HelpPhoneLink tone={phoneTone} />
-              </span>
-            )}
-          </nav>
-        </header>
+        {isInAppReportViewer() ? null : <ShellTopBar isTransparent={isTransparent} locked={locked} />}
         {/* The ONE main landmark for every shell-wrapped page, in every
             state (loading/error included) — wrapped pages must not render
             their own <main>. Also the .waves-skip-link target. */}

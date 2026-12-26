@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Download, Share2, Printer, Lock, Home } from 'lucide-react';
 import { canSaveNative, canShareNative, isNativeApp, saveUrlNative, shareUrlNative } from '../native/nativeFile';
 import { AccountHomeLink, signedInSafe } from './brand/BackToAccount';
+import { isInAppReportViewer } from '../native/platform';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { showCustomerAlert } from './brand/CustomerDialogHost';
 
@@ -111,6 +112,20 @@ function PdfButton({ pdfUrl, printFallbackDownload, pdfPending, pdfFileName, onP
   );
 }
 
+function AccountButton() {
+  return signedInSafe() ? (
+    <AccountHomeLink data-glass="chip" className="doc-action-bar-item" aria-label="My account" style={ITEM_STYLE}>
+      <Home size={16} aria-hidden="true" />
+      <span>Account</span>
+    </AccountHomeLink>
+  ) : (
+    <a data-glass="chip" className="doc-action-bar-item" aria-label="Portal Login" href="/login" style={ITEM_STYLE}>
+      <Lock size={16} aria-hidden="true" />
+      <span>Login</span>
+    </a>
+  );
+}
+
 export default function DocumentActionBar({
   pdfUrl = null,
   printFallbackDownload = true,
@@ -124,6 +139,7 @@ export default function DocumentActionBar({
   style = null,
 }) {
   const [copied, setCopied] = useState(false);
+  const inViewer = isInAppReportViewer();
 
   const share = async () => {
     const outcome = onShare ? await onShare() : await shareDocumentLink({ url: shareUrl, title: shareTitle, fallback: 'clipboard' });
@@ -143,23 +159,14 @@ export default function DocumentActionBar({
           <span>{copied ? 'Copied' : 'Share'}</span>
         </button>
         {/* window.print() does nothing in the app; its PDF share sheet carries Print. */}
-        {isNativeApp() ? null : (
+        {isNativeApp() || inViewer ? null : (
           <button data-glass="chip" className="doc-action-bar-item" type="button" aria-label="Print" onClick={() => window.print()} style={ITEM_STYLE}>
             <Printer size={16} aria-hidden="true" />
             <span>Print</span>
           </button>
         )}
-        {signedInSafe() ? (
-          <AccountHomeLink data-glass="chip" className="doc-action-bar-item" aria-label="My account" style={ITEM_STYLE}>
-            <Home size={16} aria-hidden="true" />
-            <span>Account</span>
-          </AccountHomeLink>
-        ) : (
-          <a data-glass="chip" className="doc-action-bar-item" aria-label="Portal Login" href="/login" style={ITEM_STYLE}>
-            <Lock size={16} aria-hidden="true" />
-            <span>Login</span>
-          </a>
-        )}
+        {/* The app's viewer sits on the account already: a link here would open a second one inside it. */}
+        {inViewer ? null : <AccountButton />}
       </div>
     </nav>
   );

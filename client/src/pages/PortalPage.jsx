@@ -4155,88 +4155,94 @@ function EmailResubscribeNotice({ resubscribe }) {
   );
 }
 
-function AppNotificationSettings({ prefs, app, saving, onSave }) {
-  const [expanded, setExpanded] = useState(false);
-  const settingsId = useId();
-  if (!prefs.appPreferencesAvailable) return null;
-  const { fresh, registered } = app.status ?? {};
-  const connected = fresh === true;
-  const connectionCopy = {
-    checking: 'Checking this device…',
-    granted: 'This device is connected.',
-    denied: 'Enable notifications for Waves in your device Settings, then check again.',
-    prompt: 'Allow notifications to connect this device.',
-    'prompt-with-rationale': 'Allow notifications to connect this device.',
-    setup_unavailable: 'The Waves app did not respond to notification setup. Close and reopen the app, then try again.',
-    permission_unavailable: 'Waves did not receive a notification permission response. Check Waves in your device’s notification Settings, then try again.',
-    registration_unavailable: 'This device could not connect. Check your connection and try again.',
-    unavailable: 'App notification setup is unavailable on this device.',
-    web: connected ? 'Connected to your Waves app.' : 'Open the Waves app on your phone to connect a device.',
-  };
-  const needsSetup = prefs.pushEnabled === false || (app.deviceState !== 'checking' && !app.ready);
-  const showSettings = expanded || needsSetup;
-  const disclosureLabel = expanded ? 'Hide' : 'Manage';
+// What the row says while alerts are not set up on this phone. `action` names the button and what it runs.
+const APP_ALERT_SETUP = {
+  denied: { title: 'Alerts are off for Waves on this phone', text: 'To get them, open your phone’s Settings, tap Waves, then Notifications.' },
+  prompt: { title: 'App alerts on this phone', action: 'Turn on' },
+  'prompt-with-rationale': { title: 'App alerts on this phone', action: 'Turn on' },
+  setup_unavailable: { text: 'The Waves app didn’t respond. Close it, open it again, then try again.', action: 'Try again' },
+  permission_unavailable: { text: 'We couldn’t check alerts on this phone. Look for Waves in your phone’s notification Settings, then try again.', action: 'Try again' },
+  registration_unavailable: { text: 'This phone couldn’t connect. Check your connection and try again.', action: 'Try again' },
+  unavailable: { text: 'App alerts aren’t available on this phone.', action: 'Try again' },
+};
+
+function appAlertSetup(prefs, app, onSave) {
+  if (prefs.pushEnabled === false) {
+    return { title: 'App alerts are off on all phones', action: 'Turn on', run: () => onSave({ pushEnabled: true }) };
+  }
+  if (app.ready || app.deviceState === 'checking') return null;
+  if (app.deviceState === 'web' || app.deviceState === 'granted') {
+    return { text: app.status?.registered ? 'Open the Waves app to refresh its connection.' : 'Open the Waves app on your phone to connect it.' };
+  }
+  return { ...(APP_ALERT_SETUP[app.deviceState] || APP_ALERT_SETUP.registration_unavailable), run: app.enable };
+}
+
+function AppAlertSetupRow({ setup, busy }) {
   return (
-    <div style={{ marginTop: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <div role="status" style={{ fontSize: 16, lineHeight: 1.5, color: B.grayDark }}>
-          {prefs.pushEnabled === false ? 'App notifications are off.'
-            : connectionCopy[app.deviceState] || connectionCopy.registration_unavailable}
-        </div>
-        {!needsSetup && (
-          <button type="button" data-glass="chip" aria-expanded={expanded} aria-controls={settingsId}
-            aria-label={`${disclosureLabel} app notification settings`}
-            onClick={() => setExpanded((previous) => !previous)}
-            style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44, flexShrink: 0 }}>
-            {disclosureLabel}
-          </button>
-        )}
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 0 14px', fontSize: 16, lineHeight: 1.5, color: B.glassNavy }}>
+      <div role="status" style={{ minWidth: 0 }}>
+        {setup.title && <div style={{ fontWeight: 600 }}>{setup.title}</div>}
+        {setup.text}
       </div>
-      <div id={settingsId} hidden={!showSettings} style={{ marginTop: 12, padding: 16, background: GLASS_SUBTLE, border: '1px solid #E7E2D7', borderRadius: 8 }}>
-        {prefs.pushEnabled !== false && !connected && registered && (
-          <p style={{ margin: '0 0 12px', fontSize: 16, color: B.grayDark, lineHeight: 1.5 }}>
-            Open the app to refresh its connection.
-          </p>
-        )}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {prefs.pushEnabled === false && (
-            <button type="button" disabled={saving} onClick={() => onSave({ pushEnabled: true })} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
-              Turn on app notifications
+      {setup.action && (
+        <button type="button" data-glass-accent="" disabled={busy} onClick={setup.run} style={{ ...PORTAL_PRIMARY_ACTION, minHeight: 44, fontSize: 16, flexShrink: 0 }}>
+          {busy ? 'Connecting…' : setup.action}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AppAlertMoreSettings({ prefs, app, saving, onSave }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const allInApp = VISIT_APP_CHANNEL_KEYS.every((key) => prefs[key] === 'push');
+  const connected = isNativeApp() ? 'This phone is connected.' : 'Your Waves app is connected.';
+  const connection = app.deviceState === 'checking' ? 'Checking…' : (app.ready && connected);
+  const quietButton = { ...PORTAL_SECONDARY_ACTION, minHeight: 44, fontSize: 16, width: '100%' };
+  return (
+    <div>
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((was) => !was)} style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', minHeight: 48, padding: 0,
+        background: 'none', border: 'none', cursor: 'pointer', font: `600 16px/1.5 ${FONTS.body}`, color: B.glassNavy,
+      }}>
+        More settings
+        <Icon name="chevronDown" size={18} strokeWidth={2} style={{ transform: open ? 'rotate(180deg)' : 'none' }} />
+      </button>
+      <div id={panelId} hidden={!open} style={{ fontSize: 16, lineHeight: 1.5, color: B.glassNavy, paddingBottom: 14 }}>
+        <p style={{ margin: '4px 0 10px' }}>
+          Alerts you turned off stay off. If an alert can’t reach the app, we may text or email you.
+          {Object.entries({ smsEnabled: 'Text', emailEnabled: 'Email' })
+            .filter(([key]) => prefs[key] === false)
+            .map(([, label]) => ` ${label} backup is off.`)}
+        </p>
+        <p style={{ margin: '0 0 12px' }}>
+          Billing alerts are in Billing. These still come by text or email: request confirmations, conversations, messages with files, security codes, review requests and marketing.
+        </p>
+        <p role="status" style={{ margin: '0 0 12px', fontWeight: 600 }}>{connection}</p>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {!allInApp && (
+            <button type="button" disabled={saving || !app.ready} onClick={() => onSave(Object.fromEntries(VISIT_APP_CHANNEL_KEYS.map((key) => [key, 'push'])))} style={{ ...quietButton, opacity: app.ready ? 1 : 0.5 }}>
+              Use app for visit updates
             </button>
           )}
-          {isNativeApp() && app.deviceState !== 'granted' && (
-            <button type="button" disabled={app.busy} onClick={app.enable} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
-              {app.busy ? 'Connecting…' : 'Connect this device'}
-            </button>
-          )}
-          <button type="button" disabled={saving || !app.ready} onClick={() => onSave(Object.fromEntries(VISIT_APP_CHANNEL_KEYS.map((key) => [key, 'push'])))} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44, opacity: app.ready ? 1 : 0.5 }}>
-            Use app for visit updates
-          </button>
+          <button type="button" onClick={app.refresh} disabled={app.busy} style={quietButton}>{isNativeApp() ? 'Check this phone' : 'Check connection'}</button>
+          <button type="button" disabled={saving} onClick={() => onSave({ pushEnabled: false })} style={quietButton}>Turn off on all phones</button>
         </div>
-        <details style={{ marginTop: 8, fontSize: 16, lineHeight: 1.5, color: B.grayDark }}>
-          <summary data-glass="chip" style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, minHeight: 44, alignContent: 'center', width: 'fit-content', padding: '0 10px', borderRadius: 8, color: B.glassNavy, position: 'relative' }}>Delivery details</summary>
-          <p style={{ margin: '4px 0 12px' }}>
-            Use app notifications for appointments, reminders, technician updates, reports and requests. Alerts you have turned off stay off.
-          </p>
-          <p style={{ margin: '0 0 12px' }}>
-            If an app notification cannot be delivered, we may use text or email where available, following your preferences.
-            {Object.entries({ smsEnabled: 'Text', emailEnabled: 'Email' })
-              .filter(([key]) => prefs[key] === false)
-              .map(([, label]) => ` ${label} backup is off.`)}
-          </p>
-          <p style={{ margin: '0 0 12px' }}>
-            Request confirmations continue by email. Manage invoices and payment notifications in Billing. Messages with attachments, review requests, conversations, security codes and marketing keep their current delivery methods.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" onClick={app.refresh} disabled={app.busy} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>Check connection</button>
-            {prefs.pushEnabled !== false && (
-              <button type="button" data-glass="chip" disabled={saving} onClick={() => onSave({ pushEnabled: false })} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
-                Turn off app notifications on all devices
-              </button>
-            )}
-          </div>
-        </details>
       </div>
+    </div>
+  );
+}
+
+function AppNotificationSettings({ prefs, app, saving, onSave }) {
+  if (!prefs.appPreferencesAvailable) return null;
+  const setup = appAlertSetup(prefs, app, onSave);
+  // Until this phone can get alerts, the one next step shows alone. Checking keeps the panel, so Check this phone never closes it.
+  const showMore = prefs.pushEnabled !== false && ['web', 'granted', 'checking'].includes(app.deviceState);
+  return (
+    <div style={{ marginTop: 8, borderBottom: `1px solid ${PORTAL_SHELL.border}` }}>
+      {setup && <AppAlertSetupRow setup={setup} busy={prefs.pushEnabled === false ? saving : app.busy} />}
+      {showMore && <AppAlertMoreSettings prefs={prefs} app={app} saving={saving} onSave={onSave} />}
     </div>
   );
 }
@@ -15372,9 +15378,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
           animation: 'requestOverlayIn 0.22s ease',
         }}
       >
-        <header style={{
+        <header data-glass="soft" style={{
           flexShrink: 0,
-          background: 'rgba(255,255,255,0.88)',
           borderBottom: `1px solid ${PORTAL_SHELL.border}`,
           // Full-screen overlay: keep the header below the iOS status bar / notch.
           padding: compact
@@ -15846,10 +15851,9 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               )}
             </div>
 
-            <footer style={{
+            <footer data-glass="soft" style={{
               flexShrink: 0,
               borderTop: '1px solid rgba(255,255,255,0.65)',
-              background: 'rgba(255,255,255,0.88)',
               padding: compact
                 ? '10px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px))'
                 : '14px 18px',

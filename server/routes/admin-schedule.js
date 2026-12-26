@@ -26043,6 +26043,18 @@ router.delete('/:id/home-note/photos/:photoId', require('../services/home-note')
   require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
 )));
 
+// PUT /api/admin/schedule/:id/lawn-treatment   body { treatment: 'weed' | 'fertilizer' | 'pest' | 'fungicide' }
+// The job card's pick for a one-time lawn visit booked without a treatment (services/one-time-lawn-visit.js). A technician
+// reaches only their own open visit. Changes no price and sends nothing.
+router.put('/:id/lawn-treatment', async (req, res, next) => {
+  try {
+    res.json(await require('../services/one-time-lawn-visit').saveLawnTreatment(req, req.params.id, req.body?.treatment));
+  } catch (err) {
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
 // POST /api/admin/schedule/:id/access-flags/:questionId   body { verdict: 'right' | 'wrong', evidenceId }
 // The technician's tap on one visit access flag (GATE_VISIT_ACCESS_FLAGS=on; off or shadow = 404). `evidenceId` is
 // the stored state row the card was read from (it belongs to one customer): when it is no longer the visit's newest

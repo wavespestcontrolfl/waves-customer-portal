@@ -109,6 +109,7 @@ import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules
 import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
+import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { ProductFacts } from "../../components/admin/YearUse";
@@ -7758,6 +7759,12 @@ function tickFor(p, products, lawn) {
 
 const JOB_CARD_NOTES = [["chemicalSensitivity", "Chemical sensitivity"], ["petsSecured", "Pets"], ["instructions", "Instructions"], ["visitNotes", "Visit note"]];
 
+// Why the card lists no products. A one-time lawn visit still waiting for its treatment says so in the pick at the top.
+function NoProductsNote({ card, products, D }) {
+  if (products.length > 0 || card.lawnTreatment?.picked === null) return null;
+  return <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>;
+}
+
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
 // Tank and SOP open over it.
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
@@ -7789,6 +7796,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
+      <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
@@ -7813,9 +7821,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
         <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
       ))}
       {products.map((p) => productCard(p))}
-      {products.length === 0 && (
-        <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
-      )}
+      <NoProductsNote card={card} products={products} D={D} />
       </TreeShrubMixSheet>
       </LawnMixSheet>
       </PestMixSheet>

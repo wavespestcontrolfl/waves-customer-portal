@@ -13,6 +13,13 @@ enum Brand {
     static let alert = Color(hex: 0xC8102E)
 }
 
+// Screens only staff see are plain, like the admin pages: no glass, light or dark
+// with the phone (owner 2026-12-26).
+extension UIColor {
+    static let staffInk = UIColor { $0.userInterfaceStyle == .dark ? .white : UIColor(Brand.ink) }
+    static let staffGold = UIColor(Color(hex: 0xFFD700))
+}
+
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
         self.init(
@@ -100,6 +107,18 @@ struct GoldButtonStyle: ButtonStyle {
             .shadow(color: Color(hex: 0xB46E00, opacity: 0.25), radius: 13, y: 8)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+// The admin pages' yellow button, for screens only staff see.
+struct StaffButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(Brand.ink)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(uiColor: .staffGold)))
+            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 

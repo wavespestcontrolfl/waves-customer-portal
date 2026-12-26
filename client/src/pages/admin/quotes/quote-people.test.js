@@ -105,6 +105,7 @@ it("holds a draft that is not ready, in plain words, only on the lead it belongs
   const held = (reason) => lead("l1", { estimate_id: "e1", estimate_preview: { sendReady: false, quoteRequiredReason: reason } });
   const draft = estimate("e1", { status: "draft" });
   expect(draftHold(held("large_pool_cage"), draft)).toBe("Large pool cage");
+  expect(draftHold(held("lawn_treatment_not_picked"), draft)).toBe("Pick lawn treatment");
   expect(draftHold(held("some_new_reason"), draft)).toBe("Some new reason");
   expect(draftHold(held(null), draft)).toBe("Check draft");
   expect(draftHold(lead("l1", { estimate_id: "e1", estimate_preview: { sendReady: true } }), draft)).toBe("");
