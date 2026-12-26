@@ -2276,37 +2276,53 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported ants. Inside: Antapex. Outside: Taurus SC, only while the home is under its yearly limit. Tell the customer: it works slowly, and please do not spray over the trails.",
+        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Taurus SC, only while the home is under its yearly limit. Tell the customer: it works slowly, and please do not spray over the trails.",
+        "safety": [
+          "Pharaoh ants: do not use Antapex, inside or outside.",
+          "Taurus goes outside only. At doors, windows and other openings: 1-inch pin stream.",
+          "Never spray a repellent on an active trail.",
+          "Inside: keep spray off food and dishes. Outside: keep it out of drains, gutters and water.",
+          "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
+        ],
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
             "generic": "formerly Alpine WSG",
-            "where": "Inside: ant trails and entry points",
-            "perGallon": {
-              "amount": 10,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
+            "side": "Inside",
+            "kind": "House ants",
+            "where": "Inside, house ants: spots, cracks and crevices on the trail",
+            "perGallon": { "amount": 10, "unit": "g" },
+            "sprayers": ["bg_1_gal"],
             "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Not for Pharaoh ants, inside or outside",
+            "epa": "91234-401"
+          },
+          {
+            "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
+            "side": "Inside",
+            "kind": "Carpenter ants",
+            "where": "Inside, carpenter ants: spots, cracks and crevices on the trail",
+            "perGallon": { "amount": 10, "amountMax": 20, "unit": "g" },
+            "sprayers": ["bg_1_gal"],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "note": "10 g packets are for Low only. Measure Medium and High from bulk",
             "limit": "Not for Pharaoh ants, inside or outside",
             "epa": "91234-401"
           },
           {
             "product": "Taurus SC",
             "generic": "Navigator SC",
+            "side": "Outside",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
-            "perGallon": {
-              "amount": 0.4,
-              "unit": "fl oz"
-            },
-            "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
-            ],
+            "perGallon": { "amount": 0.4, "amountMax": 0.8, "unit": "fl oz" },
+            "tankSteps": { "4": [1.6, null, 3.2] },
+            "tankUse": { "4": "4 gal covers 1,280 linear ft: 1 ft up and 1 ft out from the foundation." },
+            "startAt": "Low",
+            "highNote": "High: twice a year at most, or once with two Low.",
+            "sprayers": ["flowzone_4_gal"],
             "sprayVolume": "2 qt per 160 linear ft",
-            "limit": "Per calendar year: 4 applications at this strength; or 2 at this strength and 1 at 0.8 fl oz per gal; or 2 at 0.8",
+            "limit": "Per calendar year: 4 Low, or 2 High, or 2 Low and 1 High",
             "epa": "53883-279"
           }
         ]

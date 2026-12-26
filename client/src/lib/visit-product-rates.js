@@ -33,14 +33,15 @@ const STEPS = ["Low", "Medium", "High"];
 // Complete EC3: maintenance, clean-out, severe.
 const LABEL_GALLON_STEPS = { "89459-119": [1.3, 2.6, 5.2] };
 // The label's rates in the picked tank as three amounts for the sheet's slider: its named ones, or a range with medium halfway.
-function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps, startAt, highNote }, gallons) {
+function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps, startAt, highNote, kind }, gallons) {
   // The row's own amounts for this tank; a rate the owner did not give is left out.
   if (tankSteps?.[gallons]) return tankSteps[gallons].map((inTank, i) => inTank && { label: STEPS[i], house: STEPS[i] === startAt, note: i === 2 ? highNote : undefined, each: { label: STEPS[i], amount: inTank / gallons, unit, per: "gallon", tank: gallons }, text: `${inTank.toFixed(2).replace(/0$/, "").replace(/\.0$/, "")} ${unit}` }).filter(Boolean);
-  const spread = (low, high) => (high > low ? [low, (low + high) / 2, high] : null);
+  // One fixed rate for this kind of pest is still a step, so it stands over the stronger one picked for another kind.
+  const spread = (low, high) => (high > low ? [low, (low + high) / 2, high] : kind ? [low] : null);
   const each = LABEL_GALLON_STEPS[epa] || spread(amount, amountMax);
   // Teaspoons are only how it is measured out. The rate kept for the finish screen stays in the label's own unit, a weight for a dry product.
   const tsp = smallSprayer && gallons <= 4 ? spread(smallSprayer.tsp, smallSprayer.tspMax) : null;
-  return each && each.map((perGal, i) => ({ label: STEPS[i], house: LABEL_GALLON_STEPS[epa] ? i === 1 : perGal === amount, each: { label: STEPS[i], amount: perGal, unit, per: "gallon" }, text: tsp ? `${tsp[i] * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
+  return each && each.map((perGal, i) => ({ label: STEPS[i], house: LABEL_GALLON_STEPS[epa] ? i === 1 : perGal === amount, each: { label: STEPS[i], amount: perGal, unit, per: "gallon", kind }, text: tsp ? `${tsp[i] * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
 }
 
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
@@ -73,6 +74,8 @@ export function visitProductRates(protocol, product, gallons = null) {
       size: picked.length === 1 ? picked[0] : null,
       tanks: allowed,
       oneOf: row.oneOf,
+      side: row.side,
+      kind: row.kind,
       product: row.product,
       mixedWith: row.mixedWith,
       use: row.tankUse?.[gallons],
