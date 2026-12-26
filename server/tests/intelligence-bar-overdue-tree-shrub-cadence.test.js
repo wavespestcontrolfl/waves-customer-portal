@@ -14,9 +14,10 @@ jest.mock('../models/db', () => {
     const builder = {};
     let limitN = null;
     let offsetN = 0;
-    for (const m of ['where', 'whereNull', 'whereExists', 'clone']) {
+    for (const m of ['where', 'whereNull', 'whereIn', 'whereExists', 'whereNotExists', 'clone']) {
       builder[m] = () => builder;
     }
+    builder.modify = (cb, ...args) => { cb(builder, ...args); return builder; };
     builder.select = (...args) => { state.selectArgs = args; return builder; };
     builder.orderByRaw = (sql) => { state.orderBy = String(sql); return builder; };
     builder.whereRaw = (sql, bindings) => { state.cutoff = [String(sql), bindings]; return builder; };
@@ -47,7 +48,7 @@ afterAll(() => { jest.useRealTimers(); });
 const daysAgo = (n) => new Date(NOW.getTime() - n * 86400000).toISOString().split('T')[0];
 const row = (id, serviceType, days) => ({
   id, first_name: id, last_name: '', active: true,
-  last_service_date: daysAgo(days), last_service_type: serviceType, next_scheduled: null,
+  last_service_date: daysAgo(days), last_service_type: serviceType, next_scheduled: null, on_plan: true,
 });
 
 test('each T&S customer is judged against their own cadence', async () => {

@@ -142,7 +142,7 @@ Use for: "are our reviews improving?", "review trend over the last 6 months", "i
   },
   {
     name: 'get_velocity_pipeline',
-    description: `Get the review request velocity pipeline: how many requests sent, reminded, converted to reviews, declined. Shows conversion rates.
+    description: `Get the review request pipeline, as the Requests page counts it: how many review asks were sent, opened, rated, and went on to Google (reviewed), with the share of sent asks that did. A private check-in is not an ask.
 Use for: "how's our review velocity?", "what's the conversion rate on review requests?", "outreach pipeline stats"`,
     input_schema: {
       type: 'object',
@@ -608,28 +608,14 @@ async function getReviewTrends(months) {
 
 
 async function getVelocityPipeline(days) {
-  const since = new Date(Date.now() - days * 86400000).toISOString();
-
-  const pipeline = await db('review_requests')
-    .where('created_at', '>=', since)
-    .select('status', db.raw('COUNT(*) as count'))
-    .groupBy('status');
-
-  const counts = {};
-  pipeline.forEach(p => { counts[p.status] = parseInt(p.count); });
-
-  const totalSent = Object.values(counts).reduce((s, c) => s + c, 0);
-  const reviewed = counts.reviewed || counts.completed || 0;
-
+  const texts = await require('../review-charts').asks(new Date(Date.now() - days * 86400000), new Date());
+  const all = (step) => texts.reduce((n, text) => n + text[step], 0);
+  const sent = all('sent');
+  const reviewed = all('reviewed');
   return {
     period_days: days,
-    pipeline: counts,
-    total_sent: totalSent,
-    total_reviewed: reviewed,
-    conversion_rate: totalSent > 0 ? Math.round(reviewed / totalSent * 100) : 0,
-    pending: counts.pending || 0,
-    reminded: counts.reminded || 0,
-    declined: counts.declined || 0,
+    sent, opened: all('opened'), rated: all('rated'), reviewed,
+    conversion_rate: sent > 0 ? Math.round(reviewed / sent * 100) : null,
   };
 }
 

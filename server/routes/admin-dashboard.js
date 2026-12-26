@@ -2386,4 +2386,6 @@ module.exports = router;
 // computeCoreKpis is reused by the daily KPI snapshot cron (services/kpi-snapshot.js)
 // so the recorded trend reads the exact same numbers as the live dashboard tiles.
 module.exports.computeCoreKpis = computeCoreKpis;
+// Waves AI's revenue answers (services/intelligence-bar/dashboard-tools.js) are this page's figure.
+module.exports.paidRevenueTotal = paidRevenueTotal;
 module.exports._internals = { paidRevenueTotal, paidRevenueDaily };

@@ -36,4 +36,4 @@ async function reviewCharts(period, now = new Date()) {
   };
 }
 
-module.exports = { reviewCharts };
+module.exports = { asks, reviewCharts };
