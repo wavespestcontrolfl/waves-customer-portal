@@ -85,11 +85,14 @@ const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(s
 // Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
 function UseMix({ product, use, lines, sizes, onSizes }) {
   const [rate, setRate] = useState(String(use.defaultRate ?? ""));
-  const [carrier, setCarrier] = useState(String(use.carrierGalPer1000 || 2));
+  const [typedWater, setCarrier] = useState(null);
   const size = sizeOf(use);
   const either = byWater(use) && use.serviceLines?.includes("lawn");
   const way = sizes.way || use.way || "spots";
   const whole = either && way === "lawn";
+  // From a backpack some labels take more water than from the rig.
+  const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || 2;
+  const carrier = typedWater ?? String(labelWater);
   const water = whole ? lawnWater(sizes.sqft, carrier) : null;
   const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
   const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
@@ -111,7 +114,7 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
       {spreader && <DialRows spreader={spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
       {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
-      {!use.rateText && hasRate(use) && <RateRow use={use} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
+      {!use.rateText && hasRate(use) && <RateRow use={{ ...use, carrierGalPer1000: use.carrierGalPer1000 && labelWater }} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
       {!whole && mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
       <OpenRow name={<ProductLinks product={product} />} />
     </RowCard>

@@ -81,6 +81,14 @@ function spotAmount(dose, gallons) {
   return spotText(dose, gallons) === spotText(dose, gallons, { bare: true }) ? amount : `Add ${amount}`;
 }
 
+// A full rig in the unit this lawn's amount is said in, so a product is never grams on one line and ounces on the next.
+const GRAMS_PER_OZ = 28.3495;
+function fullTank(dose, gallons) {
+  const { rate } = dose;
+  if (/ g$/.test(spotAmount(dose, gallons)) && rate.unit === "oz") return `${Math.floor((rate.ratePer1000 / rate.galPer1000) * RIG_GAL * GRAMS_PER_OZ * 10) / 10} g`;
+  return spotAmount(dose, RIG_GAL).replace("Add ", "");
+}
+
 // "One mix. 4 gal covers 2,000 sq ft." in one line.
 function mixLine(mix, gallons) {
   const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
@@ -118,22 +126,36 @@ function SpreadMix({ product, lawnSqft, when }) {
   );
 }
 
-const SpotMix = ({ lawnSqft, ...spot }) => (spot.mix.length === 1 && inPounds(spot.mix[0].lawnDose) ? <SpreadMix product={spot.mix[0]} lawnSqft={lawnSqft} when={spot.when} /> : <TankMix {...spot} />);
+const SpotMix = (spot) => (spot.mix.length === 1 && inPounds(spot.mix[0].lawnDose) ? <SpreadMix product={spot.mix[0]} lawnSqft={spot.lawnSqft} when={spot.when} /> : <TankMix {...spot} />);
 
-function TankMix({ mix, gallons, when }) {
+// The rig on a whole lawn (a one-time visit): this lawn's water in equal fills, or a full tank when its size is not known.
+function rigFill(mix, lawnSqft) {
+  const water = Math.max(...mix.map(({ lawnDose }) => (Number(lawnSqft) / 1000) * (lawnDose.rate?.galPer1000 || 0)));
+  if (!(water > 0)) return { gallons: RIG_GAL, text: `Fill ${RIG_GAL} gal.` };
+  const fills = Math.ceil(water / RIG_GAL);
+  const gallons = Math.max(0.1, Math.round((water / fills) * 10) / 10);
+  return { gallons, once: fills === 1 && gallons < RIG_GAL, text: fills > 1 ? `Fill ${gallons} gal, ${fills} times. Same amounts each time.` : `This lawn takes ${gallons} gal of water.` };
+}
+const BACKPACK_ONLY = /backpack spots? only/i;
+
+function TankMix({ mix, gallons: tank, when, lawnSqft }) {
   const lead = mix.find(({ lawnDose }) => lawnDose.rateSteps);
   const steps = lead?.lawnDose.rateSteps;
   const [step, setStep] = useState(() => startStep(lead));
   const dosed = mix.map((product) => atStep(product, step));
+  const backpackOnly = tank === RIG_GAL && mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => BACKPACK_ONLY.test(text)));
+  const rig = tank === RIG_GAL && !backpackOnly ? rigFill(dosed, lawnSqft) : null;
+  const gallons = rig ? rig.gallons : Math.min(tank, SPOT_TANKS[1]);
   const alerts = [...new Set(mix.flatMap((product) => [product.lawnDose.rateSteps?.[step]?.note, product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
   return (
     <div>
       {when && <div style={MUTED}>{when}</div>}
-      <div style={MUTED}>{mixLine(dosed, gallons)}</div>
+      <div style={MUTED}>{rig ? rig.text : mixLine(dosed, gallons)}</div>
       {steps?.length > 1 && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
       {dosed.map((product) => (
         <div key={product.id} style={{ marginTop: 6 }}>
           <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
+          {rig?.once && <div style={MUTED}>In a full {RIG_GAL} gal tank: {fullTank(product.lawnDose, gallons)}</div>}
           <Used product={product} />
         </div>
       ))}
@@ -145,19 +167,20 @@ function TankMix({ mix, gallons, when }) {
 }
 
 // `byName`: the problems as a list of names. Else the mixes stay open (the spray a one-time weed visit was booked for).
-function SpotSection({ title, aside, note, mixes, others = [], protocol, lawnSqft, byName = false }) {
-  const [gallons, setGallons] = useState(SPOT_TANKS[1]);
+function SpotSection({ title, aside, note, mixes, others = [], protocol, lawnSqft, byName = false, wholeLawn = false }) {
+  const tanks = wholeLawn ? [...SPOT_TANKS, RIG_GAL] : SPOT_TANKS;
+  const [gallons, setGallons] = useState(tanks[tanks.length - 1]);
   const byTank = mixes.flat().some(({ lawnDose }) => spotText(lawnDose, 1) !== spotText(lawnDose, 4));
   if (!mixes.length && !others.length) return null;
   return (
-    <Section title={title} aside={aside} above={byTank && <TankPicker tanks={SPOT_TANKS} gallons={gallons} onPick={setGallons} />}>
+    <Section title={title} aside={aside} above={byTank && <TankPicker tanks={tanks} gallons={gallons} onPick={setGallons} />}>
       {byName
         ? byProblem(mixes).map(({ problem, mixes: list }) => (
           <ProblemRow key={problem} problem={problem}>
             {list.map((mix) => <SpotMix key={mix[0].id} lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
           </ProblemRow>
         ))
-        : mixes.map((mix) => <Row key={mix[0].id}><SpotMix lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={mix[0].lawnDose.reason} /></Row>)}
+        : mixes.map((mix) => <Row key={mix[0].id}><SpotMix lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={wholeLawn ? null : mix[0].lawnDose.reason} /></Row>)}
       {others.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} gallons={gallons} />)}
       {note && <Row>{note}</Row>}
     </Section>
@@ -201,7 +224,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (
         <>
-          <SpotSection title={card.treatmentSheet?.title} lawnSqft={card.lawnGrass?.lawnSqft} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} />
+          <SpotSection wholeLawn title={card.treatmentSheet?.title} lawnSqft={card.lawnGrass?.lawnSqft} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} />
           {spread.length > 0 && (
             <Section title="Spread" aside={spread[0].lawnDose.sqft && `${Math.round(spread[0].lawnDose.sqft).toLocaleString("en-US")} sq ft`}>
               {spread.map((product) => <SpreadRow key={product.id} product={product} />)}
@@ -222,7 +245,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
               {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
             </Section>
           )}
-          <SpotSection byName title="Only if you see it" lawnSqft={card.lawnGrass?.lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
+          <SpotSection byName wholeLawn={Boolean(card.treatmentSheet)} title="Only if you see it" lawnSqft={card.lawnGrass?.lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}

@@ -83,6 +83,34 @@ describe("the lawn mix sheet", () => {
     expect(spots.getByText("Spread 18 lb")).toBeInTheDocument();
   });
 
+  it("a one-time visit starts on the 110 gal rig for the whole lawn, and keeps the backpacks", () => {
+    const celsius = { id: "c", name: "Celsius WG", verdict: "ok", visitMix: true, planned: null, lawnDose: dose({ sqft: null, waterGal: null, reason: "Weed spots", rate: { ratePer1000: 0.1, unit: "fl oz", galPer1000: 2 } }) };
+    const suprado = { ...celsius, id: "s", name: "Suprado", visitMix: false, conditional: true, lawnDose: { ...celsius.lawnDose, reason: "Chinch bugs", conditions: ["Backpack spots only, into the thatch"] } };
+    const card = { treatmentSheet: { title: "Weed mix", note: null } };
+    show([celsius, suprado], { ...card, lawnGrass: { lawnSqft: 6000 } });
+    const mix = section("Weed mix");
+    expect(mix.getByRole("button", { name: "110 gal" })).toHaveAttribute("aria-pressed", "true");
+    expect(mix.getByText("This lawn takes 12 gal of water.")).toBeInTheDocument();
+    expect(mix.getByText("Add 0.6 fl oz")).toBeInTheDocument();
+    expect(mix.getByText("In a full 110 gal tank: 5.5 fl oz")).toBeInTheDocument();
+    expect(section("Only if you see it").getByText("4 gal covers 2,000 sq ft.")).toBeInTheDocument(); // backpack only
+    expect(mix.queryByText("Weed spots")).toBeNull(); // it is the whole lawn
+    fireEvent.click(mix.getByRole("button", { name: "4 gal" }));
+    expect(mix.getByText("Add 0.2 fl oz")).toBeInTheDocument();
+    cleanup();
+    show([celsius], { ...card, lawnGrass: { lawnSqft: 80000 } });
+    expect(section("Weed mix").getByText("Fill 80 gal, 2 times. Same amounts each time.")).toBeInTheDocument();
+    expect(section("Weed mix").getByText("Add 4 fl oz")).toBeInTheDocument();
+    cleanup();
+    const certainty = { ...celsius, name: "Certainty", lawnDose: { ...celsius.lawnDose, rate: { ratePer1000: 0.0373, unit: "oz", galPer1000: 2 } } };
+    show([certainty], { ...card, lawnGrass: { lawnSqft: 6000 } });
+    expect(section("Weed mix").getByText("Add 6.3 g")).toBeInTheDocument();
+    expect(section("Weed mix").getByText("In a full 110 gal tank: 58.1 g")).toBeInTheDocument();
+    cleanup();
+    show([suprado]);
+    expect(screen.queryByRole("button", { name: "110 gal" })).toBeNull(); // a regular visit's spots
+  });
+
   it("says under a spot product how much of its year is used, in red once a warning comes with it", () => {
     const yearUse = (text, alert = null) => ({ text, alert, details: [] });
     show([MICROS, { ...ARENA, yearUse: yearUse("1 of 2 used this year") }, { ...ARENA, id: "c", name: "Certainty", yearUse: yearUse("2 of 2 used", "Yearly limit reached.") }]);

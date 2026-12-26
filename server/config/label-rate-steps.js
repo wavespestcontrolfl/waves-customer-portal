@@ -119,6 +119,7 @@ const armada = (site, siteLabel, ...inFourGallons) => {
   return { site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, rateMin: steps[0].rate, defaultRate: steps[0].rate, rateMax: steps[2].rate, steps };
 };
 const TARGET_USES = {
+  ...require('./target-rates'),
   'Armada 50 WDG': [armada('leaf_spot', 'Gray leaf spot and brown patch', 34.1, 59.5, 85), armada('large_patch', 'Large patch', 68.1, 76.5, 85)],
   'Recognition Post Emergent Herbicide': [
     recognition('weeds', 'Other weeds on the label', RECOGNITION), recognition('group_b', 'Purple nutsedge, torpedograss, buttonweed seedlings', RECOGNITION.slice(2)),
