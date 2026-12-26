@@ -75,6 +75,18 @@ postgres('customer and invoice charts against migrated PostgreSQL', () => {
     expect(feed.buckets.at(-1)).toMatchObject({ start: '2030-12-01', left: 1 });
   });
 
+  test('a resend does not move the first send', async () => {
+    const id = await customer({});
+    const [{ id: invoiceId }] = await trx('invoices').insert({
+      customer_id: id, invoice_number: 'FX-CHARTS-RESENT', token: 'fx-charts-resent', title: 'Synthetic', status: 'paid', subtotal: 100, total: 100, line_items: '[]',
+      sent_at: '2031-07-20T15:00:00Z', email_sent_at: '2031-07-20T15:00:00Z', paid_at: '2031-07-21T14:00:00Z',
+    }).returning('id');
+    await trx('activity_log').insert(['2031-07-01T14:00:00Z', '2031-07-20T15:00:00Z'].map((at) => ({
+      customer_id: id, action: 'invoice_sent', description: 'Synthetic', metadata: JSON.stringify({ invoiceId }), created_at: at,
+    })));
+    expect((await invoiceCharts('6m', NOW)).buckets.at(-1)).toMatchObject({ paid: 1, days: 20 });
+  });
+
   test('times each paid invoice from its first send, in the Eastern month it was paid', async () => {
     const id = await customer({});
     let n = 0;

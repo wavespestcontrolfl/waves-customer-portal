@@ -10,10 +10,13 @@ const { chartWindow } = require('./chart-window');
 const { executeDashboardTool } = require('./intelligence-bar/dashboard-tools');
 const { excludeInternalTestCustomers } = require('./mrr-breakdown');
 
-const FIRST_SENT = 'LEAST(i.sent_at, i.sms_sent_at, i.email_sent_at)';
+// A resend can move the invoice's own times, so the sends in the activity log count too.
+const FIRST_SENT = 'LEAST(i.sent_at, i.sms_sent_at, i.email_sent_at, logged.at)';
 
 function paidInvoices(from, before) {
-  return db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').modify(excludeInternalTestCustomers(db))
+  const logged = db('activity_log').where('action', 'invoice_sent').groupByRaw("metadata->>'invoiceId'")
+    .select(db.raw("metadata->>'invoiceId' as invoice_id"), db.raw('MIN(created_at) as at')).as('logged');
+  return db('invoices as i').leftJoin(logged, 'logged.invoice_id', db.raw('i.id::text')).join('customers as c', 'c.id', 'i.customer_id').modify(excludeInternalTestCustomers(db))
     .where('i.status', 'paid').whereNull('i.archived_at').where('i.paid_at', '>=', from).where('i.paid_at', '<', before)
     .whereRaw(`${FIRST_SENT} IS NOT NULL`)
     .select('i.paid_at', db.raw(`GREATEST(EXTRACT(EPOCH FROM i.paid_at - ${FIRST_SENT}) / 86400, 0)::float as days`));
