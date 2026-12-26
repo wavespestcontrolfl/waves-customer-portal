@@ -79,7 +79,7 @@ describe('TrackPage for a visit text recipient', () => {
         <Routes><Route path="/track/:token" element={<TrackPage />} /></Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Tracking link unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/find that visit/i)).toBeInTheDocument();
   });
 });
 

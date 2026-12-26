@@ -124,7 +124,7 @@ module.exports = [
         }))),
     states: [
       { name: 'default' },
-      { name: 'error', ready: 'This page is not available', handle: getOnly(`/api/public/home/${MAIL_HOME_TOKEN}`, serverError) },
+      { name: 'error', ready: 'find that page', handle: getOnly(`/api/public/home/${MAIL_HOME_TOKEN}`, serverError) },
     ],
   },
   {

@@ -1,5 +1,5 @@
 /**
- * "Have a promo code?" on the customer estimate page (GATE_ESTIMATE_PROMO_CODE,
+ * The promo code link and field on the customer estimate page (GATE_ESTIMATE_PROMO_CODE,
  * owner 2026-11-18). Renders only from /data's `promoCode` block, which the
  * server sends while the estimate can still be accepted (the field) and once
  * a code is on it (the note).
@@ -33,6 +33,11 @@ const REFUSALS = {
   invalid_code: 'That code isn’t valid for this estimate.',
   code_already_entered: 'This estimate already has a code.',
   discount_already_applied: 'This estimate already includes a discount, so a promo code can’t be added.',
+};
+const openLink = {
+  background: 'none', border: 0, minHeight: 44, padding: '0 12px', fontFamily: 'inherit',
+  fontSize: 16, fontWeight: 600, color: W.blueDeeper, textDecoration: 'underline',
+  textUnderlineOffset: 3, cursor: 'pointer',
 };
 const FALLBACK = 'That didn’t go through. Please try again.';
 
@@ -133,37 +138,12 @@ function AppliedPromoCard({ applied, cardRef, nextStep, staffView }) {
   );
 }
 
-export default function PromoCodeSection({ promoCode, submitCode, staffView = false, nextStep = null }) {
-  const [view, setView] = useState(promoCode || null);
+// A link until the customer taps it, then the code field.
+function PromoCodeForm({ kind, submitCode, staffView, cardRef, onAccepted }) {
+  const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [justApplied, setJustApplied] = useState(false);
-  const cardRef = useRef(null);
-
-  // Fire Waves's existing celebration burst once after a fresh in-session apply
-  // (never on page reload or an already-applied estimate). Isolated: visual only.
-  useEffect(() => {
-    if (!justApplied || !view?.applied) return undefined;
-    const trigger = () => {
-      try {
-        const { cx, cy } = confettiOriginFor(cardRef.current);
-        fireGlassConfetti(cx, cy);
-      } catch { /* visual only */ }
-    };
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      const frame = window.requestAnimationFrame(trigger);
-      return () => window.cancelAnimationFrame(frame);
-    }
-    trigger();
-    return undefined;
-  }, [justApplied, view?.applied?.code]);
-
-  if (!view) return null;
-  if (view.applied) {
-    return <AppliedPromoCard applied={view.applied} cardRef={cardRef} nextStep={nextStep} staffView={staffView} />;
-  }
-  if (!view.canEnter) return null;
 
   const onSubmit = async (event) => {
     event.preventDefault();
@@ -175,8 +155,7 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
       const result = await submitCode(typed);
       if (result?.ok && result.promoCode) {
         blurActiveElement();
-        if (result.promoCode.applied) setJustApplied(true);
-        setView(result.promoCode);
+        onAccepted(result.promoCode);
       } else {
         setError(REFUSALS[result?.error] || FALLBACK);
       }
@@ -189,16 +168,23 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
 
   // Apply does nothing while a request runs, in a staff preview, or with no text.
   const idle = busy || staffView || !code.trim();
-  const kind = codeKindLabel(view);
+  if (!open) {
+    return (
+      <div data-section="promo-code" style={{ textAlign: 'center', marginBottom: 16 }}>
+        <button type="button" onClick={() => setOpen(true)} style={openLink}>Add a {kind.toLowerCase()}</button>
+      </div>
+    );
+  }
 
   return (
     <section ref={cardRef} data-section="promo-code" style={estimateCard()}>
-      <h2 style={heading}>Have a {kind.toLowerCase()}?</h2>
+      <h2 style={heading}>{kind}</h2>
       <form onSubmit={onSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         <input
           type="text"
           name="promoCode"
           aria-label={kind}
+          autoFocus
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
@@ -228,5 +214,48 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
       {staffView ? <p style={{ ...body, fontSize: 14, marginTop: 8 }}>Staff view. Customers enter their code here.</p> : null}
       {error ? <p role="alert" style={{ ...body, fontSize: 14, marginTop: 8, color: W.red }}>{error}</p> : null}
     </section>
+  );
+}
+
+export default function PromoCodeSection({ promoCode, submitCode, staffView = false, nextStep = null }) {
+  const [view, setView] = useState(promoCode || null);
+  const [justApplied, setJustApplied] = useState(false);
+  const cardRef = useRef(null);
+
+  // Fire Waves's existing celebration burst once after a fresh in-session apply
+  // (never on page reload or an already-applied estimate). Isolated: visual only.
+  useEffect(() => {
+    if (!justApplied || !view?.applied) return undefined;
+    const trigger = () => {
+      try {
+        const { cx, cy } = confettiOriginFor(cardRef.current);
+        fireGlassConfetti(cx, cy);
+      } catch { /* visual only */ }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const frame = window.requestAnimationFrame(trigger);
+      return () => window.cancelAnimationFrame(frame);
+    }
+    trigger();
+    return undefined;
+  }, [justApplied, view?.applied?.code]);
+
+  if (!view) return null;
+  if (view.applied) {
+    return <AppliedPromoCard applied={view.applied} cardRef={cardRef} nextStep={nextStep} staffView={staffView} />;
+  }
+  if (!view.canEnter) return null;
+
+  return (
+    <PromoCodeForm
+      kind={codeKindLabel(view)}
+      submitCode={submitCode}
+      staffView={staffView}
+      cardRef={cardRef}
+      onAccepted={(promoCode) => {
+        if (promoCode.applied) setJustApplied(true);
+        setView(promoCode);
+      }}
+    />
   );
 }

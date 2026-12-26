@@ -90,7 +90,7 @@ export default function InspectorReportPage() {
   if (loadError) {
     return (
       <CustomerColumn>
-        <PublicLoadError resource="inspector report" onRetry={() => setAttempt((a) => a + 1)} />
+        <PublicLoadError resource="report" onRetry={() => setAttempt((a) => a + 1)} />
       </CustomerColumn>
     );
   }
@@ -98,9 +98,7 @@ export default function InspectorReportPage() {
   if (!data || !data.inspectorMode || !data.auditHeader) {
     return (
       <CustomerColumn>
-        <PublicStateCard state="not-found" contact="none" title="Inspector link not available">
-          This read-only inspector link is invalid, expired, or has been revoked.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="report" />
       </CustomerColumn>
     );
   }

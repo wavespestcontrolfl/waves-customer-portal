@@ -207,7 +207,7 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(screen.getByText('Inspector link not available')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('We can’t find that report')).toBeInTheDocument());
   });
 
   it('preserves visit-scoped trap setup semantics in facility station map', () => {

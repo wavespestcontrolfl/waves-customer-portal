@@ -161,9 +161,7 @@ export default function PestReportViewPage() {
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" title="We couldn&rsquo;t load that pest report" onRetry={reload}>
-          This looks temporary. Your link is still valid&mdash;check your connection and try again.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="report" onRetry={reload} />
       </Page>
     );
   }
@@ -177,9 +175,7 @@ export default function PestReportViewPage() {
   if (!report) {
     return (
       <Page>
-        <PublicStateCard state="not-found" title="This pest report isn&apos;t available" contact="call" style={{ marginTop: 40 }}>
-          The link may have expired or is no longer active. Give us a call and we&apos;ll take a fresh look at what you&apos;re seeing.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="report" style={{ marginTop: 40 }} />
       </Page>
     );
   }

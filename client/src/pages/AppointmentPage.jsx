@@ -497,18 +497,14 @@ function AppointmentPageInner({ token }) {
   if (notFound) {
     return (
       <Page>
-        <PublicStateCard state="not-found" title="We couldn't find that appointment">
-          This link may have expired. Text or call us and we'll get you sorted.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="appointment" />
       </Page>
     );
   }
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" contact="row" title="We couldn't load that appointment" onRetry={load}>
-          This looks temporary. Your link is still valid&mdash;try again in a moment, or text or call us.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="appointment" onRetry={load} />
       </Page>
     );
   }

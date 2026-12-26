@@ -22,12 +22,14 @@ import { useState } from 'react';
  *   staffView  — true suppresses the fetch entirely (a QA tap must not enroll)
  *   onTap      — optional beacon fired on EVERY tap (staff included), before
  *                the fetch decision — analytics, never enrollment
+ *   quiet      — true gives the button the second-choice look, for a page whose
+ *                main action is something else
  *   className  — outer section class hook (the report page passes its
  *                report-card classes; the estimate page uses the glass card)
  *   styles     — optional inline style overrides { heading, offer, button,
  *                link, code, copy } for surfaces without the report stylesheet
  */
-export default function ReferralShareCard({ referral, fetchLink, staffView = false, onTap = null, className = '', dataSection = 'referral', style = null, styles = {} }) {
+export default function ReferralShareCard({ referral, fetchLink, staffView = false, onTap = null, quiet = false, className = '', dataSection = 'referral', style = null, styles = {} }) {
   // idle → loading → open | failed | staff
   const [shareState, setShareState] = useState('idle');
   const [share, setShare] = useState(null);
@@ -62,12 +64,12 @@ export default function ReferralShareCard({ referral, fetchLink, staffView = fal
       {shareState === 'open' && share ? (
         <div className="referral-share">
           <div className="referral-code-chip">
-            <span className="referral-code" style={styles.code || undefined}>{share.code}</span>
-            <button type="button" className="referral-copy" onClick={copyCode} style={styles.copy || undefined}>Copy</button>
+            <span className="referral-code" style={styles.code}>{share.code}</span>
+            <button type="button" className="referral-copy" onClick={copyCode} style={styles.copy}>Copy</button>
           </div>
           <div className="referral-share-row">
-            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link || undefined} href={`sms:?&body=${encodeURIComponent(share.smsBody || '')}`}>Text it</a>
-            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link || undefined} href={`mailto:?subject=${encodeURIComponent(share.emailSubject || '')}&body=${encodeURIComponent(share.emailBody || '')}`}>Email it</a>
+            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link} href={`sms:?&body=${encodeURIComponent(share.smsBody || '')}`}>Text it</a>
+            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link} href={`mailto:?subject=${encodeURIComponent(share.emailSubject || '')}&body=${encodeURIComponent(share.emailBody || '')}`}>Email it</a>
           </div>
         </div>
       ) : shareState === 'staff' ? (
@@ -76,9 +78,9 @@ export default function ReferralShareCard({ referral, fetchLink, staffView = fal
         <div className="cross-sell-cta-row">
           <button
             type="button"
-            data-glass-accent=""
+            {...(quiet ? { 'data-glass': 'chip' } : { 'data-glass-accent': '' })}
             className="review-cta cross-sell-cta"
-            style={styles.button || undefined}
+            style={styles.button}
             disabled={shareState === 'loading'}
             onClick={openShare}
           >
