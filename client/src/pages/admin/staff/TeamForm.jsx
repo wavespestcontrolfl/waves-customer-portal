@@ -10,6 +10,8 @@ import { adminFetch, errMessage } from "./staffShared";
 // means changing both.
 const EMPTY_TECH_FORM = {
   name: "",
+  // Printed on state forms in place of the display name.
+  legalName: "",
   phone: "",
   email: "",
   // Employment: "active" = on staff and can sign in; "prospective" = a
@@ -164,7 +166,7 @@ const estimateSwitchesFromTech = (tech) => ({
 
 // Form fields filled from a text column of the row; an empty column opens as "".
 const TEXT_FROM_ROW = {
-  phone: "phone", email: "email", twilioNumber: "twilio_number", googleEmail: "google_email",
+  legalName: "applicator_printed_name", phone: "phone", email: "email", twilioNumber: "twilio_number", googleEmail: "google_email",
   jobTitle: "job_title", employmentType: "employment_type", address: "address", ssnLast4: "ssn_last4",
   emergencyContactName: "emergency_contact_name", emergencyContactPhone: "emergency_contact_phone",
   shiftStart: "shift_start", shiftEnd: "shift_end",
@@ -284,6 +286,7 @@ function ContactFields({ form, set, gates, editingId, editingTech }) {
   return (
     <>
       <Field label="Name" required className={HALF}><Input value={form.name} onChange={set("name")} autoComplete="off" /></Field>
+      <Field label="Legal name" className={HALF}><Input value={form.legalName} maxLength={120} onChange={set("legalName")} autoComplete="off" /></Field>
       <Field label="Phone" className={HALF}><Input type="tel" value={form.phone} onChange={set("phone")} /></Field>
       <Field label="Email" className={HALF}><Input type="email" value={form.email} onChange={set("email")} /></Field>
       {gates.googleSigninEnabled && (

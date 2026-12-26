@@ -40,6 +40,13 @@ brand-new row and returns 409 once the placeholder owns the email, and
    field eligibility are separate on purpose: an office admin stays active
    without ever becoming dispatchable, and a trainee can sign in before they
    take work.
+   Also enter **Legal name** on the Team tab's Edit form: it prints on the
+   state forms in place of the display name. **Compliance → Licenses → ID
+   application** downloads FDACS-13606 (Rev. 03/26) filled from the staff
+   record. The applicant completes the dates, statements and background
+   questions; the licensee or certified operator signs only after 5 days of
+   field training are done, because the signature certifies them. Online
+   filing (aeslicensing.fdacs.gov) does not need the paper form.
 5. Team tab → **Capabilities**: a hire starts with all six dispatch
    categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
    bait, rodent exclusion, termite) at *Needs review*, except that a job
