@@ -365,7 +365,7 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
             // monthly must derive from it, not the stale monthlyAfterDiscount.
             { service: 'tree_shrub', name: 'Tree & Shrub', monthly: 40, monthlyAfterDiscount: 40, annual: 480, manualFinalAnnual: 420 },
             // RAW agent shape: gross annual, net in annualAfterDiscount.
-            { service: 'mosquito', name: 'Mosquito', monthly: 80, monthlyAfterDiscount: 72, annual: 960, annualAfterDiscount: 864, visits: 12, program: 'precision', addOns: { stationCount: 3 } },
+            { service: 'mosquito', name: 'Mosquito', monthly: 80, monthlyAfterDiscount: 72, annual: 960, annualAfterDiscount: 864, visits: 12, program: 'monthly12', addOns: { stationCount: 3 } },
           ],
         },
       },
@@ -388,7 +388,8 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     const mq = audit.lines.find((l) => l.serviceKey === 'mosquito');
     // Net wins the price; gross survives as priceBeforeDiscount.
     expect(mq).toMatchObject({ price: 864, monthly: 72, priceBeforeDiscount: 960, discount: 0.1 });
-    expect(mq.cogsServiceTypes).toEqual(expect.arrayContaining(['Mosquito Treatment - Stations']));
+    // A plan costs the rotation's list, not the one-time PolyZone + Tekko Pro tank.
+    expect(mq.cogsServiceTypes).toEqual(['Mosquito Treatment - Monthly & Seasonal Plans', 'Mosquito Treatment - Stations']);
     expect(mq.cogsServiceTypeFixedMultipliers).toMatchObject({ 'Mosquito Treatment - Stations': 3 });
     const lawnLine = audit.lines.find((l) => l.serviceKey === 'lawn_care');
     expect(lawnLine.price).toBe(660); // annual:null falls through to monthly*12, never 0
@@ -638,6 +639,14 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
       automation: { draftEstimateAutomation: { engineInput: { homeSqFt: 2400 } } },
       engineRequest: { profile: { homeSqFt: 2600 } },
     })).toMatchObject({ homeSqFt: 2600 });
+  });
+
+  test('a one-time mosquito spray keeps the PolyZone + Tekko Pro tank, not the plan rotation', async () => {
+    const audit = await buildEstimatePricingAudit({
+      id: 'est-ot-mosquito', onetime_total: '199', estimate_data: { result: { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } } },
+    });
+    expect(audit.lines.find((l) => l.serviceKey === 'one_time_mosquito').cogsServiceTypes)
+      .toEqual(['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR']);
   });
 
   test('one-time engine packages honor their explicit visit count in COGS', async () => {
