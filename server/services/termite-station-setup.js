@@ -49,8 +49,10 @@ function disclosedSetup(estimateData) {
 }
 
 // What to bill: nothing while GATE_TERMITE_SETUP_WITH_FIRST_YEAR is off.
-const frozenTermiteStationSetup = (estimateData) => (
-  require('../config/feature-gates').termiteSetupWithFirstYearLive() ? disclosedSetup(estimateData) : 0);
+function frozenTermiteStationSetup(estimateData) {
+  const amount = disclosedSetup(estimateData);
+  return amount > 0 && require('../config/feature-gates').termiteSetupWithFirstYearLive() ? amount : 0;
+}
 
 const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name: row?.name }) === TERMITE_KEY;
 
