@@ -39,7 +39,7 @@ function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, o
 }
 
 // `only`: one store, so the cart's title already says the total.
-function StoreGroup({ group, only, mac, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
+function StoreGroup({ group, only, trouble, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
   const { store, lines } = group;
   const density = useUiDensity();
   const name = store?.name || 'No store set';
@@ -49,8 +49,8 @@ function StoreGroup({ group, only, mac, readAt, stockOrders, onBought, onOrder, 
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const byPortal = Boolean(onOrder) && priced.length > 0;
   // Where Order can do it, Bought and Open are left out (owner 2026-12-26). They come back when it cannot: the Mac is in
-  // trouble, the store said no, or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
-  const needHand = !byPortal || Boolean(mac) || priced.length < lines.length || ['stopped', 'blocked'].includes(answer?.state);
+  // trouble, the store or the portal said no, or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
+  const needHand = !byPortal || Boolean(trouble) || priced.length < lines.length || ['stopped', 'blocked'].includes(answer?.state);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   // Open is right of Bought: a second tap that lands late opens the store and never marks anything bought.
   const hand = needHand && <>
@@ -122,6 +122,8 @@ export function LowGroup({ alone, stockOrders }) {
 function CartDialog({ cart, sent, stockOrders, onClose }) {
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState('');
+  // Order or Buy was refused (too many products, already on order, a limit): Bought and Open stay until the cart closes.
+  const [refused, setRefused] = useState(false);
   const lines = cart.data?.lines || [];
 
   const send = async (key, work) => {
@@ -131,6 +133,7 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
       await work();
     } catch (err) {
       setError(err.message || 'Not saved. Try again.');
+      setRefused(true);
     } finally {
       setBuying(null);
       cart.reload();
@@ -159,7 +162,7 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || macWorks(cart.data)) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
-        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} mac={cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
+        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} trouble={refused || cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
         <SentOrders sent={sent} busy={buying} onAct={act} />
         {cart.data && <LowGroup alone={!lines.length && !sent.length} stockOrders={stockOrders} />}
       </DialogBody>

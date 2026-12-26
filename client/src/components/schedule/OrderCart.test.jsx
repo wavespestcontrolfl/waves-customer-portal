@@ -278,6 +278,25 @@ describe('the order cart', () => {
     expect(await byHand({}, [line('a', 'Synthetic spray'), line('b', 'Synthetic gel', { costCents: null })])).toBe(true);
   });
 
+  it.each([
+    ['Order', {}, 'One order can have 20 products. Take some off first.'],
+    ['Buy', { quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058 } } }, 'Over the limit for this month. Buy it at the store.'],
+  ])('brings Bought and Open back when %s is refused, and keeps them after the next tap', async (tap, rest, why) => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], sent: [], mac: null, ...rest };
+    mount({ at: '/admin/schedule?cart=1' });
+    const button = await screen.findByRole('button', { name: new RegExp(`^${tap} `) });
+    expect(screen.queryByRole('button', { name: 'Bought from North Supply' })).toBeNull();
+    adminFetch.mockRejectedValueOnce(new Error(why));
+    fireEvent.click(button);
+    expect(await screen.findByText(why)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open North Supply' })).toBeTruthy();
+    adminFetch.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Bought from North Supply' }));
+    await waitFor(() => expect(screen.queryByText(why)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Bought from North Supply' })).toBeTruthy();
+  });
+
   it('says the total once with one store, and never "Nothing to buy" under what was ordered', async () => {
     lines = [line('a', 'Synthetic spray')];
     mount({ at: '/admin/schedule?cart=1' });
