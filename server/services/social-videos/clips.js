@@ -12,6 +12,7 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const db = require('../../models/db');
 const config = require('../../config');
 const logger = require('../logger');
+const { runEdits } = require('./edit');
 
 const EXTENSIONS = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
 const MAX_BYTES = 100 * 1024 * 1024;
@@ -86,14 +87,15 @@ async function addClip({ visitId, technicianId, contentType, bytes, body }, knex
     await deleteObject(key);
     throw err;
   }
+  runEdits(knex);
   return clipForVisit(visitId, knex);
 }
 
 async function removeClip({ visitId, id }, knex = db) {
   const [row] = await knex('social_videos').where({ id, scheduled_service_id: visitId }).whereIn('status', REMOVABLE)
-    .del().returning('clip_key');
+    .del().returning(['clip_key', 'cut_key', 'video_key', 'poster_key']);
   if (row) {
-    await deleteObject(row.clip_key);
+    await Promise.all(Object.values(row).filter(Boolean).map(deleteObject));
     return;
   }
   const kept = await knex('social_videos').where({ id, scheduled_service_id: visitId }).whereNot({ status: 'rejected' }).first('id');

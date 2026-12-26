@@ -9,6 +9,8 @@ const express = require('express');
 const mockStored = new Map();
 const mockStaff = { techRole: 'technician', technicianId: null };
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const mockRunEdits = jest.fn();
+jest.mock('../services/social-videos/edit', () => ({ runEdits: mockRunEdits }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockStaff); next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
@@ -93,6 +95,7 @@ postgres('social clips on a visit', () => {
     const [one, two] = await Promise.all([add(), add()]);
     expect([one.status, two.status].sort()).toEqual([200, 409]);
     expect([...mockStored.values()]).toEqual(['a clip']);
+    expect(mockRunEdits).toHaveBeenCalledTimes(1);
     const [key] = mockStored.keys();
     const { clip } = await read();
     expect(clip).toEqual({ id: expect.any(String), url: `https://storage.test/get/${key}`, removable: true });
