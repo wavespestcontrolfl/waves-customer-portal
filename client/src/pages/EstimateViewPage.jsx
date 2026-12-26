@@ -70,12 +70,15 @@ import {
 } from '../lib/paymentMethodConsentText';
 import { FIRST_INVOICE_AT_CONFIRM_COPY, captureTimingProps, resolvePaymentTiming } from '../lib/paymentTiming';
 import CustomerReviews from '../components/estimate/CustomerReviews';
-import AskForm from '../components/estimate/AskForm';
+import AskForm, { AskHeading } from '../components/estimate/AskForm';
 import AppShowcaseCard, { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcaseCard';
 import { isNativeApp } from '../native/platform';
 import { isAdminLogin } from '../lib/adminAuth';
 import { WAVES_FL_LICENSE_LINE, WAVES_OWNERSHIP_LINE, WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import useIsMobile from '../hooks/useIsMobile';
+import EstimateHero, { HeroTailSkeleton, TERMINAL_HERO } from '../components/estimate/EstimateHero';
+import PropertyIntelligenceCard from '../components/estimate/PropertyIntelligenceCard';
+import { ASK_SECTION_ID, ReturnVisitStrip, scrollToAskSection } from '../components/estimate/ReturnVisitStrip';
 import DocumentActionBar from '../components/DocumentActionBar';
 import EstimateGlassTheme, { fireGlassConfetti } from '../components/estimate/glass/EstimateGlassTheme';
 import { useWavesShell } from '../components/brand/WavesShellContext';
@@ -100,7 +103,8 @@ import { firstVisitLabel } from '../components/estimate/CommercialFirstVisitPick
 import ConsumerNoticeSign, { ConsumerNoticeHint, CONSUMER_NOTICE_HINT } from '../components/estimate/ConsumerNoticeSign';
 import EstimateProposalDocument, { proposalGuaranteeScope } from './EstimateProposalDocument';
 import { copyAllowedInScope, guaranteeScope, serviceGuaranteeScope, withoutClaimsOutsideScope } from '@estimate-copy-claims';
-import { estimateCopyFor } from '../lib/estimate-copy';
+import { cityFromAddress, fillHeroTokens, intelligenceForPage } from '../lib/estimate-hero-copy';
+import { getServiceLabel, isNonBillableBreakdownRow, pricingServices } from '../lib/estimate-service-label';
 import {
   commercialGlassActive,
   glassCopyActive,
@@ -122,14 +126,12 @@ import {
   GlassProofStrip,
   GlassSectionCta,
   GlassStickyBookBar,
-  useFeaturedReviews,
   GlassFrequencyPills,
 } from '../components/estimate/glass/GlassEstimateExtras';
 import { quoteRequiredReasonNote, quoteRequiredReasonText } from '../lib/quoteDisplay';
 import { loadStripeSdk } from '../lib/stripeLoader';
 import useModalFocus from '../hooks/useModalFocus';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
-import { canonicalShareUrl, shareDocumentLink } from '../components/DocumentActionBar';
 import { fmtMoney, fmtMoneySigned } from '../lib/money';
 import { proposalHasAuthoredTerms } from '../lib/proposal-sections';
 import { formatETDate, formatETDateTime } from '../lib/timezone';
@@ -258,38 +260,9 @@ const estimateCallCtaStyle = {
   textDecoration: 'none', fontSize: 14, fontWeight: 700,
 };
 
-// Universal hero headline (owner directive 2026-07-03). The eyebrow line
-// ("Your estimate · <quoted services>") carries the service specifics, so
-// the headline itself never has to guess at per-service phrasing — and can
-// never invite a "choose your option" on an estimate with nothing to choose.
-const UNIVERSAL_HEADLINE = 'Hello {first}, your estimate is ready!';
-
-// Hero follows the CTA state (estimate audit 2026-07-07, finding #5): a
-// terminal page must not promise "your plan is ready!" above a call-us /
-// booked / declined card. Status statements only — no service claims, so
-// they're category-safe without per-pack copy. A null eyebrow falls back
-// to the standard "Your estimate · {service}" kicker.
-const TERMINAL_HERO = {
-  accepted: { h1: 'Hello {first}, your plan is booked!', eyebrow: 'Your Waves plan' },
-  quote_required: { h1: 'Hello {first}, your custom quote is in the works.', eyebrow: 'Your custom quote' },
-  declined: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
-  expired: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
-};
-
-// Small uppercase section kicker — same treatment as "How often?" /
-// "Customize your visit" so every card opens with a matching subheader.
-const SECTION_KICKER_STYLE = {
-  fontSize: 14,
-  fontWeight: 700,
-  color: ESTIMATE_MUTED,
-  textTransform: 'uppercase',
-  letterSpacing: '0.12em',
-  marginBottom: 8,
-};
 
 const BOOKING_SECTION_ID = 'estimate-booking-section';
 const PAYMENT_SECTION_ID = 'estimate-payment-section';
-const ASK_SECTION_ID = 'estimate-ask-section';
 const REVIEW_SECTION_ID = 'estimate-review-section';
 const SLOT_ISSUE_SECTION_ID = 'estimate-slot-issue';
 
@@ -303,16 +276,6 @@ function scrollToBookingSection() {
   if (el) el.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
 }
 
-// Scrolls to the Ask box and moves keyboard focus onto it (the box is focusable by script,
-// tabIndex -1), so the next Tab lands in the question field instead of walking the booking
-// controls in between. The box itself takes the focus, not the field: focusing the field
-// would open the on-screen keyboard over a link that only says where the box is.
-function scrollToAskSection() {
-  const el = typeof document !== 'undefined' ? document.getElementById(ASK_SECTION_ID) : null;
-  if (!el) return;
-  el.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-  el.focus({ preventScroll: true });
-}
 
 // Once a slot is picked the approve CTAs land on the payment step (the actual
 // next action) instead of the top of the slot list — scrolling to the slot
@@ -383,24 +346,6 @@ function GetServiceTodayCta({ showGuaranteeMicro = false, slotMeta = null, micro
 }
 
 
-function pricingServices(pricing = {}) {
-  if (Array.isArray(pricing?.services) && pricing.services.length > 0) return pricing.services;
-  const frequencies = Array.isArray(pricing?.frequencies) ? pricing.frequencies : [];
-  if (!frequencies.length) return [];
-  return [{
-    key: 'pest_control',
-    label: 'Pest Control',
-    isRecurring: true,
-    isPest: true,
-    defaultFrequencyKey: frequencies[0]?.key || null,
-    frequencies,
-    setupFee: pricing?.setupFee || null,
-    oneTimeContribution: null,
-    intelligence: { metrics: [], chips: [] },
-    quoteRequired: pricing?.quoteRequired === true,
-    copy: null,
-  }];
-}
 
 // The opening entry (with pricingServices above) has a server mirror for the
 // plan-start mint and page reader: openingEntryForService in
@@ -481,26 +426,7 @@ function selectedServiceCadenceCombo(pricing = {}, services = [], selected = {})
   }) || null;
 }
 
-function serviceLabelForKey(key) {
-  switch (key) {
-    case 'tree_shrub': return 'Tree & Shrub';
-    case 'lawn_care': return 'Lawn Care';
-    case 'mosquito': return 'Mosquito Control';
-    case 'mosquito_misting': return 'Mosquito Misting Service Plan';
-    case 'termite_bait': return 'Termite Bait';
-    case 'palm_injection': return 'Palm Injection';
-    case 'rodent_bait': return 'Rodent Bait Stations';
-    case 'pest_control': return 'Pest Control';
-    default: return 'Service';
-  }
-}
 
-// Customer-facing service label — normalizes the server's short section
-// labels (owner directive: "Mosquito" always reads "Mosquito Control").
-function displayServiceLabel(label) {
-  const clean = String(label || '').trim();
-  return /^mosquito$/i.test(clean) ? 'Mosquito Control' : clean;
-}
 
 function serviceKeysForEstimateSection(section = {}) {
   const keys = new Set();
@@ -672,8 +598,9 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
         label: 'Lawn Care',
         icon: 'leaf',
         title: GLASS_COPY.lawnOfferTitle,
-        body: lawnWouldBeSecondService ? GLASS_COPY.lawnOfferBody : GLASS_COPY.lawnOfferBodyMulti,
-        buttonLabel: lawnWouldBeSecondService ? GLASS_COPY.lawnOfferButton : GLASS_COPY.lawnOfferButtonMulti,
+        ...(lawnWouldBeSecondService
+          ? { body: GLASS_COPY.lawnOfferBody, buttonLabel: GLASS_COPY.lawnOfferButton }
+          : { body: GLASS_COPY.lawnOfferBodyMulti, buttonLabel: GLASS_COPY.lawnOfferButtonMulti }),
       };
     }
     return {
@@ -705,22 +632,8 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
   return null;
 }
 
-function recurringServiceForEstimate(pricing = {}) {
-  const services = Array.isArray(pricing?.services) ? pricing.services : [];
-  return services.find((service) => service?.isRecurring) || services[0] || null;
-}
 
-function frequencyServiceCategory(frequency = {}, pricing = {}) {
-  if (frequency?.serviceCategory) return frequency.serviceCategory;
-  const service = recurringServiceForEstimate(pricing);
-  return service?.key || pricing?.serviceCategory || 'pest_control';
-}
 
-function labelAlreadyIncludesService(frequencyLabel, serviceLabel) {
-  const left = String(frequencyLabel || '').toLowerCase();
-  const right = String(serviceLabel || '').toLowerCase();
-  return !!left && !!right && (left.includes(right) || right.includes(left));
-}
 
 // Liquid-glass theme — now unconditional on every estimate (the old page was
 // retired at 100% rollout). Only the marketing COPY stays category-scoped via
@@ -752,25 +665,6 @@ function SkeletonBlock({ minHeight = null }) {
   );
 }
 
-// Loading-state stand-in for the hero's data-dependent tail (subline, four
-// contact lines, estimate#/dates) — without it the loaded hero grows ~200px
-// when /data lands and everything below jumps (CLS 0.259, estimate audit
-// 2026-07-07). Bar sizes approximate the real line boxes; the goal is that
-// the swap moves content by pixels, not viewports.
-function HeaderTailSkeleton() {
-  return (
-    <div aria-hidden="true" style={{ padding: '0 0 24px' }}>
-      <div style={{ height: 16, width: '90%', maxWidth: 480, background: ESTIMATE_CHROME, borderRadius: 6 }} />
-      <div style={{ height: 16, width: '72%', maxWidth: 400, background: ESTIMATE_CHROME, borderRadius: 6, marginTop: 8 }} />
-      <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
-        {[120, 180, 140, 220].map((w) => (
-          <div key={w} style={{ height: 14, width: w, background: ESTIMATE_CHROME, borderRadius: 6 }} />
-        ))}
-      </div>
-      <div style={{ height: 15, width: 260, maxWidth: '85%', background: ESTIMATE_CHROME, borderRadius: 6, marginTop: 12 }} />
-    </div>
-  );
-}
 
 // Short ET dates for the expired card, or null when the card should keep its
 // generic copy (not eligible, a request outcome already showing, no usable
@@ -819,6 +713,11 @@ function extensionButtonLabel({ expired, sending }) {
 // expiresAt / sentAt also come from that eligible 404 body. With an expiry
 // date the card says plainly that the estimate expired (and when it was sent)
 // instead of the generic "link may have expired" copy.
+const notFoundButtonStyle = {
+  minHeight: 48, border: 0, borderRadius: 10, padding: '0 24px', marginTop: 16, background: ESTIMATE_BUTTON_BG,
+  color: COLORS.white, fontSize: 16, fontWeight: 700, cursor: 'pointer',
+};
+
 function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt }) {
   // idle | sending | extended | failed. Terminal states render
   // even if a parent re-fetch flips extensionEligible off (a successful
@@ -903,18 +802,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
               <button
                 type="button"
                 onClick={onExtended}
-                style={{
-                  minHeight: 48,
-                  border: 0,
-                  borderRadius: 10,
-                  padding: '0 24px',
-                  marginTop: 16,
-                  background: ESTIMATE_BUTTON_BG,
-                  color: COLORS.white,
-                  fontSize: 16,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
+                style={notFoundButtonStyle}
               >
                 View your estimate
               </button>
@@ -926,19 +814,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
               type="button"
               onClick={requestExtension}
               disabled={requestState === 'sending'}
-              style={{
-                minHeight: 48,
-                border: 0,
-                borderRadius: 10,
-                padding: '0 24px',
-                marginTop: 20,
-                background: ESTIMATE_BUTTON_BG,
-                color: COLORS.white,
-                fontSize: 16,
-                fontWeight: 700,
-                cursor: requestState === 'sending' ? 'not-allowed' : 'pointer',
-                opacity: requestState === 'sending' ? 0.8 : 1,
-              }}
+              style={{ ...notFoundButtonStyle, marginTop: 20, ...(requestState === 'sending' && { cursor: 'not-allowed', opacity: 0.8 }) }}
             >
               {extensionButtonLabel({ expired: expiredHeadline, sending: requestState === 'sending' })}
             </button>
@@ -954,331 +830,8 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
   );
 }
 
-// Mirrors the server-rendered hero's phone display: 10-digit US numbers get
-// the (xxx) xxx-xxxx treatment, anything else renders as stored.
-function formatCustomerPhone(phone) {
-  const raw = String(phone || '').replace(/\D/g, '');
-  const digits = raw.length === 11 && raw.startsWith('1') ? raw.slice(1) : raw;
-  if (digits.length === 10) return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-  return String(phone || '').trim();
-}
 
-// Eyebrow type treatment — shared by the "Your estimate · …" kicker and the
-// customer-contact lines under the headline (matches the SSR .hero-contact).
-const HEADER_EYEBROW_STYLE = {
-  fontSize: 14,
-  color: ESTIMATE_MUTED,
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase',
-  fontWeight: 700,
-};
 
-function headerLayoutStyles(phone) {
-  return phone
-    ? { wrap: '0 0 10px', eyebrowMb: 4, h1Size: 'clamp(26px, 7vw, 34px)', subMargin: '8px 0 0', contactMt: 8, contactGap: 1, contactSize: 14, metaMt: 6, metaLh: 1.35 }
-    : { wrap: '8px 0 20px', eyebrowMb: 8, h1Size: 'clamp(34px, 5vw, 48px)', subMargin: '14px 0 0', contactMt: 12, contactGap: 2, contactSize: 16, metaMt: 10, metaLh: 1.5 };
-}
-
-function headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone }) {
-  const clean = (v) => String(v || '').trim();
-  if (!phone) return [nameLine, clean(customerEmail), clean(phoneDisplay), clean(address)].filter(Boolean);
-  const contactPair = [clean(phoneDisplay), clean(customerEmail)].filter(Boolean).join(' · ');
-  return [nameLine, clean(address), contactPair].filter(Boolean);
-}
-
-function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null }) {
-  const firstName = customerFirstName || 'there';
-  const headlineText = String(headline || UNIVERSAL_HEADLINE).replace('{first}', firstName);
-  const phoneDisplay = formatCustomerPhone(customerPhone);
-  const nameLine = String(customerName || '').trim();
-  const fmtDate = (value) => {
-    if (!value) return null;
-    const d = new Date(value);
-    return Number.isNaN(d.getTime())
-      ? null
-      : formatETDate(d, { month: 'long', day: 'numeric', year: 'numeric' });
-  };
-  const issuedDisplay = fmtDate(createdAt);
-  const expiresDisplay = fmtDate(expiresAt);
-  const phone = useIsMobile(560);
-  const s = headerLayoutStyles(phone);
-  const displayedContactLines = headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone });
-  return (
-    <div style={{ padding: s.wrap }}>
-      <div style={{ ...HEADER_EYEBROW_STYLE, marginBottom: s.eyebrowMb }}>
-        {/* The glass eyebrow carries the plan framing itself, so it drops the
-            "· {service}" suffix instead of stacking both. */}
-        {eyebrowOverride || `Your estimate${serviceLabel ? ` · ${serviceLabel}` : ''}`}
-      </div>
-      <h1 style={{
-        fontSize: s.h1Size,
-        fontWeight: 500,
-        letterSpacing: '-0.01em',
-        lineHeight: 1.1,
-        color: ESTIMATE_TEXT,
-        margin: 0,
-      }}>
-        {headlineText}
-      </h1>
-      {subline ? (
-        <p style={{ margin: s.subMargin, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.45, maxWidth: '62ch' }}>
-          {subline}
-        </p>
-      ) : null}
-      {displayedContactLines.length ? (
-        <div style={{ marginTop: s.contactMt, display: 'grid', gap: s.contactGap }}>
-          {displayedContactLines.map((line) => (
-            <div key={line} data-gt="" style={{ fontSize: s.contactSize, fontWeight: 600, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>{line}</div>
-          ))}
-        </div>
-      ) : null}
-      {(slug || issuedDisplay || expiresDisplay) ? (
-        <div style={{ marginTop: s.metaMt, fontSize: 14, lineHeight: s.metaLh }}>
-          {slug ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate #: {slug}</strong>
-          ) : null}
-          {issuedDisplay ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate issued: {issuedDisplay}</strong>
-          ) : null}
-          {expiresDisplay ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate expiration: {expiresDisplay}</strong>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function IntelligenceVisual({ mistingLayout, mistingFailed, onMistingError, exclusionStudio, roofPoints, roofPointsFailed, onRoofPointsError, satelliteUrl, onSatelliteError, address }) {
-  if (Boolean(mistingLayout?.imageUrl) && !mistingFailed) return <MistingLayoutCard layout={mistingLayout} address={address} onImageError={onMistingError} />;
-  if (hasExclusionStudio(exclusionStudio)) return <ExclusionWorkDiagram studio={exclusionStudio} address={address} variant="card" />;
-  if (!roofPointsFailed && hasRoofPoints(roofPoints)) return <RoofPointsCard points={roofPoints} address={address} onImageError={onRoofPointsError} />;
-  if (!satelliteUrl) return null;
-  return (
-    <img src={resolveApiAssetUrl(satelliteUrl)} alt={`Satellite view of ${address || 'your property'}`} loading="lazy" onError={onSatelliteError} style={{ display: 'block', width: '100%', maxHeight: 320, objectFit: 'cover', borderRadius: 10, border: `1px solid ${ESTIMATE_BORDER}`, background: '#F7F5EE' }} />
-  );
-}
-
-const isIntelligencePhotoReplaced = ({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto }) => (
-  (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints)) || hasFieldFindingPhoto(fieldFindingPhoto)
-);
-function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, fieldFindingPhoto = null, noVisitLine }) {
-  const phone = useIsMobile(560);
-  const [mistingFailed, setMistingFailed] = useState(false); const [roofPointsFailed, setRoofPointsFailed] = useState(false);
-  const [failedSatelliteUrl, setFailedSatelliteUrl] = useState(null);
-  const findingCard = <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="card" />;
-  if (!intelligence) return findingCard;
-  const photoReplaced = isIntelligencePhotoReplaced({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto });
-  const metrics = Array.isArray(intelligence.metrics) ? intelligence.metrics : [];
-  const signals = Array.isArray(intelligence.signals) ? intelligence.signals : [];
-  const satelliteUrl = showYourWork?.overlaySatelliteUrl || intelligence.satelliteUrl;
-  const showNoVisitLine = Boolean(noVisitLine) && Boolean(satelliteUrl) && !photoReplaced && failedSatelliteUrl !== satelliteUrl;
-  const showYourWorkFacts = Array.isArray(showYourWork?.facts) ? showYourWork.facts : [];
-  return (
-    <>{findingCard}<section style={estimateCard()}>
-      <div style={{ marginBottom: 12 }}>
-        <div style={SECTION_KICKER_STYLE}>
-          {intelligence.eyebrow || copy?.aiEyebrow || 'Waves AI'}
-        </div>
-        <h2 style={{
-          fontFamily: FONTS.serif,
-          fontSize: 24,
-          fontWeight: 500,
-          lineHeight: 1.2,
-          color: ESTIMATE_TEXT,
-          margin: 0,
-          letterSpacing: 0,
-        }}>
-          {intelligence.title || copy?.aiTitle || 'Waves AI reviewed your property before pricing this estimate'}
-        </h2>
-      </div>
-
-      <p className="gc-lead" style={{
-        margin: satelliteUrl || photoReplaced || metrics.length ? '0 0 14px' : '0',
-        color: '#3F4A65',
-        fontSize: 14,
-        lineHeight: 1.5,
-      }}>
-        {intelligence.body || copy?.aiBody || 'We reviewed the available property details and pricing rules before preparing this estimate.'}
-      </p>
-
-      <IntelligenceVisual mistingLayout={mistingLayout} mistingFailed={mistingFailed} onMistingError={() => setMistingFailed(true)} exclusionStudio={exclusionStudio} roofPoints={roofPoints} roofPointsFailed={roofPointsFailed} onRoofPointsError={() => setRoofPointsFailed(true)} satelliteUrl={satelliteUrl} onSatelliteError={() => setFailedSatelliteUrl(satelliteUrl)} address={address} />
-
-      {showNoVisitLine ? (
-        <div data-testid="no-visit-line" style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
-          {noVisitLine}
-        </div>
-      ) : null}
-
-      {showYourWork?.overlaySatelliteUrl && !photoReplaced ? (
-        <div style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
-          Red outline: your property boundary from county records.
-        </div>
-      ) : null}
-
-      {metrics.length ? (
-        <div className="gc-ai-metrics" style={{
-          display: 'grid',
-          // 3 metrics = one row of 3 (owner 2026-07-10 — auto-fit orphaned
-          // the third tile onto its own row); any other count keeps the
-          // responsive auto-fit grid (4 wraps 2×2 on phones).
-          gridTemplateColumns: metrics.length === 3
-            ? 'repeat(3, 1fr)'
-            : 'repeat(auto-fit, minmax(132px, 1fr))',
-          gap: 12,
-          marginTop: 16,
-        }}>
-          {metrics.map((metric) => (
-            <div
-              key={`${metric.label}-${metric.value}`}
-              style={estimateInnerBox({ padding: phone ? '10px 10px' : '12px 12px' })}
-            >
-              <div style={{
-                fontSize: 14,
-                color: ESTIMATE_MUTED,
-                textTransform: 'uppercase',
-                letterSpacing: phone ? '0.03em' : '0.06em',
-                marginBottom: 2,
-              }}>
-                {metric.label}
-              </div>
-              <div style={{
-                fontFamily: FONTS.serif,
-                fontSize: 16,
-                fontWeight: 500,
-                color: ESTIMATE_TEXT,
-              }}>
-                {metric.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      {/* "Show your work" trust block — mirrors the server-rendered
-          .ai-show-work section (facts with friendly source labels, the
-          county parcel match line, and the confirm-on-site quality note). */}
-      {showYourWork ? (
-        <div style={{
-          display: 'grid',
-          gap: 12,
-          marginTop: 16,
-          paddingTop: 16,
-          borderTop: `1px solid ${ESTIMATE_BORDER}`,
-        }}>
-          <div style={{
-            fontSize: 14,
-            color: ESTIMATE_MUTED,
-            textTransform: 'uppercase',
-            letterSpacing: '0.08em',
-            fontWeight: 700,
-          }}>
-            Where these details came from
-          </div>
-          {showYourWorkFacts.length ? (
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: 8,
-            }}>
-              {showYourWorkFacts.map((fact) => (
-                <div
-                  key={`${fact.label}-${fact.value}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    background: COLORS.white,
-                    border: `1px solid ${ESTIMATE_BORDER}`,
-                    borderRadius: 10,
-                    padding: '12px 12px',
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{
-                      fontSize: 14,
-                      color: ESTIMATE_MUTED,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.08em',
-                      marginBottom: 4,
-                    }}>
-                      {fact.label}
-                    </div>
-                    <div style={{
-                      fontFamily: FONTS.serif,
-                      fontSize: 18,
-                      fontWeight: 500,
-                      color: ESTIMATE_TEXT,
-                    }}>
-                      {fact.value}
-                    </div>
-                  </div>
-                  <span style={{
-                    flex: 'none',
-                    padding: '4px 8px',
-                    borderRadius: 999,
-                    background: '#E3F5FD',
-                    color: '#065A8C',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    lineHeight: 1,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
-                    whiteSpace: 'nowrap',
-                  }}>
-                    {fact.source}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {showYourWork.parcelLine ? (
-            <p style={{ margin: 0, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-              {showYourWork.parcelLine}
-            </p>
-          ) : null}
-          {showYourWork.qualityNote ? (
-            <p style={{ margin: 0, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-              {showYourWork.qualityNote}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {signals.length ? (
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 12,
-          marginTop: 16,
-        }}>
-          {signals.map((signal) => (
-            <div
-              key={signal}
-              style={{
-                border: `1px solid ${ESTIMATE_BORDER}`,
-                /* glass accent blue — the walker recolors text but never
-                   border-left, so the old #009CDE survived under glass */
-                borderLeft: '4px solid #0A7EC2',
-                borderRadius: 10,
-                background: COLORS.white,
-                padding: '12px 12px',
-                color: '#3F4A65',
-                fontSize: 16,
-                lineHeight: 1.5,
-              }}
-            >
-              {signal}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      {lockInCta}
-    </section></>
-  );
-}
 
 // The "Welcome back" membership card is RETIRED (owner 2026-08-04): a current
 // member's estimate carries no member card at all — the flow is price → slot
@@ -1297,67 +850,6 @@ const ESTIMATE_ASK_PROMPTS = [
   'Who is Waves?',
 ];
 
-// Returning-visitor strip. Renders only when the
-// payload carries `returnVisit` (second or later VISIT, sessionized server-
-// side). Every change line is server-named from a durable stamp; the strip
-// never says "something changed" on its own — and never claims "nothing
-// changed" either (pre-push codex P1: only two stamps are recognized, so an
-// empty list proves nothing). The empty state just says the page is current. "Text this to someone" is the
-// CUSTOMER'S share sheet (navigator.share, else an sms: draft on their phone)
-// — never a Waves-sent message.
-// `showAsk` — the page passes whether an Ask Waves bar actually renders on
-// this presentation: regulated certificate surfaces (WDO / pre-treatment)
-// carry no ask bar by contract, and the review-before-booking branch renders
-// none, so the action would scroll nowhere (GH codex P1 on #3708).
-export function ReturnVisitStrip({ returnVisit, onAsk = scrollToAskSection, showAsk = true }) {
-  if (!returnVisit || Number(returnVisit.visitNumber) < 2) return null;
-  const lastDate = returnVisit.lastVisitAt ? new Date(returnVisit.lastVisitAt) : null;
-  const lastDisplay = lastDate && !Number.isNaN(lastDate.getTime())
-    ? formatETDate(lastDate, { month: 'long', day: 'numeric' })
-    : null;
-  const changes = Array.isArray(returnVisit.changes) ? returnVisit.changes.filter((c) => c && c.label) : [];
-  const since = lastDisplay ? ` since ${lastDisplay}` : '';
-  // The page's ONE share mechanism (DocumentActionBar's), with the sms:
-  // draft as this control's fallback: canonical origin + pathname, so an
-  // ?intent=accept or staff-preview marker never rides the shared link (GH
-  // codex r6 P1). The href is the same canonical sms: draft for a plain tap.
-  const pageUrl = typeof window !== 'undefined' ? canonicalShareUrl() : '';
-  const smsHref = `sms:?&body=${encodeURIComponent(pageUrl)}`;
-  const share = async (e) => {
-    e.preventDefault();
-    await shareDocumentLink({ title: 'My Waves estimate', fallback: 'sms', skipWebShareInNativeShell: true });
-  };
-  const actionStyle = {
-    background: 'none', border: 'none', padding: '6px 10px', fontSize: 14, fontWeight: 600,
-    color: COLORS.glassNavy, textDecoration: 'underline', cursor: 'pointer',
-  };
-  return (
-    <section data-glass="card" aria-label="Another look" style={{ ...estimateCard(), display: 'grid', gap: 8 }}>
-      {/* Estimate-level wording, never "you": the link may be opened by a
-          spouse or bookkeeper after the share action, and views carry no
-          viewer identity (GH codex P2 on #3708). */}
-      <div style={{ ...HEADER_EYEBROW_STYLE }}>Another look</div>
-      {changes.length ? (
-        <>
-          <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-            This is visit {returnVisit.visitNumber} to this estimate &mdash; here&rsquo;s what&rsquo;s changed on it{since}:
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 16, color: COLORS.glassNavy, lineHeight: 1.5 }}>
-            {changes.map((c, i) => <li key={`${c.kind}-${c.at || i}`}>{c.label}</li>)}
-          </ul>
-        </>
-      ) : (
-        <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-          This is visit {returnVisit.visitNumber} to this estimate{lastDisplay ? ` (the last one was ${lastDisplay})` : ''} &mdash; the estimate below is current as of today.
-        </div>
-      )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-        <a href={smsHref} onClick={share} style={actionStyle}>Text this to someone</a>
-        {showAsk ? <button type="button" onClick={onAsk} style={actionStyle}>Ask a question</button> : null}
-      </div>
-    </section>
-  );
-}
 
 export function EstimateAskBar({ token, askToken, askVoice = false, selectedFrequency, serviceMode = 'recurring', chips, preview = false, glassCard = false }) {
   const [question, setQuestion] = useState('');
@@ -1412,34 +904,7 @@ export function EstimateAskBar({ token, askToken, askVoice = false, selectedFreq
 
   return (
     <section id={ASK_SECTION_ID} tabIndex={-1} {...(glassCard ? { 'data-glass': 'card' } : {})} style={{ ...estimateCard(), display: 'grid', gap: 12, scrollMarginTop: 76, outline: 'none' }}>
-      <div>
-        <div style={{
-          fontSize: 14,
-          color: ESTIMATE_MUTED,
-          letterSpacing: '0.12em',
-          textTransform: 'uppercase',
-          fontWeight: 700,
-          marginBottom: 8,
-        }}>
-          Ask Waves
-        </div>
-        <h2 style={{
-          fontFamily: FONTS.serif,
-          fontSize: 24,
-          fontWeight: 500,
-          lineHeight: 1.2,
-          color: ESTIMATE_TEXT,
-          margin: 0,
-          letterSpacing: 0,
-        }}>
-          {glassCopyActive() ? GLASS_COPY.askTitle : 'Ask Waves'}
-        </h2>
-        {glassCopyActive() ? (
-          <p style={{ margin: '8px 0 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-            {GLASS_COPY.askExcerpt}
-          </p>
-        ) : null}
-      </div>
+      <AskHeading />
 
       <AskForm token={token} askToken={askToken} askVoice={askVoice} preview={preview} asking={asking}
         question={question} setQuestion={setQuestion} ask={ask}
@@ -1521,51 +986,6 @@ export function EstimateAskBar({ token, askToken, askVoice = false, selectedFreq
   );
 }
 
-// `acceptedMode` pins the label to the mode the customer actually accepted
-// ('one_time' | 'recurring'): a terminal/success header must not re-offer the
-// "X or One-Time X" choice, and an accepted one-time booking on a mixed
-// estimate reads "One-Time X", not the default recurring cadence.
-export function getServiceLabel(frequency, estimate, pricing, acceptedMode = null) {
-  if (estimate?.isOneTimeOnly) {
-    // Every billable line belongs in the eyebrow, not just the first —
-    // mirrors the SSR page's quotedOneTimeNames.join(' + '). Fee/review rows
-    // (inspections, $0 credits, WaveGuard setup) aren't quoted services, but
-    // if nothing billable remains they're better than "One-time service".
-    const rows = (pricing?.oneTimeBreakdown?.items || [])
-      .filter((item) => item && item.kind !== 'discount');
-    const billable = rows.filter((item) => !isNonBillableBreakdownRow(item));
-    const names = (billable.length ? billable : rows)
-      .map((item) => String(item.label || '').trim())
-      .filter(Boolean);
-    const unique = [...new Set(names)];
-    return unique.length ? unique.join(' + ') : 'One-time service';
-  }
-  // A multi-service plan names every quoted service (SSR parity:
-  // quotedServiceNames.join(' + ')) — the per-section cards below carry
-  // each service's own cadence, so the eyebrow stays cadence-free here.
-  const recurringSections = pricingServices(pricing).filter((section) => section?.isRecurring);
-  if (recurringSections.length > 1) {
-    return recurringSections.map((section) => displayServiceLabel(section.label) || serviceLabelForKey(section.key)).join(' + ');
-  }
-  const category = frequencyServiceCategory(frequency, pricing);
-  const service = recurringServiceForEstimate(pricing);
-  const serviceLabel = displayServiceLabel(service?.label) || serviceLabelForKey(category);
-  if (acceptedMode === 'one_time') {
-    return `One-Time ${serviceLabel}`;
-  }
-  if (!acceptedMode && estimate?.showOneTimeOption && (pricing?.anchorOneTimePrice || 0) > 0) {
-    const recurringLabel = frequency?.label
-      ? (labelAlreadyIncludesService(frequency.label, serviceLabel) ? frequency.label : `${frequency.label} ${serviceLabel}`)
-      : serviceLabel;
-    return `${recurringLabel} or One-Time ${serviceLabel}`;
-  }
-  if (frequency?.label) {
-    return labelAlreadyIncludesService(frequency.label, serviceLabel)
-      ? frequency.label
-      : `${frequency.label} ${serviceLabel}`;
-  }
-  return 'Custom quote';
-}
 
 function isPreSlabBreakdownItem(item = {}) {
   const raw = [item.service, item.label, item.name, item.detail]
@@ -1695,17 +1115,6 @@ export function isRodentBaitSetupBreakdownRow(item = {}) {
 // fee, and any discount/credit/zero row (amount <= 0) carry no billable service
 // of their own. A positive unrecognized charge is intentionally treated as
 // billable so it blocks a "Bora-Care-only" classification.
-function isNonBillableBreakdownRow(item = {}) {
-  const raw = [item.service, item.label, item.name, item.detail]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-    .replace(/[_-]+/g, ' ');
-  if (/(inspection|field review|office review)/.test(raw)) return true;
-  if (raw.includes('waveguard setup')) return true;
-  const amount = Number(item.amount ?? item.price ?? item.total);
-  return Number.isFinite(amount) && amount <= 0;
-}
 
 // One-time lawn work: the one_time_lawn engine row plus the lawn specialty
 // rows whose keys carry no 'lawn' substring (plugging) — mirrors serviceCategoryForOneTimeItem's lawn heuristics,
@@ -1994,6 +1403,13 @@ function ServiceJoinConfirmPanel({ label, quote, phase, onConfirm, onCancel, mod
 // instead of filing a bundle inquiry for the office. Shape: { phase, quote,
 // onPreview, onConfirm, onCancel } — the same optOut state the removal rows
 // use.
+// Centered under the title and body, sized to its label.
+const offerButtonStyle = {
+  margin: '12px auto 0', width: 'fit-content', minWidth: 220, minHeight: 44, padding: '0 24px', border: 'none', borderRadius: 10,
+  background: ESTIMATE_BUTTON_BG, color: COLORS.white, fontSize: 16, fontWeight: 700,
+  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, cursor: 'pointer',
+};
+
 export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, priced = null }) {
   if (!offer) return null;
   const status = requestState?.status || 'idle';
@@ -2026,24 +1442,7 @@ export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, 
             type="button"
             onClick={priced.onPreview}
             disabled={previewing}
-            style={{
-              margin: '12px auto 0',
-              width: 'fit-content',
-              minWidth: 220,
-              padding: '0 24px',
-              minHeight: 44,
-              border: 'none',
-              borderRadius: 10,
-              background: ESTIMATE_BUTTON_BG,
-              color: COLORS.white,
-              fontSize: 16,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: previewing ? 'default' : 'pointer',
-              opacity: previewing ? 0.72 : 1,
-            }}
+            style={{ ...offerButtonStyle, ...(previewing && { cursor: 'default', opacity: 0.72 }) }}
           >
             {previewing ? 'Checking your price…' : `See my price with ${offer.label}`}
           </button>
@@ -2067,24 +1466,10 @@ export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, 
             onClick={onRequest}
             disabled={isSubmitting || isReceived}
             style={{
-              // Centered under the title + body, sized to its label.
-              margin: '12px auto 0',
-              width: 'fit-content',
-              minWidth: 220,
-              padding: '0 24px',
-              minHeight: 44,
-              border: 'none',
-              borderRadius: 10,
-              background: isReceived ? W.green : ESTIMATE_BUTTON_BG,
-              color: COLORS.white,
-              fontSize: 16,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              cursor: isSubmitting || isReceived ? 'default' : 'pointer',
-              opacity: isSubmitting ? 0.72 : 1,
+              ...offerButtonStyle,
+              ...((isSubmitting || isReceived) && { cursor: 'default' }),
+              ...(isReceived && { background: W.green }),
+              ...(isSubmitting && { opacity: 0.72 }),
             }}
           >
             {/* No plus glyph on the idle label (owner 2026-07-11) — only the
@@ -5945,6 +5330,19 @@ export function LawnProgramCalendar({ program }) {
   );
 }
 
+function serviceCardHeadline(slug, choices, frozen) {
+  return HEADLINES_BY_CHOICES[choices]?.[slug] || SERVICE_CARD_HEADLINES[slug]
+    || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home');
+}
+
+// The per-day line ends in the service's own comparison where the glass copy has one;
+// every other section keeps the server's wording.
+function sectionPriceWording(section, slug) {
+  const dayLines = glassCopyActive() ? glassDayLinesFor(slug) : null;
+  const wording = section.copy?.priceWording;
+  return dayLines ? { ...wording, dayLineByKey: dayLines } : wording;
+}
+
 export function ServiceSection({
   section,
   servicesLength = 1,
@@ -6014,20 +5412,9 @@ export function ServiceSection({
   if (!section) return null;
   const frequencies = Array.isArray(section.frequencies) ? section.frequencies : [];
   const current = frequencies.find((frequency) => frequency.key === selectedFrequencyKey) || frequencies[0] || null;
-  const copy = section.copy || {};
-  // Glass cards restate the per-day figure with a value-anchor comparison
-  // tail (pest keeps its cadence-matched trio; other programs get their
-  // service-matched line). Sections without a glass line — and every
-  // section when glass is off — keep their server-provided wording.
-  // Resolved from the section KEY, not isPest: the server's unsplittable
-  // multi-service section is keyed 'bundle' with isPest:true whenever pest
-  // is among the services, and that section must keep its server bundle
-  // wording rather than pest value copy (codex rd2).
+  // Resolved from the section KEY, not isPest: the unsplittable multi-service section is keyed
+  // 'bundle' with isPest:true, and must keep its own wording, not pest value copy (codex rd2).
   const sectionSlug = glassServiceSlug(section.key || section.label);
-  const glassDayLines = glassCopyActive() ? glassDayLinesFor(sectionSlug) : null;
-  const priceWording = glassDayLines
-    ? { ...copy.priceWording, dayLineByKey: glassDayLines }
-    : copy.priceWording;
   const showSlider = frequencies.length > 1 && !frozen;
   const showAddOns = showAddOnsProp
     && !frozen
@@ -6090,8 +5477,7 @@ export function ServiceSection({
           // flow on phones.
           paddingRight: showTierBadge && !compactTierBadge ? 170 : 0,
         }}>
-          {{ ...SERVICE_CARD_HEADLINES, ...HEADLINES_BY_CHOICES[frequencies.length] }[sectionSlug]
-            || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home')}
+          {serviceCardHeadline(sectionSlug, frequencies.length, frozen)}
         </h2>
         {showSlider ? (
           <GlassFrequencyPills
@@ -6189,7 +5575,7 @@ export function ServiceSection({
             monthlyAverageContext={monthlyAverageContext}
             // The misting plan's refill line (null on every other section).
             refill={section.refill || null}
-            wording={priceWording}
+            wording={sectionPriceWording(section, sectionSlug)}
             glassSetupBullet={glassSetupBulletEligible}
             // showSavings only governs the struck-through pre-discount anchor
             // next to the member price now — the "You save" line is gone
@@ -6442,12 +5828,7 @@ export function ServiceSection({
             onPickTime={onPickTime}
             // Synthetic unsplit-bundle sections resolve their terms from the
             // member services; a lone unresolvable key stays terms-neutral.
-            microText={glassCtaMicroForKeys(
-              Array.isArray(section.memberKeys) && section.memberKeys.length
-                ? section.memberKeys
-                : [section.key || section.label],
-              { scope: estimateGuaranteeScope },
-            )}
+            microText={glassCtaMicroForKeys(section.memberKeys?.length ? section.memberKeys : [section.key || section.label], { scope: estimateGuaranteeScope })}
           />
         ) : null}
       </div>
@@ -6761,9 +6142,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [pickTimePrompt, setPickTimePrompt] = useState(0);
   useEffect(() => { if (selectedSlotId) setPickTimePrompt(0); }, [selectedSlotId]);
   const promptPickTime = useCallback(() => { if (!selectedSlotId) setPickTimePrompt((n) => n + 1); scrollToBookingSection(); }, [selectedSlotId]);
-  // Curated Google-review pool for the glass hero proof strip (PR C) —
-  // fetched only when the glass copy is active.
-  const featuredReviews = useFeaturedReviews(glassCopyActive(), 12);
   // serviceMode: 'recurring' | 'one_time'. Most estimates default to
   // recurring; structurally one-time estimates are forced to one_time after
   // the data endpoint loads.
@@ -9814,8 +9192,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   if (loading) {
     return (
       <Page website={websiteMode}>
-        <Header customerFirstName={null} address={null} />
-        <HeaderTailSkeleton />
+        <EstimateHero />
+        <HeroTailSkeleton />
         {/* First card ≈ the price card's real height at mobile widths. */}
         <SkeletonBlock minHeight={320} />
         <SkeletonBlock minHeight={200} />
@@ -9949,7 +9327,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     pricing?.oneTimeBreakdown?.items || [],
     estimate?.regulatedCertificateSurface === true,
   );
-  const copy = estimateCopyFor(serviceCategory);
   // Glass copy pack — null unless glass is active; every service category
   // has a pack now (unknown categories fall back to the property-generic
   // bundle pack), and every use below still falls back to the standard copy
@@ -9993,64 +9370,23 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // work while stale engine pricing still supplies a guaranteed one-time
   // service hero, and that overlay must not restore the removed claim.
   const glassPack = glassPackWithoutGuarantee(heroGlassPack, pageGuaranteeScope);
-  // Personalization tokens (owner 2026-07-06): {city} from the service
-  // address, {date} from the first open slot (SlotPicker reports it up via
-  // onFirstSlotDate; 'tomorrow' until it loads). {first} stays Header's job.
-  const estimateCity = (() => {
-    const m = /,\s*([^,]+),\s*FL\b/i.exec(String(estimate.address || ''));
-    return m ? m[1].trim() : null;
-  })();
-  const soonestSlotLabel = firstSlotDate
-    ? new Date(`${firstSlotDate}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
-    : null;
-  // Until a REAL first slot is known (still loading, request failed, or no
-  // openings), the "as soon as {date}" clause is dropped rather than guessed
-  // — a "tomorrow" placeholder can contradict the slot picker below (codex
-  // P2, PR #2439). The residual-token replace guards any future pack string
-  // that uses {date} outside that phrase. {city} gets the same treatment:
-  // when the address doesn't parse, strip the clause position-safely — a
-  // literal 'your city' substitution rendered "your pest-free your city
-  // plan is ready!".
-  const fillGlassTokens = (str) => {
-    if (!str) return str;
-    const withCity = estimateCity
-      ? String(str).replace(/\{city\}/g, estimateCity)
-      : String(str)
-        .replace(/\s+in \{city\}/gi, '')
-        .replace(/\{city\}\s+home/gi, 'home')
-        .replace(/\s*\{city\}\s*/g, ' ')
-        .replace(/ {2,}/g, ' ');
-    return soonestSlotLabel
-      ? withCity.replace(/\{date\}/g, soonestSlotLabel)
-      : withCity.replace(/\s*as soon as \{date\}/gi, '').replace(/\{date\}/g, 'soon');
-  };
-  const headline = fillGlassTokens(glassPack?.heroH1) || UNIVERSAL_HEADLINE;
-  // The server's intelligence.title/body outrank the static copy fallbacks in
-  // WaveGuardIntelligenceCard, so the glass headline has to be applied to the
-  // intelligence payload itself — metrics/signals/satellite stay untouched.
-  // The same one-time pack outranks the glass hero pack for the Waves AI
-  // card (where it carries AI copy) and the Ask Waves chips, so the card
-  // describes the service actually quoted instead of the generic pest plan.
-  const intelligenceDisplay = isRegulatedCertificateSurface
-    ? null
-    : oneTimeServiceCopy?.aiTitle && estimate.intelligence
-    ? { ...estimate.intelligence, title: oneTimeServiceCopy.aiTitle, body: oneTimeServiceCopy.aiBody }
-    : glassPack?.aiTitle && estimate.intelligence
-    ? { ...estimate.intelligence, title: fillGlassTokens(glassPack.aiTitle), body: glassPack.aiBody }
-    : estimate.intelligence;
+  // {city} and {date} in the glass copy; SlotPicker reports the first open slot.
+  const heroTokens = { city: cityFromAddress(estimate.address), firstSlotDate };
+  const intelligenceDisplay = isRegulatedCertificateSurface ? null
+    : intelligenceForPage(estimate.intelligence, { serviceCategory, oneTimeCopy: oneTimeServiceCopy, glassPack, tokens: heroTokens });
   const askChips = oneTimeServiceCopy?.askChips?.length
     ? oneTimeServiceCopy.askChips
     : (glassPack?.askChips || pricing.askChips);
-  const headerContactProps = {
-    customerFirstName: estimate.customerFirstName,
-    customerName: estimate.customerName,
-    customerEmail: estimate.customerEmail,
-    customerPhone: estimate.customerPhone,
-    address: estimate.address,
-    createdAt: estimate.createdAt,
-    expiresAt: estimate.expiresAt,
-    slug: estimate.slug,
-  };
+  const askBar = (glassCard) => (
+    <EstimateAskBar preview={readOnlyPreview} token={token} askToken={estimate.askToken} askVoice={estimate.askVoice}
+      selectedFrequency={selectedFrequency} serviceMode={serviceMode} chips={askChips} glassCard={glassCard} />
+  );
+  const heroProps = (acceptedMode = null) => ({
+    customerFirstName: estimate.customerFirstName, contact: estimate, headline: fillHeroTokens(glassPack?.heroH1, heroTokens),
+    serviceLabel: getServiceLabel(currentFrequency, estimate, pricing, acceptedMode), eyebrow: glassPack?.eyebrow,
+  });
+  // The booking subline belongs only where booking is still on the table.
+  const salesHero = () => <EstimateHero {...heroProps()} subline={fillHeroTokens(glassPack?.heroSub, heroTokens)} />;
   const renderFlags = pricing?.renderFlags || {};
   // A refused plan quote (staleQuoteNote) books nothing: the picker, the pick-a-time prompts, the sticky
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
@@ -10226,7 +9562,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // server-side from the live customer lane (the same predicate that strips
   // billedPerApplication flags); absent → false → today's behavior.
   const billsMonthly = isCommercialEstimate || cta?.monthlyBilled === true;
-  const proposalPdfEmailed = cta?.proposalPdfEmailed === true;
   // Monthly average (owner 2026-10-20): the monthly average beside
   // the per-application prices, for an open, recurring, per-application plan: not commercial, not billed monthly,
   // not the annual-prepay choice, not a one-time pick. pageMonthlyAverage
@@ -10745,9 +10080,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // A commercial proposal is quote_required by design but its terminal card
     // says "Your formal proposal is ready." — the generic "in the works" hero
     // would contradict it, so proposals get their own status statement.
-    const stateHero = cta.terminalState === 'quote_required' && isCommercialProposal
-      ? { h1: 'Hello {first}, your formal proposal is ready.', eyebrow: 'Your commercial proposal' }
-      : TERMINAL_HERO[cta.terminalState] || null;
+    const stateHero = TERMINAL_HERO[cta.terminalState === 'quote_required' && isCommercialProposal ? 'proposal' : cta.terminalState];
     if (cta.terminalState === 'accepted' && estimate.annualPlanOfferClosed) {
       // Slice 3b: accepted, but the termite annual offer closed unsigned —
       // nothing was booked or billed, so never the booked page (Codex #4922
@@ -10758,12 +10091,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         <Page website={websiteMode}>
           {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
           {estimateActionBar}
-          <Header
-            customerFirstName={estimate.customerFirstName}
-            serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, estimate.acceptedServiceMode || null)}
-            headline="This plan offer has closed."
-            eyebrowOverride={null}
-          />
+          <EstimateHero {...heroProps(estimate.acceptedServiceMode)} contact={null} eyebrow={null} headline="This plan offer has closed." />
           <AnnualOfferClosedCard />
         </Page>
       );
@@ -10780,12 +10108,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
           {/* Doc tools ABOVE the hero on every estimate (owner 2026-07-09). */}
           {estimateActionBar}
-          <Header
-            customerFirstName={estimate.customerFirstName}
-            serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, estimate.acceptedServiceMode || null)}
-            headline={stateHero?.h1 || headline}
-            eyebrowOverride={stateHero ? stateHero.eyebrow : null}
-          />
+          <EstimateHero {...heroProps(estimate.acceptedServiceMode)} contact={null} eyebrow={stateHero.eyebrow} headline={stateHero.h1} />
           {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
           <TerminalStateCard
             state="accepted"
@@ -10814,12 +10137,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       <Page website={websiteMode}>
         {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
         {estimateActionBar}
-        <Header
-          {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
-          headline={stateHero?.h1 || headline}
-          eyebrowOverride={stateHero ? stateHero.eyebrow : (glassPack?.eyebrow || null)}
-        />
+        <EstimateHero {...heroProps()} {...(stateHero && { headline: stateHero.h1, eyebrow: stateHero.eyebrow })} />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* Returning-visitor strip: the server projects it for any accept-active
             row, which includes quote-required presentations that land here
@@ -10840,9 +10158,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             in resolveEstimateQuoteRequirement, and exactly those customers
             still need their itemization (codex #3281 r1). It stays glass: the
             Field layout is the emailed / printed PDF only (owner 2026-10-26). */}
-        {data.proposal?.enabled === true
-          ? <ProposalDetailCard proposal={data.proposal} pdfEmailed={proposalPdfEmailed} />
-          : null}
+        {data.proposal?.enabled === true ? <ProposalDetailCard proposal={data.proposal} pdfEmailed={cta.proposalPdfEmailed} /> : null}
         <ProposalGuideRows
           proposal={data.proposal}
           token={token}
@@ -10880,19 +10196,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
         {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
+          <PropertyIntelligenceCard intelligence={intelligenceDisplay} data={data} noVisitLine={noVisitLine} />
         )}
-        {showAskBar && !isRegulatedCertificateSurface ? (
-          <EstimateAskBar
-            preview={readOnlyPreview}
-            token={token}
-            askToken={estimate.askToken} askVoice={estimate.askVoice}
-            selectedFrequency={selectedFrequency}
-            serviceMode={serviceMode}
-            chips={askChips}
-            glassCard={authoredProposalOnPage}
-          />
-        ) : null}
+        {showAskBar && !isRegulatedCertificateSurface ? askBar(authoredProposalOnPage) : null}
         {isCommercialProposal ? null : (
           <TerminalStateCard
             state={cta.terminalState}
@@ -10935,13 +10241,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     return (
       <Page website={websiteMode}>
         {estimateActionBar}
-        <Header
-          {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, serviceMode)}
-          // Just accepted — the booked hero, not the sales pitch.
-          headline={TERMINAL_HERO.accepted.h1}
-          eyebrowOverride={TERMINAL_HERO.accepted.eyebrow}
-        />
+        {/* Just accepted — the booked hero, not the sales pitch. */}
+        <EstimateHero {...heroProps(serviceMode)} headline={TERMINAL_HERO.accepted.h1} eyebrow={TERMINAL_HERO.accepted.eyebrow} />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {successCard}
         {/* The success screen renders from the accept response without a
@@ -10970,15 +10271,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <>
       {!isRegulatedCertificateSurface ? (
         <>
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
-          <EstimateAskBar
-            preview={readOnlyPreview}
-            token={token}
-            askToken={estimate.askToken} askVoice={estimate.askVoice}
-            selectedFrequency={selectedFrequency}
-            serviceMode={serviceMode}
-            chips={askChips}
-          />
+          <PropertyIntelligenceCard intelligence={intelligenceDisplay} data={data} noVisitLine={noVisitLine} />
+          {askBar()}
         </>
       ) : null}
       <EstimateAddServiceRequestCard
@@ -11001,13 +10295,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       <Page website={websiteMode}>
         {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
         {estimateActionBar}
-        <Header
-          {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
-          headline={headline}
-          eyebrowOverride={glassPack?.eyebrow || null}
-          subline={fillGlassTokens(glassPack?.heroSub) || null}
-        />
+        {salesHero()}
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
@@ -11443,7 +10731,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   onFirstServiceBooked={setFirstServiceBooked}
                   onMultiHourStatus={setSlotMultiHourOverride}
                   onFirstSlotDate={setFirstSlotDate}
-                  cityLabel={estimateCity}
+                  cityLabel={heroTokens.city}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
@@ -11566,15 +10854,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <Page website={websiteMode}>
       {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
       {estimateActionBar}
-      <Header
-        {...headerContactProps}
-        serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
-        headline={headline}
-        eyebrowOverride={glassPack?.eyebrow || null}
-        // The booking-forward subline only belongs where booking is still on
-        // the table — terminal and success states keep the plain hero.
-        subline={fillGlassTokens(glassPack?.heroSub) || null}
-      />
+      {salesHero()}
 
       {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
 
@@ -11624,7 +10904,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           />
 
           {/* Glass (PR C): proof before price — continuous five-star ticker. */}
-          {glassContent ? <GlassProofStrip reviews={featuredReviews} /> : null}
+          {glassContent ? <GlassProofStrip /> : null}
 
           <div id={PRICE_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {renderQuoteDetailCards()}
@@ -11722,12 +11002,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               aiPanelBlock spot above and the shared tail below. */}
           {glassContent ? (
             <>
-              <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
-                address={estimate.address}
-                copy={copy}
-                showYourWork={data.showYourWork || null}
-                mistingLayout={data.mistingLayout || null}
-                roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto}
+              <PropertyIntelligenceCard
+                intelligence={walkthroughState.effectiveIntelligence}
+                data={data}
                 noVisitLine={noVisitLine}
                 lockInCta={canShowSlotPicker
                   ? <GlassSectionCta label="This price fits my home — lock it in →" onClick={promptPickTime} style={{ justifyContent: 'center' }} />
@@ -11741,16 +11018,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   — the standalone card read as a duplicate review section). */}
               <CustomerReviews onJoinNeighbors={canShowSlotPicker ? scrollToBookingSection : null} />
               <AppShowcaseCard onBookToday={canShowSlotPicker ? scrollToBookingSection : null} />
-              {!isRegulatedCertificateSurface ? (
-                <EstimateAskBar
-                  preview={readOnlyPreview}
-                  token={token}
-                  askToken={estimate.askToken} askVoice={estimate.askVoice}
-                  selectedFrequency={selectedFrequency}
-                  serviceMode={serviceMode}
-                  chips={askChips}
-                />
-              ) : null}
+              {!isRegulatedCertificateSurface ? askBar() : null}
               {softExitLink}
               <EstimateAddServiceRequestCard
                 offer={offerCardOffer}

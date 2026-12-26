@@ -23,151 +23,125 @@ const callCtaStyle = {
   borderRadius: 12, fontWeight: 600, fontSize: 15,
 };
 
-export default function TerminalStateCard({ state, customerFirstName, address, quoteReason, isProposal = false, cta = null, appointmentLabel = null, appointmentServiceType = null }) {
-  const who = customerFirstName || 'there';
-  // A commercial risk-type hold is an internal classification step (the account
-  // manager sets the business type that drives the service cadence), NOT a
-  // customer inspection — so it gets account-manager copy, like a proposal.
-  const isRiskTypeReview = !isProposal && quoteReason === 'commercial_risk_type_review';
-  // A commercial low-confidence hold (the ±20% range is too wide to show) is a
-  // site-confirmation step, not a customer inspection — also account-manager copy.
-  const isLowConfidence = !isProposal && quoteReason === 'commercial_low_confidence_site_confirmation';
-  const isAccountManagerFinalize = isRiskTypeReview || isLowConfidence;
-  // A commercial proposal is quote-required by design, but its copy is a formal
-  // proposal + account-manager follow-up — not the generic "inspection required"
-  // field-review state. Suppress the humanized reason badge for it (and the
-  // account-manager holds, whose custom copy already explains the state).
-  const quoteReasonText = isProposal || isAccountManagerFinalize || !quoteReason
-    ? ''
-    : quoteRequiredReasonText({ reason: quoteReason }, '');
+const titleStyle = { fontSize: 20, lineHeight: 1.35, fontWeight: 600, color: W.navy, margin: '0 0 8px' };
+const bodyStyle = { fontSize: 15, color: W.textBody, lineHeight: 1.5 };
 
-  if (state === 'accepted') {
-    return (
-      <div style={{ ...estimateCard(), borderTop: `4px solid ${W.green}` }}>
-        <div style={{ fontSize: 24, lineHeight: 1.35, fontWeight: 600, color: W.navy, marginBottom: 8 }}>
-          Thanks, {who} — you're booked.
-        </div>
-        <div style={{ fontSize: 15, color: W.textBody, lineHeight: 1.5 }}>
-          Your estimate for {address || 'your property'} is accepted.
-        </div>
-        {appointmentLabel ? (
-          <div style={estimateInnerBox({ marginTop: 16, padding: '16px 16px' })}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: W.textCaption, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Your visit
-            </div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: W.blueDeeper, marginTop: 4, lineHeight: 1.35 }}>
-              {appointmentLabel}
-            </div>
-            {appointmentServiceType ? (
-              <div style={{ fontSize: 14, color: W.textBody, marginTop: 2 }}>{appointmentServiceType}</div>
-            ) : null}
-            <div style={{ fontSize: 14, color: W.green, fontWeight: 700, marginTop: 8 }}>
-              See you then — nothing else to do.
-            </div>
-          </div>
-        ) : null}
-        <div style={{ fontSize: 15, color: W.textBody, lineHeight: 1.5, marginTop: appointmentLabel ? 12 : 4 }}>
-          {appointmentLabel
-            ? <>Questions? Call <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a>.</>
-            : <>Our team will follow up with the next steps. Questions? Call <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a>.</>}
-        </div>
-      </div>
-    );
-  }
+function PhoneLink() {
+  return <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a>;
+}
 
-  if (state === 'declined') {
-    return (
-      <div style={{ ...estimateCard(), borderTop: `4px solid ${W.red}` }}>
-        <div style={{ fontSize: 20, lineHeight: 1.35, fontWeight: 600, color: W.navy, marginBottom: 8 }}>
-          This estimate was declined.
-        </div>
-        <div style={{ fontSize: 15, color: W.textBody, lineHeight: 1.5 }}>
-          Changed your mind, {who}? Give us a call and we'll put together a fresh quote.
-        </div>
-        <a href={`tel:${WAVES_TEL}`} style={callCtaStyle}>Call {WAVES_PHONE}</a>
-      </div>
-    );
-  }
-
-  if (state === 'quote_required') {
-    // A proposal's card is glass UI (owner 2026-10-26): the glass card, a real heading on the glass
-    // heading scale, and the gold call button, centered. Every other quote card keeps its layout.
-    const { cardProps, Heading, callProps, callStyle } = isProposal
-      ? {
-        cardProps: { 'data-glass': 'card', 'data-testid': 'proposal-next-steps' },
-        Heading: 'h2',
-        callProps: { 'data-glass-accent': '' },
-        callStyle: { display: 'block', width: 'fit-content', marginLeft: 'auto', marginRight: 'auto' },
-      }
-      : { cardProps: {}, Heading: 'div', callProps: {}, callStyle: null };
-    return (
-      <div {...cardProps} style={{ ...estimateCard(), borderTop: '4px solid #F97316' }}>
-        <Heading style={{ fontSize: 20, lineHeight: 1.35, fontWeight: 600, color: W.navy, margin: '0 0 8px' }}>
-          {isProposal
-            // The hero already announces "your formal proposal is ready" —
-            // repeating it here read as a duplicate (owner 2026-08-08). This
-            // card answers the next question instead.
-            ? 'What happens next'
-            : isAccountManagerFinalize
-            ? 'Your account manager will finalize this.'
-            : 'This treatment needs an inspection.'}
-        </Heading>
-        <div style={{ fontSize: 15, color: W.textBody, lineHeight: 1.5 }}>
-          {isProposal ? (
-            // A commercial proposal carries the SAME next-step wording as the
-            // browser PDF (estimateDocumentNextSteps), so web and PDF agree:
-            // online signing when the server offers it, else account-manager follow-up.
-            <NextSteps cta={{ ...(cta || {}), terminalState: 'quote_required' }} authoredProposal onPage />
-          ) : isLowConfidence ? (
-            <>
-              Hi {who} — we just need a quick site confirmation to finalize this commercial estimate. Your Waves
-              account manager will confirm the price with you directly, so there's no online checkout for this one.
-              Questions? Call <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a>.
-            </>
-          ) : isRiskTypeReview ? (
-            <>
-              Hi {who} — this is a commercial service plan. Your Waves account manager will confirm the details
-              with you and finalize it directly, so there's no online checkout for this one.
-              Questions? Call <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a>.
-            </>
-          ) : (
-            <>
-              Hi {who} — this estimate includes a treatment that needs a custom quote before it can be accepted online.
-              Call <a href={`tel:${WAVES_TEL}`} style={{ color: W.blue }}>{WAVES_PHONE}</a> and we'll finish it with you.
-            </>
-          )}
-        </div>
-        {quoteReasonText ? (
-          <div style={{
-            marginTop: 12,
-            padding: '12px 12px',
-            border: '1px solid #FED7AA',
-            borderRadius: 10,
-            background: '#FFF7ED',
-            color: W.noticeText,
-            fontSize: 15,
-            fontWeight: 700,
-            lineHeight: 1.5,
-          }}>
-            {quoteReasonText}
-          </div>
-        ) : null}
-        <a href={`tel:${WAVES_TEL}`} {...callProps} style={{ ...callCtaStyle, ...callStyle }}>Call {WAVES_PHONE}</a>
-      </div>
-    );
-  }
-
-  // expired (or anything else)
+function BookedVisit({ label, serviceType }) {
   return (
-    <div style={{ ...estimateCard(), borderTop: `4px solid ${W.textCaption}` }}>
-      <div style={{ fontSize: 20, lineHeight: 1.35, fontWeight: 600, color: W.navy, marginBottom: 8 }}>
-        This estimate has expired.
+    <div style={estimateInnerBox({ marginTop: 16, padding: '16px 16px' })}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: W.textCaption, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+        Your visit
       </div>
-      <div style={{ fontSize: 15, color: W.textBody, lineHeight: 1.5 }}>
-        Hi {who} — prices for {address || 'your property'} have shifted since we wrote this quote.
-        Give us a minute on the phone and we'll refresh the numbers.
+      <div style={{ fontSize: 18, fontWeight: 700, color: W.blueDeeper, marginTop: 4, lineHeight: 1.35 }}>{label}</div>
+      {serviceType ? <div style={{ fontSize: 14, color: W.textBody, marginTop: 2 }}>{serviceType}</div> : null}
+      <div style={{ fontSize: 14, color: W.green, fontWeight: 700, marginTop: 8 }}>
+        See you then — nothing else to do.
       </div>
+    </div>
+  );
+}
+
+function AcceptedCard({ who, address, appointmentLabel, appointmentServiceType }) {
+  return (
+    <div style={{ ...estimateCard(), borderTop: `4px solid ${W.green}` }}>
+      <div style={{ ...titleStyle, fontSize: 24 }}>Thanks, {who} — you're booked.</div>
+      <div style={bodyStyle}>Your estimate for {address || 'your property'} is accepted.</div>
+      {appointmentLabel ? <BookedVisit label={appointmentLabel} serviceType={appointmentServiceType} /> : null}
+      <div style={{ ...bodyStyle, marginTop: appointmentLabel ? 12 : 4 }}>
+        {appointmentLabel ? null : 'Our team will follow up with the next steps. '}Questions? Call <PhoneLink />.
+      </div>
+    </div>
+  );
+}
+
+// A heading, a line and the call button.
+function CallUsCard({ accent, title, children }) {
+  return (
+    <div style={{ ...estimateCard(), borderTop: `4px solid ${accent}` }}>
+      <div style={titleStyle}>{title}</div>
+      <div style={bodyStyle}>{children}</div>
       <a href={`tel:${WAVES_TEL}`} style={callCtaStyle}>Call {WAVES_PHONE}</a>
     </div>
+  );
+}
+
+// A proposal's card is glass UI (owner 2026-10-26): the glass card, a real heading and the gold call
+// button, centered. The hero already says the proposal is ready, so this card says what happens next,
+// in the SAME wording as the browser PDF (estimateDocumentNextSteps): online signing when the server
+// offers it, else account-manager follow-up.
+function ProposalNextSteps({ cta }) {
+  return (
+    <div data-glass="card" data-testid="proposal-next-steps" style={{ ...estimateCard(), borderTop: '4px solid #F97316' }}>
+      <h2 style={titleStyle}>What happens next</h2>
+      <div style={bodyStyle}>
+        <NextSteps cta={{ ...(cta || {}), terminalState: 'quote_required' }} authoredProposal onPage />
+      </div>
+      <a
+        href={`tel:${WAVES_TEL}`}
+        data-glass-accent=""
+        style={{ ...callCtaStyle, display: 'block', width: 'fit-content', marginLeft: 'auto', marginRight: 'auto' }}
+      >
+        Call {WAVES_PHONE}
+      </a>
+    </div>
+  );
+}
+
+// Holds the account manager settles (a business type to classify, a price range too wide to show).
+// No customer inspection is involved, so they never say one is needed.
+const ACCOUNT_MANAGER_HOLDS = {
+  commercial_risk_type_review: "this is a commercial service plan. Your Waves account manager will confirm the details with you and finalize it directly, so there's no online checkout for this one.",
+  commercial_low_confidence_site_confirmation: "we just need a quick site confirmation to finalize this commercial estimate. Your Waves account manager will confirm the price with you directly, so there's no online checkout for this one.",
+};
+
+function QuoteRequiredCard({ who, quoteReason }) {
+  const hold = ACCOUNT_MANAGER_HOLDS[quoteReason];
+  if (hold) {
+    return (
+      <CallUsCard accent="#F97316" title="Your account manager will finalize this.">
+        Hi {who} — {hold} Questions? Call <PhoneLink />.
+      </CallUsCard>
+    );
+  }
+  const reasonText = quoteReason ? quoteRequiredReasonText({ reason: quoteReason }, '') : '';
+  return (
+    <CallUsCard accent="#F97316" title="This treatment needs an inspection.">
+      Hi {who} — this estimate includes a treatment that needs a custom quote before it can be accepted online.
+      {' '}Call <PhoneLink /> and we'll finish it with you.
+      {reasonText ? (
+        <div style={{
+          marginTop: 12, padding: '12px 12px', border: '1px solid #FED7AA', borderRadius: 10,
+          background: '#FFF7ED', color: W.noticeText, fontWeight: 700,
+        }}>
+          {reasonText}
+        </div>
+      ) : null}
+    </CallUsCard>
+  );
+}
+
+export default function TerminalStateCard({ state, customerFirstName, address, quoteReason, isProposal = false, cta = null, ...appointment }) {
+  const who = customerFirstName || 'there';
+  if (state === 'accepted') return <AcceptedCard who={who} address={address} {...appointment} />;
+  if (state === 'declined') {
+    return (
+      <CallUsCard accent={W.red} title="This estimate was declined.">
+        Changed your mind, {who}? Give us a call and we'll put together a fresh quote.
+      </CallUsCard>
+    );
+  }
+  if (state === 'quote_required') {
+    return isProposal ? <ProposalNextSteps cta={cta} /> : <QuoteRequiredCard who={who} quoteReason={quoteReason} />;
+  }
+  // expired (or anything else)
+  return (
+    <CallUsCard accent={W.textCaption} title="This estimate has expired.">
+      Hi {who} — prices for {address || 'your property'} have shifted since we wrote this quote.
+      {' '}Give us a minute on the phone and we'll refresh the numbers.
+    </CallUsCard>
   );
 }

@@ -85,6 +85,28 @@ function ReviewCard({ review }) {
   );
 }
 
+function reviewsWords(commercial) {
+  if (commercial) return ['What our customers say', 'Real Google reviews from Waves customers across our service area.'];
+  if (glassCopyActive()) return [GLASS_COPY.reviewsTitle, GLASS_COPY.reviewsExcerpt];
+  return ['Customer reviews', 'Real Google reviews from homeowners across our service area.'];
+}
+
+function ReviewsHeading({ commercial }) {
+  const [title, lead] = reviewsWords(commercial);
+  return (
+    <>
+      <div style={{
+        fontSize: 14, fontWeight: 700, color: W.textCaption,
+        textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: 8,
+      }}>
+        Reviews
+      </div>
+      <h2 style={{ fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: W.blueDeeper, margin: '0 0 8px' }}>{title}</h2>
+      <p className="gc-lead" style={{ fontSize: 14, color: W.textCaption, margin: '0 0 16px', lineHeight: 1.5 }}>{lead}</p>
+    </>
+  );
+}
+
 export default function CustomerReviews({ onJoinNeighbors = null, commercial = false }) {
   const [reviews, setReviews] = useState(null);
   const [page, setPage] = useState(0);
@@ -155,30 +177,9 @@ export default function CustomerReviews({ onJoinNeighbors = null, commercial = f
 
   return (
     <section {...(commercial ? { 'data-glass': 'card', 'data-testid': 'commercial-reviews' } : {})} style={estimateCard()}>
-      <div style={{
-        fontSize: 14, fontWeight: 700, color: W.textCaption,
-        textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: 8,
-      }}>
-        Reviews
-      </div>
-      <h2 style={{
-        fontSize: 24, fontWeight: 500, lineHeight: 1.2,
-        color: W.blueDeeper, margin: '0 0 8px',
-      }}>
-        {commercial ? 'What our customers say' : glassCopyActive() ? GLASS_COPY.reviewsTitle : 'Customer reviews'}
-      </h2>
-      <p className="gc-lead" style={{ fontSize: 14, color: W.textCaption, margin: '0 0 16px', lineHeight: 1.5 }}>
-        {commercial
-          ? 'Real Google reviews from Waves customers across our service area.'
-          : glassCopyActive()
-            ? GLASS_COPY.reviewsExcerpt
-            : 'Real Google reviews from homeowners across our service area.'}
-      </p>
+      <ReviewsHeading commercial={commercial} />
       {glassMarquee || (
-        <div style={{
-          display: 'grid', gap: 12,
-          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-        }}>
+        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
           {visible.map((review, i) => (
             <ReviewCard key={`${review.reviewerName || 'review'}-${start + i}`} review={review} />
           ))}

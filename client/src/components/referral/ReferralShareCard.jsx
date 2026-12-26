@@ -62,12 +62,12 @@ export default function ReferralShareCard({ referral, fetchLink, staffView = fal
       {shareState === 'open' && share ? (
         <div className="referral-share">
           <div className="referral-code-chip">
-            <span className="referral-code" style={styles.code || undefined}>{share.code}</span>
-            <button type="button" className="referral-copy" onClick={copyCode} style={styles.copy || undefined}>Copy</button>
+            <span className="referral-code" style={styles.code}>{share.code}</span>
+            <button type="button" className="referral-copy" onClick={copyCode} style={styles.copy}>Copy</button>
           </div>
           <div className="referral-share-row">
-            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link || undefined} href={`sms:?&body=${encodeURIComponent(share.smsBody || '')}`}>Text it</a>
-            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link || undefined} href={`mailto:?subject=${encodeURIComponent(share.emailSubject || '')}&body=${encodeURIComponent(share.emailBody || '')}`}>Email it</a>
+            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link} href={`sms:?&body=${encodeURIComponent(share.smsBody || '')}`}>Text it</a>
+            <a data-glass-accent="" className="review-cta cross-sell-cta" style={styles.link} href={`mailto:?subject=${encodeURIComponent(share.emailSubject || '')}&body=${encodeURIComponent(share.emailBody || '')}`}>Email it</a>
           </div>
         </div>
       ) : shareState === 'staff' ? (
@@ -78,7 +78,7 @@ export default function ReferralShareCard({ referral, fetchLink, staffView = fal
             type="button"
             data-glass-accent=""
             className="review-cta cross-sell-cta"
-            style={styles.button || undefined}
+            style={styles.button}
             disabled={shareState === 'loading'}
             onClick={openShare}
           >

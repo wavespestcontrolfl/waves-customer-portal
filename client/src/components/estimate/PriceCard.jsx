@@ -113,19 +113,29 @@ function isSeparateServiceCadence(frequency = {}) {
     && !!frequency.label;
 }
 
-// The standalone guarantee line is retired (owner 2026-07-24): the approve
-// CTA's micro line is the one sanctioned plan-level guarantee claim.
-const DEFAULT_WORDING = {
-  dayLine: "That's just {amount}/day for complete home protection.",
-};
+function periodLabelFor(billingKey, wording) {
+  const own = wording?.periodLabelByKey?.[billingKey];
+  return own || { quarterly: '/quarter', bi_monthly: '/bi-monthly' }[billingKey] || '/mo';
+}
 
-// The glass day-lines (wording.dayLineByKey) anchor on concrete cheap items
-// ("less than a gas-station drink"), which becomes a false claim at high
-// per-day prices. Above this cap the comparison overlay is skipped and the
-// section's own service-specific dayLine (server wording) renders instead —
-// lawn stays lawn copy, never the pest-flavored module default. Conservative
-// on purpose: the comparison is a nice-to-have, a false claim is not.
+// The comparison lines ("less than a gas-station drink") turn false at a high per-day price,
+// so above this the section's own line prints instead.
 const DAY_LINE_COMPARISON_MAX = 4;
+
+// The plan's true daily rate (a year's cost over 365 days). A card that hides its total must
+// not print this: the day rate would give the hidden number away (codex #3128 r1).
+function DayLine({ frequency, billingKey, wording }) {
+  const perDay = Math.round((Number(frequency.monthly) * 12 / 365) * 100) / 100;
+  if (!perDay || frequency.quoteRequired === true) return null;
+  const line = (perDay <= DAY_LINE_COMPARISON_MAX && wording?.dayLineByKey?.[billingKey])
+    || wording?.dayLine
+    || "That's just {amount}/day for complete home protection.";
+  return (
+    <div style={{ fontSize: 15, color: CUSTOMER_SURFACE.muted, marginTop: 8, lineHeight: 1.5 }}>
+      {line.replace('{amount}', fmtMoney(perDay))}
+    </div>
+  );
+}
 
 // Pre-discount anchor for a frequency entry, expressed in the displayed
 // billing period. Pest entries carry a per-visit anchor (pest bills one visit
@@ -292,7 +302,7 @@ function lawnMinimumPerApplication(frequency, treatmentRows, perAppNet, quoteReq
   return Number.isFinite(amount) && amount > 0 ? amount : 0;
 }
 
-export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountPct = null, memberPerApplicationSavings = null, wording = DEFAULT_WORDING, showSavings = true, glassSetupBullet = false, preferPerApplicationPrice = false, perApplicationNoun = 'application', showTierBadge = true, suppressCombinedTotal = false, measuredBasis = null, onMeasurementChallenge = null, commercialInteriorSelected = null, noGuarantee = false, guaranteeScope: guaranteeScopeProp = null, monthlyAverageLine = null, monthlyAverageContext = null, refill = null }) {
+export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountPct = null, memberPerApplicationSavings = null, wording, showSavings = true, glassSetupBullet = false, preferPerApplicationPrice = false, perApplicationNoun = 'application', showTierBadge = true, suppressCombinedTotal = false, measuredBasis = null, onMeasurementChallenge = null, commercialInteriorSelected = null, noGuarantee = false, guaranteeScope: guaranteeScopeProp = null, monthlyAverageLine = null, monthlyAverageContext = null, refill = null }) {
   // The estimate's guarantee scope; older callers pass the noGuarantee boolean.
   const inclusionScope = guaranteeScopeProp || (noGuarantee ? 'none' : 'all');
   if (!frequency) return null;
@@ -307,8 +317,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
   const quoteReason = quoteRequired ? quoteRequiredReasonText(frequency) : '';
   const billingKey = billingKeyForFrequency(frequency);
   const intervalMonths = billingKey === 'quarterly' ? 3 : billingKey === 'bi_monthly' ? 2 : 1;
-  const periodLabel = wording?.periodLabelByKey?.[billingKey]
-    || (billingKey === 'quarterly' ? '/quarter' : billingKey === 'bi_monthly' ? '/bi-monthly' : '/mo');
+  const periodLabel = periodLabelFor(billingKey, wording);
   const cadencePrice = quoteRequired || monthly == null ? null : Math.round(Number(monthly) * intervalMonths * 100) / 100;
   const anchorPrice = anchorPeriodPrice(frequency, intervalMonths);
   // cadencePrice round-trips through the rounded monthly figure (e.g. a $94
@@ -321,11 +330,6 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
     ? Math.round((anchorPrice - cadencePrice - manualDiscountPerInterval(frequency, intervalMonths)) * 100) / 100
     : 0;
   const savings = rawSavings >= SAVINGS_ROUNDING_NOISE ? rawSavings : 0;
-  // True daily rate: annual cost / 365 (monthly * 12 / 365).
-  // No day-rate on a suppressed-total (bundle) card: it derives from the
-  // hidden combined monthly, so it would re-expose the plan total in a
-  // different unit (codex #3128 r1).
-  const dayPrice = quoteRequired || suppressCombinedTotal || monthly == null ? null : Math.round((Number(monthly) * 12 / 365) * 100) / 100;
   // Applications-per-year count — only when unambiguous. Feeds the anchor
   // math below; the count itself renders only in the per-row sub-label
   // (owner 2026-07-23: no "N applications per year included" headline line).
@@ -710,9 +714,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
       ) : null}
 
       {quoteRequired && quoteReason ? (
-        <div style={{ fontSize: 15, color: W.noticeText, marginTop: 12, lineHeight: 1.5, fontWeight: 700 }}>
-          {quoteReason}
-        </div>
+        <div style={{ fontSize: 15, color: W.noticeText, marginTop: 12, lineHeight: 1.5, fontWeight: 700 }}>{quoteReason}</div>
       ) : null}
 
       {/* The standalone row is the fallback for cards the savings stack can't
@@ -755,15 +757,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
         </div>
       ) : null}
 
-      {dayPrice && !showLowConfidenceRange ? (
-        <div style={{ fontSize: 15, color: CUSTOMER_SURFACE.muted, marginTop: 8, lineHeight: 1.5 }}>
-          {((dayPrice <= DAY_LINE_COMPARISON_MAX && wording?.dayLineByKey?.[billingKey])
-            || wording?.dayLine
-            || DEFAULT_WORDING.dayLine
-          ).replace('{amount}', fmtMoney(dayPrice))}
-        </div>
-      ) : null}
-
+      {suppressCombinedTotal || showLowConfidenceRange ? null : <DayLine frequency={frequency} billingKey={billingKey} wording={wording} />}
       {/* The misting plan's refill line (owner 2026-10-30, item D): the refill price is billed per fill, beside the plan, so it
           states itself under the price. Null for every other service, so their cards are unchanged. */}
       {mistingRefillLine(refill) ? (

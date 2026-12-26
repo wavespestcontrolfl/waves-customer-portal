@@ -16,7 +16,7 @@ vi.mock('../native/platform', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, isNativeApp: () => nativeShare.native };
 });
-import { ReturnVisitStrip } from './EstimateViewPage';
+import { ReturnVisitStrip } from '../components/estimate/ReturnVisitStrip';
 
 afterEach(() => cleanup());
 beforeEach(() => { nativeShare.share.mockClear(); nativeShare.can = false; nativeShare.native = false; });

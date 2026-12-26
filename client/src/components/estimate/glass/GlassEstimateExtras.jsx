@@ -69,26 +69,19 @@ export function GlassFrequencyPills({ frequencies, selected, onChange, disabled 
   );
 }
 
-/**
- * Fetch for the curated Google-review pool — same endpoint the reviews card
- * uses (/api/reviews/featured). `enabled` gates the request so non-glass
- * renders never pay for it; returns [] until loaded or on failure so
- * callers can just render nothing.
- */
-export function useFeaturedReviews(enabled, limit = 12) {
+// The curated Google-review pool; [] until it loads or when it fails, so callers render nothing.
+function useFeaturedReviews(limit) {
   const [reviews, setReviews] = useState([]);
   useEffect(() => {
-    if (!enabled) return undefined;
     let cancelled = false;
     fetch(`${API_BASE}/reviews/featured?limit=${limit}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('reviews fetch failed'))))
       .then((body) => {
-        if (cancelled) return;
-        setReviews((body?.reviews || []).filter((x) => x?.text && !x.fallback));
+        if (!cancelled) setReviews((body?.reviews || []).filter((x) => x?.text && !x.fallback));
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [enabled, limit]);
+  }, [limit]);
   return reviews;
 }
 
@@ -109,8 +102,8 @@ function tickerQuotes(reviews) {
  * above the price card. Renders nothing without at least 3 usable quotes
  * (a 1-quote "marquee" reads as filler, not proof).
  */
-export function GlassProofStrip({ reviews }) {
-  const quotes = tickerQuotes(reviews || []);
+export function GlassProofStrip() {
+  const quotes = tickerQuotes(useFeaturedReviews(12));
   if (quotes.length < 3) return null;
   const items = quotes.map((q, i) => (
     <span key={`${q.name}-${i}`} className="gc-proof-item">

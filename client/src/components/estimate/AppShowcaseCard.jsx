@@ -16,7 +16,6 @@ import { GLASS_COPY } from '../../lib/estimate-glass-copy';
 import { isNativeApp } from '../../native/platform';
 import { W } from './tokens';
 
-
 const APP_STORE_URL = import.meta.env.VITE_IOS_APP_URL
   || 'https://apps.apple.com/us/app/waves-pest-control/id6782775654';
 const PLAY_STORE_URL = import.meta.env.VITE_ANDROID_APP_URL
@@ -63,6 +62,22 @@ function StoreBadge({ url, label, children }) {
 // under the app line) — one badge source, no duplicated SVGs.
 export { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL };
 
+// Two Android-style phones, two different in-app screens (owner 2026-07-07): the home
+// dashboard up front, the Billing & Auto Pay screen behind.
+const PHONES = [
+  { src: '/images/app/app-dashboard-glass.webp', alt: 'Waves app home screen with your plan, balance, and next visit', className: 'gc-phone gc-phone--android' },
+  { src: '/images/app/app-billing-glass.webp', alt: 'Waves app Billing screen with Auto Pay, saved card, and payment history', className: 'gc-phone gc-phone--android gc-phone--b' },
+];
+
+function AppPhone({ src, alt, className }) {
+  return (
+    <figure className={className}>
+      <span className="gc-phone-cam" aria-hidden="true" />
+      <img src={src} width="780" height="1688" loading="lazy" alt={alt} />
+    </figure>
+  );
+}
+
 // onBookToday: scroll-to-booking callback — the "Book today!" CTA renders
 // only when the page can actually self-book (omitted on accepted/terminal
 // and review-before-booking states).
@@ -93,29 +108,7 @@ export default function AppShowcaseCard({ onBookToday = null }) {
       <div className="gc-app-visual">
         <div className="gc-av-left">
           <div className="gc-av-glow" aria-hidden="true" />
-          {/* Two Android-style phones, two different in-app screens
-              (owner 2026-07-07): the home dashboard up front, the
-              Billing & Auto Pay screen behind. */}
-          <figure className="gc-phone gc-phone--android">
-            <span className="gc-phone-cam" aria-hidden="true" />
-            <img
-              src="/images/app/app-dashboard-glass.webp"
-              width="780"
-              height="1688"
-              loading="lazy"
-              alt="Waves app home screen with your plan, balance, and next visit"
-            />
-          </figure>
-          <figure className="gc-phone gc-phone--android gc-phone--b">
-            <span className="gc-phone-cam" aria-hidden="true" />
-            <img
-              src="/images/app/app-billing-glass.webp"
-              width="780"
-              height="1688"
-              loading="lazy"
-              alt="Waves app Billing screen with Auto Pay, saved card, and payment history"
-            />
-          </figure>
+          {PHONES.map((phone) => <AppPhone key={phone.src} {...phone} />)}
         </div>
         <div className="gc-av-right">
           <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em', color: W.navyDeep }}>

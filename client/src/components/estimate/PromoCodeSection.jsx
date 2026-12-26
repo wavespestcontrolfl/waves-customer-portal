@@ -133,37 +133,10 @@ function AppliedPromoCard({ applied, cardRef, nextStep, staffView }) {
   );
 }
 
-export default function PromoCodeSection({ promoCode, submitCode, staffView = false, nextStep = null }) {
-  const [view, setView] = useState(promoCode || null);
+function PromoCodeForm({ kind, submitCode, staffView, cardRef, onAccepted }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [justApplied, setJustApplied] = useState(false);
-  const cardRef = useRef(null);
-
-  // Fire Waves's existing celebration burst once after a fresh in-session apply
-  // (never on page reload or an already-applied estimate). Isolated: visual only.
-  useEffect(() => {
-    if (!justApplied || !view?.applied) return undefined;
-    const trigger = () => {
-      try {
-        const { cx, cy } = confettiOriginFor(cardRef.current);
-        fireGlassConfetti(cx, cy);
-      } catch { /* visual only */ }
-    };
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      const frame = window.requestAnimationFrame(trigger);
-      return () => window.cancelAnimationFrame(frame);
-    }
-    trigger();
-    return undefined;
-  }, [justApplied, view?.applied?.code]);
-
-  if (!view) return null;
-  if (view.applied) {
-    return <AppliedPromoCard applied={view.applied} cardRef={cardRef} nextStep={nextStep} staffView={staffView} />;
-  }
-  if (!view.canEnter) return null;
 
   const onSubmit = async (event) => {
     event.preventDefault();
@@ -175,8 +148,7 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
       const result = await submitCode(typed);
       if (result?.ok && result.promoCode) {
         blurActiveElement();
-        if (result.promoCode.applied) setJustApplied(true);
-        setView(result.promoCode);
+        onAccepted(result.promoCode);
       } else {
         setError(REFUSALS[result?.error] || FALLBACK);
       }
@@ -189,7 +161,6 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
 
   // Apply does nothing while a request runs, in a staff preview, or with no text.
   const idle = busy || staffView || !code.trim();
-  const kind = codeKindLabel(view);
 
   return (
     <section ref={cardRef} data-section="promo-code" style={estimateCard()}>
@@ -228,5 +199,48 @@ export default function PromoCodeSection({ promoCode, submitCode, staffView = fa
       {staffView ? <p style={{ ...body, fontSize: 14, marginTop: 8 }}>Staff view. Customers enter their code here.</p> : null}
       {error ? <p role="alert" style={{ ...body, fontSize: 14, marginTop: 8, color: W.red }}>{error}</p> : null}
     </section>
+  );
+}
+
+export default function PromoCodeSection({ promoCode, submitCode, staffView = false, nextStep = null }) {
+  const [view, setView] = useState(promoCode || null);
+  const [justApplied, setJustApplied] = useState(false);
+  const cardRef = useRef(null);
+
+  // Fire Waves's existing celebration burst once after a fresh in-session apply
+  // (never on page reload or an already-applied estimate). Isolated: visual only.
+  useEffect(() => {
+    if (!justApplied || !view?.applied) return undefined;
+    const trigger = () => {
+      try {
+        const { cx, cy } = confettiOriginFor(cardRef.current);
+        fireGlassConfetti(cx, cy);
+      } catch { /* visual only */ }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const frame = window.requestAnimationFrame(trigger);
+      return () => window.cancelAnimationFrame(frame);
+    }
+    trigger();
+    return undefined;
+  }, [justApplied, view?.applied?.code]);
+
+  if (!view) return null;
+  if (view.applied) {
+    return <AppliedPromoCard applied={view.applied} cardRef={cardRef} nextStep={nextStep} staffView={staffView} />;
+  }
+  if (!view.canEnter) return null;
+
+  return (
+    <PromoCodeForm
+      kind={codeKindLabel(view)}
+      submitCode={submitCode}
+      staffView={staffView}
+      cardRef={cardRef}
+      onAccepted={(promoCode) => {
+        if (promoCode.applied) setJustApplied(true);
+        setView(promoCode);
+      }}
+    />
   );
 }
