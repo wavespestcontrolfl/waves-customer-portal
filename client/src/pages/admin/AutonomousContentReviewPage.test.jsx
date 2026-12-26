@@ -334,25 +334,20 @@ describe('impact at a glance', () => {
     return view;
   };
 
-  it('opens with a headline and one split bar in place of four bare numbers', async () => {
-    impact({ items: [page('a', 'improved')],
-      totals: { tracked: 170, verdicts: { improved: 100, neutral: 9, regressed: 3, insufficient_data: 27 }, window_clicks: 1234 } });
-    const { container } = await open();
-    expect(await screen.findByText('100 of 170 pages improved')).toBeTruthy();
-    expect(screen.getByText(/1,234 clicks/)).toBeTruthy();
-    // Every page tracked is in one of the four parts: 170 - 100 - 9 - 3 = 58.
-    expect([...container.querySelectorAll('li')].map((node) => node.textContent.replace(/\s+/g, ' ').trim()))
-      .toEqual(['Improved 100', 'No change 9', 'Worse 3', 'Not enough data 58']);
-    expect(container.textContent).not.toMatch(/Articles tracked|Regressed|measured windows|Proof of ranking/);
-  });
-
-  // The stored verdict weighs position and clicks together: a page can earn
-  // "improved" on clicks while its position fell. No word may claim a position move.
-  it('names the overall verdict, never a move in Google position', async () => {
+  it('opens with its charts, over the list of pages', async () => {
+    const original = fetch.getMockImplementation();
     impact({ items: [page('a', 'improved')], totals: { tracked: 1, verdicts: { improved: 1 } } });
-    const { container } = await open();
-    expect(await screen.findByText('1 of 1 page improved')).toBeTruthy();
-    expect(container.textContent).not.toMatch(/moved up|Higher|Lower|Google position/);
+    const withImpact = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/admin/content/charts')
+      ? Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({
+        unit: 'month', unfinished: true, buckets: [{ start: '2026-12-01', end: '2026-12-26', clicks: 1234 }],
+        after: { posts: 170, improved: 100, neutral: 9, regressed: 3 }, posts: [{ url: 'x', title: 'Example post', clicks: 617 }],
+      }) }) : (url.includes('/autonomous/impact') ? withImpact : original)(url, opts));
+    await open();
+    expect(await screen.findByText('1,234 clicks')).toBeTruthy();
+    expect(screen.getByText('100 of 170 posts improved')).toBeTruthy();
+    expect(screen.getByText('The top post brings 50% of clicks')).toBeTruthy();
+    expect(screen.getByText('Example page a')).toBeTruthy();
   });
 
   it('a page says its verdict in plain words: no stored code, hour, bucket or footnote', async () => {

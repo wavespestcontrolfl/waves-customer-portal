@@ -4,14 +4,16 @@ import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
   fireEvent,
-  render,
+  render as mount,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import ReviewVelocityEngine, { decisionLine } from "./ReviewVelocityEngine";
 
+const render = (ui) => mount(ui, { wrapper: MemoryRouter });
 const response = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -34,6 +36,12 @@ const customer = {
   eligibilityReasons: [],
 };
 
+const charts = {
+  unit: "month", unfinished: true, buckets: [{ start: "2026-11-01", end: "2026-11-30", reviews: 2 }, { start: "2026-12-01", end: "2026-12-26", reviews: 4 }],
+  steps: { sent: 12, opened: 6, rated: 4, reviewed: 3 }, texts: [{ key: null, sent: 12, reviewed: 3 }],
+  offices: [{ id: "sarasota", name: "Sarasota", reviews: 4 }, { id: "venice", name: "Venice", reviews: 2 }],
+};
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -41,18 +49,15 @@ afterEach(() => {
 });
 
 it("shows review code scans by office and badge once the counting rows exist, and card scans from the first scan on", async () => {
-  const analytics = { funnel: {}, googleByLocation: [], byChannel: [{ channel: "sms", sent: 5, reviewed: 1 }], byTemplate: [], velocity: [] };
   let reviewCodeScans = null;
   let cardScans = { cards: 336, scans: 0, windowScans: 0, days: 90 };
   vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
-    String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans, cardScans } : { customers: [], items: [] },
+    String(input).includes("outreach-analytics") ? { reviewCodeScans, cardScans } : { customers: [], items: [] },
   ))));
   const { unmount } = render(<ReviewVelocityEngine />);
-  expect(await screen.findByText("Offices")).toBeInTheDocument();
+  expect(await screen.findByText("To ask")).toBeInTheDocument();
   // Cards that were never scanned and codes that are not counted yet show no figure.
   expect(screen.queryByText(/scans/i)).toBeNull();
-  // One channel is the whole of "Sent": no split is drawn. Counts nobody acts on and the copy of Activity are gone.
-  expect(screen.queryByText(/^(Text|Cadences|Queued|Win-back|Recent|Pipeline)$/)).toBeNull();
   unmount();
 
   reviewCodeScans = { days: 90, scans: 3, offices: [{ name: "Parrish", scans: 3 }, { name: "Venice", scans: 0 }], badges: [{ tech: "sample", scans: 1 }] };
@@ -63,28 +68,6 @@ it("shows review code scans by office and badge once the counting rows exist, an
   expect(screen.getByText("Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
   expect(screen.getByText("Card scans, last 90 days").nextElementSibling).toHaveTextContent(/^1$/);
   expect(screen.getByText("4 all-time")).toBeInTheDocument();
-});
-
-it("the weekly chart draws every week of the 90 days, one without a review as a zero, on the server's calendar day", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-12-24T14:00:00.000Z"));
-  // The server sends only the weeks that had a review, each as its Monday at midnight UTC.
-  const velocity = [{ week: "2026-11-30T00:00:00.000Z", reviews: 3 }, { week: "2026-12-14T00:00:00.000Z", reviews: 1 }];
-  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
-    String(input).includes("outreach-analytics") ? { window: 90, funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity } : { customers: [], items: [] },
-  ))));
-  render(<ReviewVelocityEngine />);
-  const bars = await screen.findAllByRole("img", { name: /^Week of / });
-  // Sep 25 is 90 days back, so the first bar is its week: 14 bars, a week apart, through this week.
-  expect(bars).toHaveLength(14);
-  expect(bars[0]).toHaveAccessibleName("Week of Sep 21: 0 reviews");
-  expect(bars.slice(-4).map((bar) => bar.getAttribute("aria-label"))).toEqual([
-    "Week of Nov 30: 3 reviews", "Week of Dec 7: 0 reviews", "Week of Dec 14: 1 review", "Week of Dec 21: 0 reviews",
-  ]);
-  // A week without a review draws no bar. The first and the last week are named under the chart.
-  expect(bars.slice(-4).map((bar) => bar.querySelector("rect").getAttribute("height"))).toEqual(["70", "0", "23", "0"]);
-  expect(screen.getByText("Sep 21")).toBeInTheDocument();
-  expect(screen.getByText("Dec 21")).toBeInTheDocument();
 });
 
 it("tells the page whose login it is, and the Never asked list refuses any login but the owner's", async () => {
@@ -149,54 +132,33 @@ it("a row flags a low last rating and says how often the customer was asked", as
   expect(screen.getByText("Jordan Fine").closest("tr")).not.toHaveTextContent(/Low rating|happy|Asked/);
 });
 
-describe("Outreach dashboard when only the analytics read fails", () => {
-  it("shows the failure with a Retry and dashes, never zeros, while candidates stay usable", async () => {
-    let analyticsDown = true;
-    const fetch = vi.fn(async (url) => {
+describe("the Requests page", () => {
+  it("shows a failed scans read with a Retry, while the charts and To ask stay usable", async () => {
+    let scansDown = true;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
       const path = String(url);
-      if (path.includes("outreach-candidates")) {
-        return response({ customers: [customer], reviewSequencesEnabled: true });
-      }
-      if (path.includes("outreach-analytics")) {
-        return analyticsDown
-          ? response({ error: "Synthetic analytics outage" }, 503)
-          : response({
-              funnel: { sent: 12, reviewed: 3, conversionRate: 25 },
-              googleByLocation: [{ locationId: "sarasota", reviews: 4 }],
-              byChannel: [{ channel: "sms", sent: 12, reviewed: 3 }, { channel: "email", sent: 4, reviewed: 0 }],
-              byTemplate: [{ templateKey: "day0_ask_tech_voice", sent: 9, reviewed: 3 }, { templateKey: null, sent: 3, reviewed: 0 }],
-              velocity: [],
-            });
-      }
+      if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
+      if (path.includes("/reviews/charts")) return response(charts);
+      if (path.includes("outreach-analytics")) return scansDown ? response({ error: "Synthetic outage" }, 503) : response({});
       return response({ items: [] });
-    });
-    vi.stubGlobal("fetch", fetch);
-
+    }));
     render(<ReviewVelocityEngine />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Outreach numbers could not be loaded: Synthetic analytics outage");
-    const landed = screen.getByText("Reviews, last 90 days").parentElement;
-    expect(landed).toHaveTextContent("—");
-    // The asks and the offices show a dash too: an unread number is never drawn as zero.
-    const asks = screen.getByRole("list", { name: "Asks" });
-    expect(within(asks).getAllByText("—")).toHaveLength(4);
-    expect(asks).not.toHaveTextContent("0");
-    expect(screen.getByText("Sarasota").parentElement).toHaveTextContent("—");
-    expect(screen.getByText("To ask").parentElement).toHaveTextContent("1");
-
-    analyticsDown = false;
+    expect(alert).toHaveTextContent("Scans could not be loaded: Synthetic outage");
+    expect(await screen.findByText("4 new reviews in December, the most of these 2 months")).toBeInTheDocument();
+    expect(screen.getByText("25% of asks go to Google")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("To ask").parentElement).toHaveTextContent("1"));
+    scansDown = false;
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(screen.getByText("Reviews, last 90 days").parentElement).toHaveTextContent("4");
-    // The asks read as bars on the scale of what was sent, each with its figure.
-    const loaded = within(screen.getByRole("list", { name: "Asks" })).getAllByRole("listitem");
-    expect(loaded.map((row) => row.textContent)).toEqual(["Sent12", "Opened0", "Rated0", "Went to Google3 · 25%"]);
-    expect(screen.getByText("Text").parentElement).toHaveTextContent("12 sent · 25%");
-    expect(screen.getByText("Email").parentElement).toHaveTextContent("4 sent · 0%");
-    // A template is named in readable words, never by its stored key.
-    const templates = within(screen.getByRole("list", { name: "Templates" })).getAllByRole("listitem");
-    expect(templates.map((row) => row.textContent)).toEqual(["Day 0 ask tech voice9 sent · 33%", "Standard3 sent · 0%"]);
-    expect(screen.getByText("Sarasota").parentElement).toHaveTextContent("4 reviews");
+  });
+
+  it("a tap on an office opens the customers to ask", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => response(String(url).includes("/reviews/charts") ? charts : { customers: [], items: [] })));
+    const onOpenPipeline = vi.fn();
+    render(<ReviewVelocityEngine onOpenPipeline={onOpenPipeline} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Venice/ }));
+    expect(onOpenPipeline).toHaveBeenCalled();
   });
 });
 
@@ -485,8 +447,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
         });
       }
       if (path.includes("outreach-analytics")) {
-        return response({ funnel: { sent: 2, reviewed: 1, conversionRate: 50 }, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] });
+        return response({});
       }
+      if (path.includes("/reviews/charts")) return response(charts);
       return response({ items: [] });
     });
     vi.stubGlobal("fetch", fetchSpy);
@@ -497,10 +460,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return <ReviewVelocityEngine view={view} onOpenPipeline={() => setView("pipeline")} />;
     }
     render(<Engine />);
-    await screen.findByText("Offices");
 
-    // Clicking Venice GBP card navigates to Pipeline filtered to Venice only.
-    fireEvent.click(screen.getByText("Venice"));
+    // Clicking the Venice bar navigates to Pipeline filtered to Venice only.
+    fireEvent.click(await screen.findByText("Venice"));
     expect(await screen.findByText("Jordan Venice")).toBeInTheDocument();
     expect(screen.queryByText("Taylor Example")).toBeNull();
 
