@@ -265,6 +265,16 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
     });
     expect(second).toEqual({ status: 'skipped', reason: 'already_synced', propertyId: 'prop-1' });
+
+    // A later tree and shrub quote with easy access clears an older quote's extra minutes, on the row and when it is read back.
+    for (const [estimateId, access, minutes] of [['est-2', 'difficult', 15], ['est-3', 'easy', 0]]) {
+      await syncPropertySizingFromEstimate(mockConn, {
+        customerId: 'cust-1', estimateId, estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
+        estimateData: { ...estData, engineRequest: { options: { treeShrubAccess: access } } },
+      });
+      expect(prop.service_area_measurements.estimateSizing.shrubAccessMinutes).toBe(minutes);
+      expect(sizingFromPropertyRow(prop).shrubAccessMinutes).toBe(minutes);
+    }
   });
 
   test('saveAreaMeasurements preserves existing same-address estimateSizing after a tech area edit', async () => {
