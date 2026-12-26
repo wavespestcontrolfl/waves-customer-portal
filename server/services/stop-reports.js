@@ -69,10 +69,14 @@ async function stopVisits(visitId, conn) {
 async function joinStop({ record, notes, payLinkOwed, alreadyTold }, conn) {
   if (!oneTextPerStopLive() || record.status !== 'completed' || !customerReport(notes)) return alreadyTold;
   try {
+    // No report link of its own (its token was not made): the other reports cannot list it, so its text and retry stay as they are.
+    const listable = await conn('service_records').where({ id: record.id, report_template_version: 'service_report_v1' }).whereNotNull('report_view_token').first('id');
+    if (!listable) return alreadyTold;
     const { others } = await stopVisits(record.scheduled_service_id, conn);
     const told = others.find(({ report }) => report && customerReport(report.notes) && TOLD.includes(report.notes.completionSmsStatus));
     if (!told) return alreadyTold;
-    const patch = { [LINK]: told.report.id };
+    // The stop's first text, also when this one was found through a later text of the same stop (a bill with its pay link).
+    const patch = { [LINK]: told.report.notes[LINK] || told.report.id };
     await conn('service_records').where({ id: record.id })
       .update({ structured_notes: conn.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]) });
     record.structured_notes = { ...parseJsonObject(record.structured_notes), ...patch };

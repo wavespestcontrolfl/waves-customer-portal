@@ -130,7 +130,7 @@ const recordOf = (visitId) => mockPg('service_records').where({ scheduled_servic
 const texts = () => sendCustomerMessage.mock.calls.filter(([m]) => m.purpose === 'service_completion').map(([m]) => m.appointmentId);
 
 postgres('two or more services finished at one stop', () => {
-  const { otherServices, sameStopPayload } = require('../services/stop-reports');
+  const { joinStop, otherServices, sameStopPayload } = require('../services/stop-reports');
   beforeAll(() => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 6 } });
@@ -193,6 +193,34 @@ postgres('two or more services finished at one stop', () => {
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(1);
     expect(texts()).toEqual([f.ids.pest, f.ids.lawn]);
     expect(await listed(f, 'pest')).toEqual([await linkTo(f, 'lawn')]);
+  }));
+
+  test('finished out of order with a pay link text in between: every report stays linked after the gate goes off', () => withStop(['lawn', 'pest', 'mosquito'], { lawn: { price: 89 } }, async (f) => {
+    await finish(f, 'pest');
+    await finish(f, 'lawn');
+    await finish(f, 'mosquito');
+    expect(texts()).toEqual([f.ids.pest, f.ids.lawn]);
+    delete process.env.GATE_ONE_TEXT_PER_STOP;
+    expect(await listed(f, 'pest')).toEqual([await linkTo(f, 'lawn'), await linkTo(f, 'mosquito')]);
+    expect(await listed(f, 'lawn')).toEqual([await linkTo(f, 'pest'), await linkTo(f, 'mosquito')]);
+    expect(await listed(f, 'mosquito')).toEqual([await linkTo(f, 'lawn'), await linkTo(f, 'pest')]);
+  }));
+
+  test('a later service with no report link is never quiet, so its missing link still stops the closeout for a retry', () => withStop(['pest', 'lawn'], {}, async (f) => {
+    await finish(f, 'pest');
+    delete process.env.GATE_ONE_TEXT_PER_STOP;
+    await finish(f, 'lawn');
+    process.env.GATE_ONE_TEXT_PER_STOP = 'true';
+    const covered = async () => {
+      const record = await recordOf(f.ids.lawn);
+      return joinStop({ record, notes: record.structured_notes, payLinkOwed: false, alreadyTold: false }, mockPg);
+    };
+    const { report_view_token: token } = await recordOf(f.ids.lawn);
+    await mockPg('service_records').where({ scheduled_service_id: f.ids.lawn }).update({ report_view_token: null });
+    expect(await covered()).toBe(false);
+    expect((await recordOf(f.ids.lawn)).structured_notes.stopTextOnServiceRecordId).toBeUndefined();
+    await mockPg('service_records').where({ scheduled_service_id: f.ids.lawn }).update({ report_view_token: token });
+    expect(await covered()).toBe(true);
   }));
 
   test('no text went out for the first service: the second still sends its own', () => withStop(['pest', 'lawn'], {}, async (f) => {
