@@ -474,7 +474,7 @@ export function AuthProvider({ children }) {
       // to /login with nothing scheduled to bring it back. An already-loaded
       // session keeps its data; startup stays on the checking screen (which
       // surfaces `error`) and retries with capped backoff.
-      setError('Unable to reach the server. Your saved session will resume once you’re back online.');
+      setError('Can’t reach Waves. We’ll keep trying.');
       // Post-login calls (verifyCode/switchProperty) arrive with loading
       // already false — flip it back so ProtectedRoute holds the checking
       // card during the retry instead of bouncing the valid session to

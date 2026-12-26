@@ -85,6 +85,21 @@ it('keeps the lock and offers the phone code sign-in when Face ID cannot run', a
   expect(localStorage.getItem('waves_refresh_token')).toBeNull();
 });
 
+it('says when the check failed, by the phone\'s own name for it, and clears it on the next try', async () => {
+  const { authenticateBiometric } = await import('../native/biometric');
+  authenticateBiometric.mockImplementationOnce(async () => false);
+  render(<BiometricGate><div>Private account details</div></BiometricGate>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Face ID didn’t work. Try again.');
+  fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  cleanup();
+
+  platformState.platform = 'android';
+  authenticateBiometric.mockImplementationOnce(async () => false);
+  render(<BiometricGate><div>Private account details</div></BiometricGate>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Phone unlock didn’t work. Try again.');
+});
+
 it('uses platform-accurate lock copy on Android instead of hardcoding Face ID', () => {
   platformState.platform = 'android';
   render(
