@@ -156,9 +156,7 @@ function rainAfterHoursFor(serviceTypes) {
 const LAWN_24H_EXCLUDED_KEYS = new Set([
   'lawn_soil_test',
   'lawn_granular',
-  'dethatching',
   'plugging',
-  'top_dressing',
   'area_addon_fire_ant_yard',
   'area_addon_bed_pre_emergent',
 ]);

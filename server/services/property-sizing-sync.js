@@ -4,7 +4,7 @@
  * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
  *
  * Copies saved estimate property measurements (homeSqFt, groundSqFt, turfSqFt, bedSqFt,
- * atticSqFt, mosquitoSqFt, palmCount, treeCount, baitStations) into the JSONB column
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount, shrubAccessMinutes, baitStations) into the JSONB column
  * `customer_properties.service_area_measurements.estimateSizing` keyed by
  * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
  * reviewed `areas`, or `fertilizerMap`.
@@ -30,6 +30,7 @@ const BOUNDS = Object.freeze({
   palmCount: [1, 500],
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
+  shrubAccessMinutes: [0, 60], // 0 = easy access, which clears an older quote's extra minutes
   baitStations: [1, 80],
   visitPerimeterFt: [40, 20000],
 });
@@ -52,7 +53,7 @@ function parseJsonObject(raw) {
 function boundedInt(val, [min, max]) {
   if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return null;
+  if (!Number.isFinite(n) || n < 0) return null;
   const rounded = Math.round(n);
   return rounded >= min && rounded <= max ? rounded : null;
 }
@@ -108,6 +109,14 @@ function measuredPerimeters(inputs, profiles) {
   if ([...inputs, ...profiles].some((source) => /condo/i.test(source.propertyType || '') || source.unitScoped === true)) return [];
   return [...inputs.flatMap((source) => [source.perimeterLF, source.perimeterLf]),
     ...profiles.filter((source) => source.perimeterSource === 'property_perimeter').map((source) => source.perimeter)];
+}
+
+// The routine palms and the extra minutes for getting around the beds that a tree and shrub quote was priced with.
+function quotedShrubVisit(data, engineInputs) {
+  const line = [data.result?.lineItems, data.engineResult?.lineItems].flatMap((lines) => lines || []).find((row) => row?.service === 'tree_shrub');
+  const asked = engineInputs.map((input) => input.services?.treeShrub).find(isObj);
+  const access = line?.access || data.engineRequest?.options?.treeShrubAccess || (asked && (asked.access || 'easy'));
+  return { palmCounts: [line?.palmCount, asked?.palmCount], accessMinutes: require('./pricing-engine/constants').TREE_SHRUB.accessMinutes[access] };
 }
 
 function quotedBaitStations(data) {
@@ -174,13 +183,16 @@ function extractEstimateSizing(estimateData) {
     draftEng.mosquitoTreatableSqFt, draftEng.treatableSqFt, reqProf.mosquitoTreatableSqFt,
     prop.mosquitoTreatableSqFt, resProp.mosquitoTreatableSqFt, engProp.mosquitoTreatableSqFt,
   ]);
+  const shrubVisit = quotedShrubVisit(data, [eng, engSingle, draftEng, inp]);
   setBoundedField(out, 'palmCount', [
-    inp.palmCount, eng.palmCount, draftEng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
+    ...shrubVisit.palmCounts, inp.palmCount, eng.palmCount, draftEng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
   ]);
   setBoundedField(out, 'palmTreatmentCount', [quotedPalmTreatmentCount(data, inp, eng, draftEng)]);
   setBoundedField(out, 'treeCount', [
     inp.treeCount, eng.treeCount, draftEng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
   ]);
+
+  setBoundedField(out, 'shrubAccessMinutes', [shrubVisit.accessMinutes]);
 
   return Object.keys(out).length ? out : null;
 }
@@ -230,6 +242,8 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const treeCount = boundedInt(est.treeCount, BOUNDS.treeCount);
   if (treeCount !== null) out.treeCount = treeCount;
+
+  setBoundedField(out, 'shrubAccessMinutes', [est.shrubAccessMinutes]);
 
   return Object.keys(out).length ? out : null;
 }
@@ -652,7 +666,10 @@ async function attachBaitFacts(conn, rows, rowMeta) {
     const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
     return [
       await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
-      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds)
+        // Bait booked as its own visit, or inside another one.
+        .where((q) => q.where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+          .orWhereIn('scheduled_services.id', c('scheduled_service_addons').where('service_name', 'ilike', '%rodent%bait%').select('scheduled_service_id')))
         .whereNotIn('scheduled_services.status', NOT_DONE),
       sameDays: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
         .whereNotIn('scheduled_services.status', NOT_DONE) },
@@ -683,14 +700,61 @@ function baitVisitBeside(visit, day, beside) {
 }
 
 /**
+ * The services booked inside each visit (`scheduled_service_addons`), as visits of their own at the same home and day, so each one is
+ * sized and planned by the rules its own visit would have (owner 2026-12-26).
+ */
+async function readAddOnVisits(conn, rows) {
+  const visits = rows.filter((row) => row && isBooked(row.id) && !row.property_sizing?.addOnVisits);
+  if (!visits.length) return [];
+  const lines = await savepointRead(conn, (c) => c('scheduled_service_addons').whereIn('scheduled_service_id', [...new Set(visits.map((row) => row.id))])
+    .orderBy('id').select('scheduled_service_id', 'service_name', 'recurring_pattern'));
+  // One visit can be here twice: as booked, and as the visit being moved.
+  return visits.flatMap((visit) => lines.filter((line) => String(line.scheduled_service_id) === String(visit.id)).map((line) => {
+    const { property_sizing: _sizing, notes: _notes, is_callback: _callback, followup_included: _followUp, ...place } = visit;
+    return { visit, addOn: { ...place, service_type: line.service_name, ...(line.recurring_pattern ? { recurring_pattern: line.recurring_pattern } : {}) } };
+  }));
+}
+
+// They ride on the visit's sizing, the one field every copy of a route stop keeps.
+function putAddOnsOnVisits(found) {
+  for (const { visit, addOn } of found) {
+    const inside = [visit, ...found.filter((other) => other.visit === visit).map((other) => other.addOn)];
+    if (isRodentBait(addOn.service_type) && inside.some((line) => isPest(line.service_type || ''))) addFacts(addOn, { baitPestInside: true });
+  }
+  for (const { visit, addOn } of found) {
+    const { service_type, is_recurring, is_new_visit, recurring_pattern, property_sizing } = addOn;
+    addFacts(visit, { addOnVisits: [...(visit.property_sizing?.addOnVisits || []), { service_type, is_recurring, is_new_visit, recurring_pattern, property_sizing }] });
+    if (isRodentBait(visit.service_type || '') && isPest(service_type)) addFacts(visit, { baitPestInside: true });
+  }
+}
+
+/** The services inside each visit, without home sizes: for reads that plan every visit at its flat time (fail-open). */
+async function attachAddOnVisits(conn, rows) {
+  if (!conn || !Array.isArray(rows) || !rows.length) return rows;
+  try {
+    putAddOnsOnVisits(await readAddOnVisits(conn, rows));
+  } catch (err) {
+    logger.warn(`[property-sizing-sync] add-on load failed code=${errCode(err)}`);
+  }
+  return rows;
+}
+
+/**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
  * Matches `row.property_id` first, then stamped `service_address_*`, else primary;
  * customerless live holds and unsized fields fill from `source_estimate_id`.
+ * The services booked inside a visit are sized with it and ride on `property_sizing.addOnVisits`.
  */
 async function attachPropertySizing(conn, rows) {
   if (!conn || !Array.isArray(rows) || !rows.length) return rows;
-  const initialUnsized = new Set(rows.filter((r) => r && !r.property_sizing));
-  const customerPending = rows.filter(
+  const unsized = rows.filter((r) => r && !r.property_sizing);
+  const addOns = await readAddOnVisits(conn, rows).catch((err) => {
+    logger.warn(`[property-sizing-sync] add-on load failed code=${errCode(err)}`);
+    return [];
+  });
+  const pending = [...rows, ...addOns.map(({ addOn }) => addOn)];
+  const initialUnsized = new Set([...unsized, ...addOns.map(({ addOn }) => addOn)]);
+  const customerPending = pending.filter(
     (r) => initialUnsized.has(r) && r.customer_id != null && String(r.customer_id).trim() !== '',
   );
   try {
@@ -702,7 +766,7 @@ async function attachPropertySizing(conn, rows) {
       customerById = indexes.customerById;
       for (const row of customerPending) rowMeta.set(row, attachSizingToRow(row, indexes));
     }
-    const estimateFallbackPending = rows.filter(
+    const estimateFallbackPending = pending.filter(
       (r) => initialUnsized.has(r) && r.source_estimate_id != null && String(r.source_estimate_id).trim() !== '',
     );
     if (estimateFallbackPending.length) {
@@ -714,6 +778,7 @@ async function attachPropertySizing(conn, rows) {
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
+  putAddOnsOnVisits(addOns);
   return rows;
 }
 
@@ -722,6 +787,7 @@ module.exports = {
   sizingFromPropertyRow,
   syncPropertySizingFromEstimate,
   attachPropertySizing,
+  attachAddOnVisits,
   baitVisitBeside,
   _internals: { BOUNDS, boundedInt, parseJsonObject, sameEstimateAddress, sizingValuesEqual },
 };

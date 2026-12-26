@@ -410,6 +410,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
       select: dayStopSelect(conn),
     }).whereRaw('(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())');
     annotateStopsWithRamp(stops, techRampMap);
+    await require('../property-sizing-sync').attachAddOnVisits(conn, stops);
     const unallocated = stops.filter(stop => !techs.some(tech => tech.id === stop.technician_id));
     const closed = blackouts.dates.has(date);
     const byTech = techs.map(tech => {

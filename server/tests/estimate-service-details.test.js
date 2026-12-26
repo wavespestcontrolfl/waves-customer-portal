@@ -330,7 +330,7 @@ describe('lawn_care guide (revised prep & service guide)', () => {
     expect(lawn.faq.map((f) => f.q)).toEqual([
       'Will my lawn be weed-free?', 'Can you fix thin grass under my trees?', 'What if you’re not sure what’s wrong?',
     ]);
-    expect(lawn.responsibilities.bullets).not.toContain('Plugging, dethatching, and top dressing are quoted separately');
+    expect(lawn.responsibilities.bullets).not.toContain('Plugging is quoted separately');
     const text = JSON.stringify({
       systemBox: lawn.systemBox, sections: lawn.sections, faq: lawn.faq, responsibilities: lawn.responsibilities, ctaMicro: lawn.ctaMicro,
     });
@@ -354,8 +354,7 @@ describe('lawn_care guide (revised prep & service guide)', () => {
     // Special-situation prep for the one-time jobs themselves stays.
     const headings = lawn.sections.map((sec) => sec.heading);
     expect(headings.some((h) => /^Plugging/.test(h))).toBe(true);
-    expect(headings.some((h) => /^Dethatching/.test(h))).toBe(true);
-    expect(headings.some((h) => /^Top dressing/.test(h))).toBe(true);
+    expect(headings.some((h) => /dethatch|top dress/i.test(h))).toBe(false);
     // The recurring guide is unchanged by the variant.
     const recurring = await buildServiceDetailsContent('lawn_care', {});
     expect(recurring.systemBox.rows).toHaveLength(7);

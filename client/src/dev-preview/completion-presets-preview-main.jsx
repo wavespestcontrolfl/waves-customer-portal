@@ -19,7 +19,6 @@ const LABELS = {
   mud_dauber_removal: 'Mud daubers',
   bed_bug_treatment: 'Bed bug heat / hybrid',
   mosquito: 'Mosquito (shared report)',
-  dethatching: 'Dethatching',
   plugging: 'Lawn plugging',
 };
 

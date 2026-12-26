@@ -618,7 +618,7 @@ const V13_COPY = Object.freeze({
     { icon: 'arrival', title: 'Arrival record', text: 'GPS on the service vehicle records when the technician arrives' },
   ].map((tile) => Object.freeze(tile))),
   notIncludedTitle: 'Not Included Unless Quoted',
-  notIncludedTags: Object.freeze(['Irrigation repairs', 'Mowing', 'Sod', 'Seed', 'Topdressing', 'Cultural repairs', 'Heavy shade corrections']),
+  notIncludedTags: Object.freeze(['Irrigation repairs', 'Mowing', 'Sod', 'Seed', 'Cultural repairs', 'Heavy shade corrections']),
   notIncludedNote: 'Some lawn problems need separate work, or a change at home such as watering or mowing height.',
 });
 

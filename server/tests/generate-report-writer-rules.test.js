@@ -113,7 +113,7 @@ afterEach(() => { delete process.env.GATE_REPORT_WRITER_RULES; delete process.en
 test.each([
   ['lawn_care_6week', null, 'Every 6 Weeks Lawn Care Service'],
   ['tree_shrub_program', 'tree_shrub', 'Bi-Monthly Tree & Shrub Care Service'],
-  ['dethatching', null, 'Dethatching'],
+  ['plugging', null, 'Plugging'],
 ])('gate on: %s reaches the model byte-identical (cache hit on the gate-off prompt)', async (serviceKey, findingsType, serviceType) => {
   mockProfile = { serviceKey, findingsType };
   mockServiceType = serviceType;

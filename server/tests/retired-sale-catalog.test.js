@@ -24,6 +24,8 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       'tree_shrub_6week',
       'lawn_care_quarterly',
       'german_roach_initial',
+      'top_dressing',
+      'dethatching',
       'lawn_care_recurring',
     ]);
   });

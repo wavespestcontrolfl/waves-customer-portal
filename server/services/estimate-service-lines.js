@@ -386,7 +386,7 @@ function oneTimeServicesFromData(data) {
 function selectedServiceKeysFromInputs(inputs = {}) {
   const keys = [];
   if (inputs.svcPest || inputs.svcOnetimePest || inputs.svcRoach || inputs.svcFlea || inputs.svcFleaExterior || inputs.svcWasp || inputs.svcBedbug) keys.push('pest');
-  if (inputs.svcLawn || inputs.svcOnetimeLawn || inputs.svcPlugging || inputs.svcTopdress || inputs.svcDethatch) keys.push('lawn');
+  if (inputs.svcLawn || inputs.svcOnetimeLawn || inputs.svcPlugging) keys.push('lawn');
   if (inputs.svcMosquito || inputs.svcOnetimeMosquito) keys.push('mosquito');
   if (inputs.svcTs) keys.push('tree_shrub');
   if (inputs.svcInjection) keys.push('palm_injection');

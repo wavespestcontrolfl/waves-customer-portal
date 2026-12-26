@@ -318,7 +318,7 @@ const RECURRING_FUNNEL_MAPPABLE_SERVICES = new Set([
 // ONE mixed-billing predicate for every self-serve surface (codex #3504
 // r18): the quote page's handoff/link mint and the confirm-time draft
 // gate must agree, or the CTA offers a slot the confirmation then refuses.
-// Specialty-priced add-ons (lawn plugging, top dressing, lawn-pest work)
+// Specialty-priced add-ons (lawn plugging, lawn-pest work)
 // and installation charges ride the engine summary as their OWN totals,
 // not oneTimeTotal (r12) — a recurring line beside any of them is mixed
 // billing: activating the recurring plan alone would archive the draft

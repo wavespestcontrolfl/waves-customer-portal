@@ -419,7 +419,7 @@ describe('tipsForVisit', () => {
 
   test('every service tip names catalog-shaped service keys', () => {
     const withServices = TIPS.filter((tip) => tip.services);
-    expect(withServices).toHaveLength(116);
+    expect(withServices).toHaveLength(111);
     for (const tip of withServices) {
       expect(tip.services.length).toBeGreaterThan(0);
       expect(new Set(tip.services).size).toBe(tip.services.length);
@@ -446,7 +446,7 @@ describe('resolveTipIds', () => {
   });
 
   test('an aftercare tip freezes its flag; an advice tip carries none (owner 2026-10-09)', () => {
-    const [after, advice] = resolveTipIds(['dt_thin_is_normal', 'light_warm_bulbs']);
+    const [after, advice] = resolveTipIds(['plug_stay_off', 'light_warm_bulbs']);
     expect(after.aftercare).toBe(true);
     expect(advice).not.toHaveProperty('aftercare');
     expect(TIPS.filter((tip) => tip.aftercare).length).toBeGreaterThanOrEqual(10);
@@ -505,7 +505,7 @@ describe('lawn tip library', () => {
   // (a third; half an inch), and the business is Waves Pest Control.
   // (The portal tip is the pre-existing, separately approved one: "about two minutes" is the form, not a result.)
   // These are the lawn PROGRAM's tips. A tip written for a one-off job
-  // (`services`: plugging, top dressing, dethatching, pest knockdown; owner
+  // (`services`: plugging, pest knockdown; owner
   // approved the wording 2026-10-09) is that job's aftercare: it names the
   // job and how long the lawn takes to recover from it.
   // lawn_tall_deep_roots: the owner approved its UF/IFAS mowing height
@@ -1058,8 +1058,8 @@ describe('interesting tips (owner 2026-12-24: 50 approved)', () => {
   const HOOKED = TIPS.filter((tip) => tip.hook);
   const lead = (opts) => tipsForVisit({ date: '2026-12-24', ...opts }).groups[0].tips;
 
-  test('fifty, each with a source, a post or topic of its own, and a known hook', () => {
-    expect(HOOKED).toHaveLength(50);
+  test('forty-nine, each with a source, a post or topic of its own, and a known hook', () => {
+    expect(HOOKED).toHaveLength(49);
     for (const tip of HOOKED) {
       expect([tip.id, TIP_HOOKS.includes(tip.hook)]).toEqual([tip.id, true]);
       expect([tip.id, tip.sourcedOnly, Boolean(tip.blog)]).toEqual([tip.id, true, true]);

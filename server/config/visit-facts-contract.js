@@ -1390,7 +1390,7 @@ const VISIT_FACTS_CONTRACT = {
 
   lawn: {
     label: 'Lawn care (recurring programs + basic-form one-time lawn add-ons)',
-    catalogKeys: ['lawn_care_6week', 'lawn_care_monthly', 'lawn_care_quarterly', 'lawn_care_recurring', 'dethatching', 'plugging', 'top_dressing'],
+    catalogKeys: ['lawn_care_6week', 'lawn_care_monthly', 'lawn_care_quarterly', 'lawn_care_recurring', 'plugging'],
     voiceFill: true,
     facts: [
       ...genericCompletionFacts(),

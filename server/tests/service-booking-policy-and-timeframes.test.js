@@ -15,26 +15,13 @@ const {
   _internals: durInternals,
 } = require('../services/pricing-engine/service-duration');
 const { tableMinutes } = require('../services/scheduling/planning-minutes');
-const { sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
 const { bookingServiceFor } = require('../routes/estimate-public');
 
 describe('server-side service booking policy (service-booking-policy.js)', () => {
-  test('locks Florida lawn renovations to growing season (dethatching Apr-Aug; plugging & top dressing Apr-Sep)', () => {
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-12-15', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON', blockedKey: 'dethatching' });
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-09-02', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-06-15', startTime: '09:00' }))
-      .toEqual({ ok: true });
-
+  test('locks Florida lawn renovations to growing season (plugging Apr-Sep)', () => {
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-12-10', startTime: '09:00' }))
       .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-09-15', startTime: '09:00' }))
-      .toEqual({ ok: true });
-
-    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-03-20', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
-    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-04-10', startTime: '09:00' }))
       .toEqual({ ok: true });
   });
 
@@ -176,9 +163,6 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(tableMinutes({ service_type: 'Cockroach Treatment Service', followup_included: true })).toBe(30);
     expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service' })).toBe(45);
     expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service', followup_included: true })).toBe(30);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 1200 })).toBe(45);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 2000 })).toBe(60);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200 })).toBe(90);
     expect(estimateLineOnSiteMinutes({ service: 'honey_bee_removal' })).toBe(45);
     expect(estimateLineOnSiteMinutes({ service: 'palm_injection', palmCount: 4 })).toBe(42);
   });

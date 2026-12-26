@@ -969,7 +969,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
   const request = { token: 'tok-otl', customerEmail: 'a@b.com', customerPhone: '+19415551234', disabled: false, preview: false };
   const lawnBreakdown = (service) => ({ total: 450, items: [{ service, label: 'Lawn work', amount: 450, kind: 'charge' }] });
 
-  it.each(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
+  it.each(['one_time_lawn', 'plugging'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown(service)} serviceDetailsRequest={request} />);
     const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
     // The one-time card asks for the one-time variant of the guide.
@@ -1003,8 +1003,8 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
   });
 
-  it('oneTimeLawnGuideOffered only matches the four lawn specialty keys', () => {
-    expect(oneTimeLawnGuideOffered({ items: [{ service: 'top_dressing' }] })).toBe(true);
+  it('oneTimeLawnGuideOffered only matches the lawn specialty keys', () => {
+    expect(oneTimeLawnGuideOffered({ items: [{ service: 'plugging' }] })).toBe(true);
     expect(oneTimeLawnGuideOffered({ items: [{ service: 'lawn_care' }, { service: 'termite_foam' }] })).toBe(false);
     expect(oneTimeLawnGuideOffered(null)).toBe(false);
   });

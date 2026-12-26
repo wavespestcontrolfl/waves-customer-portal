@@ -327,16 +327,6 @@ function productIsPgr(product, input) {
     || name.includes('pgr');
 }
 
-function serviceSuggestsDethatching(service, submittedProducts) {
-  const text = [
-    service?.service_type,
-    service?.serviceType,
-    service?.notes,
-    ...(submittedProducts || []).map((p) => p.name),
-  ].map(normalizeText).join(' ');
-  return /\bdethatch|\bdethatching|\bthatch removal\b/.test(text);
-}
-
 // The groups the last application carried, for the group type compared.
 function lastApplicationGroups(last, groupType) {
   if (groupType === 'moa') return [last?.catalog_group, last?.moa_group];
@@ -670,20 +660,6 @@ async function evaluateWaveGuardManagerApprovals(knex, {
 
     blocks.push(...await repeatGroupFindings(knex, { customerId, propertyId: service?.property_id || null, product, input, plan, serviceDate, strict }));
     blocks.push(...await successiveUseFindings(knex, { customerId, propertyId: service?.property_id || null, visit: service || null, product, serviceDate, serviceId: service?.id || null, strict }));
-  }
-
-  const turfProfile = await savepointRead(knex, (k) => k('customer_turf_profiles')
-    .where({ customer_id: customerId, active: true })
-    .first())
-    .catch((err) => { if (strict) throw err; return null; });
-  const grassType = normalizeText(turfProfile?.grass_type || plan?.propertyGate?.trackName || plan?.propertyGate?.trackKey);
-  const cultivar = normalizeText(turfProfile?.cultivar);
-  if ((grassType.includes('st augustine') || grassType.includes('st_augustine') || cultivar.includes('floratam')) && serviceSuggestsDethatching(service, products)) {
-    blocks.push({
-      code: 'st_augustine_dethatching',
-      severity: 'block',
-      message: 'St. Augustine dethatching requires manager approval because stolon damage risk is high.',
-    });
   }
 
   const deduped = [];

@@ -4,18 +4,18 @@ const { parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/service-duration');
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
-const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
+const SERVICE_SEASON_WINDOWS = Object.freeze({ plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
 const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
 const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_dead_animal_sanitation']);
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
 const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
 const SINGLE_SERVICE_ONLY_FUNNEL_KEYS = new Set([...PACKAGE_FOLLOWUP_FUNNEL_KEYS, 'area_addon_fire_ant_yard']);
 const OFFICE_CONFIRM_SERVICE_KEYS = new Set(['honey_bee_removal']);
-const OFFICE_ONLY_WIZARD_SERVICES = new Set(['bed_bug', 'dethatching', 'plugging', 'top_dressing', 'honey_bee_removal']);
+const OFFICE_ONLY_WIZARD_SERVICES = new Set(['bed_bug', 'plugging', 'honey_bee_removal', 'lawn_question', 'top_dressing', 'dethatching']); // the last two: old saved quotes only
 const isHoneyBeeLine = (l) => Boolean(l && (String(l.species || '').toUpperCase() === 'HONEY_BEE' || /honey\s*bee/i.test(`${l.name || ''} ${l.label || ''} ${l.service || ''}`)));
 const hasOfficeOnlyWizardQuote = (lineItems = [], serviceInterest = '') => Boolean(/honey\s*bee/i.test(String(serviceInterest || '')) || (Array.isArray(lineItems) && lineItems.some((l) => l && (OFFICE_ONLY_WIZARD_SERVICES.has(l.service) || isHoneyBeeLine(l)))));
 const LABEL_TO_POLICY_KEYS = [
-  [/dethatch/i, 'dethatching'], [/plugging/i, 'plugging'], [/top[- ]?dress/i, 'top_dressing'],
+  [/plugging/i, 'plugging'],
   [/bora[- ]?care|boracare/i, 'bora_care'], [/attic\s+sanitation|rodent.*sanitation/i, 'rodent_sanitation'],
   [/honey\s*bee/i, 'honey_bee_removal'], [/^(?!.*vehicle).*german\s*(?:cock)?roach/i, 'german_roach'], [/\bflea\b/i, 'flea_tick'], [/bed\s*bug/i, 'bed_bug'],
 ];
