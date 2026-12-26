@@ -386,15 +386,16 @@ describe('ReportIssueOverlay mount safety', () => {
   });
 
   it.each([
-    [/pest issue/i, 'Tell us what you are seeing.'],
-    [/lawn concern/i, 'Tell us what you are seeing.'],
-    [/billing help/i, 'Tell us what you need.'],
-    [/schedule change/i, 'Tell us what you need.'],
-  ])('asks for details in plain words after picking %s', async (type, words) => {
+    [/pest issue/i, 'Tell us what you are seeing.', /I am seeing ants/],
+    [/lawn concern/i, 'Tell us what you are seeing.', /I am seeing ants/],
+    [/billing help/i, 'Tell us what you need.', /my last invoice/],
+    [/schedule change/i, 'Tell us what you need.', /move my next visit/],
+  ])('asks for details in plain words after picking %s, with an example that fits', async (type, words, example) => {
     echo.value = undefined;
     const { fireEvent } = await import('@testing-library/react');
     render(<ReportIssueOverlay open onClose={() => {}} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope />);
     fireEvent.click(await screen.findByRole('button', { name: type }));
     expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(example)).toBeInTheDocument();
   });
 });

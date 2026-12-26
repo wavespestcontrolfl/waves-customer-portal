@@ -15052,15 +15052,16 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   }, [open]);
 
   const requestCategories = [
-    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.', ask: 'Tell us what you are seeing.' },
-    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.' },
-    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.', ask: 'Tell us what you need.' },
-    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.', ask: 'Tell us what you need.' },
+    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.', ask: 'Tell us what you are seeing.', example: 'Example: I am seeing ants by the kitchen window and along the lanai door.' },
+    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.', example: 'Example: I am seeing ants by the kitchen window and along the lanai door.' },
+    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.', ask: 'Tell us what you need.', example: 'Example: I have a question about my last invoice.' },
+    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.', ask: 'Tell us what you need.', example: 'Example: Can we move my next visit to Friday?' },
   ];
 
   const problemCategoryValues = ['pest_issue', 'lawn_concern', 'schedule_change'];
   const isProblemCategory = problemCategoryValues.includes(category);
   const selectedCategory = requestCategories.find(c => c.value === category);
+  const detailsCopy = selectedCategory || { ask: 'Tell us what you are seeing and what you need from Waves.', example: requestCategories[0].example };
   // The house this ticket is about: the SELECTED saved property's address
   // (the server files the ticket under the same selection — codex #4207
   // GitHub r3 P1), not the profile mirror, which is always the primary.
@@ -15683,9 +15684,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               <section data-glass="card" style={{ ...card, padding: 16 }}>
                 <PortalHeading as="label" htmlFor="portal-request-description">Details</PortalHeading>
                 <div style={helperText}>
-                  {selectedCategory
-                    ? selectedCategory.ask
-                    : 'Tell us what you are seeing and what you need from Waves.'}
+                  {detailsCopy.ask}
                 </div>
                 <textarea
                   id="portal-request-description"
@@ -15694,7 +15693,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                   onChange={e => { if (e.target.value.length <= descriptionLimit) setDescription(e.target.value); }}
                   rows={2}
                   aria-label="Describe what's happening"
-                  placeholder="Example: I am seeing ants by the kitchen window and along the lanai door."
+                  placeholder={detailsCopy.example}
                   className="waves-focus-ring"
                   style={{
                     width: '100%',
