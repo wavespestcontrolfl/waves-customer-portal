@@ -154,6 +154,7 @@ const Customer360ProfileV2 = lazyPanel(
 import { customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
+import PageSwipe, { SwipeScope, useSwipeHold } from "../../components/admin/PageSwipe";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
@@ -1319,7 +1320,9 @@ function useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies) {
 }
 
 function OpeningConversation({ thread, active, route, onBack }) {
-  if (!active || route !== thread.route) return null;
+  const shown = active && route === thread.route;
+  useSwipeHold(shown);
+  if (!shown) return null;
   const snippet = thread.lastMessage || "";
   const inbound = thread.lastDirection === "inbound";
   return (
@@ -4158,9 +4161,10 @@ export default function CommunicationsPageV2() {
   };
 
   return (
+    <PageSwipe sections={navigation.sections.map(({ key }) => key)} active={navigation.activeKey} onSelect={navigation.onSectionChange} className="min-h-full">
     <UiSurface density="comfortable" className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
-      <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
+      <div ref={setMobileActionSlot} data-swipe-still className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
           <EmailPage key={staffUser.id} active={activeTab === "email"} navigation={navigation} />
@@ -4169,7 +4173,7 @@ export default function CommunicationsPageV2() {
       {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
-        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SwipeScope open={activeTab === "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></SwipeScope></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
@@ -4178,5 +4182,6 @@ export default function CommunicationsPageV2() {
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
     </UiSurface>
+    </PageSwipe>
   );
 }
