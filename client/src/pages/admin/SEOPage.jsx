@@ -9,6 +9,7 @@ import { SeoReadState, SeoRefreshFailed, useSeoAction, useSeoRead } from "./seo/
 import {
   Search,
   UploadCloud,
+  X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
@@ -1796,7 +1797,7 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
       </span>
       {canEdit && (
         <Button variant={editing ? "ghost" : "primary"} onClick={onToggle}>
-          {editing ? "Close" : "Edit"}
+          {editing ? <X size={20} role="img" aria-label="Close" /> : "Edit"}
         </Button>
       )}
     </div>

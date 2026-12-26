@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import EstimateToolViewV2 from '../admin/EstimateToolViewV2';
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui';
+import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogHeader, DialogTitle } from '../../components/ui';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { TECHNICIAN_HOME } from '../../lib/fieldView';
 
@@ -195,7 +195,7 @@ function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expecte
 
   return (
     <Dialog open={open} onClose={() => { if (!sending) onClose(); }}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={sending}>
         <DialogTitle>Send estimate</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -221,11 +221,6 @@ function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expecte
           <WalkupSendButtons intake={intake} sending={sending} disabled={warningBlocksSend} onSend={sendVia} />
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose} disabled={sending}>
-          Close
-        </Button>
-      </DialogFooter>
     </Dialog>
   );
 }

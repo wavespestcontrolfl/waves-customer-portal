@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { X } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ActionFeedback, Button, SearchInput, Tab, TabList, Tabs } from "../ui";
@@ -114,7 +115,7 @@ export function NewTextButton({ slot, forced, open, onToggle, beside }) {
   if (forced) return null;
   const buttons = <>
     <Button variant={open ? "ghost" : "primary"} className="md:hidden staff-inbox-new-text" aria-expanded={open} aria-controls="sms-compose-v2" onClick={onToggle}>
-      {open ? "Close" : "Text"}
+      {open ? <X size={20} role="img" aria-label="Close" /> : "Text"}
     </Button>
     {beside}
   </>;

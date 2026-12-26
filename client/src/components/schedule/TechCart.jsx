@@ -2,9 +2,9 @@
 // The technician's cart (owner 2026-12-23): their own products by store. Ask sends them to the office, which sees the store's
 // total and buys. No price is sent or shown: costs stay with the office.
 import { useState } from 'react';
-import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
+import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, CloseCart, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
 
 const STATE_WORD = { asked: 'Asked', check: 'Check with the store', approved: 'Ordering', ordered: 'Ordered' };
 
@@ -47,7 +47,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>Cart</DialogTitle>
-        <CloseCart onClose={onClose} />
+        <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}

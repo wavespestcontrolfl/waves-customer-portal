@@ -354,7 +354,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
 
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Send "{template.name}"</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -462,9 +462,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
           {result && <ActionFeedback error={!result.ok}>{result.text}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>
-              Close
-            </Button>
             {mode === "single" ? (
               <Button
                 onClick={send}
@@ -576,7 +573,7 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
   // the primitive fills the phone viewport.
   return (
     <Dialog open onClose={onClose} size="lg" className="max-w-4xl">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{template ? template.name : "Automation steps"}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -606,10 +603,9 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
           </>
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-        {!loading && template && <Button onClick={addStep} disabled={adding}>Add step</Button>}
-      </DialogFooter>
+      {!loading && template && (
+        <DialogFooter><Button onClick={addStep} disabled={adding}>Add step</Button></DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -792,7 +788,7 @@ function StepPreviewModal({ subject, previewText, htmlBody, onClose }) {
   // topmost dialog the keyboard, so Escape closes only this preview.
   return (
     <Dialog open onClose={onClose} size="lg" layer={130} aria-label="Step preview">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{fill(subject) || "No subject"}</DialogTitle>
         {previewText && <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{fill(previewText)}</div>}
       </DialogHeader>
@@ -802,9 +798,6 @@ function StepPreviewModal({ subject, previewText, htmlBody, onClose }) {
         title="step preview"
         className="w-full h-[60vh] border-0 bg-white"
       />
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-      </DialogFooter>
     </Dialog>
   );
 }

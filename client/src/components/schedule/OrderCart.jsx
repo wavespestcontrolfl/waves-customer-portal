@@ -4,10 +4,10 @@
 // total and Buy buys at exactly that (SentOrders.jsx shows how that went). Open goes to the store's own site and Bought marks its lines.
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
+import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, CloseCart, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
 import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
@@ -155,7 +155,7 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>{['Cart', totalText(lines)].filter(Boolean).join(' ')}</DialogTitle>
-        <CloseCart onClose={onClose} />
+        <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}

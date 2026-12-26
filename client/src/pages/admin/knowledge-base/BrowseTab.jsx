@@ -4,7 +4,7 @@ import { swipeHold } from "../../../components/admin/PageSwipe";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
   CardBody,
   CardFooter,
@@ -308,9 +308,7 @@ function KnowledgeEntryDetail({
           <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} showAudience={editable} />
         </div>
         {!isMobile && (
-          <Button variant="ghost" aria-label="Close entry details" onClick={onClose} className="shrink-0">
-            Close
-          </Button>
+          <CloseButton label="Close entry details" onClick={onClose} />
         )}
       </CardHeader>
 

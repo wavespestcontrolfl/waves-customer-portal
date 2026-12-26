@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
-import { Button, Dialog, DialogBody, DialogFooter, UiSurface } from "../../../components/ui";
+import { Button, DialogTitle, DialogHeader, Dialog, DialogBody, UiSurface } from "../../../components/ui";
 import { WAVES_BUSINESS_NAME, WAVES_FDACS_LICENSE_NUMBER, WAVES_SUPPORT_EMAIL, WAVES_SUPPORT_PHONE_DISPLAY } from "../../../constants/business";
 import { formatETDateTime } from "../../../lib/timezone";
 import { adminFetch } from "./staffShared";
@@ -56,8 +56,8 @@ function WorkIdPopup({ onClose, children }) {
   return (
     <UiSurface density="comfortable">
       <Dialog open size="sm" aria-label="Work ID" onClose={onClose}>
+        <DialogHeader onClose={onClose}><DialogTitle>Work ID</DialogTitle></DialogHeader>
         <DialogBody className="!p-0">{children}</DialogBody>
-        <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
       </Dialog>
     </UiSurface>
   );

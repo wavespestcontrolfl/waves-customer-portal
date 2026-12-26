@@ -18,7 +18,7 @@ import {
   Sheet,
   SheetHeader,
   SheetBody,
-  Button,
+  Button, CloseButton,
   Badge,
   Tabs,
   TabList,
@@ -261,7 +261,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
               {payer.ap_email || "No AP email"} · {termLabel(payer.payment_terms)}
             </p>
           </div>
-          <Button variant="ghost" size="sm" disabled={pending} onClick={close} aria-label="Close">Close</Button>
+          <CloseButton disabled={pending} onClick={close} />
           {ar?.summary && !arLoading && !arError && (
             <div className="w-full sm:w-auto sm:text-right u-nums">
               <div className="text-ui-caption text-ink-secondary font-medium">Outstanding</div>

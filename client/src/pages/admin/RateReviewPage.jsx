@@ -19,7 +19,7 @@ import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
 import {
-  ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
+  ActionFeedback, Badge, Button, CloseButton, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, SearchInput, Select, Sheet, SheetBody, SheetHeader, Table, TBody, TD, TH, THead, TR, Textarea, UiSurface,
 } from "../../components/ui";
 
@@ -573,7 +573,7 @@ function LetterSheet({ letter, onClose, onRetry }) {
           <div className="text-18 font-medium tracking-tight text-zinc-900 truncate">Letter · {name}</div>
           {letter?.subject && <div className="text-ui-caption text-ink-secondary truncate">{letter.subject}</div>}
         </div>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
       <SheetBody className="flex flex-col min-h-0">
         {letter?.state === "loading" && <Loading>Loading letter…</Loading>}

@@ -565,7 +565,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
   });
   return (
     <Dialog open onClose={busy ? undefined : onClose} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={busy}>
         <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {switchLabel(request)}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -607,14 +607,14 @@ function GateFlipDialog({ request, onClose, onDone }) {
         )}
         {state.message && <ActionFeedback error={state.isError === true}>{state.message}</ActionFeedback>}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
-        {ready && (
-          <Button onClick={commit} disabled={submitDisabled}>
-            {busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}
-          </Button>
-        )}
-      </DialogFooter>
+      {state.step !== "done" && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          {ready && (
+            <Button onClick={commit} disabled={submitDisabled}>{busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}</Button>
+          )}
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }

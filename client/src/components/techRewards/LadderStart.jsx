@@ -30,7 +30,7 @@ function StartDialog({ saved, onClose, onSaved }) {
   }
 
   return <Dialog open onClose={onClose}>
-    <DialogHeader><DialogTitle>Sales ladder</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose} closeDisabled={busy}><DialogTitle>Sales ladder</DialogTitle></DialogHeader>
     <DialogBody className="grid gap-4">
       <Field label="Start date" help="Sales accepted before this day stay at 5%."><Input type="date" min="2027-01-01" disabled={saved.locked} value={form.startsOn} onChange={set('startsOn')} /></Field>
       {saved.locked && <p className="m-0">The start date cannot change. A sale from then on is already recorded.</p>}
@@ -40,7 +40,6 @@ function StartDialog({ saved, onClose, onSaved }) {
       {error && <p role="alert" className="m-0 text-alert-fg">{error}</p>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={busy} onClick={onClose}>Close</Button>
       <Button variant="primary" disabled={busy || !form.startsOn || !form.letter.trim() || !form.givenOn} onClick={save}>Save</Button>
     </DialogFooter>
   </Dialog>;

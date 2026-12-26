@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
 // What the office's cart and the technician's cart share: reading a cart, its lines by store, and the button that opens it.
-import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ActionFeedback, Button, Field, Select } from '../ui';
 import { BrandLogo } from '../admin/BrandLogo';
@@ -11,7 +10,6 @@ import { useOfflineStatus } from '../../lib/adminOfflineCore';
 import CountButtons from './CountButtons';
 import './OrderCart.css';
 
-export const CloseCart = ({ onClose }) => <Button variant="ghost" className="ui-icon-action" aria-label="Close" onClick={onClose}><X size={20} aria-hidden="true" /></Button>;
 export const usd = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 // "$94.00", or "from $94.00" when a line has no price or shipping is extra. Nothing priced: no total.
 export function totalText(lines) {

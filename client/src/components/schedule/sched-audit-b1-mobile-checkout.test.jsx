@@ -411,11 +411,8 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
     render(<VisitCloseoutSheet visitId="v-1" products={[]} onClose={onClose} onSaved={() => {}} />);
 
     const headerClose = screen.getByRole('button', { name: 'Close visit closeout' });
-    const footerClose = screen.getByRole('button', { name: 'Close' });
     expect(headerClose).toBeDisabled();
-    expect(footerClose).toBeDisabled();
     fireEvent.click(headerClose);
-    fireEvent.click(footerClose);
     expect(onClose).not.toHaveBeenCalled();
   });
 

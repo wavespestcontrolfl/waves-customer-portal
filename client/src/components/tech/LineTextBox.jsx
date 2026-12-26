@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // A text from the technician's own line: to a visit's customer, its on-site contact, or the sender of a text card on
 // Today. The same box as the message pop-up. The line's route takes a short text and photos.
+import { X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import TextBox, { useTextBox } from '../admin/TextBox';
 import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from '../admin/TextPhotos';
@@ -57,7 +58,7 @@ export default function LineTextBox({ heading, label = 'Message', to, onSend, on
           <button type="button" onClick={send} disabled={box.working || box.empty || tooLong} className="tf-button tf-primary" style={{ width: 'auto', minWidth: 88 }}>
             {state.busy ? 'Sending…' : 'Send'}
           </button>
-          <button type="button" onClick={onClose} disabled={state.busy} className="tf-button tf-ghost" style={{ width: 'auto' }}>Close</button>
+          <button type="button" onClick={onClose} disabled={state.busy} aria-label="Close" className="tf-button tf-ghost" style={{ width: 'auto' }}><X size={20} aria-hidden /></button>
           <span className={`ml-auto text-14 ${tooLong ? 'text-alert-fg' : ''}`}>{draft.trim().length}/{LINE_TEXT_MAX}</span>
         </div>
         <ResultLine state={state} note={state.note} />

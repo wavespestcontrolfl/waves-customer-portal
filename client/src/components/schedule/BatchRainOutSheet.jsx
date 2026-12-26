@@ -4,7 +4,7 @@
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
+import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -521,14 +521,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
     <Dialog open onClose={submitting ? undefined : onClose} size="lg">
       <DialogHeader className="flex items-start justify-between gap-3">
         <DialogTitle>Rain-Out Route Mover</DialogTitle>
-        <Button
-          density="comfortable"
-          disabled={submitting}
-          onClick={onClose}
-          variant="ghost"
-        >
-          Close
-        </Button>
+        <CloseButton disabled={submitting} onClick={onClose} />
       </DialogHeader>
       <DialogBody className="text-zinc-900">
         <p className="text-14 text-ink-secondary">Indoor stops stay put.</p>

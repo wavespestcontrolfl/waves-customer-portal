@@ -44,7 +44,7 @@ function MapDialog({ endpoint, request, close }) {
   }
 
   return <Dialog open onClose={() => { if (!busy) close(); }} layer={1300}>
-    <DialogHeader><DialogTitle>Property fertilizer map</DialogTitle></DialogHeader>
+    <DialogHeader onClose={close} closeDisabled={busy}><DialogTitle>Property fertilizer map</DialogTitle></DialogHeader>
     <DialogBody>
       {!record && !error && <p role="status">Loading map…</p>}
       {error && <p role="alert">{error}</p>}
@@ -75,7 +75,7 @@ function MapDialog({ endpoint, request, close }) {
       </div>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={busy} onClick={close}>{dirty ? 'Discard' : 'Close'}</Button>
+      {dirty && <Button variant="ghost" disabled={busy} onClick={close}>Discard</Button>}
       <Button disabled={!dirty || busy || stale || (cells !== blank && !landmarks.trim())} onClick={save}>{busy ? 'Saving…' : 'Save map'}</Button>
     </DialogFooter>
   </Dialog>;

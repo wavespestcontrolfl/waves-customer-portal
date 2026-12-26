@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
-import { Navigation, Volume2 } from 'lucide-react';
+import { Navigation, Volume2, X } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
 import { directionsHref, gateFirstDirectionsHref, plainAddressDirectionsHref } from '../../lib/directionsHref';
 import { accessLinesOf } from '../../lib/schedule-access';
@@ -271,7 +271,7 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
     <div className={`mt-2 border-0 border-t border-solid border-zinc-200 pt-2 ${ACTION_PAIR}`}>
       {onToggleReport && (
         <Button density="touch" variant={showReport ? 'ghost' : 'primary'} onClick={onToggleReport}>
-          {showReport ? 'Close' : 'Report gate issue'}
+          {showReport ? <X size={20} role="img" aria-label="Close" /> : 'Report gate issue'}
         </Button>
       )}
       {showRecorder && (
