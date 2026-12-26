@@ -20,7 +20,9 @@ const PRICE_TALK_RE = /\$|\b(?:fees?|charg\w*|surcharge|extra|additional|same[- 
 // A price said with no dollar sign. A house number has a street name after it, a phone number more digits.
 const BARE_PRICE_RE = /(?<![\d,.-])\d{3}(?:\.\d\d)?(?!\d|-|[.,]\d|\s+(?:\d|[A-Z][a-z]))/;
 const talksPrice = (text) => PRICE_TALK_RE.test(text) || BARE_PRICE_RE.test(text);
-const POINTS_BACK_RE = /\b(?:that|this|it)\b/i;
+const mayMeanPrice = (text) => talksPrice(text) || /\b(?:that|this|it)\b/i.test(text);
+const asks = (text = '') => /\?\s*$/.test(text);
+const TIME_QUESTION_RE = /^(?:(?:and|so|okay|ok|great),? )?(?:what time|when|how soon|how long)\b/i;
 // The only ways to say the $75 is the same-day fee, that a total includes it, and that a total is what it adds up to.
 const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
 const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
@@ -38,7 +40,7 @@ const SUM_WORDS = new Set("for the same day same-day emergency service fee charg
 // All that may be said about the price once the total is given: agreeing, asking whether it works, saying it again, booking it.
 const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
-  me us that'll then please absolutely definitely awesome correct sir ma'am`.split(/\s+/));
+  me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm`.split(/\s+/));
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
@@ -51,7 +53,7 @@ const CLOCK_RE = /\b(?:at|by|around) (?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\
 function sentencesOf(transcript) {
   return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
     .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(CLOCK_RE, '').split(/(?<=[.?!])\s+|\n+/)
-    .map((said) => ({ text: said, staff: /^agent$/i.test(label) })));
+    .map((said) => ({ text: said.trim(), staff: /^agent$/i.test(label) })));
 }
 
 // The list price in cents when `price` is that plus the fee, else null.
@@ -79,28 +81,38 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   return saysIncluded(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
 }
 
-// A sentence after the total was given that leaves no doubt the fee is still in it. Staff name the fee, or anything added, only
-// to say again that the total holds it; the customer does neither, and asks nothing about the price. No other price is said.
-function leavesItIn(one, amounts) {
-  const { text, staff } = one;
-  if (!talksPrice(text) && !POINTS_BACK_RE.test(text)) return true;
-  if (!staff && /\?\s*$/.test(text)) return false;
-  const [, fee, price] = amounts;
-  if (!namesFee(text) && !ADDS_RE.test(text)) return madeOf(AGREED_WORDS, text, [price]);
-  return staff && madeOf(PLAIN_WORDS, text, amounts) && (saysTotalHoldsFee([one], amounts) || (saysIncluded(text) && amountsIn(text).every((amount) => amount === fee)));
+// Staff saying again that the total holds the fee.
+const saysItAgain = (text, amounts) => madeOf(PLAIN_WORDS, text, amounts)
+  && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && amountsIn(text).every((amount) => amount === amounts[1])));
+
+// All the customer may say once the total is given: agree to it, ask what time, or answer something staff asked that has nothing
+// to do with the price. Anything else may be about not paying the fee, however it is put, and staff may have agreed to it.
+function customerLeavesItIn(text, staffSaid, agrees) {
+  if (asks(text)) return !mayMeanPrice(text) && TIME_QUESTION_RE.test(text);
+  return agrees || (!talksPrice(text) && asks(staffSaid) && !mayMeanPrice(staffSaid));
+}
+
+// Does this sentence, said after the total was given, leave the fee in it? Staff may talk of other things, and about the price
+// only agree, or say again that it holds the fee. No price but the total is said.
+function leavesItIn({ text, staff }, staffSaid, amounts) {
+  const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
+  if (!staff) return customerLeavesItIn(text, staffSaid, agrees);
+  return !mayMeanPrice(text) || agrees || saysItAgain(text, amounts);
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
 function feeInPrice(price, serviceKey, sentences) {
   const list = listPriceUnderFee(price, serviceKey);
   const staff = sentences.filter((one) => one.staff);
-  if (list === null || staff.some((one) => /\bwaiv/i.test(one.text))) return false;
+  if (list === null || sentences.some((one) => /\bwaiv/i.test(one.text))) return false;
   const amounts = [list, cents(SAME_DAY_FEE), price];
   const plain = (one) => madeOf(PLAIN_WORDS, one.text, amounts);
   if (!staff.filter((one) => namesFee(one.text)).every(plain)) return false;
   const run = staff.flatMap((_, i) => [1, 2, 3].map((length) => staff.slice(i, i + length)))
     .find((some) => some.every(plain) && saysTotalHoldsFee(some, amounts));
-  return Boolean(run) && sentences.slice(sentences.indexOf(run[0])).every((one) => run.includes(one) || leavesItIn(one, amounts));
+  if (!run) return false;
+  const rest = sentences.slice(sentences.indexOf(run[0]));
+  return rest.every((one, i) => run.includes(one) || leavesItIn(one, rest.slice(0, i).filter((said) => said.staff).pop().text, amounts));
 }
 
 const savedAt = (price) => (price == null ? 'This visit has no price yet' : `This visit is saved at ${dollars(price)}`);
