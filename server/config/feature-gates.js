@@ -95,6 +95,7 @@
  *   GATE_BORACARE_ATTIC_V2=true (owner 2026-11-28 "yes": enables Bora-Care attic v2 pricing — treatment type [Curative 1:1 vs Preventative 5:1], attic peak height [<=6 ft 3.5x wood surface vs >6 ft 4.5x], attic access/insulation difficulty [+40% labor], 1x flat wall/surface coverage, and gallon-aware FlowZone refill labor. Has a gate because it changes prices on new Bora-Care estimates. Off = legacy flat 275 sq ft/gal formula; pre-gate estimates replay unchanged via stamped pricingKnobs. Read at call time via boraCareAtticV2Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-29 /grill-me, $0/mo extra: upgrades the residential new_lead drip across Steps 1-4 [Days 2, 5, 10, 21] to 3 service-matched click-driven tracks [General Pest w/ live pricing_config range, Lawn/T&S no-price, Specialty no-price; Termite/WDO & Commercial stay manual], ignores unsent draft estimates so they no longer stop the drip, adds answered-call hard stop + 48-hour manual-outreach breather, enables dual tracked CTA buttons + safe GET/POST Close-my-file confirmation route + 15-min hot-click watcher [2h jump + bell + 24h smart follow-up], and retires the dead 0-of-93 auto phone SMS cron. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Ships 100% DARK until owner approves exact copy and flips. Kill: unset.)
+ *   GATE_TERMITE_SETUP_WITH_FIRST_YEAR=true (owner 2026-12-26 "Yes" to "build and switch on billing the termite setup fee together with the first year's fee on install day", $0/mo: bills the yearly termite bait plan's one-time station setup, at the price the accepted estimate stored, with the first year's fee: on the acceptance invoice when that bills the first year, else at the first performed termite visit [server/services/termite-station-setup.js]; the quote page lists it in the first bill. A waived setup [takeover home] and the older quarterly plan bill none. Has a gate because it charges customers. Read at call time via termiteSetupWithFirstYearLive(), strict 'true', off by default. Off = the setup is on no automatic bill, as before. Kill = unset.)
  *   GATE_CALL_RETIRE_V1_EXTRACTION=true (owner 2026-11-28 "yes, all", Track B PR B3: retires the redundant paid V1 call extraction LLM call when V2 primary adoption is active, saving ~$15-$25/mo. On (with CALL_EXTRACTION_V2_ENABLED and CALL_EXTRACTION_V2_DRIVES_ROUTING and CALL_EXTRACTION_V2_PRIMARY !== 'false'), runs V2 first and synthesizes the canonical flat extraction from flatView(v2.extraction) when status === 'valid', falling back seamlessly to V1 extractCallData only if V2 fails or returns invalid schema; email dictation and read-back verification stay intact. Has a gate as a named instant kill switch and because retiring V1 ends dual-extractor V1/V2 email-disagreement comparison (owner ruling 2026-09-25). Read at call time via callRetireV1ExtractionLive(), strict 'true', dark by default. Off = runs V1 then V2 byte-identically to before. Kill = unset.)
  *   GATE_CALL_SPELLING_RECOVERY=true (owner 2026-11-28, Track C PR C2: enables the optional second Gemini audio pass in call-sound-check.js for open email/address spelling triage cards — email_unverified, email_invalid, name_spelling_differs, address_recovered — inside the existing $0.83/day call_sound_check_spend ceiling. Requires GATE_CALL_SOUND_CHECK=true too. Has a gate because enabling it runs additional paid Gemini audio calls within the shared daily cap; owner approval with spend estimate required before flipping. Read at call time via callSpellingRecoveryLive(), strict 'true', dark by default. Off = zero extra queries or model calls. Kill = unset.)
  *   GATE_ACCOUNTING_GL=true (owner 2026-11-27, QuickBooks-style double-entry General Ledger core: exposes /api/admin/accounting/* and /admin/accounting with Chart of Accounts, balanced Journal Entries, Statement Reconciliation, Period Locks, Vendor 1099 Master, Subledger Sync, Trial Balance, Accrual & Cash P&L, Balance Sheet, and Statement of Cash Flows; all accounting mutations require full owner access and log critical audit_log entries; sends nothing to customers. Strict `=== 'true'`, read at call time via accountingGlLive(); dark by default. Off = /api/admin/accounting/status returns {enabled:false} and every other /api/admin/accounting route answers 404 {enabled:false}. Kill: unset.)
@@ -403,7 +404,7 @@
  *   GATE_ADS_BUDGET_LIVE_PUSH=true (capacity cron pushes budget changes to Google Ads)
  *   GATE_ADS_CAPACITY_WORK_DAYS=true (ads capacity counts a technician only on dates they work: absences and, with GATE_TECH_WORK_DAYS, off weekdays; strict 'true', read at call time via adsCapacityWorkDaysLive(); off = every assignable technician every day; changes ad budgets only, sends nothing to a customer)
  *   GATE_ADS_GAP_RULE=shadow|true (the 2-hour Google Ads budget job decides from the technician's next 7 days of open stops instead of one day: runs the ad at its base budget while open stops are plentiful, drops it to the 1% floor when few are left, and keeps its state between; the owner can also hold a campaign at base or stop until a chosen end date. 'shadow' records what the new rule would do and changes nothing; 'true' makes it the rule. Read at call time via adsGapRuleMode(); unset or anything else = off, byte-identical to today. Changes ad budgets only; sends nothing to a customer)
- *   GATE_SECOND_TECH_LOWS=true (owner 2026-10-25, second technician census lows L1 + L3: (L1) the admin dashboard tech utilization counts only assignable field staff (active and field-dispatchable) and, for each, only the days in the window they work (technicians.work_days; no list = every day), 8 hours a work day, instead of every active row on every calendar day; (L3) the four Intelligence Bar schedule-tool sites that pick a technician by name text with an unordered first() match use resolveTechnicianByName instead: assignable technicians only, and a name that fits two technicians is an error that lists them, never a guess. Strict opt-in: exactly 'true', read at call time via secondTechLowsLive(). Ships DARK; off = both paths byte-identical to before. Admin-only, sends nothing to a customer.)
+ *   GATE_SECOND_TECH_LOWS=true (owner 2026-10-25, second technician census low L3: the four Intelligence Bar schedule-tool sites that pick a technician by name text with an unordered first() match use resolveTechnicianByName instead: assignable technicians only, and a name that fits two technicians is an error that lists them, never a guess. Strict opt-in: exactly 'true', read at call time via secondTechLowsLive(). Ships DARK; off = byte-identical to before. Admin-only, sends nothing to a customer.)
  *   GATE_LLM_DISPATCH_METRICS=true (log dispatcher outcomes + daily exception digest email)
  *   GATE_LLM_CALL_LEDGER=true   (one llm_dispatch_log row per provider call — tokens, latency, served model, lane / run correlation; dark in dev AND prod)
  *   GATE_LLM_CIRCUIT_BREAKER=true (sliding-window provider circuit breaker for multi-provider dispatchWithFallback chains; trips on 429/5xx or >=15s provider timeouts and fails over while a usable backup exists; strict 'true', read at call time via llmCircuitBreakerLive(); dark by default; owner-flipped because cooldown failover can route to a pricier backup; kill = unset)
@@ -4337,9 +4338,9 @@ const gates = {
   // CALL time. Kill switch: unset - capability checks classify by visit name only.
   techJobTypeChecks: process.env.GATE_TECH_JOB_TYPE_CHECKS === 'true',
 
-  // Second technician census lows L1 + L3 (owner 2026-10-25). Ships DARK: exactly 'true'.
+  // Second technician census low L3 (owner 2026-10-25). Ships DARK: exactly 'true'.
   // Registered for logGateStatus only; consumers read secondTechLowsLive() at
-  // CALL time. Kill switch: unset - dashboard utilization and the IB name picks stay as before.
+  // CALL time. Kill switch: unset - the IB name picks stay as before.
   secondTechLows: process.env.GATE_SECOND_TECH_LOWS === 'true',
 
   // Admin alert catalog watch (owner 2026-10-29). Registered for logGateStatus only; NotificationService.create reads
@@ -6188,10 +6189,8 @@ function techJobTypeChecksLive() {
 }
 
 // GATE_SECOND_TECH_LOWS read at CALL time - strict `=== 'true'`. The one reader for census
-// lows L1 (admin dashboard tech utilization counts assignable staff on their work days,
-// routes/admin-dashboard.js) and L3 (Intelligence Bar schedule tools resolve a technician
-// by name through resolveTechnicianByName, services/intelligence-bar/schedule-tools.js):
-// off, both are byte-identical to before.
+// low L3 (Intelligence Bar schedule tools resolve a technician by name through
+// resolveTechnicianByName, services/intelligence-bar/schedule-tools.js): off, byte-identical to before.
 function secondTechLowsLive() {
   return process.env.GATE_SECOND_TECH_LOWS === 'true';
 }
@@ -10647,3 +10646,8 @@ function estimateAskVoiceLive() {
 }
 // GATE_ESTIMATE_ASK_VOICE reader, on its own line so gate PRs never conflict.
 module.exports.estimateAskVoiceLive = estimateAskVoiceLive;
+
+function termiteSetupWithFirstYearLive() {
+  return process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR === 'true';
+}
+module.exports.termiteSetupWithFirstYearLive = termiteSetupWithFirstYearLive;

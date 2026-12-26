@@ -93,7 +93,7 @@ import {
 import {
   ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
-import { isRoachCard, roachRows } from '../../lib/roach-sheet-rows';
+import { listsProducts, onPestLines, protocolRows } from '../../lib/protocol-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
@@ -597,8 +597,8 @@ function initialSheetRows({
   const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
   if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home, serviceId });
   const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
-  // A cockroach follow-up's card plans no product, but the sheet still offers what it may use.
-  if (!seeds && !isRoachCard(cardDefaults)) return [];
+  // A follow-up's card plans no product, but the sheet still offers what it may use.
+  if (!seeds && !listsProducts(cardDefaults)) return [];
   const rowLane = typedType ? typedProductLane(typedType) : laneKey;
   const seededRows = normalizeBoraCareRows(protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
@@ -615,8 +615,8 @@ function initialSheetRows({
       ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
-  if (isRoachCard(cardDefaults)) {
-    return roachRows({
+  if (onPestLines(cardDefaults)) {
+    return protocolRows({
       rows: seededRows, card: cardDefaults, products, blankStart, home, visitId: serviceId,
       makeRow: (product) => productRow(product, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }),
     });
@@ -985,7 +985,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
-    return withOutsideSpray(ctx.houseMix || isRoachCard(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
+    return withOutsideSpray(ctx.houseMix || onPestLines(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
@@ -3050,7 +3050,7 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : (dosageCtx?.houseMix || isRoachCard(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
+      </div> : (dosageCtx?.houseMix || onPestLines(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}

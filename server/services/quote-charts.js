@@ -10,12 +10,12 @@
  */
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
-const { chartWindow } = require('./chart-window');
+const { chartWindow, inBucket } = require('./chart-window');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { groupByPerson } = require('./lead-quote-paths');
 const { scopeToProspects } = require('./lead-statuses');
 const { bookedWinSql, dispositionFromDeclineReason } = require('./estimate-disposition');
-const { lossesAndServiceWins } = require('./estimate-winloss');
+const { lossesAndServiceWins, outcomeOf } = require('./estimate-winloss');
 const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
 const { judge, sinceStart, speedSummary, stillWaiting, usualWait } = require('./speed-to-lead');
 
@@ -73,27 +73,33 @@ function peopleSteps(people) {
   return Object.fromEntries(STEPS.map(([step], i) => [step, reached.filter((at) => at <= i).length]).reverse());
 }
 
-// Each decided estimate once, on the day it was decided: the same outcomes, dates and value as /dashboard/sales-capture.
-// An expired offer whose customer booked another way is a win, without dollars: they may not have paid this price.
-async function decidedByBucket({ buckets }) {
+/**
+ * Each estimate decided on the Eastern days from..to, once: { day, won, value }. A draft nobody sent and a request that was
+ * no real one are neither won nor lost, as in the lost reasons and the services below. An expired offer whose customer
+ * booked another way is a win, without dollars: they may not have paid this price.
+ */
+async function decidedEstimates(from, to) {
   const expired = 'COALESCE(e.expires_at, e.updated_at, e.created_at)';
   const decidedAt = `(CASE e.status WHEN 'accepted' THEN COALESCE(e.accepted_at, e.created_at) WHEN 'declined' THEN COALESCE(e.declined_at, e.updated_at, e.created_at) ELSE ${expired} END)`;
   const day = `(${decidedAt} AT TIME ZONE 'America/New_York')::date`;
-  const outcome = `(CASE WHEN e.status = 'accepted' OR ${bookedWinSql('e')} THEN 'won' ELSE 'lost' END)`;
   const rows = await db('estimates as e')
     .whereNull('e.archived_at').whereIn('e.status', ['accepted', 'declined', 'expired'])
     .modify(notInternalTest, 'e')
-    .whereRaw(`${day} BETWEEN ?::date AND ?::date`, [buckets[0].start, buckets.at(-1).end])
+    .whereRaw(`${day} BETWEEN ?::date AND ?::date`, [from, to])
     .select(
-      db.raw(`to_char(${day}, 'YYYY-MM-DD') as day`), db.raw(`${outcome} as outcome`), db.raw('COUNT(*) as count'),
-      db.raw(`COALESCE(SUM(COALESCE(e.monthly_total, 0) * 12 + COALESCE(e.onetime_total, 0)) FILTER (WHERE NOT ${bookedWinSql('e')}), 0) as value`),
-    )
-    .groupByRaw('1, 2');
-  return buckets.map(({ start, end }) => {
-    const of = (name) => rows.filter((r) => r.outcome === name && r.day >= start && r.day <= end)
-      .reduce((all, r) => ({ count: all.count + Number(r.count), value: all.value + Number(r.value) }), { count: 0, value: 0 });
-    return { won: of('won'), lost: of('lost') };
-  });
+      'e.status', 'e.disposition', 'e.decline_reason', 'e.view_count', 'e.last_viewed_at', 'e.viewed_at', 'e.sent_at',
+      db.raw(`to_char(${day}, 'YYYY-MM-DD') as day`), db.raw('(COALESCE(e.monthly_total, 0) * 12 + COALESCE(e.onetime_total, 0))::float as value'),
+    );
+  return rows.map((row) => ({ row, outcome: outcomeOf(row) }))
+    .filter(({ outcome }) => outcome.isWon || !outcome.leavesRates)
+    .map(({ row, outcome }) => ({ day: row.day, won: outcome.isWon, value: outcome.bookedOtherWay ? 0 : row.value }));
+}
+
+/** How many of them were won and lost, and what they are worth a year. */
+function wonAndLost(decided) {
+  const of = (won) => decided.filter((row) => row.won === won)
+    .reduce((all, row) => ({ count: all.count + 1, value: all.value + row.value }), { count: 0, value: 0 });
+  return { won: of(true), lost: of(false) };
 }
 
 function notInternalTest(query, table) {
@@ -126,21 +132,32 @@ function lostReasons(losses, people) {
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
+// The people who first asked in the window, each request with whether one of us answered it.
+function peopleAnswered(leads, answers, window) {
+  const answered = new Set(answers.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
+  return peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);
+}
+
+/** The steps alone: how many people who first asked between two instants got to each one. */
+async function quoteSteps(window) {
+  const leads = await requests(window);
+  return peopleSteps(peopleAnswered(leads, await judge(leads.filter(since(window.from))), window));
+}
+
 async function quoteCharts(period, now = new Date()) {
   const window = chartWindow(period, now);
   const [leads, decided, { losses, byServiceLine }, waiting] = await Promise.all([
-    requests(window), decidedByBucket(window),
+    requests(window), decidedEstimates(window.buckets[0].start, window.buckets.at(-1).end),
     lossesAndServiceWins({ from: window.from, before: window.before, narrow: (query) => notInternalTest(query, 'estimates') }),
     stillWaiting({ now }),
   ]);
   const asked = leads.filter(since(window.from));
   const [everyone, counted] = await Promise.all([judge(asked), judge(sinceStart(asked))]);
   const speed = waitByBucket(counted, window);
-  const answered = new Set(everyone.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
-  const people = peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);
+  const people = peopleAnswered(leads, everyone, window);
   return {
     period, unit: window.unit, unfinished: window.unfinished,
-    buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...decided[i], speed: speed[i] })),
+    buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...wonAndLost(inBucket(decided, bucket)), speed: speed[i] })),
     speed: await speedSummary(counted, { now }),
     waiting,
     steps: peopleSteps(people),
@@ -149,4 +166,4 @@ async function quoteCharts(period, now = new Date()) {
   };
 }
 
-module.exports = { quoteCharts };
+module.exports = { quoteCharts, quoteSteps, decidedEstimates, wonAndLost };

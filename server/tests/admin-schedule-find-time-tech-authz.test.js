@@ -114,7 +114,6 @@ jest.mock('../models/db', () => {
         if (prop === 'then') return (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
         if (prop === 'catch') return (fn) => Promise.resolve(rows).catch(fn);
         if (prop === 'first') return () => Promise.resolve(rows[0] || null);
-        if (prop === 'select') return () => Promise.resolve(rows);
         if (prop === 'where') {
           return (a, b, c) => {
             if (typeof a === 'function') { a(builder); return builder; }

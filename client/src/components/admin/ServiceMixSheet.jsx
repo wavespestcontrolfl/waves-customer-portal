@@ -21,10 +21,22 @@ function sortProducts(card) {
   };
 }
 
+// Two products go in one tank only where the program says so ("Same tank as the Antapex"). Any other product is its own mix: bed bug
+// Crossfire goes on the mattress, where Antapex never may.
+const partnerOf = ({ rates: [{ where, rules }] }) => [where, ...rules].join(" ").match(/same tank as (?:the )?(\w+)/i)?.[1].toLowerCase();
+function mixesOf(rows) {
+  const holds = (row, name) => row.product.name.toLowerCase().includes(name);
+  const joins = (row) => partnerOf(row) && rows.some((other) => !partnerOf(other) && holds(other, partnerOf(row)));
+  const leads = rows.filter((row) => !joins(row));
+  return leads.map((lead) => [lead, ...rows.filter((row) => joins(row) && leads.find((one) => holds(one, partnerOf(row))) === lead)]);
+}
+
 // "4 gal covers 4,000 sq ft." when the whole mix goes out at a gallon per 1,000 sq ft.
 const coversLine = (mix, gallons) => (mix.every(({ rates }) => /^1 gal per 1,000 sq ft/.test(rates[0].volume || "")) ? `${gallons} gal covers ${(gallons * 1000).toLocaleString("en-US")} sq ft.` : null);
 
-function Mix({ mix, protocol, gallons }) {
+function Mix({ title, mix, protocol }) {
+  const tanks = [...new Set(mix.flatMap(({ rates }) => rates[0].tanks))].filter((size) => mix.every(({ rates }) => rates[0].tanks.includes(size))).sort((a, b) => a - b);
+  const [gallons, setGallons] = useState(tanks[0]);
   const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons)[0] }));
   const slides = rows.filter(({ rate }) => rate.steps);
   // A product with a house rate sets where the slider starts; a plain range starts low.
@@ -35,7 +47,7 @@ function Mix({ mix, protocol, gallons }) {
   });
   const covers = coversLine(mix, gallons);
   return (
-    <>
+    <Section title={title} above={tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={setGallons} />}>
       {(covers || slides.length > 0) && (
         <Row>
           {covers && <div style={MUTED}>{covers}</div>}
@@ -50,23 +62,19 @@ function Mix({ mix, protocol, gallons }) {
           <Instructions tech={sentences(rate.rules)} />
         </Row>
       ))}
-    </>
+    </Section>
   );
 }
 
 export default function ServiceMixSheet({ card, colors, children }) {
   const { mix, sold, others } = sortProducts({ ...card, products: card.products || [] });
-  const tanks = [...new Set(mix.flatMap(({ rates }) => rates[0].tanks))].filter((size) => mix.every(({ rates }) => rates[0].tanks.includes(size))).sort((a, b) => a - b);
-  const [picked, setPicked] = useState(null);
-  if (OWN_SHEET.has(card.serviceLine) || !tanks.length) return children;
-  const gallons = tanks.includes(picked) ? picked : tanks[0];
+  if (OWN_SHEET.has(card.serviceLine) || !mix.length) return children;
+  const mixes = mixesOf(mix);
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
-      <Section title="Mix" above={tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={setPicked} />}>
-        <Mix mix={mix} protocol={card.protocol} gallons={gallons} />
-      </Section>
+      {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={mixes.length > 1 ? `Mix ${i + 1}` : "Mix"} mix={rows} protocol={card.protocol} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
-      {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={gallons} /></Section>}
+      {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} /></Section>}
     </UiSurface>
   );
 }

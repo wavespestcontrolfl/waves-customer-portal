@@ -77,10 +77,10 @@ describe('recordKpiSnapshot', () => {
     // Spot-check numeric coercion across the nested paths.
     expect(byMetric.completion_rate).toBe(92);
     expect(byMetric.callback_rate).toBe(3.4);
-    expect(byMetric.tech_utilization).toBe(78);
+    expect(byMetric.field_utilization).toBe(78);
     expect(byMetric.stops_per_hour).toBe(2.3);
     expect(byMetric.revenue_per_job).toBe(245.5);
-    expect(byMetric.revenue_per_man_hour).toBe(110);
+    expect(byMetric.revenue_per_labor_hour).toBe(110);
     expect(byMetric.gross_margin).toBe(64);
     expect(byMetric.lead_conversion).toBe(41.2);
     expect(byMetric.response_speed_min).toBe(9);

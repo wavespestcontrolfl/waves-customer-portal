@@ -2,7 +2,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountBox, openLine, rateBox, unitBox } from './productLinesTestKit';
+import { amountBox, openLine, unitBox } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -192,8 +192,9 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    await screen.findByRole('group', { name: 'Atticus Antapex WSG' }).then(() => amountBox('Atticus Antapex WSG'));
-    expect(rateBox('Atticus Antapex WSG').value).toBe('');
+    const line = await screen.findByRole('group', { name: 'Atticus Antapex WSG' });
+    expect(within(line).queryByText(/per gallon/)).toBeNull();
+    expect(within(line).getByLabelText('How much?').value).toBe('');
   });
 
   test('Bait station auto-adds stationBait once on serviced/activity and respects manual removal', async () => {

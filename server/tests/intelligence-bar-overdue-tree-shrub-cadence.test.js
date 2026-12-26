@@ -14,9 +14,10 @@ jest.mock('../models/db', () => {
     const builder = {};
     let limitN = null;
     let offsetN = 0;
-    for (const m of ['where', 'whereNull', 'whereExists', 'clone']) {
+    for (const m of ['where', 'whereNull', 'whereIn', 'whereExists', 'whereNotExists', 'clone']) {
       builder[m] = () => builder;
     }
+    builder.modify = (cb, ...args) => { cb(builder, ...args); return builder; };
     builder.select = (...args) => { state.selectArgs = args; return builder; };
     builder.orderByRaw = (sql) => { state.orderBy = String(sql); return builder; };
     builder.whereRaw = (sql, bindings) => { state.cutoff = [String(sql), bindings]; return builder; };
@@ -47,7 +48,7 @@ afterAll(() => { jest.useRealTimers(); });
 const daysAgo = (n) => new Date(NOW.getTime() - n * 86400000).toISOString().split('T')[0];
 const row = (id, serviceType, days) => ({
   id, first_name: id, last_name: '', active: true,
-  last_service_date: daysAgo(days), last_service_type: serviceType, next_scheduled: null,
+  last_service_date: daysAgo(days), last_service_type: serviceType, next_scheduled: null, on_plan: true,
 });
 
 test('each T&S customer is judged against their own cadence', async () => {
@@ -302,15 +303,15 @@ test('the SQL prefilter admits a customer due exactly at the shortest supported 
   db.__state.cutoff = null;
   await executeTool('find_overdue_customers', { service_category: 'tree_shrub', overdue_days: 0 });
   expect(db.__state.cutoff[0]).toMatch(/\) <= \?$/);
-  expect(db.__state.cutoff[1][1]).toBe('2026-09-24');
+  expect(db.__state.cutoff[1].at(-1)).toBe('2026-09-24');
   // 21:00 ET on Sept 25 (Sept 26 UTC): still Sept 25 on the Eastern calendar.
   jest.setSystemTime(new Date('2026-09-26T01:00:00Z'));
   await executeTool('find_overdue_customers', { service_category: 'tree_shrub', overdue_days: 3 });
-  expect(db.__state.cutoff[1][1]).toBe('2026-09-21');
+  expect(db.__state.cutoff[1].at(-1)).toBe('2026-09-21');
   // Other categories keep their own cadence as the prefilter.
   jest.setSystemTime(NOW);
   await executeTool('find_overdue_customers', { service_category: 'pest', overdue_days: 0 });
-  expect(db.__state.cutoff[1][1]).toBe('2026-06-27');
+  expect(db.__state.cutoff[1].at(-1)).toBe('2026-06-27');
 });
 
 test('a weekly T&S plan is reported at its own cadence, not held back to 42 days (codex r30)', async () => {

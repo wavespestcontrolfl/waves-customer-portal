@@ -6561,12 +6561,43 @@ async function acquireInvoiceCreateLocks(database, { linkedScheduledServiceId, s
   }
 }
 
+// The one setup claim an invoice can carry (invoice_id is unique), marked when it is the termite station setup.
+async function setupClaimOfInvoice(conn, invoiceId) {
+  const claim = await conn("setup_fee_claims").where({ invoice_id: invoiceId }).first("id", "amount", "scheduled_service_id", "estimate_id", "created_at");
+  return require("./termite-station-setup").termiteSetupClaim(conn, claim);
+}
+
+// The other setup claims of the series, to settle on a restore. None for a termite setup: one that bills it already refused
+// the restore, and a voided invoice keeps its claim, or restoring that one later could not see this one.
+async function siblingSetupClaims(conn, anchorId, invoiceId, claimRecord) {
+  if (claimRecord?.termite) return [];
+  return conn("setup_fee_claims").where({ scheduled_service_id: anchorId }).whereNot({ invoice_id: invoiceId }).select("id", "invoice_id");
+}
+
+async function isRodentRoot(conn, root) {
+  const { authoritativeServiceKey, isRodentBaitProgramKey } = require("./secure-appointment-plans");
+  return isRodentBaitProgramKey(await authoritativeServiceKey(conn, root));
+}
+
+// Whether the termite station setup of a voided invoice is now billed or booked elsewhere, so the invoice cannot come
+// back: a staff restore (strict) is refused, the payment webhook logs it.
+async function termiteSetupTakenSinceVoid(conn, claimRecord, invoiceId, strict) {
+  if (!claimRecord?.termite) return false;
+  if (!(await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceId))) return false;
+  const message = `Cannot restore invoice ${invoiceId}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
+  if (strict) throw new Error(message);
+  logger.error(`[invoice] FIX: ${message}`);
+  return true;
+}
+
 // The customer's one rodent series that can still bill, or null. A UNIQUE match only (codex #3591 r51 local P0): a
-// customer with multiple rodent series must never have an unrelated series' stamp/claim mutated.
-async function onlyRodentRootId(conn, invoiceRow) {
+// customer with multiple rodent series must never have an unrelated series' stamp/claim mutated. A termite setup claim
+// with no series yet is never matched to it.
+async function onlyRodentRootId(conn, invoiceRow, claimRecord) {
+  if (claimRecord?.termite) return null;
   // Shared liveness predicate, not a status filter (codex #3591 r73 P1): a cancelled root with a live child can still
   // consume, the same rule as the revival lookup.
-  const { seriesCanStillConsume, isRodentBaitProgramKey, authoritativeServiceKey } = require("./secure-appointment-plans");
+  const { seriesCanStillConsume } = require("./secure-appointment-plans");
   const roots = await conn("scheduled_services")
     .where({ customer_id: invoiceRow.customer_id })
     .whereNull("recurring_parent_id")
@@ -6574,7 +6605,7 @@ async function onlyRodentRootId(conn, invoiceRow) {
   const baitRoots = [];
   for (const root of roots || []) {
     if (!(await seriesCanStillConsume(conn, root))) continue;
-    if (isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
+    if (await isRodentRoot(conn, root)) baitRoots.push(root.id);
   }
   return baitRoots.length === 1 ? baitRoots[0] : null;
 }
@@ -6604,6 +6635,8 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
     return null;
   }
   const anchorId = claimRecord.scheduled_service_id;
+  // A termite station setup is never left stamped: its install works out that it is owed, or the office gets it now.
+  if (claimRecord.termite && !(await require("./termite-station-setup").voidedSetupNeedsOffice(conn, claimRecord))) return null;
   const restamped = await conn("scheduled_services").where({ id: anchorId }).whereNull("pending_setup_fee")
     .update({ pending_setup_fee: amount, updated_at: new Date() });
   if (restamped !== 1) return null;
@@ -6611,12 +6644,13 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
   // restored stamp: hand it to the office now, tagged with this invoice so
   // un-voiding it reconciles the handoff.
   const anchorRow = await conn("scheduled_services").where({ id: anchorId }).first("id", "status");
-  if (!(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
+  if (claimRecord.termite || !(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
     await require("./setup-fee-obligation").parkSetupFeeStampForOffice(conn, {
       parentId: anchorId, rawAmount: amount, customerId: invoiceRow.customer_id,
       estimateId: claimRecord.estimate_id || null,
-      origin: `voided invoice ${invoiceRow.id}; no visit left to bill it`,
+      origin: `voided invoice ${invoiceRow.id}; no visit will bill it`,
       alertContext: { sourceInvoiceId: String(invoiceRow.id) },
+      ...(await require("./termite-station-setup").officeHandoffEvidence(conn, claimRecord)),
     });
   }
   logger.info(`[invoice] voided invoice ${invoiceRow.id}: ${label} setup fee ($${amount.toFixed(2)}) owed again on series ${anchorId}`);
@@ -6624,6 +6658,7 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
 }
 
 async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine) {
+  if (claimRecord.termite) return { waveguard: true, isRodent: false, label: "termite station" };
   let billedSeries = null;
   if (invoiceRow.scheduled_service_id) {
     const billed = await conn("scheduled_services").where({ id: invoiceRow.scheduled_service_id }).first("id", "recurring_parent_id");
@@ -13028,7 +13063,7 @@ const InvoiceService = {
     // from its own reversal. The editable description only decides for
     // claim-less invoices (unsent accept drafts).
     let completionClaimToConsume = null;
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id");
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13487,7 +13522,7 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    for (const claim of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at")) || []) {
+    for (const claim of [await setupClaimOfInvoice(conn, invoiceId)].filter(Boolean)) {
       if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
@@ -13551,7 +13586,7 @@ const InvoiceService = {
     // restored, or the restored stamp / replacement invoice stays
     // collectible as a second charge once the webhook re-flips this one to
     // paid. The editable line decides only for claim-less invoices.
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id");
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13588,7 +13623,6 @@ const InvoiceService = {
       const termBacked = await conn("annual_prepay_terms").where({ prepay_invoice_id: invoiceRow.id }).first("id");
       if (termBacked) return null;
     }
-    const { authoritativeServiceKey } = require("./secure-appointment-plans");
     // The claim's own anchor is provenance too — the series the mint
     // consumed the stamp from — so it outranks the invoice's (editable)
     // visit link and the customer-wide root scan.
@@ -13600,9 +13634,12 @@ const InvoiceService = {
       const root = own && own.recurring_parent_id
         ? await conn("scheduled_services").where({ id: own.recurring_parent_id }).first("id", "service_type", "service_id")
         : own;
-      if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
+      if (root && (await isRodentRoot(conn, root))) anchorId = root.id;
     }
-    if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow);
+    if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow, claimRecord);
+    // Checked before the sibling cleanup below: that voids an unpaid replacement whole, and the install's bill also
+    // carries the first year.
+    if (await termiteSetupTakenSinceVoid(conn, claimRecord, invoiceRow.id, strict)) return { retired: false, voidedRebills: 0 };
     let retired = 0;
     if (anchorId) {
       const parent = await conn("scheduled_services").where({ id: anchorId }).forUpdate().first("id", "pending_setup_fee");
@@ -13627,10 +13664,7 @@ const InvoiceService = {
       // and retire the stamp while the paid sibling stays silently
       // collectible alongside the reinstated invoice. Same per-sibling
       // disposition as the prepay-revival loop above.
-      const siblingClaims = await conn("setup_fee_claims")
-        .where({ scheduled_service_id: anchorId })
-        .whereNot({ invoice_id: invoiceRow.id })
-        .select("id", "invoice_id");
+      const siblingClaims = await siblingSetupClaims(conn, anchorId, invoiceRow.id, claimRecord);
       for (const siblingClaim of siblingClaims || []) {
         // An UNPAID sibling is retired automatically (codex #3591 r49
         // local P0) — the reinstated invoice becomes THE setup carrier;

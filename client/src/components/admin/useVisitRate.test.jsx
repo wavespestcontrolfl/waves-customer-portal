@@ -12,7 +12,7 @@ afterEach(cleanup);
 const row = (productId, product, perGallon, epa) => ({ productId, product, perGallon, epa, sprayers: ["bg_1_gal"], sprayVolume: "1 gal per 1,000 sq ft" });
 const card = {
   serviceId: "v1", serviceLine: "pest", products: [{ id: "a", name: "Atticus Antapex WSG" }, { id: "g", name: "Gentrol Complete EC3" }],
-  protocol: { procedure: { mixRates: [row("a", "Atticus Antapex WSG", { amount: 10, amountMax: 30, unit: "g" }), row("g", "Gentrol Complete EC3", { amount: 2.6, unit: "fl oz" }, "89459-119")] } },
+  protocol: { procedure: { mixRates: [row("a", "Atticus Antapex WSG", { amount: 10, amountMax: 30, unit: "g" }), row("g", "Gentrol Complete EC3", { amount: 2.6, unit: "fl oz" }, "89459-119")].map((one, i) => (i ? { ...one, where: "Same tank as the Antapex" } : one)) } },
 };
 const open = () => render(<VisitRatesContext.Provider value="v1"><ServiceMixSheet card={card} colors={{}} /></VisitRatesContext.Provider>);
 

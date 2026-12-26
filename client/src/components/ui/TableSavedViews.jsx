@@ -81,7 +81,7 @@ export function TableSavedViews({ label, controller, onApply = controller.applyV
               <Button className="w-full" loading={pending === 'applied'} disabled={Boolean(pending) || !selected} onClick={apply}>Use view</Button>
               <Button variant="ghost" className="w-full" loading={pending === 'deleted'} disabled={Boolean(pending) || !selected} onClick={remove}>Delete view</Button>
             </div>
-          </div> : <p className="text-ui-body text-ink-secondary">No saved views yet.</p>}
+          </div> : null}
           <div className="mt-4 border-t border-zinc-200 pt-4">
             <Field label="View name">
               <Input value={name} disabled={Boolean(pending) || controller.catalogLoading} onChange={(event) => setName(event.target.value)} maxLength={64} required autoComplete="off" />

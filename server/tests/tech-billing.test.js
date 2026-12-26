@@ -8,8 +8,10 @@ const mockState = { onRoute: true, tables: {} };
 jest.mock('../models/db', () => {
   const fn = jest.fn((table) => {
     const qb = {};
-    ['where', 'whereNotIn', 'whereNot', 'whereNotNull', 'orderBy', 'select'].forEach((m) => { qb[m] = jest.fn(() => qb); });
-    qb.first = jest.fn(async () => (table === 'scheduled_services' && mockState.onRoute ? { id: 'visit-1' } : mockState.tables[table] || null));
+    ['where', 'whereNull', 'whereNotIn', 'whereNot', 'whereNotNull', 'orderBy', 'select'].forEach((m) => { qb[m] = jest.fn(() => qb); });
+    // No customer here was added by the technician (the read of customers with a created_at limit).
+    const addedRead = () => table === 'customers' && qb.where.mock.calls.some(([column]) => column === 'customers.created_at');
+    qb.first = jest.fn(async () => (table === 'scheduled_services' && mockState.onRoute ? { id: 'visit-1' } : (!addedRead() && mockState.tables[table]) || null));
     return qb;
   });
   fn.fn = { now: jest.fn() };

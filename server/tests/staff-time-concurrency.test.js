@@ -13,7 +13,11 @@ jest.mock('../services/logger', () => ({
   error: jest.fn(),
 }));
 
+// What a day's visits brought in: read from service_records, staff-revenue-postgres.test.js.
+jest.mock('../services/staff-revenue', () => ({ ...jest.requireActual('../services/staff-revenue'), visitRevenue: jest.fn(async () => []) }));
+
 const db = require('../models/db');
+const { visitRevenue } = require('../services/staff-revenue');
 const timeTracking = require('../services/time-tracking');
 const {
   ACTIVE_WRITE_GENERATION,
@@ -191,7 +195,8 @@ describe('Staff active timer serialization', () => {
     expect(specs[1].insertPayload.utilization_pct).toBe(16.03);
   });
 
-  test('uses the canonical scheduled-service price for daily RPMH rounding', async () => {
+  test('rounds daily RPMH over what the visits of that person brought in', async () => {
+    visitRevenue.mockResolvedValueOnce([{ technician_id: 'tech-1', day: '2026-07-06', revenue: 69.04 }, { technician_id: 'tech-2', day: '2026-07-06', revenue: 500 }]);
     const events = [];
     const specs = [
       {
@@ -208,11 +213,6 @@ describe('Staff active timer serialization', () => {
         ],
       },
       {
-        table: 'scheduled_services',
-        label: 'jobRevenue',
-        thenValue: [{ estimated_price: '69.04' }],
-      },
-      {
         table: 'time_entry_daily_summary',
         label: 'dailyUpsert',
         returningValue: [{ id: 'daily-1' }],
@@ -222,9 +222,9 @@ describe('Staff active timer serialization', () => {
 
     await timeTracking.computeDailySummaryInTransaction(trx, 'tech-1', '2026-07-06');
 
-    expect(specs[1].selectArgs).toEqual(['estimated_price']);
-    expect(specs[2].insertPayload.revenue_generated).toBe(69.04);
-    expect(specs[2].insertPayload.rpmh_actual).toBe(64.73);
+    expect(visitRevenue).toHaveBeenCalledWith('2026-07-06', '2026-07-06', trx);
+    expect(specs[1].insertPayload.revenue_generated).toBe(69.04);
+    expect(specs[1].insertPayload.rpmh_actual).toBe(64.73);
   });
 
   test('rounds weekly RPMH like PostgreSQL NUMERIC at a half-cent boundary', async () => {

@@ -19,6 +19,12 @@ const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, par
 // misfiled under Pest Control here while the revenue page filed them under
 // One-Time.
 const { classifyServiceLine } = require('../service-line');
+const { adResults } = require('../ads/ad-results');
+const { formatSourceName } = require('../source-names');
+const { whereNotInternalTestCustomer } = require('../internal-test-customers');
+const { executeDashboardTool } = require('./dashboard-tools');
+const { comparedDays } = require('./compared-days');
+const { dateOnlyString } = require('../../utils/date-only');
 
 function getPeriodDates(period) {
   const now = new Date();
@@ -66,7 +72,7 @@ Use for: "which service line is most profitable?", "compare pest control vs lawn
   },
   {
     name: 'get_ad_attribution',
-    description: `Get ad attribution / marketing ROI: revenue, ad spend, ROAS, customers acquired, and CAC by lead source (Google Ads, Google LSA, Organic, Referral, Facebook, etc.).
+    description: `Get ad results by platform (Google Ads, Google LSA, Facebook), as the PPC dashboard counts them: spend, clicks, leads, booked, paying customers, the money those customers paid in their first 90 days, ROAS, and cost per paying customer. Also the customers won in the period by lead source, ads or not. Google sends a day's spend the morning after.
 Use for: "what's our ad ROAS?", "which marketing channel has the best ROI?", "how much are we spending on Google Ads?"`,
     input_schema: {
       type: 'object',
@@ -89,7 +95,7 @@ Use for: "who's the most efficient tech?", "compare two techs' revenue", "tech R
   },
   {
     name: 'compare_revenue_periods',
-    description: `Side-by-side revenue comparison of two specific months or periods. Shows delta for every metric: revenue, margin, RPMH, services, avg job value.
+    description: `Side-by-side revenue comparison of two specific months or periods. Shows delta for every metric: revenue, margin, RPMH, services, avg job value. A period still running is compared with the same number of days of the other: \`comparison\` covers only the days in \`compared_days\`, while each period's own metrics are its full totals.
 Use for: "compare March vs April revenue", "how does Q1 compare to Q2?", "this month vs same month last year"`,
     input_schema: {
       type: 'object',
@@ -102,7 +108,7 @@ Use for: "compare March vs April revenue", "how does Q1 compare to Q2?", "this m
   },
   {
     name: 'get_top_revenue_customers',
-    description: `Rank customers by revenue for a period. Shows total paid, services count, tier, avg per service.
+    description: `Rank customers by the revenue of their completed visits in a period (the price of the work, not money received). Shows visit revenue, visit count, tier, and lifetime revenue. A null revenue means no visit in the period had a price.
 Use for: "who are our top 10 customers by revenue?", "highest value customers this quarter"`,
     input_schema: {
       type: 'object',
@@ -232,73 +238,34 @@ async function getServiceLinePnl(period = 'month') {
 
 async function getAdAttribution(period = 'month') {
   const p = getPeriodDates(period);
+  const [{ rows, totals }, won] = await Promise.all([
+    adResults({ since: p.start, until: p.end }),
+    executeDashboardTool('get_customer_acquisition', { date_from: p.start, date_to: p.end }),
+  ]);
+  if (won.error) return won;
 
-  // Get customers created in this period with lead source.
-  // Lifetime revenue (payments net + deposits; customer-lifetime-revenue.js),
-  // the figure the customer list/detail endpoints use, so LTV-by-source
-  // answers match the rest of the portal.
-  const customers = await db('customers')
-    .whereBetween('created_at', [p.start, p.end + 'T23:59:59'])
-    .select(
-      'id', 'lead_source', 'monthly_rate',
-      db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue_net`),
-    );
-
-  // Get revenue from these customers
-  const customerIds = customers.map(c => c.id);
-  let revenueBySource = {};
-
-  if (customerIds.length > 0) {
-    const payments = await db('payments')
-      .whereIn('customer_id', customerIds)
-      .where('status', 'paid')
-      .whereBetween('payment_date', [p.start, p.end])
-      .leftJoin('customers', 'payments.customer_id', 'customers.id')
-      .select('customers.lead_source', db.raw('SUM(payments.amount) as revenue'), db.raw('COUNT(DISTINCT customers.id) as customers'));
-
-    // Not grouped properly — regroup
-  }
-
-  // Simpler: group by lead source from customers table
-  const bySource = {};
-  customers.forEach(c => {
-    const src = c.lead_source || 'Unknown';
-    if (!bySource[src]) bySource[src] = { customers: 0, mrr: 0, ltv: 0 };
-    bySource[src].customers++;
-    bySource[src].mrr += parseFloat(c.monthly_rate || 0);
-    bySource[src].ltv += parseFloat(c.lifetime_revenue_net || 0);
-  });
-
-  // Try to get ad spend data
-  let adSpend = {};
-  try {
-    // sql-identifiers-allow: absent-table-caught
-    const spendRows = await db('ad_spend_log')
-      .whereBetween('date', [p.start, p.end])
-      .select('source', db.raw('SUM(spend) as total_spend'))
-      .groupBy('source');
-    spendRows.forEach(r => { adSpend[r.source] = parseFloat(r.total_spend || 0); });
-  } catch { /* table may not exist */ }
-
-  const sources = Object.entries(bySource).map(([source, data]) => {
-    const spend = adSpend[source] || 0;
+  const add = (list, key) => list.reduce((sum, row) => sum + row[key], 0);
+  const money = (n) => Math.round(n * 100) / 100;
+  const numbers = (list) => {
+    const [spend, paid, customers] = [add(list, 'spend'), add(list, 'paid90'), add(list, 'paid_customers')];
     return {
-      source,
-      customers_acquired: data.customers,
-      mrr_added: Math.round(data.mrr),
-      estimated_revenue: Math.round(data.ltv),
-      ad_spend: Math.round(spend),
-      roas: spend > 0 ? Math.round(data.ltv / spend * 10) / 10 : null,
-      cac: data.customers > 0 && spend > 0 ? Math.round(spend / data.customers) : 0,
+      ad_spend: money(spend), clicks: add(list, 'clicks'), leads: add(list, 'leads'), booked: add(list, 'booked'),
+      paying_customers: customers, plan_customers: add(list, 'plan_customers'), one_time_customers: add(list, 'one_time_customers'),
+      paid_in_first_90_days: money(paid),
+      roas: spend > 0 ? Math.round(paid / spend * 10) / 10 : null,
+      cost_per_paying_customer: spend > 0 && customers > 0 ? money(spend / customers) : null,
     };
-  }).sort((a, b) => b.customers_acquired - a.customers_acquired);
+  };
+  const platforms = [...new Set(rows.map((row) => row.platform))]
+    .map((platform) => ({ platform: platform ? formatSourceName(platform) : 'Unknown', ...numbers(rows.filter((row) => row.platform === platform)) }))
+    .sort((a, b) => b.ad_spend - a.ad_spend);
 
   return {
     period: p,
-    sources,
-    total_customers_acquired: customers.length,
-    total_mrr_added: Math.round(customers.reduce((s, c) => s + parseFloat(c.monthly_rate || 0), 0)),
-    total_ad_spend: Math.round(Object.values(adSpend).reduce((s, v) => s + v, 0)),
+    ad_platforms: platforms,
+    all_ads: numbers([totals]),
+    customers_won: won.total_acquired,
+    customers_won_by_source: won.by_source.map(({ source, count }) => ({ source, customers: count })),
   };
 }
 
@@ -338,31 +305,28 @@ async function getTechRevenuePerformance(input) {
 async function compareRevenuePeriods(periodA, periodB) {
   const a = getPeriodDates(periodA);
   const b = getPeriodDates(periodB);
+  const [daysA, daysB] = comparedDays({ from: a.start, to: a.end }, { from: b.start, to: b.end }, etDateString());
 
   const [servicesA, servicesB] = await Promise.all([
     fetchServiceRecords(a.start, a.end),
     fetchServiceRecords(b.start, b.end),
   ]);
+  const within = (services, { to }) => computeTopline(services.filter((s) => dateOnlyString(s.service_date) <= to));
+  const topA = within(servicesA, daysA);
+  const topB = within(servicesB, daysB);
 
-  const topA = computeTopline(servicesA);
-  const topB = computeTopline(servicesB);
-
-  const delta = {};
-  for (const key of Object.keys(topA)) {
-    if (typeof topA[key] === 'number' && typeof topB[key] === 'number') {
-      delta[key] = {
-        period_a: topA[key],
-        period_b: topB[key],
-        change: topA[key] - topB[key],
-        pct: topB[key] > 0 ? Math.round((topA[key] - topB[key]) / topB[key] * 100) : null,
-      };
-    }
-  }
+  const comparison = Object.fromEntries(Object.keys(topA).map((key) => [key, {
+    period_a: topA[key],
+    period_b: topB[key],
+    change: topA[key] - topB[key],
+    pct: topB[key] > 0 ? Math.round((topA[key] - topB[key]) / topB[key] * 100) : null,
+  }]));
 
   return {
-    period_a: { ...a, metrics: topA },
-    period_b: { ...b, metrics: topB },
-    comparison: delta,
+    period_a: { ...a, metrics: computeTopline(servicesA) },
+    period_b: { ...b, metrics: computeTopline(servicesB) },
+    compared_days: { period_a: daysA, period_b: daysB },
+    comparison,
   };
 }
 
@@ -375,6 +339,7 @@ async function getTopRevenueCustomers(input) {
   const rows = await db('service_records')
     .whereBetween('service_date', [p.start, p.end])
     .where('status', 'completed')
+    .modify(whereNotInternalTestCustomer, 'service_records.customer_id')
     .leftJoin('customers', 'service_records.customer_id', 'customers.id')
     .select(
       'customers.id', 'customers.first_name', 'customers.last_name',
@@ -385,10 +350,11 @@ async function getTopRevenueCustomers(input) {
       db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue_net`),
       db.raw('SUM(service_records.revenue) as period_revenue'),
       db.raw('COUNT(*) as services'),
+      db.raw('AVG(service_records.revenue) as avg_per_visit'),
     )
     .groupBy('customers.id', 'customers.first_name', 'customers.last_name',
       'customers.waveguard_tier', 'customers.monthly_rate')
-    .orderByRaw('SUM(service_records.revenue) DESC')
+    .orderByRaw('SUM(service_records.revenue) DESC NULLS LAST')
     .limit(lim);
 
   return {
@@ -397,11 +363,11 @@ async function getTopRevenueCustomers(input) {
       id: r.id,
       name: `${r.first_name} ${r.last_name}`,
       tier: r.waveguard_tier,
-      period_revenue: Math.round(parseFloat(r.period_revenue || 0)),
+      visit_revenue: r.period_revenue == null ? null : Math.round(parseFloat(r.period_revenue)),
       lifetime_revenue: Math.round(parseFloat(r.lifetime_revenue_net || 0)),
       monthly_rate: Math.round(parseFloat(r.monthly_rate || 0)),
       services: parseInt(r.services),
-      avg_per_service: parseInt(r.services) > 0 ? Math.round(parseFloat(r.period_revenue || 0) / parseInt(r.services)) : 0,
+      avg_per_priced_visit: r.avg_per_visit == null ? null : Math.round(parseFloat(r.avg_per_visit)),
     })),
   };
 }

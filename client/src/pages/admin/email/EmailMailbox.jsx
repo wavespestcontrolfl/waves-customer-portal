@@ -296,7 +296,6 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
   if (selected) return <EmailConversation active={active} mailbox={mailbox} editor={editor} onBack={onBack} />;
   return <div className="hidden min-h-80 flex-col items-center justify-center rounded-md border-hairline border-zinc-200 bg-white p-8 text-center xl:flex">
     <h2 className="m-0 mb-2 text-18 font-medium leading-[1.35]">Choose an email</h2>
-    <p className="m-0 max-w-sm text-ink-secondary">Select a message from the inbox to read the conversation and reply.</p>
   </div>;
 }
 
