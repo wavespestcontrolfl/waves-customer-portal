@@ -14,8 +14,8 @@ const gateLive = () => require('../../config/feature-gates').sealSpotPrice175Liv
 
 // A saved quote replays the rule it was priced under; sealing added to a quote that never had it, and every new quote, follow the live gate.
 function legacySealSpotPrice(input) {
-  if (typeof input?.[QUOTED_ON_OLD_SPOT_PRICE] === 'boolean') return input[QUOTED_ON_OLD_SPOT_PRICE];
   const added = Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('rodent_exclusion');
+  if (!added && typeof input?.[QUOTED_ON_OLD_SPOT_PRICE] === 'boolean') return input[QUOTED_ON_OLD_SPOT_PRICE];
   if (!added && typeof input?.legacySealSpotPrice === 'boolean') return input.legacySealSpotPrice;
   return !gateLive();
 }
@@ -27,9 +27,11 @@ function sealSpotRates(points, roofFactor, { wholeHome, legacy = !gateLive() }) 
   return { standard: SEAL_SPOT_PRICE, roofHigh: Math.max(SEAL_SPOT_PRICE, roofHigh) };
 }
 
-// What the staff form shows for a saved quote's spots: the flat price it was made at, 0 for the older rates, undefined with no sealing on it.
-function savedSealSpotPrice(estimateData) {
-  const legacy = require('../estimate-floor-signal-replay').quotedSealRule(estimateData)[QUOTED_ON_OLD_SPOT_PRICE];
+// What the staff form shows for a saved quote's spots: the flat price it was made at, 0 for the older rates; undefined (today's price)
+// with no sealing on it, or for a draft whose stored price a revision does not reuse.
+function savedSealSpotPrice(estimate) {
+  if (!require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(estimate)) return undefined;
+  const legacy = require('../estimate-floor-signal-replay').quotedSealRule(estimate.estimate_data)[QUOTED_ON_OLD_SPOT_PRICE];
   return legacy === undefined ? undefined : Number(!legacy) * SEAL_SPOT_PRICE;
 }
 

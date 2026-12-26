@@ -1213,6 +1213,8 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData), savedLegacySealSpotPriceSignal(estData));
+  // The same two rules in the form that survives a technician's quote, whose named rules the engine drops.
+  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);

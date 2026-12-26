@@ -1399,8 +1399,8 @@ function legacyMosquitoWaterFlat(input, serviceKey = null) {
 // rule it was priced under; mosquito added to a quote that never had it, and every new quote, follow the live gate. true = the old prices.
 function legacyMosquitoPlanPrices(input) {
   const quoted = input?.[require('./mosquito-plan-prices').QUOTED_ON_OLD_PRICES];
-  if (typeof quoted === 'boolean') return quoted;
   const added = Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('mosquito');
+  if (!added && typeof quoted === 'boolean') return quoted;
   if (!added && typeof input?.legacyMosquitoPlanPrices === 'boolean') return input.legacyMosquitoPlanPrices;
   return !require('../../config/feature-gates').mosquitoPlanPricesLive();
 }

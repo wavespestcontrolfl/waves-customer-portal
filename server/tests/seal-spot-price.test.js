@@ -76,6 +76,8 @@ describe('a quote already made', () => {
     const dropped = { ...inputsOnly, sendSnapshot: { pricingBundle: { frequencies: [] } } };
     invalidateSendSnapshotPricingBundle(dropped);
     for (const estData of [before, unstamped(before), inputsOnly, dropped]) expect(reopened(estData)).toBe(375);
+    const byTechnician = { ...before, engineInputs: { ...before.engineInputs, operatorAdjustmentsAllowed: false } };
+    expect(reopened(byTechnician)).toBe(375);
     const sent = await send(inputsOnly);
     expect(sent.sendSnapshot.legacySealSpotPrice).toBe(true);
     expect(reopened({ ...inputsOnly, sendSnapshot: sent.sendSnapshot })).toBe(375);
@@ -128,7 +130,9 @@ describe('a quote already made', () => {
   test('the staff form is told which price a saved quote is on', () => {
     const { savedSealSpotPrice } = require('../services/pricing-engine/seal-spot-price');
     const none = { engineInputs: { services: { flea: {} } } };
-    expect([made(false), unstamped(made(false)), made(true), none].map(savedSealSpotPrice)).toEqual([0, 0, 175, undefined]);
+    const shown = (estData, row = { status: 'sent' }) => savedSealSpotPrice({ ...row, estimate_data: estData });
+    expect([made(false), unstamped(made(false)), made(true), none].map((estData) => shown(estData))).toEqual([0, 0, 175, undefined]);
+    expect(shown(made(false), { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' })).toBeUndefined(); // its re-save takes today's price
   });
 
   test('a quote with no sealing on it pins nothing before it is priced', () => {

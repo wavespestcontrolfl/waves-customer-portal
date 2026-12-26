@@ -1191,6 +1191,7 @@ module.exports = {
   pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
   keepIntakePriceLists,
+  storedRowTrustedForRevisionReuse,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,
   NEUTRAL_TREE_SHRUB_KNOBS,

@@ -191,6 +191,7 @@ describe('every path a sent quote or a current customer takes', () => {
   test('opened, resent, or with its saved page dropped, an old quote keeps its price', async () => {
     const { buildEstimateSendSnapshot } = require('../routes/admin-estimates');
     expect(reopened(sold())).toEqual(OLD_10000);
+    expect(reopened({ ...sold(), engineInputs: { ...input(10000), operatorAdjustmentsAllowed: false } })).toEqual(OLD_10000); // a technician's quote
     const dropped = { ...sold(), sendSnapshot: { pricingBundle: { frequencies: [] } } };
     invalidateSendSnapshotPricingBundle(dropped);
     expect(reopened(dropped)).toEqual(OLD_10000);
