@@ -64,7 +64,7 @@ const {
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
 const { serviceDurationMinutes } = require('./service-library');
-const { isLawnPestName } = require('../config/one-time-lawn-names');
+const { mentionsLawnPest } = require('../config/one-time-lawn-names');
 const { bookedLawnName } = require('./scheduling/onetime-lawn-profile');
 const { expectedServiceMinutes, expectedMinutesForServices, ensureCatalogLoaded } = require('./scheduling/expected-service-minutes');
 const { loadTechRampMinutes } = require('./scheduling/tech-ramp');
@@ -516,7 +516,7 @@ const ONE_TIME_LAWN_CATALOG_KEYS = new Set(['lawn_care_one_time', 'lawn_pest_kno
 
 function oneTimeLawnCatalogKeyForLegacyRow(primary, identityText) {
   if (String(primary?.treatmentType || '').trim().toLowerCase() === 'pest') return 'lawn_pest_knockdown';
-  if (isLawnPestName(identityText)) return 'lawn_pest_knockdown';
+  if (mentionsLawnPest(identityText)) return 'lawn_pest_knockdown';
   return 'lawn_care_one_time';
 }
 

@@ -1117,7 +1117,7 @@ const lineCatalogKeyFor = (lines, svc) => {
 function recoveredOneTimeLawnCatalogKey(estData, src) {
   if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
   const label = String(src.label || src.name || '');
-  if (require('../config/one-time-lawn-names').isLawnPestName(label)) return 'lawn_pest_knockdown';
+  if (require('../config/one-time-lawn-names').mentionsLawnPest(label)) return 'lawn_pest_knockdown';
   const directType = String(src.treatmentType || '').trim().toLowerCase();
   if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
   const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');

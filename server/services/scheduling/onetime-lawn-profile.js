@@ -5,7 +5,7 @@
  * both direct rows and `show_one_time_option` synthetic primaries.
  */
 
-const { LAWN_PEST_CONTROL, isLawnPestName, lawnTreatmentName } = require('../../config/one-time-lawn-names');
+const { LAWN_PEST_CONTROL, isLawnPestName, lawnTreatmentName, mentionsLawnPest } = require('../../config/one-time-lawn-names');
 
 const RECURRING_ENGINE_KEYS = new Set([
   'pest_control',
@@ -44,7 +44,7 @@ function commercialOneTimeProfileFields(item, estimateIsCommercial = false) {
 function isLawnKnockdownOneTimeItem(item = {}) {
   if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
   if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
-  return isLawnPestName(item.label || item.name);
+  return mentionsLawnPest(item.label || item.name);
 }
 
 function isNonDispatchableFeeRow(item) {

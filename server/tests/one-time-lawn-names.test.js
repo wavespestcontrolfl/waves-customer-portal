@@ -7,6 +7,7 @@ const { tableMinutes, newVisitMinutes } = require('../services/scheduling/planni
 const { mapServiceInterestToEstimateServices } = require('../services/lead-estimate-automation');
 const { normalizeServiceType, detectServiceCategory } = require('../utils/service-normalizer');
 const { standardLaborMinutesFor } = require('../services/job-costing');
+const { classifyOutlineFamily } = require('../services/outline-reuse');
 const tax = require('../services/tax-calculator');
 const { ONE_TIME_LAWN_NAMES, UNPICKED_NAME } = require('../config/one-time-lawn-names');
 const { NAMES: RENAMED } = require('../models/migrations/20261226120000_lawn_pest_control_rename');
@@ -48,7 +49,7 @@ describe.each(TREATMENTS)('a one-time lawn sold for %s', (treatment, name) => {
     const at = (turfSqFt) => tableMinutes({ service_type: name, property_sizing: { turfSqFt } });
     expect([tableMinutes({ service_type: name }), at(4800), at(12000), at(30000)]).toEqual([20, 24, 42, 75]);
     expect(newVisitMinutes(name, 60, { turfSqFt: 4800 })).toBe(29);
-    if (treatment !== 'fungicide') expect(standardLaborMinutesFor(name)).toBe(20);
+    expect(standardLaborMinutesFor(name)).toBe(20);
   });
 });
 
@@ -63,6 +64,17 @@ test('a name the office typed stays, and so does a visit that sells more than on
 test('a lead asking for one-time lawn pest control gets one lawn treatment, not a house visit too', () => {
   expect(mapServiceInterestToEstimateServices('One-Time Lawn Pest Control').services).toEqual({ lawnPestControl: {} });
   expect(Object.keys(mapServiceInterestToEstimateServices('One-time pest control and lawn pest control').services)).toEqual(['oneTimePest', 'lawnPestControl']);
+});
+
+test('a combined stop is never read as its lawn part alone, and text around the old name stays', () => {
+  for (const name of [RENAMED[0].from, RENAMED[0].to]) {
+    const both = { service_type: `${name} + Mosquito Control Service`, property_sizing: { turfSqFt: 4800 } };
+    expect(tableMinutes(both)).toBeNull();
+    expect(classifyOutlineFamily({ serviceType: `One-Time Pest Control Service + ${name}` })).toBe('pest');
+    expect(classifyOutlineFamily({ serviceType: name })).toBe('lawn');
+  }
+  const typed = { result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'Lawn Pest Knockdown, back yard only', price: 167, treatmentType: 'pest' }], total: 167 } } };
+  expect(normalizeOneTimeBreakdown(typed).items[0].label).toBe('Lawn Pest Knockdown, back yard only');
 });
 
 test('the old name leads to the new one, which is one of the four', () => {
