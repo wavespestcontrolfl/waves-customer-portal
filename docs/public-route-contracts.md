@@ -3296,6 +3296,10 @@ sum of the add-ons' on-site minutes (plus the primary service's usual allowance)
 the slot offers, reserve, extend and commit. No request, response or status code of these routes changes; the
 `serviceProfile.services[]` of the slot payload carries no add-on price (stripped like the engine key). Browse routes
 (`available-slots`, `find-slots`) answer as before. With no add-on on the estimate, every body and status is unchanged.
+`GET /:token/data` one-time lawn rows (owner 2026-12-26): a `one_time_lawn` row in `pricing.oneTimeBreakdown.items[]` whose saved name is the
+engine's own is labelled by its treatment (`One-Time Lawn Weed Control Service`, `… Fertilization …`, `… Pest Control …`, `… Fungus Control …`;
+`server/config/one-time-lawn-names.js`) and also carries `name`, the name it was saved under, which only sorts the row. A name the office typed stays.
+
 `GET /:token/data` one-time rows (`pricing.oneTimeBreakdown.items[]`, and the render rows behind the page) for an
 add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area_addon_<addOnKey>`), `addOnCategory`
 (`pest_control` for the web sweep, `lawn_care` for the rest), `areaSqFt` and `tierSqFt` (null on the web sweep) and

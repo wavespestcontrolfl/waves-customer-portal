@@ -29,7 +29,7 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['tick_control', 'Tick Control Service', 45, 'bug', 'Targeted yard tick control treatment'], ['wdo_inspection', 'WDO Inspection Service', 90, 'shield', 'Wood-destroying organism inspection and report'],
   ['mud_dauber_removal', 'Mud Dauber Nest Removal', 30, 'bug', 'Targeted mud dauber nest removal'], ['rodent_dead_animal_removal', 'Dead Rodent Removal', 90, 'mouse', 'Carcass location, removal, and odor control'],
   ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'], ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 60, 'sprout', 'Targeted fire ant mound and yard treatment'],
-  ['lawn_pest_knockdown', 'Lawn Pest Knockdown Service', 30, 'sprout', 'Targeted lawn pest knockdown treatment'], ['rodent_inspection', 'Rodent Inspection Service', 45, 'mouse', 'Thorough interior, attic, and exterior rodent inspection'],
+  ['lawn_pest_knockdown', 'One-Time Lawn Pest Control Service', 30, 'sprout', 'Targeted lawn insect treatment'], ['rodent_inspection', 'Rodent Inspection Service', 45, 'mouse', 'Thorough interior, attic, and exterior rodent inspection'],
   ['mosquito_misting_service', 'Mosquito Misting Service Plan', 45, 'bug', 'Mosquito misting system maintenance and service'], ['mosquito_misting_refill', 'Mosquito Misting Refill', 30, 'bug', 'Mosquito misting tank refill and check'],
 ].map(([id, label, duration, icon, desc]) => Object.freeze({ id, label, duration, icon, desc })));
 export const PACKAGE_SERVICE_IDS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);

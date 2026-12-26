@@ -9,6 +9,7 @@ const db = require('../models/db');
 const config = require('../config');
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
+const { isLawnPestName } = require('../config/one-time-lawn-names');
 
 const s3 = new S3Client({
   region: config.s3?.region,
@@ -30,7 +31,7 @@ const FAMILY_MODES = {
 function familyOfServiceType(serviceType) {
   const label = String(serviceType || '').trim();
   if (!label || EXCLUDED_RE.test(label)) return null;
-  if (PEST_LABEL_RE.test(label)) return 'pest';
+  if (PEST_LABEL_RE.test(label) && !isLawnPestName(label)) return 'pest';
   if (/\blawn\b|\bturf\b/i.test(label) && !TREE_SHRUB_RE.test(label)) return 'lawn';
   if (/\bmosquito\b/i.test(label)) return 'mosquito';
   return null;

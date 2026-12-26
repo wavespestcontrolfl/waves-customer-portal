@@ -600,7 +600,7 @@ function buildRows() {
 
   add('lawn_pest_knockdown', () => rangeRow({
     key: 'lawn_pest_knockdown',
-    name: 'Lawn Pest Knockdown Service',
+    name: 'One-Time Lawn Pest Control Service',
     unit: 'per treatment',
     // The canonical lawnPestControl service: a standalone one-time
     // turf-pest treatment (chinch bugs, sod webworms, armyworms, grubs)
