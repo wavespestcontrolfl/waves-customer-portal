@@ -163,18 +163,22 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
   });
 
   test.each([
-    ['Flea Treatment', 'flea'], ['WDO Inspection', 'wdo_inspection'], ['Waves Assessment', 'general'],
-  ])('labels a %s and sets off no prep message, paid research or draft estimate', async (name, tag) => {
+    ['Flea Treatment', 'flea', 'flea'], ['German Roach Treatment', 'german_roach', 'cockroach'], ['Bed Bug Treatment', 'bed_bug', 'bed_bug'],
+    ['WDO Inspection', 'wdo_inspection', null], ['Waves Assessment', 'general', null],
+  ])('sends the office prep guide for a %s when it needs one, and starts nothing else', async (name, tag, prep) => {
     const tagger = require('../services/appointment-tagger');
     const drafts = require('../services/estimator-engine/booking-predraft');
-    const off = [jest.spyOn(tagger, 'triggerPestPrep'), jest.spyOn(tagger, 'triggerWDOPrep'), jest.spyOn(drafts, 'bookingPreDraftsEnabled')];
+    const sent = jest.spyOn(tagger, 'triggerPestPrep').mockResolvedValue();
+    const off = [jest.spyOn(tagger, 'triggerWDOPrep'), jest.spyOn(tagger, 'triggerWelcomeSequence'), jest.spyOn(drafts, 'bookingPreDraftsEnabled')];
     off.forEach((spy) => spy.mockReturnValue(undefined));
     await trx('services').where({ id: service.id }).update({ name });
     expect((await call('POST', ask())).status).toBe(201);
     await new Promise((resolve) => { setTimeout(resolve, 400); });
     const [row] = await made();
     expect(row.appointment_type).toBe(tag);
+    expect(sent.mock.calls.map(([visitRow, pest]) => [visitRow.id, pest])).toEqual(prep ? [[row.id, prep]] : []);
     off.forEach((spy) => { expect(spy).not.toHaveBeenCalled(); spy.mockRestore(); });
+    sent.mockRestore();
   });
 
   test('refuses a stop at an address that is not a saved home', async () => {
