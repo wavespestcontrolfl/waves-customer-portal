@@ -10,6 +10,7 @@ const { etDateString, etMonthStart } = require('../utils/datetime-et');
 const { chartWindow } = require('./chart-window');
 const { runReadOnlyAnalyticsQuery } = require('./analytics-sql-sandbox');
 const { executeDashboardTool } = require('./intelligence-bar/dashboard-tools');
+const { diffDateOnlyDays } = require('../utils/date-only');
 
 // Screens leave out test customers, or a payment still on its way, in slightly different ways: that is not a wrong number.
 const NEAR = 0.02;
@@ -18,6 +19,8 @@ const NEAR_USD = 50;
 // A month is judged only when it had enough in it: 2 reviews and then 7 is not a wrong number.
 const ENOUGH = 20;
 const ENOUGH_USD = 1000;
+
+const MAIN_SITE = 'wavespestcontrol.com';
 
 const count = (n) => Number(n).toLocaleString('en-US');
 const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -33,8 +36,8 @@ function screen(router, path, query = {}) {
   });
 }
 const dashboard = (path, query) => screen(require('../routes/admin-dashboard'), path, query);
-async function wavesAi(tool, input = {}) {
-  const answer = await executeDashboardTool(tool, input);
+async function wavesAi(tool, input = {}, execute = executeDashboardTool) {
+  const answer = await execute(tool, input);
   if (answer.error) throw new Error('Waves AI did not answer');
   return answer;
 }
@@ -136,6 +139,48 @@ async function googleReviews(now) {
   };
 }
 
+async function owed() {
+  const { executeTaxTool } = require('./intelligence-bar/tax-tools');
+  return { screens: {
+    Dashboard: (await dashboard('/aging')).total_outstanding,
+    Invoices: (await require('./invoice').getStats()).totalOutstanding,
+    'Waves AI': (await wavesAi('get_ar_aging', {}, executeTaxTool)).total_outstanding,
+  } };
+}
+
+// Both months of ads, today included: the PPC charts end at yesterday, and today has no spend yet.
+async function ads(now) {
+  const { executeRevenueTool } = require('./intelligence-bar/revenue-tools');
+  const days = diffDateOnlyDays(lastMonth(now).from, etDateString(now)) + 1;
+  const steps = await screen(require('../routes/admin-ads'), '/funnel', { period: `${days}d` });
+  const [last, current] = [await wavesAi('get_ad_attribution', { period: 'last_month' }, executeRevenueTool), await wavesAi('get_ad_attribution', { period: 'month' }, executeRevenueTool)];
+  return { steps, ofWavesAi: (field) => last.all_ads[field] + current.all_ads[field] };
+}
+
+async function adSpend(now) {
+  const { steps, ofWavesAi } = await ads(now);
+  const { buckets } = await require('./ads/ppc-charts').ppcCharts('6m', now);
+  const ofMonths = (months) => sum(buckets.filter(({ start }) => months.includes(start)), (row) => row.spend);
+  const months = finished(now);
+  return {
+    screens: { 'PPC Dashboard': ofMonths([months[1], etMonthStart(now)]), 'PPC funnel': steps.totalSpend, 'Waves AI': ofWavesAi('ad_spend') },
+    values: months.map((month) => ofMonths([month])),
+  };
+}
+
+async function adLeads(now) {
+  const { steps, ofWavesAi } = await ads(now);
+  return { screens: { 'PPC funnel': steps.totalLeads, 'Waves AI': ofWavesAi('leads') } };
+}
+
+// The main site's full weeks, at most four, counted back from the last day Google sent.
+async function searchClicks() {
+  const weeks = (await require('./seo/weekly-clicks').weeklyClicks()).slice(-4);
+  const { executeSeoTool } = require('./intelligence-bar/seo-tools');
+  const answer = weeks.length ? await wavesAi('query_gsc_performance', { domain: MAIN_SITE, period_days: weeks.length * 7 }, executeSeoTool) : { total_clicks: 0 };
+  return { screens: { SEO: sum(weeks, (week) => week.clicks), 'Waves AI': answer.total_clicks } };
+}
+
 /** `off` when two screens differ by more than the small change above, or the later month is `most` times the earlier or the reverse. */
 function judge(name, { screens, months, values, most = 3 }, money) {
   const show = money ? usd : count;
@@ -160,6 +205,8 @@ const SCREENS = [
   ['number_screens_recurring', 'Recurring revenue a month', () => plans('monthly'), true], ['number_screens_collected', 'Money collected since last month', collected, true],
   ['number_screens_leads', 'Leads since last month', leads], ['number_screens_won', 'Quotes won since last month', quotesWon],
   ['number_screens_visits', 'Visits done since last month', visitsDone], ['number_screens_reviews', 'Google reviews since last month', googleReviews],
+  ['number_screens_owed', 'Money customers owe', owed, true], ['number_screens_ad_spend', 'Ad spend since last month', adSpend, true],
+  ['number_screens_ad_leads', 'Leads from ads since last month', adLeads], ['number_screens_clicks', 'Google search clicks in the last 4 weeks', searchClicks],
 ];
 
 /** In the shape of number-checks.js' CHECKS. The screens read the database themselves, so the connection is not used. */
