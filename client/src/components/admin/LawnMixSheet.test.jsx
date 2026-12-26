@@ -255,7 +255,7 @@ describe("the yearly limit beside a slider", () => {
   const steps = [["Low", 0.028], ["Medium", 0.0367], ["High", 0.0459]].map(([label, ratePer1000]) => ({ label, ratePer1000 }));
   const CERTAINTY = { id: "c", name: "Certainty Turf Herbicide", verdict: "ok", conditional: true, planOption: true, planned: null, yearUse: { text: "0.056 of 0.0573 oz used", alert: null, details: [] },
     lawnDose: dose({ sqft: null, waterGal: null, reason: "Sedge", rate: { ratePer1000: 0.028, unit: "oz", galPer1000: 1 }, rateSteps: steps }) };
-  const asks = () => adminFetch.mock.calls.map(([path]) => path);
+  const asks = () => adminFetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/year-use"));
 
   it("is asked again at the strength picked, and the card's own answer is kept at the program's rate", async () => {
     localStorage.clear();
