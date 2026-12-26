@@ -457,6 +457,7 @@
   "GATE_LAWN_WATERING_TEXT_FORECAST": ["Watering forecast from two sources", "Promises rain will water in a treatment only when two weather forecasts agree."],
   "GATE_LAWN_WATERING_TEXT_HOURS": ["Watering text: early morning window", "Recommends watering between 4 and 6 AM in the short lawn watering text."],
   "GATE_LAWN_WATERING_TEXT_VOICE": ["Watering text in technician voice", "Words the lawn watering text as a friendly note from the technician, with pet reminders."],
+  "GATE_LAWN_WEED_ONLY_TEXT": ["Weed-only lawn visit text", "Sends Celsius, SedgeHammer and Blindside visits their own text, always with the people and pets line."],
   "GATE_LAWN_WATER_IN_RAIN": ["Lawn report rain counts as water-in", "Updates the report's watering instruction to count rain since the visit."],
   "GATE_LAWN_WATER_RAIN": ["Lawn report weekly rain card", "Makes the weekly water card count heavy rain more realistically."],
   "GATE_LEAD_CALL_FALLBACK": ["Call-back replies ring office first", "Calls Virginia first, then Adam, when someone replies CALL in office hours, and texts if nobody answers."],
