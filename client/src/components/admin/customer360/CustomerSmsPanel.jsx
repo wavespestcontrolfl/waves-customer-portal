@@ -892,7 +892,6 @@ export default function CustomerSmsPanel({
             <Button onClick={() => load()}>Retry</Button>
           </div>
         ) : null}
-        {loaded && !messages.length && !loadError ? <div className="text-14 text-ink-secondary text-center py-6">No messages yet.</div> : null}
         {messages.map((m, i) => <MessageBubble key={m.id || i} m={m} />)}
       </div>
 

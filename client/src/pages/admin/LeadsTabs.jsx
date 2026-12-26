@@ -704,7 +704,6 @@ function LeadHistory({ activities, loading, error, evidence }) {
   return (
     <>
       <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">History</h4>
-      {!activities.length && <div className="text-ui-body text-ink-secondary">Nothing yet</div>}
       <ul className="m-0 max-h-[240px] list-none overflow-y-auto p-0">
         {activities.map((activity) => <LeadHistoryLine key={activity.id} activity={activity} evidence={evidence} />)}
       </ul>

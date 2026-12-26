@@ -66,7 +66,7 @@ export default function PostHistory({ posts, stats, failed }) {
   if (!posts) return failed ? null : <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading posts...</p>;
   return (
     <div className="grid grid-cols-1 gap-3">
-      {stats && (
+      {stats?.total > 0 && (
         <p className="u-nums m-0 text-14 text-ink-secondary">
           {stats.total} posts: {stats.published} published, {stats.failed} failed, {stats.last7d} in the last 7 days
         </p>

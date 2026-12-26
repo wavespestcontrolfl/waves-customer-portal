@@ -163,15 +163,19 @@ describe('CustomersPageV2 workflow state', () => {
     expect(reads()).toHaveLength(2);
   });
 
-  it('gives a technician the same phone toolbar, without New customer or Duplicates', async () => {
+  it('gives a technician the same phone toolbar, without Duplicates', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory role="technician" /></MemoryRouter>);
     expect(screen.getByRole('region', { name: 'Customers controls' })).toBeVisible();
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New customer' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Duplicates' })).toBeNull();
+    // Their New customer form has no office box (owner 2026-12-26).
+    fireEvent.click(screen.getByRole('button', { name: 'New customer' }));
+    expect(await screen.findByLabelText(/^First name/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Pipeline stage')).toBeNull();
+    expect(screen.queryByLabelText('Tags')).toBeNull();
   });
 
   it('ignores a sort and hidden columns saved on a wider screen, since a phone cannot change them', async () => {
@@ -224,7 +228,6 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'New customer', exact: true })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/customers/intelligence'))).toBe(false);
   });
 

@@ -75,7 +75,7 @@ function table(rows) {
   };
   c.whereIn = (colName, list) => { cur = cur.filter((r) => list.includes(r[col(colName)])); return c; };
   c.whereNotIn = (colName, list) => { cur = cur.filter((r) => !list.includes(r[col(colName)])); return c; };
-  c.select = async () => cur;
+  c.select = () => c;
   c.first = async () => cur[0] || null;
   c.then = (resolve, reject) => Promise.resolve(cur).then(resolve, reject);
   return c;

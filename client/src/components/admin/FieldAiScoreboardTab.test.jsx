@@ -62,7 +62,7 @@ describe('FieldAiScoreboardTab', () => {
     expect(screen.getByText('8 of 10 stops. Target 70%')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoysia' }));
-    await waitFor(() => expect(screen.getByText(/All active recurring lawns have owner-confirmed grass types/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Confirm active lawn grass types/)).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledWith('/api/admin/field-ai/confirm-grass/cust-1', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ grassType: 'zoysia', confirmedAsOf: '2026-12-01T12:00:00.000Z' }),
@@ -101,16 +101,17 @@ describe('FieldAiScoreboardTab', () => {
     render(<FieldAiScoreboardTab token="tok-admin" />);
     expect(await screen.findByText("Couldn't load Field AI: HTTP 503")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load Field AI/)).not.toBeInTheDocument();
   });
 
-  it('with no field technician the stops tile says so and shows no flag count or spot check', async () => {
+  it('with no field technician leaves out the stops tile and shows no flag count or spot check', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (
       { ok: true, json: async () => (url === '/api/admin/field-ai/scoreboard' ? emptyBoard : { totalActiveLawns: 0, unconfirmedCount: 0, lawns: [] }) }
     ));
     render(<FieldAiScoreboardTab token="tok-admin" />);
-    expect(await screen.findByText('No active field technician configured')).toBeInTheDocument();
+    expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
+    expect(screen.queryByText(/paid stops/)).not.toBeInTheDocument();
     expect(screen.queryByText(/field flags/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Evening spot-check/i)).not.toBeInTheDocument();
   });

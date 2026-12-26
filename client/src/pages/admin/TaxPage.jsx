@@ -2065,6 +2065,8 @@ function AdvisorSnapshotCard({ report }) {
     ["Expenses", snapshot.ytdExpenses],
     ["Deductible expenses", snapshot.ytdDeductibleExpenses],
   ];
+  const hasFigure = ([, value]) => value != null && Number.isFinite(Number(value));
+  const missing = rows.filter((row) => !hasFigure(row)).map(([label]) => label);
   return (
     <Card className="p-4 mb-3">
       <div className="flex flex-wrap justify-between gap-2 mb-3 text-14">
@@ -2074,15 +2076,14 @@ function AdvisorSnapshotCard({ report }) {
         )}
       </div>
       <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4 m-0">
-        {rows.map(([label, value]) => (
+        {rows.filter(hasFigure).map(([label, value]) => (
           <div key={label}>
             <dt className="text-14 text-ink-secondary">{label}</dt>
-            <dd className="m-0 u-nums font-semibold text-ink-primary">
-              {value != null && Number.isFinite(Number(value)) ? fmtM(value) : "Unavailable"}
-            </dd>
+            <dd className="m-0 u-nums font-semibold text-ink-primary">{fmtM(value)}</dd>
           </div>
         ))}
       </dl>
+      {missing.length > 0 && <p className="m-0 mt-3 text-14 text-alert-fg">Missing from this report: {missing.join(", ")}</p>}
     </Card>
   );
 }

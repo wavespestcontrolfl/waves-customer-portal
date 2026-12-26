@@ -938,7 +938,6 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
       onChanged={refresh}
     />
 
-    {runs && runs.length === 0 && <p className="m-0">No pay runs yet.</p>}
     {runs && runs.length > 0 && <Card className="overflow-hidden">
       <Table aria-label="Pay runs list" layout="records">
         <THead><TR>

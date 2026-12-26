@@ -10,7 +10,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianCurrentVisitFilter, addedByTechnicianFilter } = require('./technician-visit-scope');
 const { recordAuditEvent } = require('./audit-log');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
@@ -28,8 +28,18 @@ const CLOSED = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 const refuse = (status, message) => { throw Object.assign(new Error(message), { status, statusCode: status, isOperational: true }); };
 const cents = (value) => (value == null ? null : Math.round(Number(value) * 100));
 
+const bookingLive = (req) => isTechnicianRequest(req) && require('../config/feature-gates').techBookVisitLive();
+// A customer this technician added has no stop yet: the booking starts from the customer (`:customerId`), at their address.
+const newCustomer = (req, customerId, conn) => addedByTechnicianFilter(req, conn('customers').where({ 'customers.id': customerId }));
+// The technician the customer's Book button books for, or null when there is no such button.
+const newCustomerBooker = async (req, customerId) => (bookingLive(req) && await newCustomer(req, customerId, db).first('customers.id') ? req.technicianId : null);
+
 async function ownStop(req, lock = (query) => query, conn = db) {
-  if (!isTechnicianRequest(req) || !require('../config/feature-gates').techBookVisitLive()) refuse(404, 'Not found');
+  if (!bookingLive(req)) refuse(404, 'Not found');
+  if (req.params.customerId) {
+    const added = await lock(newCustomer(req, req.params.customerId, conn), 'customers').first('customers.id as customer_id', 'address_line1', 'address_line2', 'city', 'zip');
+    return added || refuse(404, 'Customer not found');
+  }
   const own = conn('scheduled_services').where({ 'scheduled_services.id': req.params.id });
   const stop = await lock(technicianCurrentVisitFilter(req, require('./visit-hold').excludeHeld(own, 'scheduled_services')))
     .first('id', 'customer_id', 'property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip');
@@ -95,7 +105,8 @@ function whenOf({ date, start }) {
 async function assertNotBooked(trx, req, { stop, service, home, day }) {
   const same = trx('scheduled_services')
     .where({ customer_id: stop.customer_id, service_id: service.id, scheduled_date: day, technician_id: req.technicianId })
-    .whereNotIn('status', CLOSED).whereNot({ id: stop.id });
+    .whereNotIn('status', CLOSED);
+  if (stop.id) same.whereNot({ id: stop.id });
   if (home) same.whereRaw('COALESCE(property_id, ?) = ?', [home.id, home.id]); // the same service at their other home is another visit
   if (await same.first('id')) refuse(409, 'This visit is already booked for that day.');
 }
@@ -104,7 +115,7 @@ async function assertNotBooked(trx, req, { stop, service, home, day }) {
 // (docs/lock-order.md); a stop the office is changing right now is a refusal, never a wait.
 async function assertStillTheirs(trx, req, stop) {
   await trx('customers').where({ id: stop.customer_id }).forKeyShare().first('id');
-  const now = await ownStop(req, (query) => query.forShare('scheduled_services').noWait(), trx).catch((err) => {
+  const now = await ownStop(req, (query, table = 'scheduled_services') => query.forShare(table).noWait(), trx).catch((err) => {
     if (err.code === '55P03') refuse(409, 'The office is changing this stop. Try again.');
     throw err;
   });
@@ -129,7 +140,7 @@ async function ringAdmins(req, { stop, service, day, price, covered, bookedId },
     why: `${req.technician?.name || 'A technician'} booked ${repeat ? `a plan from ${first}, ${REPEATS[repeat]}` : `a visit on ${first} at a price they set`}.`,
     severity: 'needs-you',
     link: `/admin/customers?customerId=${stop.customer_id}`,
-    subject: { type: 'visit', id: String(stop.id) },
+    subject: stop.id ? { type: 'visit', id: String(stop.id) } : { type: 'customer', id: String(stop.customer_id) },
     doneWhen: 'admin_reviewed',
     who: 'person',
   }, {
@@ -145,10 +156,10 @@ function reportBooking(req, chosen, plan) {
   const { stop, service, day } = chosen;
   const steps = [recordAuditEvent({
     actor_type: 'technician', actor_id: req.technicianId, action: 'visit.booked_by_technician',
-    resource_type: 'scheduled_service', resource_id: stop.id, metadata: { serviceId: service.id, date: day, start: chosen.start, ...plan },
+    resource_type: stop.id ? 'scheduled_service' : 'customer', resource_id: stop.id || stop.customer_id, metadata: { serviceId: service.id, date: day, start: chosen.start, ...plan },
   })];
   if (plan.repeat || plan.own !== undefined) steps.push(ringAdmins(req, chosen, plan));
-  for (const step of steps) step.catch((err) => logger.error(`[tech-book-visit] report failed for stop ${stop.id}: ${err.message}`));
+  for (const step of steps) step.catch((err) => logger.error(`[tech-book-visit] report failed for ${stop.id || stop.customer_id}: ${err.message}`));
 }
 
 /** POST /admin/schedule/:id/next-visit { serviceId, date, start, note, price, repeat, ownPrice }. `price` is the one shown. */
@@ -182,4 +193,4 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
   await create(req, res, next);
 }
 
-module.exports = { quoteNextVisit, bookNextVisit };
+module.exports = { quoteNextVisit, bookNextVisit, newCustomerBooker };
