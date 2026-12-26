@@ -157,6 +157,49 @@ describe('notes spoken into the glasses', () => {
     await waitFor(() => expect(homes['visit-a'].note.body).toBe('Two cats inside.'));
   });
 
+  const scratch = (id, target, stopId = 'visit-a') => ({ ...item(id, stopId), kind: 'house_note_scratch', note: target });
+
+  it('thrown away before the page saw them are never saved', async () => {
+    queue = [item('1', 'visit-b'), item('2', 'visit-b'), scratch('3', '1', 'visit-b')];
+    words = { 1: 'Bathy dog.', 2: 'Two cats inside.', 3: 'Bathy dog.' };
+    await saveHouseNotes();
+    expect(homes['visit-b'].note.body).toBe('Side gate sticks.\nTwo cats inside.');
+    expect(saves).toHaveLength(1);
+    expect(queue).toEqual([]);
+  });
+
+  it('thrown away after they were saved leave the home note and the screen; what somebody added since stays', async () => {
+    queue = [item('1', 'visit-b')]; words = { 1: 'Bathy dog.', 2: 'Bathy dog.' };
+    render(<GlassesHouseNotes available />);
+    await screen.findByText('Bathy dog.');
+    homes['visit-b'].note = homeNote('Side gate sticks.\nBathy dog.\nKey under the mat.', 5);
+    queue = [scratch('2', '1', 'visit-b')];
+    act(() => { send({ event: 'houseNote', status: 'ok', stopId: 'visit-b' }); });
+    await waitFor(() => expect(homes['visit-b'].note.body).toBe('Side gate sticks.\nKey under the mat.'));
+    await waitFor(() => expect(screen.queryByText('Bathy dog.')).toBeNull());
+    expect(queue).toEqual([]);
+  });
+
+  it('that failed once can be in the home note all the same: thrown away there too', async () => {
+    queue = [{ ...item('1'), status: 'failed' }, scratch('2', '1')]; words = { 1: 'Bathy dog.', 2: 'Bathy dog.' };
+    homes['visit-a'].note = homeNote('Bathy dog.', 1);
+    await saveHouseNotes();
+    expect(homes['visit-a'].note).toBeNull();
+    expect(queue).toEqual([]);
+  });
+
+  it('that cannot be thrown away say so and wait on the phone', async () => {
+    queue = [scratch('2', '1', 'visit-b')]; words = { 2: 'Side gate sticks.' };
+    homes['visit-b'].status = 500;
+    render(<GlassesHouseNotes available />);
+    expect(await screen.findByText('Note not scratched')).toBeInTheDocument();
+    expect(queue).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep the note' }));
+    await waitFor(() => expect(screen.queryByText('Note not scratched')).toBeNull());
+    expect(queue).toEqual([]);
+    expect(homes['visit-b'].note.body).toBe('Side gate sticks.');
+  });
+
   it('that are being saved are not discarded in the middle', async () => {
     queue = [item('1')]; words = { 1: 'Two cats inside.' };
     const saving = saveHouseNotes();

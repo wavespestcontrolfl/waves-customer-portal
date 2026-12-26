@@ -20,6 +20,8 @@ enum WavesLine {
     static let photoSaved = "Photo saved."
     static let goAhead = "Go ahead."
     static let noteKept = "Note kept."
+    static let noteScratched = "Scratched."
+    static let nothingToScratch = "There is no note to scratch."
     static let nothingToRead = "Nothing to read out."
     static let oneMoment = "One moment."
     static let noSignal = "No signal. That was not sent."

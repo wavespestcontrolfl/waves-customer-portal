@@ -6,6 +6,8 @@ import { HOME_NOTE_MAX, HOME_NOTE_SAVED_EVENT, underNote, visitNotePath } from '
 import { deleteGlassesQueueItem, listGlassesQueue, markGlassesQueueItem, readGlassesQueueItem } from '../native/wavesAdminGlasses';
 
 const KIND = 'house_note';
+// "Scratch that" (app 1.15): the words of a note to take out again, with that note's id on the phone in `note`.
+const SCRATCH = 'house_note_scratch';
 const TRIES = 3;
 
 const isMine = (item) => Boolean(item.takenBy) && item.takenBy === getAdminUser()?.id;
@@ -18,7 +20,7 @@ async function queuedNotes() {
   const answer = await listGlassesQueue();
   const items = answer?.status === 'ok' && Array.isArray(answer.items) ? answer.items : [];
   // A note somebody else took on this phone waits, unseen, until they are signed in again.
-  return items.filter((item) => item.kind === KIND && item.stopId && isMine(item));
+  return items.filter((item) => [KIND, SCRATCH].includes(item.kind) && item.stopId && isMine(item));
 }
 
 async function readWords(item) {
@@ -85,10 +87,56 @@ async function saveOne(item) {
   }
 }
 
+// The last line with exactly these words. Nothing to do when it is not there: never saved, or taken out already.
+async function takeOutOfHomeNote(item, words) {
+  const { stopId, customerId: takenFor } = item;
+  for (let attempt = 1; ; attempt += 1) {
+    const { note, customerId, editable } = await adminFetch(visitNotePath(stopId));
+    if (customerId !== takenFor) throw Object.assign(new Error('other home'), { otherHome: true });
+    const lines = (note?.body || '').split('\n');
+    const at = lines.lastIndexOf(words);
+    if (at < 0) return;
+    if (editable === false) throw Object.assign(new Error('read only'), { status: 403 });
+    stillMine(item);
+    try {
+      await put(stopId, lines.filter((_, i) => i !== at).join('\n'), note, customerId);
+      return;
+    } catch (err) {
+      if (!changedMeanwhile(err) || attempt === TRIES) throw err;
+    }
+  }
+}
+
+async function scratchOne(item, target) {
+  const shown = { id: item.id, stopId: item.stopId, home: '', takenBy: item.takenBy, words: '', scratch: true };
+  try {
+    shown.words = await readWords(item);
+    stillMine(item);
+    if (target) await deleteGlassesQueueItem(target.id);
+    // A note that was never tried is on the phone only. Any other one can be in the home's note.
+    if (target?.status !== 'saved_local') await takeOutOfHomeNote(item, shown.words);
+    await deleteGlassesQueueItem(item.id);
+    announce(item.stopId);
+    return { ...shown, saved: true, scratched: item.note };
+  } catch (err) {
+    if (err.signedOut) return null;
+    await markGlassesQueueItem(item.id, 'failed', 'Not scratched');
+    const forGood = err.otherHome || [403, 404, 422].includes(err.status);
+    return { ...shown, saved: false, reason: forGood ? 'These words are still in the home note, and you can no longer change it here. Tell the office.' : 'Not scratched yet. Waves tries again when you open the app with a signal.' };
+  }
+}
+
 async function saveAll() {
   if (!getAdminAuthToken()) return [];
   const results = [];
-  for (const item of await queuedNotes()) {
+  const items = await queuedNotes();
+  const scratched = new Set(items.filter((item) => item.kind === SCRATCH).map((item) => item.note));
+  for (const item of items) {
+    if (item.kind === SCRATCH) {
+      results.push(await scratchOne(item, items.find((note) => note.kind === KIND && note.id === item.note)));
+      continue;
+    }
+    if (scratched.has(item.id)) continue; // its "scratch that" comes later in this list
     // The server has it already: it only has to leave the phone.
     if (item.status === 'verified') await deleteGlassesQueueItem(item.id);
     else results.push(await saveOne(item));
