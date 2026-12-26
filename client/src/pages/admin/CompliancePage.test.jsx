@@ -348,6 +348,25 @@ describe('CompliancePage Staff authentication', () => {
       return fetchMock;
     }
 
+    it('downloads the filled ID card application, and says so when it cannot', async () => {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:form'), revokeObjectURL: vi.fn() }));
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      let ok = false;
+      const target = `/api/admin/compliance-v2/licenses/${ID}/id-card-application`;
+      const fetchMock = stubFetch((url) => url === target && { ok, status: ok ? 200 : 500, blob: async () => new Blob(['%PDF']) });
+      renderCompliance('/admin/compliance?tab=licenses');
+      const [button] = await screen.findAllByRole('button', { name: 'ID application' });
+      fireEvent.click(button);
+      expect(await screen.findByText(/Couldn't fill in the ID card application \(HTTP 500\)/)).toBeInTheDocument();
+      expect(click).not.toHaveBeenCalled();
+      ok = true;
+      fireEvent.click(button);
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect(click.mock.contexts[0].download).toBe('FDACS-13606 Fixture employee.pdf');
+      expect(fetchMock).toHaveBeenCalledWith(target, expect.anything());
+    });
+
     it('shows the dates and statuses for an employee only, and sends the four dates with the edit', async () => {
       localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
       const fetchMock = stubFetch();

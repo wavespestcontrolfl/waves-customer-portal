@@ -1,5 +1,6 @@
 const {
   uploadShortClip,
+  uploadSocialVideo,
   listEligibleFieldClips,
   fetchYouTubeChannelStats,
   validateClipMetadata,
@@ -369,6 +370,38 @@ describe('youtube-api service', () => {
       expect(putUrl).toBe(uploadLocation);
       expect(putOpts.method).toBe('PUT');
       expect(putOpts.body).toEqual(videoBytes);
+    });
+
+    describe('of a finished social video', () => {
+      const env = { GMAIL_CLIENT_ID: 'gmail-client-id', GMAIL_CLIENT_SECRET: 'gmail-client-secret-999', YOUTUBE_REFRESH_TOKEN: 'yt-refresh-token-999' };
+      const token = makeResponse({ json: { access_token: 'ya29.synthetic-token', expires_in: 3600 } });
+      const init = makeResponse({ headers: { Location: 'https://upload.test/session' } });
+      const upload = (replies, over) => {
+        const fetchFn = jest.fn();
+        replies.forEach((reply) => (reply instanceof Error ? fetchFn.mockRejectedValueOnce(reply) : fetchFn.mockResolvedValueOnce(reply)));
+        return { fetchFn, sent: uploadSocialVideo({ title: 'Wasps by the door', description: 'A nest came down.', buffer: Buffer.from('film'), env, fetchFn, ...over }) };
+      };
+      beforeEach(() => { process.env.GATE_YOUTUBE_AUTO_POST = 'true'; });
+
+      test('is public and gives back the video id', async () => {
+        const { fetchFn, sent } = upload([token, init, makeResponse({ json: { id: 'yt1' } })]);
+        await expect(sent).resolves.toBe('yt1');
+        expect(JSON.parse(fetchFn.mock.calls[1][1].body).status.privacyStatus).toBe('public');
+        expect(fetchFn.mock.calls[2][1].body).toEqual(Buffer.from('film'));
+      });
+
+      test('says whether YouTube was sent anything when it fails', async () => {
+        await expect(upload([token, makeResponse({ ok: false, status: 500 })]).sent).rejects.toMatchObject({ uploadStarted: false });
+        await expect(upload([], { title: 'Call 941-555-0100' }).sent).rejects.toMatchObject({ uploadStarted: false });
+        await expect(upload([init, new Error('timed out')]).sent).rejects.toMatchObject({ uploadStarted: true });
+      });
+
+      test('sends nothing with the gate off', async () => {
+        delete process.env.GATE_YOUTUBE_AUTO_POST;
+        const { fetchFn, sent } = upload([]);
+        await expect(sent).rejects.toMatchObject({ code: 'YOUTUBE_OFF', uploadStarted: false });
+        expect(fetchFn).not.toHaveBeenCalled();
+      });
     });
 
     test('aborts before PUT if technician approval is revoked during S3 load / upload init', async () => {

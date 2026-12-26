@@ -15797,13 +15797,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
               {!pickerHandoffUrl && (
               <section data-glass="card" style={{ ...card, padding: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
-                  <div>
-                    <PortalHeading>Photos</PortalHeading>
-                    <div style={helperText}>Optional, up to {photoLimit}.</div>
-                  </div>
-                  <div style={{ fontSize: 14, color: muted, fontWeight: 700, whiteSpace: 'nowrap' }}>{photos.length}/{photoLimit}</div>
-                </div>
+                <PortalHeading>Photos</PortalHeading>
+                <div style={helperText}>Optional, up to {photoLimit}.</div>
                 <input
                   ref={fileRef}
                   id="portal-request-photos"
@@ -15814,7 +15809,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                   onChange={handlePhoto}
                   style={{ display: 'none' }}
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '160px 1fr', gap: 10, marginTop: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: compact || !photos.length ? '1fr' : '160px 1fr', gap: 10, marginTop: 12 }}>
                   {photosRemaining > 0 && (
                     <button
                       type="button"
@@ -15838,23 +15833,13 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                     >
                       <Icon name="camera" size={22} strokeWidth={2} />
                       <span style={{ fontSize: 14 }}>{photoProcessing ? 'Adding…' : 'Add photos'}</span>
-                      <span style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{photosRemaining} remaining</span>
                     </button>
                   )}
-                  <div style={{
-                    display: photos.length ? 'grid' : 'flex',
+                  {photos.length > 0 && <div style={{
+                    display: 'grid',
                     gridTemplateColumns: 'repeat(auto-fill, minmax(72px, 1fr))',
                     gap: 8,
-                    alignItems: photos.length ? 'stretch' : 'center',
-                    minHeight: photos.length ? 0 : 92,
-                    borderRadius: 8,
-                    border: photos.length ? 'none' : '1px solid rgba(255,255,255,0.65)',
-                    background: photos.length ? 'transparent' : GLASS_SUBTLE,
-                    padding: photos.length ? 0 : 12,
-                    color: muted,
-                    fontSize: 14,
                   }}>
-                    {!photos.length && <span>No photos added yet.</span>}
                     {photos.map((p, i) => (
                       <div key={`${p.name || 'photo'}-${i}`} style={{ position: 'relative', aspectRatio: '1 / 1', minWidth: 0 }}>
                         {p.preview ? <img src={p.preview} alt="" style={{
@@ -15902,7 +15887,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                         </button>
                       </div>
                     ))}
-                  </div>
+                  </div>}
                 </div>
               </section>
               )}

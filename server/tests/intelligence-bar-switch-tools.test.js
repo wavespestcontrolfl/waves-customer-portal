@@ -10,6 +10,8 @@ const mockGates = [
   gate('GATE_SOLVER', { value: 'shadow', readsOn: false, summary: 'Plans several days.', description: 'Plans several days.' }),
   gate('GATE_SALES_LADDER', { summary: 'Commission is 9 percent.', description: 'owner 2026-12-01: commission is 9 percent' }),
   gate('GATE_QUOTES_SINCE', { value: 'true', readsOn: true, takesMode: true }),
+  gate('GATE_BELL_POLICY', { label: 'Quieter office notifications', summary: 'Rings only for work a person must do.' }),
+  gate('GATE_TIER_STEPS', { label: 'Seller commission steps', summary: 'Pays more after ten plans.' }),
   gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
 jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
@@ -86,4 +88,14 @@ test('decisions that cannot be read are not called missing', async () => {
 
 test('a switch that takes a date is not called on for the word true', async () => {
   expect((await ask('GATE_QUOTES_SINCE')).switches[0].is_on).toBeNull();
+});
+
+test('the name and sentence shown in Settings find the switch', async () => {
+  expect((await ask('quieter office notifications')).switches.map((s) => s.switch)).toEqual(['GATE_BELL_POLICY']);
+  expect((await ask('rings for work a person must do')).switches.map((s) => s.switch)).toEqual(['GATE_BELL_POLICY']);
+});
+
+test('a plain name about staff pay is private too', async () => {
+  const { switches: [found] } = await ask('GATE_TIER_STEPS');
+  expect(found).toMatchObject({ what_it_does: null, note_withheld: expect.any(String) });
 });

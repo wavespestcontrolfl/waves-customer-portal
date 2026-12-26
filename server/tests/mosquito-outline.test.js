@@ -204,7 +204,7 @@ describe('the product list', () => {
   test('active catalog rows with the active ingredient, no rate; the inactive duplicate never prints', async () => {
     const products = section(await build(), 'products');
     expect(products.bullets).toEqual([
-      'Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron)',
+      'Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron); LESCO Crosscheck Plus (bifenthrin)',
     ]);
     expect(products.bullets.join(' ')).not.toMatch(/hydroprene|Tekko Trio|%/);
   });
@@ -221,18 +221,18 @@ describe('the product list', () => {
   test('a row with no add-ons key, or null add-ons, prints neither add-on row', async () => {
     for (const row of [{ service: 'mosquito' }, { service: 'mosquito', addOns: null }]) {
       const products = section(await build({ rows: [row] }), 'products');
-      expect(products.bullets).toEqual(['Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron)']);
+      expect(products.bullets).toEqual(['Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron); LESCO Crosscheck Plus (bifenthrin)']);
     }
   });
 
-  test('the barrier is the mosquito card\'s PolyZone; CrossCheck Plus, Scion and Atticus Talak never print (owner 2026-11-25, D7)', async () => {
+  test('the barrier is the plan’s rotation; Scion and Atticus Talak never print (owner 2026-11-25 D7, 2026-12-25)', async () => {
     const talak = { ...CATALOG[1], name: 'Atticus Talak 7.9 F' };
-    expect(section(await build({ catalog: [...CATALOG, talak] }), 'products').bullets[0]).toBe('Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron)');
+    expect(section(await build({ catalog: [...CATALOG, talak] }), 'products').bullets[0]).toBe('Barrier spray: Suspend Polyzone (deltamethrin); Tekko Pro IGR (pyriproxyfen + novaluron); LESCO Crosscheck Plus (bifenthrin)');
   });
 
   test('a retired (inactive) product drops; with every row gone the section leaves out', async () => {
     const noPolyzone = CATALOG.map((row) => (row.name === 'Suspend Polyzone' ? { ...row, active: false } : row));
-    expect(section(await build({ catalog: noPolyzone }), 'products').bullets[0]).toBe('Barrier spray: Tekko Pro IGR (pyriproxyfen + novaluron)');
+    expect(section(await build({ catalog: noPolyzone }), 'products').bullets[0]).toBe('Barrier spray: Tekko Pro IGR (pyriproxyfen + novaluron); LESCO Crosscheck Plus (bifenthrin)');
     const result = await build({ catalog: CATALOG.map((row) => ({ ...row, active: false })) });
     expect(section(result, 'products')).toBeUndefined();
     expect(result.validation.status).toBe('passed');

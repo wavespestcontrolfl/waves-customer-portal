@@ -49,6 +49,17 @@
 .phone-stock-slide { display: flex; flex: 0 0 100%; align-items: center; gap: 10px; min-width: 0; font-size: 14px; scroll-snap-align: start; }
 .phone-stock-slide:not(:last-child) { flex-basis: min(100% - 60px, 420px); }
 .phone-stock-slide:last-child:not(:only-child) { flex-basis: min(100%, 420px); }
+/* Unbooked callers: the same slides, with every button of a caller in view under the facts. */
+.phone-callers { padding: 12px 14px; }
+.phone-callers > .phone-stock { margin: 0 -14px; padding: 0 14px; scroll-padding-inline: 14px; list-style: none; }
+.phone-stock-slide.phone-caller { flex-direction: column; align-items: stretch; gap: 0; line-height: 1.45; }
+.phone-callers .phone-caller:not(:last-child) { flex-basis: min(100% - 34px, 420px); }
+.phone-caller-name { display: flex; align-items: center; min-height: 44px; margin-block: -4px; overflow-wrap: anywhere; text-decoration: none; }
+.phone-caller-ask { display: flex; flex-direction: column; margin-top: 8px; }
+.phone-caller-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 10px; }
+.phone-caller-actions > .ui-control { flex: 1 1 0; min-width: 0; min-height: 44px; justify-content: center; padding-inline: 6px; }
+.phone-caller-actions > .ui-control:last-child:nth-child(n + 3) { flex: none; }
+@media (min-width: 768px) { .phone-callers > .phone-stock { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px 28px; } }
 /* Too narrow for a photo beside the slide: one product at a time, so its name keeps its room. */
 @media (max-width: 359px) { .phone-stock-slide:not(:last-child) { flex-basis: 100%; } }
 /* Relative, so the hidden "Open Job Card" of a slide off to the side stays inside the row and never widens the page. */

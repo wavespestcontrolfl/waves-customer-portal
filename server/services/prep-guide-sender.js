@@ -9,7 +9,8 @@
  *
  * Channel is the operator's choice (owner ruling 2026-09-03: text only,
  * email only, or both — replaces the 2026-07-11 smart channel):
- *   • email → the formatted prep guide email (prep.* template).
+ *   • email → the formatted prep guide email (prep.* template); for bed bugs,
+ *             cockroaches and fleas, the short checklist (prep-email.js).
  *   • sms   → when a matching upcoming visit exists, a short text carrying
  *             the tokened /prep/:token guide page (auto_prep_guide_link —
  *             the same content as the email, with a PDF download);
@@ -39,6 +40,7 @@ const { isStreetLevelHoldVisit } = require('./street-level-hold');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { resolveProjectEmailRecipientForSend, ensureServicePrepToken } = require('./project-email');
+const { shortPrepEmail } = require('./prep-email');
 const { portalUrl } = require('../utils/portal-url');
 const { formatDisplayDate } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
@@ -785,7 +787,7 @@ async function sendPrepEmail({ customer, recipient, firstName, config, visit, pr
     const serviceDate = (visit?.scheduled_date
       ? formatDisplayDate(visit.scheduled_date, { fallback: '' }) : '') || 'To be confirmed';
     const result = await EmailTemplateLibrary.sendTemplate({
-      templateKey: config.emailTemplateKey,
+      templateKey: config.emailTemplateKey, content: await shortPrepEmail(config.emailTemplateKey, { first_name: firstName, last_name: customer.last_name, email: recipient.email, prep_url: prepUrl }),
       to: recipient.email,
       recipientType: 'customer',
       recipientId: customer.id,

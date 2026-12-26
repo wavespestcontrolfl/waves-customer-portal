@@ -15428,6 +15428,12 @@ router.put('/:id/price', async (req, res, next) => {
     res.status(status).json(json);
   } catch (err) { next(err); }
 });
+// "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
+router.post('/:id/no-show-report', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-no-show').reportNoShow(req));
+  } catch (err) { next(err); }
+});
 router.get('/:id/checkout-services', async (req, res, next) => {
   try {
     res.json(await require('../services/tech-price-changes').checkoutServices(req));

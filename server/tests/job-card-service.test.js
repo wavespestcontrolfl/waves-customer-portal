@@ -4641,6 +4641,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       equipment_systems: [],
       scheduled_service_addons: [],
     });
+    mosquitoBtiDb.raw = async () => ({ rows: [] });
     const mosquitoBtiReadiness = await jobCard.buildJobCard('svc26', {
       dbh: mosquitoBtiDb,
       readinessOnly: true,
@@ -4655,6 +4656,15 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       now: new Date('2028-03-10T15:00:00Z'),
     });
     expect(mosquitoBtiCard.products).toEqual([expect.objectContaining({ id: 'bti', conditional: true })]);
+    // Bifenthrin ten days ago: the plan visit gets the PolyZone card, and its safety list opens with why.
+    mosquitoBtiDb.raw = async () => ({ rows: [{ day: '2028-02-29', product: 'bifenthrin', mosquito: false }, { day: '2028-02-01', product: 'polyzone', mosquito: true }] });
+    const mosquitoTurnCard = await jobCard.buildJobCard('svc26', {
+      dbh: mosquitoBtiDb,
+      deps: { getRecentCalls: async () => [], getHourly: async () => readinessHourly },
+      now: new Date('2028-03-10T15:00:00Z'),
+    });
+    expect(JSON.stringify(mosquitoTurnCard.protocol.procedure)).toContain('Suspend PolyZone 0.75 fl oz per gallon');
+    expect(mosquitoTurnCard.protocol.procedure.safety[0]).toBe('Bifenthrin went down here on Feb 29, so none before Mar 28.');
 
     // Per-service results also suppress the generic ratePerGallon and emit the label tank-table note when a 100-gal override fires.
     const taurusConflictDb = dbFor({
