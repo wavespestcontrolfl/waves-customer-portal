@@ -464,7 +464,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     });
   }, [data, optimistic]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
     if (!pending) return;
     const { svc } = pending;
     // A time tapped in the confirm's open-times list replaces the drop.
@@ -480,6 +480,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
           reasonCode: 'dispatch_drag',
           reasonText: 'Rescheduled via drag-and-drop on month grid',
           notifyCustomer,
+          ...lockFields,
           scope: scope || 'this_only',
           // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
           // previewed set; the server binds this move to it.
@@ -604,9 +605,8 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         toDate={pending?.toDateLabel || ''}
         toMinutes={pending?.toMinutes}
         isRecurring={!!pending?.svc?.isRecurring}
-        serviceId={pending?.svc?.id}
+        service={pending?.svc}
         toWindow={pending?.newWindow}
-        customerId={pending?.svc?.customerId || pending?.svc?.customer_id}
         durationMinutes={pending?.svc ? monthMoveDurationMinutes(pending.svc) : undefined}
         technicianId={pending?.svc?.technicianId || pending?.svc?.technician_id || undefined}
         pickTimes

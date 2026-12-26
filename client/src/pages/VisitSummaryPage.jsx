@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PublicStateCard } from '../components/brand';
 import { useParams } from 'react-router-dom';
 import { ArrowRight, FileCheck2 } from 'lucide-react';
 import PublicLoadError from '../components/PublicLoadError';
@@ -82,7 +83,7 @@ export default function VisitSummaryPage() {
       </header>
       {state === 'loading' && <p role="status">Loading your services…</p>}
       {state === 'error' && <PublicLoadError resource="visit summary" onRetry={() => setRetry((value) => value + 1)} />}
-      {state === 'missing' && <p role="alert">This visit summary is unavailable. Please contact us for help with your report.</p>}
+      {state === 'missing' && <PublicStateCard state="not-found" resource="visit summary" />}
       {state === 'ready' && summary.linkedJobs && <DayReports services={summary.services} invoice={summary.invoice} />}
       {state === 'ready' && !summary.linkedJobs && (
         <>

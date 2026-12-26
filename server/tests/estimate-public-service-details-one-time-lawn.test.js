@@ -2,8 +2,8 @@
  * Lawn prep & service guide on one-time lawn lines: the service-details routes
  * (GET /:token/service-details/:serviceKey/pdf and POST .../send) used to
  * require a RECURRING service of the requested key. An estimate whose only
- * lawn work is a one-time lawn line (one_time_lawn, plugging, dethatching,
- * top_dressing) can now fetch/send the lawn_care guide — and nothing else the
+ * lawn work is a one-time lawn line (one_time_lawn,
+ * plugging) can now fetch/send the lawn_care guide — and nothing else the
  * estimate does not carry.
  */
 
@@ -98,7 +98,7 @@ describe('estimateServiceDetailsScope', () => {
   const { estimateServiceDetailsScope } = require('../routes/estimate-public');
 
   test.each([
-    ['one_time_lawn'], ['plugging'], ['dethatching'], ['top_dressing'],
+    ['one_time_lawn'], ['plugging'],
   ])('a one-time %s line unlocks lawn_care (one-time variant) and nothing else', async (service) => {
     const { keys, lawnScope } = await estimateServiceDetailsScope(estimateRow(oneTime([LAWN_ROW(service, 'Lawn work')])));
     expect([...keys]).toEqual(['lawn_care']);
@@ -176,8 +176,7 @@ describe('estimateServiceDetailsScope', () => {
 
   test('mechanicalOnly is true only when every one-time lawn row applies no product (Codex r7 P1)', async () => {
     const scope = async (rows) => (await estimateServiceDetailsScope(estimateRow(oneTime(rows)))).mechanicalOnly;
-    expect(await scope([LAWN_ROW('plugging', 'Plugging'), LAWN_ROW('top_dressing', 'Top dressing')])).toBe(true);
-    expect(await scope([LAWN_ROW('dethatching', 'Dethatching')])).toBe(true);
+    expect(await scope([LAWN_ROW('plugging', 'Plugging')])).toBe(true);
     expect(await scope([LAWN_ROW('plugging', 'Plugging'), LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')])).toBe(false);
     expect(await scope([LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')])).toBe(false);
   });
@@ -190,7 +189,7 @@ describe('estimateServiceDetailsScope', () => {
 
 describe('GET /:token/service-details/:serviceKey/pdf', () => {
   test('serves the lawn_care guide for a one-time-lawn-only estimate', async () => {
-    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('top_dressing', 'Lawn top dressing')])), sent_at: '2026-01-01T12:00:00.000Z' };
+    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('plugging', 'Lawn plugging')])), sent_at: '2026-01-01T12:00:00.000Z' };
     require('../models/db').__holder.row = rowWithSentAt;
     const res = await getPdf('lawn_care');
     expect(res.status).toBe(200);
@@ -236,7 +235,7 @@ describe('GET /:token/service-details/:serviceKey/pdf', () => {
   });
 
   test('still 404s every guide the estimate does not carry', async () => {
-    require('../models/db').__holder.row = estimateRow(oneTime([LAWN_ROW('dethatching', 'Lawn dethatching')]));
+    require('../models/db').__holder.row = estimateRow(oneTime([LAWN_ROW('plugging', 'Lawn plugging')]));
     for (const key of ['pest_control', 'mosquito', 'termite_bait', 'tree_shrub', 'nope']) {
       const res = await getPdf(key);
       expect(res.status).toBe(404);

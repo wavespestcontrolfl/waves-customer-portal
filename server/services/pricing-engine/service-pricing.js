@@ -2,6 +2,7 @@
 // service-pricing.js — All service line pricing calculations
 // ============================================================
 const { validDateOnly } = require('../../utils/date-only');
+const { lawnTreatmentKey } = require('../../config/one-time-lawn-names');
 const {
   GLOBAL, PROPERTY_TYPE_ADJ, PEST, LAWN_TIERS, LAWN_SOLD_TIERS, LAWN_PRICING_V2, BERMUDA_SUPPRESSION_COST_DEFAULTS, LAWN_BERMUDA_REMOVAL_SPRAYS_PER_YEAR, LAWN_FREQS,
   LAWN_TABLE_MAX_SQFT, LAWN_TRACK_DISPLAY, GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS,
@@ -1054,6 +1055,8 @@ function resolvePestFootprint(property = {}, options = {}) {
     if (parsed !== null) {
       return {
         footprint: parsed,
+        // A condo's living area is not a building the technician walks around, nor is a home's over an assumed single floor.
+        groundSqFt: /condo/i.test(property.propertyType) || ((property.storiesAssumed || property.storiesSource === 'default') && parsed === Number(property.homeSqFt)) ? null : parsed,
         source,
         wasDefaulted: false,
         requiresManualReview: false,
@@ -1606,8 +1609,11 @@ function normalizeMosquitoAddOnCount(value, key) {
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
 // Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+// `perimeterFt`, else `groundSqFt` (the home's ground floor) sets the minutes outside; without either (a condo) they are the flat ones.
+const measuredHomeFeet = (property) => (property.perimeterSource === 'property_perimeter' && !property.unitScoped && !/condo/i.test(property.propertyType || '')
+  ? property.perimeter : undefined);
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false, groundSqFt, perimeterFt } = {}) {
+  const { SERVICE_TIME_STANDARDS, recurringPestMinutes } = require('../scheduling/service-time-standards');
   // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
   // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
   // 0.125 fl oz, Antapex 1 g and the sign kit. $2.26 quarterly, $1.94 otherwise.
@@ -1619,9 +1625,8 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
       ? 10
       : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
   const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
-  const onSiteMin = (frequency === 'monthly'
-    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes) + (indoor ? 12 : 0);
+  const kind = { monthly: 'monthlyPest', bimonthly: 'biMonthlyPest' }[frequency] || 'quarterlyPest';
+  const onSiteMin = (recurringPestMinutes(kind, { groundSqFt, perimeterFt }) ?? SERVICE_TIME_STANDARDS[kind].workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -1738,7 +1743,7 @@ function pricePestControl(property, options = {}) {
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
     callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor) });
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor), groundSqFt: footprintResolution.groundSqFt, perimeterFt: measuredHomeFeet(property) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.
@@ -2298,19 +2303,18 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
-// The cost behind the REPORTED lawn margin: the owner's visit minutes and the default callback reserve, never a price input.
+// The cost behind the REPORTED lawn margin: the owner's visit minutes for this lawn and the default callback reserve, never a price input.
 // A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
-function lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus }) {
+function lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus }) {
   if (costPlus) return floorCosts;
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const reported = computeLawnReportedCost({
+    lawnSqFt,
     visits,
     materialCostPerVisit,
     laborRate: tune.laborRate,
     callbackReservePerVisit: tune.callbackReserveDefault,
     equipmentReservePerVisit: tune.equipmentReserve,
     adminAnnual: tune.annualAdmin,
-    onSiteMinutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes,
     driveMinutes: reportingDriveMinutes(),
   });
   return Object.fromEntries(Object.entries(reported).map(([key, value]) => [key, roundMoney(value)]));
@@ -2364,7 +2368,7 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
   };
   return {
     ...floorCosts,
-    reportedCost: lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
+    reportedCost: lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
     minimumCollectedAnnualPrice: floor.minimumCollectedAnnualPrice,
     laborMinutesPerVisit: roundMoney(floor.laborMinutesPerVisit),
     routeDriveMinutes: tune.routeDriveMinutes,
@@ -5212,6 +5216,24 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
+// Each program's price per visit is its base times the yard factor. Quotes made before the 2026-12-25 prices keep the treatable-area
+// curve; a caller that names no rule (public ranges) follows the live gate.
+const legacyMosquitoPlanRule = (options) => options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
+function mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, pressureBeforeCap, yardPressure }) {
+  if (legacyMosquitoPlanRule(options)) return { base: (idx) => mosquitoBoundedBasePrice(idx, pricingSqFt), factor: pressure, beforeCap: pressureBeforeCap, round: Math.round };
+  const { planTablePrice } = require('./mosquito-plan-prices');
+  // Lot size is already in the table, so the factor is trees, layout, pool and water alone. $190 x 1.15 is $218.50, so $219: the
+  // sum of the shares is a hair off 1.15 in binary, which must not decide the dollar.
+  const round = (price) => Math.round(Number(price.toFixed(6)));
+  return { base: (idx) => planTablePrice(MOSQUITO.programs[idx], lotSqFtUsed), factor: Math.min(yardPressure, MOSQUITO.pressureCap), beforeCap: yardPressure, round };
+}
+
+// At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home. List price against list
+// price: each then takes its own discounts (a plan the WaveGuard tier, a one-time visit the member's), as before these prices.
+function mosquitoVisitLimit(property, options) {
+  return legacyMosquitoPlanRule(options) ? Infinity : priceOneTimeMosquito(property).price;
+}
+
 function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
   if (!isLegacy) {
     // Owner ruling 2026-12-01 ("mosquito flat 10"): flat +10% when water touches
@@ -5242,6 +5264,20 @@ function mosquitoCostMinutes(sprayedSqFt, gallons) {
   const refills = Math.max(0, Math.ceil(gallons / std.tankGallons - 1e-9) - 1);
   const minutes = std.fixedMinutes + std.fieldMinutes * sprayedSqFt / std.fieldSqFt + std.refillMinutes * refills;
   return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
+}
+
+// The average visit of the planned year: the first visit's mix, then bifenthrin and PolyZone in turn (12 visits are 1, 6 and 5).
+function mosquitoPlannedVisit(sprayedSqFt, visits) {
+  const counts = { start: 1, bifenthrin: Math.ceil((visits - 1) / 2), polyzone: Math.floor((visits - 1) / 2) };
+  const year = { material: 0, minutes: 0 };
+  for (const [mix, count] of Object.entries(counts)) {
+    const { sqFtPerGallon, ozPerGallon } = MOSQUITO.productUsage.mixes[mix];
+    const gallons = sprayedSqFt / sqFtPerGallon;
+    const perGallon = Object.entries(ozPerGallon).reduce((sum, [product, oz]) => sum + oz * MOSQUITO.productCosts[product], 0);
+    year.material += count * gallons * perGallon;
+    year.minutes += count * mosquitoCostMinutes(sprayedSqFt, gallons);
+  }
+  return { materialPerVisit: roundMoney(year.material / visits), minutes: year.minutes / visits };
 }
 
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
@@ -5307,7 +5343,6 @@ function priceMosquito(property, options = {}) {
   if (tierIndex < 0) throw new Error(`Unknown mosquito program: ${tier}`);
   const tierWasForced = !!normalizedRequestedTier && selectedProgram !== recommendedProgram;
   if (tierWasForced) recommendationReasons.push('forced_by_request');
-  const basePrice = mosquitoBoundedBasePrice(tierIndex, pricingSqFt);
 
   // The lot the pricer used: the gross parcel or the treatable area, whichever is larger (an explicit treatable area can stand
   // without a parcel). An unmeasured lot (lotSizeMeasured:false) is not a size: the unverified-area hold below speaks for it.
@@ -5326,7 +5361,8 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+  const basis = mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, pressureBeforeCap, yardPressure: waterRes.pressure });
+  let listedPerVisit = (idx) => basis.round(basis.base(idx) * basis.factor);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5337,15 +5373,15 @@ function priceMosquito(property, options = {}) {
       };
     const atTwoAcres = priceMosquito(cappedProperty, { ...options, twoAcreProperty: undefined, legacySpecialty1126: true });
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
-    const seasonalName = MOSQUITO.programs[seasonalIndex];
-    const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    resolveTierPerVisit = (programIndex) => {
+    const seasonalAbove = twoAcrePv.seasonal9 + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
+    listedPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
-      if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
-      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
+      if (programIndex === seasonalIndex || !(twoAcrePv.seasonal9 > 0)) return Math.round(seasonalAbove);
+      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv.seasonal9));
     };
   }
 
+  const resolveTierPerVisit = (idx) => Math.min(listedPerVisit(idx), mosquitoVisitLimit(property, options));
   const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
@@ -5360,14 +5396,10 @@ function priceMosquito(property, options = {}) {
   const monthly = Math.round(annual / 12 * 100) / 100;
 
   // Cost estimate
-  const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const sprayedSqFt = lotSqFtUsed * usage.sprayedLotShare;
-  const gallons = sprayedSqFt / usage.sprayedSqFtPerGallon;
-  const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
-  const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
+  const { materialPerVisit, minutes } = mosquitoPlannedVisit(lotSqFtUsed * MOSQUITO.productUsage.sprayedLotShare, visits);
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: mosquitoCostMinutes(sprayedSqFt, gallons), visits, addOnCost, annual });
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
@@ -5405,7 +5437,7 @@ function priceMosquito(property, options = {}) {
     // a parcel from a guess (same contract as priceCommercialMosquito and
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
-    pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
+    basis.beforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5446,8 +5478,8 @@ function priceMosquito(property, options = {}) {
     ...(addedAcres > 0 ? { mosquitoAddedAcres: Math.round(addedAcres * 1000) / 1000, mosquitoAddedAcreAdder: MOSQUITO_ADDED_ACRE_PER_VISIT } : {}),
     // The lot is the record cap, so the real lot may be larger: staff read MOSQUITO_LOT_AT_RECORD_CAP_TEXT beside the hold.
     ...(lotAtRecordCap ? { mosquitoLotAtRecordCap: true } : {}),
-    basePrice, pressureMultiplier: pressure,
-    pressureBeforeCap,
+    basePrice: basis.base(tierIndex), pressureMultiplier: basis.factor,
+    pressureBeforeCap: basis.beforeCap,
     perVisit, visits, annual, monthly,
     tiers,
     addOns: {
@@ -5458,7 +5490,7 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Deltamethrin',
+      adulticide: 'Deltamethrin and bifenthrin in turn',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
@@ -6415,10 +6447,10 @@ function priceRodentBait(property, options = {}) {
   const annual = Math.round(perVisit * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
 
-  // Cost estimate scales with the station allowance: ~5 min on-site + $1.50
-  // bait material per station per visit, $7.50/station/yr hardware
-  // amortization. Report-only — nothing moves the price.
-  const onSiteMin = stations * 5;
+  // Cost estimate scales with the station allowance: the owner's minutes for a
+  // check on its own stop + $1.50 bait material per station per visit,
+  // $7.50/station/yr hardware amortization. Report-only — nothing moves the price.
+  const onSiteMin = require('../scheduling/service-time-standards').rodentBaitMinutes({ baitStations: stations });
   const materialPerVisit = Math.round(stations * 1.5 * 100) / 100;
   const stationAmortAnnual = Math.round(stations * 7.5 * 100) / 100;
   const laborPerVisitCost = laborCost(onSiteMin);
@@ -7428,12 +7460,6 @@ function oneTimeLawnRule(options) {
   return { ...ONE_TIME_LAWN_NEW_RULE, anchor: { oneLaneAnchor: true } };
 }
 
-function oneTimeLawnCatalogKey(treatmentType) {
-  return String(treatmentType || '').toLowerCase() === 'pest'
-    ? 'lawn_pest_knockdown'
-    : 'lawn_care_one_time';
-}
-
 function priceOneTimeLawn(property, options = {}) {
   const {
     treatmentType = 'weed',
@@ -7504,7 +7530,7 @@ function priceOneTimeLawn(property, options = {}) {
 
   return {
     service: 'one_time_lawn',
-    catalogServiceKey: oneTimeLawnCatalogKey(normalizedTreatment),
+    catalogServiceKey: lawnTreatmentKey(normalizedTreatment),
     price,
     treatmentType: normalizedTreatment,
     // The track the underlying lawn pricer ACTUALLY priced (its grass
@@ -10588,314 +10614,6 @@ function priceFlea(property = {}) {
   });
 }
 
-function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
-  const lawnEst = Number(lawnSqFt) || 0;
-  const k = lawnEst / 1000;
-  const cfg = SPECIALTY.topDressing[depth];
-
-  const materialCost = depth === 'eighth'
-    ? (k * 1.04 * cfg.sandRate + k * cfg.deliveryRate)
-    : (k * 2.08 * cfg.sandRate + k * cfg.deliveryRate);
-  const laborMin = depth === 'eighth' ? (lawnEst / 130 + 30) : (lawnEst / 130 * 1.5 + 45);
-  const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
-  let price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
-  price = Math.max(cfg.floor, price);
-
-  const estimatedOnSiteMinutes = Math.round(laborMin);
-  return {
-    service: 'top_dressing',
-    depth,
-    lawnSqFt: Math.round(lawnEst),
-    price,
-    materialCost: roundMoney(materialCost),
-    estimatedOnSiteMinutes,
-  };
-}
-
-function normalizeDethatchingChoice(value, choices, fallback, warningCode) {
-  const raw = normalizeToken(value || fallback);
-  if (Object.prototype.hasOwnProperty.call(choices || {}, raw)) {
-    return { key: raw, warning: null };
-  }
-  return { key: fallback, warning: warningCode };
-}
-
-function normalizeDethatchingGrassType(options = {}) {
-  const requestedGrassType = options.grassType ?? options.track ?? options.turfTrack ?? options.grassTrack;
-  if (!hasValue(requestedGrassType)) {
-    return {
-      requestedGrassType,
-      grassType: 'unknown',
-      isStAugustine: false,
-      isKnown: false,
-      warnings: ['grass_type_not_recorded'],
-    };
-  }
-
-  const raw = normalizeToken(requestedGrassType);
-  const compact = String(requestedGrassType).toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (
-    ['a', 'b', 'st_augustine', 'staugustine', 'staug', 'floratam'].includes(raw) ||
-    ['staugustine', 'staug'].includes(compact) ||
-    compact.includes('floratam')
-  ) {
-    return { requestedGrassType, grassType: 'st_augustine', isStAugustine: true, isKnown: true, warnings: [] };
-  }
-  if (['c1', 'bermuda'].includes(raw)) {
-    return { requestedGrassType, grassType: 'bermuda', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  if (['c2', 'zoysia'].includes(raw)) {
-    return { requestedGrassType, grassType: 'zoysia', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  if (['d', 'bahia'].includes(raw)) {
-    return { requestedGrassType, grassType: 'bahia', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  return {
-    requestedGrassType,
-    grassType: 'unknown',
-    isStAugustine: false,
-    isKnown: false,
-    warnings: ['unknown_grass_type_requires_dethatching_review'],
-  };
-}
-
-function resolveDethatchingProbe(options = {}) {
-  const probeValues = [
-    parseNonNegativeMeasurement(options.thatchProbe1Inches),
-    parseNonNegativeMeasurement(options.thatchProbe2Inches),
-    parseNonNegativeMeasurement(options.thatchProbe3Inches),
-  ];
-  const validProbeValues = probeValues.filter(value => value !== null);
-  const explicitDepth = parseNonNegativeMeasurement(options.thatchDepthInches);
-  const averageDepth = explicitDepth !== null
-    ? explicitDepth
-    : (validProbeValues.length > 0
-      ? validProbeValues.reduce((sum, value) => sum + value, 0) / validProbeValues.length
-      : null);
-  const warnings = [];
-  if (validProbeValues.length > 0 && validProbeValues.length < 3) {
-    warnings.push('partial_thatch_probe_readings');
-  }
-  if ((optionBooleanTrue(options.requireThatchDepth) || optionBooleanTrue(options.requireThatchProbe)) && averageDepth === null) {
-    warnings.push('thatch_depth_not_recorded');
-  }
-  return {
-    thatchDepthInches: averageDepth === null ? null : roundMoney(averageDepth),
-    thatchMeasurementSource: options.thatchMeasurementSource || (validProbeValues.length > 0 || explicitDepth !== null ? 'manual' : 'unknown'),
-    probeMeasurements: {
-      thatchProbe1Inches: probeValues[0],
-      thatchProbe2Inches: probeValues[1],
-      thatchProbe3Inches: probeValues[2],
-    },
-    warnings,
-  };
-}
-
-const DETHATCHING_MANAGER_APPROVAL_REASONS = new Set([
-  'verified_thatch_probe',
-  'customer_requested_after_warning',
-  'bermuda_or_zoysia_confirmed',
-  'manager_override',
-]);
-
-function normalizeDethatchingManagerApprovalReason(value) {
-  const raw = typeof value === 'string' ? normalizeToken(value) : '';
-  return DETHATCHING_MANAGER_APPROVAL_REASONS.has(raw) ? raw : null;
-}
-
-function priceDethatching(lawnSqFt, options = {}) {
-  const cfg = SPECIALTY.dethatching;
-  const lawnEst = Math.max(0, Number(lawnSqFt) || 0);
-  const cleanupChoice = normalizeDethatchingChoice(
-    options.cleanupLevel,
-    cfg.cleanup,
-    'none',
-    'invalid_dethatching_cleanup_level_defaulted'
-  );
-  const accessChoice = normalizeDethatchingChoice(
-    options.access ?? options.accessDifficulty,
-    cfg.accessMinutes,
-    'easy',
-    'invalid_dethatching_access_defaulted'
-  );
-  const debrisRemovalRequested = optionBooleanTrue(options.debrisRemovalIncluded);
-  const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
-  const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
-  const manuallyEnteredLawnSqFt = options.manuallyEnteredLawnSqFt ?? null;
-  const equipmentMetadata = {
-    ...(cfg.equipment || {}),
-    internalOnly: true,
-  };
-  const grass = normalizeDethatchingGrassType(options);
-  if (lawnEst <= 0) {
-    return {
-      service: 'dethatching',
-      lawnSqFt: 0,
-      manuallyEnteredLawnSqFt,
-      price: null,
-      estimatedPrice: null,
-      basePrice: null,
-      cleanupLevel,
-      requestedCleanupLevel: cleanupChoice.key,
-      cleanupLabel: cleanup.label,
-      debrisRemovalIncluded,
-      access: accessChoice.key,
-      grassType: grass.grassType,
-      requestedGrassType: grass.requestedGrassType,
-      requiresManualReview: true,
-      manualReviewReasons: ['missing_dethatching_area_sqft'],
-      quoteRequired: true,
-      requiresMeasurement: true,
-      requiresCustomQuote: true,
-      autoQuoteRequiresAdminApproval: true,
-      customQuoteReason: 'missing_dethatching_area_sqft',
-      reason: 'Lawn sq ft is required to price dethatching.',
-      warnings: uniqueList([
-        cleanupChoice.warning,
-        accessChoice.warning,
-        'missing_dethatching_area_sqft',
-        ...grass.warnings,
-      ]),
-      equipmentMetadata,
-      detail: 'Lawn sq ft required',
-    };
-  }
-  const probe = resolveDethatchingProbe(options);
-  const timeModel = cfg.timeModel || {};
-  const basePrimaryMin = lawnEst / (timeModel.primaryPassSqFtPerMin || 100);
-  const baseCrossMin = lawnEst / (timeModel.crossPassSqFtPerMin || 200);
-  const setupMin = Number(timeModel.setupMin || 30);
-  const cleanupMin = (lawnEst / 1000) * cleanup.minutesPer1K;
-  const accessMin = cfg.accessMinutes[accessChoice.key] || 0;
-  const timeMin = basePrimaryMin + baseCrossMin + setupMin + cleanupMin + accessMin;
-  const laborCostVal = GLOBAL.LABOR_RATE * timeMin / 60;
-  const materialCost = (lawnEst / 1000) * cfg.materialPer1K;
-  const cleanupPriceAdder = (lawnEst / 1000) * cleanup.pricePer1K;
-  const equipmentCost = Number(cfg.equipCost) || 0;
-  const rawCost = laborCostVal + materialCost + equipmentCost;
-  const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
-  const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const managerApproved = optionBooleanTrue(allowedPricerValue(options, 'managerApproved'));
-  const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(allowedPricerValue(options, 'managerApprovalReason'));
-  const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
-  const warnings = uniqueList([
-    cleanupChoice.warning,
-    accessChoice.warning,
-    ...grass.warnings,
-    ...probe.warnings,
-    cleanupLevel === 'none' && !debrisRemovalIncluded ? 'base_price_excludes_bagging_or_debris_hauling' : null,
-    requiresManagerApproval ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.' : null,
-  ]);
-  const manualReviewReasons = [];
-  const largeLawnSqFt = Number(cfg.manualReview?.largeLawnSqFt || 10000);
-  const heavyCleanupSqFt = Number(cfg.manualReview?.heavyCleanupSqFt || 6000);
-
-  if (lawnEst >= largeLawnSqFt) manualReviewReasons.push('large_lawn_dethatching_manual_review');
-  if (cleanupLevel === 'heavy' && lawnEst >= heavyCleanupSqFt) manualReviewReasons.push('heavy_cleanup_required');
-  if (accessChoice.key === 'difficult') manualReviewReasons.push('difficult_access_dethatching');
-  if (grass.grassType === 'unknown') manualReviewReasons.push('unknown_grass_dethatching_review');
-  if ((optionBooleanTrue(options.requireThatchDepth) || optionBooleanTrue(options.requireThatchProbe)) && probe.thatchDepthInches === null) {
-    manualReviewReasons.push('thatch_depth_not_recorded');
-  }
-  if (requiresManagerApproval && !managerApproved) {
-    manualReviewReasons.push('st_augustine_dethatching_manager_approval_required');
-  }
-  if (requiresManagerApproval && managerApproved && !managerApprovalOverrideReason) {
-    manualReviewReasons.push('st_augustine_dethatching_manager_approval_reason_missing');
-  }
-  if (optionBooleanTrue(options.isCommercial) || normalizeToken(options.propertyType) === 'commercial') {
-    manualReviewReasons.push('commercial_dethatching_manual_quote_required');
-  }
-
-  let dethatchingRecommended = false;
-  let recommendationReason = 'thatch_depth_not_recorded';
-  if (probe.thatchDepthInches !== null) {
-    if (grass.grassType === 'bermuda' || grass.grassType === 'zoysia') {
-      dethatchingRecommended = probe.thatchDepthInches > 0.5;
-      recommendationReason = dethatchingRecommended
-        ? 'bermuda_zoysia_thatch_above_half_inch'
-        : 'thatch_probe_threshold_not_met';
-      if (!dethatchingRecommended) manualReviewReasons.push('thatch_probe_threshold_not_met');
-    } else if (grass.isStAugustine) {
-      recommendationReason = probe.thatchDepthInches > 0.75
-        ? 'st_augustine_threshold_requires_manager_approval'
-        : 'st_augustine_no_auto_recommendation';
-    } else if (grass.grassType === 'unknown') {
-      recommendationReason = 'unknown_grass_manual_review';
-    } else {
-      recommendationReason = 'grass_track_not_configured_for_auto_recommendation';
-    }
-  }
-
-  const managerApprovalSatisfied = !requiresManagerApproval || (managerApproved && !!managerApprovalOverrideReason);
-  const manualReviewReasonList = uniqueList(manualReviewReasons);
-  const approvalBlocked = requiresManagerApproval && !managerApprovalSatisfied;
-  const approvalBlockReason = approvalBlocked
-    ? 'Manager approval is required before St. Augustine / Floratam dethatching can be quoted.'
-    : null;
-  const manualReviewBlockReason = !approvalBlockReason && manualReviewReasonList.length > 0
-    ? `Dethatching requires admin review: ${manualReviewReasonList.join(', ')}.`
-    : null;
-  const quoteRequired = approvalBlocked || manualReviewReasonList.length > 0;
-  const detailParts = [
-    'Double-pass machine time',
-    cleanup.label,
-    accessChoice.key === 'easy' ? null : `${accessChoice.key} access`,
-    debrisRemovalIncluded ? 'cleanup/debris removal included' : null,
-    approvalBlocked ? 'manager approval required' : null,
-  ].filter(Boolean);
-
-  const blockReason = approvalBlockReason || manualReviewBlockReason;
-  return {
-    service: 'dethatching',
-    lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt,
-    price: quoteRequired ? null : calculatedPrice,
-    estimatedPrice: calculatedPrice,
-    basePrice,
-    rawCost: roundMoney(rawCost),
-    timeMin: roundMoney(timeMin),
-    estimatedOnSiteMinutes: Math.round(timeMin),
-    laborCost: roundMoney(laborCostVal),
-    materialCost: roundMoney(materialCost),
-    equipmentCost: roundMoney(equipmentCost),
-    cleanupLevel,
-    requestedCleanupLevel: cleanupChoice.key,
-    cleanupLabel: cleanup.label,
-    cleanupMin: roundMoney(cleanupMin),
-    cleanupPriceAdder: roundMoney(cleanupPriceAdder),
-    debrisRemovalIncluded,
-    access: accessChoice.key,
-    accessMin,
-    grassType: grass.grassType,
-    requestedGrassType: grass.requestedGrassType,
-    thatchDepthInches: probe.thatchDepthInches,
-    thatchMeasurementSource: probe.thatchMeasurementSource,
-    probeMeasurements: probe.probeMeasurements,
-    dethatchingRecommended,
-    recommendationReason,
-    requiresManualReview: quoteRequired,
-    manualReviewReasons: manualReviewReasonList,
-    quoteRequired,
-    requiresCustomQuote: quoteRequired,
-    autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: blockReason,
-    reason: blockReason,
-    requiresManagerApproval,
-    managerApproved,
-    managerApprovalSatisfied,
-    managerApprovalReason: requiresManagerApproval ? 'st_augustine_dethatching' : null,
-    managerApprovalOverrideReason,
-    warnings,
-    warning: requiresManagerApproval
-      ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
-      : null,
-    equipmentMetadata,
-    detail: detailParts.join(' | '),
-  };
-}
-
 // ============================================================
 // AREA ADD-ON TREATMENTS (cost-plus, tiered by treated area)
 // ============================================================
@@ -12027,10 +11745,10 @@ function priceRodentExclusionV2(options = {}) {
   // estimate engine reads, see estimate-floor-signal-replay.js) drops the factor. Stories come from the inputs being priced.
   const twoStoryRaw = require('./exclusion-pricing-v2').twoStoryMultiplierForExclusion(options, cfg);
   const twoStoryFactor = options.legacyTwoStory !== true && Number(options.stories) >= 2 && twoStoryRaw > 0 ? twoStoryRaw : 1;
-  const advancedPointRate = cfg.wireMeshPoints.advancedRoofHigh * (roof ? roof.multiplier : 1) * twoStoryFactor;
+  const { standard: standardPointRate, roofHigh: advancedPointRate } = require('./seal-spot-price').sealSpotRates(cfg.wireMeshPoints, (roof ? roof.multiplier : 1) * twoStoryFactor, { wholeHome: !!wholeHome, legacy: options.legacySealSpotPrice });
 
   const wireMeshPointSubtotal =
-    stdPts * cfg.wireMeshPoints.standard +
+    stdPts * standardPointRate +
     advPts * advancedPointRate;
 
   const birdBoxSubtotal =
@@ -12179,12 +11897,12 @@ function priceRodentExclusionV2(options = {}) {
   if (wireMeshPointSubtotal > 0) {
     pushComponent('wire_mesh_points', 'Rodent Exclusion — Wire Mesh Points', wireMeshPointSubtotal,
       unitParts([
-        [stdPts, `standard @ $${cfg.wireMeshPoints.standard}/pt`],
+        [stdPts, `standard @ $${standardPointRate}/pt`],
         [advPts, roof && roof.tile
           ? `roof/high tile${twoStoryFactor > 1 ? ' two-story' : ''} @ $${advancedPointRate.toFixed(2)}/pt`
           : (twoStoryFactor > 1
             ? `roof/high two-story @ $${advancedPointRate.toFixed(2)}/pt`
-            : `roof/high @ $${cfg.wireMeshPoints.advancedRoofHigh}/pt`)],
+            : `roof/high @ $${advancedPointRate}/pt`)],
       ]));
   }
   if (birdBoxSubtotal > 0) {
@@ -12680,7 +12398,6 @@ module.exports = {
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor,
   priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
-  priceTopDressing, priceDethatching,
   priceAreaAddOn,
   priceAreaAddOnList,
   areaAddOnCatalog,

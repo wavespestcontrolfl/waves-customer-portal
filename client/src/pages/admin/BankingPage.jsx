@@ -658,7 +658,7 @@ function ExportsTab() {
         </ActionFeedback>
       )}
       <div className="money-card grid gap-4 p-4">
-        <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+        <div data-swipe-free className="grid grid-cols-2 gap-2 sm:max-w-md">
           <Field label="Start date" className="min-w-0">
             <Input
               type="date"
@@ -1198,7 +1198,7 @@ export default function BankingPage() {
           )
         }
       />
-      <MoneySectionNav
+      <MoneySectionNav swipe
         label="Banking section"
         sections={BANKING_SECTIONS.filter(({ key }) => key !== "forecast" || forecastAvailable)}
         activeKey={tab}

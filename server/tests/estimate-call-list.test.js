@@ -162,7 +162,7 @@ describe('revive clears a staff loss reason', () => {
   function revivalBuilder(locked = { estimate_data: {}, disposition: 'declined_competitor', disposition_source: 'staff' }) {
     const updates = [];
     const q = {};
-    for (const m of ['where', 'whereNull', 'whereRaw', 'whereNot', 'whereIn', 'whereNotNull', 'orWhere', 'orWhereNotNull', 'orderBy', 'forUpdate', 'modify']) {
+    for (const m of ['where', 'whereNull', 'whereRaw', 'whereNot', 'whereNotIn', 'whereIn', 'whereNotNull', 'orWhere', 'orWhereNotNull', 'orderBy', 'forUpdate', 'modify']) {
       q[m] = jest.fn((arg) => { if (typeof arg === 'function' && m === 'where') arg.call(q, q); return q; });
     }
     q.first = jest.fn(async () => locked);

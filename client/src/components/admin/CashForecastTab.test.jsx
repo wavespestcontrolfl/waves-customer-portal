@@ -10,7 +10,7 @@ import CashForecastTab from "./CashForecastTab";
 const response = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
-// recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
+// The cards follow their own width, and jsdom has no ResizeObserver.
 class FakeResizeObserver {
   observe() {}
   unobserve() {}
@@ -87,13 +87,10 @@ const reads = (key) => requests.filter((r) => r.key === key).length;
 const field = (scope, label) => scope.getByLabelText(label, { exact: true });
 
 describe("Cash forecast tab", () => {
-  it("shows today's pool, the lowest week and each week's end; a week opens to its lines", async () => {
+  it("shows the lowest week, what goes out and each week's end; a week opens to its lines", async () => {
     render(<CashForecastTab />);
-    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    expect(screen.getByText("$10,000")).toBeInTheDocument();
-    expect(screen.getByText("$8,000 · week of Nov 9")).toBeInTheDocument();
-    // no last-year months yet: the expected line waits for them
-    expect(screen.getByText("Needs last year's months")).toBeInTheDocument();
+    expect(await screen.findByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
+    expect(screen.getByText("Payments to cards outside the feed take 53% of the money going out")).toBeInTheDocument();
     const table = within(screen.getByRole("table"));
     expect(table.getAllByRole("row")[1]).toHaveTextContent("Nov 2 (4 days)"); // week 0 starts today
     fireEvent.click(table.getByText("Nov 9"));
@@ -252,7 +249,7 @@ describe("Cash forecast tab", () => {
     await waitFor(() => expect(requests.find((r) => r.key === put)?.body.floor_cents).toBe(125050));
   });
 
-  it("a planned hire adds its own tile and column", async () => {
+  it("a planned hire is in the headline and has its own column", async () => {
     routes.set("GET /api/admin/banking/cash-forecast", () => response(forecastBody({
       lowest: { booked: { week_start: "2026-11-09", usd: 8000 }, expected: null, booked_with_hire: { week_start: "2026-11-09", usd: 6400 }, expected_with_hire: null },
     })));
@@ -260,8 +257,7 @@ describe("Cash forecast tab", () => {
       items: [{ id: "h1", kind: "hire", label: "Second tech", amount_cents: 80000, cadence: "weekly", first_date: "2026-11-09", last_date: null }],
     })));
     render(<CashForecastTab />);
-    expect(await screen.findByText("Lowest week with the planned hire")).toBeInTheDocument();
-    expect(screen.getByText("$6,400 · week of Nov 9")).toBeInTheDocument();
+    expect(await screen.findByText("Cash dips to $6,400 the week of Nov 9 with the hire")).toBeInTheDocument();
     expect(within(screen.getByRole("table")).getByText("With the hire")).toBeInTheDocument();
   });
 
@@ -288,7 +284,7 @@ describe("Cash forecast tab", () => {
       return response({ key: "ACME LOAN", mark: null, removed: true });
     });
     render(<CashForecastTab />);
-    expect(await screen.findByText("Repeating bills")).toBeInTheDocument();
+    expect(await screen.findByText("Repeating bills take 100% of the money going out")).toBeInTheDocument();
     expect(screen.getByText("About $367 every month, next Nov 7")).toBeInTheDocument();
     const choice = screen.getByLabelText("Business or household: ACME LOAN 1");
     expect(choice).toHaveValue("");
@@ -308,7 +304,7 @@ describe("Cash forecast tab", () => {
   it("shows the newest read when an older one finishes last", async () => {
     const bill = (key) => ({ key, label: `${key} 1`, line: "other_spending", amount_usd: 100, day_of_month: 7,
       last_day: "2026-10-07", count: 3, next_day: "2026-11-07", mark: null });
-    const body = (bank) => forecastBody({ repeating: [bill("ACME"), bill("BOLT")], opening: { bank_usd: bank, partial: false, card_owed_usd: 0 } });
+    const body = (low) => forecastBody({ repeating: [bill("ACME"), bill("BOLT")], lowest: { booked: { week_start: "2026-11-09", usd: low } }, opening: { bank_usd: 50000, partial: false, card_owed_usd: 0 } });
     const held = [];
     let read = 0;
     routes.set("GET /api/admin/banking/cash-forecast", () => {
@@ -326,10 +322,10 @@ describe("Cash forecast tab", () => {
     fireEvent.change(screen.getByLabelText("Business or household: BOLT 1"), { target: { value: "business" } });
     await waitFor(() => expect(held).toHaveLength(2));
     await act(async () => held[1](response(body(30000))));
-    expect(await screen.findByText("$30,000")).toBeInTheDocument();
+    expect(await screen.findByText("Cash dips to $30,000 the week of Nov 9")).toBeInTheDocument();
     await act(async () => held[0](response(body(20000))));
-    expect(screen.getByText("$30,000")).toBeInTheDocument();
-    expect(screen.queryByText("$20,000")).not.toBeInTheDocument();
+    expect(screen.getByText("Cash dips to $30,000 the week of Nov 9")).toBeInTheDocument();
+    expect(screen.queryByText("Cash dips to $20,000 the week of Nov 9")).not.toBeInTheDocument();
   });
 
   it("with no repeating bill, the section says so", async () => {
@@ -344,11 +340,11 @@ describe("Cash forecast tab", () => {
     expect(await screen.findByText("The forecast could not be read: the forecast read failed")).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("$10,000")).toBeInTheDocument();
+    expect(await screen.findByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
     fail = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/could not be read again: the forecast read failed\. These numbers are from the last read\./)).toBeInTheDocument();
-    expect(screen.getByText("$10,000")).toBeInTheDocument();
+    expect(screen.getByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
   });
 
   it("names each week figure for the phone layout and marks the balance a closed week keeps", async () => {

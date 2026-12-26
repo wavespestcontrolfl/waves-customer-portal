@@ -1,6 +1,6 @@
 # Customer Document Pages — Style Guide
 
-**No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page and customer emails now. Customer documents (estimate, pay, receipt, contract, report, letters, booking) follow it once the owner approves their layouts; until then, leave them as they are.
+**No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page, customer emails and every customer document (estimate, pay, receipt, contract, report, letters, booking).
 
 - Say each thing once. A heading, a chip and a sentence that say the same thing become one heading.
 - Show no row of zeros and no count the customer does not act on. Keep a zero that answers their question, such as $0.00 owed.
@@ -117,9 +117,9 @@ Line heights snap to `LH` {1, 1.1, 1.2, 1.35, 1.5}: solid for
 buttons/badges, display for h1, heading for h2–h4, snug for dense meta, body
 for prose.
 
-Uppercase section labels use `DOC_EYEBROW` (14px/600/0.06em/1.2/uppercase/
-`var(--text-muted)`) — author as `<div data-gt="eyebrow" style={DOC_EYEBROW}>`
-so glass and non-glass renders agree.
+Section labels use `DOC_EYEBROW` (14px/600/1.2/`var(--text-muted)`), authored as
+`<div data-gt="eyebrow" style={DOC_EYEBROW}>`. Glass pages show them as normal
+words, not capitals (owner 2026-12-26); printed documents keep the capitals.
 
 ## Controls
 

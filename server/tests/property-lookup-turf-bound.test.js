@@ -169,45 +169,6 @@ describe('gate interaction (intentional behavior change)', () => {
     expect(confirmation.field).toBe('measuredTurfSf');
   });
 
-  it('exempts a top-dressing-only estimate when an explicit area is entered', () => {
-    const record = recordFixture({ _parcel: null, _fieldEvidence: { lotSize: { sourceType: 'listing' } }, lotSize: 30000 });
-    const ai = analysisFixture(); // 24k, over the 20k gate
-    applyParcelTurfBound(ai, record);
-
-    const profile = buildEnrichedProfile(record, ai, 26.99, -82.14);
-    expect(profile.estimatedTurfSf).toBe(24000);
-
-    // Without an explicit area, top dressing still blocks on the AI turf guess.
-    expect(needsTurfManualConfirmation(profile, ['TOPDRESS'])).not.toBeNull();
-    // An entered front/back-yard area is the exact priced area — no confirmation.
-    expect(needsTurfManualConfirmation(profile, ['TOPDRESS'], { topDressArea: 4000 })).toBeNull();
-  });
-
-  it('exempts a Top Dressing + Plugging combo when both areas are entered', () => {
-    const record = recordFixture({ _parcel: null, _fieldEvidence: { lotSize: { sourceType: 'listing' } }, lotSize: 30000 });
-    const ai = analysisFixture(); // 24k, over the 20k gate
-    applyParcelTurfBound(ai, record);
-
-    const profile = buildEnrichedProfile(record, ai, 26.99, -82.14);
-    expect(profile.estimatedTurfSf).toBe(24000);
-
-    // Both bounded add-ons with explicit areas clear together.
-    expect(
-      needsTurfManualConfirmation(profile, ['TOPDRESS', 'PLUGGING'], { topDressArea: 4000, plugArea: 1000 }),
-    ).toBeNull();
-    // Top dressing without its area still fires the gate.
-    expect(
-      needsTurfManualConfirmation(profile, ['TOPDRESS', 'PLUGGING'], { plugArea: 1000 }),
-    ).not.toBeNull();
-    // Plugging without its area does not: it never prices from turf (owner 2026-10-31).
-    expect(
-      needsTurfManualConfirmation(profile, ['TOPDRESS', 'PLUGGING'], { topDressArea: 4000 }),
-    ).toBeNull();
-    // A whole-lawn service in the mix still requires confirmation.
-    expect(
-      needsTurfManualConfirmation(profile, ['TOPDRESS', 'LAWN'], { topDressArea: 4000 }),
-    ).not.toBeNull();
-  });
 });
 
 describe('enriched parcel block', () => {

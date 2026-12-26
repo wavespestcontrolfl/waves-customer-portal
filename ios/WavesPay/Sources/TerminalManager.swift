@@ -232,7 +232,7 @@ final class TerminalManager: NSObject {
             Terminal.shared.connectReader(reader, connectionConfig: connConfig) { reader, error in
                 if let error { cont.resume(throwing: error) }
                 else if let reader { cont.resume(returning: reader) }
-                else { cont.resume(throwing: NSError(domain: "wavespay", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown connect failure"])) }
+                else { cont.resume(throwing: Self.noReaderError) }
             }
         }
     }
@@ -312,24 +312,24 @@ extension Receipt {
         )
     }
 
-    // "Visa •••• 4242 · Credit"
+    // "Visa credit card ending 4242"
     private static func cardLine(_ card: CardPresentDetails) -> String {
-        let brand: String
-        switch card.brand {
-        case .visa: brand = "Visa"
-        case .masterCard: brand = "Mastercard"
-        case .amex: brand = "Amex"
-        case .discover: brand = "Discover"
-        default: brand = "Card"
-        }
-        var line = "\(brand) •••• \(card.last4)"
+        let kind: String
         switch card.funding {
-        case .credit: line += " · Credit"
-        case .debit: line += " · Debit"
-        case .prepaid: line += " · Prepaid"
-        default: break
+        case .credit: kind = "credit card"
+        case .debit: kind = "debit card"
+        case .prepaid: kind = "prepaid card"
+        default: kind = "card"
         }
-        return line
+        let name: String
+        switch card.brand {
+        case .visa: name = "Visa \(kind)"
+        case .masterCard: name = "Mastercard \(kind)"
+        case .amex: name = "Amex \(kind)"
+        case .discover: name = "Discover \(kind)"
+        default: name = kind.prefix(1).uppercased() + kind.dropFirst()
+        }
+        return "\(name) ending \(card.last4)"
     }
 }
 

@@ -11,7 +11,7 @@
  *   5. termite_liquid_foam (liquid / foam / trenching; excludes WDO, Pre-Slab & Bora-Care which owns boraCareSummary)
  *   6. non_wdo_inspection (pest_inspection, rodent_inspection, non-WDO termite_inspection)
  *   7. one_time_and_event (mosquito_event, one-time spray, callback; excludes recurring V2)
- *   8. lawn_specialty_addons (aeration, topdress, fungicide, turf pest rescue, pre-emergent, foliar)
+ *   8. lawn_specialty_addons (aeration, fungicide, turf pest rescue, pre-emergent, foliar)
  */
 
 const { isBoraCareReportVisit } = require('./boracare-report');
@@ -23,7 +23,7 @@ const PALM_RE = /\b(?:palm[\s_-]*(?:injection|jet|follow|recheck|lethal[\s_-]*br
 const TERMITE_LIQUID_FOAM_RE = /\b(?:bora[\s_-]*care|borate|trench(?:ing)?|rodding|foam[\s_-]*(?:termite|void|injection)|drill[\s_-]*and[\s_-]*inject|liquid[\s_-]*(?:termite|perimeter)|wood[\s_-]*treatment)\b/i;
 const INSPECTION_FAMILY_RE = /\b(?:pest_inspection|termite_inspection|rodent_inspection|(?:pest|rodent|termite)[\s_-]*inspection)\b/i;
 const EVENT_ONETIME_RE = /\b(?:mosquito[\s_-]*event|one[\s_-]*time|event[\s_-]*spray|re[\s_-]*service|callback)\b/i;
-const LAWN_ADDON_RE = /\b(?:aerat(?:ion|e)|topdress(?:ing)?|overseed(?:ing)?|fungicide|brown[\s_-]*patch|chinch[\s_-]*bugs?|armyworms?|sod[\s_-]*webworms?|grubs?|pre[\s_-]*emergent|iron[\s_-]*(?:boost|application)|kelp|soil[\s_-]*(?:amendment|conditioner)|turf[\s_-]*booster)\b/i;
+const LAWN_ADDON_RE = /\b(?:aerat(?:ion|e)|overseed(?:ing)?|fungicide|brown[\s_-]*patch|chinch[\s_-]*bugs?|armyworms?|sod[\s_-]*webworms?|grubs?|pre[\s_-]*emergent|iron[\s_-]*(?:boost|application)|kelp|soil[\s_-]*(?:amendment|conditioner)|turf[\s_-]*booster)\b/i;
 
 function lowerText(values) {
   return (Array.isArray(values) ? values : [values]).filter(Boolean).join(' ').toLowerCase();
@@ -475,7 +475,7 @@ function buildOneTimeAndEventVisual({ data, service, reports, commercialMode }, 
 }
 
 function detectLawnAddonSubtype(sig) {
-  if (/\b(?:aerat|topdress|overseed)/i.test(sig)) return 'aeration_topdress';
+  if (/\b(?:aerat|overseed)/i.test(sig)) return 'aeration';
   if (/\b(?:fungicide|brown[\s_-]*patch)/i.test(sig)) return 'fungicide_defense';
   if (/\b(?:chinch|armyworm|sod[\s_-]*webworm|grub)/i.test(sig)) return 'turf_pest_rescue';
   if (/\bpre[\s_-]*emergent\b/i.test(sig)) return 'pre_emergent';
@@ -494,7 +494,7 @@ function buildLawnAddonVisual({ data, service, reports, commercialMode }, helper
     { commercialMode, limit: 6 },
   );
   const labels = {
-    aeration_topdress: {
+    aeration: {
       eyebrow: 'Soil & Root Exchange',
       title: 'Core Aeration & Turf Recovery Profile',
       subtitle: clean('Relieves soil compaction so air, water, and nutrients reach deeper root zones.', 'Relieves compaction to support deeper turf roots.'),
@@ -531,7 +531,7 @@ function buildLawnAddonVisual({ data, service, reports, commercialMode }, helper
       ? clean('Visual turf assessment documented without specialty application on this visit.', 'Visual turf assessment documented.')
       : chosen.subtitle,
     treatedAreas,
-    checklist: subtype === 'aeration_topdress'
+    checklist: subtype === 'aeration'
       ? ['Mark irrigation heads gently as needed and maintain normal watering cycles.']
       : ['Water only as needed per local watering days and avoid scalping during mowing.'],
   };

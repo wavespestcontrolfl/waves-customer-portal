@@ -6,6 +6,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, formatETDateWithYear, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
+const { sendCharts } = require('../services/chart-window');
 const featureGates = require('../config/feature-gates');
 const { applyAssignable, normalizeWorkDays } = require('../services/technician-eligibility');
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
@@ -22,13 +23,11 @@ const leadAttribution = require('../services/lead-attribution');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('../services/customer-stages');
 const { buildCohortSeries, makeRateAt } = require('../services/retention-cohort');
 const { autopayActivePredicate } = require('../services/autopay-eligibility');
-const { generateChartSpec, extractImageIntent } = require('../services/ai-chart-builder');
+const { aiChartsEnabled } = require('../services/ai-chart-run');
 const { runReadOnlyAnalyticsQuery, validateAnalyticsSql, SqlGuardError } = require('../services/analytics-sql-sandbox');
-const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { resolveAttributionFreshStart, applyAttributionFreshStart } = require('../utils/attribution-fresh-start');
 const { runBoundedPool } = require('../utils/bounded-pool');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
-const rateLimit = require('express-rate-limit');
 
 const DASHBOARD_QUERY_CONCURRENCY = 4;
 
@@ -46,31 +45,11 @@ const openTimeBridgeLive = () => {
     && typeof gates.techCostRatesLive === 'function' && gates.techCostRatesLive() === true;
 };
 
-// Server-side gate for the AI chart builder. The client hides the panel behind
-// the same flag, but the endpoints must enforce it too — otherwise any admin who
-// knows the route could reach the LLM + SQL sandbox while it's dark-launched.
-const AI_CHARTS_FLAG = 'dashboard-ai-charts';
+// Pinned charts are for a person whose chart feature is on, here as in the Waves AI bar that makes them.
 async function requireAiChartsEnabled(req, res, next) {
-  try {
-    if (await isUserFeatureEnabled(req.technicianId, AI_CHARTS_FLAG)) return next();
-  } catch (err) {
-    logger.error(`[admin-dashboard] ai-charts flag check failed: ${err.message}`);
-  }
+  if (await aiChartsEnabled(req.technicianId)) return next();
   return res.status(403).json({ error: 'AI charts are not enabled for your account.' });
 }
-
-// Per-admin limiter on the LLM-backed preview (each call can fire up to two
-// FLAGSHIP requests) — the app-wide limiter is too coarse to stop a runaway tab
-// or compromised token from burning model spend. Mirrors the newsletter/
-// automation AI-draft limiters.
-const aiChartLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 40,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => `aichart_${req.technicianId || req.ip}`,
-  message: { error: 'Too many AI chart requests in the last hour. Try again later.' },
-});
 
 // Cap on pinned widgets per admin — bounds GET /widgets fan-out (one sandbox
 // query per widget) and prevents unbounded persistence.
@@ -461,10 +440,6 @@ async function queryCoreLeadMetrics(start, endDate) {
       db.raw("COUNT(*) as total"),
       db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
       db.raw("JSON_AGG(JSON_BUILD_OBJECT('first_contact_channel', first_contact_channel, 'lead_type', lead_type)) FILTER (WHERE status = 'won') as booked_origins"),
-      // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
-      // huge or never-stamped response made the mean read ~17h when the
-      // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
-      db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
     ).first();
     const leads = parseInt(leadAgg?.total || 0);
     const booked = parseInt(leadAgg?.booked || 0);
@@ -473,15 +448,20 @@ async function queryCoreLeadMetrics(start, endDate) {
       booked,
       bookedFromCalls: (leadAgg?.booked_origins || []).filter(isCallOriginLead).length,
       conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
-      // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
-      // (!= null, not truthy, so a legit 0-minute median isn't dropped).
-      avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
+      // The usual (median) wait for a first answer, from the contact records.
+      avgResponseMin: await usualAnswerMinutes(start, endDate),
       error: null,
     };
   } catch (err) {
     logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
     return { ...empty, error: err.message };
   }
+}
+
+async function usualAnswerMinutes(start, endDate) {
+  const { answersBetween, usualWait } = require('../services/speed-to-lead');
+  const before = new Date(parseETDateTime(`${endDate}T23:59:59`).getTime() + 999);
+  return usualWait(await answersBetween(parseETDateTime(`${start}T00:00:00`), before));
 }
 
 // AR Days — avg days outstanding on unpaid invoices + DSO
@@ -1109,6 +1089,9 @@ router.get('/kpi-history', dashboardCache, async (req, res, next) => {
     res.json(await getKpiHistory(req.query.days));
   } catch (err) { next(err); }
 });
+
+// GET /api/admin/dashboard/charts?period=6m: the first three charts of the Business tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/business-charts').businessCharts(period)));
 
 // GET /api/admin/dashboard/office-cost-per-stop?months=12
 // Office cost per stop from the stored monthly snapshots (services/monthly-financial-snapshot.js,
@@ -2213,107 +2196,9 @@ router.get('/alerts', dashboardCache, async (req, res, next) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// AI chart builder + pinned widgets (feature-flagged off by default on the
-// client). The model only PROPOSES SQL; every query runs through the read-only
-// sandbox (analytics-sql-sandbox.js) before it touches the DB, both here at
-// preview time and on every widget load below.
+// Pinned charts. The Waves AI bar makes them (services/intelligence-bar/chart-tools.js); every load runs their saved SQL
+// again through the read-only sandbox (analytics-sql-sandbox.js).
 // ─────────────────────────────────────────────────────────────────────────
-
-// Generate + safely run a chart from a natural-language prompt (no persistence).
-// One repair round: if the first SQL fails to validate/run, the error is fed
-// back to the model for a corrected query.
-// Bounded image acceptance for the vision path: a few small reference images,
-// validated to known raster types and a sane size, passed to the model (Gemini
-// 3.5 Flash) — never persisted.
-const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-const MAX_IMAGES = 3;
-const MAX_IMAGE_B64 = 7 * 1024 * 1024; // ~5 MB decoded
-// Stack-safe (sliced) validation, size-capped BEFORE the charset scan — a
-// whole-string regex on an oversized payload can blow V8's regex stack; see
-// server/utils/base64-validate.js.
-const { isValidBase64 } = require('../utils/base64-validate');
-function sanitizeChartImages(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    // Reject malformed/oversized data up front so a stale client or direct
-    // request can't burn a Gemini+Claude call on garbage before it fails.
-    .filter((im) => im && ALLOWED_IMAGE_MIME.has(im.mimeType)
-      && typeof im.data === 'string' && im.data.length <= MAX_IMAGE_B64
-      && isValidBase64(im.data))
-    .slice(0, MAX_IMAGES)
-    .map((im) => ({ data: im.data, mimeType: im.mimeType }));
-}
-
-// Validate the chart spec against the ACTUAL returned column names (not by
-// parsing the SQL — fragile and CTEs break it). Every x/y must be a real output
-// column or the chart renders empty/wrong. Returns the missing refs.
-function chartSpecFieldErrors(spec, fields) {
-  const set = new Set(fields || []);
-  return [spec.x, ...(spec.y || [])].filter((r) => r && !set.has(r));
-}
-// Last-resort: snap x/y to real columns so a rendered chart always matches the
-// data even if the model's last attempt still mislabels them.
-function coerceChartSpecToFields(spec, fields) {
-  if (!Array.isArray(fields) || !fields.length) return spec;
-  const set = new Set(fields);
-  const x = spec.x && set.has(spec.x) ? spec.x : fields[0];
-  let y = (spec.y || []).filter((c) => set.has(c));
-  if (!y.length) { const alt = fields.find((c) => c !== x); y = [alt || fields[0]]; }
-  return { ...spec, x, y };
-}
-
-router.post('/ai-chart/preview', requireAiChartsEnabled, aiChartLimiter, async (req, res) => {
-  const prompt = String(req.body?.prompt || '').trim();
-  const images = sanitizeChartImages(req.body?.images);
-  if (!prompt && !images.length) return res.status(400).json({ error: 'A prompt or an image is required.' });
-
-  // Two-step image path: the vision model extracts INTENT only (no schema, no
-  // SQL); FLAGSHIP then writes the SQL from that intent + the schema, exactly like
-  // the text path — so the SQL is always written by the strongest SQL model.
-  let intent = null;
-  if (images.length) {
-    intent = await extractImageIntent(images);
-    if (!intent && !prompt) {
-      return res.status(422).json({ error: "Couldn't read a chart from that image — describe the metric you want instead." });
-    }
-    if (intent && intent.confidence === 'low' && !prompt) {
-      return res.status(422).json({ error: `The image was ambiguous (read it as "${intent.metric || 'unclear'}"). Add a short description of the metric you want.` });
-    }
-  }
-
-  let gen = await generateChartSpec(prompt, { intent });
-  if (!gen.ok) {
-    return res.status(422).json({ error: gen.message || `Could not build a chart (${gen.reason}).` });
-  }
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const { rows, fields } = await runReadOnlyAnalyticsQuery(gen.spec.sql);
-      // Spec↔result validation: if the chart references a column the query didn't
-      // output, repair once (feeding the mismatch back like a DB error).
-      const missing = chartSpecFieldErrors(gen.spec, fields);
-      if (missing.length && attempt === 0) {
-        logger.warn(`[admin-dashboard] ai-chart spec references non-output column(s): ${missing.join(', ')}`);
-        const repaired = await generateChartSpec(prompt, {
-          intent,
-          errorContext: `The chart references column(s) [${missing.join(', ')}] that your SELECT did not output (it returned: ${fields.join(', ')}). Alias the SELECT columns so x/y match, or fix x/y.`,
-        });
-        if (repaired.ok) { gen = repaired; continue; }
-      }
-      // Snap any residual mismatch to real columns so the chart always matches.
-      return res.json({ spec: coerceChartSpecToFields(gen.spec, fields), rows, fields });
-    } catch (err) {
-      const guard = err instanceof SqlGuardError;
-      logger.warn(`[admin-dashboard] ai-chart preview attempt ${attempt + 1} failed (${guard ? 'guard' : 'exec'}): ${err.message}`);
-      if (attempt === 0) {
-        const repaired = await generateChartSpec(prompt, { intent, errorContext: err.message });
-        if (repaired.ok) { gen = repaired; continue; }
-      }
-      return res.status(422).json({ error: 'The generated query was rejected or failed to run. Try rephrasing.' });
-    }
-  }
-  return res.status(422).json({ error: 'Could not build a safe query for that request.' });
-});
 
 // List the current admin's pinned widgets, each re-validated + re-run read-only.
 // A single broken/blocked widget fails soft (returns its error) rather than

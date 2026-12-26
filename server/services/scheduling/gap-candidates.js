@@ -8,7 +8,7 @@ const { ADMIN_DAY_END_MINUTES, parseHHMM } = require('./window-rules');
 const { baseWorkDuration } = require('../route-reorder-window-fit');
 const { normalizeRampMinutes } = require('./tech-ramp');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
-const { inBlackout, violatesPreferredDay, violatesPreferredTime, _internals: { weekdayOf } } = require('../auto-dispatch/candidate-slots');
+const { inBlackout, violatesPreferredDay, skipsWeekendDay, violatesPreferredTime } = require('../auto-dispatch/candidate-slots');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const mowingDays = require('../auto-dispatch/mowing-days');
 const { capabilitiesForServices } = require('../technician-capabilities');
@@ -235,7 +235,7 @@ function analyzeGapCandidate(candidate, rows, {
     inBlackout(date, preferences.blackout),
     violatesPreferredDay(date, preferences),
     mowingDays.blocksDay(date, mowingDays.unitRule(preferences, [service])),
-    service.skip_weekends && [0, 6].includes(weekdayOf(date)),
+    skipsWeekendDay(service, date, preferences),
   ].some(Boolean);
   if (dateRefused) return { ...response, reason: 'customer_date_preference' };
   if (service.is_recurring && !service.recurring_parent_id && toDateStr(service.scheduled_date) !== date) {

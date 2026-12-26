@@ -11,6 +11,7 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
+import { isRoachCard } from '../../lib/roach-sheet-rows';
 import useHomeFeetSave from '../../hooks/useHomeFeetSave';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
@@ -133,11 +134,11 @@ export function sizingUiFor(ctx, rows) {
 
 export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
-  const askFeet = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
+  const askFeet = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows) || rows.some((row) => row.homeSized)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
       {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
-      {!askFeet && !dosageCtx?.houseMix && <ProductSizingBadge badge={badge} />}
+      {!askFeet && !dosageCtx?.houseMix && !isRoachCard(dosageCtx) && <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );

@@ -130,11 +130,14 @@ html[data-glass-theme] a[data-glass="chip"] * {
 html[data-glass-theme] [data-gt="eyebrow"] {
   font-size: 14px !important;
   font-weight: 600 !important;
-  letter-spacing: 0.06em !important;
+  letter-spacing: 0 !important;
   line-height: 1.2 !important;
   color: var(--ts) !important;
-  text-transform: uppercase;
+  text-transform: none !important;
 }
+/* Labels read as normal words, not capitals (owner 2026-12-26). The paper PDFs
+   and staff pages never mount this sheet, so they keep theirs. */
+html[data-glass-theme] [style*="uppercase"]:not(input) { text-transform: none !important; letter-spacing: 0 !important; }
 /* Numbers read on the same scale as the headings they sit under (owner ruling
    C4, DECISIONS 2026-09-11). Pages had authored 17, 19, 22, 24, 28, 34, 50 and
    64px metrics against a role that set weight and figures but never a size.
@@ -549,7 +552,7 @@ html[data-glass-theme] .sr-cell, html[data-glass-theme] .applied-product-card, h
   box-shadow: 0 8px 26px rgba(4, 57, 94, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.48) !important;
 }
 html[data-glass-theme] .sr-cell-label, html[data-glass-theme] .section-eyebrow, html[data-glass-theme] .service-report-v1 [data-gt="eyebrow"] {
-  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0.06em !important; text-transform: uppercase; color: #3F4A65 !important;
+  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; color: #3F4A65 !important;
 }
 html[data-glass-theme] .service-report-v1 .sr-section p, html[data-glass-theme] .service-report-v1 .report-card p { font-size: 16px !important; color: #3F4A65 !important; line-height: 1.5 !important; }
 html[data-glass-theme] .service-report-v1 .sr-section, html[data-glass-theme] .service-report-v1 .report-card, html[data-glass-theme] .service-report-v1 .review-request-card, html[data-glass-theme] .service-report-v1 .cross-sell-card, html[data-glass-theme] .service-report-v1 .service-status-card { margin-top: 16px !important; }
@@ -584,14 +587,7 @@ html[data-glass-theme] .waves-ask-row[data-first] { border-top: 0 !important; }
    2026-10-03). Desktop keeps the full card. The input and Ask keep the
    44px touch floor; the slim card's vertical padding gives the space back. */
 @media (max-width: 760px) {
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] { grid-template-columns: auto minmax(0, 1fr) !important; align-items: center !important; gap: 8px !important; padding: 6px 8px 6px 12px !important; margin-top: 8px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-eyebrow { margin: 0 !important; white-space: nowrap; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-title,
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-intro,
   html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-list { display: none !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form { gap: 6px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form input { min-height: 44px !important; padding: 8px 10px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form button { min-height: 44px !important; padding: 0 14px !important; }
 }
 /* The card is interactive chrome: never print it (the sheet's display: grid !important would otherwise beat the page's print rule). */
 @media print { html[data-glass-theme] .waves-ask-card { display: none !important; } }
@@ -672,7 +668,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
   html[data-glass-theme] .solution-detail,
-  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     border-left-color: #7C8DA0 !important;
@@ -726,7 +722,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
   html[data-glass-theme] .solution-detail,
-  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     border-left-color: #7C8DA0 !important;
@@ -767,7 +763,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
      `data-glass` attributes, so forced colours left it rendering glass over
      the user's own palette (G-10). Enumerated rather than `[class*="gc-"]`:
      that substring match also catches text and layout helpers
-     (`.gc-proof-item`, `.gc-gr-name`, `.gc-phone-cam`), and giving each of
+     (`.gc-gr-name`, `.gc-gr-text`), and giving each of
      those a Canvas background and a border turns the page into nested boxes.
      These are the `.gc-*` rules that actually paint a translucent or blurred
      material — grep `glass-components.css` for backdrop-filter / rgba
@@ -775,7 +771,6 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .gc-freq-btn,
   html[data-glass-theme] .gc-mbb,
   html[data-glass-theme] .gc-mbb-btn,
-  html[data-glass-theme] .gc-proof,
   html[data-glass-theme] .gc-scarcity,
   html[data-glass-theme] .gc-section-cta,
   html[data-glass-theme] .gc-slot-priority,
@@ -796,11 +791,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass]::before,
   html[data-glass-theme] [data-glass]::after,
   .glass-scene-orbs,
-  .glass-scene-grain,
-  /* Decoration, not a surface: an absolutely positioned `inset: -30px` radial
-     glow behind the phone mockups. Flattening it to Canvas would draw a
-     bordered ellipse around them; it hides, like the scene orbs above. */
-  html[data-glass-theme] .gc-av-glow {
+  .glass-scene-grain {
     display: none !important;
   }
 }

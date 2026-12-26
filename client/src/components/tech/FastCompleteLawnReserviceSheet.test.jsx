@@ -12,11 +12,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 }));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
-import FastCompleteLawnReserviceSheet, {
-  AREA_OPTIONS, LAWN_CONDITION_OPTIONS, TURF_ISSUE_OPTIONS, WEED_PRESSURE_OPTIONS,
-} from './FastCompleteLawnReserviceSheet';
-import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productTargetsNutrition } from '../../lib/lawn-targets';
-import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
+import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
 
 // Each test mounts the whole sheet and taps through it: slow on a busy runner.
 vi.setConfig({ testTimeout: 30000 });
@@ -109,16 +105,6 @@ async function openSheet(request = makeRequest(), props = {}) {
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => openLine(name);
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
-// A Treating-for chip (the same label also shows as a product row's "For" chip).
-const issue = (name) => within(screen.getByRole('heading', { name: 'Treating for' }).closest('section')).getByRole('button', { name });
-// What one product was applied against, on its own row.
-const forTarget = (product, name) => fireEvent.click(within(within(editorFor(product)).getByRole('group', { name: 'For' })).getByRole('button', { name }));
-// A product row's own Where chips (default Front lawn).
-const whereGroup = (product) => within(editorFor(product)).getByRole('group', { name: 'Where' });
-const where = (product, ...names) => {
-  for (const name of names.length ? names : ['Front lawn']) fireEvent.click(within(whereGroup(product)).getByRole('button', { name }));
-};
-const wherePressed = (product) => within(whereGroup(product)).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
@@ -130,23 +116,7 @@ const completeBody = async (request) => {
 async function readyVisit(request) {
   await openSheet(request);
   fireEvent.click(tile('Celsius WG'));
-  fireEvent.click(issue('Dollarweed'));
-  forTarget('Celsius WG', 'Dollarweed');
-  fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-  where('Celsius WG');
 }
-
-describe('the typed form\'s option lists', () => {
-  test('match server/services/project-types.js one_time_lawn_treatment exactly (the server rejects anything else)', () => {
-    const fields = Object.fromEntries(PROJECT_TYPES.one_time_lawn_treatment.findingsFields.map((f) => [f.key, f]));
-    expect(TURF_ISSUE_OPTIONS).toEqual(fields.turf_issues.options);
-    expect(WEED_PRESSURE_OPTIONS).toEqual(fields.weed_pressure.options);
-    expect(LAWN_CONDITION_OPTIONS).toEqual(fields.lawn_condition.options);
-    expect(AREA_OPTIONS).toEqual(fields.spot_treatment_areas.options);
-    for (const option of [...TURF_ISSUE_OPTIONS, ...AREA_OPTIONS]) expect(option.includes(',')).toBe(false);
-  });
-});
 
 describe('products', () => {
   test('the last lawn visit\'s products are suggestions that start off, and nothing is assumed applied', async () => {
@@ -163,8 +133,9 @@ describe('products', () => {
     await openSheet();
     fireEvent.click(tile('Celsius WG'));
     const celsius = editorFor('Celsius WG');
-    expect(within(celsius).getByLabelText('How much?').value).toBe('1.5');
-    expect(within(within(celsius).getByRole('group', { name: 'Unit' })).getByRole('button', { name: 'oz' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(celsius).getByLabelText('How much?').value).toBe('42.52');
+    expect(within(celsius).getByText('g')).toBeTruthy();
+    expect(within(celsius).queryByRole('group', { name: 'Unit' })).toBeNull();
     expect(within(celsius).getByText('last time')).toBeTruthy();
     // The recorded method is preselected; a spot row asks for no area.
     expect(within(within(celsius).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
@@ -173,7 +144,7 @@ describe('products', () => {
     fireEvent.click(tile('Talak 7.9%'));
     const talak = editorFor('Talak 7.9%');
     expect(within(talak).getByLabelText('How much?').value).toBe('4');
-    expect(within(within(talak).getByRole('group', { name: 'Unit' })).getByRole('button', { name: 'fl oz' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(talak).getByText('fl oz')).toBeTruthy();
 
     // A last-visit row that recorded no amount: blank.
     fireEvent.click(tile('Headway G'));
@@ -196,9 +167,6 @@ describe('products', () => {
     enterAmount('Headway G', 0);
     expect(completeButton().disabled).toBe(true);
     enterAmount('Headway G', 6);
-    // A fungicide also owes what it was applied against.
-    expect(screen.getByText('Pick what Headway G was for.')).toBeTruthy();
-    forTarget('Headway G', 'Dollarweed');
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -216,8 +184,8 @@ describe('products', () => {
     enterAmount('Empty Jug Surfactant', 2);
     expect(screen.getByText('Empty Jug Surfactant shows 0 in stock. Update inventory, then tap Check stock.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Didn’t use' }));
-    expect(screen.queryByRole('group', { name: 'Empty Jug Surfactant' })).toBeNull();
+    fireEvent.click(tile('Empty Jug Surfactant'));
+    expect(isOnVisit('Empty Jug Surfactant')).toBe(false);
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -265,8 +233,7 @@ describe('application method and area', () => {
     test('a granular product last recorded on a spray method starts on Granular broadcast; a liquid keeps its spray method', async () => {
       await readyVisit(makeRequest({ context: ctxWith() }));
       fireEvent.click(tile('Headway G'));
-      expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
-      expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
+      expect(within(editorFor('Headway G')).queryByRole('group', { name: 'How' })).toBeNull();
       fireEvent.click(tile('Talak 7.9%'));
       expect(pressed('Talak 7.9%', 'Broadcast spray')).toBe('true');
     });
@@ -281,7 +248,6 @@ describe('application method and area', () => {
     expect(pressed('Talak 7.9%', 'Spot treatment')).toBe('false');
     // The tech changes Celsius to broadcast: that is what goes to the server.
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
-    forTarget('Talak 7.9%', 'Dollarweed');
     const body = await completeBody(request);
     expect(body.products.map((p) => [p.productId, p.applicationMethod])).toEqual([['celsius', 'broadcast_spray'], ['talak', 'broadcast_spray']]);
   });
@@ -316,13 +282,11 @@ describe('application method and area', () => {
     await readyVisit(request);
     fireEvent.click(tile('Headway G'));
     enterAmount('Headway G', 6);
-    expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
-    expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
-    forTarget('Headway G', 'Dollarweed');
+    expect(within(editorFor('Headway G')).queryByRole('group', { name: 'How' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'headway')).toEqual({
-      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'lb', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 6400, areaUnit: 'sqft',
+      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'lb', targets: [], areaValue: 6400, areaUnit: 'sqft',
     });
   });
 
@@ -355,8 +319,15 @@ describe('application method and area', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products[0]).toEqual({
-      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 1.5, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 3200, areaUnit: 'sqft',
+      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 42.52, amountUnit: 'g', targets: [], areaValue: 3200, areaUnit: 'sqft',
     });
+  });
+
+  test('a lawn size taken from an estimate says so', async () => {
+    await openSheet(makeRequest({ context: { ...CONTEXT, lawnSqftEstimated: true } }));
+    fireEvent.click(tile('Celsius WG'));
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
+    expect(within(editorFor('Celsius WG')).getByText('lawn size (estimate)')).toBeTruthy();
   });
 
   test('area prefills from what that product recorded last time, labeled, else from the lawn size, labeled', async () => {
@@ -386,224 +357,14 @@ describe('application method and area', () => {
     expect(areaInput('Celsius WG').value).toBe('6400');
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     const body = await completeBody(request);
-    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'] });
+    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] });
   });
 
   test('a context with no methods cannot complete a product (nothing is guessed)', async () => {
     await openSheet(makeRequest({ context: { ...CONTEXT, methods: [] } }));
     fireEvent.click(tile('Celsius WG'));
-    fireEvent.click(issue('Dollarweed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     expect(screen.getByText('Pick how Celsius WG went down.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-  });
-});
-
-describe('targets use the full form\'s vocabulary', () => {
-  const otherTarget = (product, name) => fireEvent.change(within(editorFor(product)).getByLabelText(`Other target for ${product}`), { target: { value: name } });
-
-  test('every Treating-for target name is one of the full form\'s LAWN_TARGET_SUGGESTIONS, with the canonical names', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    fireEvent.click(tile('Celsius WG'));
-    const picks = {
-      'Chinch bug damage': 'Southern chinch bugs', 'Sod webworm signs': 'Tropical sod webworms', 'Armyworm signs': 'Fall armyworms',
-      'Grub activity': 'White grubs', Sedge: 'Nutsedge / sedge', 'Large patch': 'Large patch', 'Gray leaf spot': 'Gray leaf spot',
-      Dollarweed: 'Dollarweed', Crabgrass: 'Crabgrass', 'Broadleaf weeds': 'Broadleaf weeds',
-    };
-    for (const [issueLabel, name] of Object.entries(picks)) {
-      expect(LAWN_TARGET_SUGGESTIONS).toContain(name);
-      fireEvent.click(issue(issueLabel));
-      forTarget('Celsius WG', issueLabel);
-    }
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Celsius WG');
-    const body = await completeBody(request);
-    expect(new Set(body.products[0].targets)).toEqual(new Set(Object.values(picks)));
-  });
-
-  test('"Other target" lists every LAWN_TARGET_SUGGESTIONS entry; a pick is a removable chip and is sent by its canonical name', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    fireEvent.click(tile('Celsius WG'));
-    const select = within(editorFor('Celsius WG')).getByLabelText('Other target for Celsius WG');
-    expect([...select.querySelectorAll('option')].map((o) => o.value).filter(Boolean)).toEqual(LAWN_TARGET_SUGGESTIONS);
-    // Not required to pick a Treating-for chip's weed: another target satisfies the row.
-    fireEvent.click(issue('Crabgrass'));
-    otherTarget('Celsius WG', 'Green kyllinga');
-    const chips = within(editorFor('Celsius WG')).getByRole('group', { name: 'Other targets for Celsius WG' });
-    expect(within(chips).getByRole('button', { name: 'Green kyllinga' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Celsius WG');
-    expect(completeButton().disabled).toBe(false);
-    // Clearing the Treating-for chip leaves the other target alone.
-    fireEvent.click(issue('Crabgrass'));
-    fireEvent.click(issue('Dollarweed'));
-    expect(within(editorFor('Celsius WG')).getByRole('button', { name: 'Green kyllinga' })).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.products[0].targets).toEqual(['Green kyllinga']);
-  });
-
-  test('removing the only other target, with no Treating-for pick on the row, blocks Complete again', async () => {
-    await openSheet();
-    fireEvent.click(tile('Celsius WG'));
-    fireEvent.click(issue('Dollarweed'));
-    otherTarget('Celsius WG', 'Clover');
-    expect(screen.queryByText('Pick what Celsius WG was for.')).toBeNull();
-    fireEvent.click(within(editorFor('Celsius WG')).getByRole('button', { name: 'Clover' }));
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-  });
-});
-
-describe('where (per product)', () => {
-  test('there is no visit-level Where; each active row has its own, and the first row starts empty', async () => {
-    await openSheet();
-    expect(screen.queryByRole('heading', { name: 'Where' })).toBeNull();
-    fireEvent.click(tile('Celsius WG'));
-    expect(wherePressed('Celsius WG')).toEqual([]);
-    expect(whereGroup('Celsius WG')).toBeTruthy();
-  });
-
-  test('a row turned on with no Where copies the first active row\'s areas as editable chips; later edits never sync', async () => {
-    await openSheet();
-    fireEvent.click(tile('Celsius WG'));
-    where('Celsius WG', 'Back lawn', 'Fence line');
-    fireEvent.click(tile('Talak 7.9%'));
-    expect(wherePressed('Talak 7.9%')).toEqual(['Back lawn', 'Fence line']);
-    // Editing one row leaves the other alone, in both directions.
-    where('Talak 7.9%', 'Fence line', 'Along driveway / sidewalk');
-    expect(wherePressed('Talak 7.9%')).toEqual(['Back lawn', 'Along driveway / sidewalk']);
-    expect(wherePressed('Celsius WG')).toEqual(['Back lawn', 'Fence line']);
-    where('Celsius WG', 'Back lawn');
-    expect(wherePressed('Talak 7.9%')).toEqual(['Back lawn', 'Along driveway / sidewalk']);
-    // A third row copies from the FIRST active row that has any.
-    fireEvent.click(tile('Headway G'));
-    expect(wherePressed('Headway G')).toEqual(['Fence line']);
-  });
-
-  test('a product added with + Other product starts from the first active row\'s areas', async () => {
-    await openSheet();
-    fireEvent.click(tile('Celsius WG'));
-    where('Celsius WG', 'Side lawns');
-    pickProduct(/Empty Jug Surfactant/);
-    expect(wherePressed('Empty Jug Surfactant')).toEqual(['Side lawns']);
-  });
-
-  test('every active row needs one; the reason names the product, and different areas go out per row', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    fireEvent.click(tile('Talak 7.9%'));
-    forTarget('Talak 7.9%', 'Dollarweed');
-    // Clear the copied chip: Talak has none and Complete waits.
-    where('Talak 7.9%', 'Front lawn');
-    expect(screen.getByText('Pick where Talak 7.9% went.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    where('Talak 7.9%', 'Slope / drainage area', 'Fence line');
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.products.map((p) => [p.productId, p.applicationArea])).toEqual([
-      ['celsius', 'Front lawn'], ['talak', 'Fence line, Slope / drainage area'],
-    ]);
-    // The findings carry the union, in option order.
-    expect(body.structuredFindings.values.spot_treatment_areas).toBe('Front lawn, Fence line, Slope / drainage area');
-  });
-
-  test('no area is preselected anywhere before the first product is on', async () => {
-    await openSheet();
-    expect(screen.queryByRole('button', { name: 'Front lawn' })).toBeNull();
-  });
-});
-
-describe('Treating-for gate', () => {
-  const otherTarget = (product, name) => fireEvent.change(within(editorFor(product)).getByLabelText(`Other target for ${product}`), { target: { value: name } });
-
-  test('a visit whose targets come only from Other target completes with no Treating-for chip, and omits turf_issues', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    fireEvent.click(tile('Celsius WG'));
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-    otherTarget('Celsius WG', 'Clover');
-    expect(screen.queryByText('Pick what Celsius WG was for.')).toBeNull();
-    expect(screen.queryByText('Select what you treated for.')).toBeNull();
-    where('Celsius WG');
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.products[0].targets).toEqual(['Clover']);
-    expect(body.structuredFindings.values).not.toHaveProperty('turf_issues');
-  });
-
-  test('the per-row target requirement stays: a second pesticide row with no target blocks, with or without a chip', async () => {
-    await openSheet();
-    fireEvent.click(tile('Celsius WG'));
-    otherTarget('Celsius WG', 'Clover');
-    where('Celsius WG');
-    fireEvent.click(tile('Talak 7.9%'));
-    expect(screen.getByText('Pick what Talak 7.9% was for.')).toBeTruthy();
-    fireEvent.click(issue('Dollarweed'));
-    expect(screen.getByText('Pick what Talak 7.9% was for.')).toBeTruthy();
-  });
-
-  test('the validator accepts findings without turf_issues', async () => {
-    const { validateTypedFindings } = await import('../../../../server/services/service-report/activity-indicators.js');
-    expect(validateTypedFindings({
-      type: 'one_time_lawn_treatment', expectedType: 'one_time_lawn_treatment', enforceRequired: true,
-      values: { lawn_condition: 'Fair', weed_pressure: 'Light', spot_treatment_areas: 'Front lawn' },
-    })).toMatchObject({ ok: true, missing: [] });
-  });
-});
-
-describe('fertilizer purpose', () => {
-  const FERT = [...CATALOG, { id: 'fert', name: 'Turf Fertilizer 16-4-8', category: 'fertilizer' }, { id: 'micro', name: 'Iron Plus', category: 'micronutrient fertilizer' }];
-  const ctxWith = (products) => ({ ...CONTEXT, products: FERT, lastVisit: { ...CONTEXT.lastVisit, products } });
-  const lastFert = [
-    { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment' },
-    { productId: 'fert', name: 'Turf Fertilizer 16-4-8', totalAmount: 10, amountUnit: 'lb', method: 'granular_broadcast', areaValue: 5000, areaUnit: 'sqft' },
-    { productId: 'micro', name: 'Iron Plus', totalAmount: 2, amountUnit: 'fl_oz', method: 'foliar_spray' },
-  ];
-
-  test('fertilizer-family rows get optional Purpose chips from the shared nutrition list, sent as targets', async () => {
-    const request = makeRequest({ context: ctxWith(lastFert) });
-    await openSheet(request);
-    fireEvent.click(tile('Turf Fertilizer 16-4-8'));
-    const purpose = within(editorFor('Turf Fertilizer 16-4-8')).getByRole('group', { name: 'Purpose (optional)' });
-    expect(within(purpose).getAllByRole('button').map((b) => b.textContent)).toEqual(NUTRITION_TARGET_SUGGESTIONS);
-    expect(within(editorFor('Turf Fertilizer 16-4-8')).queryByRole('group', { name: 'For' })).toBeNull();
-    fireEvent.click(within(purpose).getByRole('button', { name: 'Iron chlorosis (yellowing turf)' }));
-    fireEvent.click(within(purpose).getByRole('button', { name: 'Nitrogen green-up' }));
-    where('Turf Fertilizer 16-4-8');
-    fireEvent.click(tile('Iron Plus')); // a micronutrient fertilizer, left with no purpose
-    fireEvent.click(issue('Dollarweed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    const byId = Object.fromEntries(body.products.map((p) => [p.productId, p]));
-    expect(byId.fert.targets).toEqual(['Iron chlorosis (yellowing turf)', 'Nitrogen green-up']);
-    expect(byId.micro.targets).toEqual([]);
-  });
-
-  test('purpose is not required, and a pesticide row keeps its required For targets', async () => {
-    await openSheet(makeRequest({ context: ctxWith(lastFert) }));
-    fireEvent.click(tile('Turf Fertilizer 16-4-8'));
-    fireEvent.click(issue('Dollarweed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Turf Fertilizer 16-4-8');
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.click(tile('Celsius WG'));
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-  });
-
-  test('the nutrition list and category test are shared with the full form', () => {
-    expect(productTargetsNutrition({ category: 'micronutrient fertilizer' })).toBe(true);
-    expect(productTargetsNutrition({ category: 'herbicide' })).toBe(false);
-    expect(NUTRITION_TARGET_SUGGESTIONS).toContain('Iron chlorosis (yellowing turf)');
   });
 });
 
@@ -615,32 +376,15 @@ describe('rate (mirrors the pest sheet)', () => {
     { id: 'empty', name: 'Empty Jug Surfactant', category: 'adjuvant', default_unit: 'fl_oz', default_rate_per_1000: '0.5' },
   ];
   const withLast = (products, extra = {}) => ({ ...CONTEXT, products: RATED, ...extra, lastVisit: { ...CONTEXT.lastVisit, products } });
-  const rateInput = (name) => within(editorFor(name)).getByLabelText(`${name} rate`);
 
-  test('a last-visit rate seeds the input, labeled "last time", and goes out with its unit', async () => {
+  test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
     const request = makeRequest({ context: withLast([
       { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' },
     ]) });
     await readyVisit(request);
-    expect(rateInput('Celsius WG').value).toBe('0.25');
-    expect(within(editorFor('Celsius WG')).getAllByText('last time').length).toBe(2);
+    expect(within(editorFor('Celsius WG')).getByText('0.25 oz/1000sf, last time')).toBeTruthy();
     const body = await completeBody(request);
     expect(body.products[0]).toMatchObject({ productId: 'celsius', rate: 0.25, rateUnit: 'oz/1000sf' });
-  });
-
-  test('no recorded rate: the catalog label rate prefills (unlabeled); a typed rate wins and overrides', async () => {
-    const request = makeRequest({ context: withLast([
-      { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: null, rateUnit: null },
-    ]) });
-    await readyVisit(request);
-    const input = rateInput('Celsius WG');
-    expect(Number(input.value)).toBeGreaterThan(0);
-    expect(within(editorFor('Celsius WG')).getAllByText('last time').length).toBe(1);
-    fireEvent.change(input, { target: { value: '0.2' } });
-    expect(screen.getByText(/label max/)).toBeTruthy();
-    const body = await completeBody(request);
-    expect(body.products[0].rate).toBe(0.2);
-    expect(typeof body.products[0].rateUnit).toBe('string');
   });
 
   test('the last rate applies only at the method it was recorded at; changing the method drops it', async () => {
@@ -650,33 +394,16 @@ describe('rate (mirrors the pest sheet)', () => {
     await readyVisit(request);
     fireEvent.click(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Broadcast spray' }));
     expect(within(editorFor('Celsius WG')).queryByText('last time', { selector: 'p' })).not.toBeNull(); // the amount's own label stays
-    expect(rateInput('Celsius WG').value).not.toBe('0.25');
+    expect(within(editorFor('Celsius WG')).queryByText(/0\.25 oz/)).toBeNull();
   });
 
-  test('a rate is never required: clearing it sends no rate, and a unit /complete would refuse leaves no rate input', async () => {
-    const request = makeRequest({ context: withLast([
-      { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: null, rateUnit: null },
-      { productId: 'headway', name: 'Headway G', totalAmount: 2, amountUnit: 'lb', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: null, rateUnit: null },
-    ]) });
-    await readyVisit(request);
-    fireEvent.click(tile('Headway G'));
-    forTarget('Headway G', 'Dollarweed');
-    expect(within(editorFor('Headway G')).queryByLabelText('Headway G rate')).toBeNull();
-    fireEvent.change(rateInput('Celsius WG'), { target: { value: '' } });
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.products[0]).not.toHaveProperty('rate');
-    expect(body.products[1]).not.toHaveProperty('rate');
-    expect(body.products[1]).not.toHaveProperty('rateUnit');
-  });
-
-  test('an added product has a rate only in its label unit and only what the tech types', async () => {
+  test('an added product shows no rate nobody recorded', async () => {
     const request = makeRequest({ context: withLast([
       { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: null, rateUnit: null },
     ]) });
     await readyVisit(request);
     pickProduct(/Empty Jug Surfactant/);
-    expect(rateInput('Empty Jug Surfactant').value).toBe('');
+    expect(within(editorFor('Empty Jug Surfactant')).queryByText(/1000/)).toBeNull();
   });
 });
 
@@ -713,46 +440,25 @@ describe('what the customer said', () => {
     expect(screen.queryByRole('heading', { name: 'They said' })).toBeNull();
   });
 
-  test('nothing is pre-selected in Treating for: the booking chips never map to a typed option', async () => {
-    await openSheet();
-    for (const label of TURF_ISSUE_OPTIONS) {
-      expect(screen.getByRole('button', { name: label }).getAttribute('aria-pressed')).toBe('false');
-    }
-  });
 });
 
 describe('required taps', () => {
-  test('Complete waits for a product with an amount, its target, where, pressure and condition, in that order', async () => {
+  test('one product with an amount is all Complete waits for: no For, Where, pressure or lawn condition', async () => {
     await openSheet();
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
-    fireEvent.click(tile('Celsius WG'));
-    // Treating for is optional context; the pesticide row's own target is not.
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-    fireEvent.click(issue('Sedge'));
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-    forTarget('Celsius WG', 'Sedge');
-    expect(screen.getByText('Pick where Celsius WG went.')).toBeTruthy();
-    where('Celsius WG', 'Back lawn');
-    expect(screen.getByText('Select the weed pressure.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    expect(screen.getByText('Select the lawn condition.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
+    fireEvent.click(tile('Celsius WG'));
     expect(completeButton().disabled).toBe(false);
     expect(screen.queryByRole('status')).toBeNull();
+    for (const name of ['Treating for', 'Where', 'Pressure seen', 'Lawn condition']) expect(screen.queryByRole('heading', { name })).toBeNull();
+    for (const name of ['For', 'Where']) expect(screen.queryByRole('group', { name })).toBeNull();
   });
 
-  test('treating-for chips toggle off, and pressure and condition are one tap each', async () => {
-    await openSheet();
-    const chip = screen.getByRole('button', { name: 'Crabgrass' });
-    fireEvent.click(chip);
-    expect(chip.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(chip);
-    expect(chip.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
-    expect(screen.getByRole('button', { name: 'Light' }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: 'Heavy' }).getAttribute('aria-pressed')).toBe('true');
+  test('the server takes this visit with no findings', async () => {
+    const { validateTypedFindings } = await import('../../../../server/services/service-report/activity-indicators.js');
+    expect(validateTypedFindings({
+      type: 'one_time_lawn_treatment', expectedType: 'one_time_lawn_treatment', enforceRequired: true, values: {},
+    })).toMatchObject({ ok: true, missing: [] });
   });
 
   test('the sheet offers no photos, scores, follow-up or home / not-home taps', async () => {
@@ -768,13 +474,6 @@ describe('the /complete body', () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(tile('Talak 7.9%'));
-    fireEvent.click(issue('Chinch bug damage'));
-    fireEvent.click(issue('Drought stress'));
-    // Each product records only what it was applied against; a condition like
-    // drought stress is never a target.
-    const talakFor = within(editorFor('Talak 7.9%')).getByRole('group', { name: 'For' });
-    expect(within(talakFor).queryByRole('button', { name: 'Drought stress' })).toBeNull();
-    forTarget('Talak 7.9%', 'Chinch bug damage');
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: '  Spot-treated the driveway edge.  ' } });
     const body = await completeBody(request);
 
@@ -787,13 +486,12 @@ describe('the /complete body', () => {
         scheduledDate: '2026-10-04', address: { line1: '123 Main St' },
       },
       products: [
-        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'] },
-        { productId: 'talak', applicationMethod: 'broadcast_spray', totalAmount: 4, amountUnit: 'fl_oz', applicationArea: 'Front lawn', targets: ['Southern chinch bugs'], areaValue: 5200, areaUnit: 'sqft' },
+        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] },
+        { productId: 'talak', applicationMethod: 'broadcast_spray', totalAmount: 4, amountUnit: 'fl_oz', targets: [], areaValue: 5200, areaUnit: 'sqft' },
       ],
       structuredFindings: {
         type: 'one_time_lawn_treatment',
-        // Chips in the form's own option order, comma-joined.
-        values: { lawn_condition: 'Fair', weed_pressure: 'Moderate', turf_issues: 'Chinch bug damage, Dollarweed, Drought stress', spot_treatment_areas: 'Front lawn' },
+        values: {},
       },
       technicianNotes: 'Spot-treated the driveway edge.',
       sendCompletionSms: true,
@@ -808,25 +506,6 @@ describe('the /complete body', () => {
     expect(body.products[0]).not.toHaveProperty('areaUnit');
   });
 
-  test('clearing a Treating-for chip drops it from every row, and a non-pesticide row records no target', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    pickProduct(/Empty Jug Surfactant/);
-    expect(within(editorFor('Empty Jug Surfactant')).queryByRole('group', { name: 'For' })).toBeNull();
-    fireEvent.click(issue('Sedge'));
-    forTarget('Celsius WG', 'Sedge');
-    fireEvent.click(issue('Dollarweed'));
-    // Celsius now targets only Sedge.
-    expect(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'For' })).queryByRole('button', { name: 'Dollarweed' })).toBeNull();
-    // Picking Dollarweed again does not revive Celsius's old Dollarweed target.
-    fireEvent.click(issue('Dollarweed'));
-    expect(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'For' })).getByRole('button', { name: 'Dollarweed' }).getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(within(editorFor('Empty Jug Surfactant')).getByRole('button', { name: 'Didn’t use' }));
-    fireEvent.click(issue('Sedge'));
-    expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-  });
-
   test('a product left off the sheet is not sent, and an empty note is an empty string', async () => {
     const request = makeRequest();
     await readyVisit(request);
@@ -835,28 +514,11 @@ describe('the /complete body', () => {
     expect(body.technicianNotes).toBe('');
   });
 
-  test('a tsp amount goes to the server as fl oz, never mL', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    fireEvent.click(tile('Talak 7.9%'));
-    const editor = editorFor('Talak 7.9%');
-    fireEvent.click(within(within(editor).getByRole('group', { name: 'Unit' })).getByRole('button', { name: 'tsp' }));
-    fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '3' } });
-    forTarget('Talak 7.9%', 'Dollarweed');
-    const body = await completeBody(request);
-    expect(body.products[1]).toMatchObject({ productId: 'talak', totalAmount: 0.5, amountUnit: 'fl_oz', applicationMethod: 'broadcast_spray' });
-  });
-
   test('after Complete, with nothing left to do, it goes straight to the next visit', async () => {
     const onCompleted = vi.fn();
     const request = makeRequest();
     await openSheet(request, { onCompleted });
     fireEvent.click(tile('Celsius WG'));
-    fireEvent.click(issue('Dollarweed'));
-    forTarget('Celsius WG', 'Dollarweed');
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Celsius WG');
     fireEvent.click(completeButton());
     expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
     expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
@@ -923,11 +585,6 @@ describe('a visit already invoiced from the payment flow', () => {
     render(<FastCompleteLawnReserviceSheet service={service} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /^Celsius WG/ });
     fireEvent.click(tile('Celsius WG'));
-    fireEvent.click(issue('Dollarweed'));
-    forTarget('Celsius WG', 'Dollarweed');
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Celsius WG');
     const body = await completeBody(request);
     expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(1);
     return body;
@@ -956,11 +613,6 @@ describe('a visit already invoiced from the payment flow', () => {
     render(<FastCompleteLawnReserviceSheet service={{ ...SERVICE, checkoutInvoiceId: 'inv-fixture' }} request={request} onClose={() => {}} onCompleted={onCompleted} />);
     await screen.findByRole('button', { name: /^Celsius WG/ });
     fireEvent.click(tile('Celsius WG'));
-    fireEvent.click(issue('Dollarweed'));
-    forTarget('Celsius WG', 'Dollarweed');
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-    where('Celsius WG');
     await completeBody(request);
     await waitFor(() => expect(onCompleted).toHaveBeenCalledWith(response));
   }, 20000);
@@ -1043,55 +695,31 @@ describe('the Weed spots card', () => {
   };
   const cards = () => screen.getAllByRole('group', { name: 'Weed spots' });
   const tap = (label, card = cards()[0]) => fireEvent.click(within(card).getByRole('button', { name: label }));
-  const answerRest = () => {
-    fireEvent.click(issue('Dollarweed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-  };
 
   test('starts off and empty: nothing comes over from the last visit, and one pick records gallons and amounts', async () => {
     const request = await open();
     // Celsius was on the last visit at 1.5 oz: it is not offered with that amount.
     expect(screen.queryByRole('button', { name: /^Celsius WG/ })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Weed spots' })).toBeNull();
-    fireEvent.click(tile('Weed spots'));
-    const ask = within(cards()[0]).getByRole('group', { name: 'How many gallons did you spray at this stop?' });
+    const ask = within(cards()[0]).getByRole('group', { name: 'Gallons sprayed' });
     expect(within(ask).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
-    expect(within(cards()[0]).queryByText(/ gal = /)).toBeNull();
-    answerRest();
-    tap('Dollarweed');
-    tap('Front lawn');
     expect(completeButton().disabled).toBe(true);
-    expect(screen.getByText('Pick how many gallons you sprayed on the weed spots.')).toBeTruthy();
-    tap('3');
-    expect(within(cards()[0]).getByText('3 gal = 3.6 g Celsius, 0.96 fl oz surfactant.')).toBeTruthy();
+    tap('4');
+    expect(within(cards()[0]).getByText('4.8 g Celsius · 1.28 fl oz surfactant')).toBeTruthy();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     const sent = (await completeBody(request)).products;
     expect(sent).toHaveLength(2);
-    expect(sent[0]).toMatchObject({ productId: 'celsius', applicationMethod: 'spot_treatment', sprayedGallons: 3, totalAmount: 3.615, amountUnit: 'g' });
-    expect(sent[1]).toMatchObject({ productId: 'surf', sprayedGallons: 3, totalAmount: 0.96, amountUnit: 'fl_oz' });
+    expect(sent[0]).toMatchObject({ productId: 'celsius', applicationMethod: 'spot_treatment', sprayedGallons: 4, totalAmount: 4.819, amountUnit: 'g' });
+    expect(sent[1]).toMatchObject({ productId: 'surf', sprayedGallons: 4, totalAmount: 1.28, amountUnit: 'fl_oz' });
     for (const row of sent) expect(row.areaValue ?? null).toBeNull();
     expect(sent[0].rate ?? null).toBeNull();
   });
 
-  test('a typed amount under "Different mix" stands over the worked-out one', async () => {
-    const request = await open();
-    fireEvent.click(tile('Weed spots'));
-    answerRest();
-    tap('Dollarweed'); tap('Front lawn'); tap('1'); tap('Different mix');
-    enterAmount('Celsius WG', 9);
-    tap('2');
-    await waitFor(() => expect(completeButton().disabled).toBe(false));
-    expect((await completeBody(request)).products[0]).toMatchObject({ productId: 'celsius', sprayedGallons: 2, totalAmount: 9, amountUnit: 'g' });
-  });
-
   test('two mixes: two cards, each with its own gallons', async () => {
     await open(MIXES);
-    for (const button of screen.getAllByRole('button', { name: /^Weed spots/ })) fireEvent.click(button);
-    tap('3', cards()[0]);
+    tap('4', cards()[0]);
     tap('½', cards()[1]);
-    expect(within(cards()[0]).getByText(/^3 gal = 3\.6 g Celsius/)).toBeTruthy();
-    expect(within(cards()[1]).getByText('½ gal = 2.1 g Blindside.')).toBeTruthy();
+    expect(within(cards()[0]).getByText(/^4\.8 g Celsius/)).toBeTruthy();
+    expect(within(cards()[1]).getByText('2.1 g Blindside')).toBeTruthy();
     expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
   });
 });

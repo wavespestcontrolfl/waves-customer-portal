@@ -4,6 +4,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { etDateString } from '../../lib/timezone';
 import { MaintenanceForm, MileageForm } from './EquipmentMaintenancePage';
 
 function inputAfter(labelText) {
@@ -40,6 +41,19 @@ describe('EquipmentMaintenancePage forms surface a failed save', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('maintenance record: past work is sent with the day it was done, today by default', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={onDone} />);
+    expect(inputAfter('Date Done')).toHaveValue(etDateString());
+    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(inputAfter('Date Done'), { target: { value: '2026-07-24' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).performedAt).toBe('2026-07-24');
   });
 
   it('mileage log: a rejected POST keeps the form open with an alert', async () => {

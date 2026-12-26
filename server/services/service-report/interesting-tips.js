@@ -278,15 +278,6 @@ const INTERESTING_TIPS = Object.freeze([
     copy: "Plugs fill in by sending out runners that root as they go. UF/IFAS says those runners fill the bare spots between plugs over time, and that wider spacing makes it take longer. Watch for the first runners reaching out.",
   },
   {
-    id: 'td_quarter_inch', group: 'lawn', label: 'A quarter inch is plenty', hook: 'surprise',
-    keywords: ['top dressing', 'sand', 'depth', 'brown patch'], lines: ['lawn'], season: 'all',
-    services: ['top_dressing'],
-    sourcedOnly: true,
-    blog: { topic: 'how to top dress a lawn' },
-    sources: [{ fact: 'fact-tip-td-quarter-inch', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH010' }],
-    copy: "More top dressing is not better. UF/IFAS describes an even layer a quarter inch deep, and says to be careful not to go over the recommended rate. If you add more yourself, keep it that thin.",
-  },
-  {
     id: 'lawn_filter', group: 'lawn', label: 'What your lawn catches', hook: 'surprise',
     keywords: ['runoff', 'filter', 'pollutants', 'water quality'], lines: ['lawn'], season: 'all',
     sourcedOnly: true,

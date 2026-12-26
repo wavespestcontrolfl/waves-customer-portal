@@ -10,6 +10,7 @@ import BackToAccountButton from './BackToAccount';
 const env = vi.hoisted(() => ({ native: false, session: false, storageBlocked: false }));
 vi.mock('../../native/platform', () => ({
   isNativeApp: () => env.native,
+  isInAppReportViewer: () => false,
   hasSessionToken: () => { if (env.storageBlocked) throw new Error('SecurityError'); return env.session; },
   isWavesAdminApp: () => false,
   nativePlatform: () => (env.native ? 'ios' : 'web'),

@@ -5,6 +5,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { Badge, Button, Card, CardBody, UiSurface, cn, useConfirmDialog } from "../ui";
 import CustomerGeocodeReviewForm, { canRevokePin, hasCompletePin } from "./CustomerGeocodeReviewForm";
+import { swipeHold } from "./PageSwipe";
 
 const PAGE_SIZE = 25;
 
@@ -668,7 +669,7 @@ export default function CustomerGeocodeReviewPanel({ customerId = null, onSelect
         <span className="flex items-center gap-2 text-14 font-medium text-zinc-900"><MapPin size={16} />{customerId ? "Primary service location review" : "Address review queue"}</span>
         <span className="flex items-center gap-2 text-14 text-ink-secondary">{!customerId && state.total > 0 ? state.total : ""}{hasSuggestion && <Badge tone="neutral">Truck spot suggested</Badge>}<ChevronDown size={16} className={cn("transition-transform", open && "rotate-180")} /></span>
       </button>
-      <div hidden={!open}><ReviewContents customerId={customerId} onSelectCustomer={onSelectCustomer} model={model} /></div>
+      <div hidden={!open} {...swipeHold(model.activeId)}><ReviewContents customerId={customerId} onSelectCustomer={onSelectCustomer} model={model} /></div>
     </Card>
     </UiSurface>
   );

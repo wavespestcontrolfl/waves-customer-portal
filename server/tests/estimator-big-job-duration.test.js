@@ -15,8 +15,6 @@ const {
   priceBoraCare,
   pricePreSlabTermiticide,
   priceBedBug,
-  priceTopDressing,
-  priceDethatching,
   pricePlugging,
   priceFoamDrill,
   priceRecurringFoam,
@@ -92,19 +90,19 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     const routine = priceMosquito(baseProperty({ lotSqFt: 10000, mosquitoTreatableSqFt: 8000 }));
     // 15 + 8*1.5 = 27
     expect(routine.estimatedOnSiteMinutes).toBe(27);
-    // Reported labor uses the owner's cost minutes for the lot (30, 100 and 190 here) plus 10 of drive, at $35 an hour.
+    // Reported labor uses the owner's cost minutes for the lot (30 here; 8 of 9 visits refill once more on the big lots: 100 then 105, 190 then 195) plus 10 of drive, at $35 an hour.
     expect(routine.costs.laborPerVisit).toBe(23.33);
 
     const oneAcre = priceMosquito(baseProperty({ lotSqFt: 43560, mosquitoTreatableSqFt: 35000 }));
     // 15 + 35*1.5 = 67.5 -> 68
     expect(oneAcre.estimatedOnSiteMinutes).toBe(68);
-    expect(oneAcre.costs.laborPerVisit).toBe(64.17);
+    expect(oneAcre.costs.laborPerVisit).toBe(66.76);
     expect(oneAcre.manualReviewReasons).not.toContain('margin_below_floor');
 
     const twoAcres = priceMosquito(baseProperty({ lotSqFt: 87120, mosquitoTreatableSqFt: 87120 }));
     // 15 + 87.12*1.5 = 145.68 -> 146
     expect(twoAcres.estimatedOnSiteMinutes).toBe(146);
-    expect(twoAcres.costs.laborPerVisit).toBe(116.67);
+    expect(twoAcres.costs.laborPerVisit).toBe(119.26);
     expect(twoAcres.manualReviewReasons).not.toContain('margin_below_floor');
   });
 
@@ -181,7 +179,7 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(heavyTight.estimatedOnSiteMinutes).toBeGreaterThan(MULTI_DAY_THRESHOLD_MINUTES);
   });
 
-  test('specialty pricers expose calibrated durations (Bora-Care, Pre-Slab, Bed Bug Chem, Dethatch, Top Dress, Plug, Foam, T&S)', () => {
+  test('specialty pricers expose calibrated durations (Bora-Care, Pre-Slab, Bed Bug Chem, Plug, Foam, T&S)', () => {
     const bora = priceBoraCare({ atticSqFt: 2400 });
     expect(bora.estimatedOnSiteMinutes).toBe(20 + bora.gallons * 25);
     expect(bora.estimatedOnSiteMinutes).toBeGreaterThan(MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
@@ -199,12 +197,6 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(bb1.estimatedOnSiteMinutes).toBe(60);
     expect(bb2.estimatedOnSiteMinutes).toBe(75);
     expect(bb3.estimatedOnSiteMinutes).toBe(90);
-
-    const dethatch = priceDethatching(5000, { grassType: 'bermuda', cleanupLevel: 'light' });
-    expect(dethatch.estimatedOnSiteMinutes).toBe(Math.round(dethatch.timeMin));
-
-    const td = priceTopDressing(5000, 'quarter', true);
-    expect(td.estimatedOnSiteMinutes).toBe(Math.round((5000 / 130) * 1.5 + 45));
 
     const plug = pricePlugging(1000, 12);
     expect(plug.estimatedOnSiteMinutes).toBe(Math.round((plug.totalPlugs / 150) * 60));
@@ -1329,7 +1321,7 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       lotSqFt: 8000,
       stories: 1,
       serviceZone: 'A',
-      services: { trenching: { perimeterLF: 200, concretePct: 25 }, foam: { points: 10 }, topDressing: { depth: 'eighth' }, boraCare: { atticSqFt: 2400 } },
+      services: { trenching: { perimeterLF: 200, concretePct: 25 }, foam: { points: 10 }, boraCare: { atticSqFt: 2400 } },
     });
     const boraLine = est.lineItems.find((li) => li.service === 'bora_care');
     expect(boraLine).toBeDefined();
@@ -1349,13 +1341,6 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       Math.round((trench.durationLaborReport.estimatedLaborCost + trench.durationLaborReport.estimatedDriveCost + trench.allocatedChemicalCost) * 100) / 100,
     );
     expect(trench.durationLaborReport.estimatedGrossMargin).toBeGreaterThan(0);
-
-    const tdLine = est.lineItems.find((li) => li.service === 'top_dressing');
-    expect(tdLine).toBeDefined();
-    expect(tdLine.materialCost).toBeGreaterThan(0);
-    expect(tdLine.durationLaborReport.estimatedDirectCost).toBe(
-      Math.round((tdLine.durationLaborReport.estimatedLaborCost + tdLine.durationLaborReport.estimatedDriveCost + tdLine.materialCost) * 100) / 100,
-    );
 
     const foam = est.lineItems.find((li) => li.service === 'foam_drill');
     expect(foam).toBeDefined();
@@ -1449,21 +1434,6 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(hybridLine.subcontractCost).toBe(1000);
     expect(hybridLine.durationLaborReport.estimatedDirectCost).toBe(
       Math.round((hybridLine.durationLaborReport.estimatedLaborCost + hybridLine.durationLaborReport.estimatedDriveCost + 1000) * 100) / 100,
-    );
-
-    const dethatchEst = generateEstimate({
-      homeSqFt: 2200,
-      footprint: 2200,
-      lotSqFt: 8000,
-      lawnSqFt: 5000,
-      stories: 1,
-      serviceZone: 'A',
-      services: { dethatching: { grassType: 'bermuda', cleanupLevel: 'light' } },
-    });
-    const dethatchLine = dethatchEst.lineItems.find((li) => li.service === 'dethatching');
-    expect(dethatchLine.equipmentCost).toBeGreaterThan(0);
-    expect(dethatchLine.durationLaborReport.estimatedDirectCost).toBe(
-      Math.round((dethatchLine.durationLaborReport.estimatedLaborCost + dethatchLine.durationLaborReport.estimatedDriveCost + dethatchLine.materialCost + dethatchLine.equipmentCost) * 100) / 100,
     );
   });
 

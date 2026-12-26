@@ -7,6 +7,7 @@ const logger = require('../services/logger');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
 const autonomousReviewQueue = require('../services/content/autonomous-review-queue');
 const { isEnabled } = require('../config/feature-gates');
+const { sendCharts } = require('../services/chart-window');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -236,6 +237,9 @@ router.post('/autonomous/review/:id/decision', async (req, res, next) => {
     res.json({ success: true, item });
   } catch (err) { next(err); }
 });
+
+// GET /api/admin/content/charts?period= — the charts of the Impact tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/blog-charts').blogCharts(period)));
 
 // GET /api/admin/content/autonomous/impact?limit=100
 // Closed-loop "proof of ranking" view over content_optimization_impact: one

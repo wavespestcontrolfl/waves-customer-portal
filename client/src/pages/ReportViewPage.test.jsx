@@ -279,8 +279,6 @@ describe('ReportViewPage report chrome helpers', () => {
       'technician_on_site',
       'service_completed',
     ]);
-    expect(events.find((event) => event.type === 'service_completed').customerVisibleDescription)
-      .toBe('Your technician completed the pest control service and finalized the report.');
   });
 
   it('both placements carry the redesigned ask — legacy bottom-mount reports included (codex r2 P2)', () => {
@@ -442,28 +440,7 @@ describe('ReportViewPage visit timeline helpers', () => {
       label: 'Service completed',
       occurredAt: '2026-05-17T19:05:00.000Z',
       source: 'service_report',
-      customerDescription: 'Your technician completed the pest control service and finalized the report.',
     });
-  });
-
-  it('typed reports name the actual service in the completed event description', () => {
-    const timeline = normalizeVisitTimeline({
-      workflowEvents: [
-        { type: 'arrived_on_site', timestamp: '2026-05-17T18:35:00.000Z' },
-      ],
-      visitTiming: {},
-      timingSource: {
-        visitOutcome: 'completed',
-        serviceLine: 'pest',
-        serviceDisplayName: 'Bed Bug Treatment',
-        typedReport: { type: 'bed_bug' },
-        serviceRecord: {
-          completed_at: '2026-05-17T19:05:00.000Z',
-        },
-      },
-    });
-    expect(timeline.events.find((event) => event.type === 'service_completed').customerDescription)
-      .toBe('Your technician completed your Bed Bug Treatment and finalized the report.');
   });
 
   it('visitWorkSummary derives the cell from typed findings when no applications or coverage exist', () => {
@@ -670,25 +647,16 @@ describe('ReportViewPage visit timeline helpers', () => {
     });
   });
 
-  it.each([
-    ['pest', 'Your technician completed the pest control service and finalized the report.'],
-    ['lawn', 'Your technician completed the lawn service and finalized the report.'],
-    ['termite', 'Your technician completed the termite service and finalized the report.'],
-    ['tree_shrub', 'Your technician completed the tree and shrub service and finalized the report.'],
-    ['mosquito', 'Your technician completed the mosquito service and finalized the report.'],
-    ['rodent', 'Your technician completed the rodent service and finalized the report.'],
-    ['commercial', 'Your technician completed the service and finalized the report.'],
-  ])('uses service-line-specific completed copy for %s', (serviceLine, expectedCopy) => {
+  it('says each step by its label and time, with no sentence under it and no note about where times come from', () => {
     const timeline = normalizeVisitTimeline({
-      timingSource: {
-        visitOutcome: 'completed',
-        serviceLine,
-        serviceRecord: { completed_at: '2026-05-17T18:35:00.000Z' },
-      },
+      workflowEvents: [
+        { type: 'technician_en_route', timestamp: '2026-05-17T16:44:00.000Z' },
+        { type: 'arrived_on_site', timestamp: '2026-05-17T18:35:00.000Z' },
+      ],
+      timingSource: { visitOutcome: 'completed', serviceLine: 'pest', serviceRecord: { completed_at: '2026-05-17T19:05:00.000Z' } },
     });
-
-    expect(timeline.events.find((event) => event.type === 'service_completed').customerDescription)
-      .toBe(expectedCopy);
+    expect(timeline.events.map((event) => event.customerDescription || '')).toEqual(['', '', '']);
+    expect(timeline.dataSourceNote).toBeFalsy();
   });
 
   it('does not falsely show service_completed for an incomplete report', () => {
@@ -717,7 +685,6 @@ describe('ReportViewPage visit timeline helpers', () => {
         label: 'Service completed',
         occurredAt: null,
         displayTime: null,
-        customerDescription: 'The service was marked complete.',
       }),
     ]);
   });

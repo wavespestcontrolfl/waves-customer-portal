@@ -691,6 +691,82 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+const storedMosquitoLine = (container) => [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+// A sent quote can hold only its frozen page: its service sections and what each choice includes.
+function frozenPageServices(estData, container) {
+  if (container.result || container.lineItems || container.recurring || container.results) return [];
+  const { services = [], frequencies = [] } = estData?.sendSnapshot?.pricingBundle || {};
+  const plans = [].concat(services || []).filter((section) => section?.isRecurring !== false)
+    .flatMap((section) => [section, ...[].concat(section?.memberKeys || []).map((key) => ({ key }))]);
+  return [].concat(plans, ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])))
+    .filter((row) => !/one[-_ ]?time/i.test([row?.key, row?.service, row?.label, row?.name].join(' ')));
+}
+const storedHasMosquito = (rawEstData) => {
+  const { recurringServiceKey } = require('./estimates/recurring-service-key');
+  const estData = normalizeStored(rawEstData);
+  const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
+  // The oldest saved results hold only the plan's summary row or its price tiers.
+  const summary = [].concat(container.recurring?.services || [], container.results?.recurring?.services || [], frozenPageServices(estData, container));
+  return summary.some((row) => row && recurringServiceKey(row) === 'mosquito')
+    || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
+};
+
+// Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): the mosquito line's own stamp, else the estimate's. A priced or
+// input-only mosquito quote with no stamp was made before them and keeps its price.
+function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
+  const line = storedMosquitoLine(container);
+  if (typeof line?.legacyMosquitoPlanPrices === 'boolean') return { legacyMosquitoPlanPrices: line.legacyMosquitoPlanPrices };
+  return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
+}
+
+// Any sign that a saved quote has sealing on it: its rows in every stored shape, the page it was sent with, or what it asked for.
+const isSealingName = (row) => /^rodent exclusion/i.test(row?.name || row?.label || '');
+function storedHasSealing(estData) {
+  const { container } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const { storedRodentExclusionRows } = require('./estimate-result-container');
+  const page = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items || [];
+  const lists = [container, container.oneTime, container.results?.oneTime].flatMap((part) => [part?.items, part?.specItems, part?.lineItems]);
+  const forms = [estData?.inputs, estData?.engineInputs, estData?.form, container.inputs];
+  return [page, ...lists].flat().some(isSealingName) || forms.some((form) => form?.svcExclusion === true)
+    || storedRodentExclusionRows(estData).length > 0 || storedRodentExclusionRows({ lineItems: page }).length > 0
+    || storedRequestsExclusion(estData);
+}
+
+// Spot sealing at $175 a spot (new quotes only, owner 2026-12-25): a priced or input-only sealing quote with no stamp was made
+// before it and keeps its price.
+function savedLegacySealSpotPriceSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { flag, from } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const line = require('./estimate-result-container').storedRodentExclusionRows(estData).map((row) => row.legacySealSpotPrice).find((stamp) => typeof stamp === 'boolean');
+  if (from === 'priced' && line !== undefined) return { legacySealSpotPrice: line }; // the mapped rows are all that kept the stamp
+  return { legacySealSpotPrice: flag ?? (storedHasSealing(estData) ? true : undefined) };
+}
+
+// The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
+function quotedSealRule(rawEstData) {
+  const { legacySealSpotPrice } = savedLegacySealSpotPriceSignal(rawEstData);
+  if (legacySealSpotPrice === undefined || !storedHasSealing(normalizeStored(rawEstData))) return {};
+  return { [require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE]: legacySealSpotPrice };
+}
+
+// A service this change adds was never quoted, so it takes today's price: its saved rule goes before a technician's quote is
+// cleaned, which drops the list of what was added.
+function dropAddedServiceRules(input) {
+  const added = input.addedServiceKeys || [];
+  if (added.includes('mosquito')) delete input[require('./pricing-engine/mosquito-plan-prices').QUOTED_ON_OLD_PRICES];
+  if (added.includes('rodent_exclusion')) delete input[require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE];
+  return input;
+}
+
+// The price list a revised quote's mosquito plan stays on, for the engine's own input; empty when the quote had no mosquito.
+function quotedMosquitoRule(storedEstimateData) {
+  if (!storedHasMosquito(storedEstimateData)) return {};
+  const { QUOTED_ON_OLD_PRICES } = require('./pricing-engine/mosquito-plan-prices');
+  return { [QUOTED_ON_OLD_PRICES]: savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices ?? true };
+}
+
 // Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
 // priced before the floor replay their exact original price through pricingMetadata.legacyBedBugSubcontractFloor.
 function storedRequestsBedBug(estData) {
@@ -888,6 +964,8 @@ const FROZEN_RULE_STAMPS = [
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
+  ['legacyMosquitoPlanPrices', (data) => savedLegacyMosquitoPlanPricesSignal(data).legacyMosquitoPlanPrices],
+  ['legacySealSpotPrice', (data) => savedLegacySealSpotPriceSignal(data).legacySealSpotPrice],
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
@@ -1150,7 +1228,9 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
-  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
+  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData), savedLegacySealSpotPriceSignal(estData));
+  // The same two rules in the form that survives a technician's quote, whose named rules the engine drops.
+  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
@@ -1211,6 +1291,12 @@ module.exports = {
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
+  savedLegacyMosquitoPlanPricesSignal,
+  savedLegacySealSpotPriceSignal,
+  storedHasMosquito,
+  quotedMosquitoRule,
+  dropAddedServiceRules,
+  quotedSealRule,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,

@@ -1,7 +1,7 @@
 'use strict';
 
 // A protocol line may carry its product label's own per-gallon rate for THIS pest (lineMeta.labelRatePerGallon:
-// { amount, unit, use, epa }), where the catalog row holds the label's rate for another pest (Tekko Pro: 1 fl oz per
+// { amount, amountMax, unit, use, epa }; amountMax when the label gives a range, by infestation), where the catalog row holds the label's rate for another pest (Tekko Pro: 1 fl oz per
 // gallon in the catalog for fleas and flying insects, 2 for cockroaches). The rate belongs to one registered product,
 // so it applies only when the product the line resolved to carries the same EPA registration number: a fuzzy name or
 // alias match to another formulation keeps its own catalog rate. Every surface that doses or prefills the line (the
@@ -41,7 +41,7 @@ function catalogPerGallonTop(product, unit) {
   return lo > 0 ? Math.max(lo, hi) : null;
 }
 
-// { amount, unit } when the line declares a label rate for this product, else null.
+// { amount, amountMax, unit } when the line declares a label rate for this product, else null. One rate has the same amountMax.
 function labelUseRate(meta, product) {
   const declared = meta?.labelRatePerGallon;
   const amount = Number(declared?.amount);
@@ -51,7 +51,7 @@ function labelUseRate(meta, product) {
     const top = catalogPerGallonTop(product, declared.unit);
     if (top == null || amount > top) return null;
   }
-  return { amount, unit: String(declared.unit) };
+  return { amount, amountMax: Math.max(amount, Number(declared.amountMax) || 0), unit: String(declared.unit) };
 }
 
 // The spray volume the line's label rate is stated over, in gallons per 1,000 sq ft (labelRatePerGallon.carrierGalPer1000),
@@ -95,7 +95,8 @@ function completionRateFields(meta, product) {
   // labelUseRate tells the client the band is the card's own (client/src/lib/protocol-completion-defaults.js). A line another
   // booked card shares (sharedRate, completion-product-defaults.js labelRateFor) has no one rate: the rate starts blank, so the
   // tech enters what went out and no single ceiling applies.
-  return { defaultRate: meta.sharedRate ? '' : String(rate.amount), labelUseRate: true };
+  const band = rate.amountMax > rate.amount ? `${rate.amount}-${rate.amountMax}` : String(rate.amount);
+  return { defaultRate: meta.sharedRate ? '' : band, labelUseRate: true };
 }
 
 // A line may declare its tank's own rate inside the catalog band (tankRatePerGallon: the bed bug card's Antapex at 20 g per

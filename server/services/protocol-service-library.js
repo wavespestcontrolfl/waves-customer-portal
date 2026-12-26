@@ -23,7 +23,8 @@ const knownKeys = new Set([
   'mosquito_monthly', 'mosquito_seasonal', 'mosquito_one_time', 'mosquito_barrier', 'mosquito_station_service',
   'cockroach_control', 'german_roach_initial', 'rodent_monitoring',
   'tree_shrub_program', 'tree_shrub_6week', 'tree_shrub_quarterly',
-  'lawn_care_recurring', 'lawn_care_monthly', 'lawn_care_6week', 'lawn_care_quarterly', 'lawn_care_one_time', 'lawn_re_service',
+  'lawn_care_recurring', 'lawn_care_monthly', 'lawn_care_6week', 'lawn_care_quarterly', 'lawn_re_service',
+  ...require('../config/one-time-lawn-names').GENERAL_LAWN_KEYS,
 ]);
 const lines = value => (clean(value) || '').split('\n').map(s => s.trim()).filter(Boolean);
 const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url) ? url : null;

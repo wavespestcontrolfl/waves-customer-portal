@@ -3278,7 +3278,7 @@ describe('public estimate one-time breakdown', () => {
     }));
   });
 
-  test('unresolved St. Augustine dethatching approval blocks public acceptance', async () => {
+  test('an old saved line that still needs a manager approval blocks public acceptance', async () => {
     const estimateData = {
       result: {
         oneTime: {
@@ -3308,12 +3308,12 @@ describe('public estimate one-time breakdown', () => {
     expect(payload.quoteRequired).toBe(true);
     expect(quoteRequirement).toEqual(expect.objectContaining({
       quoteRequired: true,
-      reason: 'st_augustine_dethatching',
+      reason: 'manager_approval_required',
     }));
     expect(buildEstimateAcceptanceContract({ quoteRequirement })).toEqual({
       mode: 'quote_required',
       ctaLabel: 'Call Waves',
-      reason: 'st_augustine_dethatching',
+      reason: 'manager_approval_required',
     });
   });
 
@@ -4757,7 +4757,7 @@ describe('public estimate one-time breakdown', () => {
     expect(html).toContain('Annual prepay is prorated');
     expect(html).not.toContain('our guarantee');
     expect(html).not.toContain('Rate reviewed once a year');
-    expect(html).not.toContain('Money-back guarantee');
+    expect(html).not.toMatch(/money-back guarantee/i);
   });
 
   test('a neutral mixed proposal keeps commercial scope without included re-service or no-contract promises', () => {
@@ -4853,7 +4853,7 @@ describe('public estimate one-time breakdown', () => {
     });
     expect(html).toContain('class="card plan-terms-card"');
     expect(html).toContain('<h2>Cancel &amp; refunds</h2>');
-    expect(html).not.toContain('Money-back guarantee');
+    expect(html).not.toMatch(/money-back guarantee/i);
     expect(html).not.toContain('our guarantee');
     // Rodent is terms-neutral: no generic contract or cancellation promise either.
     expect(html).not.toContain('No contracts and no lock-in');

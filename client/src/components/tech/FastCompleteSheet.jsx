@@ -93,6 +93,7 @@ import {
 import {
   ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
+import { isRoachCard, roachRows } from '../../lib/roach-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
@@ -579,19 +580,25 @@ const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping'
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
+// The house mix of a general pest visit, for this home; a re-service's waits for its gallons.
+function houseMixRows({ blankStart, products, taurusYearly, serviceType, home }) {
+  const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
+  const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
+  if (blankStart) return [...inside, ...blankRows(baseRows, home.dosageHints?.pestBand)];
+  return [...applyPropertySizedPestRows(baseRows, home), ...inside];
+}
+
 function initialSheetRows({
   houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill, dosageHints, topchoiceYearly, serviceId,
 }) {
   if (isNoChemicalTypedVisit(typedType)) return [];
-  if (houseMix && !isReservicePestCard(cardDefaults)) {
-    const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
-      .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
-    const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
-    if (blankStart) return [...inside, ...blankRows(baseRows, dosageHints?.pestBand)];
-    return [...applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints }), ...inside];
-  }
-  if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
+  const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
+  if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home });
+  const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
+  // A cockroach follow-up's card plans no product, but the sheet still offers what it may use.
+  if (!seeds && !isRoachCard(cardDefaults)) return [];
   const rowLane = typedType ? typedProductLane(typedType) : laneKey;
   const seededRows = normalizeBoraCareRows(protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
@@ -608,6 +615,12 @@ function initialSheetRows({
       ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
+  if (isRoachCard(cardDefaults)) {
+    return roachRows({
+      rows: seededRows, card: cardDefaults, products, blankStart, home,
+      makeRow: (product) => productRow(product, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }),
+    });
+  }
   if (blankStart) return blankRows(seededRows);
   return propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(seededRows, {
@@ -972,7 +985,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
-    return withOutsideSpray(ctx.houseMix ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
+    return withOutsideSpray(ctx.houseMix || isRoachCard(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
@@ -1010,7 +1023,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
       if (!followsVisitMethod(row)) return row;
-      const kept = row.rateAutoSized ? row : { ...row, rateInput: null, rateUnitOverride: null };
+      const kept = row.rateAutoSized || row.amountTyped ? row : { ...row, rateInput: null, rateUnitOverride: null };
       return sizedForMethod(kept, ctx, rowMethod(kept, visitMethod));
     }));
   }, [ctx]);
@@ -1457,7 +1470,7 @@ function reportCompletionBody({
 }
 
 // What an empty product list says, per record mode. A lane visit's work
-// without a product (heat, steam, nest removal, dethatching) is recorded by
+// without a product (heat, steam, nest removal, plugging) is recorded by
 // its Work done picks, which the send holds check (laneWorkHold), so the list
 // itself holds nothing. A typed form records its work in its own fields (treatments,
 // inspections), so it needs no product (null: no hold).
@@ -3037,7 +3050,7 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : dosageCtx?.houseMix ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
+      </div> : (dosageCtx?.houseMix || isRoachCard(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}

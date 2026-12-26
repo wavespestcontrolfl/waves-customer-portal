@@ -134,7 +134,7 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     expect(tapped.s1).not.toHaveProperty('rateInput');
     expect(pestGallonsPatches(rows, 'crosscheck', { sprayedGallons: '', gallonsOther: true }).c1.totalAmount).toBe('1.25');
     const stronger = rows.map((row) => (row.productId === 't1' ? { ...row, rateInput: '0.8', rateUnitOverride: 'fl_oz/gal', rateAutoSized: false } : row));
-    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.8', amountUnit: 'fl_oz', amountPicked: true });
+    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.8', amountUnit: 'fl_oz', amountPicked: true, amountTyped: false });
     for (const amountUnit of ['fl_oz', 'tsp']) {
       const small = rows.map((row) => ({ ...row, amountUnit }));
       expect(Number(pestGallonsPatches(small, 'crosscheck', { sprayedGallons: 0.25 }).s1.totalAmount)).toBeCloseTo(amountUnit === 'tsp' ? 0.09 : 0.015, 2);

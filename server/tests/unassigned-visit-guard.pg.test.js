@@ -147,6 +147,16 @@ maybeDescribe('office Auto technician choice (live Postgres)', () => {
     });
   });
 
+  test('a technician Off for a termite service that goes with the pest visit is not chosen', async () => {
+    await inRolledBackTrx(async (trx) => {
+      const off = await tech(trx, 'Synthetic Pest Only');
+      const both = await tech(trx, 'Synthetic Pest And Termite');
+      await trx('technician_capabilities').insert({ technician_id: off, service_category: 'termite', capability_level: 'review_required', active: false });
+      await expect(auto(trx, { serviceAddons: [{ serviceId: null, serviceName: 'Termite Bait Stations', name: 'Termite Bait Stations' }] }))
+        .resolves.toMatchObject({ technicianId: both, result: 'assigned' });
+    });
+  });
+
   test('a failed read leaves the visit unassigned instead of throwing', async () => {
     const boom = jest.fn(() => { throw new Error('db down'); });
     await expect(resolve({ conn: boom, date: FRIDAY, serviceType: 'General Pest Control' }))

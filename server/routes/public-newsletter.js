@@ -396,13 +396,13 @@ router.get('/feedback/:token/:reaction', feedbackLimiter, async (req, res) => {
 
     let heading; let bodyHtml;
     if (reaction && reaction.key === 'needs-work') {
-      heading = 'Ouch — help us fix it.';
+      heading = 'What was missing?';
       const options = MISSING_OPTIONS.map((o) => `
             <label style="display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 0;margin:0 0 4px;font-size:16px;color:#3F4A65;cursor:pointer;">
               <input type="checkbox" name="missing" value="${escapeHtml(o.key)}" style="width:20px;height:20px;flex:0 0 auto;" /><span>${escapeHtml(o.label)}</span>
             </label>`).join('');
       bodyHtml = `
-          <p>You picked <strong>${escapeHtml(pick)}</strong>. What was missing?</p>
+          <p>You picked <strong>${escapeHtml(pick)}</strong>.</p>
           <form method="POST" action="${formAction}">
             ${options}
             <button type="submit" class="btn" style="margin-top:6px;">Send feedback</button>
@@ -593,6 +593,8 @@ router.post('/subscribe', subscribeLimiter, async (req, res) => {
 // docs/design/DECISIONS.md). Tokens mirror GLASS_THEME in
 // email-template.js: canonical navy #04395E ink, orb-scene background,
 // frosted card, gold action bar; 16px prose, nothing under 14px.
+// The background is a fixed layer so it covers a page of any length
+// (iPhones ignore background-attachment: fixed).
 function renderConfirmPage(heading, bodyHtml) {
   return `
       <!doctype html>
@@ -604,7 +606,7 @@ function renderConfirmPage(heading, bodyHtml) {
         <title>${heading} — Waves Pest Control</title>
         <style>
           * { box-sizing: border-box; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, Arial, sans-serif; margin: 0; padding: clamp(40px, 8vw, 72px) 20px; color: #04395E; min-height: 100vh; background: #EDF4FA; background-image: radial-gradient(1200px 800px at -8% 12%,rgba(10,126,194,.22),transparent 60%),radial-gradient(1000px 700px at 108% 0%,rgba(56,170,225,.16),transparent 60%),radial-gradient(900px 700px at 96% 90%,rgba(6,90,140,.13),transparent 62%),radial-gradient(800px 600px at -6% 100%,rgba(240,165,0,.15),transparent 58%),linear-gradient(180deg,#EAF3FB 0%,#F6FAFE 48%,#EAF2F9 100%); background-attachment: fixed; }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, Arial, sans-serif; margin: 0; padding: clamp(40px, 8vw, 72px) 20px; color: #04395E; min-height: 100vh; background: #EDF4FA; } body::before { content: ''; position: fixed; inset: 0; z-index: -1; background-image: radial-gradient(1200px 800px at -8% 12%,rgba(10,126,194,.22),transparent 60%),radial-gradient(1000px 700px at 108% 0%,rgba(56,170,225,.16),transparent 60%),radial-gradient(900px 700px at 96% 90%,rgba(6,90,140,.13),transparent 62%),radial-gradient(800px 600px at -6% 100%,rgba(240,165,0,.15),transparent 58%),linear-gradient(180deg,#EAF3FB 0%,#F6FAFE 48%,#EAF2F9 100%); }
           main { max-width: 520px; margin: 0 auto; overflow-wrap: anywhere; }
           h1 { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Arial, sans-serif; font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 10px; color: #04395E; }
           p { line-height: 1.6; color: #2A3F5F; font-size:16px; }
@@ -616,7 +618,7 @@ function renderConfirmPage(heading, bodyHtml) {
               to { opacity: 1; transform: none; }
             }
           }
-          .email { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #04395E; }
+          .email { font-family: inherit; color: #04395E; }
           a { color: #065A8C; }
           .btn { display:block; width:100%; min-height:48px; text-align:center; background:#F5B520; background-image:linear-gradient(135deg,#FFDE78 0%,#F4B014 100%); color:#04395E; border:1px solid #FFEEB4; border-radius:10px; padding:13px 24px; font-weight:700; letter-spacing:0; cursor:pointer; font-size:16px; font-family:inherit; text-decoration:none; }
           .btn:hover { filter: brightness(0.97); }
@@ -633,7 +635,7 @@ function renderConfirmPage(heading, bodyHtml) {
             .box, .btn { background: Canvas; color: CanvasText; border: 1px solid CanvasText; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
           }
           @media print {
-            body { background: #FFFFFF; padding: 16px; }
+            body { background: #FFFFFF; padding: 16px; } body::before { display: none; }
             .box { background: #FFFFFF; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: #D7D2C4; break-inside: avoid; }
           }
         </style>

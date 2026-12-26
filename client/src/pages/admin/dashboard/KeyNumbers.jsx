@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 // The dashboard's first screen: today, then the cards that show whether Waves is growing and making money.
 import { ActionFeedback, Card, cn } from "../../../components/ui";
+import PinnedCharts from "../../../components/dashboard/PinnedCharts";
 import SliderCard from "../../../components/dashboard/SliderCard";
+import { useFeatureFlag } from "../../../hooks/useFeatureFlag";
 import { buildToday } from "./key-numbers";
 import { buildMoneyCards } from "./money-cards";
 
@@ -37,6 +39,7 @@ function TodayStrip({ perTech, stops }) {
 const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "today", "compare", "revenueByMonth", "revenueByService", "cashForecast"];
 
 export default function KeyNumbers({ values, errors, onRetry }) {
+  const canPin = useFeatureFlag("dashboard-ai-charts");
   const failed = FEEDS.some((key) => errors[key] && !(key === "cashForecast" && errors[key].status === 403)) || values.opsMetrics?.errors?.routeDays;
   return (
     <div className="space-y-4">
@@ -45,6 +48,7 @@ export default function KeyNumbers({ values, errors, onRetry }) {
       <div className="grid gap-4 md:grid-cols-2">
         {buildMoneyCards(values, errors).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
       </div>
+      {canPin && <PinnedCharts />}
     </div>
   );
 }

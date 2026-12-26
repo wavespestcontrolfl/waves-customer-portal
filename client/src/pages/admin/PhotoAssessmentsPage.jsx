@@ -4,8 +4,8 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
  * lead magnets (/admin/lawn-assessments), plus admin-run tree & shrub
  * assessments (no public funnel, no customer report page yet).
  *
- * One list over all three assessment types with per-stage funnel tiles
- * (analyzed → unlocked → viewed → booked), a detail sheet (customer report
+ * One list over all three assessment types with a chart of each
+ * public funnel (checked → unlocked → viewed → booked), a detail sheet (customer report
  * preview + tech treatment view + photos), manual send-report, lead/customer
  * linking, and admin-created assessments (phone prospects / existing
  * customers — no public funnel involved).
@@ -20,7 +20,6 @@ import {
   Button,
   Badge,
   Card,
-  CardBody,
   Table,
   THead,
   TBody,
@@ -41,13 +40,15 @@ import {
   TabList,
   Tab,
 } from "../../components/ui";
-import { BarRow, fmtInt } from "../../components/dashboard/chartPrimitives";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { assessmentSlides } from "./assessment-slides";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
 import { etDateString } from "../../lib/timezone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
+import { LawnFacts } from "./PhotoAssessmentCardFields";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 
 const TYPE_LABELS = { lawn: "Lawn", pest: "Pest ID", tree_shrub: "Tree & Shrub" };
@@ -117,44 +118,6 @@ async function fileToResizedBase64(file) {
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
   const jpeg = canvas.toDataURL("image/jpeg", 0.85);
   return { data: jpeg.split(",")[1], mimeType: "image/jpeg" };
-}
-
-const FUNNEL_STAGES = [
-  ["Analyzed", "analyzed"],
-  ["Unlocked", "claimed"],
-  ["Viewed", "viewed"],
-  ["Leads", "leads"],
-  ["Booked", "booked"],
-];
-
-// Lead-magnet funnels only — tree & shrub has no public funnel, so it has
-// no tile (the server still reports its admin_created count). Every bar is a
-// share of the photos analyzed, so the drop at each step shows.
-function FunnelTiles({ funnel }) {
-  if (!funnel) return null;
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-      {["lawn", "pest"].map((type) => {
-        const counts = funnel[type] || {};
-        const share = (key) => (counts.analyzed ? Math.round(((counts[key] || 0) / counts.analyzed) * 100) : 0);
-        return (
-          <Card key={type}>
-            <CardBody className="py-3">
-              <div className="text-[14px] font-medium text-zinc-500">
-                {TYPE_LABELS[type]}, {funnel.days ? `last ${funnel.days} days` : "all time"}
-              </div>
-              <ul className="m-0 mt-2 list-none space-y-2 p-0">
-                {FUNNEL_STAGES.map(([label, key]) => (
-                  <BarRow as="li" key={key} label={label} share={share(key)}
-                    value={key === "analyzed" || !counts[key] ? fmtInt(counts[key]) : `${fmtInt(counts[key])} · ${share(key)}%`} />
-                ))}
-              </ul>
-            </CardBody>
-          </Card>
-        );
-      })}
-    </div>
-  );
 }
 
 const customerName = (c) => [c.firstName, c.lastName].filter(Boolean).join(" ") || c.companyName || "Customer";
@@ -264,13 +227,30 @@ function StaffNote({ type, value, onChange }) {
   );
 }
 
-function NewAssessmentDialog({ open, onClose, onCreated }) {
+function PhotosField({ files, max, onFiles }) {
+  return (
+    <div>
+      <label className="block text-[14px] font-medium text-zinc-500 mb-1">Photos (1–{max})</label>
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={(e) => onFiles(Array.from(e.target.files || []).slice(0, max))}
+        className="block w-full text-[14px] text-zinc-700 file:mr-3 file:min-h-[44px] file:rounded-[10px] file:border file:border-[var(--border-strong)] file:bg-[var(--surface-primary)] file:px-3 file:py-1.5 file:text-[14px] file:font-medium file:text-[var(--text-primary)]"
+      />
+      {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
+    </div>
+  );
+}
+
+function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
   const [type, setType] = useState("lawn");
   const [files, setFiles] = useState([]);
   const [customer, setCustomer] = useState(null);
   const [contact, setContact] = useState({ first_name: "", last_name: "", email: "", phone: "" });
   const [note, setNote] = useState("");
   const [sodLaidOn, setSodLaidOn] = useState(null);
+  const [lawnFacts, setLawnFacts] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -282,14 +262,18 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       setContact({ first_name: "", last_name: "", email: "", phone: "" });
       setNote("");
       setSodLaidOn(null);
+      setLawnFacts({});
       setError("");
       setBusy(false);
     }
   }, [open]);
 
   const isLawn = type === "lawn";
-  // The sod date belongs to one lawn: leaving a picked customer starts it over.
-  const pickCustomer = (next) => { if (customer) setSodLaidOn(null); setCustomer(next); };
+  // GATE_LAWN_ASSESSMENT_CARDS: a lawn assessment then asks what staff know and takes a sixth photo.
+  const asksFacts = isLawn && gates?.photo_cards === true;
+  const maxPhotos = asksFacts ? 6 : 5;
+  // The sod date and the lawn facts belong to one lawn: leaving a picked customer starts them over.
+  const pickCustomer = (next) => { if (customer) { setSodLaidOn(null); setLawnFacts({}); } setCustomer(next); };
 
   const runAnalysis = async () => {
     if (busy) return;
@@ -297,11 +281,11 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
     setBusy(true);
     setError("");
     try {
-      const photos = await Promise.all(files.slice(0, 5).map(fileToResizedBase64));
+      const photos = await Promise.all(files.slice(0, maxPhotos).map(fileToResizedBase64));
       const r = await adminFetch(`/admin/photo-assessments/${type}`, {
         method: "POST",
         // A picked customer goes by id: the server reads their contact details itself.
-        body: { photos, note: note.trim() || undefined, ...(isLawn && sodLaidOn !== null ? { sod_laid_on: sodLaidOn } : {}), ...(customer ? { customer_id: customer.id } : { contact }) },
+        body: { photos, note: note.trim() || undefined, ...(isLawn && sodLaidOn !== null ? { sod_laid_on: sodLaidOn } : {}), ...(asksFacts ? { lawn_facts: lawnFacts } : {}), ...(customer ? { customer_id: customer.id } : { contact }) },
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || `Create failed (${r.status})`);
@@ -330,19 +314,10 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
             <option value="tree_shrub">Tree &amp; shrub assessment</option>
           </Select>
         </div>
-        <div>
-          <label className="block text-[14px] font-medium text-zinc-500 mb-1">Photos (1–5)</label>
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={(e) => setFiles(Array.from(e.target.files || []).slice(0, 5))}
-            className="block w-full text-[14px] text-zinc-700 file:mr-3 file:min-h-[44px] file:rounded-[10px] file:border file:border-[var(--border-strong)] file:bg-[var(--surface-primary)] file:px-3 file:py-1.5 file:text-[14px] file:font-medium file:text-[var(--text-primary)]"
-          />
-          {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
-        </div>
+        <PhotosField files={files} max={maxPhotos} onFiles={setFiles} />
         <AssessmentContact customer={customer} onCustomer={pickCustomer} contact={contact} onContact={setContact} />
         {isLawn ? <SodLaidOn customerId={customer?.id} value={sodLaidOn} onChange={setSodLaidOn} /> : null}
+        {asksFacts ? <LawnFacts value={lawnFacts} onChange={setLawnFacts} /> : null}
         <StaffNote type={type} value={note} onChange={setNote} />
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
@@ -360,8 +335,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
 // header also owns the Add Assessment button (same spot + look as Schedule's
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
-  const [assessments, setAssessments] = useState([]);
-  const [funnel, setFunnel] = useState(null);
+  const [{ assessments, gates }, setList] = useState({ assessments: [] });
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
   const [status, setStatus] = useState("all");
@@ -397,17 +371,12 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     if (!background) setLoading(true);
     try {
       const params = new URLSearchParams({ type: typeTab, status });
-      const [listRes, funnelRes] = await Promise.all([
-        adminFetch(`/admin/photo-assessments?${params}`),
-        adminFetch("/admin/photo-assessments/funnel?days=30"),
-      ]);
+      const listRes = await adminFetch(`/admin/photo-assessments?${params}`);
       if (!listRes.ok) throw new Error(`List failed (${listRes.status})`);
       const list = await listRes.json();
-      const nextFunnel = funnelRes.ok ? await funnelRes.json() : null;
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
-      setAssessments(list.assessments || []);
-      if (nextFunnel) setFunnel(nextFunnel);
+      setList({ assessments: list.assessments || [], gates: list.gates });
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
     } finally {
@@ -441,7 +410,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
         </div>
       )}
 
-      <FunnelTiles funnel={funnel} />
+      <div className="mb-4"><ChartsTab path="/admin/photo-assessments/charts" usual="30d" slides={assessmentSlides} /></div>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
         <Tabs value={typeTab} onValueChange={setTypeTab} className="min-w-0 max-w-full sm:flex-1">
@@ -453,7 +422,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
           </TabList>
         </Tabs>
         <div className="w-full sm:w-44 shrink-0">
-          <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
+          <Select data-swipe-free value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
             <option value="all">All statuses</option>
             <option value="analyzed">Analyzed</option>
             <option value="sent">Sent</option>
@@ -520,7 +489,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       />
 
       <NewAssessmentDialog
-        open={showNew}
+        open={showNew} gates={gates}
         onClose={() => setShowNew(false)}
         onCreated={(id, type) => {
           setShowNew(false);

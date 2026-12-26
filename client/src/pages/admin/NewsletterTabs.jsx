@@ -30,12 +30,9 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
-import SmoothLine from "../../components/dashboard/SmoothLine";
-import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
-import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
-import { BarList, CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, CHART_WARN, ChartFigures, SplitBar } from "../../components/dashboard/chartPrimitives";
+import { BarList, ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
@@ -122,23 +119,6 @@ const ADD_ANSWERS = {
 };
 
 // ── History ────────────────────────────────────────────────────────
-
-// The last 8 newsletters that have had two days to be opened. A newer or tiny send would read as a false drop.
-const OPEN_WAIT_MS = 48 * 60 * 60 * 1000;
-function OpenRates({ sends }) {
-  const rows = sends
-    .filter((s) => s.status === "sent" && s.sent_at && s.delivered_count >= MIN_BASE && s.rates?.openRate != null)
-    .filter((s) => Date.now() - new Date(s.sent_at).getTime() >= OPEN_WAIT_MS)
-    .sort((a, b) => new Date(a.sent_at) - new Date(b.sent_at))
-    .slice(-8)
-    .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
-  if (rows.length < 3) return null;
-  return (
-    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" headline={newsletterHeadline(rows.map((row) => row.value))}>
-      <SmoothLine points={rows.map((row) => ({ ...row, name: row.label, text: `${Math.round(row.value * 100)}%` }))} />
-    </Exhibit>
-  );
-}
 
 // History reads the page-level /sends payload (NewsletterPage re-reads it
 // when History opens, on focus, on an interval and after any action here),
@@ -230,7 +210,6 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
       {dialog}
       {record && <CampaignRecord key={record.id} send={record} onClose={() => setRecordId(null)} />}
       <Card className="p-0 overflow-hidden">
-        <OpenRates sends={sends} />
         {readFailed && shown && (
           <ActionFeedback error onRetry={onRefresh} className="mx-4 mt-3">
             Campaigns could not be refreshed. This list may be out of date.
@@ -896,7 +875,6 @@ function SubscriberRow({ subscriber: s, onUnsubscribe }) {
 
 export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
-  const [counts, setCounts] = useState({});
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -930,7 +908,6 @@ export function SubscribersView({ mobileActionTarget }) {
         if (controller.signal.aborted) return;
         const next = d.subscribers || [];
         setSubs(next);
-        setCounts(d.counts || {});
         setOffset(next.length);
         setHasMore(next.length === SUBSCRIBERS_PAGE_SIZE);
       })
@@ -1010,14 +987,6 @@ export function SubscribersView({ mobileActionTarget }) {
       showStatus("Could not build the CSV. Try again.", true);
     }
   };
-  // A state with no rows comes back with no count: that is 0, and it gets no part in the bar.
-  const n = (state) => counts[state] || 0;
-  const bar = [
-    { label: "Active", amount: n("active"), color: CHART_PRIMARY },
-    { label: "Pending", amount: n("pending"), color: CHART_WAITING },
-    { label: "Unsubscribed", amount: n("unsubscribed"), color: CHART_PRIOR },
-    { label: "Other", amount: n("all") - n("active") - n("pending") - n("unsubscribed"), color: CHART_WARN },
-  ].filter((part) => part.amount > 0);
   return (
     <UiSurface density="comfortable" className="space-y-4">
       <Card className="p-0 overflow-hidden">
@@ -1042,11 +1011,6 @@ export function SubscribersView({ mobileActionTarget }) {
             </Button>
           </div>
         </div>
-        {bar.length > 0 && (
-          <div className="border-b border-hairline border-zinc-200 px-4 py-3">
-            <SplitBar parts={bar} />
-          </div>
-        )}
         {status && (
           <ActionFeedback error={statusError} className="mx-4 mt-3">
             {status}

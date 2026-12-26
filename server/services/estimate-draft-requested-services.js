@@ -6,7 +6,7 @@
  * Admin Estimate Builder's `svc*` checkboxes, treatment subtypes, and `areaAddOns`.
  */
 
-const { mapServiceInterestToEstimateServices } = require('./lead-estimate-automation');
+const { LAWN_TREATMENT_NOT_PICKED, mapServiceInterestToEstimateServices } = require('./lead-estimate-automation');
 const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
 
 // Canonical alphanumeric-only keys (lowercased, punctuation/underscores stripped), grouped by checkbox.
@@ -42,8 +42,6 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcBedbug', ['bedbug']],
   ['svcWasp', ['stinging', 'stingingv2', 'stinginginsect', 'stinginginsectv2', 'wasp']],
   ['svcPlugging', ['plugging', 'lawnplugging']],
-  ['svcTopdress', ['topdressing']],
-  ['svcDethatch', ['dethatching']],
 ]);
 const STRUCTURED_SERVICE_KEY_MAP = Object.freeze(
   Object.fromEntries(SERVICE_KEY_GROUPS.flatMap(([cb, keys]) => keys.map((k) => [k, cb]))),
@@ -240,7 +238,8 @@ function collectFromInterestFallback(rawInterest, flags) {
     rawInterest = remainder;
   }
   const mapped = mapServiceInterestToEstimateServices(rawInterest);
-  if (mapped && mapped.supported === true && mapped.services) {
+  // A one-time lawn request with no treatment named still opens the form on that service, with the treatment to pick.
+  if (mapped?.services && (mapped.supported === true || mapped.unsupportedReason === LAWN_TREATMENT_NOT_PICKED)) {
     collectFromServiceMap(mapped.services, flags);
   }
 }

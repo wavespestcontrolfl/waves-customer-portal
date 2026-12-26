@@ -50,7 +50,7 @@ const KNOWN_FLAGS = [
   "ff_invoice_email_message", // AI thank-you message in the invoice email (PR #2111)
   "visual_service_notes_enabled",
   "tech_social_enabled", // gates the Tech portal "Social Post" tile (UI side of TECH_SOCIAL_ENABLED)
-  "dashboard-ai-charts", // gates the dashboard AI chart builder + pinned widgets (PR #2130)
+  "dashboard-ai-charts", // charts in the Waves AI bar, and the charts pinned from it on the Dashboard
   "agent_estimate", // mobile-first, manual Agent Estimate workspace (new leads only)
   "station-map-v1", // bait-station map: completion marking step + C360 panel (PR #2714)
 ];

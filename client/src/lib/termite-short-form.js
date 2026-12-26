@@ -45,11 +45,11 @@ export function trenchSize({ work, trenchWidth, trenchDepth }) {
 /** The label's gallons for the feet and depth. */
 export const labelGallons = ({ work, feet, depth }) => (isSoilRun(work) ? soilRunGallons(Number(feet), Number(depth)) : null);
 
-// The termite protocol's products (server/config/protocols.json), shown as tiles.
+// The termite protocol's products (server/config/protocols.json), and the work each is the usual one for.
 export const PROTOCOL_PRODUCTS = [
-  { name: /^termidor sc\b/i, where: 'Trench and rod' },
-  { name: /^termidor foam\b/i, where: 'Walls and voids' },
-  { name: /^bora-?care\b/i, where: 'Bare wood' },
+  { name: /^termidor sc\b/i, usualFor: ['trench', 'rod'] },
+  { name: /^termidor foam\b/i, usualFor: ['foam'] },
+  { name: /^bora-?care\b/i, usualFor: ['wood'] },
 ];
 
 /**

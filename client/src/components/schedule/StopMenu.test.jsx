@@ -182,6 +182,16 @@ it.each([
   expect(Boolean(screen.queryByRole('button', { name: 'No-show' }))).toBe(shows);
 });
 
+it.each([
+  ['a technician, done or not', { status: 'completed' }, { canBook: true }, true],
+  ['nobody while the switch is off', {}, {}, false],
+  ['the office, which has its own form', {}, { canBook: true, office: true }, false],
+  ['a cancelled stop', { status: 'cancelled' }, { canBook: true }, false],
+])('offers Book to the right person: %s', (_, visit, props, shows) => {
+  render(menu({ ...VISIT, customerId: 'c1', ...visit }, props));
+  expect(Boolean(screen.queryByRole('button', { name: 'Book' }))).toBe(shows);
+});
+
 it('tells the office about a no-show only when the button is tapped, and says when it did not arrive', async () => {
   adminFetch.mockReset();
   adminFetch.mockRejectedValueOnce(new Error('No signal')).mockResolvedValueOnce({ success: true });

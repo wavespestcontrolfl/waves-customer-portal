@@ -698,7 +698,7 @@ export default function ReferralsPageV2() {
 
   return (
     <PageFrame>
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         title="Referrals"
         icon={Gift}
         sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
@@ -710,8 +710,7 @@ export default function ReferralsPageV2() {
         {notice && <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
         {{
-          dashboard: () => <DashboardTab stats={stats} month={data.month} monthFailed={data.monthFailed} onRetryMonth={data.loadMonth}
-            promoters={promoters} errors={loadErrors} onRetry={load} />,
+          dashboard: () => <DashboardTab stats={stats} errors={loadErrors} onRetry={load} />,
           queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} version={data.version} rows={rowState} onRetry={load} flash={flash}
             onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
             onConvert={(r) => setConvertModal({ id: r.id, name: friendName(r), customerId: "", tier: "", monthlyValue: "" })} />,

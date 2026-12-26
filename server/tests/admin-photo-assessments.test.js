@@ -1084,6 +1084,27 @@ describe('POST /:type (admin create)', () => {
     });
   });
 
+  test('photo cards run for an office create only, and a failed card run stores the standard analysis', async () => {
+    const lawnCards = require('../services/lawn-cards');
+    const applies = jest.spyOn(lawnCards, 'cardsApply').mockReturnValue(true);
+    const cards = jest.spyOn(lawnCards, 'runLawnCards').mockResolvedValue(null);
+    mockLadder.mockResolvedValue({ findings: [], findingsSource: 'minimal_fallback', fallbackReason: null, provenance: {} });
+    const create = (base, type, count) => fetch(`${base}/api/admin/photo-assessments/${type}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photos: Array(count).fill({ data: 'aGVsbG8=' }), lawn_facts: { grass: 'zoysia' } }),
+    });
+    await withServer(async (base) => {
+      expect((await create(base, 'lawn', 6)).status).toBe(201);
+      expect(cards.mock.calls[0][0]).toMatchObject({ source: 'admin', staff: { grass: 'zoysia' } });
+      expect(mockLadder).toHaveBeenCalledTimes(1);
+      expect((await create(base, 'pest', 6)).status).toBe(400);
+    });
+    // Any caller that does not say the office asked (a technician's request, the photo triage) gets the standard analysis.
+    await assessmentCreate.createAdminAssessment({ type: 'lawn', source: 'admin', photos: [{ data: 'aGVsbG8=' }] });
+    expect(cards).toHaveBeenCalledTimes(1);
+    applies.mockRestore();
+    cards.mockRestore();
+  });
+
   test('a texted-photo triage gives the analysis no background', async () => {
     mockLadder.mockResolvedValue({ findings: [], findingsSource: 'minimal_fallback', fallbackReason: null, provenance: {} });
     await assessmentCreate.createAdminAssessment({ type: 'lawn', source: 'auto_triage', photos: [{ data: 'aGVsbG8=' }], note: 'customer words', sod_laid_on: '2026-12-01' });
@@ -1653,12 +1674,13 @@ describe('tree & shrub — third assessment type', () => {
     });
   });
 
-  test('GET /funnel covers only the funnel types — tree_shrub (no funnel, no claim/view columns) is never queried', async () => {
+  test('GET /charts covers only the funnel types — tree_shrub (no funnel, no claim/view columns) is never queried', async () => {
     await withServer(async (base) => {
-      const res = await fetch(`${base}/api/admin/photo-assessments/funnel?days=30`);
+      const res = await fetch(`${base}/api/admin/photo-assessments/charts?period=30d`);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(Object.keys(body).sort()).toEqual(['days', 'lawn', 'pest']);
+      expect(Object.keys(body)).toEqual(expect.arrayContaining(['lawn', 'pest']));
+      expect(body).not.toHaveProperty('tree_shrub');
       const tablesQueried = mockDb.mock.calls.map(([table]) => String(table).split(' ')[0]);
       expect(tablesQueried).not.toContain('tree_shrub_identifications');
     });

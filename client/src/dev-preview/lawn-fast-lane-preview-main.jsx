@@ -13,6 +13,8 @@
  *   empty-products  a visit whose plan lists no products
  *   sod             new sod, day 5, whole lawn: the banner, the fertilizer and weed killer lines held
  *   sod-rooted      new sod, day 31: the "Sod mowed twice and does not lift" tick (the fake server saves it)
+ *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons (&places=1 asks where it went)
+ *   reservice       a lawn re-service: the same weed mix, and the last visit's products waiting for a tap
  *   one-time        a one-time lawn on a satellite-estimated size: photos optional, no condition, sprinklers or mowing day
  *
  * The sheet wears the full form's mobile Complete service page (header with a
@@ -26,18 +28,23 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteLawnSheet from '../components/tech/FastCompleteLawnSheet';
+import FastCompleteLawnReserviceSheet from '../components/tech/FastCompleteLawnReserviceSheet';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time'];
+const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time', 'gallons', 'reservice'];
 const requested = new URLSearchParams(window.location.search).get('state');
 const STATE = STATES.includes(requested) ? requested : 'start';
 const ONE_TIME = STATE === 'one-time';
+const CONFIRMED = STATE === 'confirmed' || STATE === 'gallons';
+const PLACES = new URLSearchParams(window.location.search).has('places');
 
 // ── synthetic data ──────────────────────────────────────────────────────────
 const IDS = {
@@ -47,6 +54,9 @@ const IDS = {
   prodiamine: 'bbbbbbbb-0000-4000-8000-000000000004',
   dismiss: 'bbbbbbbb-0000-4000-8000-000000000005',
   bag: 'bbbbbbbb-0000-4000-8000-000000000006',
+  torque: 'bbbbbbbb-0000-4000-8000-000000000007',
+  certainty: '77777777-7777-4777-8777-000000000006',
+  surfactant: '77777777-7777-4777-8777-000000000007',
 };
 const CATALOG = [
   { id: IDS.celsius, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', inventory_on_hand: '120.0000', inventory_unit: 'oz' },
@@ -54,6 +64,7 @@ const CATALOG = [
   { id: IDS.primo, name: 'Primo Maxx', category: 'pgr', formulation: 'SC', inventory_on_hand: '90.0000', inventory_unit: 'fl_oz' },
   { id: IDS.prodiamine, name: 'Prodiamine 65 WDG', category: 'pre-emergent', formulation: 'WDG', inventory_on_hand: '200.0000', inventory_unit: 'oz' },
   { id: IDS.dismiss, name: 'Dismiss NXT', category: 'herbicide', formulation: 'SC', inventory_on_hand: '60.0000', inventory_unit: 'fl_oz' },
+  { id: IDS.torque, name: 'Torque SC', category: 'fungicide', formulation: 'SC', inventory_on_hand: '128.0000', inventory_unit: 'fl_oz' },
   // The sod states' fertilizer: the server holds a granular product as fertilizer only when it carries nitrogen (Headway G is never held).
   { id: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', category: 'fertilizer', formulation: 'granular', analysis_n: 24, inventory_on_hand: '500.0000', inventory_unit: 'lb' },
   // Tagged rows: the lawn sheet lists the lawn-tagged insecticide and not the roach bait.
@@ -74,7 +85,23 @@ const PLANNED = [
 ];
 // The planned lines of the sod states: the plan with the fertilizer bag the holds act on.
 const SOD_BAG = { productId: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', applicationMethod: 'granular_broadcast', amount: 14.4, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 2.5, rateUnit: 'lb' };
+const OCTOBER = [
+  { ...SOD_BAG, amount: 17.97, ratePer1000: 3.125 },
+  { productId: IDS.torque, name: 'Torque SC', applicationMethod: 'broadcast_spray', amount: 5.75, amountUnit: 'fl_oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz' },
+];
+const WEED_ITEMS = [
+  { productId: IDS.celsius, name: 'Celsius WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, gateNotes: [] },
+  { productId: IDS.certainty, name: 'Certainty Turf Herbicide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.028, rateUnit: 'oz', carrierGalPer1000: 2, gateNotes: [] },
+  { productId: IDS.surfactant, name: 'LESCO 90/10 Nonionic Surfactant', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'fl_oz', concentrationPct: 0.25, carrierGalPer1000: 2, gateNotes: [] },
+];
+const PLACE_LIST = [['front', 'Front'], ['back', 'Back'], ['left_side', 'Left side'], ['right_side', 'Right side']].map(([id, label]) => ({ id, label }));
+const WEED_IDS = WEED_ITEMS.map((item) => item.productId);
+const WEED_MIX = {
+  mode: 'lead', productIds: WEED_IDS, groupProductIds: WEED_IDS, replacementProductId: null, note: null, surfactant: null, noAreaProductIds: [IDS.surfactant], tempF: 82,
+  ...(PLACES ? { byPlace: Object.fromEntries(PLACE_LIST.map(({ id }) => [id, { mode: 'lead', productIds: WEED_IDS, note: null }])) } : {}),
+};
 const plannedItems = () => {
+  if (STATE === 'gallons') return OCTOBER;
   if (STATE === 'empty-products' || ONE_TIME) return [];
   return STATE === 'sod' || STATE === 'sod-rooted' ? [...PLANNED, SOD_BAG] : PLANNED;
 };
@@ -169,7 +196,8 @@ const context = () => ({
   visitDate: '2026-10-05',
   turfHeightCapture: false,
   mowDayCapture: true,
-  plannedProducts: { source: 'plan', items: plannedItems() },
+  plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}) },
+  ...(STATE === 'gallons' ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: PLACE_LIST, known: [], blocked: {} } } : {}) } : {}),
   plannedProductsUnavailable: null,
   methods: [
     { value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false },
@@ -178,7 +206,7 @@ const context = () => ({
     { value: 'soil_drench', label: 'Soil drench', common: false, requiresSqft: false },
     { value: 'foliar_spray', label: 'Foliar spray', common: false, requiresSqft: false },
   ],
-  assessment: STATE === 'confirmed'
+  assessment: CONFIRMED
     ? { exists: true, id: ASSESSMENT.id, confirmed: true, unusableReason: null }
     : { exists: false, id: null, confirmed: false },
   photoStatus: null,
@@ -191,6 +219,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const STATIC_RESPONSES = {
   '/tech-tips': () => TIPS,
+  '/lawn-reservice/fast-context': () => reserviceContext(),
   '/admin/customers/cust-preview': () => ({ customer: { email: 'jordan.sample@example.com' } }),
   '/admin/dispatch/products/catalog': () => ({ products: CATALOG }),
 };
@@ -200,9 +229,17 @@ async function handleStaticOrMowRequest(path, body) {
     await wait(120);
     return { ok: true, mowingDays: [body?.mowingDay || 'Wed'] };
   }
-  const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path === suffix || path.endsWith(suffix));
+  const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path.split('?')[0].endsWith(suffix));
   return hit ? hit[1]() : undefined;
 }
+
+const reserviceContext = () => ({
+  enabled: true, eligible: true, reason: null, lawnSqft: LAWN_SQFT, products: CATALOG, methods: context().methods,
+  service: { ...VISIT, serviceType: 'Lawn Re-Service', serviceKey: 'lawn_re_service', isCallback: true },
+  customerRequest: { text: 'Weeds are back by the driveway.', pests: [] },
+  weedMix: { mixes: [{ note: null, items: WEED_ITEMS }] },
+  lastVisit: { serviceRecordId: 'rec-preview', serviceDate: '2026-09-20', serviceType: 'Lawn Care', products: OCTOBER.map((item) => ({ productId: item.productId, name: item.name, totalAmount: null, amountUnit: item.amountUnit, method: item.applicationMethod, areaValue: null, areaUnit: null })) },
+});
 
 // The fake admin API: no network, ever.
 async function request(path, options = {}) {
@@ -212,7 +249,7 @@ async function request(path, options = {}) {
   if (path.split('?')[0].endsWith('/lawn-fast/context')) return context();
   if (path.split('?')[0].endsWith('/lawn-fast/sod-rooted')) { sodTicked = true; return { enabled: true, sodRootedOn: '2026-10-06', changed: true }; }
   if (path.includes('/lawn-assessment/service/')) {
-    if (STATE === 'confirmed') return { shotListEnabled: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
+    if (CONFIRMED) return { shotListEnabled: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
     return { shotListEnabled: true, assessment: null, lastVisitPhotos: STATE === 'first-visit' ? [] : LAST_VISIT_PHOTOS };
   }
   if (path.endsWith('/lawn-assessment/assess')) {
@@ -272,7 +309,7 @@ function typeInto(el, value) {
 }
 
 async function arrange() {
-  if (STATE === 'start' || STATE === 'empty-products') return;
+  if (['start', 'empty-products', 'gallons', 'reservice'].includes(STATE)) return;
   if (STATE === 'photos') {
     for (const shot of ['Front', 'Close-up', 'Problem spot']) {
       const add = await until(() => { const b = buttonLabeled(`Add photo for ${shot}`); return b && !b.disabled ? b : null; });
@@ -306,9 +343,10 @@ function Preview() {
       </main>
     );
   }
+  const Sheet = STATE === 'reservice' ? FastCompleteLawnReserviceSheet : FastCompleteLawnSheet;
   return (
-    <FastCompleteLawnSheet
-      service={SERVICE}
+    <Sheet
+      service={STATE === 'reservice' ? { ...SERVICE, serviceType: 'Lawn Re-Service' } : SERVICE}
       request={request}
       catalog={CATALOG}
       onClose={() => setClosed('Closed without completing.')}
@@ -319,4 +357,4 @@ function Preview() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<Preview />);
+ReactDOM.createRoot(document.getElementById('root')).render(<AdminPortalShellContext.Provider value="admin-shell-v2"><div className="admin-shell-v2"><Preview /></div></AdminPortalShellContext.Provider>);

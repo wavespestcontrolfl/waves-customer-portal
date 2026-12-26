@@ -52,18 +52,19 @@ function notLoaded({ visits, alerts, money, held }) {
 function Lists({ visits, alerts, money, held, onMove, onChanged }) {
   const act = useRowActions(onChanged);
   const { flagged, toBook, toCheck } = openAlerts(alerts.data || {});
-  const { recent, older } = openVisits(visits.data || {}, money.data || {}, flagged);
+  const { recent, older, noArrival } = openVisits(visits.data || {}, money.data || {}, flagged);
   const { droppedBookings = [], forgottenQuotes = [] } = money.data || {};
   const { unbilledCompleted = [], ambiguousCharges = [] } = visits.data || {};
   const heldRows = held.data?.visits || [];
   const failures = notLoaded({ visits, alerts, money, held });
-  const any = [recent, older, toBook, heldRows, toCheck, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
+  const any = [recent, older, noArrival, toBook, heldRows, toCheck, droppedBookings, forgottenQuotes, unbilledCompleted, ambiguousCharges, failures].some((rows) => rows.length);
   if (!any) return <ActionFeedback>Nothing to follow up.</ActionFeedback>;
   return (
     <>
       {failures.map(([, text, list]) => <ActionFeedback key={text} error onRetry={list.read} className="mb-4">{text}</ActionFeedback>)}
       <div className="lg:columns-2 lg:gap-6">
         <VisitsToClose title="Not closed out" rows={recent} act={act} onMove={onMove} />
+        <VisitsToClose title="No arrival on record" rows={noArrival} act={act} onMove={onMove} />
         <FollowUpsToBook rows={toBook} act={act} />
         <HeldVisits rows={heldRows} act={act} onMove={onMove} />
         <AlertsToCheck rows={toCheck} act={act} />

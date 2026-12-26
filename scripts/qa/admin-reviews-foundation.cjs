@@ -152,18 +152,6 @@ async function main() {
           body = { customers: [customer], reviewSequencesEnabled: true };
         else if (url.pathname === "/api/admin/reviews/outreach-analytics")
           body = {
-            funnel: {
-              sent: 8,
-              opened: 7,
-              rated: 6,
-              reviewed: 5,
-              conversionRate: 63,
-            },
-            googleByLocation: [{ locationId: "sarasota", reviews: 5 }],
-            byLocation: [],
-            byChannel: [],
-            byTemplate: [],
-            velocity: [{ week: "2026-09-07", reviews: 5 }],
             activeSequences: 1,
           };
         else if (url.pathname === "/api/admin/reviews/outreach-activity")
@@ -328,14 +316,14 @@ async function main() {
       assert.notEqual(await pipelineBadge.evaluate((node) => getComputedStyle(node).color), "rgb(255, 255, 255)");
 
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Offices", { exact: true }).waitFor();
+      await page.getByText("To ask", { exact: true }).first().waitFor();
       await capture("outreach-dashboard");
       await page.getByRole("button", { name: "Texts", exact: true }).click();
       await page.getByText("Held for payment", { exact: true }).waitFor();
       await page.getByText(/from the record: "Moisture under the kitchen sink"/).waitFor();
       await capture("tech-voice-texts");
       await page.getByRole("button", { name: "Requests", exact: true }).click();
-      await page.getByText("Offices", { exact: true }).waitFor();
+      await page.getByText("To ask", { exact: true }).first().waitFor();
       await page
         .getByRole("button", { name: /Pipeline/ })
         .last()

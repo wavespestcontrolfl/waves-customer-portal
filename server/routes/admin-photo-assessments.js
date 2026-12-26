@@ -7,14 +7,14 @@
  * backing /admin/lawn-assessments. Tree & shrub has no public funnel and no
  * tokenized customer report page yet: its rows are admin-created only,
  * generate-link / send-report refuse it (TYPES.tree_shrub.reportPath = null),
- * it is not in /funnel, and its table has no report/claim/funnel columns
+ * it is not in /charts, and its table has no report/claim/funnel columns
  * (report_token, report_expires_at, claim_token, claimed_at,
  * report_first_viewed_at, pricing_snapshot, last_sent_at — dropped by
  * 20260924010100). The shared list/detail shaping reads those columns
  * generically, so on a tree_shrub row they are simply absent (null/false).
  *
  *   GET  /                      unified list (type/status filters, newest first)
- *   GET  /funnel                per-type funnel counts (analyzed → claimed → viewed → booked)
+ *   GET  /charts                per-type funnel counts (analyzed → claimed → viewed → booked) for a period
  *   GET  /:type/:id             detail: photos (signed URLs), tech view, customer preview
  *   GET  /customer/:type/:id    a customer app Photo ID row's v2 + admin-only internal
  *   GET  /visit/:scheduledServiceId/photos  a Waves Assessment visit's photos
@@ -62,6 +62,7 @@ const { sendAssessmentReportEmail } = require('../services/assessment-report-ema
 const { sendAssessmentReportText } = require('../services/assessment-report-text');
 const { nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
 const { portalUrl } = require('../utils/portal-url');
+const { sendCharts } = require('../services/chart-window');
 const {
   TYPES,
   TYPE_KEYS,
@@ -87,12 +88,9 @@ const estimatePhotoAssessment = require('../services/estimate-photo-assessment')
 router.use(adminAuthenticate, requireTechOrAdmin, technicianAssessmentRoutes);
 
 const REPORT_TTL_DAYS = 30;
-// Types with a public lead-magnet funnel (teaser → claim → report). Only
-// these have the claim/view/report columns funnelCounts counts; tree_shrub
-// has neither the funnel nor the columns. (TYPES, TYPE_KEYS and configFor —
-// the per-type config — live in services/photo-assessment-create.js with
-// the create path that inserts through it.)
-const FUNNEL_TYPE_KEYS = ['lawn', 'pest'];
+// TYPES, TYPE_KEYS and configFor — the per-type config — live in
+// services/photo-assessment-create.js with the create path that inserts
+// through it.
 
 function typeConfig(req, res) {
   const config = configFor(req.params.type);
@@ -175,6 +173,7 @@ router.get('/', async (req, res, next) => {
       gates: {
         lawn: require('../config/feature-gates').isEnabled('lawnAssessmentMagnet'),
         pest: require('../config/feature-gates').isEnabled('pestIdentifier'),
+        photo_cards: featureGates.lawnAssessmentCardsLive?.() === true,
       },
     });
   } catch (err) {
@@ -182,65 +181,9 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-async function funnelCounts(type, sinceDate) {
-  const config = TYPES[type];
-  // Funnel rates are LEAD-MAGNET metrics: only public-funnel rows count —
-  // admin-created phone-prospect assessments never saw the teaser → unlock
-  // funnel and would skew unlock/booking rates. They're reported separately.
-  let qb = db(config.table).where({ source: 'public_funnel' });
-  if (config.scope) qb = config.scope(qb);
-  if (sinceDate) qb = qb.where('created_at', '>=', sinceDate);
-  const [counts] = await qb
-    .select(
-      db.raw('COUNT(*)::int AS analyzed'),
-      db.raw('COUNT(claimed_at)::int AS claimed'),
-      db.raw('COUNT(report_first_viewed_at)::int AS viewed'),
-      db.raw('COUNT(lead_id)::int AS leads'),
-    );
-
-  let adminCreated = 0;
-  try {
-    let adminQb = db(config.table).where({ source: 'admin' });
-    if (config.scope) adminQb = config.scope(adminQb);
-    if (sinceDate) adminQb = adminQb.where('created_at', '>=', sinceDate);
-    const [row] = await adminQb.count('* as n');
-    adminCreated = Number(row?.n || 0);
-  } catch (err) {
-    logger.warn(`[admin-photo-assessments] admin-created count failed (${type}): ${err.message}`);
-  }
-
-  // Booked/completed comes from the SAME funnel machinery every channel uses:
-  // the lead's ad_service_attribution row, advanced by lead-funnel-bridge.
-  let booked = 0;
-  try {
-    let bookedQb = db(`${config.table} as a`)
-      .join('ad_service_attribution as asa', 'asa.lead_id', 'a.lead_id')
-      .where('a.source', 'public_funnel')
-      .whereIn('asa.funnel_stage', ['booked', 'completed']);
-    if (type === 'lawn') bookedQb = bookedQb.where('a.mode', 'prospect');
-    if (sinceDate) bookedQb = bookedQb.where('a.created_at', '>=', sinceDate);
-    const [row] = await bookedQb.count('* as n');
-    booked = Number(row?.n || 0);
-  } catch (err) {
-    logger.warn(`[admin-photo-assessments] booked count failed (${type}): ${err.message}`);
-  }
-
-  return { ...counts, booked, admin_created: adminCreated };
-}
-
-// GET /api/admin/photo-assessments/funnel?days=30 (days=0 → all time)
-// One key per funnel type (lawn, pest) — tree_shrub has no public funnel.
-router.get('/funnel', async (req, res, next) => {
-  try {
-    const days = Math.min(Math.max(Number(req.query.days ?? 30), 0), 365);
-    const sinceDate = days > 0 ? new Date(Date.now() - days * 24 * 60 * 60 * 1000) : null;
-    const types = FUNNEL_TYPE_KEYS;
-    const counts = await Promise.all(types.map((type) => funnelCounts(type, sinceDate)));
-    res.json({ days, ...Object.fromEntries(types.map((type, i) => [type, counts[i]])) });
-  } catch (err) {
-    next(err);
-  }
-});
+// GET /api/admin/photo-assessments/charts?period= — the lawn and pest funnels
+// for the period. tree_shrub has no public funnel.
+router.get('/charts', sendCharts('30d', (period) => require('../services/assessment-charts').assessmentCharts(period)));
 
 async function loadRow(config, id) {
   if (!UUID_RE.test(String(id || ''))) return null;
@@ -770,7 +713,7 @@ router.post('/:type', async (req, res, next) => {
     }
     const request = await assessmentRequestFor(req);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const created = await createAdminAssessment({ ...request.body, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const created = await createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

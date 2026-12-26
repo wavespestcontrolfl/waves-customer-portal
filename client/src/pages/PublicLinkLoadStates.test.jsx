@@ -47,8 +47,8 @@ describe('public billing-link load states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/pay/deadbeef', <PayPageV2 />);
 
-    expect(await screen.findByText("We couldn't load that invoice")).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't find that invoice")).not.toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your invoice')).toBeInTheDocument();
+    expect(screen.queryByText('We can’t find that invoice')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
@@ -63,7 +63,7 @@ describe('public billing-link load states', () => {
 
     expect(await screen.findByText('Deposit received — payment paused')).toBeInTheDocument();
     expect(screen.getByText(/please don’t submit another payment/i)).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't load that invoice")).not.toBeInTheDocument();
+    expect(screen.queryByText('We can’t load your invoice')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -73,8 +73,8 @@ describe('public billing-link load states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/receipt/deadbeef', <ReceiptPage />);
 
-    expect(await screen.findByText("We couldn't load that receipt")).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't find that receipt")).not.toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your receipt')).toBeInTheDocument();
+    expect(screen.queryByText('We can’t find that receipt')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });

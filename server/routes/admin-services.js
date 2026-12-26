@@ -3,6 +3,7 @@
  *
  *   1. Service Library (catalog)     — :id is a service-catalog row
  *      GET  /               — list with filters
+ *      GET  /charts          — the Dashboard tab
  *      GET  /dropdown        — lightweight for dropdowns
  *      GET  /packages        — WaveGuard packages
  *      GET  /:id             — single service detail
@@ -26,6 +27,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const serviceLibrary = require('../services/service-library');
 const { closeoutRulesInForce, shouldInferRequirements } = require('../services/service-closeout-requirements');
 const trackTransitions = require('../services/track-transitions');
+const { sendCharts } = require('../services/chart-window');
 const { ipFromReq, uaFromReq } = require('../services/audit-log');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -43,6 +45,9 @@ function auditFromReq(req) {
     userAgent: uaFromReq(req),
   };
 }
+
+// GET /charts — the Dashboard tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/service-charts').serviceCharts(period)));
 
 // GET / — paginated list with filters
 router.get('/', async (req, res, next) => {

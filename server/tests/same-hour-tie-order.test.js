@@ -468,7 +468,7 @@ describe('same-hour-tie-order', () => {
       ];
       attachPropertySizing.mockImplementationOnce(async (_conn, rows) => {
         const huge = rows.find((r) => r.id === '3-near-huge');
-        if (huge) huge.property_sizing = { homeSqFt: 20000 };
+        if (huge) huge.property_sizing = { perimeterFt: 1400 };
         return rows;
       });
       const { conn, updates } = fakeTrx();

@@ -154,19 +154,24 @@ function foldVisitUnit(target, stored, siblings) {
     && String(row.window_start || '').slice(0, 5) === String(stored.window_start || '').slice(0, 5)
     && !underWay(row));
   if (!clean) return null;
+  // Moved to another day or technician, a bait check has the visits moving with it beside it, not the ones it was booked with.
+  const { baitVisitBeside } = require('../property-sizing-sync');
+  const day = dateOnly(target.scheduled_date);
+  const stays = day === dateOnly(stored.scheduled_date) && (target.technician_id || null) === (stored.technician_id || null);
+  const moved = (row) => (stays ? row : baitVisitBeside({ ...row, scheduled_date: target.scheduled_date }, day, [target, ...siblings]));
   // The tapped member keeps its own row untouched: its work is resolved per
   // candidate window by buildPlacementTarget, exactly as for a visit alone
   // (so the offered hours and the picked-hour verdict agree, and a pending
   // length change counts). The siblings' work is added there. Every member's service is kept for the technician capability
   // checks, which must cover the whole combo.
   return {
-    ...target,
+    ...moved(target),
     memberIds: [stored.id, ...siblings.map(row => row.id)],
     // baseWorkDuration as groupRouteStops calls it for any member of a stop:
     // owner planning minutes apply to the siblings without pre-baking
     // per-member ramp (evaluateArrivalPlacement attaches ramp once per stop);
     // only the tapped row is exempt, as every target is.
-    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(row), 0),
+    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(moved(row)), 0),
     memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id, ...(row.service_key_snapshot ? { service_key_snapshot: row.service_key_snapshot } : {}) })),
   };
 }
@@ -507,10 +512,14 @@ function buildPlacementTarget(context, windowStart, windowEnd, durationMinutes) 
   // Capacity mode plans the placed visit at the owner table too (owner
   // 2026-10-30) — unless the caller turned planning minutes off for the whole
   // call (the night arrival search) or the table does not apply (null).
+  // At the day, hour and technician it is already booked for, the services inside it are left out (owner 2026-12-26): their added
+  // minutes never turn a customer's own time into a conflict.
+  const target = staffPlacement(context, false, context.date, context.target?.technician_id, windowStart) === 'saved'
+    ? { ...context.target, property_sizing: { ...context.target.property_sizing, addOnVisits: [] } } : context.target;
   const planned = context.planningMinutes === false ? null
-    : placedVisitMinutes(context.target, allowance, { preserveCapacity: context.preserveCapacity });
+    : placedVisitMinutes(target, allowance, { preserveCapacity: context.preserveCapacity });
   return {
-    ...context.target, window_start: windowStart, window_end: windowEnd,
+    ...target, window_start: windowStart, window_end: windowEnd,
     raw_estimate_minutes: (Number(context.target?.estimated_duration_minutes) || 0) + siblingWork,
     // A planned visit reads the table through workDuration like every other
     // stop (a window span is a promise, never work); preserveCapacity rides

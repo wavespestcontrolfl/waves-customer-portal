@@ -15,7 +15,7 @@ const estimate = {
   oneTime: {
     membershipFee: 99,
     items: [{ service: 'termite_bait_installation', name: 'Trelona Installation', price: 522 }],
-    specItems: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 175 }, { service: 'top_dressing', name: 'Top Dressing', price: null, quoteRequired: true }],
+    specItems: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 175 }, { service: 'plugging', name: 'Plugging', price: null, quoteRequired: true }],
   },
   results: { injection: { appsPerYear: 1 } },
   manualDiscount: { type: 'PERCENT', value: 5, label: 'Senior Discount', amount: 50, recurringAmount: 40, oneTimeAmount: 10 },
@@ -30,7 +30,7 @@ describe('the price rows', () => {
     expect([...new Set(names)].filter((name) => !source.includes(`service: '${name}'`))).toEqual([]);
   });
   it('shows a plan per application after WaveGuard, a job at its price, and never drops a line nobody picked', () => {
-    const { rows, extras } = priceRows(estimate, pick('svcLawn', 'svcTermiteBait', 'svcWdo', 'svcTopdress', 'svcInjection'));
+    const { rows, extras } = priceRows(estimate, pick('svcLawn', 'svcTermiteBait', 'svcWdo', 'svcPlugging', 'svcInjection'));
     expect(rows.map((row) => row.price)).toEqual([58.8, 72, 175, null, 220]);
     expect(rows[3].quote).toBe(true);
     expect(extras.map((row) => [row.name, row.price])).toEqual([['Trelona Installation', 522], ['Setup fee', 99]]);

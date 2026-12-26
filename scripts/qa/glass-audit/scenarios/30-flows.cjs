@@ -71,7 +71,7 @@ const appointment = {
     },
     { name: 'confirmed', ready: "Confirmed. We'll see you then", handle: apptHandle({ ...APPT_BASE, confirmed: true, confirmable: false }) },
     { name: 'cancelled', ready: 'This appointment was cancelled', handle: apptHandle({ ...APPT_BASE, state: 'cancelled', tech: null, plan: null, weather: null, confirmable: false, rescheduleToken: null }) },
-    { name: 'error', ready: "We couldn't load that appointment", handle: () => serverError() },
+    { name: 'error', ready: 'load your appointment', handle: () => serverError() },
   ],
 };
 
@@ -291,7 +291,7 @@ const serviceOutline = {
   handle: ({ method, path }) => (method === 'GET' && path === `/api/service-outlines/${OUTLINE_TOKEN}` ? ok({ packet: OUTLINE_PACKET }) : null),
   states: [
     { name: 'default' },
-    { name: 'error', ready: "We couldn't load your program overview", handle: () => serverError() },
+    { name: 'error', ready: 'load your plan details', handle: () => serverError() },
   ],
 };
 
@@ -373,13 +373,13 @@ const login = {
 // ---------------------------------------------------------------------------
 const FAKE_TOKEN = 'glass-audit-fake-session-token';
 
-// /auth/me never answers → useAuth stays `loading` → "Loading your portal" card.
+// /auth/me never answers → useAuth stays `loading` → "Opening your account" card.
 // The promise deliberately never settles: the runner awaits handle() inside
 // its route callback, and a late fulfill against a closed context would
 // reject after the capture is done.
 const appAuthLoading = {
   id: 'app-auth-loading', family: 'auth', surface: 'customer', role: 'customer (session check)', route: '/ (auth pending)',
-  url: '/', ready: 'Loading your portal', settle: 900,
+  url: '/', ready: 'Opening your account', settle: 900,
   localStorage: { waves_token: FAKE_TOKEN },
   handle: ({ method, path }) => (method === 'GET' && path === '/api/auth/me' ? new Promise(() => {}) : null),
   notes: 'GET /api/auth/me is intentionally left pending (never resolves) so the session-check card stays on screen.',

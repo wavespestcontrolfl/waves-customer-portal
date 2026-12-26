@@ -46,8 +46,8 @@
  * technician's paid day. NULL = no card applied. They are written only when those columns exist, and
  * they change no cost figure.
  *
- * Standard minutes (owner ruling 2026-10-31): a completed lawn visit books 20 on-site
- * minutes and a pest control visit 25 (JOB_COST_STANDARD), a measured span over 480 minutes books the
+ * Standard minutes (owner ruling 2026-10-31, by property size since 2026-12-25): a completed lawn, pest or rodent bait
+ * visit books the owner's minutes for that home (JOB_COST_STANDARD), a measured span over 480 minutes books the
  * visit's scheduled estimate, the drive to a stop is the Average Drive Time at the loaded labor rate, and
  * revenue falls back to the visit's own annual-prepay share or linked invoice (never today's monthly
  * rate under keepRecordedRevenue). Cost and margin figures only.
@@ -68,7 +68,8 @@ const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-unit
 const { calculateInventoryCost } = require('./inventory-cost');
 const { storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
-const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp } = require('./scheduling/service-time-standards');
+const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./scheduling/service-time-standards');
+const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
 const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive();
@@ -89,8 +90,8 @@ const ARRIVAL_EVENT_TOLERANCE_MS = 5 * 60000;
 
 // Standard minutes. Owner ruling 2026-10-31: measured check-in-to-report spans are inflated
 // by on-site conversation and by writing the report in the van, and one lawn visit closed weeks after
-// check-in carried 528 hours. So a lawn care visit is costed at 20 on-site minutes and a pest control
-// visit at 25, whatever the clock says. Specialty stops carry their own standard on-site minutes
+// check-in carried 528 hours. So a lawn care, pest control or rodent bait visit is costed at the owner's minutes for the
+// home's size (`kind`, the same as route planning; the flat `minutes` with no size on file), whatever the clock says. Specialty stops carry their own standard on-site minutes
 // (checked before generic lawn/pest so combined names match their specialty). Variable-duration jobs
 // (bed bugs, exclusions, installations, trenching, Bora-Care, pre-slab, non-WDO inspections) keep
 // measured time. A measured result over staleSpanMinutes is a stale span and books the visit's
@@ -99,19 +100,21 @@ const BIG_JOB_MIN_MEASURED_MINUTES = 10;
 const BIG_JOB_MAX_MULTIPLIER_MIN_CAP = 120;
 const BIG_JOB_MAX_ESTIMATE_MULTIPLIER = 2;
 
+const LAWN_RE_SERVICE = Object.freeze({ pattern: /lawn.*re-?service/i, kind: 'lawnSpot', minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes });
 const JOB_COST_STANDARD = Object.freeze({
   specialtyRules: Object.freeze([
     Object.freeze({ pattern: /mosquito.*misting.*refill|misting.*refill/i, minutes: SERVICE_TIME_STANDARDS.mistingRefill.workMinutes }),
     Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: SERVICE_TIME_STANDARDS.mistingServicePlan.workMinutes }),
     Object.freeze({ pattern: /mosquito/i, minutes: SERVICE_TIME_STANDARDS.mosquito.workMinutes }),
     Object.freeze({ pattern: /palm\s*(?:injection|treatment)/i, minutes: SERVICE_TIME_STANDARDS.palm.workMinutes }),
-    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, minutes: SERVICE_TIME_STANDARDS.treeShrub.workMinutes }),
+    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, kind: 'treeShrub', minutes: SERVICE_TIME_STANDARDS.treeShrub.workMinutes }),
     Object.freeze({ pattern: /\bwdo\b.*inspection|wood[- ]destroying.*inspection|\bwdo_inspection\b/i, minutes: SERVICE_TIME_STANDARDS.wdoInspection.workMinutes }),
     Object.freeze({ pattern: /\b(?:wasp|bee|hornet|yellow\s*jacket|stinging)\b/i, minutes: SERVICE_TIME_STANDARDS.stingingInsect.workMinutes }),
     Object.freeze({ pattern: /german\s*(?:cock)?roach/i, minutes: SERVICE_TIME_STANDARDS.germanRoach.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes }),
     Object.freeze({ pattern: /cockroach|\broach\b/i, minutes: SERVICE_TIME_STANDARDS.cockroach.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.cockroachFollowUp.workMinutes }),
     Object.freeze({ pattern: /rodent.*trap.*(?:check|follow[- ]?up)|\btrap\s*check\b/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
     Object.freeze({ pattern: /rodent.*trap/i, minutes: SERVICE_TIME_STANDARDS.rodentTrapping.workMinutes }),
+    Object.freeze({ pattern: /^(?!.*commercial).*rodent.*bait/i, kind: 'rodentBait', minutes: SERVICE_TIME_STANDARDS.rodentBait.workMinutes }),
     Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
     Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentTermite.workMinutes }),
     Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: SERVICE_TIME_STANDARDS.fleaTick.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.fleaTickFollowUp.workMinutes }),
@@ -120,16 +123,17 @@ const JOB_COST_STANDARD = Object.freeze({
   ]),
   rules: Object.freeze([
     // A one-time treatment covers the whole lawn: never a weed spot or a house pest visit. A combined stop is not one.
-    Object.freeze({ pattern: /^one[- ]?time lawn (?:weed control|fertilization|pest control|fungus control)(?: service)?$/i, minutes: SERVICE_TIME_STANDARDS.lawnRound.workMinutes }),
-    Object.freeze({ pattern: /lawn.*(?:re-?service|spot|fire\s*ant)/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
+    Object.freeze({ pattern: /^one[- ]?time lawn (?:weed control|fertilization|pest control|fungus control)(?: service)?$/i, kind: 'lawnRound', minutes: SERVICE_TIME_STANDARDS.lawnRound.workMinutes }),
+    LAWN_RE_SERVICE,
+    Object.freeze({ pattern: /lawn.*(?:spot|fire\s*ant)/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
     Object.freeze({ pattern: /^(?!.*fertiliz).*lawn.*weed/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
-    Object.freeze({ pattern: /lawn care|lawn.*fertiliz/i, minutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes }),
+    Object.freeze({ pattern: /lawn care|lawn.*fertiliz/i, kind: 'recurringLawn', minutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes }),
     Object.freeze({ pattern: /pest.*re-?service|\bpest\s+re-?service\b/i, minutes: SERVICE_TIME_STANDARDS.pestReService.workMinutes }),
-    Object.freeze({ pattern: /(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month).*pest|pest.*(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month)/i, minutes: SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes }),
-    Object.freeze({ pattern: /monthly.*pest/i, minutes: SERVICE_TIME_STANDARDS.monthlyPest.workMinutes }),
+    Object.freeze({ pattern: /(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month).*pest|pest.*(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month)/i, kind: 'biMonthlyPest', minutes: SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes }),
+    Object.freeze({ pattern: /monthly.*pest/i, kind: 'monthlyPest', minutes: SERVICE_TIME_STANDARDS.monthlyPest.workMinutes }),
     Object.freeze({ pattern: /one[- ]?time.*pest/i, minutes: SERVICE_TIME_STANDARDS.oneTimePest.workMinutes }),
     Object.freeze({ pattern: /semi[- ]?annual.*pest/i, minutes: SERVICE_TIME_STANDARDS.semiannualPest.workMinutes }),
-    Object.freeze({ pattern: /pest control/i, minutes: SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes }),
+    Object.freeze({ pattern: /pest control/i, kind: 'quarterlyPest', minutes: SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes }),
   ]),
   excluded: /bed ?bug|\bexclusion\b|\bsanitation\b|\battic\b|\bcleanup\b|rodent.*cleanout|\binstall(?:ation)?\b|\bsetup\b|trench|bora[- ]?care|pre[- ]?slab/i,
   coreExcluded: /cockroach|roach|rodent|termite|mosquito|bed ?bug|flea|wasp|bee|wildlife|exclusion|inspection/i,
@@ -246,20 +250,28 @@ function techCostRatesOn() {
   }
 }
 
+// The owner's minutes for this home where its size is on file (`property_sizing`), else the rule's flat minutes.
+function ruleMinutes(rule, visit) {
+  const sizing = visit?.property_sizing;
+  if (rule.kind === 'rodentBait') return rodentBaitMinutes(sizing, { install: visit?.is_new_visit });
+  if (!rule.kind || !sizing) return rule.minutes;
+  return sizedServiceMinutes(rule.kind, sizing, { plan: false, lawnMethod: lawnVisitMethod(visit) }) ?? rule.minutes;
+}
+
 // The standard on-job minutes for a service type name (or visit row), or null when none applies.
 function standardLaborMinutesFor(svcOrType) {
-  const isRow = svcOrType && typeof svcOrType === 'object';
-  const name = String(isRow ? (svcOrType.service_type || '') : (svcOrType || ''));
+  const row = svcOrType && typeof svcOrType === 'object' ? svcOrType : null;
+  const name = String((row ? row.service_type : svcOrType) || '');
   if (JOB_COST_STANDARD.excluded.test(name)) return null;
   if (/\binspection\b/i.test(name) && !/\bwdo\b|wood[- ]destroying/i.test(name)) return null;
   const secondStop = isSecondStopFollowUp(svcOrType);
   const specialty = JOB_COST_STANDARD.specialtyRules.find((r) => r.pattern.test(name));
-  if (specialty) return secondStop && specialty.followUpMinutes ? specialty.followUpMinutes : specialty.minutes;
+  if (specialty) return secondStop && specialty.followUpMinutes ? specialty.followUpMinutes : ruleMinutes(specialty, row);
   if (JOB_COST_STANDARD.coreExcluded.test(name)) return null;
-  if (isRow && svcOrType.is_callback === true && /lawn/i.test(name)) return SERVICE_TIME_STANDARDS.lawnSpot.workMinutes;
-  if (isRow && svcOrType.is_callback === true && /pest/i.test(name)) return SERVICE_TIME_STANDARDS.pestReService.workMinutes;
+  if (row?.is_callback === true && /lawn/i.test(name)) return ruleMinutes(LAWN_RE_SERVICE, row);
+  if (row?.is_callback === true && /pest/i.test(name)) return SERVICE_TIME_STANDARDS.pestReService.workMinutes;
   const rule = JOB_COST_STANDARD.rules.find((r) => r.pattern.test(name));
-  return rule ? rule.minutes : null;
+  return rule ? ruleMinutes(rule, row) : null;
 }
 
 // The Average Drive Time is a pricing_config row that an admin edit loads only into the worker that handled the edit.
@@ -1777,14 +1789,13 @@ async function calculateJobCost(scheduledServiceId, db, {
     overrideLaborMinutes,
   });
   allocatedLaborMinutes = effectiveAllocatedLabor;
+  const [sizedVisit] = await require('./property-sizing-sync').attachPropertySizing(db, [{ ...svc }]);
   const measuredLabor = await calcLaborCost(
     db, scheduledServiceId, svc.technician_id, effectiveStartTime, svc.actual_end_time, laborRate,
     { untrustedLifecycleSpan, explicitLaborMinutes, overrideLaborMinutes, allocatedLaborMinutes, estimatedLaborMinutes },
   );
-  const {
-    laborCost: baseLaborCost, laborHours, laborEstimated, laborMinutes,
-  } = applyStandardLabor(measuredLabor, {
-    svc,
+  const { laborCost: baseLaborCost, laborHours, laborEstimated, laborMinutes } = applyStandardLabor(measuredLabor, {
+    svc: sizedVisit,
     rate: laborRate,
     overrideLaborMinutes,
     estimatedLaborMinutes,

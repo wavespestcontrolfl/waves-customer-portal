@@ -10,6 +10,7 @@ import { usePageTitle } from '../hooks/useNoIndexMeta';
 import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
 import SchedulePicker from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
+import CustomerVisits from '../components/booking/CustomerVisits';
 import { track, FUNNEL_EVENTS } from '../lib/analytics/events';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api';
@@ -77,6 +78,20 @@ function savedCustomerAddress(customer) {
     state,
     zip,
   };
+}
+
+// Which screen /book opens on. Bare entries hold on a quiet loading block while
+// the config resolves so the wizard never flashes ahead of the gate;
+// estimate-token entries, accepted-estimate links, and already-signed-in
+// customers skip the gate entirely (the server re-verifies their tokens at
+// /confirm either way). A signed-in customer with no service in the link is not
+// asked for one: they see their own visits.
+function bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam }) {
+  if (tokenEntry) return 'steps';
+  if (customersOnly === null) return 'checking';
+  if (!customersOnly) return 'steps';
+  if (!isAuthenticated) return 'verify';
+  return serviceParam ? 'steps' : 'visits';
 }
 
 function SavedAddressNotice({ active, address }) {
@@ -408,6 +423,7 @@ export default function PublicBookingPage() {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [slotMovedNotice, setSlotMovedNotice] = useState('');
   const appliedSlotParamRef = useRef(false);
+  const timesRef = useRef(null);
   const [contact, setContact] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
@@ -996,12 +1012,7 @@ export default function PublicBookingPage() {
     setGateSending(false);
     if (!ok) setGateFailedVerifies((n) => n + 1);
   };
-  // Bare entries hold on a quiet loading block while the config resolves so
-  // the wizard never flashes ahead of the gate; estimate-token entries,
-  // accepted-estimate links, and already-signed-in customers skip the gate
-  // entirely (the server re-verifies their tokens at /confirm either way).
-  const gateChecking = customersOnly === null && !tokenEntry;
-  const gateActive = customersOnly === true && !tokenEntry && !isAuthenticated;
+  const view = bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam });
 
   // ── shared styles ──
   // CTAs use <Button variant="primary"|"tertiary"> (see usages below).
@@ -1134,7 +1145,7 @@ export default function PublicBookingPage() {
       `}</style>
 
       {/* Progress bar — steps 1 (address) → 2 (time) → 3 (contact) → 4 (done) */}
-      {step < 4 && !gateActive && !gateChecking && (
+      {step < 4 && view === 'steps' && (
         <div style={{ background: COLORS.slate200, height: 3 }}>
           <div style={{
             height: 3, background: COLORS.wavesBlue,
@@ -1144,16 +1155,16 @@ export default function PublicBookingPage() {
         </div>
       )}
 
-      <div style={{ maxWidth: 480, margin: '0 auto', padding: '24px 20px 60px' }}>
+      <div style={{ width: '100%', boxSizing: 'border-box', maxWidth: 480, margin: '0 auto', padding: '24px 20px 60px' }}>
 
-        {gateChecking && (
+        {view === 'checking' && (
           <div style={{ textAlign: 'center', padding: 40, color: COLORS.slate600, fontSize: 14 }}>
             Loading…
           </div>
         )}
 
         {/* Customers-only verification gate (GATE_BOOKING_CUSTOMERS_ONLY) */}
-        {gateActive && (
+        {view === 'verify' && (
           <div data-booking-motion="" style={{ animation: 'slideUp 0.4s ease-out' }}>
             <h1 style={{ fontSize: 22, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8, marginTop: 0, letterSpacing: '-0.5px' }}>
               Book your next visit
@@ -1286,7 +1297,9 @@ export default function PublicBookingPage() {
           </div>
         )}
 
-        {!gateActive && !gateChecking && (<>
+        {view === 'visits' && <CustomerVisits key={authCustomer?.id} customer={authCustomer} />}
+
+        {view === 'steps' && (<>
 
         {/* STEP 1 — Address */}
         {step === 1 && (
@@ -1403,7 +1416,7 @@ export default function PublicBookingPage() {
               Find a time
             </h1>
             <p style={{ fontSize: 16, color: COLORS.slate600, marginBottom: 20, lineHeight: 1.5 }}>
-              Pick a day and we'll show the open 2-hour arrival windows. Days where a tech is already working nearby are marked.
+              We arrive within 2 hours of the time you pick.
             </p>
 
             {loading && (
@@ -1443,6 +1456,7 @@ export default function PublicBookingPage() {
                     {slotMovedNotice}
                   </div>
                 ) : null}
+                <div ref={timesRef} />
                 <SchedulePicker
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
@@ -1450,9 +1464,7 @@ export default function PublicBookingPage() {
                   onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
-                  intro={pickedDayObj && !pickedDayObj.nearby
-                    ? "No route near you that day yet — here's what's close."
-                    : 'Tap a time — each is a 2-hour arrival window.'}
+                  intro={pickedDayObj && !pickedDayObj.nearby ? "No route near you that day yet — here's what's close." : null}
                   slotDetail={(slot) => slot.reason || null}
                   empty={searchResult ? (
                     <div style={{ marginBottom: 16, fontSize: 14, color: COLORS.slate600 }}>
@@ -1540,12 +1552,12 @@ export default function PublicBookingPage() {
                   </div>
                 )}
 
-                {/* Waves AI date/time search */}
                 <div style={{ marginTop: 20 }}>
                   <WavesAIScheduleSearch
                     key={aiSession}
-                    theme={{ accent: COLORS.wavesBlue, accentText: '#fff', text: COLORS.glassNavy, muted: COLORS.slate600, border: '#CFE7F5', surface: COLORS.white, inputBg: '#F8FCFE' }}
+                    theme={{ text: COLORS.glassNavy, muted: COLORS.slate600, border: '#CFE7F5', surface: COLORS.white, inputBg: '#F8FCFE' }}
                     onSearch={runAiSearch}
+                    resultsRef={timesRef}
                   />
                 </div>
 

@@ -11,6 +11,7 @@ import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 
 const CUSTOMER = {
   id: "cccccccc-0000-4000-8000-000000000003", firstName: "Synthetic", lastName: "Customer",
@@ -21,6 +22,7 @@ const ok = (body, status = 200) => ({ ok: true, status, json: async () => body }
 
 // Every create the dialog sends, and every other read the page makes.
 let created;
+let photoCards;
 function route(customers = () => ok({ customers: [CUSTOMER] }), record = null) {
   created = [];
   adminFetch.mockImplementation(async (path, options = {}) => {
@@ -30,12 +32,13 @@ function route(customers = () => ok({ customers: [CUSTOMER] }), record = null) {
       created.push({ path, body: options.body });
       return ok({ success: true, id: "aaaaaaaa-0000-4000-8000-000000000001", type: "lawn" }, 201);
     }
-    if (path.startsWith("/admin/photo-assessments?")) return ok({ assessments: [], gates: { lawn: false, pest: false } });
+    if (path.startsWith("/admin/photo-assessments?")) return ok({ assessments: [], gates: { lawn: false, pest: false, photo_cards: photoCards } });
     return ok({});
   });
 }
 
 beforeEach(() => {
+  photoCards = false;
   // The dialog resizes each photo in a canvas before it sends.
   vi.stubGlobal("Image", class { set src(_url) { this.width = 8; this.height = 8; queueMicrotask(() => this.onload()); } });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: () => {} });
@@ -122,6 +125,30 @@ it("a cleared sod date is sent as none, and another customer starts over", async
   await waitFor(() => expect(screen.getByLabelText("Sod laid on (optional)")).toHaveValue("2026-12-01"));
   fireEvent.change(screen.getByLabelText("Sod laid on (optional)"), { target: { value: "" } });
   expect((await runAnalysis()).body.sod_laid_on).toBe("");
+});
+
+it("a lawn made of photo cards asks what staff know and takes six photos; off, neither shows or is sent", async () => {
+  route();
+  photoCards = true;
+  await openDialogWithPhoto();
+  fireEvent.change(await screen.findByLabelText("Grass (optional)"), { target: { value: "st_augustine" } });
+  expect(screen.getByText("Photos (1–6)")).toBeInTheDocument();
+  expect((await runAnalysis()).body.lawn_facts).toEqual({ grass: "st_augustine" });
+  // Leaving a picked customer starts the answers over.
+  cleanup();
+  route();
+  await openDialogWithPhoto();
+  await pickCustomer();
+  fireEvent.change(await screen.findByLabelText("Grass (optional)"), { target: { value: "bahia" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByLabelText("Grass (optional)")).toHaveValue("");
+  cleanup();
+  route();
+  photoCards = false;
+  await openDialogWithPhoto();
+  expect(screen.queryByLabelText("Grass (optional)")).not.toBeInTheDocument();
+  expect(screen.getByText("Photos (1–5)")).toBeInTheDocument();
+  expect((await runAnalysis()).body).not.toHaveProperty("lawn_facts");
 });
 
 it("the note says it is used for a lawn, and a pest ID asks for no sod date", async () => {

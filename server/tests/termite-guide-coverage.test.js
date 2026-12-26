@@ -59,4 +59,20 @@ describe('termite bait guide matches the signed agreements', () => {
     expect(faq.a).toContain('Your agreement is transferable to a new homeowner');
     expect(faq.a).not.toContain('The guarantee is transferable');
   });
+
+  // Owner 2026-12-26: "drop the 250". The program agreements ask for an
+  // inspection and the new owner's signature; none of them states a fee.
+  test('neither the quarterly nor the yearly guide names a transfer fee', () => {
+    expect(allText).not.toMatch(/\$250|transfer fee/i);
+    for (const copy of [guide, guide.annualMonitoring]) {
+      const row = copy.systemBox.rows.find((r) => r[0] === 'Transferable');
+      expect(row[1]).toMatch(/transfer inspection and a new signed agreement/);
+      const faq = copy.faq.find((f) => f.q.startsWith('What are the term options'));
+      expect(faq.a).toMatch(/transfer inspection and their signature on our current agreement/);
+    }
+  });
+
+  test('no claim about what our technicians use at home', () => {
+    expect(allText).not.toMatch(/their own homes/);
+  });
 });

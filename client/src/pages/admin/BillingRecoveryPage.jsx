@@ -9,8 +9,8 @@
  *      records an intentionally-$0 visit (callback, in-window rodent trap check,
  *      waived inspection, follow-up, appointment service) so it leaves the queue
  *      and starts labeling the data.
- *   2. Show AR aging (30/60/90+) for invoiced-but-unpaid invoices so receivables
- *      get chased.
+ *   2. List invoiced-but-unpaid invoices so receivables get chased. How late the
+ *      money is, by age, is on the Dashboard tab in Invoices.
  *   3. List draft invoices for finished visits that nobody ever sent ("Bill made,
  *      never sent"). The leak queue counts any non-void invoice as billed, so a
  *      forgotten draft is on no other list. Read-only: Send and Charge live on
@@ -32,8 +32,6 @@ import { etDateString } from "../../lib/timezone";
 import {
   ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
-import AgingBars from "../../components/admin/AgingBars";
-import { AGING_LABELS } from "../../lib/aging-buckets";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
 import { BilledElsewhereDialog, MarkFreeDialog } from "./billing-recovery/VisitDialogs";
@@ -355,21 +353,16 @@ function balanceTags(balance) {
 const totalText = (amount) => (amount == null ? "—" : formatMoney(amount));
 
 function UnpaidTab({ read, balances, query }) {
-  const totals = read.current ? { ...read.data.aging, overdue: read.data.total_overdue } : {};
+  const overdue = read.current ? read.data.total_overdue : null;
   return (
     <MoneySectionCard title="Unpaid invoices" right={read.current && `${countLabel(balances.length, "invoice")} · ${formatMoney(sumOf(balances, "amount"))}`}>
       <SectionRead read={read} name="Unpaid invoices">
-        {/* Totals of every unpaid invoice, so a search (which narrows the rows) hides them. */}
+        {/* The total of every unpaid invoice, so a search (which narrows the rows) hides it. */}
         {!query && (
-          <>
-            <div className="money-card-section-pad">
-              <AgingBars amounts={totals} texts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, totalText(totals[key])]))} />
-            </div>
-            <div className="money-row">
-              <span className="money-subline">Overdue total</span>
-              <strong className={cn("money-row-value", totals.overdue > 0 && "text-alert-fg")}>{totalText(totals.overdue)}</strong>
-            </div>
-          </>
+          <div className="money-row">
+            <span className="money-subline">Overdue total</span>
+            <strong className={cn("money-row-value", overdue > 0 && "text-alert-fg")}>{totalText(overdue)}</strong>
+          </div>
         )}
         {balances.map((balance) => (
           <RowLink
@@ -522,7 +515,7 @@ export default function BillingRecoveryPage() {
   return (
     <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto pb-20 md:pb-0">
       <MoneyHeader title="Recovery" icon={Banknote} />
-      <MoneySectionNav label="Recovery section" activeKey={tab}
+      <MoneySectionNav swipe label="Recovery section" activeKey={tab}
         sections={tabSections(reads, lists)}
         onChange={(key) => setParams(key === "visits" ? {} : { tab: key }, { replace: true })} />
       <SearchInput className="money-search" value={search} onChange={(event) => setSearch(event.target.value)} />

@@ -428,8 +428,8 @@ recurring pest, plus:
 
 ### Lawn (`lawn`)
 Catalog: `lawn_care_6week`, `lawn_care_monthly`, `lawn_care_quarterly`,
-`lawn_care_recurring`, and the basic-form one-time add-ons `dethatching`,
-`plugging` and `top_dressing`. Uses the basic form facts, product facts and
+`lawn_care_recurring`, and the basic-form one-time add-on
+`plugging`. Uses the basic form facts, product facts and
 photos, plus:
 
 | fact | capture | storage | report section | when missing |
@@ -570,7 +570,8 @@ only the *other* facts each line adds by hand are named here.
 - **One-time lawn treatment** (`one_time_lawn_treatment`, form
   `one_time_lawn_treatment`): `lawn_care_one_time` (`20260611000012`),
   `lawn_pest_knockdown` (`20260809000000`), `lawn_re_service`
-  (`20260618000001`). Outside the recurring WaveGuard flow — adds the typed
+  (`20260618000001`), `lawn_weed_one_time`, `lawn_fertilization_one_time`,
+  `lawn_fungus_one_time` (`20261226130000`). Outside the recurring WaveGuard flow — adds the typed
   photo summary, product facts and photos.
 
 A new active service becomes a line the same two ways: a typed one by adding

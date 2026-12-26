@@ -2,7 +2,7 @@
 // How something went over time: one smooth line that draws itself in, with its last, highest and lowest point named. A tap
 // names any other. A point is { key, name, label, value, text, spoken, bad }: `label` is under the chart, `name` and
 // `spoken` are read aloud. Two more lines can be drawn: `bad` in red (what failed or was lost) and `soft` in pale blue
-// (what to compare with). `unfinished` dashes the way to the last point, for a month still running. A card that shows the
+// (what to compare with; null where it is not known). `unfinished` dashes the way to the last point, for a month still running. A card that shows the
 // tapped point itself passes `picked` and `onPick`. Colors and motion are the .waves-line rules in admin-waves.css.
 import { useId, useState } from "react";
 import { cn } from "../ui";
@@ -56,7 +56,7 @@ function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
         </linearGradient>
         {under && <path d={`M0,${zero} L100,${zero}`} className="waves-line-zero" />}
         <path d={`${curve(main)} L${main.at(-1).x},${zero} L${main[0].x},${zero} Z`} fill={`url(#${fade})`} />
-        {soft && <path d={curve(soft)} className="waves-line-stroke waves-line-soft" />}
+        {soft && soft.map((run) => <path key={run[0].x} d={curve(run)} className="waves-line-stroke waves-line-soft" />)}
         <path d={done} className="waves-line-stroke" />
         {open && <path d={open} className="waves-line-stroke waves-line-open" />}
         {bad && <path d={curve(bad)} className="waves-line-stroke waves-line-bad" />}
@@ -66,7 +66,14 @@ function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
   );
 }
 
-const lineOf = (points, name) => points.some((p) => p[name] > 0) && points.map((p) => p[name] || 0);
+const lineOf = (points, name) => points.some((p) => p[name]) && points.map((p) => (p[name] === null ? null : p[name] || 0));
+
+// A second line in the stretches where it is known: a point whose figure is null leaves a gap.
+function runs(spots, values) {
+  const out = [[]];
+  spots.forEach((spot, i) => (values[i] === null ? out.push([]) : out.at(-1).push(spot)));
+  return out.filter((run) => run.length > 0);
+}
 
 export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick }) {
   const [own, setOwn] = useState(null); // the point itself: its place moves when the period changes
@@ -84,7 +91,7 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
   const lowest = values.lastIndexOf(Math.min(...values));
   // Whether a second line runs through where the number under a point would be.
   const crowded = (i) => [soft, bad].some((line) => {
-    const gap = line ? yOf(line[i]) - main[i].y : -1;
+    const gap = line && line[i] !== null ? yOf(line[i]) - main[i].y : -1;
     return gap >= 0 && gap < NUMBER_ROOM;
   });
   const shown = picked === null ? named(values, { unfinished, crowded: crowded(lowest) }) : [picked];
@@ -95,7 +102,7 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
   return (
     <div role={label && "group"} aria-label={label}>
       <div className="relative h-40">
-        <Marks main={main} soft={soft && spots(soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0} unfinished={unfinished} />
+        <Marks main={main} soft={soft && runs(spots(soft), soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0} unfinished={unfinished} />
         {shown.map((i) => (
           <span key={points[i].key} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", values[i] < 0 && "text-alert-fg", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
             {points[i].text}

@@ -79,7 +79,7 @@ const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 const { bandMixRow, bandForRows, bandOfRows, bandWarning } = require('./pest-band-sprayer');
-const { oneTimeLawnVisit, treatmentIssue } = require('./one-time-lawn-visit');
+const { oneTimeLawnVisit, treatmentPick, treatmentIssue } = require('./one-time-lawn-visit');
 const { treatmentLines, treatmentSheet } = require('./one-time-lawn-products');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -1302,14 +1302,6 @@ function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allo
   return row.system_type !== 'tank';
 }
 
-const MIST_BLOWER_WORKING_FILL_GAL = 3;
-
-function rigWorkingVolumeGal(row) {
-  const cap = Number(row?.tank_capacity_gal);
-  if (!Number.isFinite(cap) || cap <= 0) return cap;
-  return row.system_type === 'mist_blower' && cap > MIST_BLOWER_WORKING_FILL_GAL ? MIST_BLOWER_WORKING_FILL_GAL : cap;
-}
-
 // The Tank section's rig list — every active rig with a tank capacity on
 // file, tanks before backpacks, scoped by service line when provided so
 // pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
@@ -1318,7 +1310,7 @@ function rigOptions(systems, { serviceLine = null, assignedSystemId = null, allo
   return systems
     .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId, { allowCrossLineTanks }))
     .sort((a, b) => (a.system_type === 'tank' ? 0 : 1) - (b.system_type === 'tank' ? 0 : 1))
-    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: rigWorkingVolumeGal(row) }));
+    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: Number(row.tank_capacity_gal) }));
 }
 
 function scopeCalibrationsForServiceLine(rows, serviceLine) {
@@ -1377,7 +1369,7 @@ function tankFromCalibrations(rows, fallbackCarrierGalPer1000 = null) {
     source: rigCarrier > 0 ? 'rig' : (carrier > 0 ? 'protocol_default' : null),
     reason: carrier > 0 ? null : 'No carrier rate on file',
     carrierGalPer1000: carrier > 0 ? carrier : null,
-    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? rigWorkingVolumeGal(cal) : null,
+    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? Number(cal.tank_capacity_gal) : null,
     expiresAt: rigCarrier > 0 ? (cal?.expires_at || null) : null,
     systemName: rigCarrier > 0 ? (cal?.system_name || null) : null,
   };
@@ -1768,7 +1760,7 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
   });
   const entries = [own, ...addons].filter(Boolean);
   const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, entries) }));
+    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, entries) }));
   const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
   const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
   // Products are named and none is sure to be used: which ones is settled on site.
@@ -1942,7 +1934,7 @@ function declaredTankRate(meta, hints, product) {
   if (labelUse) {
     // The spray volume that rate is stated over rides with it (mixForProduct checks a named rig against it).
     const carrier = labelRateCarrier(meta, product);
-    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amount, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
+    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amountMax, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
   }
   // A weaker-mix line (the flea card's Tekko Pro at 0.66) whose row has another or no registration number, or a catalog rate that
   // cannot be compared: the catalog band may be the stronger rate, so the tank search warns (labelHold, owner 2026-11-26: warned, never blocked) and no rate
@@ -2111,22 +2103,27 @@ function describeLine(raw) {
     .trim();
 }
 
-// A pest or mosquito visit plans no amount, so its least use is one full 4-gallon backpack at the card's own per-gallon mix
-// (the smallest, when rows differ), in the stock unit. Null for an unticked line, one with a planned amount, one no row mixes
-// in that sprayer, or a unit that does not convert: only the low and out marks speak then.
-const BACKPACK = ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === 'flowzone_4_gal');
-function backpackNeed(line, entries) {
+// A pest or mosquito visit plans no amount, so its least use is one full tank at the card's own per-gallon mix (the smallest,
+// when rows differ), in the stock unit: the 4-gallon backpack, else the mist blower (mosquito), else the 1-gallon
+// sprayer (Antapex and Gentrol; owner 2026-12-26). Null for an unticked line, one with a planned amount, one no row mixes in
+// any, or a unit that does not convert: only the low and out marks speak then.
+const NEED_TANKS = ['flowzone_4_gal', 'mist_blower_3_7_gal', 'bg_1_gal'].map((id) => ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === id));
+const rowMixesIn = (row, tank) => Boolean(row.sprayers?.some((key) => normalizeSprayerKey(key) === tank.id));
+function fullTankNeed(line, entries) {
   if (line.selected === false || line.planMix?.amount > 0) return null;
   const unit = line.product.inventory_unit;
-  const amounts = entryMixRateRows(entryForLine(line, entries))
-    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon && row.sprayers?.some((key) => normalizeSprayerKey(key) === BACKPACK.id))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * BACKPACK.gallons, row.perGallon.unit, unit))
+  const rows = entryMixRateRows(entryForLine(line, entries))
+    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon);
+  const tank = NEED_TANKS.find((candidate) => rows.some((row) => rowMixesIn(row, candidate)));
+  if (!tank) return null;
+  const amounts = rows.filter((row) => rowMixesIn(row, tank))
+    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
-  return amounts.length ? { amount: Math.min(...amounts), unit } : null;
+  return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }
 
-// need: what the visit takes, in the stock unit: the plan's amount, else one backpack. shortBy: the planned amount still to
-// order; a line short of a backpack orders no more than usual, since nothing is planned for it.
+// need: what the visit takes, in the stock unit: the plan's amount, else one full tank. shortBy: the planned amount still to
+// order; a line short of a tank orders no more than usual, since nothing is planned for it.
 function stockForLine(line) {
   const demandMix = line.selected !== false && line.planMix?.amount > 0 ? line.planMix : null;
   const inventory = buildProductInventorySnapshot(line.product, demandMix);
@@ -2607,7 +2604,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
+    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
@@ -2673,7 +2670,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
-    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...reference,
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...treatmentPick(facts), ...reference,
   };
 }
 
@@ -2999,7 +2996,7 @@ const MAX_VOL_QUAL_RE = /^(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?)(?:
 const MIN_VOL_QUAL_RE = /^(?:at\s+least|min(?:imum)?)(?:\s+of)?$/i;
 const APPROX_VOL_QUAL_RE = /^(?:about|approx(?:\.|imately)?|around|~)$/i;
 const roundDbPrecision = (v) => Math.round(Number(v) * 1000) / 1000;
-const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_gal', rig: 'rig_100_gal' };
+const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_7_gal', rig: 'rig_100_gal' };
 const normalizeSprayerKey = (key) => SPRAYER_KEY_ALIASES[key] || key;
 
 function planProtocolDefaultCarrier(plan) {
@@ -3313,7 +3310,7 @@ function attachFieldGuideWarnings(procedures, { blocks, catalog, products, spray
 
 const RIG_SPRAYER_MATCHERS = [
   { key: 'rig_100_gal', type: 'tank', minCap: 50, re: /\brig\b|truck|skid|100\s*gal|110\s*gal/ },
-  { key: 'mist_blower_3_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
+  { key: 'mist_blower_3_7_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
   { key: 'bg_1_gal', maxCap: 2, re: /b\s*&?\s*g|hand\s*pump|\b1\s*gal/ },
   { key: 'flowzone_4_gal', type: 'backpack', minCap: 3, re: /flowzone|backpack|\b4\s*gal/ },
 ];

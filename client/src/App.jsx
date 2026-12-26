@@ -527,6 +527,7 @@ const AdminCommercialProposalPage = lazyWithRetry(() => import('./pages/admin/Co
 const LawnReportViewPage = lazyWithRetry(() => import('./pages/LawnReportViewPage'));
 const PestReportViewPage = lazyWithRetry(() => import('./pages/PestReportViewPage'));
 const AdminAssessmentsHubPage = lazyWithRetry(() => import('./pages/admin/AssessmentsHubPage'));
+const TechEstimatesPage = lazyWithRetry(() => import('./pages/tech/TechEstimatesPage'));
 const TechWalkupEstimatePage = lazyWithRetry(() => import('./pages/tech/TechWalkupEstimatePage'));
 const AdminAdsPage = lazyWithRetry(() => import('./pages/admin/AdsPage'));
 const AdminSEOPage = lazyWithRetry(() => import('./pages/admin/SEOPage'));
@@ -748,22 +749,16 @@ export function ProtectedRoute({ children }) {
           <img
             src="/waves-logo.png"
             alt="Waves"
-            style={{ height: 64, display: 'block', margin: '0 auto 14px', animation: 'portalPulse 1.4s ease infinite' }}
+            style={{ height: 64, display: 'block', margin: '0 auto 14px' }}
           />
-          <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Loading your portal</div>
+          <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Opening your account</div>
           {/* Headline + logo only on a normal (fast) load — but while useAuth
               retries a transient failure, still tell the customer what's
               happening instead of an indefinite generic check. */}
           {error && (
-            <p style={{ fontSize: 14, color: '#475569', margin: '6px 0 0', lineHeight: 1.45 }}>{error}</p>
+            <p style={{ fontSize: 16, color: '#475569', margin: '6px 0 0', lineHeight: 1.45 }}>{error}</p>
           )}
         </div>
-        <style>{`
-          @keyframes portalPulse {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.04); opacity: 0.76; }
-          }
-        `}</style>
       </div>
     );
   }
@@ -777,8 +772,7 @@ export default function App() {
     <AuthProvider>
       <TechNavigationLock>
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <NativeLinkNavigator /><PublicFunnelTracking />
-        <AdminSafariShell />
+        <NativeLinkNavigator /><PublicFunnelTracking /><AdminSafariShell />
         <Suspense fallback={null}><InstallPrompt /></Suspense>
         <PortalUpdateBar />
         <BiometricGate>
@@ -964,6 +958,7 @@ export default function App() {
             <Route path="_design-system/flags" element={<Suspense fallback={<RouteFallback label="Loading flags..." />}><DesignSystemFlagsPage /></Suspense>} />
             {/* Unknown staff URLs stay in the admin shell instead of falling through to the customer login. */}
             <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
+            <Route path="walkup-estimate" element={<Suspense fallback={<RouteFallback label="Loading estimates…" />}><TechEstimatesPage /></Suspense>} />
             <Route path="walkup-estimate/:intakeId" element={<Suspense fallback={<RouteFallback label="Loading estimate…" />}><TechWalkupEstimatePage /></Suspense>} />
             <Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />
             <Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />

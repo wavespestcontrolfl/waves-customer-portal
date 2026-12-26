@@ -4,6 +4,7 @@ const router = express.Router();
 const { firstDeliveryOutcome, resolvedSendOutcome } = require('../services/invoice-send-outcome');
 const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { sendCharts } = require('../services/chart-window');
 const InvoiceService = require('../services/invoice');
 const InvoiceAttachments = require('../services/invoice-attachments');
 const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
@@ -566,6 +567,9 @@ async function saveBillingRecipientPreference(customerId, { email, name }) {
       .update(updates);
   });
 }
+
+// GET /charts?period=6m: the Dashboard tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/invoice-charts').invoiceCharts(period)));
 
 // GET /stats
 router.get('/stats', async (req, res, next) => {

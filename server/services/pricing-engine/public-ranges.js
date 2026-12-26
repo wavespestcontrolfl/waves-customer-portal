@@ -153,7 +153,13 @@ function exclusionPricingV2PublicCopy(b, bundlePct, bundleFloor, fullFloorText) 
     : `Package discounts (live terms): trapping+exclusion ${bundlePct(b.trapExclusion)}% (floor ${bundleFloor((b.trapExclusion || {}).floor)}). Trapping+sanitation ${bundlePct(b.trapSanitation)}% (floor ${bundleFloor((b.trapSanitation || {}).floor)}). Trapping+exclusion+sanitation ${bundlePct(b.fullRemediation)}% (floor ${fullFloorText} by sanitation tier).`;
   const twoStoryPct = v2 ? 50 : Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100);
   const waiverText = v2 ? 'on whole-home exclusion signed same day' : 'when bundled with rodent service';
-  const exclusionNotes = `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
+  const { standard, advancedRoofHigh } = constants.RODENT.exclusionV2.wireMeshPoints;
+  const twoStoryRoof = advancedRoofHigh * (1 + twoStoryPct / 100);
+  const { standard: spot } = require('./seal-spot-price').sealSpotRates({ standard, advancedRoofHigh }, 1, { wholeHome: false });
+  const pointText = spot === standard
+    ? `standard point $${Math.round(standard)}, advanced/roof point $${Math.round(advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home`
+    : `spot repair $${spot} a point, roof point on a two-story home $${Math.round(twoStoryRoof)}, tile roof points higher`;
+  const exclusionNotes = `Scope set by inspection findings; components price per unit (${pointText}, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
   return { rodentBundleTerms, exclusionNotes };
 }
 
@@ -284,7 +290,7 @@ function buildRows() {
       TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.map((features) => ({ lotSqFt, features }))),
       ({ lotSqFt, features }) => sp.priceMosquito({ footprint: MEDIAN_FOOTPRINT, lotSqFt, features }),
       (r) => (r.tiers || []).map((t) => t.perVisit)),
-    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by yard size and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
   }));
 
   add('wasp_hornet_removal', () => rangeRow({
@@ -612,23 +618,6 @@ function buildRows() {
     notes: 'Standalone turf-pest treatment (chinch bugs, sod webworms, armyworms, grubs); can be combined with a weed treatment.',
   }));
 
-  add('dethatching', () => rangeRow({
-    key: 'dethatching',
-    name: 'Lawn Dethatching Service',
-    unit: 'per job',
-    // Bermuda/Zoysia lawns with easy access and none/light cleanup — the
-    // typical auto-priced job; St. Augustine, heavier cleanup, and harder
-    // access price higher or are review-gated.
-    values: sweepValues(
-      TYPICAL_TURF.flatMap((sq) =>
-        ['bermuda', 'zoysia'].flatMap((grassType) =>
-          ['none', 'light'].map((cleanupLevel) => ({ sq, grassType, cleanupLevel })))),
-      ({ sq, grassType, cleanupLevel }) =>
-        sp.priceDethatching(sq, { grassType, cleanupLevel, thatchDepthInches: 1, access: 'easy' }),
-      (r) => (r.quoteRequired || r.requiresManualReview ? NaN : (r.price ?? r.estimatedPrice))),
-    notes: 'Bermuda and Zoysia lawns with easy access; moderate/heavy cleanup and harder access price higher. St. Augustine and large heavy-debris jobs are quoted after inspection.',
-  }));
-
   add('one_time_mosquito', () => rangeRow({
     key: 'one_time_mosquito',
     name: 'One-Time Mosquito Treatment',
@@ -665,11 +654,6 @@ function buildRows() {
         : 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
     });
   });
-
-  // top_dressing is deliberately NOT published (owner 2026-10-29): the engine
-  // formula is a floor that loses money on larger lawns, so every top dressing
-  // job is quote-only and the office prices it by hand. A published low/high
-  // would read as a price list. Same omission rule as rodent_plugging below.
 
   // Auto-priced residential shapes: a bare lot and a planted/treed property
   // (bed area + tree count + access) at a typical scope.
@@ -831,6 +815,8 @@ function gateSignature() {
     String(fg.turfPricingV2Live?.() === true),
     String(fg.palmPricingV2Live?.() === true),
     String(fg.exclusionPricingV2Live?.() === true),
+    String(fg.mosquitoPlanPricesLive() === true),
+    String(fg.sealSpotPrice175Live() === true),
   ].join('|');
 }
 

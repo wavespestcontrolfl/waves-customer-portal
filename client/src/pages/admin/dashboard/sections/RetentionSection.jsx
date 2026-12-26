@@ -1,9 +1,7 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  ChartCard,
   RetentionCohortGrid,
-  ReviewTrendChart,
   fmtInt,
   fmtMoney,
   fmtMoneyCompact,
@@ -11,8 +9,7 @@ import {
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile, signed } from "../KpiTile";
-import RecurringPlansToggleCard from "../RecurringPlansToggleCard";
-import ChurnParetoCard from "../ChurnParetoCard";
+import MonthlyDuesCards from "../MonthlyDuesCards";
 
 // New minus lost. `change` is missing when the read failed. Keeps its sign-based red; there is no default target.
 function NetTile({ change, lost, fmt, fmtSub = fmt, ...tile }) {
@@ -49,6 +46,12 @@ function ReportQualityTile({ reportEngagement }) {
   );
 }
 
+// From the 1-10 ratings customers give after a visit, not from Google. Hidden without a rating.
+function RatingTile({ quality }) {
+  if (quality?.ratedHighPct == null) return null;
+  return <KpiTile label="Rated 8 to 10" value={`${quality.ratedHighPct}%`} sub={`of ${fmtInt(quality.csatResponses)} ratings after a visit`} />;
+}
+
 function RetentionKpiTiles({ kpis, kpiTargets, kpiHistory, reportEngagement }) {
   const { momentum, retention } = kpis;
   const tile = { targets: kpiTargets, history: kpiHistory };
@@ -81,12 +84,13 @@ function RetentionKpiTiles({ kpis, kpiTargets, kpiHistory, reportEngagement }) {
         chart={{ kind: "gauge", value: retention.pct, max: 100 }}
       />
       <ReportQualityTile reportEngagement={reportEngagement} />
+      <RatingTile quality={kpis.quality} />
     </>
   );
 }
 
-// RETENTION: are customers staying? Net movement first, then why it moved, who stays by signup month, why they leave,
-// and what they say about us.
+// RETENTION: are customers staying? Net movement first, then monthly dues and who stays by signup month. Joined and left,
+// and why people leave, are in Customers; reviews are in Reviews.
 export default function RetentionSection({
   kpis,
   kpisLoading,
@@ -95,20 +99,12 @@ export default function RetentionSection({
   kpiHistory,
   mrrTrend,
   mrrBridge,
-  recurringPlansBridge,
-  churnReasons,
   cohort,
-  reviewTrend,
   reportEngagement,
   pending = {},
   onRetry,
 }) {
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
-  // From the 1-10 ratings customers give after a visit, not from Google.
-  const { ratedHighPct, csatResponses } = kpis?.quality || {};
-  const rated = ratedHighPct != null && (
-    <span className="text-14 text-ink-secondary">Rated 8 to 10: {ratedHighPct}% of {fmtInt(csatResponses)}</span>
-  );
   return (
     <DashboardSection id="retention" title="Retention">
       <div className="mb-4 md:mb-5">
@@ -119,8 +115,7 @@ export default function RetentionSection({
         </KpiStrip>
       </div>
 
-      <RecurringPlansToggleCard
-        recurringPlansBridge={recurringPlansBridge}
+      <MonthlyDuesCards
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
         pending={pending}
@@ -132,18 +127,6 @@ export default function RetentionSection({
           <RetentionCohortGrid cohorts={cohort?.cohorts} maxOffset={cohort?.maxOffset} />
         </DashboardFeed>
       </FoldCard>
-
-      <FoldCard title="Why customers leave" sub="by lost plan revenue · last 12 months">
-        <DashboardFeed {...feed("churnReasons", churnReasons, "churn reasons")}>
-          <ChurnParetoCard data={churnReasons} />
-        </DashboardFeed>
-      </FoldCard>
-
-      <ChartCard title="Reviews" sub={reviewTrend && `${reviewTrend.total ?? 0} reviews · ${reviewTrend.avgRating ?? "—"}★ avg`} action={rated}>
-        <DashboardFeed {...feed("reviewTrend", reviewTrend, "reviews")}>
-          <ReviewTrendChart trend={reviewTrend?.trend} />
-        </DashboardFeed>
-      </ChartCard>
     </DashboardSection>
   );
 }

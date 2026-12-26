@@ -533,7 +533,7 @@ describe('model-switchboard', () => {
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
     // SMS_TONE_REWRITE: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);

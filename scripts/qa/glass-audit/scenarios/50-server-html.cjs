@@ -27,7 +27,7 @@ const landing = [
   ['newsletter-invalid-link', 'GET /api/public/newsletter/confirm/:token (invalid)', 'Link expired or invalid'],
   ['newsletter-quiz-confirm', 'GET /api/public/newsletter/quiz/:token/:quizId/:answer (confirm form)', 'One tap to confirm'],
   ['newsletter-quiz-thanks', 'POST /api/public/newsletter/quiz/:token/:quizId/:answer (thank-you + book CTA)', "we've got you"],
-  ['newsletter-feedback-needs-work', 'GET /api/public/newsletter/feedback/:token/needs-work (checkbox form)', 'help us fix it'],
+  ['newsletter-feedback-needs-work', 'GET /api/public/newsletter/feedback/:token/needs-work (checkbox form)', 'What was missing'],
   ['newsletter-feedback-confirm', 'GET /api/public/newsletter/feedback/:token/:reaction (confirm form)', 'One tap to confirm'],
   ['newsletter-feedback-thanks', 'POST /api/public/newsletter/feedback/:token/needs-work (result)', 'straight talk'],
   ['newsletter-already-active', 'GET /api/public/newsletter/confirm/:token (already active)', 'already in'],

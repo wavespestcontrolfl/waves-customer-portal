@@ -157,7 +157,7 @@ const SYSTEM_ACCOUNTS = [
     account_type: 'asset',
     sub_type: 'fixed_asset',
     normal_balance: 'debit',
-    description: 'Capitalized spray rigs, pumps, dethatchers, and machinery',
+    description: 'Capitalized spray rigs, pumps, and machinery',
     sort_order: 1510,
   },
   {
@@ -304,7 +304,7 @@ const SYSTEM_ACCOUNTS = [
     normal_balance: 'credit',
     schedule_c_line: '1',
     form_1120s_line: '1a',
-    description: 'Fertilization, weed control, tree & shrub care, dethatching, and topdressing',
+    description: 'Fertilization, weed control, and tree & shrub care',
     sort_order: 4020,
   },
   {

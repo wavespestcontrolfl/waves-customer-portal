@@ -167,7 +167,7 @@ it('History re-reads campaigns when it opens, so a draft saved since the last re
   expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
 });
 
-it.each(['/admin/newsletter', '/admin/newsletter?tab=dashboard'])('%s opens History, without the three figures that sat above it', async (link) => {
+it('opens History, without the three figures that sat above it', async () => {
   localStorage.setItem('waves_admin_token', 'fixture');
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const path = String(url).split('?')[0];
@@ -179,7 +179,7 @@ it.each(['/admin/newsletter', '/admin/newsletter?tab=dashboard'])('%s opens Hist
     }
     return response({});
   }));
-  render(<MemoryRouter initialEntries={[link]}><NewsletterPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/newsletter']}><NewsletterPage /></MemoryRouter>);
   await screen.findAllByText('Synthetic weekly issue');
   expect(screen.getAllByText('Synthetic weekly issue')).toHaveLength(2);
   for (const gone of ['Last open rate', 'most recent send', 'queued sends', 'active list']) {

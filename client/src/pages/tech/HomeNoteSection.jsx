@@ -15,6 +15,7 @@ import useSendWhenSpoken from '../../hooks/useSendWhenSpoken';
 import AskBarTools from '../../components/admin/AskBarTools';
 import { WavesFace } from '../../components/WavesIcons';
 import DictationButton from '../../components/tech/DictationButton';
+import { swipeHold } from '../../components/admin/PageSwipe';
 import HomeNotePhotos, { useHomePhotos } from './HomeNotePhotos';
 import { HOME_NOTE_MAX as MAX, underNote, visitNotePath } from '../../lib/home-note';
 
@@ -315,7 +316,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
 
   if (!request || !route || load.status === 'none') return load.message ? <p style={lineStyle}>{load.message}</p> : null;
   return (
-    <div data-testid="home-note-section">
+    <div data-testid="home-note-section" {...swipeHold(pin)}>
       <div style={labelStyle}>About this home</div>
       {load.status === 'loading' && <p style={lineStyle}>Loading…</p>}
       {load.status === 'error' && (

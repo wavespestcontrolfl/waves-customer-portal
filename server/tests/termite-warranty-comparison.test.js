@@ -264,6 +264,7 @@ describe('PDF renders', () => {
     });
     const pdf = await renderTermiteComparisonPdf({
       ...data,
+      bondOptions: [{ label: '1-year', perApp: 45 }, { label: '5-year', perApp: 35 }],
       address: '123 Example Way, Bradenton, FL',
       estimateUrl: 'https://portal.wavespestcontrol.com/estimate/test-token',
     }).finally(() => textSpy.mockRestore());
@@ -272,6 +273,9 @@ describe('PDF renders', () => {
     // Masthead + footer print the Luxe Ave office, never the dropped 9040 Town Center Pkwy line.
     expect(drawn.join('\n')).toContain(WAVES_ADDRESS_LINE);
     expect(drawn.join('\n')).not.toContain('Town Center');
+    // Owner 2026-12-26: no $250 transfer fee; the bond states its own transfer terms.
+    expect(drawn.join('\n')).toContain('Transferable to a new homeowner after a transfer inspection, as written in your signed bond');
+    expect(drawn.join('\n')).not.toMatch(/\$250 \+|transfer fee/i);
 
     const noBonds = await renderTermiteComparisonPdf({
       ...data,

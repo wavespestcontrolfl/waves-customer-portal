@@ -598,7 +598,7 @@ describe('route wiring contracts', () => {
     const fenceAt = emailSource.indexOf('!== preSendReentryRev) return false;');
     const sealStampAt = emailSource.indexOf("jsonb_build_object('${REENTRY_SEND_SEAL_KEY}', to_jsonb(?::text))");
     const deferAt = emailSource.indexOf("error: 'Re-entry guidance corrected during render — deferring send', retryable: true");
-    const dispatchAt = emailSource.indexOf('EmailTemplateLibrary.sendTemplate(', captureAt);
+    const dispatchAt = emailSource.indexOf('...meet }).sendTemplate({', captureAt);
     // …and released however dispatch ends, with the PATCH-side TTL as the
     // crash guard.
     const sealClearAt = emailSource.indexOf("- '${REENTRY_SEND_SEAL_KEY}'", dispatchAt);

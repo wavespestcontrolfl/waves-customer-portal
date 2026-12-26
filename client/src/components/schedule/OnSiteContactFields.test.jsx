@@ -35,7 +35,7 @@ describe('OnSiteContactFields', () => {
 
     render(<Harness savedContacts={saved} />);
     expect(screen.queryByTestId('test-onsite-section')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /\+ Add on-site contact/i }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Contact' }));
 
     expect(screen.getByTestId('test-onsite-section')).toBeInTheDocument();
     expect(screen.getByText(/Single visit only\. Saving never texts this person\./i)).toBeInTheDocument();

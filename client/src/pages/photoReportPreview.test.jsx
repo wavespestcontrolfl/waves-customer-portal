@@ -96,7 +96,7 @@ describe.each(['lawn', 'pest'])('%s report page — staff preview', (type) => {
     expect(await screen.findByText('No preview for this assessment')).toBeInTheDocument();
     expect(screen.getByText(reason)).toBeInTheDocument();
     // Not the customer's "link expired" card, and no trip to the sign-in.
-    expect(screen.queryByText(/isn't available/i)).toBeNull();
+    expect(screen.queryByText(/can.t find that report/i)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
 

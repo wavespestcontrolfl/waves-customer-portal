@@ -16,6 +16,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: false, known: true })),
 }));
 import { ensureStackingFresh, useDiscountStackingState } from '../../hooks/useDiscountStacking';
+import { pickDiscount } from './pickDiscount.testutil';
 import CreateAppointmentModal, {
   newCallerBookBlockReason, saveFormMoved, wdoLineHintText, wdoQuoteAnswer, wdoQuoteBody, wdoQuoteQuery, wdoSubmitGate,
 } from './CreateAppointmentModal.jsx';
@@ -185,7 +186,7 @@ function installFetch({ quote, save = () => json({ id: 'appt-1' }), catalog = [W
 }
 
 async function addLine(search, name) {
-  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
   const box = screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service');
   fireEvent.change(box, { target: { value: search } });
   fireEvent.click(await screen.findByRole('button', { name }));
@@ -417,8 +418,7 @@ describe('a WDO line in the modal', () => {
     // stacking stores part of that price on the line, and the WDO filing reads it as paid).
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } });
     await waitFor(() => expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`));
-    fireEvent.focus(screen.getByLabelText(/Search discounts for One-Time Pest/));
-    fireEvent.click(await screen.findByRole('button', { name: /Free add-on/ }));
+    await pickDiscount(/Discount for One-Time Pest/, /Free add-on/);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove discount' })).toBeTruthy());
     expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`);
     expect(quoteCalls(fetcher).at(-1)).toEqual({ customerId: 'customer-a', withOtherLines: '1' });

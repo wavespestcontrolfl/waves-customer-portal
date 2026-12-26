@@ -1390,7 +1390,7 @@ const VISIT_FACTS_CONTRACT = {
 
   lawn: {
     label: 'Lawn care (recurring programs + basic-form one-time lawn add-ons)',
-    catalogKeys: ['lawn_care_6week', 'lawn_care_monthly', 'lawn_care_quarterly', 'lawn_care_recurring', 'dethatching', 'plugging', 'top_dressing'],
+    catalogKeys: ['lawn_care_6week', 'lawn_care_monthly', 'lawn_care_quarterly', 'lawn_care_recurring', 'plugging'],
     voiceFill: true,
     facts: [
       ...genericCompletionFacts(),
@@ -1777,7 +1777,7 @@ const VISIT_FACTS_CONTRACT = {
   one_time_lawn_treatment: {
     label: 'One-time lawn treatment (typed one_time_lawn_treatment form, outside the recurring WaveGuard flow)',
     typedForm: 'one_time_lawn_treatment',
-    catalogKeys: ['lawn_care_one_time', 'lawn_pest_knockdown', 'lawn_re_service'],
+    catalogKeys: [...require('./one-time-lawn-names').ONE_TIME_LAWN_KEYS, 'lawn_re_service'],
     voiceFill: true,
     facts: [
       ...typedFormFacts('one_time_lawn_treatment'),

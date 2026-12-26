@@ -278,11 +278,17 @@ function keyFromName(name) {
   return slugKey(value);
 }
 
-function mosquitoCogs(program, addOns = {}) {
+// A home plan's visits take turns between products (services/mosquito-rotation.js), so each plan has its own list, by visits a year.
+const MOSQUITO_PLAN_LISTS = { 9: 'Mosquito Treatment - Seasonal Plan', 12: 'Mosquito Treatment - Monthly Plan' };
+
+// `plan.identity` is the line's service key and name, `plan.visits` its visits a year. Only a 9 or 12-visit home plan reads a plan
+// list; a one-time, commercial, misting or unrecognized line costs the PolyZone + Tekko Pro tank.
+function mosquitoCogs(program, addOns = {}, plan = {}) {
   const raw = String(program || '').toLowerCase();
+  const planList = /commercial|misting|one[-_ ]?time/i.test(plan.identity) ? null : MOSQUITO_PLAN_LISTS[plan.visits];
   const serviceTypes = raw.includes('precision') || raw.includes('scion') || raw.includes('residual')
     ? ['Mosquito Treatment - Precision Barrier', 'Mosquito Treatment - IGR']
-    : ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'];
+    : [planList || SERVICE_MAP.mosquito.serviceTypes].flat();
   const serviceTypeFixedMultipliers = {};
   const stationCount = Number(addOns.stationCount || 0);
   const dunkCount = Number(addOns.dunkCount || 0);
@@ -551,10 +557,10 @@ function normalizeRecurringLines(result) {
       const selectedMosquito = Array.isArray(result?.results?.mq)
         ? result.results.mq[mqMeta.ri ?? 1]
         : null;
-      const cogs = mosquitoCogs(mqMeta.program, mqMeta.addOns || {});
+      line.visitsPerYear = Number(selectedMosquito?.v || 0) || line.visitsPerYear;
+      const cogs = mosquitoCogs(mqMeta.program, mqMeta.addOns || {}, { identity: [svc.service, svc.name].join(' '), visits: line.visitsPerYear });
       line.cogsServiceTypes = cogs.serviceTypes;
       line.cogsServiceTypeFixedMultipliers = cogs.serviceTypeFixedMultipliers;
-      line.visitsPerYear = Number(selectedMosquito?.v || 0) || undefined;
     }
     const quoted = quotedFieldsFrom(svc);
     if (quoted) line.quoted = quoted;
@@ -952,7 +958,7 @@ function normalizeEngineLineItems(result, { emitInitialFee = true, initialFeeOve
     // mosquitoCogs overrides their per-visit COGS misses the hardware
     // (GH codex P1; mirrors normalizeRecurringLines' mosquito branch).
     const mosquitoExtras = /mosquito/.test(String(serviceKey))
-      ? mosquitoCogs(item.program ?? item.selectedProgram ?? item.tier, item.addOns || {})
+      ? mosquitoCogs(item.program ?? item.selectedProgram ?? item.tier, item.addOns || {}, { identity: [item.service, item.name].join(' '), visits: visitsPerYear })
       : null;
     // Hybrid engine lines (termite bait) carry a one-time installation
     // beside the recurring monitoring — the canonical mapper emits it as
@@ -1449,6 +1455,7 @@ module.exports = {
   // Exported for regression tests (turf must map to lawn_care, not fall through
   // to an unmapped key that trips a false "Missing COGS" warning).
   SERVICE_MAP,
+  MOSQUITO_PLAN_LISTS,
   keyFromName,
   normalizeRecurringLines,
   normalizeOneTimeLines,

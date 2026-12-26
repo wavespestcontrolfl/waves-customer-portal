@@ -12,6 +12,7 @@ const { renderPrepGuidePdf } = require('../services/pdf/prep-guide-pdf');
 const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
 const { buildWdoReportPDFBuffer } = require('../services/pdf/wdo-report-pdf');
 const { buildContractPDFBuffer } = require('../services/pdf/contract-pdf');
+const { messagePage } = require('../utils/message-page');
 const { renderConfirmPage } = require('../routes/public-newsletter');
 
 describe('PR 2 server HTML, PDFs, compliance docs & Apple Wallet audit regressions', () => {
@@ -22,8 +23,9 @@ describe('PR 2 server HTML, PDFs, compliance docs & Apple Wallet audit regressio
     expect(src).toContain('function safeJsonForScript(');
     expect(src).toContain("const escHtml = (v) =>");
     expect(src).toContain("escHtml(s.slotId)");
-    expect(src).toContain("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Estimate Expired");
-    expect(src).toContain("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Estimate Not Found");
+    const page = messagePage({ title: 'Estimate Expired', heading: 'This estimate has expired', body: '' });
+    expect(page).toContain('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Expired');
+    expect(page).toContain('<meta name="robots" content="noindex">');
     expect(src).toContain(".set('X-Robots-Tag', 'noindex')");
     expect(src).toContain('sendEstimatePageHtml(res, renderEstimateNotFoundPage(), 404)');
     expect(src).toContain('renderExpiredPage({');

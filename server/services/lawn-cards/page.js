@@ -53,16 +53,19 @@ function visitLines(contract) {
 function sodTimeline(sod, cards) {
   const holds = holdsFor(sod, cards.assessed_on, cards.grass);
   if (!holds?.active) return null;
+  const treated = TRACKS.has(cards.grass);
   const feeding = holds.fertilizer.held || holds.fertilizerKeepOff.on
     ? ` No fertilizer on the new sod before ${dayOf(holds.fertilizer.until || holds.fertilizerKeepOff.until, cards.assessed_on)}.`
     : '';
+  // A first visit alone is no timeline: the findings already say what we check.
+  if (!treated && !feeding) return null;
   return {
     based_on: `Based on sod laid about ${dayOf(holds.sodLaidOn, cards.assessed_on)}. These dates move if that one is off.${holds.covers === 'part' ? ' They are for the new sod only.' : ''}`,
     steps: [
       { when: 'Now', what: 'First visit', note: `We check the roots and soil, and look for insects.${feeding}` },
       // No weed date for a grass our program does not treat, or one we do not know.
-      ...(TRACKS.has(cards.grass) ? [weedKillerTile(holds.weedKiller, cards.assessed_on)] : []),
-      ...(TRACKS.has(cards.grass) && holds.preEmergent.held ? [{ when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] : []),
+      ...(treated ? [weedKillerTile(holds.weedKiller, cards.assessed_on)] : []),
+      ...(treated && holds.preEmergent.held ? [{ when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] : []),
     ],
   };
 }

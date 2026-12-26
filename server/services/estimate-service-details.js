@@ -124,7 +124,7 @@ const SERVICE_DETAILS_COPY = {
         // (services/sms-company-facts.js, the same rule for Waves AI).
         ['Interior service', 'Your first visit includes an inside spray; after that, inside whenever you ask. Someone home or access needed. Exterior-only plans: ask the office to add it.'],
         ['Re-service', 'Unlimited, no charge, for covered pests between visits'],
-        ['Guarantee', 'Money-back guarantee on recurring plans'],
+        ['Guarantee', '90-day money-back guarantee on recurring plans'],
         ['Separate services', 'German-roach cleanouts, fleas, bed bugs, rodents, wildlife, turf insect programs'],
       ],
       note: 'Product selection follows the inspection and the label \u2014 not every product is used at every home or every visit. Your estimate and service agreement control the plan.',
@@ -195,7 +195,7 @@ const SERVICE_DETAILS_COPY = {
         ['Every visit', 'Adult-mosquito treatment in resting zones + inspection of accessible on-property water sources'],
         ['Larval control', 'EPA-registered larvicide or growth regulator applied only to eligible, label-approved sites within your covered area; Bti dunks and mosquito stations when your estimate includes them'],
         ['Re-service', 'No-charge re-service for qualifying mosquito activity between visits'],
-        ['Guarantee', 'Money-back guarantee on recurring plans'],
+        ['Guarantee', '90-day money-back guarantee on recurring plans'],
       ],
       note: 'This is a population-reduction program — not a promise of zero mosquitoes, zero bites, or disease prevention. Your estimate and service agreement control the plan.',
     },
@@ -272,7 +272,7 @@ const SERVICE_DETAILS_COPY = {
       ],
       closing: 'We will never tell you a pesticide is “100% safe” — no honest company can, and the EPA does not permit that claim for any product. What we can show you is every choice made to minimize exposure, and the paper trail to verify it — our technicians treat their own homes with the same products and the same rules.',
     },
-    ctaMicro: 'Month-to-month plan \u00b7 No-charge re-service for qualifying mosquito activity \u00b7 Money-back guarantee',
+    ctaMicro: 'Month-to-month plan \u00b7 No-charge re-service for qualifying mosquito activity \u00b7 90-day money-back guarantee',
     illustrations: ['treatment_notice'],
   },
   termite_bait: {
@@ -309,7 +309,7 @@ const SERVICE_DETAILS_COPY = {
         // customers at a selector that is intentionally absent (codex #2915
         // r1). Env read at request time via the row filter below.
         ['Bond term options', '1-, 5-, or 10-year warranty bond — pick the term on your estimate, priced per application', { requiresTermiteBondGate: true }],
-        ['Transferable', 'Yes \u2014 to a new homeowner ($250 + transfer inspection)'],
+        ['Transferable', 'Yes \u2014 to a new homeowner, after a transfer inspection and a new signed agreement'],
         // Station ownership (owner 2026-07-26): the guide ships to BOTH
         // purchase and rental customers, and the purchase copy below makes
         // hard promises ("they stay your property", "nobody digs them up")
@@ -352,7 +352,7 @@ const SERVICE_DETAILS_COPY = {
         // application, never as a monthly/annual subscription. True for
         // manually-scheduled bonds today and the estimate selector when
         // GATE_TERMITE_BOND_OPTION is live.
-        a: 'You choose a 1-, 5-, or 10-year term, priced per application on the same quarterly station check — longer terms lock a lower per-application rate, fixed for the term you pick. Your agreement is transferable to a new homeowner with a transfer inspection and a $250 transfer fee, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
+        a: 'You choose a 1-, 5-, or 10-year term, priced per application on the same quarterly station check — longer terms lock a lower per-application rate, fixed for the term you pick. Your agreement is transferable to a new homeowner with a transfer inspection and their signature on our current agreement, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
       },
       {
         ownership: 'own',
@@ -411,7 +411,7 @@ const SERVICE_DETAILS_COPY = {
         'The active ingredient is highly toxic to aquatic invertebrates, so stations are never positioned where moving water could carry bait into ponds, streams, or other water containing aquatic life — an explicit label requirement we plan placements around.',
         'Waves Pest Control, LLC operates under Florida pest-control business license JB351547, and every check is documented in your service report — the record of what was inspected, found, and done at your home.',
       ],
-      closing: 'No pesticide should ever be described as risk-free or \u201c100% safe\u201d — no honest company will tell you that, and the EPA does not permit the claim. What we can show you is a below-grade, contained, condition-monitored system with a full paper trail — the same system our technicians choose for their own homes.',
+      closing: 'No pesticide should ever be described as risk-free or \u201c100% safe\u201d — no honest company will tell you that, and the EPA does not permit the claim. What we can show you is a below-grade, contained, condition-monitored system with a full paper trail.',
     },
     // Termite-specific documentation bullets (external review): the report
     // records presence OR absence, station-level detail, and the agreement
@@ -445,7 +445,7 @@ const SERVICE_DETAILS_COPY = {
           ['Standard station checks', '1 standalone annual inspection per year (+ quick visual checks during bundled pest visits)'],
           ['Required for coverage', 'Annual inspection + current payments'],
           ['Retreatment', 'As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair'],
-          ['Transferable', 'Yes \u2014 to a new homeowner ($250 + transfer inspection)'],
+          ['Transferable', 'Yes \u2014 to a new homeowner, after a transfer inspection and a new signed agreement'],
           ['Station ownership', 'Waves-owned \u2014 installed and maintained as part of your annual protection program'],
         ],
         note: 'Your signed termite agreement controls the covered structures, covered organisms, warranty type, renewal, limitations, and exclusions — this guide explains how the program works.',
@@ -474,7 +474,7 @@ const SERVICE_DETAILS_COPY = {
         },
         {
           q: 'What are the term options, and what happens if I sell the house?',
-          a: 'Your annual protection agreement renews yearly and is transferable to a new homeowner with a transfer inspection and a $250 transfer fee, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
+          a: 'Your annual protection agreement renews yearly and is transferable to a new homeowner with a transfer inspection and their signature on our current agreement, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
         },
         {
           q: 'Do I own the bait stations, or am I renting them?',
@@ -568,7 +568,7 @@ const SERVICE_DETAILS_COPY = {
         treatmentOnly: true,
         bullets: [
           'Mow at least 2 days before if mowing is due, and wait 2 days after. Why: weed sprays need leaf surface to soak in, and their labels ask for two uncut days on each side.',
-          'Sprinklers off the night before a treatment visit. Why: we treat a dry lawn; wet grass dilutes liquids and granules stick to the blade instead of reaching the soil. Plugging and top dressing are the exceptions: follow their own watering steps below.',
+          'Sprinklers off the night before a treatment visit. Why: we treat a dry lawn; wet grass dilutes liquids and granules stick to the blade instead of reaching the soil. Plugging is the exception: follow its own watering steps below.',
           'Clear the lawn: toys, hoses, furniture, pet bowls, pet waste. Unlock gates. Pets and kids inside during the application.',
           'Tell us what changed: new sod, a new dog, a sprinkler repair, a brown patch that showed up this week. Text a photo. Why: the visit starts from your lawn’s history, and a change we don’t know about is a diagnosis we get wrong.',
         ],
@@ -675,25 +675,6 @@ const SERVICE_DETAILS_COPY = {
         ],
       },
       {
-        heading: 'Dethatching (power dethatching, not raking)',
-        level: 2,
-        bullets: [
-          'Before: mow short the day before. Sprinklers off for 24 hours. Mark sprinkler heads, drip lines, and invisible-fence wire. Why: dry thatch lifts, wet thatch smears; the machine finds anything you don’t mark.',
-          'After: the lawn looks rough for 2–3 weeks. That’s expected. Water and, in season, feed within a week; this is the best moment for top dressing or plugging thin spots.',
-          'When: in the grass’s active growth window so it recovers. We pick the date.',
-          'Why: more than ½ inch of thatch blocks water and fertilizer from the soil and shelters chinch bugs and fungus.',
-        ],
-      },
-      {
-        heading: 'Top dressing (sand)',
-        level: 2,
-        bullets: [
-          'Before: mow low the day before. Water the night before. Clear the lawn.',
-          'After: keep foot traffic off for 2 days. Water lightly to settle the sand. Mow when the grass is through it. Rake high spots if we ask.',
-          'Why: a thin sand layer levels ruts and speeds thatch breakdown; it works best right after dethatching.',
-        ],
-      },
-      {
         heading: 'Summer fertilizer rules (June 1 – September 30; North Port from April 1)',
         scope: 'recurring',
         paragraphs: ['Manatee, Sarasota, and Charlotte counties and the City of Bradenton restrict nitrogen and phosphorus lawn fertilizer from June 1 through September 30. The City of North Port starts earlier: April 1 through September 30. Your address decides which ordinance applies. Summer visits still run the full inspection, insect and disease work, and weed control where label limits allow, with micronutrients for color where your ordinance allows them. Your lawn is not skipped, and we won’t break the ordinance for you.'],
@@ -723,11 +704,11 @@ const SERVICE_DETAILS_COPY = {
         'Irrigation diagnosis and repair',
         'Sod installation and aeration',
         'Flowerbed weed control, and tree and shrub care',
-        'Plugging, dethatching, and top dressing are quoted separately',
+        'Plugging is quoted separately',
       ],
     },
     // One-time variant (lawnScope 'one_time': the estimate's only lawn work is
-    // a one_time_lawn / plugging / dethatching / top_dressing row). Replaces
+    // a one_time_lawn / plugging row). Replaces
     // the program box and responsibilities, and drops the recurring program
     // walkthrough (included + process) and every scope:'recurring' entry, so
     // a one-time customer is never promised visits, re-service, or a program.
@@ -756,7 +737,7 @@ const SERVICE_DETAILS_COPY = {
         rows: [
           ['Service', 'The one-time lawn work named on your estimate. No recurring schedule'],
           ['Built for your grass', 'We confirm the grass before anything goes down, because a product or method that helps one grass can injure another'],
-          ['Your part', 'The prep and aftercare below. Plugging, dethatching, and top dressing each have their own before-and-after steps under Special situations'],
+          ['Your part', 'The prep and aftercare below. Plugging has its own before-and-after steps under Special situations'],
           ['Documentation', 'A service report: findings, photos, any products applied, and watering and mowing instructions'],
         ],
         note: 'Your estimate controls scope and terms; only the work it lists is included.',
@@ -1157,8 +1138,8 @@ function resolveSections(sections, { lawnScope, bermuda, mechanicalOnly = false 
 
 // options.lawnScope: 'one_time' when the estimate's only lawn work is a
 // one-time lawn row (the route decides); anything else is the recurring guide.
-// options.mechanicalOnly (one-time only): every one-time lawn row is plugging,
-// dethatching, or top dressing — work that applies no product — so the guide
+// options.mechanicalOnly (one-time only): every one-time lawn row is plugging
+// — work that applies no product — so the guide
 // carries no product images and no "Products we may use" section.
 function estimateTermitePlan(estimate = {}) {
   const raw = estimate && estimate.estimate_data;

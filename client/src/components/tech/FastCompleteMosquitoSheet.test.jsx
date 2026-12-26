@@ -8,7 +8,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { dropProduct, openLine } from './productLinesTestKit';
+import { amountIn, dropProduct, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
 import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
@@ -63,14 +63,13 @@ test('a plan visit asks nothing; amounts come from the yard and nothing read is 
   expect(closeouts.validateSpecialtyAreas('mosquito_monthly', [...sent.areasServiced, ...sent.products.map((row) => row.applicationArea)])).toBeNull();
 });
 
-test('the bifenthrin visit of a plan: one product, sized as an estimate until the tech types the gallons', async () => {
+test('the bifenthrin visit of a plan: one product, sized from an estimate until the tech taps the gallons', async () => {
   const { body } = await open({ products: [...PRODUCTS, { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'insecticide' }], mix: 'bifenthrin', yardSqft: 1600, yardEstimated: true });
-  expect(page()).toContain('1.6 fl oz · Estimate');
+  expect(page()).toContain('1.6 gal · 1.6 fl oz');
+  expect(page()).toContain('Square feet to spray (estimate)');
   expect(screen.queryByRole('group', { name: 'Tekko Pro IGR' })).toBeNull();
-  tap(/^LESCO Crosscheck Plus/);
-  type('Gallons sprayed', '2');
-  expect(page()).toContain('2 fl oz');
-  expect(page()).not.toContain('Estimate');
+  tapGallons('LESCO Crosscheck Plus', '2');
+  expect(page()).toContain('2 gal · 2 fl oz');
   note('Sprayed the shrubs.');
   await finish();
   expect(body().products.map((row) => [row.productId, row.totalAmount, row.rate, row.sprayedGallons])).toEqual([['cross', 2, 1, 2]]);
@@ -87,21 +86,19 @@ test('a visit with no spray says why and completes with nothing applied', async 
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
   const { body } = await open({ typed: true });
   note('Standing water by the shed.');
-  tap(/Summit Mosquito Dunk/);
-  // An optional extra: a tap on its open line takes it off, so it has no "Didn't use".
-  expect(within(openLine('Summit Mosquito Dunk Tablets')).queryByRole('button', { name: /Didn.t use/ })).toBeNull();
-  tap(/^Summit Mosquito Dunk/);
-  expect(screen.queryByLabelText('Dunks')).toBeNull();
-  tap(/^Summit Mosquito Dunk/);
-  tap(/^Suspend Polyzone/);
-  type('Gallons sprayed', '');
+  // Off until it is tapped, and one more tap takes it off again.
+  const DUNKS = 'Summit Mosquito Dunk Tablets';
+  expect(productLine(DUNKS).textContent).toContain('Not used');
+  tapProduct(DUNKS);
+  tapProduct(DUNKS);
+  expect(within(productLine(DUNKS)).queryByLabelText('How much?')).toBeNull();
+  tapProduct(DUNKS);
+  tapGallons('Suspend Polyzone', 'Other');
   expect(page()).toContain('How many gallons did you spray?');
-  type('Gallons sprayed', '2');
-  expect(page()).not.toContain('From the property');
-  tap(/^Summit Mosquito Dunk/);
-  type('Dunks', '0');
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: '2' } });
+  fireEvent.change(amountIn(productLine(DUNKS)), { target: { value: '0' } });
   expect(page()).toContain('How many dunks did you use?');
-  type('Dunks', '2');
+  fireEvent.change(amountIn(productLine(DUNKS)), { target: { value: '2' } });
   await finish();
   const { products, structuredFindings } = body();
   expect(products.map((row) => [row.productId, row.totalAmount, row.amountUnit, row.areaValue])).toEqual([['poly', 2.2, 'fl_oz', undefined], ['tekko', 2, 'fl_oz', undefined], ['dunk', 2, 'each', undefined]]);
@@ -127,10 +124,32 @@ test('a plan visit whose note says nothing about water is one the server accepts
   expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: [], actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
 });
 
-test('with no size the tech types the gallons; a visit with no spray needs none', async () => {
+test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', async () => {
+  const { body } = await open();
+  tapGallons('Suspend Polyzone', '3.7');
+  expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
+  expect(productLine('Tekko Pro IGR').textContent).toContain('3.7 gal · 3.7 fl oz');
+  // Another size moves the plan, not the gallons tapped.
+  type('Square feet to spray', '3000');
+  expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
+  await finish();
+  expect(body().products.map((row) => [row.totalAmount, row.rate, row.sprayedGallons, row.areaValue])).toEqual([[4.07, 1.1, 3.7, undefined], [3.7, 1, 3.7, undefined]]);
+});
+
+test('another size changes the planned tank, and an amount can be tapped and changed on its own', async () => {
+  const { body } = await open();
+  type('Square feet to spray', '3000');
+  expect(productLine('Suspend Polyzone').textContent).toContain('2 gal · 2.2 fl oz');
+  fireEvent.change(amountIn(productLine('Tekko Pro IGR')), { target: { value: '1.5' } });
+  await finish();
+  expect(body().products.map((row) => [row.totalAmount, row.areaValue])).toEqual([[2.2, 3000], [1.5, undefined]]);
+});
+
+test('with no size the tech taps the gallons; a visit with no spray needs none', async () => {
   const { body } = await open({ yardSqft: null });
   expect(page()).toContain('How many gallons did you spray?');
-  expect(within(openLine('Suspend Polyzone')).getByLabelText('Gallons sprayed').value).toBe('');
+  tapGallons('Suspend Polyzone', '1');
+  expect(page()).not.toContain('How many gallons did you spray?');
   dropProduct('Suspend Polyzone');
   dropProduct('Tekko Pro IGR');
   await finish();

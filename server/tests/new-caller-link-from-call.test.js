@@ -108,6 +108,21 @@ describe('the agent links the office visit after the call checkpoint', () => {
     ]));
   });
 
+  test('the linked visit gets the same-day fee note, and a failed note holds up neither the link nor the texts', async () => {
+    const note = jest.spyOn(require('../services/phone-same-day-fee'), 'noteFeeOnStaffVisit');
+    try {
+      for (const answer of [async (_conn, row) => row, async () => { throw new Error('synthetic'); }]) {
+        note.mockImplementationOnce(answer);
+        newCallerVisit.linkNewCallerVisit.mockResolvedValueOnce({ visit: linkedVisit() });
+        const conn = fakeConn({ visit: officeVisit(), call: { customer_id: CUSTOMER_ID }, customer: PAT });
+        const call = { ...CALL, created_at: '2031-03-07T15:00:00Z' };
+        await expect(linkOfficeVisitFromCall({ call, procToken: 'tok-1', text: TEXT_OK, conn })).resolves.toMatchObject({ outcome: 'linked', remindersArmed: true, confirmationSent: true });
+        expect(note).toHaveBeenLastCalledWith(conn, linkedVisit(), expect.objectContaining({ call }));
+      }
+      expect(note).toHaveBeenCalledTimes(2);
+    } finally { note.mockRestore(); }
+  });
+
   test('a pass that lost its claim links nothing and rings nothing', async () => {
     const conn = fakeConn({ visit: officeVisit(), call: undefined });
     await expect(linkOfficeVisitFromCall({ call: CALL, procToken: 'tok-1', conn })).resolves.toEqual({ outcome: 'claim_lost' });

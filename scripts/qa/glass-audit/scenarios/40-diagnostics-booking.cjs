@@ -244,7 +244,7 @@ const bookingInteractions = [
       const input = page.getByPlaceholder('Start typing your address');
       await input.fill(BOOKING_ADDRESS);
       await page.getByRole('button', { name: /Find my best times/ }).click();
-      await page.getByText(/Tap a time/).first().waitFor();
+      await page.getByText(/Look for another time/).first().waitFor();
     },
   },
   {
@@ -423,7 +423,7 @@ module.exports = [
       // Interactions are scoped to the populated state: the error card has no
       // quote form, so a scenario-level interaction would time out there.
       { name: 'default', interactions: lawnInteractions },
-      { name: 'error', handle: serverError, ready: 'load that lawn report' },
+      { name: 'error', handle: serverError, ready: 'load your report' },
     ],
   },
   {
@@ -432,7 +432,7 @@ module.exports = [
     notes: 'PestReportViewPage renders no photos either; `photos` is carried for shape parity. Book-now CTA is an external marketing URL (no fetch).',
     states: [
       { name: 'default' },
-      { name: 'error', handle: serverError, ready: 'load that pest report' },
+      { name: 'error', handle: serverError, ready: 'load your report' },
     ],
   },
   {
@@ -442,12 +442,12 @@ module.exports = [
     states: [{ name: 'step-1' }],
     interactions: bookingInteractions,
   },
-  errorScenario({ id: 'estimate-404', route: '/estimate/:token', url: `/estimate/${hexToken(64, 61)}`, notFoundText: 'Estimate unavailable', loadErrorText: 'load that estimate' }),
-  errorScenario({ id: 'report-404', route: '/report/:token', url: `/report/${hexToken(32, 62)}`, notFoundText: 'Report unavailable', loadErrorText: 'load that service report' }),
-  errorScenario({ id: 'track-404', route: '/track/:token', url: `/track/${hexToken(64, 63)}`, notFoundText: 'Tracking link unavailable', loadErrorText: 'load your tracker' }),
-  errorScenario({ id: 'reschedule-404', route: '/reschedule/:token', url: `/reschedule/${hexToken(64, 64)}`, notFoundText: 'find that appointment', loadErrorText: 'load that appointment' }),
-  errorScenario({ id: 'secure-404', route: '/secure/:token', url: `/secure/${hexToken(64, 65)}`, notFoundText: 'find that link', loadErrorText: 'css:[data-glass="card"], h1' }),
-  errorScenario({ id: 'pay-404', route: '/pay/:token', url: `/pay/${hexToken(64, 66)}`, notFoundText: 'find that invoice', loadErrorText: 'load that invoice' }),
+  errorScenario({ id: 'estimate-404', route: '/estimate/:token', url: `/estimate/${hexToken(64, 61)}`, notFoundText: 'find that estimate', loadErrorText: 'load your estimate' }),
+  errorScenario({ id: 'report-404', route: '/report/:token', url: `/report/${hexToken(32, 62)}`, notFoundText: 'find that report', loadErrorText: 'load your report' }),
+  errorScenario({ id: 'track-404', route: '/track/:token', url: `/track/${hexToken(64, 63)}`, notFoundText: 'find that visit', loadErrorText: 'load your visit' }),
+  errorScenario({ id: 'reschedule-404', route: '/reschedule/:token', url: `/reschedule/${hexToken(64, 64)}`, notFoundText: 'find that appointment', loadErrorText: 'load your appointment' }),
+  errorScenario({ id: 'secure-404', route: '/secure/:token', url: `/secure/${hexToken(64, 65)}`, notFoundText: 'find that page', loadErrorText: 'css:[data-glass="card"], h1' }),
+  errorScenario({ id: 'pay-404', route: '/pay/:token', url: `/pay/${hexToken(64, 66)}`, notFoundText: 'find that invoice', loadErrorText: 'load your invoice' }),
   {
     id: 'estimate-spa-route', family: 'estimate', surface: 'customer', role: 'public token', route: '/estimate/:token (real SPA route under WavesShell)',
     url: `/estimate/${ESTIMATE_TOKEN}`, ready: 'Jordan', handle: estimateHandle, settle: 1200,

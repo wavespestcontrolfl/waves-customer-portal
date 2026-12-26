@@ -125,7 +125,7 @@ describe('ReservicePage states', () => {
     stubFetch({ get: jsonResponse({ error: 'x' }, 500) });
     renderPage();
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Call Waves' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call us' })).toBeInTheDocument();
   });
 
   it('an already-booked lane pivots to the existing visit + its reschedule link instead of double-booking', async () => {
@@ -352,7 +352,7 @@ it('loads the remaining service when the selected lane becomes unavailable', asy
   expect(screen.queryByRole('button', { name: /Try again/ })).not.toBeInTheDocument();
 });
 
-// Re-service keeps "Our best times for you" visible after an AI search; every
+// Re-service keeps "Best times for you" visible after an AI search; every
 // other flow hides it once a search narrows the calendar (#4926).
 it('keeps the ranked "best times" strip visible after an AI search on the reservice flow (#4926)', async () => {
   const rankedDay = {
@@ -374,7 +374,7 @@ it('keeps the ranked "best times" strip visible after an AI search on the reserv
   fireEvent.change(screen.getByLabelText('Search for a service date or time'), { target: { value: 'Tuesday' } });
   fireEvent.click(screen.getByRole('button', { name: 'Search' }));
   await screen.findByText('Tuesday afternoon');
-  expect(screen.getByText('Our best times for you')).toBeInTheDocument();
+  expect(screen.getByText('Best times for you')).toBeInTheDocument();
 });
 
 // Pre-push audit P1 on #4926: PickerBestTimes' rankOf() used to prefer
@@ -424,7 +424,7 @@ it('renders the curated strip order (adjusted score), not the day panel\'s raw p
   };
   stubFetch({ get: jsonResponse(payload) });
   const { container } = renderPage();
-  await screen.findByText('Our best times for you');
+  await screen.findByText('Best times for you');
   const order = [...container.querySelectorAll('.wpk-best-when')].map((node) => node.textContent);
   expect(order).toHaveLength(2);
   expect(order[0]).toContain('10:00 AM'); // packed (strip rank 1) renders first

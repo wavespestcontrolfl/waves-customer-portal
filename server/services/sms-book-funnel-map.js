@@ -9,7 +9,7 @@
  *
  * Funnel keys are the ones routes/booking.js books (BOOKING_FUNNEL_SERVICE_
  * DURATIONS): pest_control, lawn_care, mosquito, tree_shrub, termite, rodent,
- * bora_care. Anything NOT in these tables has no funnel service and OPEN TIMES
+ * bora_care, and the one-time lawn weed, fertilization and fungus visits. Anything NOT in these tables has no funnel service and OPEN TIMES
  * is withheld: actual bait, WDO and palm-injection work, add-on treatments,
  * events and every one-off catalog row stay off /book here on purpose.
  *
@@ -39,7 +39,7 @@ const FUNNEL_KEY_BY_CATALOG_KEY = Object.freeze({
   pest_general_quarterly: 'pest_control',
   pest_general_semiannual: 'pest_control',
   // lawn_care: the lawn program visit (no fungicide / aeration / dethatching /
-  // top-dressing / insect knockdown — those are their own jobs)
+  // insect knockdown — those are their own jobs)
   lawn_care: 'lawn_care',
   lawn_care_basic: 'lawn_care',
   lawn_care_standard: 'lawn_care',
@@ -50,6 +50,10 @@ const FUNNEL_KEY_BY_CATALOG_KEY = Object.freeze({
   lawn_care_quarterly: 'lawn_care',
   lawn_care_recurring: 'lawn_care',
   lawn_care_one_time: 'lawn_care',
+  // /book books each of these as itself, so its own on/off switch and services-list link apply
+  lawn_weed_one_time: 'lawn_weed_one_time',
+  lawn_fertilization_one_time: 'lawn_fertilization_one_time',
+  lawn_fungus_one_time: 'lawn_fungus_one_time',
   lawn_recurring: 'lawn_care',
   lawn_onetime: 'lawn_care',
   // mosquito: the spray visit (no event spray, no misting system)

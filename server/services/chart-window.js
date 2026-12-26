@@ -1,4 +1,4 @@
-/** The times a Dashboard tab can show (Quotes, Banking), as Eastern days cut into weeks or months. */
+/** The times a Dashboard tab can show (Quotes, Banking, Customers, Invoices), as Eastern days cut into weeks or months. */
 const { etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 
@@ -33,6 +33,9 @@ function chartWindow(period, now = new Date()) {
   };
 }
 
+/** Keeps the rows whose `day` ('YYYY-MM-DD') falls in the bucket. */
+const inBucket = (rows, { start, end }) => rows.filter(({ day }) => day >= start && day <= end);
+
 /** Answers GET ...?period= with `read(period)`; `usual` is the time when none is asked for. */
 function sendCharts(usual, read) {
   return async (req, res, next) => {
@@ -44,4 +47,4 @@ function sendCharts(usual, read) {
   };
 }
 
-module.exports = { PERIODS, chartWindow, sendCharts };
+module.exports = { PERIODS, chartWindow, inBucket, sendCharts };

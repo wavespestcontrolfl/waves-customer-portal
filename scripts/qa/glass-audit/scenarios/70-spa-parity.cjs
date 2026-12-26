@@ -31,7 +31,7 @@ const liveTrack = (body) => {
   return out;
 };
 // The reschedule fixture is a one-off extraction whose availability window is literal dates; once they
-// are in the past the page still renders "Our best times for you" with slots production could never
+// are in the past the page still renders "Best times for you" with slots production could never
 // return. Every date is re-based so `rangeFrom` = today (ET calendar days, see 40-diagnostics-booking).
 const { addETDays, addETDaysAtWallClock, etDateString } = require('../../../../server/utils/datetime-et');
 const liveReschedule = (body) => {
@@ -89,6 +89,6 @@ module.exports = [
     url: `/secure/${T('a')}`, ready: 'Quarterly Pest Control', settle: 900,
     handle: ({ method, path: p }) => (method === 'GET' && p === `/api/public/secure-card/${T('a')}` ? { body: first(fx('secure-pest')) } : null) },
   { id: 'spa-reschedule', family: 'flow', surface: 'customer', role: 'public token', route: '/reschedule/:token (real route)',
-    url: `/reschedule/${T('a')}`, ready: 'Our best times for you', settle: 900,
+    url: `/reschedule/${T('a')}`, ready: 'Best times for you', settle: 900,
     handle: ({ method, path: p }) => (method === 'GET' && p === `/api/public/reschedule/${T('a')}` ? { body: liveReschedule(first(fx('schedule-flow-reschedule'))) } : null) },
 ];

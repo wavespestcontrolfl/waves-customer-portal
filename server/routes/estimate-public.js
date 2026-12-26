@@ -100,7 +100,7 @@ const { generateEstimate } = require('../services/pricing-engine');
 const { PEST, ONE_TIME, ANNUAL_PREPAY_DISCOUNT_PCT, LAWN_PRICING_V2, LAWN_TIERS, areaAddOnConfig } = require('../services/pricing-engine/constants');
 const { storedOneTimeAnchorPerApp, oneTimePestNoHomeAgeReplaySignal, quarterlyPerAppWithoutHomeAge } = require('../services/pricing-engine/one-time-pest-home-age');
 const { newRuleChoiceAmount } = require('../services/pricing-engine/one-time-pest-price');
-const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel, estimateSellsRetiredLawnWork } = require('../services/pricing-engine/retired-sale-catalog');
 const addonDefaults = require('../config/addon-defaults-by-frequency');
 const BillingCadence = require('../services/billing-cadence');
 const {
@@ -128,6 +128,7 @@ const {
   buildEstimateAssistantContext,
 } = require('../services/estimate-assistant');
 const { loadPublicEstimateSupportSources } = require('../services/estimate-ai-context');
+const { messagePage } = require('../utils/message-page');
 const {
   WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_E164,
@@ -1038,6 +1039,11 @@ function signEstimateAskToken(estimate = {}, tokenOverride) {
   }, ESTIMATE_ASK_TOKEN_SECRET, { expiresIn: ESTIMATE_ASK_TOKEN_TTL_SECONDS });
 }
 
+// What /data gives the Ask Waves box: the signed token, and the mic while GATE_ESTIMATE_ASK_VOICE is on.
+function estimateAskFields(estimate) {
+  return { askToken: signEstimateAskToken(estimate), ...(featureGates.estimateAskVoiceLive() ? { askVoice: true } : {}) };
+}
+
 function verifyEstimateAskToken(req, estimate) {
   const supplied = req.get('x-estimate-ask-token') || req.body?.askToken;
   if (!supplied) return false;
@@ -1085,6 +1091,8 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 
 // Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
+const lawnNames = require('../config/one-time-lawn-names');
+const ONE_TIME_LAWN_BOOKINGS = ['weed', 'fertilizer', 'fungicide'].map((treatment) => ({ id: lawnNames.lawnTreatmentKey(treatment), label: lawnNames.lawnTreatmentName(treatment) }));
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
   [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal).*sanitation/, { id: 'rodent', label: 'Rodent Control' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
@@ -1092,6 +1100,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
   [/lawn.*knockdown|knockdown.*lawn|time lawn pest control/, { id: 'lawn_pest_knockdown', label: 'One-Time Lawn Pest Control Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  ...ONE_TIME_LAWN_BOOKINGS.map((svc) => [new RegExp(svc.label.toLowerCase().replace(/ service$/, '')), svc]),
   [/lawn|turf|aeration|seed|weed/, { id: 'lawn_care', label: 'Lawn Care' }], [/mosquito/, { id: 'mosquito', label: 'Mosquito Control' }],
   [/tree|shrub|palm|ornamental/, { id: 'tree_shrub', label: 'Tree & Shrub Service' }], [/termite/, { id: 'termite', label: 'Termite Inspection' }], [/rodent|rat|mouse/, { id: 'rodent', label: 'Rodent Control' }],
 ]);
@@ -1117,21 +1126,20 @@ const lineCatalogKeyFor = (lines, svc) => {
 function recoveredOneTimeLawnCatalogKey(estData, src) {
   if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
   const label = String(src.label || src.name || '');
-  if (require('../config/one-time-lawn-names').mentionsLawnPest(label)) return 'lawn_pest_knockdown';
-  const directType = String(src.treatmentType || '').trim().toLowerCase();
-  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  if (lawnNames.mentionsLawnPest(label)) return lawnNames.LAWN_PEST_KEY;
+  if (src.treatmentType) return lawnNames.lawnTreatmentKey(src.treatmentType);
   const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
   if (authRows.length === 1) {
     const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
-    if (authKey) return authKey;
-    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+    return authKey && authKey !== lawnNames.UNPICKED_KEY ? authKey : lawnNames.lawnTreatmentKey(authRows[0].treatmentType);
   }
-  return 'lawn_care_one_time';
+  return lawnNames.UNPICKED_KEY;
 }
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
-  if (knownCatalogKey(direct)) return direct;
+  // An older estimate names the general lawn entry: its treatment picks the entry below.
+  if (knownCatalogKey(direct) && direct !== lawnNames.UNPICKED_KEY) return direct;
   const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
   if (lawnKey) return lawnKey;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
@@ -1567,8 +1575,8 @@ function oneTimeItemFamilyKeys(item = {}) {
   // A SPECIALTY in a broad category must never make an ordinary visit of
   // that category adoptable (codex #3228 r16/r17): acceptance restamps the
   // adopted row's source and price without changing its service identity,
-  // so the specialty work (flea package, roach treatment, top dressing,
-  // dethatching, plugging) never reaches dispatch. Generic pest = the
+  // so the specialty work (flea package, roach treatment,
+  // plugging) never reaches dispatch. Generic pest = the
   // derived one-time pest choice or a plainly pest-named line.
   const genericPest = isOneTimePestChoiceItem(item)
     || String(item?.service || '').toLowerCase() === 'one_time_pest'
@@ -5624,56 +5632,28 @@ function viewGreetingFirstName(view) {
   return resolved || 'there';
 }
 
+const ESTIMATE_SUPPORT_CTAS = [
+  { href: WAVES_SUPPORT_SMS_TEL, label: 'Text us' },
+  { href: WAVES_SUPPORT_PHONE_TEL, label: 'Call us' },
+];
+
 function renderExpiredPage(estimate) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Expired — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:560px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65}
-  a.btn{display:inline-block;margin-top:16px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:500}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>This estimate has expired</h1>
-  <p>Hi ${escapeHtml(viewGreetingFirstName(estimate))} — the estimate for <strong>${escapeHtml(estimate.address || 'your property')}</strong> is no longer active. Give us a call and we'll put together a fresh one.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  const address = estimate.address ? `<strong>${escapeHtml(estimate.address)}</strong><br>` : '';
+  return messagePage({
+    title: 'Estimate Expired',
+    heading: 'This estimate has expired',
+    body: `${address}Prices may have changed. Text or call and we’ll send you a new estimate.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 function renderEstimateNotFoundPage() {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Not Found — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:520px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;line-height:1.12;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65;margin:0}
-  a.btn{display:inline-block;margin-top:18px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:700}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>Estimate not found</h1>
-  <p>This link may have expired or is no longer valid. Give us a call and we can send a fresh estimate link.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  return messagePage({
+    title: 'Estimate Not Found',
+    heading: 'We can’t find that estimate',
+    body: `This link may be old or mistyped. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we’ll help.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 
@@ -6741,7 +6721,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
         <span class="plan-terms-detail">${planTermsNeutral ? 'Unused applications on the 12-month prepay plan are refunded on a prorated basis.' : 'On the 12-month prepay plan, cancel anytime and we refund every application you haven&rsquo;t used yet, prorated.'}</span>
       </li>` : ''}
       ${planTermsNeutral ? '' : `<li class="plan-terms-item">
-        <span class="plan-terms-term">Money-back guarantee</span>
+        <span class="plan-terms-term">90-day money-back guarantee</span>
         <span class="plan-terms-detail">If a covered problem comes back between visits, we re-treat free. If we can&rsquo;t solve it, we refund your most recent service payment.</span>
       </li>`}
     </ul>
@@ -10066,11 +10046,7 @@ async function handleEstimateView(req, res, next) {
     if (new Date(estimate.expires_at) < new Date() && estimate.status !== 'accepted') {
       return sendEstimatePageHtml(
         res,
-        renderExpiredPage({
-          address: estimate.address,
-          customerName: estimate.customer_name,
-          greetingFirstName: await estimateGreetingFirstToken(db, estimate),
-        }),
+        renderExpiredPage({ address: estimate.address }),
         200,
       );
     }
@@ -11153,7 +11129,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (frozenFrequency) return res.status(409).json(frozenFrequency);
     const quoteRequirement = resolveEstimateQuoteRequirement(pricingBundle, estData);
     if (quoteRequirement.quoteRequired) {
-      const needsManagerApproval = quoteRequirement.reason === 'st_augustine_dethatching';
+      const needsManagerApproval = quoteRequirement.reason === 'manager_approval_required';
       const commercialProposal = quoteRequirement.reason === 'commercial_proposal';
       const commercialRiskType = quoteRequirement.reason === 'commercial_risk_type_review';
       const commercialLowConfidence = quoteRequirement.reason === 'commercial_low_confidence_site_confirmation';
@@ -22581,7 +22557,7 @@ function resolveEstimateQuoteRequirement(pricingBundle = null, estData = null) {
   return {
     quoteRequired,
     reason: managerApprovalRequired
-      ? 'st_augustine_dethatching'
+      ? 'manager_approval_required'
       : (quoteRequiredItems[0]?.reason || pricingBundle?.quoteRequiredReason
         || (commercialProposal ? 'commercial_proposal' : null)
         || (commercialRiskTypeReview ? 'commercial_risk_type_review' : null)
@@ -23258,7 +23234,8 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // customer's path back is the Restart button, which re-prices; an
   // auto-extension would revive the expired token's frozen dollars with no
   // recompute in the loop.
-  if (String(estimate.source || '') === 'plan_restart') return false;
+  if (estimate.source === 'plan_restart') return false;
+  if (estimateSellsRetiredLawnWork(estimate.estimate_data, estimate)) return false;
   // A plan offer's quote ends on its own date (owner 2026-11-19); the customer's way back is the office.
   if (require('../services/plan-offer-estimate').planOfferOf(estimate.estimate_data)) return false;
   // A held row (clarify re-price) is ineligible too — the renderer refuses
@@ -24717,8 +24694,8 @@ function serviceCategoryForOneTimeItem(item = {}) {
   if (isPreSlabOneTimeItem(item) || service.includes('pre_slab') || service.includes('preslab')) return 'pre_slab_termiticide';
   if (isTermiteTrenchingServiceName(name) || service === 'trenching' || service.includes('termite_trench')) return 'termite_trenching';
   if (isRodentServiceName(name) || service.includes('rodent')) return 'rodent';
-  // One-time lawn specialty rows from the pricing engine (priceTopDressing /
-  // priceDethatching / pricePlugging) carry keys with no 'lawn' substring, so
+  // One-time lawn specialty rows (pricePlugging, and the retired top dressing /
+  // dethatching on the expired quotes that still show them) carry keys with no 'lawn' substring, so
   // the generic lawn heuristic below never sees them.
   if (
     service.includes('top_dress') || service.includes('dethatch') || service.includes('plugging')
@@ -25245,10 +25222,10 @@ function isPalmInjectionServiceRow(row = {}, key = '') {
 }
 
 // One-time rows whose own copy pack deliberately sets `assurance: null`
-// (one-time lawn, plugging, dethatching, top dressing, palm injection, area
+// (one-time lawn, plugging, palm injection, area
 // add-ons) must not inherit the estimate-wide Waves Guarantee footer.
 function oneTimeRowCarriesPlanGuarantee(item = {}) {
-  if (isPalmInjectionServiceRow(item)) return false;
+  if (isPalmInjectionServiceRow(item) || ['top_dressing', 'dethatching'].includes(item.service)) return false;
   const { ONE_TIME_SERVICE_COPY, oneTimeCopyKeyFor } = require('../services/estimate-one-time-copy');
   const copyKey = oneTimeCopyKeyFor(item);
   if (copyKey && Object.prototype.hasOwnProperty.call(ONE_TIME_SERVICE_COPY, copyKey) && !ONE_TIME_SERVICE_COPY[copyKey]?.assurance) {
@@ -25442,8 +25419,8 @@ const SCOPE_IN_SCOPE_ENGINE_FLAGS = [
   // recurringServiceKey resolves to pest_control (the 'pest' substring wins),
   // so the flag maps consistently with the rows it generates.
   ['lawnPestControl', 'pest_control'],
-  ['oneTimeLawn', 'lawn_care'], ['topDressing', 'lawn_care'],
-  ['dethatching', 'lawn_care'], ['plugging', 'lawn_care'],
+  ['oneTimeLawn', 'lawn_care'],
+  ['plugging', 'lawn_care'],
 ];
 const SCOPE_OUT_OF_SCOPE_ENGINE_FLAGS = [
   ['palm', 'tree_shrub'], ['palmInjection', 'tree_shrub'],
@@ -25470,8 +25447,8 @@ const SCOPE_IN_SCOPE_LEGACY_FLAGS = [
   ['svcOnetimePest', 'pest_control'], ['svcRoach', 'pest_control'],
   ['svcBedbug', 'pest_control'], ['svcFlea', 'pest_control'],
   ['svcFleaExterior', 'pest_control'],
-  ['svcOnetimeLawn', 'lawn_care'], ['svcTopdress', 'lawn_care'],
-  ['svcDethatch', 'lawn_care'], ['svcPlugging', 'lawn_care'],
+  ['svcOnetimeLawn', 'lawn_care'],
+  ['svcPlugging', 'lawn_care'],
   ['svcOverseed', 'lawn_care'],
 ];
 const SCOPE_OUT_OF_SCOPE_LEGACY_FLAGS = [
@@ -31824,7 +31801,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
         && !bandCadences[bandFrequencyForIntent(ladder.engineFrequency)]) {
         continue;
       }
-      const inputsForFrequency = JSON.parse(JSON.stringify(engineInputs));
+      const inputsForFrequency = { ...engineInputs, ...JSON.parse(JSON.stringify(engineInputs)) }; // the spread keeps the quoted-price symbols JSON drops
       inputsForFrequency.services = inputsForFrequency.services || {};
       inputsForFrequency.services.pest = {
         ...(inputsForFrequency.services.pest || {}),
@@ -32144,9 +32121,9 @@ const SERVICE_DETAILS_TOKEN_RE = /^[a-f0-9]{64}$|^[a-z0-9-]{3,80}$/i;
 // is one of these rows can fetch the 'lawn_care' packet — in its
 // one-time variant (no visit count, re-service, or program promises). Keep in
 // step with the client's ONE_TIME_LAWN_GUIDE_SERVICES (EstimateViewPage.jsx).
-const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing']);
+const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging']);
 // Mechanical/material lawn work that applies no product (prep-guide-sender.js).
-const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging', 'dethatching', 'top_dressing']);
+const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging']);
 
 // The packet only exists for services actually ON this estimate: the
 // recurring lines, plus 'lawn_care' when the estimate carries a one-time lawn
@@ -33631,7 +33608,7 @@ async function composeEstimateDataPayload(estimate, {
         ...(await resolveEstimateContactPhone(estimate)),
         referenceCode: estimateReferenceCode(estimate),
         address: contact.address,
-        askToken: signEstimateAskToken(estimate),
+        ...estimateAskFields(estimate),
         category: estimate.category || 'RESIDENTIAL',
         createdAt: estimate.created_at,
         // Pinned override only on a signed pdf render pass — see docRenderPin.
@@ -34466,6 +34443,9 @@ module.exports.isWaveGuardSetupOneTimeItem = isWaveGuardSetupOneTimeItem;
 module.exports.oneTimeItemAmount = oneTimeItemAmount;
 module.exports.handleEstimateAsk = handleEstimateAsk;
 module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
+// The spoken question's own daily budget (routes/estimate-ask-voice-public.js) counts through these.
+module.exports.estimateAskIpHash = estimateAskIpHash;
+module.exports.reserveAtomicEstimateAskBudget = reserveAtomicEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;

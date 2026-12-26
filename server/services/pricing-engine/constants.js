@@ -1092,6 +1092,7 @@ const MOSQUITO = {
   priceStepSqFt: 500,
   productCosts: {
     polyzoneOz: 377.73 / 128,       // Suspend PolyZone 1 gal (128 fl oz) @ $377.73, the barrier product on the written card (was Crosscheck).
+    bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90, the plans' bifenthrin visits.
     tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
     summitDunkTablet: 26.88 / 20,   // Summit Mosquito Dunks 20 @ $26.88 (Amazon; SiteOne is by request only).
@@ -1101,16 +1102,19 @@ const MOSQUITO = {
   // syncMosquitoProductCostsFromCatalog). 'oz' divides by the row's unit_size_oz; 'count' by its pack count.
   productCostCatalog: {
     polyzoneOz: { catalogProductName: 'Suspend Polyzone', per: 'oz' },
+    bifenthrinOz: { catalogProductName: 'LESCO Crosscheck Plus', per: 'oz' },
     summitDunkTablet: { catalogProductName: 'Summit Mosquito Dunk Tablets', per: 'count' },
   },
   // Reported cost only (owner 2026-12-25, "it depends on lot size", moderate landscaping as the standard): 20% of the lot is
-  // sprayed, at the written card's 1,500 sq ft a gallon. The oz figures are per mixed gallon. The tech's
-  // mixing card is separate and does not read this.
+  // sprayed. The mixes are the plans' rotation (owner 2026-12-25, services/mosquito-rotation.js), ounces per mixed gallon; the tech's
+  // cards are separate and do not read them. The close-out forms size an unmeasured yard with sprayedLotShare.
   productUsage: {
     sprayedLotShare: 0.20,
-    sprayedSqFtPerGallon: 1500,
-    polyzoneOz: 1.1,
-    tekkoProOz: 1,
+    mixes: {
+      start: { sqFtPerGallon: 1500, ozPerGallon: { polyzoneOz: 1.1, tekkoProOz: 1 } },
+      bifenthrin: { sqFtPerGallon: 1000, ozPerGallon: { bifenthrinOz: 1 } },
+      polyzone: { sqFtPerGallon: 1000, ozPerGallon: { polyzoneOz: 0.75 } },
+    },
   },
   // Reported cost only: the owner's standard figures for a visit (2026-12-25, "fix numbers, based on universal figures").
   // Minutes on site = fixed (first fill included) + field time for the sprayed area + refills of the 14 L mist blower, rounded
@@ -1947,47 +1951,6 @@ const SPECIALTY = {
       maxAutoQuoteSqFt: 256,
     },
   },
-  topDressing: {
-    eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin
-    quarter: { formula: 'double', floor: r(450), marginDivisor: 0.35, sandRate: 4.09, deliveryRate: 5.24 },  // 65% target margin
-  },
-  dethatching: {
-    floor: r(150),
-    marginDivisor: 0.40,
-    materialPer1K: 2.10,
-    // Machine cost per job, priced as if the Classen TR-20H (LAWN-001) were bought (owner
-    // 2026-11-01: "assume we bought the machine at siteone's listed price and price
-    // accordingly"). SiteOne does not list the TR-20H; $2,453.99 is the lowest orderable dealer
-    // price read 2026-11-01 (Russo Power Equipment, special order). Straight line over the
-    // LAWN-001 record's 7-year life and $500 salvage, spread over an assumed 10 jobs a year.
-    equipCost: Math.round(((2453.99 - 500) / (7 * 10)) * 100) / 100, // $27.91
-    timeModel: {
-      primaryPassSqFtPerMin: 100,
-      crossPassSqFtPerMin: 200,
-      setupMin: 30,
-    },
-    cleanup: {
-      none: { minutesPer1K: 0, pricePer1K: 0, label: 'No debris removal' },
-      light: { minutesPer1K: 3, pricePer1K: 10, label: 'Light cleanup' },
-      moderate: { minutesPer1K: 7, pricePer1K: 20, label: 'Moderate cleanup' },
-      heavy: { minutesPer1K: 12, pricePer1K: 35, label: 'Heavy cleanup / bagging' },
-    },
-    accessMinutes: {
-      easy: 0,
-      moderate: 10,
-      difficult: 20,
-    },
-    manualReview: {
-      largeLawnSqFt: 10000,
-      heavyCleanupSqFt: 6000,
-      stAugustineRequiresApproval: true,
-    },
-    equipment: {
-      equipmentAssetTag: 'LAWN-001',
-      equipmentName: 'Classen TR-20H Dethatcher',
-      seasonalUse: 'spring/fall',
-    },
-  },  // 60% target margin
   trenching: {
     dirtPerLF: r(10),
     concretePerLF: r(14),

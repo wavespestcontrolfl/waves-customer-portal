@@ -264,6 +264,8 @@ const LANE_RUNTIME = {
   // 2026-10-29: runPerception's OpenAI backup (on a Gemini miss) runs through dispatch() and records under this
   // lane; the Gemini primary is still the raw fetch, so the lane stays unrecordable.
   lawn_diag_vision: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'vision_id' },
+  // Lawn assessment cards (lawn-cards/, dark: GATE_LAWN_ASSESSMENT_CARDS): saved for staff, who review, edit and send.
+  lawn_assessment_cards: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M2' },
   lawn_challenge: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check' },
   // M3 (Codex r19): the public lawn analyzer persists customer_summary and returns the teaser without staff review.
   // Both runWriter (OpenAI primary) and runNarrative (Claude fallback) record via ledgerCall under lawn_diag_writer.
@@ -444,7 +446,7 @@ const LANE_RUNTIME = {
   ib_tools: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2' },
   chart_builder_image: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // interactive (Codex r21, reversing r9): generateChartSpec now runs the bounded cross-provider dispatchWithFallback(highStakes)
-  // and the /ai-chart/preview handler answers a miss with a 422 — a synchronous UI request, not a retried queue.
+  // and the Intelligence Bar's make_chart tool answers a miss at once — a person is waiting, not a retried queue.
   chart_builder_sql: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'interactive', eval_family: 'sql_tool' },
   // internal_write: knowledge_qa's only caller writes lawn_assessments
   // ai_summary / recommendations; every WikiQA query logs to knowledge_queries.

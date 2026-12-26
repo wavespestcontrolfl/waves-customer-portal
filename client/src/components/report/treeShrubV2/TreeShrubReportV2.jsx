@@ -214,12 +214,11 @@ export function TreeShrubInsightCards({ insights = [] }) {
   if (!top.length) return null;
   return (
     <Card>
-      <CardTitle sub="Your technician’s key findings from today’s inspection, ranked by priority — what we found, why it matters, and the treatment plan for each.">Priority Findings & Action Plan</CardTitle>
+      <CardTitle>Priority Findings & Action Plan</CardTitle>
       <div style={{ display: 'grid', gap: 12 }}>
         {top.map((it, i) => {
-          const meta = statusMeta(it.status || 'tracking');
           return (
-            <div key={i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+            <div key={i} style={{ border: `1px solid ${BORDER}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6 }}>
                 <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 15.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                 <StatusPill status={it.status || 'tracking'} small />
@@ -251,9 +250,8 @@ export function PlantGroupStatusCards({ plantGroups = [] }) {
       <CardTitle sub="Organized by area so you can see exactly where things stand.">Plant groups</CardTitle>
       <div style={{ display: 'grid', gap: 10 }}>
         {groups.map((g, i) => {
-          const meta = statusMeta(g.status || 'stable');
           return (
-            <div key={g.key || i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '13px 15px' }}>
+            <div key={g.key || i} style={{ border: `1px solid ${BORDER}`, borderRadius: 12, background: CARD, padding: '13px 15px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: g.finding ? 6 : 0 }}>
                 <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 15, color: TEXT }}>{g.label}</div>
                 <StatusPill status={g.status || 'stable'} small />

@@ -40,7 +40,9 @@
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
-const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes } = require('./service-time-standards');
+const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
+const { lawnVisitMethod } = require('./lawn-visit-method');
+const { dateOnlyString } = require('../../utils/date-only');
 
 // Capacity mode plans the table, and so does plan-only mode
 // (GATE_SCHEDULING_CAPACITY=plan): the 2026-11-01 back-test of Adam's
@@ -55,9 +57,8 @@ function planningTableLive() {
 // The legacy default charge. A stored estimate above it is a real long job
 // (e.g. pest + termite bait at 120) and is never planned shorter.
 const LEGACY_DEFAULT_MINUTES = 60;
-// Owner 2026-12-20 ("lets keep these 25 min pest / 20 min lawn., as universal"):
-// Reaffirms the Nov 22 universal 25m recurring pest / 20m recurring lawn standard
-// across all technicians including admin (superseding the Dec 19 admin-only 33/32 floor).
+// Owner 2026-12-25: recurring pest, lawn and rodent bait take his times by property size, the same for every technician
+// including admin (they replace the universal 25 / 20 of 2026-12-20).
 
 const CADENCE = /quarterly|monthly|weekly|annual|every \d+ (weeks?|months?)|every other month/;
 const ONE_TIME = /one[- ]?time/;
@@ -70,7 +71,7 @@ function isRecurring(stop, name) {
 // Sized jobs (owner 2026-11-26: "big jobs use the minutes written on the
 // job"): the table names none of them, so they keep the legacy
 // window/estimate rule, and a stored estimate above the hour is always kept.
-const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|top dressing|sod\b|misting|guarantee|membership/;
+const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|sod\b|misting|guarantee|membership/;
 const LAWN_SPOT = /fire ant|insect spot|spot treatment|weed|soil test|pre-?emergent/;
 
 const ROACH_RULES = [
@@ -94,15 +95,13 @@ function pestMinutes(stop, name, opts) {
   return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
-function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
-  if (/wdo/.test(name)) {
-    return sizedServiceMinutes('wdoInspection', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.wdoInspection;
-  }
+function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day } = {}) {
   if (/inspection|assessment/.test(name)) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }
   if (/rodent/.test(name)) {
-    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait\s*station|\brodent[\s_]+bait\b/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/follow[- ]?up|trap check|trap[- ]only|retainer|commercial.*bait/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/bait\s*station|\brodent[\s_]+bait\b/.test(name)) return rodentBaitMinutes(sizing, { install: newVisit, day });
     if (/trapping/.test(name)) {
       return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
     }
@@ -146,20 +145,22 @@ function mistingMaintenanceMinutes(stop, name) {
 function lawnTableMinutes(stop, name, opts) {
   const sizing = opts?.sizing ?? null;
   const newVisit = opts?.newVisit === true;
+  const lawnMethod = lawnVisitMethod({ ...stop, property_sizing: sizing });
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
-    return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+    return sizedServiceMinutes('lawnRound', sizing, { plan: true, lawnMethod }) ?? PLANNING_MINUTES.lawnRound;
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
   const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit, lawnMethod }) ?? base;
 }
 
-function callbackTableMinutes(stop, name) {
+function callbackTableMinutes(stop, name, sizing) {
   if (/rodent/.test(name) && /follow[- ]?up|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   if (stop.is_callback === true || /re-?service|callback/.test(name)) {
-    return /lawn|turf/.test(name) ? PLANNING_MINUTES.lawnSpot : PLANNING_MINUTES.reService;
+    if (/lawn|turf/.test(name)) return sizedServiceMinutes('lawnSpot', sizing) ?? PLANNING_MINUTES.lawnSpot;
+    return PLANNING_MINUTES.reService;
   }
   return null;
 }
@@ -170,19 +171,21 @@ function planningName(stop) {
   return isOneTimeLawnName(name) ? 'one-time lawn care' : name;
 }
 
+// Owner 2026-12-26: "Leave WDO at 45 minutes for everything." No size, and no longer length stored on the visit, changes it.
+const WDO = /wdo|wood[- ]destroying/;
+const isWdoOnly = (name) => WDO.test(name) && !/\s\+\s/.test(name);
+
 function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
   const name = planningName(stop);
   if (/\s\+\s/.test(name)) return null;
-  const cb = callbackTableMinutes(stop, name);
+  if (WDO.test(name)) return PLANNING_MINUTES.wdoInspection;
+  const sizing = propertySizing || stop.property_sizing || null;
+  const cb = callbackTableMinutes(stop, name, sizing);
   if (cb != null) return cb;
   const misting = mistingMaintenanceMinutes(stop, name);
   if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
-  const sizing = propertySizing || stop.property_sizing || null;
-  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit });
-  if (/assessment|inspection/.test(name)) {
-    return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
-  }
+  if (/rodent|termite|foam|assessment|inspection/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit, day: dateOnlyString(stop.scheduled_date) });
   const pest = /pest/.test(name);
   const lawn = /lawn|turf/.test(name);
   const programs = [pest, lawn, /tree|shrub|\bpalms?\b/.test(name), /mosquito/.test(name)].filter(Boolean).length;
@@ -197,8 +200,23 @@ function deliberateEstimate(stop) {
   // legacy default is real work whether or not it matches the window span.
   // A wide window carrying the default estimate still plans at the table:
   // the span alone is never charged as work.
+  if (isWdoOnly(planningName(stop))) return 0;
   const estimate = Number(stop.estimated_duration_minutes) || 0;
   return estimate > LEGACY_DEFAULT_MINUTES ? estimate : 0;
+}
+
+// Lines on a visit that are bills, not work: "Termite Bond Service (1-Year Term)", "Prior Unbilled Visit", setup fees, memberships.
+const BILLING_ONLY = /\bbond\b|unbilled|\bfees?\b|membership|guarantee|discount|\bcredit\b/;
+
+/** Minutes of the services booked inside the visit (property-sizing-sync.js attachAddOnVisits), each at its own table time for this
+ *  home (owner 2026-12-26). A line the table does not name adds nothing. */
+function addOnMinutes(stop, own) {
+  // A misting plan visit's stored 31 to 59 minutes is already its combined time.
+  if (/misting/.test(planningName(stop)) && own > PLANNING_MINUTES.mistingServicePlan) return 0;
+  const { scheduled_date } = stop;
+  return (stop.property_sizing?.addOnVisits || [])
+    .filter((addOn) => !BILLING_ONLY.test(String(addOn.service_type || '').toLowerCase()))
+    .reduce((sum, addOn) => sum + (tableMinutes({ ...addOn, scheduled_date }, { newVisit: addOn.is_new_visit === true }) ?? 0), 0);
 }
 
 /** Planned on-site minutes for one scheduled_services row, or null when the
@@ -216,7 +234,8 @@ function plannedWorkMinutes(stop) {
   if (!stop.preserveCapacity && !planningTableLive()) return null;
   if (stop.memberIds) return Number(stop.estimated_duration_minutes) || null;
   const planned = tableMinutes(stop, { newVisit: stop.is_new_visit === true });
-  if (planned != null) return Math.max(planned, deliberateEstimate(stop));
+  // A stored length above the hour already holds the services inside the visit.
+  if (planned != null) return deliberateEstimate(stop) ? Math.max(planned, deliberateEstimate(stop)) : planned + addOnMinutes(stop, planned);
   // A joined label ("Quarterly Pest + Termite Bait Station Service") names no
   // single row, but its stored long estimate is still real work (as before
   // the 2026-11-26 table, when its first program matched and kept it).
@@ -228,7 +247,9 @@ function plannedWorkMinutes(stop) {
  *  allowance is the legacy hour or less — the same line deliberateEstimate
  *  draws for the stops on the route, so a visit never plans differently
  *  placed than it does once placed. A longer allowance is real work (add-on
- *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks.
+ *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks; a
+ *  home that takes longer still than that plans at its size. A WDO is 45
+ *  whatever the allowance (owner 2026-12-26).
  *  `combined_services` (find-time.js) marks a prospective visit that holds
  *  several services under one joined label, which names no single table row.
  *  Live in capacity or plan-only mode (planningTableLive), or on the
@@ -237,8 +258,11 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
   if (!target || target.combined_services === true) return null;
   if (!planningTableLive() && !preserveCapacity) return null;
   const allowance = Number(allowanceMinutes);
-  if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
-  return tableMinutes(target, { newVisit: target.is_new_visit === true });
+  if (!(allowance > 0)) return null;
+  const planned = tableMinutes(target, { newVisit: target.is_new_visit === true });
+  if (planned == null) return null;
+  if (allowance > LEGACY_DEFAULT_MINUTES && !isWdoOnly(planningName(target))) return planned > allowance ? planned : null;
+  return planned + addOnMinutes(target, planned);
 }
 
 /** Planned minutes for the NEW visit a customer books online (the estimate
@@ -258,8 +282,8 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
 function newVisitMinutes(name, allowanceMinutes, propertySizing = null) {
   if (!planningTableLive()) return null;
   const allowance = Number(allowanceMinutes);
-  if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
   const family = String(name || '').replace(/_/g, ' ');
+  if (!(allowance > 0) || (allowance > LEGACY_DEFAULT_MINUTES && !isWdoOnly(family.toLowerCase()))) return null;
   const resolved = tableMinutes({ service_type: family, is_recurring: true }, { propertySizing, newVisit: true });
   if (resolved == null) return null;
   return Math.min(resolved, allowance);

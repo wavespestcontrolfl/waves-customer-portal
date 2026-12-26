@@ -263,7 +263,7 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     adminFetch.mockImplementation((path, options) => (path === PREVIEW_PATH
       ? Promise.resolve({ ok: true, json: async () => preview })
       : profileFetch(path, options)));
-    render(<ScheduleCustomerSidebar service={recurring} onClose={() => {}} onCancel={onCancel} />);
+    render(<ScheduleCustomerSidebar service={recurring} canCancel onClose={() => {}} onCancel={onCancel} />);
     await waitFor(() => expect(screen.getByText('Visit 0')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
   }
@@ -339,11 +339,14 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith('v0', { scope: 'this_only' });
   });
 
-  it('a technician is never offered a skip, and the window does not ask the server for it', async () => {
-    adminFetch.mockClear();
+  it('a technician has no Cancel while it is off for them, and the same window as the office once it is on', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    render(<ScheduleCustomerSidebar service={recurring} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('Visit 0')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Cancel appointment' })).toBeNull();
+    cleanup();
     await openCancelWindow({ role: 'technician' }, { skip: eligible });
-    await screen.findByText('Client booking notifications');
-    expect(previewAsked()).toBe(false);
-    expect(screen.queryByRole('button', { name: 'Skip this visit' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Skip this visit' })).toBeTruthy();
+    expect(screen.getByLabelText('All appointments in series').disabled).toBe(false);
   });
 });

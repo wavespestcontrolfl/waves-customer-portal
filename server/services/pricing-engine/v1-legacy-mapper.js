@@ -11,7 +11,7 @@
 // when EstimatePage migrates off the legacy shape.
 // ============================================================
 
-const { priceTopDressing, priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
+const { priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
 const { TREE_SHRUB } = require('./constants');
 const { isDeadRodentLine } = require('./dead-rodent-lines');
 const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
@@ -34,7 +34,8 @@ const RECURRING_SERVICES = new Set([
 
 const ONE_TIME_SERVICES = new Set([
   'one_time_pest', 'one_time_lawn', 'one_time_mosquito',
-  'top_dressing', 'dethatching', 'plugging', 'trenching',
+  'top_dressing', 'dethatching', // no longer sold (owner 2026-12-26): four expired quotes still show their saved lines
+  'plugging', 'trenching',
   // GATE_AREA_ADDONS: one row per add-on line (several can share an estimate).
   'area_addon',
   // Legacy explicit German roach initial from older direct engine callers.
@@ -471,7 +472,6 @@ function measurementMetadataFields(li = {}) {
     'thatchDepthInches',
     'thatchMeasurementSource',
     'probeMeasurements',
-    'dethatchingRecommended',
     'recommendationReason',
     'requiresManagerApproval',
     'managerApproved',
@@ -772,7 +772,7 @@ function specItemFlags(s) {
     ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
     ...includedReentryGuaranteeFields(s),
     ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
-    ...roofStyleRowFields(s), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(s),
+    ...roofStyleRowFields(s), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(s), ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacySealSpotPrice']),
     ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
     ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
     ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
@@ -1100,7 +1100,7 @@ function mapV1ToLegacyShape(v1Result) {
       addOns: mqLI.addOns || null,
       // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
       finalMargin: mqLI.finalMargin,
-      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'belowMarginFloor']),
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'belowMarginFloor']),
       ri,
     };
   }
@@ -1437,7 +1437,7 @@ function mapV1ToLegacyShape(v1Result) {
   const v1OtItems = [];
   const v1SpecItems = [];
   // A commercial line with no annual price is a manual quote add-on (e.g.
-  // commercial palm/top-dressing/dethatching/plugging routed to commercial_lawn)
+  // commercial palm/plugging routed to commercial_lawn)
   // — it is NOT the priced recurring program mapped above, so it must still
   // flow through the specialty/manual path below. Only skip the priced
   // (annual > 0) commercial recurring line here.
@@ -1591,7 +1591,7 @@ function mapV1ToLegacyShape(v1Result) {
         exteriorStatus: li.exteriorStatus,
         // Sold-scope flags the customer estimate's one-time copy pack keys
         // off (codex #3823 r3 P1): bed-bug warranty, purchased wasp nest
-        // removal, dethatching debris removal.
+        // removal.
         ...(li.warrantyEligible !== undefined ? { warrantyEligible: li.warrantyEligible === true } : {}),
         ...(li.pricingBreakdown?.removal !== undefined || li.removal !== undefined
           ? { nestRemovalSelected: Number(li.pricingBreakdown?.removal) > 0 || !!li.removal } : {}),
@@ -1601,7 +1601,7 @@ function mapV1ToLegacyShape(v1Result) {
         // Whole-home exclusion (GATE_EXCLUSION_WHOLE_HOME): the included 1-year re-entry guarantee.
         ...includedReentryGuaranteeFields(li),
         ...(hasIncludedReentryGuarantee(li) && Number(li.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(li.wholeHomeMinimum) } : {}),
-        ...roofStyleRowFields(li), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(li),
+        ...roofStyleRowFields(li), ...require('./exclusion-pricing-v2').exclusionPricingV2RowFields(li), ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacySealSpotPrice']),
         // Trapping allowance the copy pack renders (owner ruling 2026-09-26;
         // codex #4932 pre-push P1 — without it a new quote read as legacy
         // unlimited callbacks).
@@ -1738,42 +1738,6 @@ function mapV1ToLegacyShape(v1Result) {
       quoteRequired: true,
     }));
   const quoteRequired = quoteRequiredItems.length > 0;
-
-  const topDressingLI = lineItems.find(l => l.service === 'top_dressing');
-  // A quote-only top dressing line (owner 2026-10-29) maps to a null-price
-  // Quote Required row above, so no depth tier may carry a number the office
-  // could read as a sendable price: R.td / R.tdTiers stay unset. Lines saved
-  // before the rule carry no flag and keep their stored tiers.
-  const topDressingQuoteOnly = !!(topDressingLI
-    && (topDressingLI.quoteRequired === true || topDressingLI.requiresCustomQuote === true));
-  if (topDressingLI && !topDressingQuoteOnly) {
-    const pricedLawnSqFt = Number(topDressingLI.lawnSqFt || 0);
-    const eighth = priceTopDressing(pricedLawnSqFt, 'eighth', true);
-    const quarter = priceTopDressing(pricedLawnSqFt, 'quarter', true);
-    const selectedBase = finiteMoney(topDressingLI.priceBeforeDiscount)
-      ?? finiteMoney(topDressingLI.price)
-      ?? finiteMoney(topDressingLI.totalBeforeDiscount)
-      ?? finiteMoney(topDressingLI.total);
-    const selectedEffective = finiteMoney(topDressingLI.priceAfterDiscount)
-      ?? finiteMoney(topDressingLI.totalAfterDiscount)
-      ?? finiteMoney(topDressingLI.price)
-      ?? finiteMoney(topDressingLI.total);
-    const selectedMultiplier = selectedBase && selectedBase > 0 && selectedEffective !== null
-      ? selectedEffective / selectedBase
-      : 1;
-    let eighthPrice = roundMoney(eighth.price * selectedMultiplier);
-    let quarterPrice = roundMoney(quarter.price * selectedMultiplier);
-    const linePrice = effectiveOneTimePrice(topDressingLI);
-    if (Number.isFinite(Number(linePrice))) {
-      if (topDressingLI.depth === 'quarter') quarterPrice = Number(linePrice);
-      else eighthPrice = Number(linePrice);
-    }
-    R.td = roundMoney(eighthPrice);
-    R.tdTiers = [
-      { name: '1/8" Depth', price: R.td, detail: 'St. Augustine standard' },
-      { name: '1/4" Depth', price: roundMoney(quarterPrice), detail: 'Bermuda / leveling — 2x material' },
-    ];
-  }
 
   const waveGuardTier = CAP(wg.tier || 'bronze');
   // Rodent bait is INSIDE the recurring totals since 2026-08-29 — it is a

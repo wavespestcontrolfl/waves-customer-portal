@@ -2,7 +2,7 @@ const kx = require('knex')({ client: 'pg' });
 const {
   applyLeadsAwaitingContactFilter,
   applySpeedToLeadBacklogFilter,
-  countWaitingPeople,
+  waitingPersonKey,
 } = require('../services/lead-waiting-queue');
 const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
 
@@ -17,6 +17,13 @@ describe('applySpeedToLeadBacklogFilter', () => {
     expect(sql).not.toContain('INTERVAL');
   });
 
+  test('a new start keeps the people of the week before it', () => {
+    const { SPEED_TO_LEAD_FRESH_START: start } = require('../utils/speed-to-lead-fresh-start');
+    const { bindings } = applySpeedToLeadBacklogFilter(kx('leads'), kx).toSQL();
+    const from = bindings.find((value) => value instanceof Date);
+    expect((start - from) / 86400000).toBe(7);
+  });
+
   test('the waiting queue is that same backlog less the 30-minute wait', () => {
     const backlog = applySpeedToLeadBacklogFilter(kx('leads'), kx).toSQL().sql;
     const queue = applyLeadsAwaitingContactFilter(kx('leads'), kx).toSQL().sql;
@@ -25,7 +32,9 @@ describe('applySpeedToLeadBacklogFilter', () => {
   });
 });
 
-describe('countWaitingPeople', () => {
+describe('waitingPersonKey', () => {
+  const countWaitingPeople = (rows) => new Set(rows.map(waitingPersonKey)).size;
+
   test('leads on one phone line are one person, whatever the format', () => {
     expect(countWaitingPeople([
       { id: 'a', phone: '+19415551234' },

@@ -64,23 +64,33 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
   });
 
   test('sizedServiceMinutes computes each service formula and clamps to [15, 180]', () => {
-    // Pest: 25m up to 2,500 sf + 5m/1k sf (monthly plan scales from 20m); newVisit adds +10m
-    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(25);
-    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: true })).toBe(38);
-    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: false })).toBe(38);
+    // Recurring pest (owner 2026-12-25): from the feet around the ground floor. A first or one-time visit keeps 25m up to
+    // 2,500 sf + 5m/1k sf, and 10m to talk.
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000, groundSqFt: 2500 }, { plan: true })).toBe(30);
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000, groundSqFt: 2500 }, { plan: false })).toBe(30);
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: true })).toBeNull();
     expect(sizedServiceMinutes('oneTimePest', { homeSqFt: 5000 }, { newVisit: true })).toBe(48);
 
-    // Lawn: 12 + 2.5/1k <=20k + 1.25/1k >20k, min 20m, +5m newVisit
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 2000 })).toBe(20);
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 })).toBe(22);
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 8000 })).toBe(32);
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 15000 })).toBe(50);
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 24000 })).toBe(67);
-    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 }, { newVisit: true })).toBe(27);
+    // Lawn (owner 2026-12-25): the sprayer visit when the month is not known, +5m newVisit
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 2000 })).toBe(19);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 })).toBe(25);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 8000 })).toBe(37);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 15000 })).toBe(59);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 24000 })).toBe(85);
+    expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 }, { newVisit: true })).toBe(30);
 
-    // Tree & Shrub: 15 + bed/500 + trees*1.5
-    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 600, treeCount: 2 })).toBe(19);
-    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 2500 })).toBe(20);
+    // Tree & Shrub (owner 2026-12-26): one pass is 20 + beds/500 + 1.5 a tree + access, never under 25; both passes add 2 + beds/500.
+    const shrub = (bedSqFt, extra, plan = true) => sizedServiceMinutes('treeShrub', { bedSqFt, treeCount: 2, ...extra }, { plan });
+    expect([1500, 5000, 8000].map((beds) => shrub(beds))).toEqual([31, 45, 57]);
+    // His one-pass table, by taking the second pass back off: easy, moderate, difficult.
+    const onePass = (beds, shrubAccessMinutes) => shrub(beds, { shrubAccessMinutes }) - (2 + beds / 500);
+    expect([0, 8, 15].map((access) => [1500, 5000, 8000].map((beds) => onePass(beds, access)))).toEqual([[26, 33, 39], [34, 41, 47], [41, 48, 54]]);
+    expect(shrub(1440)).toBe(31); // his typical home
+    expect(shrub(1500, { palmCount: 4 })).toBe(37); // a palm counts beside the trees, once
+    expect(shrub(600, { treeCount: 0 })).toBe(28); // the 25-minute floor plus the second pass
+    expect([1500, 5000].map((beds) => shrub(beds, {}, false))).toEqual([29, 39]); // costed with half the second pass
+    expect(sizedServiceMinutes('treeShrub', { treeCount: 2 })).toBe(30); // no bed size on file
+    expect(sizedServiceMinutes('treeShrub', { homeSqFt: 2000 })).toBeNull();
 
     // Palm: 10 + 5*palms (min 15)
     expect(sizedServiceMinutes('palm', { palmCount: 4 })).toBe(30);
@@ -90,9 +100,9 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 5000 })).toBe(23);
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 15000 })).toBe(38);
 
-    // Attic: Assessment, Rodent, WDO (+10 form), Rodent Trapping (min 30)
+    // Attic: Assessment, Rodent, Rodent Trapping (min 30); a WDO has no size (owner 2026-12-26)
     expect(sizedServiceMinutes('assessment', { atticSqFt: 1800 })).toBe(29);
-    expect(sizedServiceMinutes('wdoInspection', { atticSqFt: 3000 })).toBe(71);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200, atticSqFt: 3000 })).toBeNull();
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 1000 })).toBe(30);
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 3000 })).toBe(35);
 
@@ -101,13 +111,13 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
   });
 
   test('newVisitMinutes uses service-specific sized times instead of flat 40m', () => {
-    expect(newVisitMinutes('Lawn Care', 60)).toBe(25);
-    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 4000 })).toBe(27);
-    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 8000 })).toBe(37);
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(30);
+    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 4000 })).toBe(30);
+    expect(newVisitMinutes('Lawn Care', 60, { turfSqFt: 8000 })).toBe(42);
     expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 2400 })).toBe(35);
     expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 5000 })).toBe(48);
     expect(newVisitMinutes('Mosquito', 60, { mosquitoSqFt: 10000 })).toBe(30);
-    expect(newVisitMinutes('Tree & Shrub', 60, { bedSqFt: 2500, treeCount: 4 })).toBe(26);
+    expect(newVisitMinutes('Tree & Shrub', 60, { bedSqFt: 2500, treeCount: 4 })).toBe(38);
     expect(newVisitMinutes('Palm Injection', 60, { palmCount: 6 })).toBe(40);
     expect(newVisitMinutes('Waves Assessment', 60, { atticSqFt: 3000 })).toBe(35);
     expect(newVisitMinutes('Pest Re-Service', 60, { homeSqFt: 5000 })).toBe(15);
@@ -255,6 +265,16 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
     });
     expect(second).toEqual({ status: 'skipped', reason: 'already_synced', propertyId: 'prop-1' });
+
+    // A later tree and shrub quote with easy access clears an older quote's extra minutes, on the row and when it is read back.
+    for (const [estimateId, access, minutes] of [['est-2', 'difficult', 15], ['est-3', 'easy', 0]]) {
+      await syncPropertySizingFromEstimate(mockConn, {
+        customerId: 'cust-1', estimateId, estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
+        estimateData: { ...estData, engineRequest: { options: { treeShrubAccess: access } } },
+      });
+      expect(prop.service_area_measurements.estimateSizing.shrubAccessMinutes).toBe(minutes);
+      expect(sizingFromPropertyRow(prop).shrubAccessMinutes).toBe(minutes);
+    }
   });
 
   test('saveAreaMeasurements preserves existing same-address estimateSizing after a tech area edit', async () => {
@@ -377,7 +397,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       profile.durationMinutes,
     );
 
-    expect(offerExpected).toBe(37); // 12 + 8*2.5 + 5 newVisit
+    expect(offerExpected).toBe(42); // 37 on 8,000 sq ft + 5 newVisit
     expect(reserveExpected).toBe(offerExpected);
     expect(extendExpected).toBe(offerExpected);
   });
@@ -592,7 +612,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
     expect(unitCtx.grouped).toBe(false);
     expect(unitCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
-    expect(unitCtx.target.siblingWorkMinutes).toBe(42); // 12 + 12*2.5 sized lawn care
+    expect(unitCtx.target.siblingWorkMinutes).toBe(49); // 12,000 sq ft sized lawn care
 
     const aloneCtx = await arrivalRoute.loadArrivalRouteContext({
       conn: buildConn(),
@@ -602,7 +622,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
     expect(aloneCtx.grouped).toBe(false);
     expect(aloneCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
-    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
+    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000, lawnDate: '2035-03-08' });
   });
 
   test('engine keys and display labels resolve identical sized minutes across all 8 combined keys', async () => {
@@ -617,11 +637,11 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     };
     const cases = [
       ['pest_control', 'Pest Control', 45],
-      ['lawn_care', 'Lawn Care', 37],
-      ['tree_shrub', 'Tree & Shrub', 24],
+      ['lawn_care', 'Lawn Care', 42],
+      ['tree_shrub', 'Tree & Shrub', 43], // 1,500 sq ft of beds, 4 trees and 6 palms, both passes
       ['mosquito', 'Mosquito Control', 30],
       ['termite_bait', 'Termite Bait Stations', 30],
-      ['rodent_bait', 'Rodent Bait Stations', 20],
+      ['rodent_bait', 'Rodent Bait Stations', 30],
       ['palm_injection', 'Palm Injection', 40],
       ['foam_recurring', 'Recurring Termite Foam Service', 45],
     ];
@@ -643,7 +663,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       180,
       { newVisit: true, propertySizing: sizing },
     );
-    expect(comboByKeys).toBe(65); // 45m sized pest newVisit + 20m rodent check
+    expect(comboByKeys).toBe(75); // 45m sized pest newVisit + 30m bait install
     expect(comboByLabels).toBe(comboByKeys);
 
     const fakeDb = (table) => {
@@ -995,7 +1015,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       property_sizing: { homeSqFt: 5000, turfSqFt: 8000 },
       is_new_visit: true,
     });
-    expect(placedVisitMinutes(heldLawn, 60)).toBe(37); // 12 + 8*2.5 + 5 = 37m new visit
+    expect(placedVisitMinutes(heldLawn, 60)).toBe(42); // 37 on 8,000 sq ft + 5 = 42m new visit
   });
 
   test('find-time queryFindTimeServices sizes neighbors under planningTableLive and honors noCustomerReads', async () => {
@@ -1220,7 +1240,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(rowCustB.property_sizing).toEqual({ homeSqFt: 6200, turfSqFt: 15000 });
   });
 
-  test('plannedWorkMinutes and evaluateArrivalPlacement preserve 37m first-visit lawn allowance via is_new_visit', () => {
+  test('plannedWorkMinutes and evaluateArrivalPlacement preserve the 42m first-visit lawn allowance via is_new_visit', () => {
     const { placedVisitMinutes } = require('../services/scheduling/planning-minutes');
     const { evaluateArrivalPlacement, workDuration } = require('../services/scheduling/arrival-route');
 
@@ -1238,20 +1258,20 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       property_sizing: { turfSqFt: 8000 },
     };
 
-    expect(placedVisitMinutes(prospectiveTarget, 60)).toBe(37);
-    expect(plannedWorkMinutes(prospectiveTarget)).toBe(37); // NOT 32m recurring lawn!
-    expect(workDuration(prospectiveTarget)).toBe(37);
+    expect(placedVisitMinutes(prospectiveTarget, 60)).toBe(42);
+    expect(plannedWorkMinutes(prospectiveTarget)).toBe(42); // NOT 37m recurring lawn!
+    expect(workDuration(prospectiveTarget)).toBe(42);
 
-    // At 09:00 with a 09:35 boundary (575m), 37m work overruns while 32m would have fit; 09:40 (580m) succeeds.
+    // At 09:00 with a 09:40 boundary, 42m work overruns while 37m would have fit; 09:45 succeeds.
     const tightFit = evaluateArrivalPlacement(
       { target: prospectiveTarget, rows: [], date: '2035-03-08', grouped: false, prospective: true },
-      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 35 },
+      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 40 },
     );
     expect(tightFit.feasible).toBe(false);
 
     const exactFit = evaluateArrivalPlacement(
       { target: prospectiveTarget, rows: [], date: '2035-03-08', grouped: false, prospective: true },
-      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 40 },
+      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 45 },
     );
     expect(exactFit.feasible).toBe(true);
   });
@@ -1336,10 +1356,10 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     };
     await attachPropertySizing(mockConn, [holdRow]);
 
-    expect(queriedTables).toEqual(['estimates']);
+    expect(queriedTables).toEqual(['estimates', 'scheduled_services']);
     expect(holdRow.is_new_visit).toBe(true);
     expect(holdRow.property_sizing).toEqual({ turfSqFt: 20000 });
-    expect(plannedWorkMinutes(holdRow)).toBe(67); // 12 + 20*2.5 + 5 newVisit, not 25m!
+    expect(plannedWorkMinutes(holdRow)).toBe(78); // 73 on 20,000 sq ft + 5 newVisit, not the flat 25m!
   });
 
   test('displayed schedule simulations (stop-drive-legs + planned-blocks) advance next stop arrival by sized minutes', () => {
@@ -1371,8 +1391,8 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     };
 
     attachPlannedBlocks([lawnStop, nextStop], { departureMin: 5 * 60 });
-    expect(lawnStop.plannedMinutes).toBe(62); // 12 + 20*2.5, not flat 25m!
-    expect(nextStop.plannedArrivalMin).toBe(9 * 60 + 62);
+    expect(lawnStop.plannedMinutes).toBe(73); // 20,000 sq ft, not the flat 25m!
+    expect(nextStop.plannedArrivalMin).toBe(9 * 60 + 73);
   });
 
   test('auto-dispatch rowToDayStop preserves property_sizing and is_new_visit on live hold stops', () => {
@@ -1389,7 +1409,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
     expect(stop.property_sizing).toEqual({ turfSqFt: 20000 });
     expect(stop.is_new_visit).toBe(true);
-    expect(plannedWorkMinutes(stop)).toBe(67);
+    expect(plannedWorkMinutes(stop)).toBe(78);
   });
 
   test('attachPropertySizing preserves accepted-visit estimate sizing when property linkage is disabled', async () => {
@@ -1438,7 +1458,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
 
     expect(matchedAccepted.property_sizing).toEqual({ turfSqFt: 20000 });
     expect(matchedAccepted.is_new_visit).toBeUndefined();
-    expect(plannedWorkMinutes(matchedAccepted)).toBe(62); // NOT 25m!
+    expect(plannedWorkMinutes(matchedAccepted)).toBe(73); // NOT 25m!
     expect(mismatchedAccepted.property_sizing).toBeUndefined();
   });
 
@@ -1539,14 +1559,14 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       homeSqFt: 3500,
       turfSqFt: 20000,
     });
-    expect(plannedWorkMinutes(lawnWithPalmProp)).toBe(62); // 12 + 20*2.5
+    expect(plannedWorkMinutes(lawnWithPalmProp)).toBe(73); // 20,000 sq ft
 
     expect(zeroLawnStop.property_sizing).toEqual({
       homeSqFt: 3500,
       palmCount: 2,
     });
     expect(zeroLawnStop.property_sizing.turfSqFt).toBeUndefined();
-    expect(plannedWorkMinutes(zeroLawnStop)).toBe(20); // reviewed 0 suppresses 20k estimate restore
+    expect(plannedWorkMinutes(zeroLawnStop)).toBe(25); // reviewed 0 suppresses 20k estimate restore
   });
 
   test('partialAddressMatches reuses canonical street/unit/ZIP keys while enforcing unit and locality guards', async () => {
@@ -1714,8 +1734,8 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(callbackStop.is_new_visit).toBeUndefined();
     expect(initialVisit.property_sizing.palmTreatmentCount).toBe(10);
     expect(initialVisit.property_sizing.turfSqFt).toBe(8000);
-    expect(plannedWorkMinutes(initialVisit)).toBe(37);
-    expect(plannedWorkMinutes(recurringChild)).toBe(32);
+    expect(plannedWorkMinutes(initialVisit)).toBe(42);
+    expect(plannedWorkMinutes(recurringChild)).toBe(37);
   });
 
   test('extractEstimateSizing reads automation.draftEstimateAutomation.engineInput and partialAddressMatches requires shared locality', async () => {
@@ -1770,20 +1790,20 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(sharedZip).toMatchObject({ status: 'updated', propertyId: 'prop-zip-only' });
   });
 
-  test('unifies 25m recurring pest / 20m recurring lawn base plan times while keeping first-visit buffers', () => {
-    expect(SERVICE_TIME_STANDARDS.quarterlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
-    expect(SERVICE_TIME_STANDARDS.biMonthlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
-    expect(SERVICE_TIME_STANDARDS.monthlyPest).toEqual({ planMinutes: 20, workMinutes: 20 });
-    expect(SERVICE_TIME_STANDARDS.recurringLawn).toEqual({ planMinutes: 20, workMinutes: 20 });
-    expect(SERVICE_TIME_STANDARDS.lawnRound).toEqual({ planMinutes: 20, workMinutes: 20 });
+  test('keeps one flat time for each recurring pest cadence and for lawn while keeping first-visit buffers', () => {
+    expect(SERVICE_TIME_STANDARDS.quarterlyPest).toEqual({ planMinutes: 30, workMinutes: 30 });
+    expect(SERVICE_TIME_STANDARDS.biMonthlyPest).toEqual({ planMinutes: 27, workMinutes: 27 });
+    expect(SERVICE_TIME_STANDARDS.monthlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.recurringLawn).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.lawnRound).toEqual({ planMinutes: 25, workMinutes: 25 });
 
-    expect(sizedServiceMinutes('biMonthlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(25);
-    expect(sizedServiceMinutes('monthlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(20);
-    expect(sizedServiceMinutes('monthlyPest', { homeSqFt: 3500 }, { plan: true })).toBe(25);
-    expect(newVisitMinutes('Lawn Care', 60)).toBe(25);
+    expect(sizedServiceMinutes('biMonthlyPest', { groundSqFt: 2500 }, { plan: true })).toBe(27);
+    expect(sizedServiceMinutes('monthlyPest', { groundSqFt: 2500 }, { plan: true })).toBe(25);
+    expect(sizedServiceMinutes('monthlyPest', { groundSqFt: 1200 }, { plan: true })).toBe(20);
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(30);
     expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 2400 })).toBe(35);
-    expect(plannedWorkMinutes({ service_type: 'One-Time Lawn Care Service', is_recurring: false })).toBe(20);
-    expect(plannedWorkMinutes({ service_type: 'Bi-Monthly Pest Control Service', is_recurring: true })).toBe(25);
-    expect(plannedWorkMinutes({ service_type: 'Monthly Pest Control Service', is_recurring: true })).toBe(20);
+    expect(plannedWorkMinutes({ service_type: 'One-Time Lawn Care Service', is_recurring: false })).toBe(25);
+    expect(plannedWorkMinutes({ service_type: 'Bi-Monthly Pest Control Service', is_recurring: true })).toBe(27);
+    expect(plannedWorkMinutes({ service_type: 'Monthly Pest Control Service', is_recurring: true })).toBe(25);
   });
 });

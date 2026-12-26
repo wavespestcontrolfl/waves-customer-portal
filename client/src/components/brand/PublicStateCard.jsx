@@ -23,18 +23,29 @@ import {
 //     authored size cannot assert itself and must not be passed
 //   - contact actions built from constants/business.js, never a retyped number
 //
-// What this deliberately does NOT decide: the WORDING. `title` and the body are
-// the page's own copy, because the four live phrasings for the same condition
-// ("We couldn't find that X" / "This X isn't available" / "X not found" /
-// "This X link has expired") are a content decision for the owner, not a
-// refactor. The card makes them structurally identical; it does not rewrite
-// what they say.
+// `resource` picks the shared words (owner 2026-12-26): one title and one
+// sentence for a dead link, one for a loading problem. A page passes `title` and
+// children only when it has a fact of its own to say.
 //
 // `state` drives the default action set and nothing visual:
 //   not-found / expired → contact pair (the link is dead; retrying cannot help)
-//   error               → "Try again" (transient; `onRetry` is what fixes it)
+//   error               → "Try again" first, then the contact pair
 
-const CONTACT_DEFAULT = { 'not-found': 'row', expired: 'row', error: 'none' };
+const CONTACT_DEFAULT = { 'not-found': 'row', expired: 'row', error: 'row' };
+
+function sharedWords(state, resource) {
+  if (!resource) return {};
+  if (state === 'error') {
+    return {
+      title: `We can’t load your ${resource}`,
+      body: 'This is usually temporary. Your link still works.',
+    };
+  }
+  return {
+    title: `We can’t find that ${resource}`,
+    body: `This link may be old or mistyped. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we’ll help.`,
+  };
+}
 
 // One card width, not a prop. The pages this replaces authored 440 / 480 / 560
 // and "one card grammar" is the whole finding — a width knob would just let the
@@ -100,11 +111,9 @@ function secondaryStyle(light) {
   };
 }
 
-// Exactly one primary per card (style guide §2). When the state is recoverable
-// the retry owns it and contact drops to the chip treatment; when it is not,
-// "Call Waves" is the primary and "Text Waves" the chip. The two-gold
-// ContactRow that /secure and /reschedule authored is what that rule resolves.
-function buildActions({ onRetry, mode, light }) {
+// Exactly one primary per card (style guide §2): the retry when there is one,
+// otherwise Text us.
+function buildActions({ onRetry, mode, light, textHref = WAVES_SUPPORT_SMS_TEL }) {
   const actions = [];
   if (onRetry) {
     actions.push(
@@ -114,46 +123,44 @@ function buildActions({ onRetry, mode, light }) {
         onClick={onRetry}
         data-glass-accent={light ? undefined : ''}
         data-glass-size="primary"
-        style={primaryStyle(light)}
+        style={{ ...primaryStyle(light), gridColumn: '1 / -1' }}
       >
         Try again
       </button>
     );
   }
-  if (mode !== 'row' && mode !== 'call') return actions;
-
-  // Call is the card's one primary whenever there is no retry to own that
-  // tier — in `call` mode just as much as in `row` mode, where it is the ONLY
-  // action on the card. Gating this on `mode === 'row'` left every
-  // contact="call" page (both report pages, the project report's not-found,
-  // the service outline's expired) rendering its single CTA as the 44 chip,
-  // which is both a regression from the solid buttons they had and a
-  // contradiction of the invariant documented above.
-  const callIsPrimary = !onRetry;
-  if (mode === 'row') {
-    actions.push(
-      <a key="text" href={WAVES_SUPPORT_SMS_TEL} {...CHIP_ATTRS} style={secondaryStyle(light)}>
-        Text Waves
-      </a>
-    );
-  }
+  if (mode !== 'row') return actions;
   actions.push(
     <a
-      key="call"
-      href={WAVES_SUPPORT_PHONE_TEL}
-      data-glass-accent={callIsPrimary && !light ? '' : undefined}
-      data-glass-size={callIsPrimary ? 'primary' : undefined}
-      {...(callIsPrimary ? null : CHIP_ATTRS)}
-      style={callIsPrimary ? primaryStyle(light) : secondaryStyle(light)}
+      key="text"
+      href={textHref}
+      data-glass-accent={!onRetry && !light ? '' : undefined}
+      data-glass-size={onRetry ? undefined : 'primary'}
+      {...(onRetry ? CHIP_ATTRS : null)}
+      style={onRetry ? secondaryStyle(light) : primaryStyle(light)}
     >
-      {mode === 'call' ? `Call ${WAVES_SUPPORT_PHONE_DISPLAY}` : 'Call Waves'}
+      Text us
+    </a>,
+    <a key="call" href={WAVES_SUPPORT_PHONE_TEL} {...CHIP_ATTRS} style={secondaryStyle(light)}>
+      Call us
     </a>
   );
   return actions;
 }
 
+// The same Text us / Call us pair for a card that is not a dead link (an
+// expired or declined estimate). `textHref` texts the line the estimate came from.
+export function SupportActions({ textHref }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, maxWidth: 420 }}>
+      {buildActions({ mode: 'row', light: false, textHref })}
+    </div>
+  );
+}
+
 export default function PublicStateCard({
   state,
+  resource,
   title,
   children,
   onRetry,
@@ -173,6 +180,8 @@ export default function PublicStateCard({
   const { maxWidth: _smw, padding: _spad, ...safeStyle } = style || {};
   const ink = light ? '#FFFFFF' : 'var(--text, #04395E)';
   const muted = light ? 'rgba(255,255,255,0.78)' : 'var(--text-subtle, #475569)';
+  const words = sharedWords(state, resource);
+  const body = children || words.body;
   const actions = buildActions({ onRetry, mode, light });
 
   return (
@@ -190,14 +199,14 @@ export default function PublicStateCard({
     >
       {/* No authored font-size: the sheet's h1 rule is !important on glass, so
           one here would be dead style that only misleads the next reader. */}
-      <h1 style={{ margin: 0, color: ink, lineHeight: 1.15 }}>{title}</h1>
-      {children ? (
+      <h1 style={{ margin: 0, color: ink, lineHeight: 1.15 }}>{title || words.title}</h1>
+      {body ? (
         <div style={{ margin: '10px auto 0', maxWidth: 440, color: muted, fontSize: 16, lineHeight: 1.55 }}>
-          {children}
+          {body}
         </div>
       ) : null}
       {actions.length ? (
-        <div style={{ display: 'flex', gap: 10, marginTop: 20, justifyContent: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: mode === 'row' ? '1fr 1fr' : '1fr', gap: 10, maxWidth: 360, margin: '20px auto 0' }}>
           {actions}
         </div>
       ) : null}

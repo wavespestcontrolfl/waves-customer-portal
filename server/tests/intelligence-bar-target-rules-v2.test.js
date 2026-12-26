@@ -1406,7 +1406,7 @@ describe('lead reads taint the request (Codex #6369 r7)', () => {
       expect([tool, taint.untrustedRead]).toEqual([tool, true]);
     }
     expect([...OwnerDirect.TRUSTED_READS].sort()).toEqual(['compare_periods', 'compare_revenue_periods', 'discover_capabilities', 'find_admin_reads', 'get_kpi_snapshot', 'get_mrr_trend',
-      'get_revenue_overview', 'get_service_line_pnl', 'get_service_mix', 'get_tech_revenue_performance', 'get_waveguard_tiers', 'offer_choices', 'read_pricing_config']);
+      'get_revenue_overview', 'get_service_line_pnl', 'get_service_mix', 'get_tech_revenue_performance', 'get_waveguard_tiers', 'make_chart', 'offer_choices', 'read_pricing_config']);
   });
 
   test('discover_capabilities is a trusted control result; the unknown-tool default still taints (Codex #6369 r16)', () => {

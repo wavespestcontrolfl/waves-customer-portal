@@ -31,7 +31,7 @@ export function areaTotal(rate, rateUnit, areaSqFt) {
 export function addOnRowPatch(change, { rate, rateUnit, areaSqFt }) {
   const next = { rate, areaSqFt, ...change };
   const typedRate = 'rate' in change ? { rateInput: change.rate, rateMethod: null, rateUnitOverride: rateUnit || null } : {};
-  const area = 'areaSqFt' in change ? { areaSqFt: change.areaSqFt } : {};
+  const area = 'areaSqFt' in change ? { areaSqFt: change.areaSqFt, areaEstimated: false } : {};
   // Without both numbers the last total no longer stands; a tank-mix rate leaves the total to the tech.
   const total = areaTotal(next.rate, rateUnit, next.areaSqFt) || (areaTotal(1, rateUnit, 1) ? { totalAmount: '' } : {});
   return { ...typedRate, ...area, ...total };
@@ -43,13 +43,17 @@ export function seedAddOnRows(own, products, buildRow) {
   const governed = own?.governed;
   const product = products.find((row) => isGovernedProduct(governed, row));
   if (!isChemicalAreaAddOnKey(own?.key) || !product) return [];
+  const rate = governed.withheld ? '' : String(governed.ratePer1000);
+  // The whole area starts at what the estimate sold it for. Spot work is only what was treated, so the tech enters it.
+  const sold = BROADCAST_ADD_ONS[own.key] && positive(own.areaSqFt) ? String(own.areaSqFt) : '';
   return [{
     ...buildRow(product),
     ...(BROADCAST_ADD_ONS[own.key] && { methodInput: BROADCAST_ADD_ONS[own.key] }),
-    rateInput: governed.withheld ? '' : String(governed.ratePer1000),
+    rateInput: rate,
     rateMethod: null,
     rateUnitOverride: governed.rateUnit,
     amountUnit: governed.rateUnit,
+    ...(sold && { areaSqFt: sold, areaEstimated: true, ...areaTotal(rate, governed.rateUnit, sold) }),
   }];
 }
 

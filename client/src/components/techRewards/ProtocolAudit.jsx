@@ -11,6 +11,7 @@ import { Textarea } from '../ui/Textarea';
 import { adminFetch } from '../../lib/adminFetch';
 import { etDateString } from '../../lib/timezone';
 import { dayLabel } from '../payroll/payrollFormat';
+import { swipeHold } from '../admin/PageSwipe';
 
 // Staff page, Pay section, Audit tab (Tech Rewards Plan D5-3, owner 2026-11-20). Each month the
 // owner sees five completed lawn / tree & shrub visits per technician, compares the record with the protocol
@@ -67,11 +68,14 @@ function Photos({ photos, totalCount }) {
 }
 
 function MarkForm({ visit, onSaved }) {
-  const [result, setResult] = useState(visit.audit?.result || '');
-  const [note, setNote] = useState(visit.audit?.note || '');
+  const saved = visit.audit || {};
+  const savedNote = saved.note || '';
+  const [result, setResult] = useState(saved.result || '');
+  const [note, setNote] = useState(savedNote);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const id = `audit-${visit.scheduledServiceId}`;
+  const changed = result !== (saved.result || '') || note !== savedNote;
 
   async function save(event) {
     event.preventDefault();
@@ -87,7 +91,7 @@ function MarkForm({ visit, onSaved }) {
     }
   }
 
-  return <form onSubmit={save} className="grid gap-2" aria-label="Mark this visit">
+  return <form data-swipe-free {...swipeHold(changed)} onSubmit={save} className="grid gap-2" aria-label="Mark this visit">
     {visit.needsRecheck && visit.priorAudit && (
       <p className="m-0 text-ui-caption text-ink-secondary">
         Previous mark (no longer counted): {visit.priorAudit.result}{visit.priorAudit.note ? ` — ${visit.priorAudit.note}` : ''}
@@ -156,7 +160,7 @@ export default function ProtocolAudit() {
 
   return <Card className="grid gap-4 p-4" aria-label="Audit">
     <div className="flex flex-wrap items-end gap-2">
-      <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
+      <Field label="Month"><Input data-swipe-free type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
       <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
     </div>
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">

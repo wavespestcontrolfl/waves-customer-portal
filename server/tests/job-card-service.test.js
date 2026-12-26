@@ -220,7 +220,7 @@ describe('the Tank section\'s rig list and rig pick', () => {
     ]);
   });
 
-  test('rigOptions scopes mist_blower rigs strictly to mosquito stops and uses 3 gal working batch volume', () => {
+  test('rigOptions scopes mist_blower rigs strictly to mosquito stops and fills them full', () => {
     const systems = [
       { id: 'sys-1', name: '110-Gallon Spray Tank #1', system_type: 'tank', tank_capacity_gal: '110.00' },
       { id: 'sys-2', name: 'Udor KAPPA-18/12V-HP + 110-gal tank #2 - Lawn Gun', system_type: 'tank', tank_capacity_gal: '110.00' },
@@ -229,7 +229,7 @@ describe('the Tank section\'s rig list and rig pick', () => {
     ];
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'mosquito' })).toEqual([
       { equipmentSystemId: 'sys-fz', name: 'FlowZone Typhoon 3.0 #1', tankCapacityGal: 4 },
-      { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3 },
+      { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3.7 },
     ]);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'lawn' }).map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-fz']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-fz']);
@@ -955,7 +955,7 @@ describe('mixForProduct', () => {
     expect(await jobCard.mixForProduct('p1', null, { ...opts, equipmentSystemId: 'sys-gone' })).toBeNull();
   });
 
-  test('mixForProduct enforces service-line rig scope and doses mist_blower on its 3-gallon working batch volume', async () => {
+  test('mixForProduct enforces service-line rig scope and doses mist_blower on its full tank', async () => {
     const invatech = { id: 'sys-inv', name: 'Invatech Italia Mister Duster', system_type: 'mist_blower', tank_capacity_gal: '3.70' };
     const flowzone = { id: 'sys-fz', name: 'FlowZone Typhoon 3.0 #1', system_type: 'backpack', tank_capacity_gal: '4.00' };
     const demand = { id: 'd', name: 'Demand CS', category: 'insecticide', default_rate_per_1000: null, rate_unit: null, default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12' };
@@ -977,18 +977,18 @@ describe('mixForProduct', () => {
       ...at,
     })).toBeNull();
 
-    // On a mosquito visit, Invatech (3.70 gal physical tank) doses a 3-gallon working batch (0.6-2.4 fl oz, not 0.74-2.96).
+    // On a mosquito visit the Invatech doses its full 3.7-gallon tank (owner 2026-12-26).
     expect(await jobCard.mixForProduct('d', null, {
       serviceId: 'svc-mosq',
       dbh: makeDb({ scheduled_services: [mosquitoVisit], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
       equipmentSystemId: 'sys-inv',
       ...at,
     })).toMatchObject({
-      amount: 0.6,
-      amountMax: 2.4,
-      gallons: 3,
+      amount: 0.74,
+      amountMax: 2.96,
+      gallons: 3.7,
       basis: 'per_gallon',
-      rig: { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3 },
+      rig: { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3.7 },
     });
 
     // Explicitly assigned mist blower (by system id or calibration-only assignment) remains permitted.
@@ -997,7 +997,7 @@ describe('mixForProduct', () => {
       dbh: makeDb({ scheduled_services: [{ ...visit, id: 'svc-assigned-inv', assigned_equipment_system_id: 'sys-inv' }], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
       equipmentSystemId: 'sys-inv',
       ...at,
-    })).toMatchObject({ amount: 0.6, amountMax: 2.4, gallons: 3 });
+    })).toMatchObject({ amount: 0.74, amountMax: 2.96, gallons: 3.7 });
 
     const invCal = { id: 'cal-inv', equipment_system_id: 'sys-inv', system_type: 'mist_blower', system_name: 'Invatech Italia Mister Duster', carrier_gal_per_1000: 1, calibration_status: 'field_verified', tank_capacity_gal: '3.70' };
     expect(await jobCard.mixForProduct('d', null, {
@@ -1005,7 +1005,7 @@ describe('mixForProduct', () => {
       dbh: makeDb({ scheduled_services: [{ ...visit, id: 'svc-cal-only-inv', assigned_calibration_id: 'cal-inv' }], products_catalog: [demand], equipment_calibrations: [invCal], equipment_systems: [flowzone, invatech] }),
       equipmentSystemId: 'sys-inv',
       ...at,
-    })).toMatchObject({ amount: 0.6, amountMax: 2.4, gallons: 3, rig: { equipmentSystemId: 'sys-inv', tankCapacityGal: 3 } });
+    })).toMatchObject({ amount: 0.74, amountMax: 2.96, gallons: 3.7, rig: { equipmentSystemId: 'sys-inv', tankCapacityGal: 3.7 } });
 
     // A 3-sprayer field-guide product (TriStar: B&G, FlowZone, truck rig) still warns when an assigned mist blower is picked.
     const protocols = require('../config/protocols.json');

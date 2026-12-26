@@ -318,6 +318,41 @@ describe('Book at the Table (GATE_IN_PERSON_CARD)', () => {
     });
   });
 
+  test('availability: names each service New Appointment books as its own visit, only while its gate is on', async () => {
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).visitPerService;
+      expect(await read()).toBeUndefined();
+      try {
+        process.env.GATE_BOOK_EACH_SERVICE = 'true';
+        const kinds = (await read()).map((source) => new RegExp(source));
+        const kindOf = (key) => kinds.findIndex((kind) => kind.test(key));
+        const keys = ['pest_general_quarterly', 'lawn_care_recurring', 'tree_shrub_program', 'mosquito_monthly', 'termite_bait_quarterly', 'termite_liquid', 'rodent_bait_quarterly', 'rodent_trapping', 'rodent_exclusion'];
+        expect(new Set(keys.map(kindOf)).size).toBe(keys.length);
+        expect(keys.map(kindOf)).not.toContain(-1);
+        expect(['wdo_inspection', 'pest_re_service', 'rodent_bait_setup'].map(kindOf)).toEqual([-1, -1, -1]);
+      } finally {
+        delete process.env.GATE_BOOK_EACH_SERVICE;
+      }
+    });
+  });
+
+  test('availability: names the station visits a pest sheet finishes, by their own gates', async () => {
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).stationsWithPest;
+      try {
+        process.env.GATE_FINISH_PEST_AND_TERMITE = 'true';
+        expect(await read()).toEqual(['termite']);
+        process.env.GATE_FINISH_PEST_AND_BAIT = 'true';
+        expect(await read()).toEqual(['termite', 'rodent']);
+      } finally {
+        delete process.env.GATE_FINISH_PEST_AND_TERMITE;
+        delete process.env.GATE_FINISH_PEST_AND_BAIT;
+      }
+    });
+  });
+
   test('availability: gate off keeps the exact old body (no inPerson key)', async () => {
     stubTables({});
     await withServer(async (baseUrl) => {

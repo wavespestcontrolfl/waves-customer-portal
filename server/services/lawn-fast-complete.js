@@ -107,8 +107,7 @@ function lawnFastVisitType(profile, billingMode, isCallback = false) {
  */
 // A lawn visit by its completion profile. An area add-on (lawn care by family)
 // is generic one-time work with its own governed recipe, and non-chemical
-// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
-// test) stay on the full form instead of the chemical lawn program sheet.
+// mechanical/soil-test lawn jobs (plugging, soil test) stay on the full form instead of the chemical lawn program sheet.
 function isLawnProgramProfile(profile) {
   return profile.category === LAWN_CATEGORY
     && !isAreaAddOnCatalogKey(profile.serviceKey)

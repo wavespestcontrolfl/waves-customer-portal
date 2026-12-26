@@ -29,27 +29,27 @@ describe('PublicStateCard', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 
-  it('defaults not-found and expired to the contact pair, with Call as the one primary', () => {
+  it('defaults not-found and expired to the contact pair, with Text as the one primary', () => {
     render(<PublicStateCard state="not-found" title="Gone" />);
-    const text = screen.getByRole('link', { name: 'Text Waves' });
-    const call = screen.getByRole('link', { name: 'Call Waves' });
+    const text = screen.getByRole('link', { name: 'Text us' });
+    const call = screen.getByRole('link', { name: 'Call us' });
     expect(text).toHaveAttribute('href', 'sms:+19412975749');
     expect(call).toHaveAttribute('href', 'tel:+19412975749');
-    // One primary per card: Call claims the 48 tier, Text is the 44 chip.
-    expect(call).toHaveAttribute('data-glass-size', 'primary');
-    expect(text).not.toHaveAttribute('data-glass-size');
+    // One primary per card: Text claims the 48 tier, Call is the 44 chip.
+    expect(text).toHaveAttribute('data-glass-size', 'primary');
+    expect(call).not.toHaveAttribute('data-glass-size');
   });
 
-  it('defaults error to a retry and no contact pair', () => {
+  it('defaults error to a retry, then the contact pair', () => {
     render(<PublicStateCard state="error" title="Temporary" onRetry={() => {}} />);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Text Waves' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Text us' })).not.toHaveAttribute('data-glass-size');
   });
 
   it('gives the retry the primary tier and demotes Call when both are present', () => {
     render(<PublicStateCard state="not-found" title="Gone" onRetry={() => {}} />);
     expect(screen.getByRole('button', { name: 'Try again' })).toHaveAttribute('data-glass-size', 'primary');
-    expect(screen.getByRole('link', { name: 'Call Waves' })).not.toHaveAttribute('data-glass-size');
+    expect(screen.getByRole('link', { name: 'Call us' })).not.toHaveAttribute('data-glass-size');
   });
 
   it('calls onRetry when the retry is pressed', () => {
@@ -59,25 +59,13 @@ describe('PublicStateCard', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('contact="call" renders the number itself, from the shared constant', () => {
-    render(<PublicStateCard state="not-found" title="Gone" contact="call" />);
-    expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
-    expect(screen.queryByRole('link', { name: 'Text Waves' })).toBeNull();
-  });
-
-  it('contact="call" with no retry makes that lone CTA the primary', () => {
-    // Regression: gating this on mode === 'row' left the only action on the
-    // card as the 44 chip on every contact="call" page.
-    render(<PublicStateCard state="not-found" title="Gone" contact="call" />);
-    const call = screen.getByRole('link', { name: 'Call (941) 297-5749' });
-    expect(call).toHaveAttribute('data-glass-size', 'primary');
-    expect(call).toHaveAttribute('data-glass-accent');
-  });
-
-  it('contact="call" alongside a retry demotes Call to the chip', () => {
-    render(<PublicStateCard state="error" title="T" contact="call" onRetry={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Try again' })).toHaveAttribute('data-glass-size', 'primary');
-    expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).not.toHaveAttribute('data-glass-size');
+  it.each([
+    ['not-found', 'We can’t find that invoice', /may be old or mistyped/],
+    ['error', 'We can’t load your invoice', /Your link still works/],
+  ])('resource writes the shared %s words', (state, title, body) => {
+    render(<PublicStateCard state={state} resource="invoice" />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(title);
+    expect(screen.getByRole('alert')).toHaveTextContent(body);
   });
 
   it('contact="none" renders no actions at all', () => {
@@ -110,14 +98,14 @@ describe('PublicStateCard', () => {
 
   it('tags secondary actions as glass chips so the sheet can style them', () => {
     render(<PublicStateCard state="not-found" title="Gone" />);
-    expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('data-glass', 'chip');
+    expect(screen.getByRole('link', { name: 'Call us' })).toHaveAttribute('data-glass', 'chip');
     // The primary must NOT be a chip.
-    expect(screen.getByRole('link', { name: 'Call Waves' })).not.toHaveAttribute('data-glass');
+    expect(screen.getByRole('link', { name: 'Text us' })).not.toHaveAttribute('data-glass');
   });
 
   it('demoted Call becomes a chip when a retry owns the primary tier', () => {
     render(<PublicStateCard state="not-found" title="Gone" onRetry={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Call Waves' })).toHaveAttribute('data-glass', 'chip');
+    expect(screen.getByRole('link', { name: 'Call us' })).toHaveAttribute('data-glass', 'chip');
   });
 
   it('tone="light" authors the frosted material rather than delegating to the sheet', () => {

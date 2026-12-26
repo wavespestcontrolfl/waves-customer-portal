@@ -79,7 +79,6 @@ const keyFeeds = {
   '/admin/dashboard/alerts': { alerts: [{ id: 'leads_awaiting_contact', severity: 'critical', tier: 'urgent', count: 2, label: '2 leads waiting', href: '/admin/leads' }], failures: [] },
   '/admin/command-center/stale-visits': { visits: [], total: 75 },
   '/admin/dashboard/today-completion': { date: TODAY, completed: 8, total: 10, remaining: 2, cancelled: 0, noShow: 0 },
-  '/admin/dashboard/aging': { aging: { current: 845, days_30: 2900, days_60: 1400, days_90: 255, over_90: 700 }, invoice_count: 12, total_outstanding: 6100, total_overdue: 5255 },
 };
 
 function dashboardFixture(api, method = 'GET') {
@@ -93,25 +92,17 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/today-completion') return { date: '2026-09-11', completed: 4, total: 5, remaining: 1, cancelled: 0, noShow: 0 };
   if (api === '/admin/billing-health') return { summary: { total_billable: 173, autopay_active: 70, autopay_chargeable: 70, autopay_unchargeable: 0, autopay_paused: 0, no_payment_method: 0, failed_last_30_days: 0, in_retry_queue: 0, escalated_last_30_days: 0, expiring_cards_60_days: 0, charged_this_month: 10 } };
   if (api === '/admin/dashboard/alerts') return { alerts: [] };
-  if (api === '/admin/dashboard/profit-by-zip') return { zips: [] };
-  if (api === '/admin/dashboard/aging') return { aging: { current: 300, days_30: 150 }, invoice_count: 2, total_outstanding: 450, total_overdue: 150 };
   if (api === '/admin/dashboard/mrr-trend') return { trend: [], avg_growth_pct: 2 };
-  if (api === '/admin/dashboard/service-mix') return { mix: [], total_services: 4 };
   if (api === '/admin/dashboard/service-lines') return { lines: [], total: 497 };
   if (api === '/admin/dashboard/revenue-by-city') return { cities: [], total: 497 };
-  if (api === '/admin/dashboard/review-trend') return { trend: [], total: 180, avgRating: 5 };
   if (api === '/admin/dashboard/retention-cohort') return { cohorts: [], maxOffset: 0 };
   if (api === '/admin/ads/capital-allocation') return { channels: [] };
   if (api === '/admin/dashboard/kpi-history') return { series: {} };
   if (api === '/admin/kpi-targets') return { targets: [] };
   if (api === '/admin/dashboard/ebitda-bridge') return { rows: [], revenue: 0 };
-  if (api === '/admin/dashboard/office-cost-per-stop') return { months: [], trailing: {} };
-  if (api === '/admin/dashboard/cross-sell') return { series: [], now: { asOf: '2026-09-11', recurringCustomers: 0, multiServiceCustomers: 0, share: null }, sources: {}, pestOnly: [] };
   if (api === '/admin/dashboard/ops-buyer-metrics') return { errors: {}, ownerReliance: null, revenuePerRouteDay: null, routeFill: null, returnVisitRate: null };
   if (api === '/admin/dashboard/buyer-view') return { months: { count: 0 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {} };
   if (api === '/admin/dashboard/mrr-bridge') return { months: [] };
-  if (api === '/admin/revenue/overview') return { byServiceLine: [] };
-  if (api === '/admin/dashboard/churn-reasons') return { reasons: [], totals: { customers: 0, mrr: 0 } };
   if (api === '/admin/command-center/stale-visits') return { visits: [], total: 0 };
   if (api === '/admin/dashboard/calls-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/calls-this-month') return { start: '2026-09-01', total: 250, sources: [
@@ -122,6 +113,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/call-recordings/stats') return { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 };
   if (api === '/ai/admin/calls/route-calibration') return { windowDays: 30, total: 40, accepted: 36, denied: 4, denyRate: 0.1, byAction: [{ key: 'auto_route', denied: 3, total: 30 }, { key: 'needs_review', denied: 1, total: 10 }] };
   if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
+  if (api === '/admin/dashboard/charts') return { unit: 'month', buckets: [], office: [], owner: { owner: 1, other: 9 } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
   if (api === '/admin/dashboard/ops-scoreboard') return { window: { from: '2026-09-04', to: '2026-09-10' }, aiCallShare: { aiHandled: 10, transferred: 2, humanAnswered: 8, voicemail: 5 }, driveMinutesPerStop: { share: 11.4, timedStops: 18, completedStops: 20, vanDrivingMiles: 140 }, bookingsWithoutStaff: { share: 0.4, ai: 2, customerSelfServe: 2, staff: 6 }, aiRouteDays: { share: 0.85, daysFollowed: 6, denominator: 7 }, customerPickerConversion: { share: 0.5, numerator: 2, denominator: 4 } };
@@ -130,11 +122,6 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
   if (api === '/admin/dashboard/widgets' && method === 'GET') return { widgets: [] };
-  if (api === '/admin/dashboard/ai-chart/preview' && method === 'POST') return {
-    spec: { title: 'Synthetic revenue', chartType: 'kpi', y: ['value'], yFormat: 'currency' },
-    rows: [{ value: 497 }],
-    fields: ['value'],
-  };
   return null;
 }
 
@@ -245,13 +232,6 @@ async function main() {
     await desktop.getByRole('heading', { name: 'Dashboard', level: 1 }).waitFor();
     await desktop.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
     await verify(desktop, 'dashboard-desktop-1440');
-    await desktop.getByLabel('Describe a metric').fill('Revenue this month');
-    await Promise.all([
-      desktop.waitForResponse((response) => response.url().endsWith('/api/admin/dashboard/ai-chart/preview')),
-      desktop.getByRole('button', { name: 'Generate', exact: true }).click(),
-    ]);
-    await desktop.getByText('Synthetic revenue', { exact: true }).waitFor();
-    await desktop.getByRole('button', { name: 'Discard', exact: true }).click();
     await Promise.all([
       desktop.waitForResponse((response) => response.url().endsWith('/api/admin/dashboard')),
       desktop.evaluate(() => { document.activeElement?.blur(); window.dispatchEvent(new Event('focus')); }),
@@ -328,7 +308,7 @@ async function main() {
       assert.equal(await page.getByRole('tab', { name: 'Month', exact: true }).first().getAttribute('aria-selected'), 'true', 'a swipe picks its tab');
       await page.getByRole('button', { name: /^Dec 1 to 7: / }).click();
       await page.getByText(/^Dec 1 to 7, .* last month$/).waitFor();
-      await page.getByRole('button', { name: 'Reports', exact: true }).click();
+      await page.getByRole('button', { name: 'Business', exact: true }).click();
       await page.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
       await page.close();
     })));

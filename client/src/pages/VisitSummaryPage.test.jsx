@@ -32,7 +32,7 @@ it('keeps temporary failures retryable and distinguishes a missing link', async 
   mount();
   expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText(/This visit summary is unavailable/)).toBeInTheDocument();
+  expect(await screen.findByText('We can’t find that visit summary')).toBeInTheDocument();
 });
 
 it('rejects malformed tokens before fetching and refuses unsafe report destinations', async () => {

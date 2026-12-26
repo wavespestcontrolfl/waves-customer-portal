@@ -459,8 +459,11 @@ function expectMosquito({ homeSqFt, stories = 1, lotSqFt, propertyType = 'single
   const annual = perVisit * visits + annualAddOns;
   const monthly = round2(annual / 12);
   // material per visit from the engine's own product assumptions
-  const gallons = lotUsedSqFt * M.productUsage.sprayedLotShare / M.productUsage.sprayedSqFtPerGallon;
-  const materialPerVisit = round2(gallons * (M.productUsage.polyzoneOz * M.productCosts.polyzoneOz + M.productUsage.tekkoProOz * M.productCosts.tekkoProOz));
+  // planned year: 1 PolyZone + Tekko Pro visit, then bifenthrin and PolyZone in turn
+  const { start, bifenthrin, polyzone } = M.productUsage.mixes, sprayed = lotUsedSqFt * M.productUsage.sprayedLotShare, cost = M.productCosts;
+  const materialPerVisit = round2((sprayed / start.sqFtPerGallon * (start.ozPerGallon.polyzoneOz * cost.polyzoneOz + start.ozPerGallon.tekkoProOz * cost.tekkoProOz)
+    + Math.ceil((visits - 1) / 2) * sprayed / bifenthrin.sqFtPerGallon * bifenthrin.ozPerGallon.bifenthrinOz * cost.bifenthrinOz
+    + Math.floor((visits - 1) / 2) * sprayed / polyzone.sqFtPerGallon * polyzone.ozPerGallon.polyzoneOz * cost.polyzoneOz) / visits);
   return { footprint, hardscape, treatable, category: cat.key, pricingSqFt, base, pressure: round2(pressure), perVisit, visits, annualAddOns, annual, monthly, materialPerVisit };
 }
 
@@ -578,7 +581,7 @@ function expectTreeShrub({ bedArea, treeCount = 0, palmCount = 0, access = 'easy
   return { onSiteMin, materialCost: round2(materialCost), laborPerVisit: round2(laborPerVisit), laborAnnual: round2(laborAnnual), directCost: round2(directCost), baseAnnual: round2(baseAnnual), monthlyBeforeWholeDollarPass: monthlyFloored, monthly, annual, perApp, visits: tc.frequency, floorApplied: monthlyFloored > round2(baseAnnual / 12) };
 }
 
-// WDO / German roach / foam drill / top dressing / plugging / palm — flat & cost-plus formulas
+// WDO / German roach / foam drill / plugging / palm — flat & cost-plus formulas
 // WDO prices off the size + construction table for new quotes (owner 2026-11-26, SPECIALTY.wdo.sizeTable): the expected price is
 // the first tier whose maxSqFt covers the home's living area (footprint when none). The audit
 // runs pass no construction, which prices as concrete block on a slab (the table's block column) plus a staff note.
@@ -606,16 +609,6 @@ function expectFoamDrill(points = 5, urgency = 'ROUTINE', afterHours = false) {
   const mult = urgency === 'SOON' ? (afterHours ? 1.5 : 1.25) : urgency === 'URGENT' ? (afterHours ? 2 : 1.5) : 1;
   price = Math.round(price * mult);
   return { cost: round2(cost), price, tier: tier.label, cans: tier.cans, laborHrs: tier.laborHrs, targetMargin: 1 - cfg.marginDivisor, realizedMargin: round2((price - cost) / price) };
-}
-function expectTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
-  const cfg = constants.SPECIALTY.topDressing[depth];
-  const lawnEst = Number(lawnSqFt) || 0;
-  const k = lawnEst / 1000;
-  const material = depth === 'eighth' ? k * 1.04 * cfg.sandRate + k * cfg.deliveryRate : k * 2.08 * cfg.sandRate + k * cfg.deliveryRate;
-  const laborMin = depth === 'eighth' ? lawnEst / 130 + 30 : (lawnEst / 130) * 1.5 + 45;
-  const labor = (constants.GLOBAL.LABOR_RATE * laborMin) / 60;
-  const price = Math.max(cfg.floor, Math.round((material + labor) / cfg.marginDivisor));
-  return { lawnEst: Math.round(lawnEst), material: round2(material), laborMin: round2(laborMin), labor: round2(labor), price, targetMargin: 1 - cfg.marginDivisor };
 }
 function expectPlugging(lawnSqFt, spacing = 12, urgency = 'ROUTINE', afterHours = false) {
   const cfg = constants.SPECIALTY.plugging;
@@ -1316,26 +1309,6 @@ function runSpecialtyMatrix() {
       record(section, `foam drill points=${points} urgency=${urgency} afterHours=${afterHours}`, { points, urgency, afterHours }, exp.price, li ? li.price : null, { extra: { multiplier: li ? li.urgencyMultiplier ?? li.multiplier ?? null : null } });
     }
   }
-  // Top dressing (codex r19 P2): the engine's only explicit area input is
-  // services.topDressing.lawnSqFt — priced in full, and since 2026-11-29
-  // standalone/blank-area property lawn also prices in full (1.0x) without the
-  // prior 0.65x assumption. `area` is not an engine input (one case proves it
-  // is inert).
-  const LAWN_LINE = { track: 'st_augustine', tier: 'enhanced' };
-  const topDressingCases = [
-    ...[1000, 2000, 4500, 8000, 12000].flatMap((sqft) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing ${sqft}sf ${depth} (no recurring lawn → full property area)`, sqft, depth, area: sqft, full: true, input: { ...BASE, lawnSqFt: sqft, services: { topDressing: { depth } } } }))),
-    ...[1000, 4500, 8000].flatMap((sqft) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing ${sqft}sf ${depth} bundled with recurring lawn (full property area)`, sqft, depth, area: sqft, full: true, input: { ...BASE, lawnSqFt: sqft, services: { lawn: LAWN_LINE, topDressing: { depth } } } }))),
-    ...[[1500, 4500], [3000, 4500], [6000, 4500]].flatMap(([explicit, prop]) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing explicit ${explicit}sf ${depth} on a ${prop}sf lawn (full explicit area)`, sqft: explicit, depth, area: explicit, full: true, input: { ...BASE, lawnSqFt: prop, services: { topDressing: { depth, lawnSqFt: explicit } } } }))),
-    { name: 'top dressing explicit 2000sf eighth + recurring lawn (explicit area wins, full)', sqft: 2000, depth: 'eighth', area: 2000, full: true, input: { ...BASE, lawnSqFt: 4500, services: { lawn: LAWN_LINE, topDressing: { depth: 'eighth', lawnSqFt: 2000 } } } },
-    { name: 'top dressing explicit 0 sf eighth falls back to the property lawn at full area', sqft: 4500, depth: 'eighth', area: 4500, full: true, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'eighth', lawnSqFt: 0 } } } },
-    { name: 'top dressing legacy area key is not an engine input (property lawn at full area)', sqft: 4500, depth: 'quarter', area: 4500, full: true, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'quarter', area: 1000 } } } },
-  ];
-  for (const tc of topDressingCases) {
-    const exp = expectTopDressing(tc.area, tc.depth, tc.full);
-    const li = line(runEngine(tc.input).result, 'top_dressing');
-    record(section, tc.name, { sqft: tc.sqft, depth: tc.depth, fullArea: tc.full }, exp.price, li ? li.price : null, { extra: { lawnEstExpected: exp.lawnEst, lawnEstActual: li ? li.lawnSqFt : null, material: exp.material, labor: exp.labor, detail: li ? li.detail ?? null : null } });
-    flagIf(!!li && li.lawnSqFt !== exp.lawnEst, 'P1', section, `top dressing priced area — ${tc.name}`, `expected ${exp.lawnEst} sf, engine priced ${li && li.lawnSqFt} sf`);
-  }
   for (const sqft of [1000, 4500, 10000]) for (const spacing of [6, 9, 12]) {
     const exp = expectPlugging(sqft, spacing);
     const li = line(runEngine({ ...BASE, lawnSqFt: sqft, services: { plugging: { area: sqft, spacing } } }).result, 'plugging');
@@ -1820,14 +1793,14 @@ function hardCodedRateInventory() {
   const G = constants.GLOBAL;
   return {
     labor: { LABOR_RATE: G.LABOR_RATE, DRIVE_TIME_MIN: G.DRIVE_TIME, REPORTING_DRIVE_MINUTES: G.REPORTING_DRIVE_MINUTES, ADMIN_ANNUAL: G.ADMIN_ANNUAL, MARGIN_FLOOR: G.MARGIN_FLOOR, MARGIN_TARGET_TS: G.MARGIN_TARGET_TS, lawnLaborMinutesBase: constants.LAWN_PRICING_V2.laborMinutesBase, lawnLaborMinutesPer1000: constants.LAWN_PRICING_V2.laborMinutesPer1000Sqft, lawnRouteDrive: constants.LAWN_PRICING_V2.routeDensityMinutes, pestOnSiteMinutes: { quarterly: 25, bimonthly: 25, monthly: 20 }, mosquitoOnSiteMinutes: 30, rodentBaitMinutesPerStation: 5, termiteInstallMinutesPerStation: 5, termiteServiceMinutesPerStation: 2.4, tsOnSiteFloorMinutes: 25, tsOverheadMinutesPerVisit: 10 },
-    materials: { pestChemPerVisit: { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.5 }, mosquito: constants.MOSQUITO.productCosts, mosquitoUsage: constants.MOSQUITO.productUsage, tsMaterialModel: constants.TREE_SHRUB.materialModel, termiteSystems: constants.TERMITE.systems, boraCare: { galCost: constants.SPECIALTY.boraCare.galCost, coverage: constants.SPECIALTY.boraCare.coverage }, preSlab: Object.fromEntries(Object.entries(constants.SPECIALTY.preSlabTermiticide.products).map(([k, v]) => [k, { containerCost: v.containerCost, containerOz: v.containerOz, ozPer10SqFt: v.productOzPer10SqFt }])), trenching: Object.fromEntries(Object.entries(constants.SPECIALTY.trenching.products).map(([k, v]) => [k, { containerCost: v.containerCost, containerOz: v.containerOz }])), foamCan: constants.SPECIALTY.foamDrill.canCost, plugCost: constants.SPECIALTY.plugging.costPerPlug, topDressSand: constants.SPECIALTY.topDressing.eighth.sandRate, dethatchPer1K: constants.SPECIALTY.dethatching.materialPer1K, bedBugPerRoom: constants.BED_BUG.chemical.materialPerRoomVisit1, palmInternalCost: constants.PALM.internalCostBasis, termiteCartridgeModel: termiteCartridgeModel() },
+    materials: { pestChemPerVisit: { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.5 }, mosquito: constants.MOSQUITO.productCosts, mosquitoUsage: constants.MOSQUITO.productUsage, tsMaterialModel: constants.TREE_SHRUB.materialModel, termiteSystems: constants.TERMITE.systems, boraCare: { galCost: constants.SPECIALTY.boraCare.galCost, coverage: constants.SPECIALTY.boraCare.coverage }, preSlab: Object.fromEntries(Object.entries(constants.SPECIALTY.preSlabTermiticide.products).map(([k, v]) => [k, { containerCost: v.containerCost, containerOz: v.containerOz, ozPer10SqFt: v.productOzPer10SqFt }])), trenching: Object.fromEntries(Object.entries(constants.SPECIALTY.trenching.products).map(([k, v]) => [k, { containerCost: v.containerCost, containerOz: v.containerOz }])), foamCan: constants.SPECIALTY.foamDrill.canCost, plugCost: constants.SPECIALTY.plugging.costPerPlug, bedBugPerRoom: constants.BED_BUG.chemical.materialPerRoomVisit1, palmInternalCost: constants.PALM.internalCostBasis, termiteCartridgeModel: termiteCartridgeModel() },
     prices: { pest: constants.PEST, oneTime: constants.ONE_TIME, // the whole mosquito family: pressure factors/cap, lot buckets, the 500-sf interpolation step and tier visit counts all move the price (codex r7 P2)
       mosquito: { basePrices: constants.MOSQUITO.basePrices, tierVisits: constants.MOSQUITO.tierVisits, priceStepSqFt: constants.MOSQUITO.priceStepSqFt, lotCategories: constants.MOSQUITO.lotCategories.map((c) => ({ ...c, maxSqFt: Number.isFinite(c.maxSqFt) ? c.maxSqFt : 'Infinity' })), grossLotGuardrailMaxDrop: constants.MOSQUITO.grossLotGuardrailMaxDrop, pressureFactors: constants.MOSQUITO.pressureFactors, pressureCap: constants.MOSQUITO.pressureCap, addOns: constants.MOSQUITO.addOns },
       // treatable-area derivation: HARDSCAPE is a per-property-type function family, recorded as source text so a slope change is visible;
       // TURF_FACTORS / BED_DENSITY derive the priced lawn and bed areas in property-calculator.js (codex r12 P2)
       property: { hardscape: Object.fromEntries(Object.entries(constants.HARDSCAPE).map(([k, f]) => [k, typeof f === 'function' ? f.toString() : f])), hardscapeAdditions: constants.HARDSCAPE_ADDITIONS, turfFactors: constants.TURF_FACTORS, bedDensity: constants.BED_DENSITY, bedAreaReviewSqFt: constants.BED_AREA_REVIEW_SQFT }, rodent: constants.RODENT, termite: constants.TERMITE, wdo: constants.SPECIALTY.wdo.brackets, germanRoach: constants.SPECIALTY.germanRoach.tiers, palm: constants.PALM, lawnBrackets: constants.LAWN_BRACKETS, lawnTableMaxSqFt: constants.LAWN_TABLE_MAX_SQFT /* above it: cadence caps off, edge-parity floor (codex r13 P2) */, propertyTypeAdj: constants.PROPERTY_TYPE_ADJ, lawnFreqs: constants.LAWN_FREQS, lawnCadenceDiscount: constants.LAWN_CADENCE_DISCOUNT, lawnPricingV2: constants.LAWN_PRICING_V2, bedBug: constants.BED_BUG, specialty: constants.SPECIALTY, achDiscount: constants.ACH_DISCOUNT, processingAdjustment: constants.PROCESSING_ADJUSTMENT, commercial: { lawn: constants.COMMERCIAL_LAWN, treeShrub: constants.COMMERCIAL_TREE_SHRUB, pest: constants.COMMERCIAL_PEST, mosquito: constants.COMMERCIAL_MOSQUITO, termiteBait: constants.COMMERCIAL_TERMITE_BAIT, rodentBait: constants.COMMERCIAL_RODENT_BAIT }, // the whole WAVEGUARD family: tiers, the qualifying-service list and the percent-exclusion map decide which lines receive the tier % (codex r12 P2)
       waveguard: constants.WAVEGUARD, prepayDiscount: constants.ANNUAL_PREPAY_DISCOUNT_PCT, deposit: constants.DEPOSIT, cardHold: constants.CARD_HOLD, inspectionCredit: constants.INSPECTION_CREDIT, urgency: constants.URGENCY, treeShrub: constants.TREE_SHRUB, lawnTiers: constants.LAWN_TIERS },
-    marginDivisors: { plugging: constants.SPECIALTY.plugging.marginDivisor, topDressingEighth: constants.SPECIALTY.topDressing.eighth.marginDivisor, topDressingQuarter: constants.SPECIALTY.topDressing.quarter.marginDivisor, dethatching: constants.SPECIALTY.dethatching.marginDivisor, boraCare: constants.SPECIALTY.boraCare.marginDivisor, foamDrill: constants.SPECIALTY.foamDrill.marginDivisor, preSlabTermidor: constants.SPECIALTY.preSlabTermiticide.products.termidor_sc.marginDivisor, bedBugCostRatio: constants.BED_BUG.chemical.targetCostRatio, tsMarginTarget: constants.TREE_SHRUB.marginTarget, commercialTargetGrossMargin: constants.COMMERCIAL_PEST.targetGrossMargin, termiteInstallMarkup: constants.TERMITE.installMultiplier, trenchingProductPremiumMarkup: constants.SPECIALTY.trenching.productPremiumMultiplier },
+    marginDivisors: { plugging: constants.SPECIALTY.plugging.marginDivisor, boraCare: constants.SPECIALTY.boraCare.marginDivisor, foamDrill: constants.SPECIALTY.foamDrill.marginDivisor, preSlabTermidor: constants.SPECIALTY.preSlabTermiticide.products.termidor_sc.marginDivisor, bedBugCostRatio: constants.BED_BUG.chemical.targetCostRatio, tsMarginTarget: constants.TREE_SHRUB.marginTarget, commercialTargetGrossMargin: constants.COMMERCIAL_PEST.targetGrossMargin, termiteInstallMarkup: constants.TERMITE.installMultiplier, trenchingProductPremiumMarkup: constants.SPECIALTY.trenching.productPremiumMultiplier },
   };
 }
 
@@ -2044,4 +2017,4 @@ if (require.main === module) {
   main().catch((e) => { console.error(e); process.exit(1); });
 }
 
-module.exports = { expectPest, expectLawn, expectMosquito, expectRodentBait, expectTermiteBait, expectOneTimePest, expectTreeShrub, expectWdo, expectGermanRoach, expectFoamDrill, expectTopDressing, expectPlugging, expectPalm, expectTier, unitEconomics, lawnCostStack, RECORDED_VISIT_SPAN_MINUTES, OBSERVED_PEST_CALLBACK_RATE, hardCodedRateInventory, markupVsMarginAudit };
+module.exports = { expectPest, expectLawn, expectMosquito, expectRodentBait, expectTermiteBait, expectOneTimePest, expectTreeShrub, expectWdo, expectGermanRoach, expectFoamDrill, expectPlugging, expectPalm, expectTier, unitEconomics, lawnCostStack, RECORDED_VISIT_SPAN_MINUTES, OBSERVED_PEST_CALLBACK_RATE, hardCodedRateInventory, markupVsMarginAudit };

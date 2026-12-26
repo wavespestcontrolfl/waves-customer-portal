@@ -457,22 +457,13 @@ function fixtures(state) {
       () => ({ costs: state.empty ? [] : [ownership(activeMileage())] }),
     ],
     [
-      "GET /api/admin/equipment-maintenance/analytics/reliability",
+      "GET /api/admin/equipment-maintenance/charts",
       () => ({
-        reliability: state.empty
-          ? []
-          : [
-              {
-                id,
-                name: equipment.name,
-                category: "vehicle",
-                asset_tag: "QA-001",
-                incident_count: 1,
-                total_downtime_hours: 2,
-                total_jobs_affected: 0,
-                total_revenue_impact: 0,
-              },
-            ],
+        unit: "month",
+        unfinished: true,
+        buckets: [{ start: "2026-08-01", end: "2026-08-31", repairs: state.empty ? 0 : 150 }],
+        items: state.empty ? [] : [{ id, name: equipment.name, cost: 150 }],
+        down: state.empty ? [] : [{ id, name: equipment.name, hours: 2, still_down: false }],
       }),
     ],
     [
@@ -1100,7 +1091,7 @@ async function views(page, server, state, report, device) {
     ["Maintenance", "Calibrations", "calibrations"],
     ["Mixes", null, "tank-mixes"],
     ["Costs", null, "job-costs"],
-    ["Costs", "Analytics", "analytics"],
+    ["Dashboard", null, "analytics"],
   ]) {
     await section(page, group, leaf, key);
     await capture(page, state, report, device, key);
@@ -1124,39 +1115,6 @@ async function views(page, server, state, report, device) {
     }
     console.log(device + ": " + key);
   }
-  const chart = page.getByRole("region", { name: "Monthly maintenance costs chart", exact: true });
-  // Setting scrollLeft proves nothing on its own: a chart that became clipped
-  // or non-scrollable would still take an ordinary screenshot and the run would
-  // report success while quietly losing the scrolled-chart evidence.
-  const scrolled = await chart.evaluate((node) => {
-    node.scrollLeft = node.scrollWidth - node.clientWidth;
-    return {
-      overflow: node.scrollWidth - node.clientWidth,
-      scrollLeft: node.scrollLeft,
-    };
-  });
-  // The chart has a fixed minimum width, so it overflows on the phone column
-  // and fits on the desktop one. Pinning that per device makes both directions
-  // falsifiable: a desktop chart that started overflowing is a regression, and
-  // so is a phone chart that stopped scrolling — which is what the
-  // "analytics-chart" capture claims to show.
-  const mustScroll = device === "touch-webkit";
-  assert.equal(
-    scrolled.overflow > 0,
-    mustScroll,
-    `${device} chart overflow: ${JSON.stringify(scrolled)}`,
-  );
-  if (mustScroll)
-    assert.ok(
-      Math.abs(scrolled.scrollLeft - scrolled.overflow) <= 1,
-      `Chart reaches its end position: ${JSON.stringify(scrolled)}`,
-    );
-  state.checks.push(
-    mustScroll
-      ? "Monthly cost chart scrolls to its end position on the phone column"
-      : "Monthly cost chart fits the desktop column without scrolling",
-  );
-  await shot(page, report, device + "-analytics-chart", chart);
   await section(page, "Assets", null, "assets");
   for (const [label, key] of [
     ["Add Equipment", "new-equipment"],
@@ -1636,9 +1594,9 @@ async function analyticsIndependence(page, server, state) {
         await response;
         await page.getByText("Cost of Ownership", { exact: true }).waitFor();
         await page.getByRole("row").filter({ hasText: equipment.name }).first().waitFor();
-        assert.equal(await page.getByText("Loading equipment analytics…", { exact: true }).isVisible(), false);
+        assert.equal(await page.getByText("Loading costs and mileage…", { exact: true }).isVisible(), false);
         assert.equal(await page.getByRole("alert").filter({ hasText: "Could not load fleet:" }).count(), 0);
-        assert.equal(await page.getByRole("alert").filter({ hasText: "Could not load analytics:" }).count(), 0);
+        assert.equal(await page.getByRole("alert").filter({ hasText: "Could not load costs and mileage:" }).count(), 0);
         state.checks.push(`Analytics stays available during ${key} ${mode}`);
       } finally {
         state.failures.delete(key);
@@ -1723,7 +1681,7 @@ async function readsAndNavigation(page, server, state, report, device) {
       // totals footer is rendered only for a non-empty costs response.
       "analytics",
       "GET /api/admin/equipment-maintenance/analytics/costs",
-      "Could not load analytics:",
+      "Could not load costs and mileage:",
       text("Totals"),
     ],
   ]) {
@@ -1825,8 +1783,6 @@ async function readsAndNavigation(page, server, state, report, device) {
         await absent(
           "Totals",
           "Upcoming Maintenance (Next 30 Days)",
-          "Reliability Ranking (Downtime Hours)",
-          "Maintenance Cost Trend (Last 6 Months)",
         );
         // Costs, mileage and due schedules all name the vehicle when they have
         // rows for it.
@@ -1923,7 +1879,7 @@ async function readsAndNavigation(page, server, state, report, device) {
     assert.equal(
       await page
         .getByRole("navigation", { name: "Equipment section", exact: true })
-        .getByRole("button", { name: "Costs", exact: true })
+        .getByRole("button", { name: "Dashboard", exact: true })
         .count(),
       0,
     );
@@ -1931,7 +1887,7 @@ async function readsAndNavigation(page, server, state, report, device) {
       state.requests
         .slice(before)
         .some((r) =>
-          /\/job-costs|\/analytics\/(costs|reliability)/.test(r.key),
+          /\/job-costs|\/analytics\/costs|\/charts/.test(r.key),
         ),
       false,
       role + " does not fetch owner-only panels",

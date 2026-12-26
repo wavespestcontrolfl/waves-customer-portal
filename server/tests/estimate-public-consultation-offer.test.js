@@ -72,6 +72,7 @@ jest.mock('../services/estimate-deposits', () => ({
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(() => false),
   gateEnvValue: jest.fn(() => false),
+  estimateAskVoiceLive: () => false,
   gates: {},
   payAfterFirstVisitLive: () => false,
   pafSetupFeeLive: () => false,

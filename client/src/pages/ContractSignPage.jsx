@@ -26,31 +26,27 @@ function fmtDate(value) {
 
 
 
-const TEMPORARY_LOAD_ERROR = 'This looks temporary. Your link is still good — check your connection and try again.';
-
 async function fetchContractByToken(token) {
   try {
     const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(token)}`);
     const body = await res.json().catch(() => ({}));
     if (res.status === 404 || res.status === 410) {
-      return { ok: false, kind: 'not-found', message: body.error || 'The link may be expired or mistyped.' };
+      // 410 says why (signed, expired or withdrawn); a 404 is just a dead link.
+      return { ok: false, kind: 'not-found', message: res.status === 410 ? body.error : null };
     }
-    if (!res.ok || !body?.contract) return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+    if (!res.ok || !body?.contract) return { ok: false, kind: 'error' };
     return { ok: true, contract: body.contract };
   } catch {
-    return { ok: false, kind: 'error', message: TEMPORARY_LOAD_ERROR };
+    return { ok: false, kind: 'error' };
   }
 }
 
-function ContractError({ title, message, state = 'not-found', onRetry = null }) {
+function ContractError({ message = null, state = 'not-found', onRetry = null }) {
   return (
     <WavesShell variant="customer" topBar="solid">
       <CustomerColumn className="waves-contract-single">
-        {/* role="alert" moves off the column and onto the card, where the
-            message actually is. contact="none" for not-found keeps the inline
-            phone link; transient failures show a Retry button instead. */}
-        <PublicStateCard state={state} title={title} contact={onRetry ? undefined : 'none'} onRetry={onRetry || undefined}>
-          {message}{onRetry ? null : <> Give us a call and we can help - <HelpPhoneLink tone="dark" inline />.</>}
+        <PublicStateCard state={state} resource="agreement" title={message ? 'We can’t open that agreement' : undefined} onRetry={onRetry || undefined}>
+          {message}
         </PublicStateCard>
       </CustomerColumn>
     </WavesShell>
@@ -365,7 +361,6 @@ export default function ContractSignPage() {
     return (
       <ContractError
         state={loadError.kind}
-        title="We could not open that contract"
         message={loadError.message}
         onRetry={retry}
       />
@@ -373,17 +368,13 @@ export default function ContractSignPage() {
   }
 
   if (!contract) {
-    return <ContractError title="We could not open that contract" message="The link may be expired or mistyped." />;
+    return <ContractError />;
   }
 
   const isAutopay = contract.contractType === 'autopay_authorization';
   const needsSignature = contract.requiresSignature !== false;
   const documentTitle = contract.title || (isAutopay ? 'AutoPay Authorization' : 'Document');
   const documentKind = isAutopay ? 'authorization' : 'document';
-  // Eyebrow: the human label for the template key — never the raw
-  // "service_agreement" value (owner 2026-09-03).
-  const rawKind = String(contract.documentTemplateKey || contract.contractType || '').replace(/[_-]+/g, ' ').trim();
-  const documentKindLabel = rawKind ? rawKind.charAt(0).toUpperCase() + rawKind.slice(1) : 'Document';
   const termsLabel = isAutopay ? 'Authorization terms' : needsSignature ? 'Document terms' : 'Document details';
 
   return (
@@ -391,7 +382,6 @@ export default function ContractSignPage() {
       <CustomerColumn>
         <div className="waves-flow-header">
           <div>
-            <div style={{ ...DOC_EYEBROW, marginBottom: SP.xs }}>{documentKindLabel}</div>
             <SerifHeading style={{ marginTop: 0, marginBottom: SP.xs }}>{documentTitle}</SerifHeading>
             <p style={{ margin: 0, color: DOC.muted, fontSize: FS.lead, lineHeight: LH.body, maxWidth: 660 }}>
               {isAutopay

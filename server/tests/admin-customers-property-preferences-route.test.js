@@ -333,7 +333,7 @@ describe('codex r2', () => {
 
 describe('codex r3 — enum columns validate on value', () => {
   it('an off-list preferredDay is a per-field rejection and the rest still saves', async () => {
-    const result = await putPrefs({ preferredDay: 'saturday', accessNotes: 'Code box by the mailbox' });
+    const result = await putPrefs({ preferredDay: 'someday', accessNotes: 'Code box by the mailbox' });
     expect(result.status).toBe(200);
     expect(result.body.rejected.map((r) => r.field)).toEqual(['preferredDay']);
     expect(mockState.prefsRow.access_notes).toBe('Code box by the mailbox');

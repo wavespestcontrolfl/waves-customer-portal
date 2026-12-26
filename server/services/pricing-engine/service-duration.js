@@ -65,8 +65,6 @@ const SERVICE_TEXT_RULES = [
   [/exclusion|wire mesh|bird box|barrel tile/, 'rodent_exclusion'],
   [/dead rodent|dead animal/, 'rodent_dead_animal_removal'],
   [/bed bug/, 'bed_bug'],
-  [/dethatch/, 'dethatching'],
-  [/top dress/, 'top_dressing'],
   [/plugging/, 'plugging'],
   [/misting/, 'mosquito_misting'],
   [/mosquito/, 'mosquito'],
@@ -358,16 +356,6 @@ function bedBugOnSiteMinutes(line = {}) {
   return Math.max(240, chemMinutes);
 }
 
-function topDressingOnSiteMinutes(line = {}) {
-  const lawnSqFt = positiveNumber(line.lawnSqFt);
-  if (!lawnSqFt) return positiveNumber(line.estimatedOnSiteMinutes);
-  const depth = String(line.depth || 'eighth').trim().toLowerCase();
-  const minutes = depth === 'eighth'
-    ? (lawnSqFt / 130) + 30
-    : (lawnSqFt / 130) * 1.5 + 45;
-  return Math.round(minutes);
-}
-
 function pluggingOnSiteMinutes(line = {}) {
   const totalPlugs = positiveNumber(line.totalPlugs);
   if (!totalPlugs) return positiveNumber(line.estimatedOnSiteMinutes);
@@ -449,13 +437,6 @@ function palmInjectionOnSiteMinutes(line = {}) {
   return explicitLineMinutes(line) ?? 30;
 }
 
-function dethatchingOnSiteMinutes(line = {}) {
-  const direct = positiveNumber(line.estimatedMinutes)
-    ?? positiveNumber(line.timeMin)
-    ?? positiveNumber(line.estimatedOnSiteMinutes);
-  return direct ? Math.round(direct) : null;
-}
-
 function commercialLineOnSiteMinutes(line = {}) {
   const direct = positiveNumber(line.onSiteMin)
     ?? positiveNumber(line.onSiteMinCombined)
@@ -513,8 +494,6 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   rodent_sanitation: (line) => sanitationOnSiteMinutes(line),
   bed_bug: (line) => bedBugOnSiteMinutes(line),
   bed_bug_treatment: (line) => bedBugOnSiteMinutes(line),
-  dethatching: (line) => dethatchingOnSiteMinutes(line),
-  top_dressing: (line) => topDressingOnSiteMinutes(line),
   plugging: (line) => pluggingOnSiteMinutes(line),
   foam_drill: (line) => foamOnSiteMinutes(line),
   foam_recurring: (line) => foamOnSiteMinutes(line),
@@ -1194,7 +1173,7 @@ function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey =
   return roundToNearestHour(calibrated);
 }
 
-const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|flea|wasp|roach|dethatch|plugging|top_dress|foam_drill|dead_animal|stinging/;
+const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|flea|wasp|roach|plugging|foam_drill|dead_animal|stinging/;
 const RECURRING_CATALOG_PREFIXES = [
   'pest_general_', 'pest_quarterly', 'pest_bimonthly', 'pest_monthly',
   'lawn_care_', 'lawn_program', 'lawn_6week', 'lawn_monthly',
@@ -1390,12 +1369,10 @@ module.exports = {
     rodentExclusionOnSiteMinutes,
     sanitationOnSiteMinutes,
     bedBugOnSiteMinutes,
-    topDressingOnSiteMinutes,
     pluggingOnSiteMinutes,
     foamOnSiteMinutes,
     preSlabOnSiteMinutes,
     boraCareOnSiteMinutes,
-    dethatchingOnSiteMinutes,
     inferCanonicalServiceKey,
   },
 };

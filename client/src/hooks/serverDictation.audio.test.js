@@ -3,9 +3,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   captureTelemetryHeaders,
   classifyAudioRoute,
-  createAudioRecorder,
-  requestMicStream,
 } from './serverDictation';
+import { createAudioRecorder, requestMicStream } from './clipRecorder';
 
 afterEach(() => {
   vi.restoreAllMocks();

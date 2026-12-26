@@ -9,8 +9,13 @@ const catalog = [product('wsg', 'Atticus Antapex WSG', 'g', '91234-401'), produc
 const plan = (serviceType, over = {}, options = {}) => plannedVisitUse({ serviceType, scheduledDate: '2026-12-28', addons: [], ...over }, { catalog, ...options });
 
 describe('planned visit use', () => {
-  test('a roach visit takes one backpack of each spray; the optional gel is not planned', () => {
-    expect(plan('Cockroach Control')).toEqual({ items: [{ productId: 'wsg', need: 40, unit: 'g' }, { productId: 'igr', need: 8, unit: 'fl_oz' }], open: false });
+  test('a roach visit takes one 1-gallon tank of each spray; the optional gel is not planned', () => {
+    expect(plan('Cockroach Control')).toEqual({ items: [{ productId: 'wsg', need: 10, unit: 'g' }, { productId: 'igr', need: 2, unit: 'fl_oz' }], open: false });
+  });
+  test('a mosquito visit takes one full 3.7-gallon tank, the only sprayer its card names', () => {
+    const poly = product('poly', 'Suspend Polyzone', 'fl_oz', '101563-143');
+    const { items } = plannedVisitUse({ serviceType: 'Mosquito Control', scheduledDate: '2026-12-28', addons: [] }, { catalog: [...catalog, poly] });
+    expect(items.map((item) => [item.productId, Number(item.need.toFixed(2))])).toEqual([['poly', 4.07], ['igr', 3.7]]);
   });
   test('where the house mix plans the visit, only its add-on is read', () => {
     expect(plan('Quarterly Pest Control', {}, { hostPlanned: true })).toEqual({ items: [], open: false });

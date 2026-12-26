@@ -54,6 +54,8 @@ const eyebrowStyle = {
   marginBottom: 0,
 };
 
+// One recorded fact in a card: a plain row under a thin line, no box of its own.
+const factRow = (index) => ({ padding: '12px 0', borderTop: index ? `1px solid ${ESTIMATE_BORDER}` : 0 });
 const primaryButtonStyle = {
   minHeight: 48,
   border: 0,
@@ -337,12 +339,8 @@ function includesAny(text, words) {
   return words.some(word => value.includes(word));
 }
 
-// Service type prints the bare type label — the hero kicker already carries
-// the project's title (what it's for), so repeating it here would read twice.
-function buildAtAGlance({ data, typeLabel }) {
-  const rows = [
-    ['Service type', typeLabel],
-  ];
+function followupRows(data) {
+  const rows = [];
   if (data.upcomingAppointment) {
     rows.push(['Follow-up', formatAppointmentWindow(data.upcomingAppointment)]);
   } else if (data.followupCompletedAt) {
@@ -374,11 +372,9 @@ export default function ProjectReportViewPage() {
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // Liquid-glass theme — unconditional EXCEPT on official compliance
-  // documents, which stay the plain navy/beige paper (owner ruling
-  // 2026-07-16): the pre-construction termite Certificate of Compliance and
-  // WDO inspection reports never mount the scene. Regular termite
-  // inspection/treatment reports and the other project types stay glass.
+  // Liquid-glass theme on every report. An official compliance document (termite
+  // certificate, WDO inspection) sits on the same background as a plain white
+  // sheet (owner 2026-12-26).
   // (This page has no client pdf/static render modes — the filed FDACS-13645
   // PDF is a server-side artifact linked below, never rendered here.)
   const isCertificate = data?.projectType === 'pre_treatment_termite_certificate';
@@ -388,8 +384,7 @@ export default function ProjectReportViewPage() {
   // The applicator is the tech who PERFORMED the linked visit, which can
   // differ from the project's creator (technicianName) — Codex r2 #5032.
   const applicatorLine = applicatorIdLine(data?.applicatorName || data?.technicianName, data?.applicatorFdacsId);
-  const glassActive = !isPaperDocument;
-  useGlassSurface(glassActive);
+  useGlassSurface(true);
 
   useEffect(() => {
     setLoading(true);
@@ -420,17 +415,13 @@ export default function ProjectReportViewPage() {
   // fold — the drift this migration exists to remove.
   if (loadError) return (
     <CustomerColumn style={{ fontFamily: FONT_BODY }}>
-      <PublicStateCard state="error" title="We couldn&rsquo;t load that project report" onRetry={() => setLoadAttempt(a => a + 1)}>
-        This looks temporary. Your link is still valid&mdash;check your connection and try again.
-      </PublicStateCard>
+      <PublicStateCard state="error" resource="report" onRetry={() => setLoadAttempt(a => a + 1)} />
     </CustomerColumn>
   );
 
   if (!data || data.error) return (
     <CustomerColumn style={{ fontFamily: FONT_BODY }}>
-      <PublicStateCard state="not-found" title="Report unavailable" contact="call">
-        This link may have expired or is not valid.
-      </PublicStateCard>
+      <PublicStateCard state="not-found" resource="report" />
     </CustomerColumn>
   );
 
@@ -461,7 +452,6 @@ export default function ProjectReportViewPage() {
       .map(([key, label]) => [label, findings[key]])
       .filter(([, value]) => value !== null && value !== undefined && value !== '')
     : [];
-  const atAGlanceRows = buildAtAGlance({ data, typeLabel });
   const firstName = reportGreetingFirstName(data) || 'there';
   // The certificate headline mirrors the full type label (owner directive
   // 2026-07-04) — same wording as the kicker, not the bare short form.
@@ -511,11 +501,9 @@ export default function ProjectReportViewPage() {
       display: 'flex',
       flexDirection: 'column',
     }}>
-      {/* ---------- liquid glass (non-certificate only) ----------
+      {/* ---------- liquid glass ----------
           useGlassSurface sets html[data-glass-theme]; every rule below is
-          scoped under it so the non-glass report stays pixel-identical. Card
-          material comes from glass-theme.css via the data-glass attributes —
-          this block only clears the page wash and adds the print reset. */}
+          scoped under it. glass-theme.css has the card material. */}
       <style>{`
         html[data-glass-theme] .project-report-page { background: transparent !important; }
         /* the glass ::before/::after specular layers position against the card */
@@ -558,13 +546,9 @@ export default function ProjectReportViewPage() {
           pdfFileName="FDACS-13645-WDO-Inspection-Report.pdf"
           printFallbackDownload
         />
-        {/* Waves AI on every report EXCEPT the WDO / pre-treat paper
-            documents (owner 2026-07-16); sits tight under the tools card
-            like the service report. */}
-        {!isPaperDocument && <ProjectAskWaves token={token} />}
         {sharedTemplate ? (
           <CustomerReportHeader
-            eyebrow={`Project report${reportTitle ? ` · ${reportTitle}` : ''}`}
+            serviceName={reportTitle}
             title={headline}
             customerName={data.customerName}
             customerEmail={data.customerEmail}
@@ -609,7 +593,9 @@ export default function ProjectReportViewPage() {
             the document. */}
         {!isCertificate && (
         <div data-glass="card" style={cardStyle}>
-          {atAGlanceRows.length > 0 && <AtAGlance rows={atAGlanceRows} />}
+          {followupRows(data).map(([label, value]) => (
+            <p key={label} style={{ margin: 0, fontSize: 16, lineHeight: 1.5, color: ESTIMATE_BODY }}><strong style={{ color: ESTIMATE_TEXT }}>{label}:</strong> {value}</p>
+          ))}
 
           {/* Findings — suppressed whenever the AI-drafted sectioned
               narrative is present (the narrative IS the customer rendering
@@ -619,13 +605,13 @@ export default function ProjectReportViewPage() {
               <div data-gt="eyebrow" style={{ ...eyebrowStyle, marginBottom: 12 }}>
                 Findings
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {findingsEntries.map(([key, value]) => {
+              <div>
+                {findingsEntries.map(([key, value], index) => {
                   const insight = getFindingInsight(key, value);
                   const showRoofRatPhoto = isRoofRatFinding(key, value);
                   const formattedValue = formatFindingValue(key, value);
                   return (
-                    <div key={key} style={{ padding: '12px 16px', borderRadius: 10, background: ESTIMATE_INPUT_BG, border: `1px solid ${ESTIMATE_INPUT_BORDER}` }}>
+                    <div key={key} style={factRow(index)}>
                       {key === 'species' ? (
                         <div style={{ fontSize: isPaperDocument ? 14 : 16, color: ESTIMATE_BODY, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
                           <strong style={{ color: ESTIMATE_TEXT }}>Species:</strong> {formattedValue}
@@ -667,9 +653,9 @@ export default function ProjectReportViewPage() {
               <div data-gt="eyebrow" style={{ ...eyebrowStyle, marginBottom: 12 }}>
                 {complianceSection.eyebrow}
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {complianceEntries.map(([label, value]) => (
-                  <div key={label} style={{ padding: '12px 16px', borderRadius: 10, background: ESTIMATE_INPUT_BG, border: `1px solid ${ESTIMATE_INPUT_BORDER}` }}>
+              <div>
+                {complianceEntries.map(([label, value], index) => (
+                  <div key={label} style={factRow(index)}>
                     <div style={{ fontSize: 14, fontWeight: 700, color: ESTIMATE_TEXT, marginBottom: 3 }}>{label}</div>
                     <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{String(value)}</div>
                   </div>
@@ -749,9 +735,9 @@ export default function ProjectReportViewPage() {
               </div>
             )}
             {data.followupFindings && Object.keys(data.followupFindings).length > 0 && (
-              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {Object.entries(data.followupFindings).filter(([, v]) => v).map(([key, value]) => (
-                  <div key={key} style={{ padding: '12px 12px', borderRadius: 8, background: ESTIMATE_INPUT_BG, border: `1px solid ${ESTIMATE_INPUT_BORDER}` }}>
+              <div style={{ marginTop: 12 }}>
+                {Object.entries(data.followupFindings).filter(([, v]) => v).map(([key, value], index) => (
+                  <div key={key} style={factRow(index)}>
                     <div style={{ fontSize: 14, fontWeight: 700, color: ESTIMATE_TEXT }}>{humanizeKey(key)}</div>
                     <div style={{ fontSize: isPaperDocument ? 14 : 16, color: ESTIMATE_BODY, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{String(value)}</div>
                   </div>
@@ -785,6 +771,9 @@ export default function ProjectReportViewPage() {
           </div>
         )}
 
+        {/* Questions come last, and never on a WDO / pre-treat document. */}
+        {!isPaperDocument && <ProjectAskWaves token={token} />}
+
         {/* Closing strip — owner ruling 2026-07-16: every report ends with the
             service report's footer line, not the Text Us / Call Us CTA. */}
         <div data-testid="project-report-closing" style={{ marginTop: 20, padding: '16px 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.6, textAlign: 'center' }}>
@@ -799,24 +788,6 @@ export default function ProjectReportViewPage() {
         </div>
 
       </CustomerColumn>
-    </div>
-  );
-}
-
-function AtAGlance({ rows }) {
-  return (
-    <div style={{ marginTop: 16, padding: '16px 16px', borderRadius: 10, background: ESTIMATE_INPUT_BG, border: `1px solid ${ESTIMATE_INPUT_BORDER}` }}>
-      <div data-gt="eyebrow" style={{ ...eyebrowStyle, marginBottom: 12 }}>
-        At a glance
-      </div>
-      <div className="report-template-stack" style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 0.45fr) 1fr', gap: '8px 12px' }}>
-        {rows.map(([label, value]) => (
-          <div key={label} style={{ display: 'contents' }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: ESTIMATE_TEXT }}>{label}</div>
-            <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.35 }}>{value}</div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

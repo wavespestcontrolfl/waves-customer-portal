@@ -9,6 +9,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 import { DashboardTab } from "./staff/DashboardTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
@@ -63,8 +64,8 @@ describe("dashboard totals use paid minutes", () => {
     weekStart: "2026-10-26",
   });
   const mount = async (rows) => {
-    vi.stubGlobal("fetch", vi.fn(async () => json(dashboard(rows))));
-    render(<DashboardTab showToast={() => {}} />);
+    vi.stubGlobal("fetch", vi.fn(async (url) => json(String(url).includes("/charts") ? { unit: "month", techs: [], buckets: [] } : dashboard(rows))));
+    render(<MemoryRouter><DashboardTab showToast={() => {}} /></MemoryRouter>);
     return screen.findByRole("region", { name: "Today" });
   };
   // A number reads from its label in the Today card.

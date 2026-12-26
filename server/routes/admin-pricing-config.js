@@ -74,7 +74,7 @@ const ESTIMATE_COST_FALLBACKS = {
     areaField: 'bedArea',
   },
   mosquito: {
-    serviceTypes: ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'],
+    serviceTypes: ['Mosquito Treatment - Monthly Plan'],
     laborMin: 15,
     materialPerVisit: 8,
     visitsPerYear: 12,
@@ -1564,6 +1564,7 @@ function rodentWaveguardGateFlags(configKey) {
     ...(fg.roofEntryReadLive?.() === true ? { roofEntryRead: true } : {}),
     ...(fg.exclusionRoofStylePricingLive?.() === true ? { exclusionRoofStyle: true } : {}),
     ...(fg.exclusionPricingV2Live?.() === true ? { exclusionPricingV2: true } : {}),
+    ...(fg.sealSpotPrice175Live() ? { sealSpotPrice: require('../services/pricing-engine/seal-spot-price').SEAL_SPOT_PRICE } : {}),
   };
 }
 

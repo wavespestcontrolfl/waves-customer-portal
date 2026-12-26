@@ -4,6 +4,7 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
@@ -86,8 +87,7 @@ const EQUIPMENT_SECTIONS = [{
   label: "Maintenance",
 }, {
   key: "analytics",
-  label: "Analytics",
-  heading: "Analytics",
+  label: "Dashboard",
 }, {
   key: "tank-mixes",
   label: "Mixes",
@@ -104,21 +104,21 @@ const EQUIPMENT_TAB_ALIASES = {
   equipment: "assets",
   fleet: "maintenance",
   vehicles: "maintenance",
-  mileage: "maintenance"
+  mileage: "maintenance",
+  dashboard: "analytics"
 };
 const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
-const VISIBLE_EQUIPMENT_TABS = ["assets", "maintenance", "calibrations"];
-const VISIBLE_EQUIPMENT_SECTIONS = VISIBLE_EQUIPMENT_TABS.map(key => EQUIPMENT_LEAF_BY_KEY[key]);
+const VISIBLE_SECTIONS = ["assets", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
 }
 
-// Job Costing + Analytics carry financial data (labor cost, margins) —
-// owner-only under the 2026-08-25 role lockdown. Techs keep assets,
-// maintenance, calibrations, and tank mixes. Direct ?tab= bookmarks
-// still open hidden Mixes, Jobs, and Analytics for authorized logins.
+// Job Costing + the Dashboard (?tab=analytics) carry financial data (labor
+// cost, margins): owner-only under the 2026-08-25 role lockdown. Techs keep
+// assets, maintenance, calibrations, and tank mixes. Direct ?tab= bookmarks
+// still open hidden Mixes and Jobs for authorized logins.
 const OWNER_ONLY_EQUIPMENT_TABS = new Set(["job-costs", "analytics"]);
 export default function EquipmentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -161,7 +161,7 @@ export default function EquipmentPage() {
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
-      <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_EQUIPMENT_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName="grid-cols-3" action={tab === "assets" && isAdminRole ? {
+      <AdminCommandHeader swipe title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
       label: "Add",
       icon: Plus,
       onClick: event => {
@@ -195,7 +195,7 @@ export default function EquipmentPage() {
 // ── Equipment Tab ──
 // tool and safety: hand tools and PPE that ride on a truck (the truck kit,
 // docs/tool-inventory-tracker-scope.md); the Fleet icon map already knew them.
-const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "dethatcher", "backpack", "tool", "safety", "vehicle", "other"];
+const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "backpack", "tool", "safety", "vehicle", "other"];
 const STATUSES = ["active", "maintenance", "retired", "sold", "lost"];
 // A select's options, plus the row's own value when the list does not name it
 // (a category a seed wrote, a status the server set). Without it the select
@@ -422,7 +422,7 @@ function EquipmentForm({
         : type === "textarea" ? <Textarea {...input(key)} rows={3} /> : <Input type={type} {...input(key)} />}
     </Field>;
   const [title] = useState(e.id ? e.name : "New equipment");
-  return <div ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
+  return <div {...swipeHold(true)} ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
         <h2 className="inv-detail-title">{title}</h2>
         {error && <ActionFeedback error className="mb-4">
             {error}

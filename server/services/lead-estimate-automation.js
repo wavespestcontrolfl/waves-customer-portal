@@ -196,11 +196,14 @@ const LAWN_EXPLICIT_SERVICE_PATTERN = new RegExp(`\\blawn\\s+(?:care|service|pro
 const LAWN_LOCATION_ONLY_PATTERN = /\b(?:in|on|around|throughout)\s+(?:(?:the|my|our|a)\s+)?(?:(?:front|back|side|rear)\s+)?lawn\b/;
 
 // The website's one-time lawn question ("What Does Your Lawn Need?", owner 2026-12-26) names the pick in the interest label:
-// Lawn Weed Control, Lawn Fertilization, Lawn Insect Control or Lawn Fungus Control. Any other one-time lawn text stays weed work.
+// Lawn Weed Control, Lawn Fertilization, Lawn Insect Control or Lawn Fungus Control. Text that names none of them has no treatment
+// (owner 2026-12-26: "leave the treatment blank on unclear leads"): the draft gets no price and the office picks one.
+const LAWN_TREATMENT_NOT_PICKED = 'lawn_treatment_not_picked';
 function oneTimeLawnTreatment(text, wants) {
   if (/\bfertilization\b/.test(text)) return 'fertilizer';
   if (wants(/\blawn insects?\b/)) return 'pest';
-  return wants(/\blawn fungus\b/) ? 'fungicide' : 'weed';
+  if (wants(/\blawn fungus\b/)) return 'fungicide';
+  return wants(/\bweeds?\b/) ? 'weed' : null;
 }
 
 function applyLawnServiceInterest(services, review, { text, pestWanted, oneTime, recurring, wants }) {
@@ -215,10 +218,20 @@ function applyLawnServiceInterest(services, review, { text, pestWanted, oneTime,
     return;
   }
   if (oneTime || (!pestWanted && !recurring && wants(/\bweeds?\b/))) {
-    services.oneTimeLawn = { treatmentType: oneTimeLawnTreatment(text, wants) };
+    const treatmentType = oneTimeLawnTreatment(text, wants);
+    services.oneTimeLawn = treatmentType ? { treatmentType } : {};
     return;
   }
   services.lawn = { track: 'st_augustine', tier: 'enhanced' };
+}
+
+// Whether the mapped services can be priced as they stand. `hold` names, on the lead's row, what the office has to pick first.
+function mappedSupport(services) {
+  if (!Object.keys(services).length) return { supported: false, unsupportedReason: 'service_not_mapped_for_automation' };
+  if (services.oneTimeLawn && !services.oneTimeLawn.treatmentType) {
+    return { supported: false, unsupportedReason: LAWN_TREATMENT_NOT_PICKED, hold: { quoteRequiredReason: LAWN_TREATMENT_NOT_PICKED } };
+  }
+  return { supported: true, unsupportedReason: null };
 }
 
 function mapServiceInterestToEstimateServices(serviceInterest) {
@@ -334,13 +347,7 @@ function mapServiceInterestToEstimateServices(serviceInterest) {
     };
   }
 
-  const supported = Object.keys(services).length > 0;
-  return {
-    services,
-    supported,
-    unsupportedReason: supported ? null : 'service_not_mapped_for_automation',
-    review,
-  };
+  return { services, ...mappedSupport(services), review };
 }
 
 function explicitFormBool(value) {
@@ -628,7 +635,7 @@ function compactLineItem(item = {}) {
     ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
     ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
     ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
     annual: item.annualAfterDiscount ?? item.annual ?? null,
     monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
     price: item.priceAfterDiscount ?? item.price ?? null,
@@ -801,7 +808,7 @@ function compactLeadPricingExtraFlags(estimate) {
     ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane } : {}),
     ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 } : {}),
     ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
-      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat',
+      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice',
       'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
     ]),
   };
@@ -917,7 +924,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
     serviceInterest: serviceInterest || null,
     services: mapped.services,
     review: [...(mapped.review || [])],
-    unsupportedReason: mapped.unsupportedReason,
+    unsupportedReason: mapped.unsupportedReason, ...mapped.hold,
   };
 
   if (!readiness.ready) {
@@ -1218,6 +1225,7 @@ module.exports = {
   automationNote,
   hasConcreteServiceInterest,
   mapServiceInterestToEstimateServices,
+  LAWN_TREATMENT_NOT_PICKED,
   mapServiceKeyToEstimateServices,
   compactLineItem,
 };

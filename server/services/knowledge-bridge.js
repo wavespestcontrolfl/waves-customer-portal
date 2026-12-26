@@ -667,7 +667,7 @@ Grass Type: ${grassType} (Track ${grassTrack || 'unspecified'})
 Month: ${monthName} (Season: ${assessment.season})
 
 - Observations: ${assessment.observations || 'None'}
-- This lawn is not scored: never state or imply a score, rating or percentage. Recommend a new fungicide, weed, insect or dethatch treatment only when the observations or today's applications name that problem.
+- This lawn is not scored: never state or imply a score, rating or percentage. Recommend a new fungicide, weed or insect treatment only when the observations or today's applications name that problem. Waves does not dethatch or top dress lawns: never offer or recommend either.
 ${lines.length ? `
 Applied TODAY on this visit (already done — authoritative):
 ${lines.join('\n')}

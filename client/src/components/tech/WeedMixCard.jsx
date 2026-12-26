@@ -1,39 +1,41 @@
 // client/src/components/tech/WeedMixCard.jsx
 //
-// "Weed spots": one card per weed mix, measured in gallons sprayed (owner 2026-12-21), on the lawn Complete sheet and the lawn re-service
-// sheet. The gallons start empty and are never carried over from another visit. "Different mix" opens the product boxes (`editors`), where
-// a typed amount stands over the worked-out one. `onChange(patch)` lands on every product of the mix. Technician surface only.
-import React from 'react';
-import { Button } from '../ui';
+// "Weed spots": one line per weed mix, measured in gallons sprayed (owner 2026-12-21), on the lawn Complete sheet and the lawn re-service
+// sheet. It shows what goes in each gallon; the tapped gallons work out each product (owner 2026-12-26). The gallons start empty and are
+// never carried over from another visit. `onChange(patch)` lands on every product of the mix. Technician surface only.
+import React, { useId } from 'react';
+import { AmountEntry } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
-import { gallonsDose, gallonsOf, mixName, resultLine } from '../../lib/lawn-weed-gallons';
+import LawnProductLine from './LawnProductLine';
+import { weedAmountText } from '../../lib/lawn-sheet-rows';
+import { gallonsDose, gallonsOf, perGallonLine, resultLine } from '../../lib/lawn-weed-gallons';
+import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 
-export default function WeedMixCard({ rows, notes = [], locked, onChange, onRemove, editors, children = null }) {
-  const [{ mixOpen = false }] = rows;
-  const line = resultLine(rows);
-  // A product with no program rate cannot be worked out: its amount box shows by itself, or Complete would wait on a box nobody can see.
-  const mustType = gallonsOf(rows[0]) && rows.some((row) => !row.spotExempt && !gallonsDose(row));
+// A product with no program rate cannot be worked out from the gallons, and a dictated amount stands over the worked-out one.
+const typesAmount = (row) => row.amountEntered || (gallonsOf(row) && !row.spotExempt && !gallonsDose(row));
+
+function TypedAmount({ row, locked, onChange }) {
+  const id = useId();
   return (
-    <div role="group" aria-label="Weed spots" className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <h4 className="tech-product-editor-name">Weed spots</h4>
-        <span className="tech-visit-muted">{`Mix: ${rows.map(mixName).join(', ')}`}</span>
-      </div>
-      <GallonsPicker row={rows[0]} ask="How many gallons did you spray at this stop?" hint="Pick the closest. A full backpack is 4 gallons." locked={locked} onChange={onChange}>
-        {line && <p className="tech-visit-muted" role="status">{line}</p>}
-      </GallonsPicker>
+    <div role="group" aria-label={row.name}>
+      <span className="tech-product-editor-label">{row.name}</span>
+      <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: row.amountUnit, ...patch })} />
+    </div>
+  );
+}
+
+/** `on`: the mix is on the visit. Before that its line waits, and the first tap on the gallons adds it. */
+export default function WeedMixCard({ rows, on = true, notes = [], locked, onChange, onAmount, onRemove, children = null }) {
+  const each = perGallonLine(rows);
+  const line = resultLine(rows);
+  return (
+    <LawnProductLine row={{ productId: rows[0].weedGroup, name: 'Weed spots' }} state={on ? 'on' : 'waiting'} detail={weedAmountText(rows[0])} locked={locked} onTap={on ? onRemove : undefined} onAmountTap={() => onChange({ gallonsOther: true })}>
+      {each && <p className="tech-visit-muted">{each}</p>}
+      <GallonsPicker quiet row={rows[0]} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} locked={locked} onChange={onChange} />
+      {line && <p className="tech-weed-result" role="status">{line}</p>}
+      {on && rows.filter(typesAmount).map((row) => <TypedAmount key={row.productId} row={row} locked={locked} onChange={(patch) => onAmount(row, patch)} />)}
       {notes.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
       {children}
-      {(mixOpen || mustType) && rows.map((row, index) => (
-        <div key={row.productId} role="group" aria-label={row.name}>
-          <h4 className="tech-product-editor-name">{row.name}</h4>
-          {editors[index]}
-        </div>
-      ))}
-      <div className="tech-product-line-actions">
-        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={!!(mixOpen || mustType)} disabled={locked} onClick={() => onChange({ mixOpen: !mixOpen })}>Different mix</Button>
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
-      </div>
-    </div>
+    </LawnProductLine>
   );
 }

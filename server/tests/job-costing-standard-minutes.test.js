@@ -137,13 +137,13 @@ describe('standard job costing', () => {
 
   describe('labor minutes', () => {
 
-    test('a lawn care visit books 20 minutes, a pest control visit 25, whatever the clock says', async () => {
+    test('a lawn care visit books 25 minutes, a quarterly pest control visit 30, whatever the clock says', async () => {
       const lawn = await cost(fakeDb());
-      expect(lawn.laborHours).toBe(0.33);
-      expect(lawn.labor_cost).toBe(11.67); // 20/60 x 35
+      expect(lawn.laborHours).toBe(0.42);
+      expect(lawn.labor_cost).toBe(14.58); // 25/60 x 35
       const pest = await cost(fakeDb(withSvc({ service_type: 'Quarterly Pest Control Service' })));
-      expect(pest.laborHours).toBe(0.42);
-      expect(pest.labor_cost).toBe(14.58); // 25/60 x 35
+      expect(pest.laborHours).toBe(0.5);
+      expect(pest.labor_cost).toBe(17.5); // 30/60 x 35
     });
 
     test('the standard replaces time entries, backfill minutes and a combined-closeout share', async () => {
@@ -153,7 +153,7 @@ describe('standard job costing', () => {
         time_entries: [{ job_id: 'svc-1', entry_type: 'job', duration_minutes: 200 }],
       });
       const res = await cost(db, { explicitLaborMinutes: 80 });
-      expect(res.labor_cost).toBe(11.67);
+      expect(res.labor_cost).toBe(14.58);
     });
 
     test('specialty stops use their own standard on-site minutes', async () => {
@@ -163,13 +163,13 @@ describe('standard job costing', () => {
         ['Mosquito Misting Service Plan', 25],
         ['Mosquito Misting Plan', 25],
         ['Mosquito Misting Refill', 20],
-        ['Tree & Shrub Service', 25],
-        ['Commercial Tree & Shrub', 25],
+        ['Tree & Shrub Service', 28],
+        ['Commercial Tree & Shrub', 28],
         ['Palm Injection', 25],
         ['Palm Injection Treatment', 25],
-        ['WDO Inspection', 55],
-        ['WDO Inspection (Real Estate)', 55],
-        ['Wood-Destroying Organism Inspection', 55],
+        ['WDO Inspection', 45],
+        ['WDO Inspection (Real Estate)', 45],
+        ['Wood-Destroying Organism Inspection', 45],
         ['Wasp Nest Removal', 30],
         ['Lawn Care Wasp Removal', 30],
         ['Bee Removal', 30],
@@ -185,7 +185,7 @@ describe('standard job costing', () => {
         ['Rodent Trapping Follow-Up Visit', 20],
         ['Rodent Trap Check', 20],
         ['Rodent Trap Check - Additional', 20],
-        ['Rodent Bait Monitoring', 20],
+        ['Rodent Bait Monitoring', 16],
         ['Commercial Rodent Bait Stations', 20],
         ['Termite Bait Monitoring', 30],
         ['Quarterly Termite Monitoring', 30],
@@ -198,21 +198,21 @@ describe('standard job costing', () => {
         ['Dead Rodent Removal & Odor Treatment', 45],
         ['Dead Rodent Removal', 45],
         ['Waves Assessment', 20],
-        ['Monthly Lawn Care Service', 20],
+        ['Monthly Lawn Care Service', 25],
         ['Lawn Care Re-Service', 15],
-        ['Monthly Pest Control Service', 20],
+        ['Monthly Pest Control Service', 25],
         ['One-Time Pest Control Service', 30],
         ['Semiannual Pest Control Service', 30],
         ['Pest Control Re-Service', 15],
-        ['PEST CONTROL', 25],
+        ['PEST CONTROL', 30],
       ];
       for (const [name, expectedMinutes] of specialtyCases) {
         expect(standardLaborMinutesFor(name)).toBe(expectedMinutes);
       }
-      // Verify end-to-end costing picks up the specialty standard minutes (55m WDO -> 55/60 * 35 = 32.08).
+      // Verify end-to-end costing picks up the specialty standard minutes (45m WDO -> 45/60 * 35 = 26.25).
       const wdo = await cost(fakeDb(withSvc({ service_type: 'WDO Inspection' })));
-      expect(wdo.laborHours).toBe(0.92);
-      expect(wdo.labor_cost).toBe(32.08);
+      expect(wdo.laborHours).toBe(0.75);
+      expect(wdo.labor_cost).toBe(26.25);
     });
 
     test('unstandardized variable-duration jobs keep their measured time', async () => {
@@ -340,12 +340,12 @@ describe('standard job costing', () => {
       expect(timeEntryRecorded.labor_cost).toBe(87.5);
     });
 
-    test('bi-monthly pest (25m) and full lawn fertilization & weed control (20m) stay on their own standards', async () => {
+    test('bi-monthly pest (27m) and full lawn fertilization & weed control (25m) stay on their own standards', async () => {
       const biMonthly = await cost(fakeDb(withSvc({ service_type: 'Bi-Monthly Pest Control Service' })));
-      expect(biMonthly.labor_cost).toBe(14.58); // 25/60 * 35
+      expect(biMonthly.labor_cost).toBe(15.75); // 27/60 * 35
 
       const fertWeed = await cost(fakeDb(withSvc({ service_type: 'Lawn Fertilization & Weed Control' })));
-      expect(fertWeed.labor_cost).toBe(11.67); // 20/60 * 35
+      expect(fertWeed.labor_cost).toBe(14.58); // 25/60 * 35
     });
   });
 
@@ -490,10 +490,10 @@ describe('standard job costing', () => {
         vehicle: { cardId: 'veh-1', fixedPerWorkedHourCents: 0, perMileTenThousandths: 0 },
       });
       const res = await cost(fakeDb());
-      expect(res.costRates).toMatchObject({ onJobMinutes: 20, driveSource: 'default' });
-      // (20 on site + 24 default drive minutes) / 60 x $30
-      expect(res.labor_cost).toBe(22);
-      expect(res.laborHours).toBe(0.33);
+      expect(res.costRates).toMatchObject({ onJobMinutes: 25, driveSource: 'default' });
+      // (25 on site + 24 default drive minutes) / 60 x $30
+      expect(res.labor_cost).toBe(24.5);
+      expect(res.laborHours).toBe(0.42);
     });
   });
 
@@ -696,10 +696,10 @@ describe('standard job costing', () => {
     test('the rolled-up row carries the standard figures through to job_costs and service_records', async () => {
       const db = fakeDb(withRecord({ revenue: 0 }));
       const res = await cost(db, KEEP);
-      expect(res.total_cost).toBe(18.67); // 11.67 labor + 7.00 drive (12-min fallback)
-      expect(res.gross_profit).toBe(70.33);
-      expect(db.writes.jobCosts[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 7, revenue: 89 });
-      expect(db.writes.serviceRecordUpdates[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 7, labor_hours: 0.33 });
+      expect(res.total_cost).toBe(21.58); // 14.58 labor + 7.00 drive (12-min fallback)
+      expect(res.gross_profit).toBe(67.42);
+      expect(db.writes.jobCosts[0]).toMatchObject({ labor_cost: 14.58, drive_cost: 7, revenue: 89 });
+      expect(db.writes.serviceRecordUpdates[0]).toMatchObject({ labor_cost: 14.58, drive_cost: 7, labor_hours: 0.42 });
     });
   });
 
