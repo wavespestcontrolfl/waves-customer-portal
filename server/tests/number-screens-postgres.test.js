@@ -28,7 +28,7 @@ describe('judge', () => {
 
   test('a small difference between screens is no wrong number, a large one names every screen', () => {
     expect(judge('Active customers', { screens: { Dashboard: 214, 'Waves AI': 216 } })).toEqual({ off: false, line: 'Active customers: the screens agree on 214.' });
-    expect(judge('Active customers', { screens: { Dashboard: 214, 'Waves AI': 1631 } })).toEqual({ off: true, line: 'Active customers: the screens differ: Dashboard 214, Waves AI 1,631.' });
+    expect(judge('Active customers', { screens: { Dashboard: 214, 'Waves AI': 1631 } })).toEqual({ off: true, line: 'Active customers: the screens differ (Dashboard 214, Waves AI 1,631).' });
     expect(judge('Money', { screens: { Dashboard: 1000, Banking: 1049 } }, true).off).toBe(false);
     expect(judge('Money', { screens: { Dashboard: 1000, Banking: 1100 } }, true).line).toContain('Dashboard $1,000, Banking $1,100');
   });
@@ -100,7 +100,7 @@ postgres('The screens against migrated PostgreSQL', () => {
 
   test('a review taken off Google that one screen still counts is named with each number', async () => {
     await times(4, () => add('google_reviews', { google_review_id: randomUUID(), location_id: WAVES_LOCATIONS[0].id, reviewer_name: 'Pat', star_rating: 5, review_created_at: `${last('10')}T15:00:00Z`, missing_since: now }));
-    expect(await check('reviews')).toEqual({ off: true, line: 'Google reviews since last month: the screens differ: Dashboard 0, Reviews 0, Waves AI charts 4.' });
+    expect(await check('reviews')).toEqual({ off: true, line: 'Google reviews since last month: the screens differ (Dashboard 0, Reviews 0, Waves AI charts 4).' });
   });
 
   test('plan customers who all left within a month are named', async () => {

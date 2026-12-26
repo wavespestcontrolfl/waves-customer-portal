@@ -144,7 +144,7 @@ function judge(name, { screens, months, values, most = 3 }, money) {
   const [low, high] = [Math.min(...shown), Math.max(...shown)];
   const wrong = [];
   if (high - low > Math.max(money ? NEAR_USD : NEAR_COUNT, high * NEAR)) {
-    wrong.push(`the screens differ: ${Object.entries(screens).map(([where, value]) => `${where} ${show(value)}`).join(', ')}`);
+    wrong.push(`the screens differ (${Object.entries(screens).map(([where, value]) => `${where} ${show(value)}`).join(', ')})`);
   }
   if (values) {
     const [less, more] = [Math.min(...values), Math.max(...values)];
