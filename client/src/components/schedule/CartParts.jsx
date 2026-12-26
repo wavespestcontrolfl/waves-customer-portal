@@ -128,18 +128,18 @@ export function StoreHead({ store, right }) {
 // here only where there is no choice of branches next to it.
 export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   if (!quote) return null;
-  if (quote.state === 'asked') return <ActionFeedback>Checking price. This takes a few minutes.</ActionFeedback>;
+  if (quote.state === 'asked') return <ActionFeedback>Checking price...</ActionFeedback>;
   const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
   if (quote.totalCents == null) return why;
-  const stock = quote.inStock == null ? '' : `${quote.inStock} of ${quote.count} in stock`;
+  // Everything in stock is the normal case, and Buy says the amount: neither is said again.
+  const stock = quote.inStock == null || quote.inStock >= quote.count || quote.short?.length ? '' : `${quote.inStock} of ${quote.count} in stock`;
+  const ready = quote.state === 'ready';
   const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
   return (
     <div className="order-cart-quote">
-      <div className="text-ink-secondary">{`From ${store?.name || 'the store'}'s checkout`}</div>
-      {[stock, short, branch && `Pick up: ${branch}`, 'Pay at branch'].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
-      <div className="order-cart-title u-nums">{`${usd(quote.totalCents)} with tax`}</div>
+      {[stock, short, branch && `Pick up: ${branch}`, ready ? 'With tax, pay at branch' : `${usd(quote.totalCents)} with tax, pay at branch`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
       {why}
-      {quote.state === 'ready' && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
+      {ready && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
     </div>
   );
 }

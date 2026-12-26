@@ -208,8 +208,8 @@ describe('the order cart', () => {
     orders = { orderStores: ['s1'], pickup: null, sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058, branchId: '238', branch: 'branch #238' } } };
     mount({ at: '/admin/schedule?cart=1' });
     const buy = await screen.findByRole('button', { name: 'Buy from North Supply for $100.58' });
-    expect(screen.getByText('$100.58 with tax')).toBeTruthy();
-    expect(screen.getByText('1 of 1 in stock')).toBeTruthy();
+    expect(screen.getByText('With tax, pay at branch')).toBeTruthy();
+    expect(screen.queryByText(/in stock/)).toBeNull(); // everything is: nothing to say
     expect(screen.getByText('Pick up: branch #238')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Order from/ })).toBeNull();
     fireEvent.click(buy);
@@ -226,7 +226,7 @@ describe('the order cart', () => {
   });
 
   it.each([
-    ['asked', {}, 'Checking price. This takes a few minutes.', false],
+    ['asked', {}, 'Checking price...', false],
     ['stopped', { why: 'Not in stock', name: 'Synthetic spray' }, 'Not in stock: Synthetic spray', true],
     ['blocked', { totalCents: 40000, count: 1, inStock: 1, why: 'Over the limit for one order' }, 'Over the limit for one order', false],
   ])('a price that is %s has no Buy, and Order comes back only when it can be asked again', async (state, rest, words, again) => {
@@ -235,6 +235,7 @@ describe('the order cart', () => {
     mount({ at: '/admin/schedule?cart=1' });
     expect(await screen.findByText(words)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Buy/ })).toBeNull();
+    if (state === 'blocked') expect(screen.getByText('$400.00 with tax, pay at branch')).toBeTruthy(); // no Buy to say it
     expect(Boolean(screen.queryByRole('button', { name: /Order from North Supply/ }))).toBe(again);
   });
 
@@ -244,14 +245,28 @@ describe('the order cart', () => {
       lines = [line('a', 'Synthetic spray')];
       orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state: 'asked' } } };
       mount({ at: '/admin/schedule?cart=1' });
-      await screen.findByText('Checking price. This takes a few minutes.');
+      await screen.findByText('Checking price...');
       orders = { ...orders, quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058 } } };
       await vi.advanceTimersByTimeAsync(10500);
-      expect(await screen.findByText('$100.58 with tax')).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Buy from North Supply for $100.58' })).toBeTruthy();
       const reads = adminFetch.mock.calls.length;
       await vi.advanceTimersByTimeAsync(30000);
       expect(adminFetch.mock.calls.length).toBe(reads);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('says the total once with one store, and never "Nothing to buy" under what was ordered', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByRole('heading', { name: 'Cart $94.00' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'North Supply' })).queryByText('$94.00')).toBeNull();
+    cleanup();
+    lines = [];
+    orders = { orderStores: [], sent: [line('one', 'Synthetic one', { state: 'ordered', orderNumber: '777', paidCents: 9900 })] };
+    mount({ at: '/admin/schedule?cart=1' });
+    await screen.findByText('Ordered #777');
+    await waitFor(() => expect(screen.queryByText('Checking stock...')).toBeNull());
+    expect(screen.queryByText('Nothing to buy.')).toBeNull();
   });
 
   it('shows how each order went, and offers nothing to buy again when the store may have it', async () => {
