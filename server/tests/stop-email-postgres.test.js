@@ -250,6 +250,27 @@ postgres('the report emails of one stop', () => {
     expect(await statuses(f)).toEqual({ pest: 'sent', mosquito: 'sent' });
   }));
 
+  test.each([
+    ['timed out after the provider had it', { status: 'failed', phase: 'started' }],
+    ['is still being sent', { status: 'queued', phase: 'pending' }],
+  ])('a shared email that %s holds every report it carried, also alone with the gate off', (_, { status, phase }) => withStop(['pest', 'mosquito', 'shrub'], async (f) => {
+    await finish(f, 'pest', 62);
+    await finish(f, 'mosquito', 1);
+    await run();
+    await mockPg('email_messages').where({ recipient_id: f.customerId }).update({ status, sent_at: null, updated_at: new Date(), provider_handoff_phase: phase, provider_handoff_attempt_token: mockPg.ref('send_attempt_token') });
+    for (const kind of ['mosquito', 'pest']) {
+      await mockPg('service_report_deliveries').where({ service_record_id: f.records[kind] }).update({ status: 'queued', next_attempt_at: minutesAgo(1) });
+      if (kind === 'mosquito') delete process.env[GATE]; else process.env[GATE] = 'true';
+      await run();
+      expect(sent()).toHaveLength(1);
+      expect((await statuses(f))[kind]).not.toBe('sent');
+    }
+    // One finished after it is not held with them.
+    await finish(f, 'shrub', 1);
+    await run();
+    expect(sent().map(kindsIn)).toEqual([['pest', 'mosquito'], ['shrub']]);
+  }));
+
   test('a report emailed on its own before is not swallowed or repeated by the shared one', () => withStop(['pest', 'mosquito', 'shrub'], async (f) => {
     delete process.env[GATE];
     await finish(f, 'pest', 3);

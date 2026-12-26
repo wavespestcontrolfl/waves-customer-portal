@@ -179,6 +179,15 @@ async function together(asks) {
   }
 }
 
+// An earlier email that carried this report and may still have gone out, or still be on its way: nothing else is sent for it.
+const heldBy = (row) => Library.providerRetryHoldErrorForExistingMessage(row)
+  || (Library.queuedRowInFlight(row) ? Library.inFlightCollisionError(row.idempotency_key) : null);
+function refusedWith(err) {
+  const refused = Promise.reject(err);
+  refused.catch(() => {});
+  return refused;
+}
+
 /** One address: the reports it has not had yet go in one email. Returns ask -> the result of the email that carries it. */
 async function sendToAddress(asks) {
   const results = new Map();
@@ -187,7 +196,9 @@ async function sendToAddress(asks) {
     const earlier = await earlierEmails(ask);
     const told = earlier.find((row) => !['queued', 'failed'].includes(row.status) && !Library.shouldRetryExistingMessage(row));
     const own = earlier.find((row) => row.idempotency_key === ask.args.idempotencyKey);
+    const held = earlier.map(heldBy).find(Boolean);
     if (told) results.set(ask, Library.dedupedResultForExistingMessage(told));
+    else if (held) results.set(ask, refusedWith(held));
     // Its own email was tried alone before: that one's retry rules decide, not a new shared one.
     else if (own && !own.payload_snapshot?.stop_record_ids) results.set(ask, alone(ask));
     else fresh.push({ ...ask, ask, shared: !!own });
