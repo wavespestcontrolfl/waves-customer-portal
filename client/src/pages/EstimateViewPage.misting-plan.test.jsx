@@ -162,7 +162,7 @@ describe('estimate page: barrier mosquito program is unchanged', () => {
     });
     await renderPage(barrier);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello Dana, your mosquito-free backyard plan is ready!');
-    expect(text()).toContain('Mosquito Defense by Waves — evenings outside, mosquito-free');
+    expect(screen.getByRole('heading', { level: 2, name: 'Mosquito control' })).toBeInTheDocument();
     expect(document.querySelector('[data-testid="misting-refill-line"]')).toBeNull();
     expect(text()).not.toContain('Mosquito Misting Service Plan');
   });

@@ -337,7 +337,7 @@ describe('PR A: estimate page layout improvements', () => {
     stubEstimateFetch(payload);
     renderEstimatePage();
 
-    const approveBtn = await waitFor(() => screen.getByRole('button', { name: /Approve and schedule/i }));
+    const approveBtn = await waitFor(() => screen.getByRole('button', { name: 'Approve and pick a time' }));
     expect(approveBtn.textContent.toLowerCase()).not.toContain('plan');
   });
 });

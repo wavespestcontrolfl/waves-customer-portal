@@ -19,9 +19,6 @@ import { estimateCard, ESTIMATE_INNER_SHADOW } from './cardStyles';
 import {
   glassCopyActive,
   glassRewriteSlotSummary,
-  glassSchedQualifier,
-  glassSchedTitle,
-  GLASS_COPY,
 } from '../../lib/estimate-glass-copy';
 import { glassScarcityInfo, glassSlotIsStale, glassSlotMeta } from '../../lib/estimate-glass-slots';
 import { GlassScarcityBadge, GlassTechChip } from './glass/GlassEstimateExtras';
@@ -893,45 +890,11 @@ export default function SlotPicker({
   });
   if (stateCard !== undefined) return stateCard;
 
-  // The API lists are engine-ordered; the glass heading claims a soonest
-  // opening only from the REAL first slot (owner 2026-07-06: name the actual
-  // date + city). Stale slots are skipped or the heading promises a day the
-  // customer can't tap.
   const allSlots = listSlots(activeData);
-  const firstYmd = (glass ? allSlots.find((s) => !glassSlotIsStale(s)) : allSlots[0])?.date || null;
-  const firstDateLabel = firstYmd
-    ? new Date(`${firstYmd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
-    : null;
-  const glassHeading = glass
-    ? (firstDateLabel
-      ? `Lock in your spot — openings as soon as ${firstDateLabel}${cityLabel ? ` in ${cityLabel}` : ''}`
-      : glassSchedTitle(glassSchedQualifier(firstYmd)))
-    : null;
   const heading = (
-    <>
-      <div style={{
-        fontSize: 14, fontWeight: 600, color: W.textCaption,
-        textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8,
-      }}>
-        Schedule your visit
-      </div>
-      {/* Real h2 (semantics audit 2026-07-06) — was a styled div. */}
-      <h2 style={{
-        fontSize: 24,
-        fontWeight: 500,
-        color: W.blueDeeper,
-        letterSpacing: 0,
-        lineHeight: 1.2,
-        margin: '0 0 8px',
-      }}>
-        {glassHeading || 'Search by date or time \u2014 no calling, no hold music, no back-and-forth'}
-      </h2>
-      <div className="gc-lead" style={{ fontSize: 14, color: W.textCaption, lineHeight: 1.5, marginBottom: 16 }}>
-        {glass
-          ? GLASS_COPY.schedExcerpt
-          : 'These are the soonest open service windows we can offer. Nearby route days are marked when a tech is already close by.'}
-      </div>
-    </>
+    <h2 style={{ fontSize: 24, fontWeight: 500, color: W.blueDeeper, lineHeight: 1.2, margin: '0 0 16px' }}>
+      Pick your first visit
+    </h2>
   );
 
   return (

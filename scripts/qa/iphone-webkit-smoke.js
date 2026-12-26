@@ -203,7 +203,7 @@ async function runEstimateFunnel(browser, baseUrl) {
     const pickTimeBanner = page.getByText('Pick a visit time below to approve your plan.', { exact: true });
     assert.equal(await pickTimeBanner.count(), 0, 'estimate: pick-time banner must not render before tapping Approve');
 
-    const primaryCta = page.getByRole('button', { name: 'Approve my plan and schedule', exact: true });
+    const primaryCta = page.getByRole('button', { name: 'Approve and pick a time', exact: true });
     const ctaCheck = await assertCtaTappableAndClear(page, primaryCta, 'estimate-primary-cta');
     await page.screenshot({ path: path.join(artifactDir, 'estimate-cta.png') });
     await primaryCta.tap();
