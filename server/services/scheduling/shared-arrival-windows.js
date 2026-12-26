@@ -636,7 +636,7 @@ async function loadTechDayMeta(conn, { techId, dateStr, shift, loadShift }) {
  * Load one technician's live timed day stops, home point, departure time,
  * schedule blocks, role, and live shift for transactional/conflict checks.
  */
-async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false }) {
+async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false, candidateStop = null }) {
   const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
   const { homeFromMap } = require('./tech-start-point');
   const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
@@ -661,6 +661,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       ...guardedCoordSelects(conn),
     ],
   }).where(bookedVisitOrLiveHold);
+  await require('../property-sizing-sync').attachPropertySizing(conn, [...(stops || []), candidateStop].filter(Boolean));
 
   const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await loadTechDayMeta(
     conn,
@@ -744,6 +745,7 @@ async function verifyTechDaySharedHours(conn, opts) {
       excludeStatuses: cfg.excludeStatuses ?? null,
       shift: cfg.shift,
       loadShift: cfg.enforceReturnBySix === true,
+      candidateStop: cfg.candidateStop,
     });
     const excluded = new Set((cfg.excludeServiceIds || []).map(String));
     if (cfg.replaceServiceId != null) excluded.add(String(cfg.replaceServiceId));
@@ -841,7 +843,7 @@ async function verifyTechDayCoVisitSameHour(conn, {
   if (badArg) return { fits: false, reason: badArg };
   try {
     const day = await loadTechDayForSharedCheck(conn, {
-      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix,
+      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix, candidateStop,
     });
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (replaceServiceId != null) excluded.add(String(replaceServiceId));
@@ -922,7 +924,7 @@ async function verifyNonOverlappingReturnCutoff(conn, {
   if (!conn || !dateStr || !techId || !candidateStop) return { fits: false, reason: 'missing_context' };
   try {
     const day = await loadTechDayForSharedCheck(conn, {
-      dateStr, techId, shift, loadShift: true,
+      dateStr, techId, shift, loadShift: true, candidateStop,
     });
     const policy = packingPolicyForTech({ role: day.role, shift: day.shift });
     if (policy.returnByMin == null) return { fits: true, reason: null };

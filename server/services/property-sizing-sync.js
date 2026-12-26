@@ -31,6 +31,7 @@ const BOUNDS = Object.freeze({
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
   baitStations: [1, 80],
+  perimeterFt: [40, 20000],
 });
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -99,6 +100,13 @@ function groundFloorSizes(inputs, profiles) {
   return footprints.filter((footprint) => !all.some((source) => living(source) === Number(footprint)));
 }
 
+// The measured distance around the home a quote was costed with, never one worked out from its footprint nor a condo's.
+function measuredPerimeters(inputs, profiles) {
+  if ([...inputs, ...profiles].some((source) => /condo/i.test(source.propertyType || '') || source.unitScoped === true)) return [];
+  return [...inputs.flatMap((source) => [source.perimeterLF, source.perimeterLf]),
+    ...profiles.filter((source) => source.perimeterSource === 'property_perimeter').map((source) => source.perimeter)];
+}
+
 function quotedBaitStations(data) {
   const [result, engineResult] = [data.result, data.engineResult].map(parseJsonObject);
   const lines = [result.lineItems, engineResult.lineItems, result.recurring?.services].filter(Array.isArray).flat();
@@ -136,7 +144,9 @@ function extractEstimateSizing(estimateData) {
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
   ]);
-  setBoundedField(out, 'groundSqFt', groundFloorSizes([inp, eng, engSingle, draftEng, reqProf], [prop, resProp, engProp]));
+  const [quoteInputs, quoteProfiles] = [[inp, eng, engSingle, draftEng, reqProf], [prop, resProp, engProp]];
+  setBoundedField(out, 'groundSqFt', groundFloorSizes(quoteInputs, quoteProfiles));
+  setBoundedField(out, 'perimeterFt', measuredPerimeters(quoteInputs, quoteProfiles));
   setBoundedField(out, 'baitStations', [quotedBaitStations(data)]);
   setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
@@ -203,6 +213,7 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   setBoundedField(out, 'groundSqFt', [est.groundSqFt]);
   setBoundedField(out, 'baitStations', [est.baitStations]);
+  setBoundedField(out, 'perimeterFt', [est.perimeterFt]);
 
   const atticSqFt = boundedInt(est.atticSqFt, BOUNDS.atticSqFt);
   if (atticSqFt !== null) out.atticSqFt = atticSqFt;
@@ -591,7 +602,7 @@ async function attachGroundSizes(conn, rows, rowMeta) {
   const sizes = await savepointRead(conn, (c) => getStoredGroundSizes(c, [...new Set(homes.map(({ hash }) => hash))]));
   for (const { row, hash } of homes) {
     const found = sizes.get(hash) || {};
-    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? found.perimeterFt;
+    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? row.property_sizing?.perimeterFt ?? found.perimeterFt;
     const groundSqFt = row.property_sizing?.groundSqFt ?? boundedInt(found.groundSqFt, BOUNDS.groundSqFt);
     if (perimeterFt || groundSqFt) addFacts(row, { ...(groundSqFt ? { groundSqFt } : {}), ...(perimeterFt ? { perimeterFt } : {}) });
   }
@@ -644,7 +655,9 @@ async function attachBaitFacts(conn, rows, rowMeta) {
     const stored = booked.own.find(({ id }) => String(id) === String(row.id));
     const visit = { ...row, ...stored, technician_id: row.technician_id ?? stored?.technician_id, scheduled_date: row.scheduled_date || stored?.scheduled_date };
     const day = dateOnlyString(visit.scheduled_date);
-    const own = rowMeta.get(row)?.prop.is_primary === false ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
+    const place = rowMeta.get(row);
+    const mainHome = place ? place.prop.is_primary !== false : !row.property_id && !row.service_address_line1;
+    const own = !mainHome ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
     const baitStations = boundedInt(stationRowsOnVisitDay(own, day).length, BOUNDS.baitStations);
     const here = (other) => String(other.customer_id) === String(visit.customer_id) && samePlace(other, visit);
     const baitWithPest = pest.some((other) => dateOnlyString(other.scheduled_date) === day

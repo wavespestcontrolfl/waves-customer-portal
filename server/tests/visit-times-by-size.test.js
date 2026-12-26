@@ -12,7 +12,7 @@ const { recurringPestMinutes, rodentBaitMinutes, sizedServiceMinutes } = require
 const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
 const { lawnVisitMethod } = require('../services/scheduling/lawn-visit-method');
 const { standardLaborMinutesFor } = require('../services/job-costing');
-const { extractEstimateSizing } = require('../services/property-sizing-sync');
+const { extractEstimateSizing, sizingFromPropertyRow } = require('../services/property-sizing-sync');
 const { generateEstimate } = require('../services/pricing-engine');
 
 const GATES = ['GATE_SCHEDULING_CAPACITY', 'GATE_LAWN_V13'];
@@ -184,6 +184,15 @@ describe('rodent bait', () => {
     expect(minutes(false, [{ ...pest, service_type: 'Quarterly Mosquito Service' }]) - minutes(false, [pest])).toBeCloseTo(4, 1);
   });
 
+  test('a bait check moved to another day with its pest visit keeps the time it saves, and alone loses it', () => {
+    const { _internals: { foldVisitUnit } } = require('../services/scheduling/arrival-route');
+    const member = (id, service_type, extra = {}) => ({ id, service_type, technician_id: 't1', scheduled_date: '2027-04-10', window_start: '09:00', status: 'pending',
+      lat: 27.5, lng: -82.45, is_recurring: true, ...extra });
+    const bait = member('bait', 'Quarterly Rodent Bait Station Service', { property_sizing: { baitStations: 5, baitWithPest: true, baitDay: '2027-04-10' } });
+    const minutes = (partner) => { const booked = member('partner', partner); return foldVisitUnit({ ...booked, scheduled_date: '2027-04-13' }, booked, [bait]).siblingWorkMinutes; };
+    expect([minutes('Quarterly Pest Control Service'), minutes('Monthly Mosquito Service')]).toEqual([12, 16]);
+  });
+
   test('commercial bait and termite bait keep their own time', () => {
     const sizing = { property_sizing: { baitStations: 8 } };
     expect(plannedWorkMinutes(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
@@ -198,6 +207,16 @@ test('a quote costs the measured distance around the home before its ground floo
   expect(labor({ perimeterLF: 600 })).toBe(35); // 60 minutes at $35/hr
   expect(labor({})).toBeCloseTo(35 * 28 / 60, 2);
   expect(labor({ perimeterLF: 600, propertyType: 'condo_ground' })).toBe(17.5);
+});
+
+test('a visit booked from a quote keeps its measured distance, not one worked out from the footprint', () => {
+  const feet = (estimate) => extractEstimateSizing(estimate).perimeterFt;
+  const quote = (extra) => ({ result: generateEstimate({ homeSqFt: 2000, stories: 1, lotSqFt: 9000, ...extra, services: { pest: { frequency: 'quarterly' } } }) });
+  expect(feet(quote({ perimeterLF: 600 }))).toBe(600);
+  expect(feet({ engineInputs: { homeSqFt: 2000, perimeterLF: 310 } })).toBe(310);
+  expect(feet(quote({}))).toBeUndefined();
+  expect(feet(quote({ perimeterLF: 600, propertyType: 'condo_ground' }))).toBeUndefined();
+  expect(sizingFromPropertyRow({ address_line1: '100 Sample Pine Way', city: 'Bradenton', zip: '34205' })?.perimeterFt).toBeUndefined();
 });
 
 test('a condo keeps the flat pest time: its living area is not a building the technician walks around', () => {
