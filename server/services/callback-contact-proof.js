@@ -9,6 +9,9 @@ const CALLED_IN_BASIS = 'callback_customer_called_in_and_talked';
 const EMAILED_BASIS = 'callback_answered_by_person_email';
 const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
 
+/** SQL: call_log row `t` finished processing and is not spam. */
+const settledCallSql = (t = 'call_log') => require('./call-commitments').settledNonSpamCallbackSql(t);
+
 /**
  * SQL: call_log row `t` is a call in on which a person at Waves talked with the caller, and its processing has settled
  * as not spam. Talk time is the RECORDING's length: duration_seconds also counts the ring and any time with the AI. A
@@ -17,8 +20,9 @@ const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
 const answeredTalkSql = (t = 'call_log') => `(${t}.direction = 'inbound' AND ${t}.status = 'completed' AND ${t}.answered_by = 'human'
   AND ${t}.recording_duration_seconds >= ${MIN_TALK_SECONDS}
   AND COALESCE(${t}.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'
+  AND ${t}.call_outcome IS DISTINCT FROM 'voicemail' AND ${t}.processing_status IS DISTINCT FROM 'voicemail'
   AND ${t}.metadata #>> '{conference_path,hold,voicemail_at}' IS NULL AND ${t}.metadata #>> '{relay_handoff,transferred_at}' IS NULL
-  AND ${require('./call-commitments').settledNonSpamCallbackSql(t)})`;
+  AND ${settledCallSql(t)})`;
 
 /** With no customer on the call only the number says who it was: a usable one that no two customers carry in any phone field. */
 async function numberIsOnePerson(conn, phone) {
@@ -70,4 +74,4 @@ async function lapsedContactCloses(conn, since) {
   return rows.map((r) => r.call_log_id);
 }
 
-module.exports = { contactKeepingCallback, lapsedContactCloses, answeredTalkSql, CONTACT_BASES };
+module.exports = { contactKeepingCallback, lapsedContactCloses, answeredTalkSql, settledCallSql, CONTACT_BASES };

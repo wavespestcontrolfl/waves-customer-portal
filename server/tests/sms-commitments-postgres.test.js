@@ -23,7 +23,7 @@ const { randomUUID } = require('node:crypto');
 const { recordMessageOperations, loadMessageContext, runSmsOperationalActions, replaySmsProfile, refreshSmsCommitments, listSmsCommitments, applySmsCommitmentUpdate, closeSmsCommitmentAlerts, settleCommitmentsForDoneAlert } = require('../services/sms-operational-actions');
 const numbers = require('../config/twilio-numbers');
 const { dispatchWithFallback } = require('../services/llm/call');
-const { loadSmsFulfillmentEvidence, admissibleWitness, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY } = require('../services/sms-commitment-fulfillment');
+const { loadSmsFulfillmentEvidence, admissibleWitness, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY } = require('../services/sms-commitment-fulfillment');
 const NotificationService = require('../services/notification-service');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const migration = require('../models/migrations/20260906000001_sms_operational_actions');
@@ -3050,6 +3050,17 @@ postgres('SMS commitments on PostgreSQL', () => {
       const call = await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80 });
       expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
       expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
+    });
+
+    test('a promise Waves texted to call back is not kept by a call back later marked spam, and is by a settled one', async () => {
+      const after = await callbackAsk({ basis: 'promise' });
+      const leg = { source: 'admin-callback', duration_seconds: 178, metadata: { customer_leg: { status: 'completed', duration_seconds: 163 } } };
+      const back = await outboundCall(after, { ...leg, processing_status: 'spam' });
+      const read = async () => replyFulfillment(await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message,
+        new Date(after.getTime() + 120000)), await mockPg('call_commitments').first());
+      expect(await read()).toBeNull();
+      await mockPg('call_log').where({ id: back.id }).update({ processing_status: 'processed' });
+      expect(await read()).toMatchObject({ verdict: 'fulfilled', record_id: back.id });
     });
 
     test('a promise Waves texted to call back is kept by an email a person sent, never by one the lead agent sent itself', async () => {

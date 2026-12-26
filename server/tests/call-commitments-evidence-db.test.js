@@ -502,6 +502,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     test.each([
       ['a voicemail', (w) => talk(w, { answered_by: 'voicemail' })],
       ['a voicemail the call reader found on an answered call', (w) => talk(w, { ai_extraction_enriched: JSON.stringify({ meta: { is_voicemail: true } }) })],
+      ['a call whose outcome was stamped voicemail', (w) => talk(w, { call_outcome: 'voicemail' })],
       ['a call held and sent to voicemail', (w) => talk(w, { metadata: JSON.stringify({ conference_path: { hold: { voicemail_at: later().toISOString() } } }) })],
       ['a call the AI handed over', (w) => talk(w, { metadata: JSON.stringify({ relay_handoff: { transferred_at: later().toISOString() } }) })],
       ['a missed call', (w) => talk(w, { answered_by: 'missed' })],

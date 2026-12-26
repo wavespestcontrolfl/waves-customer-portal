@@ -2,7 +2,7 @@
 
 const Ajv = require('ajv/dist/2020');
 const MODELS = require('../config/models');
-const { answeredTalkSql } = require('./callback-contact-proof');
+const { answeredTalkSql, settledCallSql } = require('./callback-contact-proof');
 const { dispatchWithFallback } = require('./llm/call');
 const { scrubSegments } = require('../utils/pan-scrub');
 const { VERSION, stringifySmsEvidence } = require('./sms-operational-extractor');
@@ -453,7 +453,8 @@ function callInSelects(conn, commitment) {
     // customer leg's result from a later webhook (personCallBackFor).
     conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
       OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`),
-    ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql()}) IS TRUE as answered_talk`)] : [])];
+    ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql()}) IS TRUE as answered_talk`),
+      conn.raw(`(${settledCallSql()}) IS TRUE as settled_call`)] : [])];
 }
 
 async function loadCustomerEvidence(conn, commitment, message, now) {
@@ -1320,7 +1321,7 @@ function replyFulfillment(evidence, commitment, { eventOnly = false } = {}) {
   const answers = (row) => {
     if (ask) return ['sms', 'call', 'email_reply'].includes(row.type);
     // A callback Waves promised is also kept by a person's email (owner 2026-12-26); one the customer asked for is not.
-    if (callBack) return (row.type === 'call' && (personAnsweredCallIn(row) || personCallBackFor(row))) || (row.type === 'email_reply' && textedCallbackPromise(commitment));
+    if (callBack) return (row.type === 'call' && (personAnsweredCallIn(row) || (personCallBackFor(row) && (textCallbackAsk(commitment) || row.settled_call === true)))) || (row.type === 'email_reply' && textedCallbackPromise(commitment));
     return row.type === 'sms' && operatorReply(row);
   };
   const replies = evidence.records.filter((row) => answers(row) && witnessAllowed(row, commitment, evidence.records, eventOnly));
