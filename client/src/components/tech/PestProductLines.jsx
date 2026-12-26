@@ -7,11 +7,13 @@ import { Input } from '../ui';
 import { houseMixKey, pestGallonsPatches, pestTankPatches } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
+import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import { PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { gallonsPatch, needsLabel } from '../../lib/spray-gallons';
-import { AmountEntry, ProductTileButton } from './FastCompleteParts';
+import AmountTile, { useAmountTap } from './AmountTile';
+import { AmountEntry } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 
 const ON = { active: true, waiting: false };
@@ -28,7 +30,8 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
     pickedFeetByStop.set(visitId, feet);
     shownFeetByStop.set(visitId, feet);
     const patches = pestTankPatches(rows, feet, dosageHints?.pestBand);
-    // Gallons already tapped are what was sprayed: only the plan moves.
+    // Gallons already tapped or an amount typed are what was sprayed: only the plan moves.
+    for (const row of rows) if (row.amountTyped) delete patches[row.productId];
     for (const row of rows) if (patches[row.productId] && gallonsOf(row)) patches[row.productId] = { plannedGallons: patches[row.productId].plannedGallons };
     onScale(patches);
   };
@@ -54,7 +57,8 @@ function OneAmount({ row, justAdded, ...rest }) {
 }
 
 // A spray: its rate and its gallons.
-function SprayLine({ row, rows, each, locked, onChange, onScale }) {
+function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
+  const id = useId();
   const pick = (patch) => {
     const tank = pestTankOf(rows, row);
     if (!tank) return onChange(gallonsPatch(row, each, patch));
@@ -66,6 +70,7 @@ function SprayLine({ row, rows, each, locked, onChange, onScale }) {
     <>
       <p className="tech-visit-muted">{rateText(row, each)}</p>
       {!sharesGallons(rows, row) && <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />}
+      {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}
     </>
   );
 }
@@ -79,17 +84,20 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
   const each = eachGallon(row, method);
   const shown = row.active || waits;
   const change = (patch) => onRow(row.productId, { ...patch, ...ON });
+  const { groupRef, editing, tap, shut } = useAmountTap();
+  const measured = shown && !isChemicalAreaAddOnKey(row.lane);
   return (
-    <div role="group" aria-label={row.name} className="tech-product-line">
-      <ProductTileButton
+    <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
+      <AmountTile
         row={row} detail={lineDetail(rows, row, shown)} off={!shown} added={row.active} disabled={locked}
         ariaProps={{ 'aria-pressed': row.active, 'aria-label': shown ? undefined : `${row.name} — not used` }}
-        onClick={() => onScale(tapPatches(rows, row))}
+        onClick={() => { shut(); onScale(tapPatches(rows, row)); }}
+        onAmount={measured ? tap : undefined}
       />
       {/* An area add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own. */}
-      {shown && !isChemicalAreaAddOnKey(row.lane) && (
+      {measured && (
         <div className="tech-product-line-editor">
-          {each ? <SprayLine row={row} rows={rows} each={each} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
+          {each ? <SprayLine row={row} rows={rows} each={each} editing={editing} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
           {!each && needsLabel(row, method) && <p className="tech-visit-warning">Check the label for the amount.</p>}
           {warning && <p className="tech-visit-warning" role="status">{warning}</p>}
           {how}

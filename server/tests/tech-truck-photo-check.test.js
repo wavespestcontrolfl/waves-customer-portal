@@ -163,6 +163,7 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
         if (f.op === 'isNull' && val != null) return false;
         if (f.op === 'notNull' && val == null) return false;
         if (f.op === 'in' && !f.val.includes(val)) return false;
+        if (f.op === 'notIn' && f.val.includes(val)) return false;
       }
       for (const pred of customPreds) if (!pred(row)) return false;
       return true;
@@ -225,6 +226,7 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
       },
       whereNull(col) { filters.push({ col: col.replace(/^[a-z]+\./, ''), op: 'isNull' }); return q; },
       whereNotNull(col) { filters.push({ col: col.replace(/^[a-z]+\./, ''), op: 'notNull' }); return q; },
+      whereNotIn(col, vals) { filters.push({ col: col.replace(/^[a-z]+\./, ''), op: 'notIn', val: vals }); return q; },
       whereIn(col, vals) { filters.push({ col: col.replace(/^[a-z]+\./, ''), op: 'in', val: vals }); return q; },
       orderBy(col, dir = 'asc') { orderCol = col; orderDir = dir; return q; },
       limit(n) { limitN = n; return q; },
@@ -377,7 +379,8 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
 
   test('passing payday check uses Gemini 4 Carbon policy with previous photos + open_defects and never rings owner', async () => {
     const conn = makeFakeDb({
-      defects: [{ title: 'Cracked passenger mirror', description: 'Waiting on part. Est. cost: $45.00.', equipment_name: 'Ford Transit', status: 'new' }],
+      defects: [{ title: 'Cracked passenger mirror', description: 'Waiting on part. Est. cost: $45.00.', equipment_name: 'Ford Transit', status: 'new', alert_type: 'condition_low' },
+        { title: 'OVERDUE: Tire Rotation', description: 'Due at 30,000 miles.', equipment_name: 'Ford Transit', status: 'new', alert_type: 'maintenance_overdue' }],
     });
     mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass());
 
@@ -415,6 +418,8 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
       ...svc.PHOTO_SLOTS.map((s) => `previous_${s}`),
     ]);
     expect(payloadArg.text).toContain('Cracked passenger mirror (Waiting on part.)');
+    // A service reminder is not a defect on the truck.
+    expect(payloadArg.text).not.toContain('Tire Rotation');
     // The technician reads the model's answer: no alert cost goes into the prompt.
     expect(payloadArg.text).not.toContain('$');
     expect(payloadArg.laneId).toBe('truck_photo_check');

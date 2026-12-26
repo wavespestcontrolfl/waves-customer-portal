@@ -264,6 +264,13 @@ function splitStopsByOwner(stopTechs, ownerId) {
   return split;
 }
 
+/** Who did the completed stops from `from` to `to`: { owner, other, unassigned }, or { reason } when the owner cannot be told apart. */
+async function stopsByOwner(db, from, to) {
+  const owner = await resolveOwnerTechnician(db);
+  if (!owner.id) return { reason: owner.reason };
+  return splitStopsByOwner((await completedStopCounts(db, from, to)).stopTechs, owner.id);
+}
+
 /** Owner reliance: weekly hours and the non-owner share of the last 12 months' completed stops. */
 async function ownerReliance(db, now) {
   const year = trailingWindow(now, YEAR_DAYS);
@@ -499,6 +506,7 @@ module.exports = {
   countRouteDays,
   isReturnRecord,
   splitStopsByOwner,
+  stopsByOwner,
   resolveOwnerTechnician,
   ownerStopRows,
   trailingWindow,

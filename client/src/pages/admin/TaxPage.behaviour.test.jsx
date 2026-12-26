@@ -82,6 +82,15 @@ it('opens the tab named in the address and keeps the address in step as tabs are
   expect(window.location.search).toBe('');
 });
 
+it('picking a time for the charts keeps the page on its tab', async () => {
+  open('/admin/tax?tab=exports');
+  fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Time' }), { target: { value: 'year' } });
+  expect(screen.getByTestId('address')).toHaveTextContent('?period=year');
+  fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Exports' }));
+  expect(screen.getByTestId('address')).not.toHaveTextContent('tab=pnl');
+});
+
 it('a reload on any tab comes back to that tab, and a tab name the page does not have opens the Overview', async () => {
   const first = open('/admin/tax?tab=exports');
   expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();

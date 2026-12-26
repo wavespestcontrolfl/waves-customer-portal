@@ -20,8 +20,14 @@ const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
 const { judge, sinceStart, speedSummary, stillWaiting, usualWait } = require('./speed-to-lead');
 
 // Every request up to the end of the window, each with how far its estimate got. The earlier ones tell who asked before.
-function requests({ before }) {
-  return db('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
+// The planner overprices this read, so Postgres would compile it on every call: 2.17 of its 2.18 seconds in production
+// (2026-12-26). SET LOCAL ends with the transaction.
+const requests = (window) => db.transaction(async (trx) => {
+  await trx.raw('SET LOCAL jit = off');
+  return requestRows(window, trx);
+});
+function requestRows({ before }, conn) {
+  return conn('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
     .whereNull('leads.deleted_at').modify(scopeToProspects)
     .where('leads.first_contact_at', '<', before)
     .whereNotIn(db.raw("LOWER(COALESCE(leads.first_name, '') || ' ' || COALESCE(leads.last_name, ''))"), INTERNAL_TEST_CUSTOMERS)
@@ -122,12 +128,13 @@ function lostReasons(losses, people) {
 
 async function quoteCharts(period, now = new Date()) {
   const window = chartWindow(period, now);
-  const [leads, decided, { losses, byServiceLine }] = await Promise.all([
+  const [leads, decided, { losses, byServiceLine }, waiting] = await Promise.all([
     requests(window), decidedByBucket(window),
     lossesAndServiceWins({ from: window.from, before: window.before, narrow: (query) => notInternalTest(query, 'estimates') }),
+    stillWaiting({ now }),
   ]);
   const asked = leads.filter(since(window.from));
-  const [everyone, counted, waiting] = await Promise.all([judge(asked), judge(sinceStart(asked)), stillWaiting({ now })]);
+  const [everyone, counted] = await Promise.all([judge(asked), judge(sinceStart(asked))]);
   const speed = waitByBucket(counted, window);
   const answered = new Set(everyone.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
   const people = peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);

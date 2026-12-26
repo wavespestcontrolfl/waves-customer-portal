@@ -31,3 +31,11 @@ export function mostWords({ buckets, unit }, amountOf, noun) {
   if (top !== buckets.at(-1) || buckets.length === 1) return buckets.length === 1 ? all : `${all}, the most ${whenOf(top, unit)}`;
   return `${say(best)} ${whenOf(top, unit)}, the most of these ${buckets.length} ${unit}s`;
 }
+
+export const longMonth = (date) => formatETDateOnly(date, { month: "long" });
+
+/** ", up from $180" after a headline's number, or nothing when the two read the same. */
+export function change(before, now, show) {
+  if (show(before) === show(now)) return "";
+  return `, ${now > before ? "up" : "down"} from ${show(before)}`;
+}

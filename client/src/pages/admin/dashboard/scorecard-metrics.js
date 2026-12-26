@@ -86,27 +86,6 @@ export function ebitdaVerdict(bridge) {
   };
 }
 
-// MRR momentum — core-kpis `momentum.mrr` ({ net, new, churned }).
-export function mrrVerdict(mrr) {
-  if (!mrr || mrr.net == null) return null;
-  // A dead-flat period isn't "pure growth" — say so plainly.
-  if (!(mrr.new > 0) && !(mrr.churned > 0)) {
-    return {
-      happened: "No recurring-revenue movement this month — nothing new sold, nothing lost.",
-      action: "Flat MRR only compounds if you add to it — check the Growth tab for the channel to feed.",
-      tone: "neutral",
-    };
-  }
-  const happened = `${usd(mrr.new || 0)} new recurring revenue vs ${usd(mrr.churned || 0)} lost this month — net ${mrr.net >= 0 ? "+" : "−"}${usd(Math.abs(mrr.net))}.`;
-  if (mrr.net < 0) {
-    return { happened, action: "Churn outran new sales this month — check the at-risk accounts in Billing Recovery before selling more.", tone: "bad" };
-  }
-  if ((mrr.churned || 0) > 0) {
-    return { happened, action: "Growing, but churn is nibbling — worth a look at why the lost accounts left.", tone: "good" };
-  }
-  return { happened, action: "Pure growth, zero churn — keep doing what you're doing.", tone: "good" };
-}
-
 // Net-MRR bridge — one month entry from /admin/dashboard/mrr-bridge.
 export function mrrBridgeVerdict(m) {
   if (!m) return null;
@@ -182,63 +161,4 @@ export function leadFunnelVerdict(data) {
     return { happened, action: `Biggest drop-off is ${drops[0].label} (${drops[0].lost} lead${drops[0].lost === 1 ? "" : "s"} stalled there).`, tone: t.bookRate >= 40 ? "good" : "warn", sampleN: t.leads };
   }
   return { happened, action: "Every attributed lead is progressing — keep the cadence.", tone: "good", sampleN: t.leads };
-}
-
-// Churn Pareto — /admin/dashboard/churn-reasons payload. Actions map the top
-// CLASSIFIED reason to its lever; a mostly-unclassified window says so
-// instead of pretending to know.
-const CHURN_ACTIONS = {
-  price: "Price-led churn — check the win/loss pricing bands before defending rate on renewals.",
-  moving: "Move-led churn — not winnable; ask for referrals to the new owners instead.",
-  service_quality: "Service-quality churn — review missed/late visits and callbacks; this one is fixable in ops.",
-  results: "Results-led churn — audit protocols on the affected properties; retreat guarantees may save the next ones.",
-  competitor: "Competitor-led churn — find out who and what they offered; match or differentiate deliberately.",
-  seasonal_pause: "Seasonal pauses — offer a hold/skip plan so snowbirds pause instead of cancel.",
-  financial: "Hardship churn — a downgrade path (smaller plan) can keep some of these accounts.",
-  no_longer_needed: "Problem-solved churn — a maintenance-tier pitch at cancellation could retain a slice.",
-  other: "Mixed reasons — read the details on the churned accounts; no single lever.",
-};
-
-export function churnParetoVerdict(data) {
-  const t = data?.totals;
-  if (!t || !(t.customers > 0)) return null;
-  const { tier } = confidenceTier(t.customers);
-  const classified = (data.reasons || []).filter((r) => r.code !== "unclassified" && r.customers > 0);
-  const top = classified[0] || null;
-  const happened = top
-    ? `${usd(t.mrr)} recurring lost across ${t.customers} account${t.customers === 1 ? "" : "s"} — ${top.label.toLowerCase()} leads at ${usd(top.mrr)} (${top.mrrShare}%).`
-    : `${usd(t.mrr)} recurring lost across ${t.customers} account${t.customers === 1 ? "" : "s"} — no classified reasons yet.`;
-  if (data.unclassifiedShare >= 50) {
-    return {
-      happened,
-      action: `${data.unclassifiedShare}% of churned accounts have no classified reason — run the churn backfill (dry-run first) before drawing conclusions.`,
-      tone: "neutral",
-      sampleN: t.customers,
-    };
-  }
-  if (tier !== "ok") {
-    return { happened, action: "Too few churned accounts to rank reasons — watch the trend, don't reorganize around it.", tone: "neutral", sampleN: t.customers };
-  }
-  if (top) {
-    return { happened, action: CHURN_ACTIONS[top.code] || CHURN_ACTIONS.other, tone: "warn", sampleN: t.customers };
-  }
-  return { happened, action: "Classify the recent churns to see what is driving the loss.", tone: "neutral", sampleN: t.customers };
-}
-
-// AR aging — /admin/dashboard/aging payload.
-export function agingVerdict(data) {
-  const a = data?.aging;
-  if (!a) return null;
-  const total = data.total_outstanding ?? Object.values(a).reduce((s, v) => s + (Number(v) || 0), 0);
-  if (!total) return null;
-  const severe = Number(a.over_90) || 0;
-  const overdue = Number(data.total_overdue) || 0;
-  const happened = `${usd(total)} outstanding${overdue ? `, ${usd(overdue)} of it overdue` : ""}${severe ? ` — ${usd(severe)} is over 90 days late` : ""}.`;
-  if (severe > 0) {
-    return { happened, action: `Chase the ${usd(severe)} over 90 days first — collectability drops fast from here.`, tone: "bad" };
-  }
-  if (overdue > 0) {
-    return { happened, action: "Overdue but young — a reminder run should clear most of it.", tone: "warn" };
-  }
-  return { happened, action: "All receivables are current — no collections work needed.", tone: "good" };
 }

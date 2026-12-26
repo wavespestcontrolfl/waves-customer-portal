@@ -21,7 +21,7 @@ import {
   TD,
 } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
@@ -39,7 +39,8 @@ import {
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
-import ProfitSteps from "./tax/ProfitSteps";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
@@ -5627,12 +5628,14 @@ const UNPAID_INVOICES = "/admin/billing-recovery?tab=unpaid";
 export default function TaxPage() {
   const [retiredReceivables] = useState(() => new URLSearchParams(window.location.search).get("tab") === "ar");
   const [activeTab, setTab] = useState(tabFromAddress);
+  const [, setParams] = useSearchParams();
   const setActiveTab = (key) => {
     setTab(key);
     const url = new URL(window.location.href);
     if (key === "overview") url.searchParams.delete("tab");
     else url.searchParams.set("tab", key);
     window.history.replaceState(window.history.state, "", url);
+    setParams(url.searchParams, { replace: true }); // the charts' period writes from the router's copy of the address
   };
   // GATE_BANK_IMPORT: the Bank Import, Inbox, Return, Sales tax and 1099s
   // leaves only exist when the server says the gate is on (status is the one
@@ -5643,7 +5646,6 @@ export default function TaxPage() {
   const activeGroup =
     tabGroups.find((g) => g.tabs.includes(activeTab)) || tabGroups[0];
   const [dashboard, setDashboard] = useState(null);
-  const [quickPnl, setQuickPnl] = useState(null);
   const navigate = useNavigate();
   const [unpaid, setUnpaid] = useState(null);
   const [dashboardError, setDashboardError] = useState(false);
@@ -5661,7 +5663,6 @@ export default function TaxPage() {
       .catch(() => {});
     loadDashboard();
   }, [loadDashboard]);
-  const quickPnlRead = useTaxRead("/admin/tax/pnl?period=mtd", setQuickPnl);
   // The same read Recovery's Unpaid tab shows, so the tile and the list it opens agree.
   const unpaidRead = useTaxRead("/admin/billing-recovery/aging", setUnpaid);
   const d = dashboard;
@@ -5730,11 +5731,6 @@ export default function TaxPage() {
             "Loading overview…"
           )}
         </div>
-      )}
-      {activeTab === "overview" && quickPnlRead.error && (
-        <ActionFeedback error onRetry={quickPnlRead.retry}>
-          Could not load the P&L summary.
-        </ActionFeedback>
       )}
       {activeTab === "overview" && unpaidRead.error && (
         <ActionFeedback error onRetry={unpaidRead.retry}>
@@ -5834,26 +5830,9 @@ export default function TaxPage() {
             ]}
           />
 
-          <MoneySectionCard
-            title="Profit & loss"
-            className="money-tax-pnl"
-            right={
-              <button type="button" className="money-link-btn u-focus-ring" onClick={() => (ledgerOn ? navigate(LEDGER_TAX_INCOME) : setActiveTab("pnl"))}>
-                <span>This month</span>
-                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-            }
-          >
-            {quickPnl ? (
-              <div className="money-card-section-pad"><ProfitSteps pnl={quickPnl} formatMoney={fmtM} /></div>
-            ) : (
-              <div className="money-row">
-                <span className="money-subline">
-                  {quickPnlRead.loading ? "Loading…" : "No data yet"}
-                </span>
-              </div>
-            )}
-          </MoneySectionCard>
+          <div className="mb-[var(--money-gap)]">
+            <ChartsTab path="/admin/tax/charts" usual="6m" slides={taxSlides} />
+          </div>
 
           <OverviewLatestReportCard
             report={d.latestReport}

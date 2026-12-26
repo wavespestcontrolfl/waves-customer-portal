@@ -155,11 +155,11 @@ describe('lawn re-service, voice fill on', () => {
     await fill(request);
     expect(isOnVisit('Celsius WG')).toBe(true);
     // the spoken amount replaces last time's 1.5 oz on a tile nobody had tapped
-    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('0.5');
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('14.17');
     // under an ounce of a dry product shows in grams, as the tile shows it
-    const item = within(confirmList()).getByText(/Celsius WG — 14\.2 g/);
+    const item = within(confirmList()).getByText(/Celsius WG — 14\.17 g/);
     expect(item.textContent).toContain('Heard: “half an ounce of Celsius”');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.2 g' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.17 g' }));
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
   });
 
@@ -168,19 +168,14 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote();
     await fill(request);
-    fireEvent.click(within(screen.getByRole('heading', { name: 'Treating for' }).closest('section')).getByRole('button', { name: 'Dollarweed' }));
-    fireEvent.click(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'For' })).getByRole('button', { name: 'Dollarweed' }));
-    fireEvent.click(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Back lawn' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     expect(screen.getByText('Confirm the products I filled.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.2 g' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.17 g' }));
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
-    expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 0.5, amountUnit: 'oz', applicationMethod: 'spot_treatment' })]);
+    expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 14.17, amountUnit: 'g', applicationMethod: 'spot_treatment' })]);
   });
 
   test('a granule the note names is filled on its one way, with the square feet that way needs', async () => {
@@ -190,7 +185,7 @@ describe('lawn re-service, voice fill on', () => {
     await fill(request);
     expect(isOnVisit('Headway G')).toBe(true);
     expect(within(confirmList()).getByText(/Headway G — 3 lb/)).toBeTruthy();
-    expect(within(editorFor('Headway G')).getByRole('button', { name: 'Granular broadcast' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(editorFor('Headway G')).queryByRole('group', { name: 'How' })).toBeNull();
     // granular broadcast needs square feet: seeded from the lawn size, as a tap would
     expect(within(editorFor('Headway G')).getByDisplayValue('6400')).toBeTruthy();
   });
@@ -223,10 +218,10 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('2');
-    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 2 oz; heard 14.2 g for Celsius WG.')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 2 g; heard 14.17 g for Celsius WG.')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // changing the amount answers the Check
-    fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value: '0.5' } });
+    fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value: '14.17' } });
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
@@ -235,12 +230,12 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote('Same Celsius as last time.');
     await fill(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 1.5 oz' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 42.52 g' }));
     typeNote('Same Celsius as last time. Actually half an ounce of Celsius.');
     request.fill = read([CELSIUS_HALF]);
     await fill(request, 2);
-    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('1.5');
-    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 1.5 oz; heard 14.2 g for Celsius WG.')).toBeTruthy();
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('42.52');
+    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 42.52 g; heard 14.17 g for Celsius WG.')).toBeTruthy();
   });
 
   test('what the read could not settle is a Check the tech taps away, and it is not raised again', async () => {
@@ -280,7 +275,7 @@ describe('lawn re-service, voice fill on', () => {
     request.fill = read([{ ...CELSIUS_HALF, amount: 1, heard: 'a full ounce of Celsius' }]);
     await fill(request, 2);
     expect(isOnVisit('Celsius WG')).toBe(true);
-    expect(within(confirmList()).getByText(/Celsius WG — 1 oz/)).toBeTruthy();
+    expect(within(confirmList()).getByText(/Celsius WG — 28\.35 g/)).toBeTruthy();
   });
 
   test.each([

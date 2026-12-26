@@ -15,4 +15,18 @@ function classifyServiceLine(type) {
   return 'Pest Control';
 }
 
-module.exports = { classifyServiceLine };
+/** What each line earned and cost, from service_records rows: { [line]: { revenue, cost, services, hours } }. */
+function serviceLineTotals(records) {
+  const byLine = {};
+  for (const record of records) {
+    const line = classifyServiceLine(record.service_type);
+    if (!byLine[line]) byLine[line] = { revenue: 0, cost: 0, services: 0, hours: 0 };
+    byLine[line].revenue += parseFloat(record.revenue || 0);
+    byLine[line].cost += parseFloat(record.total_job_cost || 0);
+    byLine[line].services++;
+    byLine[line].hours += parseFloat(record.labor_hours || 0);
+  }
+  return byLine;
+}
+
+module.exports = { classifyServiceLine, serviceLineTotals };
