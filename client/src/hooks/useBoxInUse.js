@@ -20,10 +20,11 @@ export default function useBoxInUse(boxRef, alsoInside) {
   const alsoInsideRef = useRef(alsoInside);
   alsoInsideRef.current = alsoInside;
   const stayOpen = () => { clearTimeout(foldTimerRef.current); pressedOutsideRef.current = false; setOpen(true); };
-  // Keyboard users leave with Tab; a press outside is handled below.
+  // Keyboard users leave with Tab; a press outside is handled below. Safari never focuses a tapped button: focus
+  // goes to the page frame around the box (`next` holds the box), and folding then took the button away before its click.
   const onBlur = (e) => {
     const next = e.relatedTarget;
-    if (next && !e.currentTarget.contains(next) && !pressedOutsideRef.current && !alsoInsideRef.current?.(next)) setOpen(false);
+    if (next && !e.currentTarget.contains(next) && !next.contains(e.currentTarget) && !pressedOutsideRef.current && !alsoInsideRef.current?.(next)) setOpen(false);
   };
   useEffect(() => {
     if (!open) return undefined;
