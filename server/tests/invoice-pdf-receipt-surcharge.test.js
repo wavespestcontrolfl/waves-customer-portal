@@ -83,12 +83,12 @@ describe('receipt PDF surcharge row', () => {
     expect(texts(rows)).toContain('Credit card surcharge (2.9%)');
     expect(valueAfter(rows, 'Credit card surcharge (2.9%)')).toBe('$0.46');
     expect(valueAfter(rows, 'Subtotal')).toBe('$16.00');
-    expect(valueAfter(rows, 'TOTAL')).toBe('$16.46');
+    expect(valueAfter(rows, 'Total')).toBe('$16.46');
     expect(16.00 + 0.46).toBeCloseTo(16.46, 2);
     // Between the pre-total rows and TOTAL.
     const order = texts(rows);
     expect(order.indexOf('Subtotal')).toBeLessThan(order.indexOf('Credit card surcharge (2.9%)'));
-    expect(order.indexOf('Credit card surcharge (2.9%)')).toBeLessThan(order.lastIndexOf('TOTAL'));
+    expect(order.indexOf('Credit card surcharge (2.9%)')).toBeLessThan(order.lastIndexOf('Total'));
   });
 
   test('the row uses the same font and size as the Subtotal row', async () => {
@@ -116,7 +116,7 @@ describe('receipt PDF surcharge row', () => {
     for (const p of [payment({ surcharge_amount_cents: 0, amount: 16 }), payment({ surcharge_amount_cents: null }), null, undefined]) {
       const rows = await renderedRows(() => buildReceiptPDFBuffer(inv, p));
       expect(texts(rows).some((t) => SURCHARGE_LABEL.test(t))).toBe(false);
-      expect(valueAfter(rows, 'TOTAL')).toBe('$16.00');
+      expect(valueAfter(rows, 'Total')).toBe('$16.00');
     }
   });
 
@@ -125,7 +125,7 @@ describe('receipt PDF surcharge row', () => {
     const anchorPay = payment({ amount: 16.46, metadata: JSON.stringify({ invoice_id: 'a', combined_payment: true }) });
     const rows = await renderedRows(() => buildReceiptPDFBuffer(invoice({ total: 16 }), anchorPay));
     expect(valueAfter(rows, 'Credit card surcharge (2.9%)')).toBe('$0.46');
-    expect(valueAfter(rows, 'TOTAL')).toBe('$16.46');
+    expect(valueAfter(rows, 'Total')).toBe('$16.46');
   });
 
   test('combined payment: a sibling with a 0 surcharge prints no row and keeps its own total', async () => {
@@ -134,7 +134,7 @@ describe('receipt PDF surcharge row', () => {
     });
     const rows = await renderedRows(() => buildReceiptPDFBuffer(invoice({ subtotal: 20, total: 20 }), siblingPay));
     expect(texts(rows).some((t) => SURCHARGE_LABEL.test(t))).toBe(false);
-    expect(valueAfter(rows, 'TOTAL')).toBe('$20.00');
+    expect(valueAfter(rows, 'Total')).toBe('$20.00');
   });
 
   test('a surcharged receipt with a partial refund still shows the row and the refund rows', async () => {
@@ -158,9 +158,9 @@ describe('receipt PDF surcharge row', () => {
       payment({ amount: 288.12, surcharge_amount_cents: 812 }),
     ));
     expect(valueAfter(rows, 'Credit card surcharge (2.9%)')).toBe('$8.12');
-    expect(valueAfter(rows, 'TOTAL')).toBe('$288.12');
+    expect(valueAfter(rows, 'Total')).toBe('$288.12');
     const sur = rows.find((r) => SURCHARGE_LABEL.test(r.text));
-    const total = rows.find((r) => r.text === 'TOTAL');
+    const total = rows.find((r) => r.text === 'Total');
     expect(sur.page).toBe(total.page);
     expect(rows.some((r) => /Test St subtotal/.test(r.text))).toBe(true);
     expect(total.page).toBeGreaterThan(1);
@@ -172,6 +172,6 @@ describe('invoice PDF is unchanged', () => {
     const inv = invoice({ status: 'sent', total: 16, surcharge_amount_cents: 46, surcharge_rate_bps: 290 });
     const rows = await renderedRows(() => buildInvoicePDFBuffer(inv));
     expect(texts(rows).some((t) => SURCHARGE_LABEL.test(t))).toBe(false);
-    expect(valueAfter(rows, 'TOTAL')).toBe('$16.00');
+    expect(valueAfter(rows, 'Total')).toBe('$16.00');
   });
 });

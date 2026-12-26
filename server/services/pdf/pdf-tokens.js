@@ -21,6 +21,8 @@ const PDF_COLORS = {
   green: '#047857', // paid badge / success
   rule: '#D5DEE5', // Field document hairlines
   soft: '#F1F7FA', // Field document section wash
+  canvas: '#EDF4FA', // pale blue page behind the white cards
+  band: '#E6F2FA', // section heading band on a white card
   warm: '#FAF8F3', // warm callouts / notices
   headerSub: '#B8D4EA', // reversed-out subtitle text on the navy bar
   white: '#FFFFFF',

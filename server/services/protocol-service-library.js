@@ -9,7 +9,7 @@ const { matchFieldChecklist } = require('./protocol-field-checklists');
 const { stripPriceTokensFromText: clean } = require('./protocol-reader');
 const { checkReviewedRateSources, reviewedRates } = require('./product-label-rates');
 const { etParts, etDateString } = require('../utils/datetime-et');
-const { drawFieldMasthead, drawFieldFooter } = require('./pdf/field-pdf');
+const { drawFieldMasthead, drawFieldContinuationMasthead, drawFieldFooter } = require('./pdf/field-pdf');
 const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
@@ -273,12 +273,22 @@ function renderServiceSopPdf(detail) {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
     drawFieldMasthead(doc, { title: service.name, eyebrow: labels.eyebrow, reference: generatedDate });
+    // A page added mid-paragraph redraws the header, then puts the paragraph's type back.
+    let bodyColor = ink.body;
+    doc.on('pageAdded', () => {
+      drawFieldContinuationMasthead(doc, { title: `${service.name} · continued` });
+      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor);
+      doc.x = 40;
+    });
     const heading = text => {
       if (doc.y > 659) doc.addPage();
       doc.font('Helvetica-Bold').fontSize(PDF_TYPE.h2).fillColor(ink.navy).text(text).moveDown(0.3);
     };
-    const line = (text, url) => doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(url ? ink.blue : ink.body)
-      .text(text, 40, doc.y, { width: 532, lineGap: 2, ...(url ? { link: url, underline: true } : {}) }).moveDown(0.45);
+    const line = (text, url) => {
+      bodyColor = url ? ink.blue : ink.body;
+      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor)
+        .text(text, 40, doc.y, { width: 532, lineGap: 2, ...(url ? { link: url, underline: true } : {}) }).moveDown(0.45);
+    };
     doc.x = 40;
     if (detail.effectiveDate) line('Effective ' + detail.effectiveDate);
     line([detail.grass, service.month, service.visitTitle !== service.name && service.visitTitle, detail.mainGoal].filter(Boolean).join(' · ') || 'Service procedure');

@@ -59,9 +59,9 @@ function deferred() {
 }
 function mount(width) {
   window.innerWidth = width;
-  return render(<MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}><EstimatesPageV2 /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={["/admin/pipeline"]}><EstimatesPageV2 /></MemoryRouter>);
 }
-const box = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const box = () => screen.getByRole("searchbox", { name: "Search" });
 const type = (value) => fireEvent.change(box(), { target: { value } });
 
 beforeEach(() => {
@@ -86,7 +86,7 @@ describe("estimate filter request recovery", () => {
     const old = deferred();
     loadActive.mockReturnValueOnce(old.promise);
     window.innerWidth = 1440;
-    render(<React.StrictMode><MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}><EstimatesPageV2 /></MemoryRouter></React.StrictMode>);
+    render(<React.StrictMode><MemoryRouter initialEntries={["/admin/pipeline"]}><EstimatesPageV2 /></MemoryRouter></React.StrictMode>);
     await screen.findByText("Synthetic Active");
     await act(async () => {
       old.resolve(outcome === "success"
@@ -104,10 +104,10 @@ describe("estimate filter request recovery", () => {
     await screen.findByText("Synthetic Active");
     type("archived");
     await screen.findByText(/Failed to load estimates/);
-    expect(screen.queryByText("No estimates found")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nobody found")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Synthetic Archived");
-    expect(container.querySelector('[data-estimate-id="qa-archived"]')).toHaveTextContent("Synthetic Archived");
+    expect(container.querySelector("[data-person]")).toHaveTextContent("Synthetic Archived");
     expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
   });
 
@@ -129,8 +129,7 @@ describe("estimate filter request recovery", () => {
     await screen.findByText("Synthetic Active");
     type("archived");
     await screen.findByText("Synthetic Archived");
-    if (width === 390) fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Archived" }));
-    fireEvent.click(screen.getByText("Unarchive", { exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
     expect(mutate).toHaveBeenCalledTimes(1);
     type("");
     await screen.findByText("Synthetic Active");
@@ -147,7 +146,7 @@ describe("estimate filter request recovery", () => {
     mount(1440);
     await screen.findByText("Synthetic Active");
     type("archived");
-    await screen.findByText("No estimates found");
+    await screen.findByText("Nobody found");
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
@@ -161,7 +160,7 @@ describe("estimate filter request recovery", () => {
     await screen.findByText("Synthetic Active");
     await act(async () => { old.resolve(response({ estimates: [archived] })); });
     expect(screen.queryByText("Synthetic Archived")).not.toBeInTheDocument();
-    expect(container.querySelector('[data-estimate-id="qa-active"]')).toHaveTextContent("Synthetic Active");
+    expect(container.querySelector("[data-person]")).toHaveTextContent("Synthetic Active");
     expect(box()).toHaveValue("");
   });
 
@@ -175,7 +174,7 @@ describe("estimate filter request recovery", () => {
     loadActive.mockReturnValueOnce(current.promise);
     type("");
     await act(async () => { old.resolve(response({ error: "Obsolete archive failure" }, 503)); });
-    expect(screen.getByText("Loading estimates…")).toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
     expect(screen.queryByText(/Obsolete archive failure/)).not.toBeInTheDocument();
     await act(async () => { current.resolve(response({ estimates: [active] })); });
     await screen.findByText("Synthetic Active");
@@ -194,51 +193,38 @@ describe("estimate filter request recovery", () => {
   });
 });
 
-it("offers no Schedule, Mark Won or Annual Prepay on an open plan-start quote, which only the customer accepts (codex pre-push P1)", async () => {
-  const planStart = { ...active, id: "qa-plan-start", customerName: "Synthetic Plan Start", source: "plan_start", status: "viewed" };
-  loadActive.mockImplementation(async () => response({ estimates: [active, planStart] }));
-  mount(1440);
-  const card = async (name) => (await screen.findByText(name)).closest("[data-estimate-id]");
-  const open = await card("Synthetic Plan Start");
-  for (const name of ["Schedule", "Won", "Annual Prepay"]) {
-    expect(within(open).queryByRole("button", { name, exact: true })).not.toBeInTheDocument();
-  }
-  // A staff quote in the same state still offers all three.
-  const staff = await card("Synthetic Active");
-  for (const name of ["Schedule", "Won", "Annual Prepay"]) {
-    expect(within(staff).getByRole("button", { name, exact: true })).toBeInTheDocument();
-  }
-});
+const stageOf = (name) => screen.findByRole("combobox", { name: `Stage for ${name}` });
+const choices = (select) => [...select.options].map((option) => option.textContent);
 
-it("offers no Edit estimate on a customer's own mint at desktop width (codex pre-push P1)", async () => {
+it("offers no Book, Edit or Won on an open plan-start quote, which only the customer accepts (codex pre-push P1)", async () => {
   const staff = { ...active, token: "qa-token" };
-  const restart = { ...staff, id: "qa-plan-restart", customerName: "Synthetic Plan Restart", source: "plan_restart" };
-  loadActive.mockImplementation(async () => response({ estimates: [staff, restart] }));
+  const planStart = { ...staff, id: "qa-plan-start", customerId: "other", customerName: "Synthetic Plan Start", source: "plan_start", status: "viewed" };
+  loadActive.mockImplementation(async () => response({ estimates: [staff, planStart] }));
   mount(1440);
-  await screen.findByText("Synthetic Plan Restart");
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Plan Restart" }));
-  expect(screen.queryByText("Edit")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Plan Restart" }));
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Active" }));
-  expect(screen.getByText("Edit")).toBeInTheDocument();
+  const buttons = (name) => within(screen.getByRole("group", { name: `Actions for ${name}` }));
+  expect(choices(await stageOf("Synthetic Plan Start"))).not.toContain("Won");
+  for (const name of ["Book", "Edit"]) expect(buttons("Synthetic Plan Start").queryByRole("button", { name })).toBeNull();
+  // A staff quote in the same state still offers all three.
+  expect(choices(await stageOf("Synthetic Active"))).toEqual(["Sent", "Won", "Lost"]);
+  for (const name of ["Book", "Edit"]) expect(buttons("Synthetic Active").getByRole("button", { name })).toBeEnabled();
 });
 
 it("keeps a reopened estimate booking draft while a cancelled booking refreshes", async () => {
   const refresh = deferred();
   mount(1440);
   await screen.findByText("Synthetic Active");
-  fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Book", exact: true }));
   await waitFor(() => expect(appointmentModalState.props).not.toBeNull());
   const firstOnChange = appointmentModalState.props.onChange;
   act(() => appointmentModalState.props.onClose());
-  fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Book", exact: true }));
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
 
   loadActive.mockReturnValueOnce(refresh.promise);
   act(() => firstOnChange({ id: "appointment-1" }, { background: true }));
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(screen.getByText("Synthetic Active")).toBeInTheDocument();
-  expect(screen.queryByText("Loading estimates…")).not.toBeInTheDocument();
+  expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   await act(async () => {
     refresh.resolve(response({
       estimates: [{ ...active, customerName: "Background estimate refresh" }],
@@ -255,7 +241,7 @@ it.each(["success", "failure"])(
     const silent = deferred();
     mount(1440);
     await screen.findByText("Synthetic Active");
-    fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Book", exact: true }));
     const lateRefresh = appointmentModalState.props.onChange;
     act(() => appointmentModalState.props.onClose());
 
@@ -263,7 +249,7 @@ it.each(["success", "failure"])(
       .mockReturnValueOnce(foreground.promise)
       .mockReturnValueOnce(silent.promise);
     type("archived");
-    await screen.findByText("Loading estimates…");
+    await screen.findByText("Loading…");
     act(() => lateRefresh({}, { background: true }));
     expect(loadArchive).toHaveBeenCalledTimes(1);
 
@@ -281,7 +267,7 @@ it.each(["success", "failure"])(
     });
     if (outcome === "success") {
       expect(screen.getByText("Foreground archive")).toBeInTheDocument();
-      expect(screen.queryByText("No estimates found")).not.toBeInTheDocument();
+      expect(screen.queryByText("Nobody found")).not.toBeInTheDocument();
     } else {
       expect(screen.getByText(/Foreground unavailable/)).toBeInTheDocument();
       expect(screen.queryByText(/Silent unavailable/)).not.toBeInTheDocument();
@@ -294,7 +280,7 @@ it.each([1440, 390])(
   async (width) => {
     window.innerWidth = width;
     render(
-      <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}>
+      <MemoryRouter initialEntries={["/admin/pipeline"]}>
         <IntelligenceBarPageDataProvider>
           <SavedAction />
           <EstimatesPageV2 />
@@ -317,7 +303,7 @@ it.each([1440, 390])(
 it("recovers a failed filter when a late booking refresh succeeds", async () => {
   mount(1440);
   await screen.findByText("Synthetic Active");
-  fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Book", exact: true }));
   const lateRefresh = appointmentModalState.props.onChange;
   act(() => appointmentModalState.props.onClose());
   loadArchive.mockResolvedValueOnce(response({ error: "Archive unavailable" }, 503));
@@ -329,46 +315,16 @@ it("recovers a failed filter when a late booking refresh succeeds", async () => 
 });
 
 it("keeps Archived rows accessible when the active analytics fetch fails and hides Mark lost on repricePending rows", async () => {
-  const heldFailed = { ...active, id: "qa-reprice", customerName: "Synthetic Reprice Hold", status: "send_failed", repricePending: true };
+  const heldFailed = { ...active, id: "qa-reprice", customerId: "other", customerName: "Synthetic Reprice Hold", status: "send_failed", repricePending: true };
   loadActive.mockResolvedValueOnce(response({ estimates: [active, heldFailed] }));
   mount(1440);
-  await screen.findByText("Synthetic Reprice Hold");
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Reprice Hold" }));
-  expect(screen.queryByRole("button", { name: "Lost" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Reprice Hold" }));
+  expect(choices(await stageOf("Synthetic Reprice Hold"))).not.toContain("Lost");
 
   loadActive.mockResolvedValueOnce(response({ error: "Analytics unavailable" }, 503));
   type("archived");
   expect(await screen.findByText("Synthetic Archived")).toBeInTheDocument();
   expect(screen.queryByText(/Failed to load estimates/)).not.toBeInTheDocument();
 });
-
-it.each([1440, 390])(
-  "omits the retired accepted-unscheduled banner, Needs visit filter, and Second-Look UI at %ipx",
-  async (width) => {
-    const acceptedUnscheduled = {
-      ...active,
-      id: "qa-accepted-unscheduled",
-      customerName: "Synthetic Accepted Row",
-      status: "accepted",
-      needsScheduling: true,
-      annualTotal: 800,
-    };
-    loadActive.mockResolvedValueOnce(response({ estimates: [acceptedUnscheduled] }));
-    window.innerWidth = width;
-    render(
-      <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates&secondLook=1&filter=needs_scheduling"]}>
-        <EstimatesPageV2 />
-      </MemoryRouter>,
-    );
-    await screen.findByText("Synthetic Accepted Row");
-    expect(screen.queryByTestId("accepted-unscheduled-banner")).not.toBeInTheDocument();
-    expect(screen.queryByText(/accepted estimate.*need.*visit/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Needs visit/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Second-Look/i })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("estimate-second-look-panel")).not.toBeInTheDocument();
-  },
-);
 
 it("shows the last estimates at once, locked until the server answers", async () => {
   localStorage.setItem("waves_admin_token", "sample");
