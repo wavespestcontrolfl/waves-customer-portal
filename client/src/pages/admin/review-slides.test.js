@@ -39,8 +39,8 @@ describe("reviewSlides", () => {
 
   it("names the best text only from enough asks, in readable words", () => {
     const texts = slides()[3];
-    expect(texts.say).toBe("Day 0 ask tech voice works best");
-    expect(texts.rows.map((r) => [r.label, r.value])).toEqual([["Day 0 ask tech voice", "50% of 26"], ["Standard", "20% of 50"], ["Day 3 reminder", "100% of 4"]]);
+    expect(texts.say).toBe("Day 0 ask from the technician works best");
+    expect(texts.rows.map((r) => [r.label, r.value])).toEqual([["Day 0 ask from the technician", "50% of 26"], ["Standard", "20% of 50"], ["Day 3 reminder", "100% of 4"]]);
     expect(slides({ texts: [FEED.texts[2]] })[3].say).toBe("Too few asks to name the best text");
     expect(slides({ texts: [{ key: "a", sent: 20, reviewed: 5 }, { key: "b", sent: 20, reviewed: 5 }] })[3].say).toBe("No one text stands out");
   });
