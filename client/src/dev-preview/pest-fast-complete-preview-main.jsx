@@ -110,6 +110,12 @@ const previewQuery = new URLSearchParams(window.location.search);
 const previewFeet = Number(previewQuery.get('feet')) || null;
 const TAURUS_YEARLY = previewQuery.get('taurus') === 'limit' ? { count: 4, high: 4, low: 0, eligible: false, year: 2026 } : { count: 1, high: 1, low: 0, eligible: true, year: 2026 };
 
+const PREVIEW_ENDINGS = {
+  '/photos': () => ({ photos: [] }),
+  '/treatment-zone': () => ({ enabled: true, treatmentZone: null }),
+  '/voice-fill/products': async (options) => { await wait(400); return readNote(JSON.parse(options.body).note); },
+};
+
 // The sheets' fake admin API.
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
@@ -119,10 +125,9 @@ async function request(path, options = {}) {
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };
-  if (bare.endsWith('/photos')) return { photos: [] };
-  if (bare.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
+  const byEnding = Object.keys(PREVIEW_ENDINGS).find((ending) => bare.endsWith(ending));
+  if (byEnding) return PREVIEW_ENDINGS[byEnding](options);
   if (bare === '/admin/schedule/generate-report') { await wait(600); return { report: REPORT }; }
-  if (bare.endsWith('/voice-fill/products')) { await wait(400); return readNote(JSON.parse(options.body).note); }
   if (bare.endsWith('/voice-facts')) return { available: true, status: 'read', areas: ['Inside', 'Outside'], pests: ['ghost ants'] };
   if (bare.includes('/lawn-assessment/service/')) return { shotListEnabled: true, assessment: null };
   if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, observations: ASSESSMENT.observations }; }

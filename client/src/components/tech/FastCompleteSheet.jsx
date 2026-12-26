@@ -78,8 +78,8 @@ import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
-import { useTalkRead, useTalkSheet } from './useTalkProducts';
-import { CustomerLine, TipAndBlogLines, useCustomerFromNote } from './TalkVisitLines';
+import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
+import { TipAndBlogLines, VisitCustomer, useCustomerFromNote } from './TalkVisitLines';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -127,7 +127,7 @@ import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
 import {
-  CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
+  CollectPayment, CustomerTextResult, ConfirmPrompt, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
@@ -2293,7 +2293,7 @@ function diagnosticInspectionUi(service, form, tips) {
     tips: active ? null : tips,
     notePlaceholder: active ? DIAGNOSTIC_NOTE_PLACEHOLDER : undefined,
     customerHomeTitle: active ? 'Who was on site (required)' : 'Customer',
-    productVoiceEnabled: (voiceFill, oneTap) => voiceFill && !oneTap && !active,
+    productVoiceEnabled: (voiceFill, oneTap, talk) => voiceFill && (!oneTap || talk.on) && !active,
     submittedRows: (rows) => (active ? [] : rows),
     holdReason: (baseReason) => baseReason || whoOnSiteHold,
     findingsCard: (recordState, draft, locked, preReading) => (
@@ -2317,7 +2317,7 @@ function ReportFlowSheet({ ctx, ...props }) {
 }
 
 function ReportFlowForm({
-  service, request, ctx, talk = null, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
+  service, request, ctx, talk, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
 }) {
   // Only opened for a visit in the report flow (service.reportFlow), so the
@@ -2331,8 +2331,8 @@ function ReportFlowForm({
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk ? '' : diagnosticInspectionUi(service).initialCustomerHome));
-  const pickCustomer = useCustomerFromNote({ enabled: !!talk, note: form.note, initial: service?.initialCustomerHome, setForm, onChange: service?.driveway?.onCustomerHomeChange });
+  const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
+  const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, service, setForm });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
@@ -2380,14 +2380,16 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => talk?.rowFor(product) || ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+    makeRow: (product, extras) => talk.rowFor(product) || ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
   }), [service.serviceType, mode, productLane, ctx, talk]);
   // One-tap that opens on the house mix: no AI read of the note for products (the tech picks them). Talk-first reads it.
-  const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap && !talk), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode, talk });
+  const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap, talk), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode, talk });
   const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode, false, lane), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
-  const [preReading, setPreReading] = useState(false); const [readNote, setReadNote] = useState(null);
+  const { preReading, readNote, setReadNote, readProducts, onNoteBlur } = useNoteProductRead({
+    talk, ctx, products, productVoice, note: form.note, writing, oneBreath, dictationPending, method: DEFAULT_METHOD, hasAmount,
+  });
 
   const perimeterFeet = perimeterFeetOf(trace.zone);
   // One-tap: the feet the tech typed where no saved trace gives them. Typed here only, never copied from an earlier trace or
@@ -2455,19 +2457,6 @@ function ReportFlowForm({
     <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
   ) : null;
 
-  // Reads the note for products now, and answers the rows as they then stand.
-  const readProducts = async () => {
-    setPreReading(true);
-    const filled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note));
-    setPreReading(false);
-    setReadNote(noteText);
-    // A product said with no amount opens on its amounts: one tap answers it.
-    const amountless = filled.find((row) => row.active && !hasAmount(row));
-    if (talk && amountless) products.setEditingId(amountless.productId);
-    return filled;
-  };
-  const onNoteBlur = useTalkRead({ enabled: !!talk && !!productVoice.read && !oneBreath.enabled && !preReading && !writing, note: form.note, dictationPending, read: readProducts });
-
   const write = async (fresh) => {
     if (writing || preReading || generateMissing.reason) return;
     // What Generate would hold on, were this note not about to be read: no
@@ -2481,10 +2470,10 @@ function ReportFlowForm({
       return (!on.length && !!noProductHold(mode, false, lane)) || on.some((row) => !hasAmount(row));
     };
     let preFilled = null;
-    if (oneBreath.needsProductRead(readNote, noteText, form.note) && (talk || (mode === 'lane' && !active.length) || unsettled(rows))) {
+    if (oneBreath.needsProductRead(readNote, noteText, form.note) && (talk.on || (mode === 'lane' && !active.length) || unsettled(rows))) {
       preFilled = await readProducts();
       // Talk-first: the technician sees a list the words changed before it is written up.
-      if (unsettled(preFilled) || (talk && listChanged(rows, preFilled))) return;
+      if (unsettled(preFilled) || (talk.on && listChanged(rows, preFilled))) return;
     }
     setStep('report');
     // The rows the report is written from: with voice fill, the rows as the
@@ -2492,7 +2481,7 @@ function ReportFlowForm({
     let filledRows = preFilled;
     const rowsFor = (facts, productFill) => {
       if (filledRows) return filledRows;
-      if (oneBreath.skipSettle(form.note) || (talk && readNote === noteText)) return rows;
+      if (oneBreath.skipSettle(form.note) || (talk.on && readNote === noteText)) return rows;
       filledRows = sheetRowsOf(ctx, productVoice.settle(productFill, reportSprayMethod(facts), form.note));
       setReadNote(noteText);
       return filledRows;
@@ -2512,7 +2501,7 @@ function ReportFlowForm({
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
       signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
-      extraRead: talk && readNote === noteText ? null : oneBreath.extraProductRead(preFilled, form.note),
+      extraRead: talk.on && readNote === noteText ? null : oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
   };
@@ -2663,8 +2652,8 @@ function ReportFlowForm({
       onDictationPending={onDictationPending}
       onFullForm={onFullForm}
       isMobile={isMobile}
-      onAddProduct={(product, method) => { const picked = talk?.pick(product); if (picked) products.applyFill(picked, {}); else addProduct(product, method); }}
-      productVoice={productVoice} talk={talk} pickCustomer={pickCustomer} onNoteBlur={talk ? onNoteBlur : undefined} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
+      onAddProduct={(product, method) => { const picked = talk.pick(product); if (picked) products.applyFill(picked, {}); else addProduct(product, method); }}
+      productVoice={productVoice} talk={talk} pickCustomer={pickCustomer} onNoteBlur={onNoteBlur} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
@@ -2767,22 +2756,22 @@ function ReportStep({
 }
 
 function VisitStepProducts({
-  hidden, talk = null, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
+  hidden, talk, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
   editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, classic, areaAddOnOwn,
 }) {
   if (hidden) return null;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
-      {talk && !products.rows.length && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => products.applyFill(talk.usual(), {})}>Usual mix</Button>}
+      {talk.on && !products.rows.length && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => products.applyFill(talk.usual(), {})}>Usual mix</Button>}
       {productsOpen || !classic ? (
         <ProductsSection
           products={products}
-          heardLines={talk ? null : <ProductHeardLines voice={productVoice} rows={products.rows} />}
+          heardLines={talk.on ? null : <ProductHeardLines voice={productVoice} rows={products.rows} />}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1 || !!talk}
+          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1 || talk.on}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
@@ -2827,7 +2816,7 @@ function VisitStep({
   asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
-  productVoice, talk = null, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
+  productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded, outlineReuse,
   diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
@@ -2917,15 +2906,12 @@ function VisitStep({
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} quiet />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          {talk ? <CustomerLine value={form.customerHome} locked={locked} onChange={pickCustomer} /> : <CustomerHomeSection
-            title={diagUi.customerHomeTitle}
-            includeAgentChoice={diagUi.active}
-            value={form.customerHome}
-            locked={locked}
-            onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
-          />}
+          <VisitCustomer
+            line={talk.on} value={form.customerHome} locked={locked} onChange={pickCustomer}
+            title={diagUi.customerHomeTitle} includeAgentChoice={diagUi.active}
+          />
           <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>
-            <VisitTipAndBlogSection lines={!!talk}
+            <VisitTipAndBlogSection lines={talk.on}
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
               mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
             />

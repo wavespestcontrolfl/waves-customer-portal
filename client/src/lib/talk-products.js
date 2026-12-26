@@ -55,6 +55,9 @@ function leftOutOfMix(note) {
   return { keys, unknown };
 }
 
+/** What every other visit gets: the words bring nothing along, and a picked product is the sheet's own row. */
+export const NO_TALK = { on: false, usual: () => [], rowFor: () => null, pick: () => null, rules: (fill) => fill, planCtx: (ctx) => ctx };
+
 const mixKeyOf = (name) => PEST_DEFAULT_MIX.find(({ pattern }) => pattern.test(String(name || '').trim()))?.key || null;
 
 /** The house mix as rows sized for this home. `makeRow(product, totalAmount)` is the sheet's own row. */

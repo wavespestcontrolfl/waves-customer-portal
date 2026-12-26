@@ -8,7 +8,9 @@ import { Button } from '../ui';
 import { CustomerHomeSection, customerHomeLineText } from './FastCompleteReport';
 
 /** Keeps the customer answer in step with the note. Answers the change the line's own picks go through. */
-export function useCustomerFromNote({ enabled, note, initial = '', setForm, onChange }) {
+export function useCustomerFromNote({ enabled, note, service, setForm }) {
+  const initial = service?.initialCustomerHome || '';
+  const onChange = service?.driveway?.onCustomerHomeChange;
   const picked = useRef(false);
   const tell = useRef(onChange);
   tell.current = onChange;
@@ -42,7 +44,9 @@ function TalkLine({ label, value, locked, children }) {
   );
 }
 
-export function CustomerLine({ value, locked, onChange }) {
+/** One line on the talk-first sheet (`line`), the open choices on every other. */
+export function VisitCustomer({ line, value, locked, onChange, ...section }) {
+  if (!line) return <CustomerHomeSection {...section} value={value} locked={locked} onChange={onChange} />;
   return (
     <TalkLine label="Customer" value={customerHomeLineText(value) || 'Not said'} locked={locked}>
       {(close) => <CustomerHomeSection value={value} locked={locked} onChange={(next) => { onChange(next); close(); }} />}
