@@ -188,7 +188,8 @@ async function recordMaintenance({
     if (conditionAfter) equipmentUpdates.condition_rating = conditionAfter;
     // Work logged late carries an older reading: the truck's miles never go down for it.
     if (milesAtService) equipmentUpdates.current_miles = db.raw('GREATEST(COALESCE(current_miles, 0), ?::int)', [parseInt(milesAtService, 10)]);
-    if (hoursAtService && day === etDateString()) equipmentUpdates.current_hours = hoursAtService;
+    // Hours too, but a reading taken today stands as typed: a new engine starts again at zero.
+    if (hoursAtService) equipmentUpdates.current_hours = day === etDateString() ? hoursAtService : db.raw('GREATEST(COALESCE(current_hours, 0), ?::numeric)', [hoursAtService]);
     await db('equipment').where('id', equipmentId).update(equipmentUpdates);
 
     // Update schedule if linked

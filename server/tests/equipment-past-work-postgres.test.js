@@ -84,6 +84,18 @@ postgres('logging maintenance on PostgreSQL', () => {
     expect(await db('maintenance_records').where({ equipment_id: one.truck.id })).toHaveLength(2);
   });
 
+  test('hours: a higher reading from past work counts, a lower one does not, today stands as typed', async () => {
+    const one = await setup();
+    await db('equipment').where({ id: one.truck.id }).update({ current_hours: 100 });
+    const hours = async () => Number((await db('equipment').where({ id: one.truck.id }).first('current_hours')).current_hours);
+    const seen = [];
+    for (const work of [{ performedAt: daysAgo(1), hoursAtService: 200 }, { performedAt: daysAgo(30), hoursAtService: 50 }, { hoursAtService: 5 }]) {
+      await log(one, work);
+      seen.push(await hours());
+    }
+    expect(seen).toEqual([200, 200, 5]);
+  });
+
   test('the same task logged twice in one day has one due point', async () => {
     const one = await setup();
     await log(one, { milesAtService: 33010 });
