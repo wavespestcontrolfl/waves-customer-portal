@@ -277,8 +277,8 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
   // A Check the tech already answered is not raised again by the next read of the
   // same note.
   const answered = useRef(new Set());
-  // A product the fill added that the tech then removed stays removed: the next
-  // read of the same note does not bring it back.
+  // A product the fill added that the tech then removed or turned off stays that
+  // way: the next read of the same note does not bring it back.
   const addedByFill = useRef(new Map());
   const declined = useRef(new Map());
   const latest = useRef({ products, ctx, ops, sprayFromNote });
@@ -328,7 +328,7 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     sheetProducts.applyFill(plan.added, plan.patches);
     const filled = withFill(rows, plan.added, plan.patches);
     rowsRef.current = filled;
-    for (const row of plan.added) addedByFill.current.set(String(row.productId), noteKey(note));
+    for (const row of filled.filter((item) => item.added && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
     setConfirms((prev) => [
       ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
       ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),
@@ -346,7 +346,7 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
   const { rows } = products;
   useEffect(() => {
     const form = { method: '' };
-    const onSheet = new Set(rows.map((row) => String(row.productId)));
+    const onSheet = new Set(rows.filter((row) => row.active !== false).map((row) => String(row.productId)));
     for (const [id, readFrom] of addedByFill.current) {
       if (onSheet.has(id)) continue;
       addedByFill.current.delete(id);

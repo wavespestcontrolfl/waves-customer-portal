@@ -14,7 +14,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { dropProduct } from './productLinesTestKit';
+import { dropProduct, sprayBothTanks } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
@@ -84,7 +84,9 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByRole('button', { name: /^Taurus SC/ });
+  sprayBothTanks();
+  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -239,7 +241,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.292 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.3 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {

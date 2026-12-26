@@ -966,18 +966,18 @@ describe('products', () => {
     expect(sent).toMatchObject({ applicationMethod: 'broadcast_spray', totalAmount: 10, amountUnit: 'fl_oz', areaValue: 5000, areaUnit: 'sqft', rate: 2, rateUnit: 'fl_oz' });
   });
 
-  test('a granular product is figured in its dry unit, and a small liquid dose reads in spoons', async () => {
+  test('a granular product is figured in its dry unit, and a small liquid dose in fl oz', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Green Granules');
     const granules = editorFor('Green Granules');
     expect(within(granules).getByLabelText('Amount').value).toBe('15');
     expect(within(granules).getByLabelText('Unit for Green Granules').value).toBe('lb');
-    // 0.1 fl oz per 1,000 on 5,000 sq ft is half a fluid ounce: 3 tsp.
+    // 0.1 fl oz per 1,000 on 5,000 sq ft is half a fluid ounce.
     cleanup();
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...RATED[0], default_rate_per_1000: 0.1 }] } });
     await addProductByName('Talak 7.9%');
-    expect(within(editorFor('Talak 7.9%')).getByLabelText('Amount').value).toBe('3');
-    expect(within(editorFor('Talak 7.9%')).getByLabelText('Unit for Talak 7.9%').value).toBe('tsp');
+    expect(within(editorFor('Talak 7.9%')).getByLabelText('Amount').value).toBe('0.5');
+    expect(within(editorFor('Talak 7.9%')).getByLabelText('Unit for Talak 7.9%').value).toBe('fl_oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 0.5, amountUnit: 'fl_oz' });
