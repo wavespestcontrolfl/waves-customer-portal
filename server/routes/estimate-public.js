@@ -128,6 +128,7 @@ const {
   buildEstimateAssistantContext,
 } = require('../services/estimate-assistant');
 const { loadPublicEstimateSupportSources } = require('../services/estimate-ai-context');
+const { messagePage } = require('../utils/message-page');
 const {
   WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_E164,
@@ -5624,56 +5625,28 @@ function viewGreetingFirstName(view) {
   return resolved || 'there';
 }
 
+const ESTIMATE_SUPPORT_CTAS = [
+  { href: WAVES_SUPPORT_SMS_TEL, label: 'Text us' },
+  { href: WAVES_SUPPORT_PHONE_TEL, label: 'Call us' },
+];
+
 function renderExpiredPage(estimate) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Expired — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:560px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65}
-  a.btn{display:inline-block;margin-top:16px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:500}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>This estimate has expired</h1>
-  <p>Hi ${escapeHtml(viewGreetingFirstName(estimate))} — the estimate for <strong>${escapeHtml(estimate.address || 'your property')}</strong> is no longer active. Give us a call and we'll put together a fresh one.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  const address = estimate.address ? `<strong>${escapeHtml(estimate.address)}</strong><br>` : '';
+  return messagePage({
+    title: 'Estimate Expired',
+    heading: 'This estimate has expired',
+    body: `${address}Prices may have changed. Text or call and we’ll send you a new estimate.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 function renderEstimateNotFoundPage() {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Not Found — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:520px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;line-height:1.12;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65;margin:0}
-  a.btn{display:inline-block;margin-top:18px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:700}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>Estimate not found</h1>
-  <p>This link may have expired or is no longer valid. Give us a call and we can send a fresh estimate link.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  return messagePage({
+    title: 'Estimate Not Found',
+    heading: 'We can’t find that estimate',
+    body: `This link may be old or mistyped. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we’ll help.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 
@@ -10066,11 +10039,7 @@ async function handleEstimateView(req, res, next) {
     if (new Date(estimate.expires_at) < new Date() && estimate.status !== 'accepted') {
       return sendEstimatePageHtml(
         res,
-        renderExpiredPage({
-          address: estimate.address,
-          customerName: estimate.customer_name,
-          greetingFirstName: await estimateGreetingFirstToken(db, estimate),
-        }),
+        renderExpiredPage({ address: estimate.address }),
         200,
       );
     }
