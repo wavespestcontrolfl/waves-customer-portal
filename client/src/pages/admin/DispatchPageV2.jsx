@@ -521,23 +521,21 @@ function DispatchDateControls({ date, setDate, viewMode, setViewMode, isMobile, 
   if (isMobile) return <PhoneScheduleDay date={date} onSelect={setDate} onAppointment={onAppointment} />;
   const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
-    <>
-      <div className="flex justify-center items-center gap-1.5 mb-4 flex-wrap">
+    <div className="flex flex-wrap items-center gap-3 mb-3">
+      <div className="flex items-center gap-1.5">
         <button type="button" onClick={() => shiftDate(-1)} className={arrow} title="Previous">Prev</button>
-        <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 min-w-[220px]">{dateHeaderOf(viewMode, date)}</span>
+        <span className="u-nums text-14 font-medium text-zinc-900 text-center px-2 min-w-[172px]">{dateHeaderOf(viewMode, date)}</span>
         <button type="button" onClick={() => shiftDate(1)} className={arrow} title="Next">Next</button>
         {!isToday(date) && (
           <Button density="comfortable" variant="ghost" className="min-h-11" onClick={() => setDate(formatDateISO(new Date()))}>Today</Button>
         )}
-        {children}
       </div>
-      <div className="max-w-md mx-auto mb-4">
+      <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={setViewMode} />
+      <div className="min-w-[180px] flex-1">
         <ScheduleClientSearch onSelect={onAppointment} />
       </div>
-      <div className="flex justify-center mb-4">
-        <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={setViewMode} />
-      </div>
-    </>
+      {children}
+    </div>
   );
 }
 
@@ -1728,10 +1726,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           <Button type="button" variant="ghost" density="comfortable" className="min-h-11" onClick={() => setBookingLinkFailed(false)}>Dismiss</Button>
         </div>
       </div>
-      {totals}
       <DispatchStagedHoldStrip {...holds.strip} />
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       {dates}
+      {totals}
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal

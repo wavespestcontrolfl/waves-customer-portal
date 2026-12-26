@@ -51,7 +51,7 @@ import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdmi
 import usePageState from "../hooks/usePageState";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
 import { SolidBell, SolidQrCode, WavesFace } from "./WavesIcons";
-import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
+import AdminWorkspaceNavigation, { rowClass } from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
 import { AdminPortalShellContext } from "./tech/fieldPortal";
@@ -249,7 +249,7 @@ function CodesButton({ user, sidebar = false }) {
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><SolidQrCode />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+    {sidebar ? <Button variant="ghost" onClick={open} className={`${rowClass} !justify-start`}><SolidQrCode />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
       onClick={open}>
       <SolidQrCode />
     </button>}

@@ -1397,7 +1397,7 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   const viewed = outline?.viewCount > 0;
   const blocked = outline?.validationStatus === "blocked";
   const stale = outline?.stale;
-  // Yellow like every action; a blocked or stale outline shows a warning sign instead of a red button.
+  // White like the row's other tools; a blocked or stale outline shows a warning sign instead of a red button.
   const Icon = blocked || stale ? AlertTriangle : ClipboardList;
   const title = outline
     ? [
@@ -1417,7 +1417,7 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   return (
     <Button
       type="button"
-      variant="primary"
+      variant="row"
       onClick={(event) => {
         event.stopPropagation();
         onClick?.(estimate);
@@ -2320,7 +2320,7 @@ function EstimatePipelineViewV2({
                     key={e.id}
                     data-estimate-id={e.id}
                     className={cn(
-                      "p-4 flex flex-wrap items-center gap-3 relative",
+                      "ui-tags-plain p-4 flex flex-wrap items-center gap-3 relative",
                       e.isPriority && "border-alert-fg",
                       String(e.id) === String(highlightId) &&
                         "ring-2 ring-zinc-500 ring-offset-2 ring-offset-white transition-shadow",
@@ -2451,6 +2451,7 @@ function EstimatePipelineViewV2({
                         {e.customerPhone && (
                           <Button
                             type="button"
+                            variant="row"
                             disabled={actionLocks.isBusy(`call:${e.id}`)}
                             onClick={async (evt) => {
                               evt.stopPropagation();
@@ -2494,13 +2495,13 @@ function EstimatePipelineViewV2({
                             title="Call via Waves — rings your phone first, press 1 to connect"
                             className="ui-icon-action inline-flex h-11 w-11 items-center justify-center sm:h-9 sm:w-9"
                           >
-                            {" "}
-                            <Phone size={16} strokeWidth={1.75} />{" "}
+                            <Phone size={16} strokeWidth={1.75} />
                           </Button>
                         )}
                         {e.customerPhone && (
                           <Button
                             type="button"
+                            variant="row"
                             onClick={(evt) => {
                               evt.stopPropagation();
                               void openEstimateMessages(e, openMessages);
@@ -2509,8 +2510,7 @@ function EstimatePipelineViewV2({
                             title={`Message ${e.customerPhone}`}
                             className="ui-icon-action inline-flex h-11 w-11 items-center justify-center sm:h-9 sm:w-9"
                           >
-                            {" "}
-                            <MessageSquare size={16} strokeWidth={1.75} />{" "}
+                            <MessageSquare size={16} strokeWidth={1.75} />
                           </Button>
                         )}
                         {/* Create-estimate icon — carries customer fields into the
@@ -2520,6 +2520,7 @@ function EstimatePipelineViewV2({
                         {e.customerId && (
                           <Button
                             type="button"
+                            variant="row"
                             onClick={(evt) => {
                               evt.stopPropagation();
                               const params = new URLSearchParams();
@@ -2537,14 +2538,14 @@ function EstimatePipelineViewV2({
                             title="Create a new estimate for this customer"
                             className="ui-icon-action inline-flex h-11 w-11 items-center justify-center sm:h-9 sm:w-9"
                           >
-                            {" "}
-                            <FilePlus2 size={16} strokeWidth={1.75} />{" "}
+                            <FilePlus2 size={16} strokeWidth={1.75} />
                           </Button>
                         )}
                         {SEND_ACTION_STATUSES.includes(e.status) &&
                           canSend && (
                             <Button
                               type="button"
+                              variant="row"
                               onClick={async (evt) => {
                                 evt.stopPropagation();
                                 try {
@@ -2563,8 +2564,7 @@ function EstimatePipelineViewV2({
                               }
                               className="ui-icon-action inline-flex h-11 w-11 items-center justify-center sm:h-9 sm:w-9"
                             >
-                              {" "}
-                              <Send size={16} strokeWidth={1.75} />{" "}
+                              <Send size={16} strokeWidth={1.75} />
                             </Button>
                           )}
                       </div>
@@ -2598,11 +2598,10 @@ function EstimatePipelineViewV2({
                     {/* Timeline */}
                     <div className="text-right min-w-[110px] text-ui-body text-ink-secondary space-y-0.5">
                       {" "}
-                      <div>Created {fmtDate(e.createdAt)}</div>
+                      <div>{e.sentAt ? `Sent ${timeAgo(e.sentAt)}` : `Created ${fmtDate(e.createdAt)}`}</div>
                       {e.scheduledAt && (
                         <div>Scheduled {fmtDate(e.scheduledAt)}</div>
                       )}
-                      {e.sentAt && <div>Sent {timeAgo(e.sentAt)}</div>}
                       {e.viewedAt && (
                         <div>
                           Viewed {timeAgo(e.viewedAt)}
@@ -2660,7 +2659,7 @@ function EstimatePipelineViewV2({
                           canSend && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={async () => {
                               try {
@@ -2688,7 +2687,7 @@ function EstimatePipelineViewV2({
                         {isPickReasonEstimate(e) && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => setReasonTarget(e)}
                           >
@@ -2712,7 +2711,7 @@ function EstimatePipelineViewV2({
                         {canScheduleEstimate(e) && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => setScheduleEstimate(e)}
                           >
@@ -2728,7 +2727,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateWon(e) && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             disabled={actionLocks.isBusy(`mark-accepted:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAccepted(e)}
@@ -2740,7 +2739,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateAnnualPrepay(e) && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             disabled={actionLocks.isBusy(`annual-prepay:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAnnualPrepayAccepted(e)}
@@ -2754,7 +2753,7 @@ function EstimatePipelineViewV2({
                         {e.status === "accepted" && !e.archivedAt && e.bookingLinkEligible === true && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => sendBookingLink(e)}
                             disabled={!e.customerPhone}
@@ -2771,7 +2770,7 @@ function EstimatePipelineViewV2({
                         {e.archivedAt && (
                           <Button
                             size="sm"
-                            variant="primary"
+                            variant="row"
                             disabled={actionLocks.isBusy(`unarchive:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => unarchiveEstimate(e)}

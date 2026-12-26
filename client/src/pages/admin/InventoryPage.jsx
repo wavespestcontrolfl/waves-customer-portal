@@ -635,7 +635,7 @@ function LawnFactsTab({ showToast }) {
                   <TD>
                     {row.product && (
                       <div className="flex gap-2">
-                        <Button variant="primary" className="flex-1" onClick={() => startEdit(row)}>Edit</Button>
+                        <Button variant="row" className="flex-1" onClick={() => startEdit(row)}>Edit</Button>
                         {row.readiness?.eligible && row.readiness?.status !== "approved" && (
                           <Button variant="primary" className="flex-1" onClick={() => approveRow(row)}>Approve</Button>
                         )}
@@ -812,7 +812,7 @@ function LawnContentModulesTab({ showToast }) {
                     <div className="line-clamp-3 overflow-hidden">{module.plain_text}</div>
                   </TD>
                   <TD>
-                    <Button variant="primary" className="w-full" onClick={() => startEdit(module)}>Edit</Button>
+                    <Button variant="row" className="w-full" onClick={() => startEdit(module)}>Edit</Button>
                   </TD>
                 </TR>
               ))}
@@ -1842,7 +1842,7 @@ export function ProductsTab({
                     <TD className="inv-cell-actions min-w-[128px]">
                       <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
                         <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
-                        <Button variant="primary" onClick={(e) => startEdit(p, e)}>Edit</Button>
+                        <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
                       </div>
                     </TD>
                   )}
@@ -2831,7 +2831,7 @@ function RegistryTab({ showToast }) {
                 {!isEditing && (
                   <>
                     {p.publicSummary && <div className="basis-full text-ui-body text-ink-secondary md:order-1">{p.publicSummary}</div>}
-                    <Button onClick={() => startEdit(p)} variant="primary" className="w-full md:w-auto">Edit</Button>
+                    <Button onClick={() => startEdit(p)} variant="row" className="w-full md:w-auto">Edit</Button>
                   </>
                 )}
               </div>
