@@ -137,6 +137,68 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await waiting('')).every((m) => m.waitingSince === undefined)).toBe(true);
   });
 
+  test('a search answers the same whether or not a hidden text contains the words', async () => {
+    const log = async (as, query) => {
+      const { body } = await hit(as, 'GET', `/comms/log?${new URLSearchParams(query)}`);
+      return { ids: body.messages.map((m) => m.id), page: body.page, hasMore: body.hasMore, nextPage: body.nextPage, replyNextId: body.replyNextId };
+    };
+    const [card, wasps, bill] = at.billThread.rows.map((row) => row.id);
+    // The same two texts on their own route, for a login without the office-messages switch.
+    const own = await thread(at.mine.id, at.mine.phone, [['inbound', 'My card is 4242 4242 4242 4242'], ['inbound', 'Also wasps by the door']], '+19413187612');
+    const cases = [['on', at.bill.id], ['off', at.mine.id]];
+    for (const [as, customerId] of cases) {
+      for (const needsResponse of ['true', 'false']) {
+        for (const extra of [{}, { limit: '1' }]) {
+          const ask = (search) => log(as, { customerId, needsResponse, search, ...extra });
+          for (const [there, absent] of [['4242 4242 4242 4242', '4242 4242 4242 4243'], ['42424242', '42424243'], ['my card', 'my bard'], ['card is', 'bard is']]) {
+            expect(await ask(there)).toEqual({ ...await ask(absent), ids: [] });
+          }
+        }
+      }
+    }
+    // What they may read is still found, and paged over the texts they may read.
+    expect((await log('on', { customerId: at.bill.id, needsResponse: 'true', search: 'wasps' })).ids).toEqual(expect.arrayContaining([wasps, bill]));
+    expect((await log('off', { customerId: at.mine.id, search: 'wasps' })).ids).toEqual([own.rows[1].id]);
+    expect(await log('on', { customerId: at.bill.id, search: RUN, limit: '1' })).toMatchObject({ ids: [bill], hasMore: true, nextPage: 2 });
+    expect(await log('on', { customerId: at.bill.id, search: RUN, limit: '1', page: '2' })).toMatchObject({ ids: [wasps], hasMore: false, nextPage: null });
+    // The office's own search still finds the hidden text.
+    expect((await log('admin', { customerId: at.bill.id, search: '4242 4242 4242 4242' })).ids).toEqual([card]);
+  });
+
+  test('a search reads on past a full batch of hidden texts, none skipped or repeated at one moment', async () => {
+    const many = await add('customers', { first_name: 'Many', last_name: 'Texts', phone: phone() });
+    const { rows: [first] } = await thread(many.id, many.phone, [['inbound', 'Moles by the fence']]);
+    // Another customer's older text, also waiting for a reply: that list puts it ahead of newer ones.
+    const older = await add('customers', { first_name: 'Older', last_name: 'Text', phone: phone() });
+    const { rows: [waiting] } = await thread(older.id, older.phone, [['inbound', 'Moles near the shed']]);
+    await db('messages').whereIn('id', [first.id, waiting.id]).update({ created_at: new Date(Date.now() - 86400000) });
+    const { conversation_id, channel, direction, message_type, author_type } = first;
+    try {
+      // 600 readable and 300 hidden texts, all at one moment.
+      const moment = new Date(Date.now() - 3600000);
+      const ours = await db('messages').insert(Array.from({ length: 900 }, (_x, i) => ({ conversation_id, channel, direction, message_type, author_type, created_at: moment,
+        body: i % 3 ? `Moles again ${RUN} ${i}` : `Moles, card 4242 4242 4242 4242 (${i})`, twilio_sid: `SM-${RUN}-many-${i}` }))).returning(['id', 'body']);
+      const readable = [first.id, ...ours.filter((row) => row.body.includes('again')).map((row) => row.id)];
+      const all = async (query) => {
+        const seen = [];
+        for (let page = 1; page;) {
+          const { body } = await hit('on', 'GET', `/comms/log?${query}&search=moles&limit=200&page=${page}`);
+          seen.push(...body.messages.map((m) => m.id));
+          page = body.hasMore ? body.nextPage : 0;
+        }
+        return seen;
+      };
+      const plain = await all(`customerId=${many.id}`);
+      expect(plain).toHaveLength(601);
+      expect([...plain].sort()).toEqual([...readable].sort());
+      expect(plain.at(-1)).toBe(first.id);
+      const needsReply = await all('needsResponse=true');
+      expect(needsReply).toHaveLength(602);
+      expect([...needsReply].sort()).toEqual([...readable, waiting.id].sort());
+      expect(needsReply.indexOf(waiting.id)).toBeLessThan(2);
+    } finally { await db('messages').where({ conversation_id }).whereNot({ id: first.id }).del(); }
+  });
+
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
     const names = async (as, q) => (await hit(as, 'GET', `/customers?${q}`)).body.customers.map((c) => c.id);
     expect(await names('off', `search=${RUN}&limit=8&suggest=1`)).toEqual([at.mine.id]);

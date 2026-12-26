@@ -246,7 +246,7 @@ function buildApp() {
   app.use(express.json());
   app.use('/admin/projects', projectsRouter);
   app.use((err, _req, res, _next) => {
-    res.status(err.status || 500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message, code: err.code });
   });
   return app;
 }
@@ -828,16 +828,33 @@ describe('releaseHeldProjectReport', () => {
 });
 
 describe('a technician sends the report for their own visit', () => {
+  const { addETDays, etDateString } = require('../utils/datetime-et');
+  const day = (offset) => etDateString(addETDays(new Date(), offset));
+  const visit = (overrides = {}) => ({ id: 'visit-mine', customer_id: 'customer-1', technician_id: 'tech-1', status: 'completed', scheduled_date: day(0), ...overrides });
+  let visits;
+  let serviceRecords;
+  let saved;
+  beforeEach(() => { visits = [visit()]; serviceRecords = []; });
+  // Answers the filters the routes really use from a short list of rows.
+  const rowsQuery = (rows) => {
+    let left = rows;
+    const keep = (test) => { left = left.filter(test); return query; };
+    const at = (row, column) => row[column.split('.').pop()];
+    const query = {
+      where: jest.fn((column, op, value) => (typeof column === 'object'
+        ? keep((row) => Object.entries(column).every(([key, wanted]) => at(row, key) === wanted))
+        : keep((row) => (op === '>=' ? at(row, column) >= value : at(row, column) === op)))),
+      whereNotIn: jest.fn((column, values) => keep((row) => !values.includes(at(row, column)))),
+      first: jest.fn(async () => left[0]),
+    };
+    return query;
+  };
   const sendAs = async (project, path = 'send', body = { expected_sent: false }) => {
-    mockTables({ project });
+    saved = mockTables({ project }).updates;
     const base = db.getMockImplementation();
-    // The visit is on tech-1's route only.
     db.mockImplementation((table) => {
-      if (table !== 'scheduled_services') return base(table);
-      let asked = {};
-      const query = { where: jest.fn((filter) => { asked = { ...asked, ...filter }; return query; }) };
-      query.first = jest.fn(async () => (asked.technician_id === 'tech-1' && asked.id === 'visit-mine' ? { id: 'visit-mine', technician_id: 'tech-1' } : null));
-      return query;
+      if (table === 'scheduled_services') return rowsQuery(visits);
+      return table === 'service_records' && serviceRecords.length ? rowsQuery(serviceRecords) : base(table);
     });
     return withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/projects/project-1/${path}`, {
@@ -860,6 +877,13 @@ describe('a technician sends the report for their own visit', () => {
 
   test.each([
     ['another technician\'s report', () => mine({ scheduled_service_id: 'visit-other' }), 403, undefined],
+    ['their own report for a customer now on another route', () => { visits = [visit({ technician_id: 'tech-2' })]; return mine({ created_by_tech_id: 'tech-1' }); }, 403, 'not_on_route'],
+    ['their own report after the visit was cancelled', () => { visits = [visit({ status: 'cancelled' })]; return mine({ created_by_tech_id: 'tech-1' }); }, 403, 'not_on_route'],
+    ['the report of a service they did weeks ago', () => {
+      visits = [visit({ scheduled_date: day(-30) })];
+      serviceRecords = [{ id: 'record-1', technician_id: 'tech-1' }];
+      return mine({ service_record_id: 'record-1' });
+    }, 403, 'not_on_route'],
     ['an unsigned WDO report', () => mine({ wdo_signature: null }), 422, 'signature_required'],
     ['a report held until its invoice is paid', () => mine({ report_hold_status: 'held' }), 403, 'report_held'],
     ['a report being released by a payment', () => mine({ report_hold_status: 'releasing' }), 403, 'report_held'],
@@ -868,6 +892,29 @@ describe('a technician sends the report for their own visit', () => {
     expect(res.status).toBe(status);
     expect(res.body.code).toBe(code);
     expectNothingSent();
+  });
+
+  test.each([
+    ['the customer leaves the route', () => []],
+    ['the report\'s own visit moves to a colleague, though another visit there is still theirs', () => [visit({ technician_id: 'tech-2' }), visit({ id: 'visit-next', status: 'confirmed', scheduled_date: day(3) })]],
+  ])('nothing goes out when %s while the report is being built', async (_name, after) => {
+    require('../services/pdf/wdo-report-pdf').buildWdoReportPDFBuffer.mockImplementationOnce(async () => { visits = after(); return Buffer.from('%PDF-1.4'); });
+    expect(await sendAs(mine())).toMatchObject({ status: 403, body: { code: 'not_on_route' } });
+    expectNothingSent();
+    // The link the send had published is taken back.
+    const links = saved.projects.filter((row) => 'report_token' in row).map((row) => row.report_token);
+    expect(links).toEqual([expect.any(String), null]);
+  });
+
+  test('a report they started goes out while the customer is on their route', async () => {
+    visits = [visit({ id: 'visit-next', status: 'confirmed', scheduled_date: day(3) })];
+    expect(await sendAs(mine({ created_by_tech_id: 'tech-1', scheduled_service_id: null }))).toMatchObject({ status: 200, body: { sent: true } });
+  });
+
+  test('the office sends any report', async () => {
+    visits = [];
+    mockTables({ project: mine() });
+    await withServer(async (baseUrl) => { expect((await post(baseUrl, '/admin/projects/project-1/send', { expected_sent: false })).status).toBe(200); });
   });
 
   test.each(['send-with-invoice', 'close'])('/%s stays with the office', async (path) => {
