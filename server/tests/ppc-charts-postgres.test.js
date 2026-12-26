@@ -40,7 +40,7 @@ postgres('PPC charts against migrated PostgreSQL', () => {
     await trx('ad_performance_daily').insert([
       ran(SEARCH, '2031-07-01', 18), ran(SEARCH, '2031-07-02', 0, 0), ran(SEARCH, '2031-07-15', 25), ran(SEARCH, '2031-07-20', 999), ran(SEARCH, '2031-06-30', 999), ran(LOCAL, '2031-07-15', 8),
     ]);
-    const changed = (created_at, previous_budget, new_budget, google_ads_updated) => ({ campaign_id: SEARCH, created_at, previous_budget, new_budget, google_ads_updated });
+    const changed = (created_at, previous_budget, new_budget, google_ads_updated) => ({ campaign_id: SEARCH, created_at, previous_mode: 'stop', new_mode: 'base', previous_budget, new_budget, google_ads_updated });
     await trx('ad_budget_log').insert([changed('2031-07-10T15:00:00Z', 20, 30, true), changed('2031-07-12T15:00:00Z', 30, 90, false)]);
     const lead = (lead_date, more) => ({ lead_date, lead_source: 'google_ads', funnel_stage: 'lead', service_line: 'pest', ...more });
     const REPEAT = randomUUID();

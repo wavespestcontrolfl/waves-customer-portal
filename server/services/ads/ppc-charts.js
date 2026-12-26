@@ -28,7 +28,8 @@ function wholeDays(period, now) {
 }
 
 // The changes that were in force and the budget now, with null for an amount the log cannot vouch for.
-// - A change made while the campaign stayed throttled or frozen can log the full budget, not the one Google ran.
+// - A change of mode logs the budget Google was running. A change that keeps the mode can be an edit of the base budget,
+//   which logs the base it replaced: not what Google ran before it, nor after it while throttled or frozen.
 // - A change Google refused was never in force, yet it can be saved as today's budget, or logged by the next change as
 //   the budget it replaced.
 function changesInForce(log, current) {
@@ -42,8 +43,8 @@ function changesInForce(log, current) {
       if (before !== after) refused.push(after);
       continue;
     }
-    const throttled = l.new_mode === l.previous_mode && ['stop', 'spent'].includes(l.new_mode);
-    changes.push({ from: etDateString(new Date(l.created_at)), before: throttled ? null : known(before), after: throttled ? null : after });
+    const sameMode = l.new_mode === l.previous_mode;
+    changes.push({ from: etDateString(new Date(l.created_at)), before: sameMode ? null : known(before), after: sameMode && l.new_mode !== 'base' ? null : after });
     refused = [];
   }
   return { changes, now: known(current) };

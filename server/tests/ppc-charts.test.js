@@ -3,7 +3,9 @@ jest.mock('../models/db', () => jest.fn());
 const service = require('../services/ads/ppc-charts');
 const { budgetOn } = service;
 
-const change = (day, previous_budget, new_budget) => ({ created_at: new Date(`${day}T16:00:00Z`), previous_budget, new_budget });
+// A change of mode, which logs the budget Google was running. sameMode is an edit of the base budget.
+const change = (day, previous_budget, new_budget) => ({ previous_mode: 'stop', new_mode: 'base', created_at: new Date(`${day}T16:00:00Z`), previous_budget, new_budget });
+const sameMode = (day, from, to, mode) => ({ ...change(day, from, to), previous_mode: mode, new_mode: mode });
 const on = (changes, current, days) => days.map(budgetOn(changes, current));
 
 describe('budgetOn', () => {
@@ -24,11 +26,14 @@ describe('budgetOn', () => {
   });
 
   test('is not known around a change made while throttled, which logs the full budget and not the one that ran', () => {
-    const same = (day, from, to, mode) => ({ ...change(day, from, to), previous_mode: mode, new_mode: mode });
     const stopped = { ...change('2026-12-02', 100, 1), previous_mode: 'base', new_mode: 'stop' };
-    const throttled = [stopped, same('2026-12-05', 100, 200, 'stop'), same('2026-12-10', 200, 300, 'stop')];
+    const throttled = [stopped, sameMode('2026-12-05', 100, 200, 'stop'), sameMode('2026-12-10', 200, 300, 'stop')];
     expect(on(throttled, 3, ['2026-12-01', '2026-12-04', '2026-12-07', '2026-12-11'])).toEqual([100, null, null, null]);
-    expect(on([same('2026-12-05', 100, 200, 'base')], 200, ['2026-12-04', '2026-12-06'])).toEqual([100, 200]);
+  });
+
+  test('is not known before an edit of the base budget, which logs the base and not what Google ran', () => {
+    expect(on([sameMode('2026-12-05', 100, 60, 'base')], 60, ['2026-12-04', '2026-12-06'])).toEqual([null, 60]);
+    expect(on([change('2026-12-01', 1, 100), sameMode('2026-12-05', 100, 60, 'base')], 60, ['2026-11-30', '2026-12-04', '2026-12-06'])).toEqual([1, null, 60]);
   });
 });
 
