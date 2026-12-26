@@ -76,6 +76,7 @@ const apiMock = vi.hoisted(() => ({
   token: 'ambient-token',
   ensureFreshToken: vi.fn(async () => 'valid'),
   fetchRaw: vi.fn((url, opts) => globalThis.fetch(url, opts)),
+  getSchedule: vi.fn(async () => ({ upcoming: [], reservice: null })),
 }));
 vi.mock('../utils/api', () => ({ api: apiMock, default: apiMock }));
 
@@ -308,15 +309,28 @@ describe('PublicBookingPage customers-only gate (GATE_BOOKING_CUSTOMERS_ONLY)', 
     expect(screen.queryByText('Book your next visit')).not.toBeInTheDocument();
   });
 
-  it('a signed-in customer skips the gate and lands on the wizard', async () => {
+  it('a signed-in customer at a bare /book sees their visits and is not asked for a service', async () => {
     authState.isAuthenticated = true;
-    authState.customer = { id: 'cust-1', first_name: 'Pat', last_name: 'Lee', phone: '9415550101', email: 'pat@example.com' };
-    stubFetch({ config: { enabled: true, customers_only: true } });
+    authState.customer = { id: 'cust-1' };
+    stubFetch({ config: { enabled: true, customers_only: true, multi_service: true } });
 
     render(<MemoryRouter initialEntries={['/book']}><PublicBookingPage /></MemoryRouter>);
 
-    expect(await screen.findByLabelText('Service address')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Your visits' })).toBeInTheDocument();
+    expect(screen.queryByText(/What can we help with/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Service address')).not.toBeInTheDocument();
     expect(screen.queryByText('Book your next visit')).not.toBeInTheDocument();
+  });
+
+  it('a signed-in customer on a link that names a service still gets the booking steps', async () => {
+    authState.isAuthenticated = true;
+    authState.customer = { id: 'cust-1' };
+    stubFetch({ config: { enabled: true, customers_only: true, multi_service: true } });
+
+    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
+
+    expect(await screen.findByLabelText('Service address')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your visits' })).not.toBeInTheDocument();
   });
 
   it('token entries never ride the ambient portal session — no bearer, no prefill, no body customer_id', async () => {
@@ -776,7 +790,7 @@ describe('PublicBookingPage member saved-address auto-fill', () => {
     };
     stubFetch({ config: { enabled: true, customers_only: true } });
 
-    render(<MemoryRouter initialEntries={['/book']}><PublicBookingPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/book?service=pest_control']}><PublicBookingPage /></MemoryRouter>);
     const streetInput = await screen.findByLabelText('Service address');
     expect(streetInput).toHaveValue('450 Palm Way');
 
