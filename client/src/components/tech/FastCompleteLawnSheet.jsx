@@ -724,8 +724,7 @@ function guideGovernance({ ctx, guide, status, checks }) {
     if (!held.size && !limitWarned.size) return NO_GOVERNANCE;
     return { ...NO_GOVERNANCE, limitWarned, ...(held.size ? { governed: held, hidden: held, searchable: held, offered: held, held } : {}) };
   }
-  const answered = status === 'answered' && !!guide;
-  const fresh = answered ? guide : null;
+  const fresh = status === 'answered' ? guide : null;
   const cards = fresh?.cards || [];
   const weedMix = effectiveWeedMix(guide, ctx);
   const chinch = effectiveChinch(guide, ctx);
@@ -735,7 +734,7 @@ function guideGovernance({ ctx, guide, status, checks }) {
   const weedOffered = lowerIds([weedMix, ...Object.values(weedMix?.byPlace || {})]
     .filter((decision) => decision && ['lead', 'replacement'].includes(decision.mode)).flatMap((decision) => decision.productIds || []));
   // Before the guide answers, and when its read failed, the context's Group 11 rows stand as blocked; a fresh answer carries its own blocked list.
-  const blocked = lowerIds(answered ? guide.blockedProductIds : ctx.group11HeldProductIds);
+  const blocked = lowerIds(fresh ? fresh.blockedProductIds : ctx.group11HeldProductIds);
   const cardIds = lowerIds(cards.flatMap((card) => [...cardAllIds(card), ...card.items.map((item) => item.productId)]));
   const chinchCardIds = lowerIds(cards.filter((card) => card.kind === 'chinch').flatMap((card) => cardAllIds(card)));
   const weedGroup = lowerIds(weedMix?.groupProductIds);
@@ -764,12 +763,12 @@ function guideGovernance({ ctx, guide, status, checks }) {
     hidden: new Set(hiddenIds({ governed, searchOnly: takeAll, free, unreadable, owned })),
     searchable: new Set(governed),
     // A row is only called stale by a decision that is in: never while the photos wait or the guide reads.
-    decided: answered || status === 'failed',
+    decided: !!fresh || status === 'failed',
     // Never suggested, but usable from the search with HELD_ROW_NOTE (owner 2026-11-26).
     held: new Set([...blockedPicks, ...cardHeld]),
     takeAll: new Set(takeAll),
     unreadable: new Set(unreadable),
-    unreadableNote: answered ? guide.unreadableNote : '',
+    unreadableNote: fresh ? fresh.unreadableNote : '',
     // Closed only by a yearly limit that was read: a warning. Offered, never removed, never a hold on Complete.
     limitWarned: limitWarnings({ guide: fresh, weedMix, chinch }),
     weedOffered: new Set(weedOffered),
@@ -2750,8 +2749,8 @@ function ChinchFoundEntry({ newSod, chinch, catalog, places, labels, seen, on, l
   const onSheet = chinchIdOn(chinch, on);
   // While the report ties are live, a product already on the sheet (it came from another card) can still be tapped: the tap marks it
   // as the technician's chinch find and adds no row. Once marked, its own line says it all.
-  const canMark = !!onSheet && !!markChinch && markChinch.tapped !== onSheet;
-  if (onSheet && !canMark) return null;
+  if (onSheet && (!markChinch || markChinch.tapped === onSheet)) return null;
+  const canMark = !!onSheet;
   const perSide = !canMark && sidesDiffer(labels, places, (option) => String(option.item.productId).toLowerCase());
   // A chinch product a hold covers (Dylox at the end of the ladder) says so; the tap still works.
   const sod = options.map((option) => sodLineOf(newSod, option.item.productId)).find(Boolean);
