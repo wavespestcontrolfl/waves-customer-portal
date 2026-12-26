@@ -19,8 +19,12 @@ const SKIP = !process.env.DATABASE_URL;
 
   beforeAll(() => { database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
   afterAll(() => database.destroy());
-  beforeEach(async () => { trx = await database.transaction(); });
-  afterEach(() => trx.rollback());
+  const savedGate = process.env.GATE_LAWN_V13;
+  beforeEach(async () => { process.env.GATE_LAWN_V13 = 'true'; trx = await database.transaction(); });
+  afterEach(() => {
+    if (savedGate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = savedGate;
+    return trx.rollback();
+  });
 
   async function home({ property = {}, lookup = null } = {}) {
     const customerId = randomUUID();

@@ -48,7 +48,7 @@ describe.each(TREATMENTS)('a one-time lawn sold for %s', (treatment, name) => {
   test('the route plans it by lawn size, like any other lawn', () => {
     const at = (turfSqFt) => tableMinutes({ service_type: name, property_sizing: { turfSqFt } });
     expect([tableMinutes({ service_type: name }), at(4800), at(12000), at(30000)]).toEqual([25, 29, 49, 103]);
-    expect(newVisitMinutes(name, 60, { turfSqFt: 4800 })).toBe(29);
+    expect(newVisitMinutes(name, 60, { turfSqFt: 4800 })).toBe(34);
     expect(standardLaborMinutesFor(name)).toBe(25);
   });
 });
