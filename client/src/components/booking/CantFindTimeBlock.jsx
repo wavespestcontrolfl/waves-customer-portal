@@ -11,7 +11,7 @@ import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_SMS_TEL } from '../../consta
 // that POSTs /booking/preferred-time. Nothing here messages the customer —
 // the server files an internal lead the office answers by hand.
 
-// Picking neither means any time.
+// Picking neither sends 'any'.
 const TIME_OF_DAY = [
   { id: 'morning', label: 'Morning' },
   { id: 'afternoon', label: 'Afternoon' },
@@ -34,7 +34,7 @@ export default function CantFindTimeBlock({
   const [phone, setPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
   const [secondDate, setSecondDate] = useState('');
-  const [timeOfDay, setTimeOfDay] = useState('');
+  const [timeOfDay, setTimeOfDay] = useState('any');
   const [note, setNote] = useState('');
   const [website, setWebsite] = useState(''); // honeypot — real visitors never see or fill it
   const [status, setStatus] = useState('idle'); // idle | sending | done
@@ -80,7 +80,7 @@ export default function CantFindTimeBlock({
           email: contact.email || undefined,
           preferred_date: preferredDate,
           second_date: secondDate || undefined,
-          time_of_day: timeOfDay || 'any',
+          time_of_day: timeOfDay,
           note: note.trim() || undefined,
           service_id: serviceId || undefined,
           service_type: serviceLabel || undefined,
@@ -192,7 +192,7 @@ export default function CantFindTimeBlock({
                       key={opt.id}
                       type="button"
                       aria-pressed={timeOfDay === opt.id}
-                      onClick={() => setTimeOfDay(timeOfDay === opt.id ? '' : opt.id)}
+                      onClick={() => setTimeOfDay(timeOfDay === opt.id ? 'any' : opt.id)}
                       className="waves-focus-ring"
                       style={{
                         minHeight: 44, padding: '10px 18px', borderRadius: 999, cursor: 'pointer',
