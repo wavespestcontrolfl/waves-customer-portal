@@ -29,6 +29,7 @@ vi.mock('../utils/api', () => {
 
 import api from '../utils/api';
 import { ScheduleTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
+import { openPropertySection } from '../test-property-sections';
 import NotificationBell from '../components/NotificationBell';
 import InstallPrompt from '../components/InstallPrompt';
 import { PortalReadProvider } from '../hooks/usePortalRead';
@@ -242,10 +243,11 @@ describe('service preferences fail closed', () => {
     api.getServicePreferences.mockRejectedValue(new Error('unavailable'));
 
     render(<PropertyTab customer={customer} />);
+    await openPropertySection('Pest visit choices');
 
     expect(await screen.findByText(/visit preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.queryByText('Interior spraying')).not.toBeInTheDocument();
-    expect(screen.queryByText('Exterior eave sweep')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inside spraying')).not.toBeInTheDocument();
+    expect(screen.queryByText('Eave sweep')).not.toBeInTheDocument();
   });
 });
 
