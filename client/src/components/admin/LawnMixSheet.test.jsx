@@ -15,7 +15,9 @@ const BAG = { id: "b", name: "24-0-11", verdict: "ok", planned: { amount: 18.48,
 const ARENA = { id: "a", name: "Arena 50 WDG", verdict: "ok", conditional: true, planOption: true, planned: null, lawnDose: dose({ sqft: null, waterGal: null, reason: "Chinch bugs at the edge", rate: { ratePer1000: 0.4, unit: "oz", galPer1000: 4 }, notes: ["Do not water this in."] }) };
 const cardWith = (products, extra = {}) => ({ enabled: true, serviceLine: "lawn", serviceId: "visit-1", products, protocol: { procedure: null, addons: [] }, planBlocks: [], ...extra });
 const show = (products, { pending, ...extra } = {}) => render(<LawnMixSheet colors={{}} card={cardWith(products, extra)} lawn={{ pending }}><p>Full cards</p></LawnMixSheet>);
-const amountBeside = (row, name) => row.getByText(name).closest("[data-line]").lastChild;
+// The product's own line: its name, then what to add.
+const productLine = (row, name) => { let node = row.getByText(name); while (!/(Add|Spread) /.test(node.textContent)) node = node.parentElement; return node; };
+const amountBeside = (row, name) => within(productLine(row, name)).getByText(/^(Add|Spread) /);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
 
 describe("the lawn mix sheet", () => {
@@ -24,7 +26,7 @@ describe("the lawn mix sheet", () => {
     const spray = section("Spray the lawn");
     expect(spray.getByText("8,800 sq ft")).toBeInTheDocument();
     expect(spray.getByText("This lawn takes 17.6 gal of water.")).toBeInTheDocument();
-    expect(amountBeside(spray, "Micros")).toHaveTextContent("52 fl oz");
+    expect(amountBeside(spray, "Micros")).toHaveTextContent("Add 52 fl oz");
     expect(spray.getByText("In a full 110 gal tank: 2 gal + 74 fl oz")).toBeInTheDocument();
     expect(screen.queryByText("Full cards")).toBeNull();
   });
@@ -32,7 +34,7 @@ describe("the lawn mix sheet", () => {
   it("splits a lawn past one tank into equal fills, never the whole amount in one", () => {
     show([{ ...MICROS, planned: { amount: 600, unit: "fl oz" }, lawnDose: dose({ sqft: 100000, waterGal: 200 }) }]);
     expect(screen.getByText("Fill 100 gal, 2 times. Same amounts each time.")).toBeInTheDocument();
-    expect(amountBeside(screen, "Micros")).toHaveTextContent("2 gal + 44 fl oz");
+    expect(amountBeside(screen, "Micros")).toHaveTextContent("Add 2 gal + 44 fl oz");
     expect(screen.queryByText(/In a full/)).toBeNull();
   });
 
@@ -44,8 +46,9 @@ describe("the lawn mix sheet", () => {
     expect(mix.getByText("St. Augustine · 4,800 sq ft")).toBeInTheDocument();
     expect(mix.getByText("Fixture heat note.")).toBeInTheDocument();
     expect(mix.getByRole("button", { name: "1 gal" })).toBeInTheDocument();
-    expect(screen.getAllByText("Celsius WG")).toHaveLength(1);
-    expect(section("Only if you see it").getByText("Arena 50 WDG")).toBeInTheDocument();
+    expect(amountBeside(mix, "Celsius")).toHaveTextContent("Add 11.6 g");
+    expect(screen.getAllByText("Celsius")).toHaveLength(1);
+    expect(section("Only if you see it").getByText("Arena")).toBeInTheDocument();
     expect(screen.queryByText("Whole lawn")).toBeNull();
     // Any other visit keeps the sheet it had.
     cleanup();
@@ -67,7 +70,7 @@ describe("the lawn mix sheet", () => {
   it("gives a granular in pounds with its spreader setting and what must be true first", () => {
     show([BAG]);
     const spread = section("Spread");
-    expect(amountBeside(spread, "24-0-11")).toHaveTextContent("18.4 lb");
+    expect(amountBeside(spread, "24-0-11")).toHaveTextContent("Spread 18.4 lb");
     expect(spread.getByText("Spreader: LESCO #5.")).toBeInTheDocument();
     expect(spread.getByRole("alert")).toHaveTextContent("tropical storm");
   });
@@ -148,7 +151,7 @@ describe("the lawn mix sheet", () => {
     expect(spots.getByText("1 of 2 used this year")).not.toHaveAttribute("role");
     expect(spots.getByRole("alert")).toHaveTextContent("2 of 2 used. Yearly limit reached.");
     // A warning, never a block: the amount stays.
-    expect(amountBeside(spots, "Certainty")).toHaveTextContent(/oz|g/);
+    expect(amountBeside(spots, "Certainty")).toHaveTextContent(/^Add .*(oz|g)$/);
   });
 
   it("says a limit that could not be read, and nothing for a product with no yearly limit", () => {
@@ -159,22 +162,20 @@ describe("the lawn mix sheet", () => {
   it("gives a spot product its rate for the picked backpack", () => {
     show([MICROS, ARENA]);
     const spots = section("Only if you see it");
-    expect(spots.getByText("Chinch bugs at the edge")).toBeInTheDocument();
-    expect(amountBeside(spots, "Arena 50 WDG")).toHaveTextContent(new RegExp(`^${spotText(ARENA.lawnDose, 4).replace(" in 4 gal", "")}$`));
-    expect(spots.getByText("Amount in 4 gal")).toBeInTheDocument();
-    expect(spots.getByText("4 gal covers 1,000 sq ft")).toBeInTheDocument();
+    expect(spots.getByText("Chinch bugs")).toBeInTheDocument();
+    expect(amountBeside(spots, "Arena")).toHaveTextContent(`Add ${spotText(ARENA.lawnDose, 4).replace(" in 4 gal", "")}`);
+    expect(spots.getByText("4 gal covers 1,000 sq ft.")).toBeInTheDocument();
     fireEvent.click(spots.getByRole("button", { name: "1 gal" }));
-    expect(spots.getByText("1 gal covers 250 sq ft")).toBeInTheDocument();
-    expect(amountBeside(spots, "Arena 50 WDG")).toHaveTextContent(spotText(ARENA.lawnDose, 1, { bare: true }));
+    expect(spots.getByText("1 gal covers 250 sq ft.")).toBeInTheDocument();
+    expect(amountBeside(spots, "Arena")).toHaveTextContent(`Add ${spotText(ARENA.lawnDose, 1, { bare: true })}`);
     expect(spots.getByText("Do not water this in.")).toBeInTheDocument();
   });
 
   it("puts products the program mixes together in one row, and others in their own", () => {
     const spot = (id, name, notes, conditions) => ({ ...ARENA, id, name, lawnDose: { ...ARENA.lawnDose, reason: "Weed spots", notes, conditions } });
     show([spot("n", "Surfactant", ["Tank mix with Celsius WG."]), spot("c", "Celsius WG", [], ["Watered turf only"]), spot("v", "Velista", [])]);
-    const mix = within(screen.getAllByText("Weed spots")[0].parentElement);
-    expect(mix.getByText("One mix in 4 gal")).toBeInTheDocument();
-    expect(mix.getByText("Celsius WG")).toBeInTheDocument();
+    const mix = within(screen.getByText("One mix. 4 gal covers 1,000 sq ft.").parentElement);
+    expect(mix.getByText("Celsius")).toBeInTheDocument();
     expect(mix.getByText("Surfactant")).toBeInTheDocument();
     expect(mix.getByText("Watered turf only")).toBeInTheDocument();
     expect(mix.queryByText("Velista")).toBeNull();

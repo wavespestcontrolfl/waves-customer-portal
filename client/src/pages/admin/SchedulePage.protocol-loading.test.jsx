@@ -53,12 +53,12 @@ describe("ProtocolPanel mix previews", () => {
       protocol: { enabled: true, procedure: { name: 'Published fixture protocol', source: 'Published protocol · version 3', title: 'September visit', objective: 'Record current conditions.', visitNotes: [], steps: ['Inspect the marked area.'], conditional: [], notes: ['Read the source notes.'] }, addons: [] },
     } : fixture(url)));
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    expect(await screen.findByText('September visit')).toBeVisible();
+    const opener = await screen.findByRole('button', { name: 'SOP' });
+    expect(screen.queryByText('September visit')).not.toBeInTheDocument(); // its steps are in the SOP
     expect(screen.queryByText('Annual Protocol Calendar')).not.toBeInTheDocument();
-    const opener = screen.getByRole('button', { name: 'SOP' });
     opener.focus();
     fireEvent.click(opener);
-    expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Read the source notes.')).toBeVisible();
+    for (const text of ['September visit', 'Inspect the marked area.', 'Read the source notes.']) expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText(text)).toBeVisible();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Service SOP' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
@@ -180,7 +180,9 @@ describe("ProtocolPanel independent request failures", () => {
       protocol: { enabled: true, procedure: { name: "Pest Protocol", title: "Visit 1", steps: ["Sweep eaves."], visitNotes: [], conditional: [], notes: [] }, addons: [] },
     } : fixture(url)));
     await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Quarterly Pest Control" }} onClose={() => {}} />); });
-    expect(await screen.findByText("Sweep eaves.")).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "SOP" }));
+    expect(screen.getByText("Sweep eaves.")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
     for (const removed of ["Job", "Protocol", "Overview", "Pressure", "Guide", "Scripts", "Equipment", "Plan"]) {
       expect(screen.queryByRole("button", { name: new RegExp(`^${removed}`) })).not.toBeInTheDocument();
     }

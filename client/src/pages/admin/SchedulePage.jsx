@@ -76,7 +76,6 @@ import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 // - RescheduleModal's slot-conflict handling — what happens if the
 //   chosen slot is taken between modal open and submit?
 import { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
 import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorTrapsSet";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
@@ -126,8 +125,6 @@ import { OpenProductContext, OrderProductContext, stockProblem } from "../../com
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
-import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
-import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
@@ -7602,86 +7599,6 @@ export function JobCardCustomerRequest({ request, D }) {
       )}
     </div>
   );
-}
-
-// The customer's own texts from the 14 days up to the visit's day (same
-// gate). null = the history could not be read — said so, never shown as
-// "no texts".
-export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = adminFetch, D }) {
-  if (card?.visitTexts === true && card.customerId && card.scheduledDate) {
-    return (
-      <VisitTextsSection
-        key={`visit-texts:${card.serviceId}`}
-        service={{ id: card.serviceId, customerId: card.customerId, scheduledDate: card.scheduledDate }}
-        byService={{ [card.serviceId]: { brief: { visitTexts: true } } }}
-        request={visitTextsRequest}
-        framed
-        colors={{ card: D.card, border: D.border, text: D.text, muted: D.muted }}
-      />
-    );
-  }
-  if (texts === undefined || (Array.isArray(texts) && texts.length === 0)) return null;
-  return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
-      <div style={{ fontWeight: 500, marginBottom: 4 }}>Customer texts (last 14 days)</div>
-      {texts === null
-        ? <div style={{ color: D.muted }}>Text history unavailable right now.</div>
-        : texts.map((t, i) => (
-          <div key={i}><span style={{ color: D.muted }}>{t.date}: </span>{`\u201C${t.text}\u201D`}</div>
-        ))}
-    </div>
-  );
-}
-
-const JOB_CARD_PREP_TOPICS = { pest: "Pest", lawn: "Lawn", tree_shrub: "Tree & shrub", other: "Something else" };
-const JOB_CARD_PREP_LOCATIONS = {
-  front_yard: "Front yard", back_yard: "Back yard", side_yard: "Side yard", inside_home: "Inside home",
-  garage_lanai: "Garage / lanai", garden_beds: "Garden beds", other: "Other",
-};
-// Photos the customer sent before the visit. Thumbnails come from the
-// ownership-scoped GET /admin/schedule/:id/visit-prep-photos through the
-// Visit Brief's own link hook: refreshed before the one-hour links expire,
-// withheld on resume once stale. A failed fetch is said, with a Retry; the
-// topic, place and note always show.
-export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFetch }) {
-  const photoSignature = (submissions || []).flatMap((s) => s.photoIds || []).join(",");
-  const { urls, failed, retry } = useVisitPrepPhotoState(serviceId, !!photoSignature, request, photoSignature, { retryOnFailure: true });
-  if (!submissions?.length) return null;
-  return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
-      <div style={{ fontWeight: 500, marginBottom: 4 }}>Photos the customer sent</div>
-      {failed && (
-        <div style={{ color: D.muted, marginBottom: 6 }}>
-          Photos unavailable right now.{" "}
-          <button type="button" onClick={retry} style={{ background: "none", border: "none", padding: 0, color: D.text, textDecoration: "underline", cursor: "pointer", fontSize: 14 }}>Retry</button>
-        </div>
-      )}
-      {submissions.map((s, i) => {
-        const where = [JOB_CARD_PREP_LOCATIONS[s.locationOnProperty], JOB_CARD_PREP_TOPICS[s.topic]].filter(Boolean).join(" · ");
-        return (
-          <div key={i} style={{ marginBottom: 8 }}>
-            {where && <div style={{ color: D.muted }}>{where}</div>}
-            {s.note && <div>{`\u201C${s.note}\u201D`}</div>}
-            {s.photoIds?.length > 0 && (
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                {s.photoIds.map((id, n) => (urls[id]
-                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: `1px solid ${D.border}` }} /></a>
-                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 8, border: `1px solid ${D.border}` }} />))}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// GATE_AWAY_WATCH: the Away Watch / Welcome Home lines for a visit inside the member's away window. The server
-// words them; the key is absent while the gate is off or the visit is outside the window.
-export function JobCardAwayWatch({ lines, D }) {
-  return (lines || []).map((line) => (
-    <p key={line} style={{ fontSize: 14, lineHeight: 1.5, fontWeight: 500, color: D.text, margin: "0 0 8px" }}>{line}</p>
-  ));
 }
 
 function JobCardWeatherSection({ card, products, D }) {
