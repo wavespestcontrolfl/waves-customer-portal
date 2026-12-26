@@ -1627,9 +1627,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
       bermudaRequired: requiredNotes(planned.filter((item) => item.bermudaStep)),
     };
   }
-  const card = resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: cardKeyOf(facts), isFollowup: facts.isFollowup === true });
-  if (facts.cardNote && card.procedure) card.procedure = { ...card.procedure, safety: [facts.cardNote, ...(card.procedure.safety || [])] };
-  return { ...card, blocks: [] };
+  return { ...resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: cardKeyOf(facts), isFollowup: facts.isFollowup === true, cardNote: facts.cardNote }), blocks: [] };
 }
 
 /**
@@ -1645,9 +1643,10 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
-function mistingSafetyField(program, effectiveProgramKey) {
+// A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
+function mistingSafetyField(program, effectiveProgramKey, note) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
-  return { safety: program.safety_rules.map((rule) => String(rule)) };
+  return { safety: [note, ...program.safety_rules].filter(Boolean).map(String) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -1792,7 +1791,7 @@ function ownServiceEntry(facts, { catalog, protocols }) {
   return { name, isAddon: false, procedure, lines, unknown: !visit && matchServiceProtocol(protocols, name, { serviceKey }).reason === 'no_protocol' };
 }
 
-function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup } = {}) {
+function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { programKey = null, serviceKey = null, isFollowup, cardNote } = {}) {
   const match = followupVisitMatch(matchServiceProtocol(protocols, serviceType, { serviceKey }), isFollowup);
   const program = programKey ? protocols?.[programKey] : match?.program;
   if (!program) return { visit: null, lines: [] };
@@ -1813,7 +1812,7 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey)),
+    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote)),
     source: 'Service template',
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,

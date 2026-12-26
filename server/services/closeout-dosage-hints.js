@@ -10,6 +10,7 @@ const { pestBandForVisit } = require('./pest-band-sprayer');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { countyWallsForVisit } = require('./property-lookup/termite-bait-walls');
 const { MOSQUITO } = require('./pricing-engine/constants');
+const { mosquitoMixFor } = require('./mosquito-rotation');
 
 const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
 const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
@@ -396,7 +397,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
     ]);
     const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
     const footprintDims = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
-    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand };
+    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile?.serviceKey) };
   } catch { return null; }
 }
 

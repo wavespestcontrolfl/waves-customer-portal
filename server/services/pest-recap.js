@@ -564,7 +564,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
     // Whether a saved trace would show on a lane or typed visit's report,
     // so the sheet holds only on a map the customer would see.
     ...(traceOnReport === undefined ? {} : { traceOnReport }),
-    ...(dosageHints ? { dosageHints: { ...dosageHints, ...(lane === 'mosquito' ? await require('./mosquito-rotation').mosquitoMixFor(knex, svc, profile.serviceKey) : {}) } } : {}),
+    ...(dosageHints ? { dosageHints } : {}),
     // Typed voice fill (GATE_TYPED_VOICE_FILL, step 3 "after sending"): the
     // sheet offers to book the follow-up a completion suggests (bed bug,
     // flea, cockroach and the knockdowns), as the office's Schedule
