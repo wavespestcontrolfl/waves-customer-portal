@@ -368,7 +368,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const canFindPages = Boolean(useAdminNavigation());
   const [navigationOpen, setNavigationOpen] = useState(false);
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
-  // The operator is using the box (focus inside it): its buttons show.
+  // The operator is using the box (focus or a tap inside it; the mic takes no focus): its buttons show.
   const barRef = useRef(null);
   const { open, setOpen, stayOpen, onBlur: onBarBlur } = useBoxInUse(barRef);
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
@@ -1032,7 +1032,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const bar = (
     <section ref={barRef} aria-label="Ask Waves" data-modal-escape-owned="true" {...hold}
       className={`ask-bar${inUse ? " ask-bar--active" : ""}`}
-      onFocus={stayOpen} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
+      onFocus={stayOpen} onClick={stayOpen} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
       {attachments.length > 0 && <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />}
       <div className="ask-bar__line">
         <WavesFace className="ask-bar__face" />
