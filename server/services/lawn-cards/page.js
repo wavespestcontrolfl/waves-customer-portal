@@ -41,7 +41,7 @@ const isOurs = (id, allowed, held) => allowed.includes(id) && !held.includes(id)
 /**
  * What a finding's card says we do, by the finding: { visit, fixes }. Only what allowedFor() offered this lawn
  * (allowed_action_ids and allowed_fix_ids, stored with the cards; none stored, nothing printed) and new sod does not hold.
- * With fixes, the visit line only checks: the fixes say what is treated.
+ * A treatment one of the fixes explains is left off the visit line.
  */
 function workLines(contract) {
   const { cards } = contract;
@@ -50,7 +50,7 @@ function workLines(contract) {
   const fixIds = ownIds(cards.allowed_fix_ids, FIXES);
   return (finding) => {
     const fixes = fixesFor(finding.could_be, fixIds, held);
-    const ids = ownIds(finding.action_ids, ACTIONS).filter((id) => isOurs(id, allowed, held) && !(fixes.length && /^treat_|^feed$/.test(id)));
+    const ids = ownIds(finding.action_ids, ACTIONS).filter((id) => isOurs(id, allowed, held) && !fixes.some((fix) => fix.action === id));
     return { ids, visit: visitLine(ids), fixes };
   };
 }

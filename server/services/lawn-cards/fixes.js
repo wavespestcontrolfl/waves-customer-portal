@@ -117,15 +117,20 @@ function fixIdsFor({ grass, holds, has, treats, sprinklers, month }) {
   return Object.keys(FIXES).filter((id) => offered[id]);
 }
 
-const causesIn = (line) => String(line).replace(/\bSt\.(?=\s)/g, 'St').split(/,|\bor\b|[.!?]\s/i);
+// "It could be dry soil, not chinch bugs": a sentence that rules something out brings no fix at all, since which of its
+// causes it rules out is not ours to guess. Sod that has "not rooted" is a cause, not one ruled out.
+const RULES_OUT = /\b(?:not|no|nor|never|neither|without|unlikely|rather than|instead of|ruled? out)\b|n['’]t\b/i;
+const causesIn = (line) => String(line).replace(/\bSt\.(?=\s)/g, 'St').split(/[.!?;]\s/)
+  .filter((sentence) => !RULES_OUT.test(sentence.replace(FIXES.not_rooted.match, '')))
+  .flatMap((sentence) => sentence.split(/,|\bor\b/i));
 
-/** The fixes for the causes a line names, in its order, once each: [{ id, when, text, treats, spreads }]. */
+/** The fixes for the causes a line names, in its order, once each: [{ id, when, text, treats, spreads, action }]. */
 function fixesFor(line, ids, held = []) {
   const usable = Object.keys(FIXES).filter((id) => ids.includes(id) && !held.includes(FIXES[id].action));
   const found = causesIn(line).map((cause) => usable.find((id) => FIXES[id].match.test(cause))).filter(Boolean);
   return [...new Set(found)].map((id) => {
-    const { cause, says, text, treats = false, spreads = false } = FIXES[id];
-    return { id, when: says || `If it is ${cause}`, text, treats, spreads };
+    const { cause, says, text, treats = false, spreads = false, action } = FIXES[id];
+    return { id, when: says || `If it is ${cause}`, text, treats, spreads, action };
   });
 }
 

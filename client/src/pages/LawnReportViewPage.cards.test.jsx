@@ -61,3 +61,9 @@ it('the estimate offers a jump to its price above the cards, and only when the p
   render(section);
   expect(screen.queryByRole('button', { name: 'See price and pick a time' })).not.toBeInTheDocument();
 });
+
+it('a copy frozen before the fixes still renders', () => {
+  const old = { id: 'f1', title: 'Tan patches', see: 'Tan patches show.', could_be: 'It could be dry soil.', visit: 'We check the soil.', photos: [0, 2] };
+  render(<PhotoAssessmentSection assessment={{ type: 'lawn', report: { ...REPORT, cards: { ...CARDS, findings: [old], plan: undefined } } }} />);
+  expect(screen.getByRole('heading', { name: 'Tan patches' })).toBeInTheDocument();
+});

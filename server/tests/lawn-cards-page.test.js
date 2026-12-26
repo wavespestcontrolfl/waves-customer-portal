@@ -59,6 +59,10 @@ test('a named cause prints its fix, and the visit line then only checks', () => 
   expect(finding.fixes.map(({ when }) => when)).toEqual(['If it is a fungus called large patch', 'If it is chinch bugs']);
   expect(finding.visit).toBe('We check whether insects are feeding at the base of the grass.');
   expect(finding.first).toBe('Some causes of this can spread, so it comes first.');
+  // A treatment no fix explains keeps its own line.
+  const mower = pageOf({ sod: null, cards: { findings: [{ ...FINDINGS[1], could_be: 'It could be a leaf fungus or a dull mower blade.' }], allowed_fix_ids: ['mowing'] } }).findings[0];
+  expect(mower.fixes.map(({ when }) => when)).toEqual(['If it is the mowing']);
+  expect(mower.visit).toContain('We treat for disease only if we find it.');
   // Not offered to this lawn, or stored before fixes: nothing is promised.
   expect(pageOf({ cards: { findings: [NAMED], allowed_fix_ids: ['chinch_bugs'] } }).findings[0].fixes).toHaveLength(1);
   expect(pageOf({ cards: { findings: [NAMED], allowed_fix_ids: undefined } }).findings[0].fixes).toEqual([]);

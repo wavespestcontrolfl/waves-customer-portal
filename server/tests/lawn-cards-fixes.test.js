@@ -21,6 +21,12 @@ test('each cause brings its own fix, once, in the order it was named', () => {
   expect(ids('It could be bermudagrass or another fine-bladed grassy weed.')).toEqual(['bermuda']);
 });
 
+test('a cause that is ruled out brings no treatment', () => {
+  ['It could be dry soil, not chinch bugs.', 'It could be shade, not a weed problem.', 'It could be dry soil. Chinch bugs or large patch are unlikely.', 'It could be shade rather than large patch.']
+    .forEach((line) => expect(fixesFor(line, Object.keys(FIXES)).filter((fix) => fix.treats && fix.id !== 'dry_spots')).toEqual([]));
+  expect(ids('It could be sod that hasn’t rooted yet or chinch bugs.')).toEqual(['not_rooted', 'chinch_bugs']);
+});
+
 test('a treatment the season or the grass does not have is never offered', () => {
   expect(fixes({})).toContain('large_patch');
   expect(fixes({ today: '2026-07-05' })).not.toContain('large_patch');

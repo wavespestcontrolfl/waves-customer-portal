@@ -43,6 +43,8 @@ const HEADING = { margin: 0, fontFamily: FONTS.heading, fontWeight: 700, lineHei
 
 function FindingCard({ finding, number, urls }) {
   const url = urls[finding.photos?.[0]];
+  // A copy an estimate froze before the fixes has none.
+  const fixes = finding.fixes || [];
   return (
     <article className="lawn-photo-card" data-photo={Boolean(url)} data-glass="soft" style={estimateInnerBox({ padding: 0 })}>
       {url ? (
@@ -54,9 +56,9 @@ function FindingCard({ finding, number, urls }) {
       <div style={{ padding: '14px 16px 16px', display: 'grid', gap: 10, alignContent: 'start' }}>
         <h3 style={{ ...HEADING, fontSize: 18 }}>{finding.title}</h3>
         <p style={LINE}>{finding.see} {finding.could_be}</p>
-        {finding.visit || finding.fixes.length ? <h4 style={{ ...HEADING, marginTop: 4, fontSize: 16 }}>What we would do</h4> : null}
+        {finding.visit || fixes.length ? <h4 style={{ ...HEADING, marginTop: 4, fontSize: 16 }}>What we would do</h4> : null}
         {finding.visit ? <p style={LINE}>On your first visit: {finding.visit}</p> : null}
-        {finding.fixes.map((fix) => (
+        {fixes.map((fix) => (
           <div key={fix.when} style={{ borderLeft: `3px solid ${COLORS.yellow}`, padding: '2px 0 2px 12px' }}>
             <h5 style={{ ...HEADING, fontSize: 16, fontWeight: 600 }}>{fix.when}</h5>
             <p style={LINE}>{fix.text}</p>
