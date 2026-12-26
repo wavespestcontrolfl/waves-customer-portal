@@ -11,11 +11,10 @@ import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_SMS_TEL } from '../../consta
 // that POSTs /booking/preferred-time. Nothing here messages the customer —
 // the server files an internal lead the office answers by hand.
 
+// Picking neither means any time.
 const TIME_OF_DAY = [
   { id: 'morning', label: 'Morning' },
-  { id: 'midday', label: 'Midday' },
   { id: 'afternoon', label: 'Afternoon' },
-  { id: 'any', label: 'Any' },
 ];
 
 export default function CantFindTimeBlock({
@@ -35,7 +34,7 @@ export default function CantFindTimeBlock({
   const [phone, setPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
   const [secondDate, setSecondDate] = useState('');
-  const [timeOfDay, setTimeOfDay] = useState('any');
+  const [timeOfDay, setTimeOfDay] = useState('');
   const [note, setNote] = useState('');
   const [website, setWebsite] = useState(''); // honeypot — real visitors never see or fill it
   const [status, setStatus] = useState('idle'); // idle | sending | done
@@ -81,7 +80,7 @@ export default function CantFindTimeBlock({
           email: contact.email || undefined,
           preferred_date: preferredDate,
           second_date: secondDate || undefined,
-          time_of_day: timeOfDay,
+          time_of_day: timeOfDay || 'any',
           note: note.trim() || undefined,
           service_id: serviceId || undefined,
           service_type: serviceLabel || undefined,
@@ -186,27 +185,25 @@ export default function CantFindTimeBlock({
               </div>
 
               <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
-                <legend style={labelStyle}>Time of day</legend>
+                <legend style={labelStyle}>Time of day (optional)</legend>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {TIME_OF_DAY.map((opt) => (
-                    <label
+                    <button
                       key={opt.id}
+                      type="button"
+                      aria-pressed={timeOfDay === opt.id}
+                      onClick={() => setTimeOfDay(timeOfDay === opt.id ? '' : opt.id)}
+                      className="waves-focus-ring"
                       style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-                        padding: '10px 14px', borderRadius: 999, fontSize: 15,
-                        border: `1.5px solid ${timeOfDay === opt.id ? COLORS.wavesBlue : COLORS.grayLight}`,
-                        background: timeOfDay === opt.id ? '#F0F9FF' : '#fff', color: COLORS.navy,
+                        minHeight: 44, padding: '10px 18px', borderRadius: 999, cursor: 'pointer',
+                        fontSize: 16, fontFamily: 'inherit', fontWeight: 600,
+                        border: `1.5px solid ${timeOfDay === opt.id ? COLORS.glassNavy : COLORS.grayLight}`,
+                        background: timeOfDay === opt.id ? COLORS.glassNavy : '#fff',
+                        color: timeOfDay === opt.id ? '#fff' : COLORS.navy,
                       }}
                     >
-                      <input
-                        type="radio"
-                        name="ptr-time-of-day"
-                        value={opt.id}
-                        checked={timeOfDay === opt.id}
-                        onChange={() => setTimeOfDay(opt.id)}
-                      />
                       {opt.label}
-                    </label>
+                    </button>
                   ))}
                 </div>
               </fieldset>
