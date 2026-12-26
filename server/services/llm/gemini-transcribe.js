@@ -39,7 +39,7 @@ function parseGeminiTranscript(data) {
     || String(payload.output_text || payload.text || '').trim();
   const topWords = Array.isArray(payload.words) ? payload.words : [];
   const words = [...topWords, ...steps.flatMap(extractItemWords), ...outputs.flatMap(extractItemWords)];
-  return { text, status: payload.status, timedWords: timedWords(steps), hasWordConfidence: words.some((w) => Number.isFinite(w?.confidence) || Number.isFinite(w?.logprob)) };
+  return { text, status: payload.status, hasWordConfidence: words.some((w) => Number.isFinite(w?.confidence) || Number.isFinite(w?.logprob)) };
 }
 
 function buildTimeoutSignal(timeoutMs) {
@@ -70,7 +70,9 @@ async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, m
     ...buildTimeoutSignal(timeoutMs),
   });
   if (!resp.ok) throw new Error(`Gemini transcribe HTTP ${resp.status}`);
-  return parseGeminiTranscript(await resp.json());
+  const data = await resp.json();
+  const heard = parseGeminiTranscript(data);
+  return wordTimes ? { ...heard, timedWords: timedWords(data?.steps || []) } : heard;
 }
 
 module.exports = { GEMINI_TRANSCRIBE_API, GEMINI_TRANSCRIBE_MODEL, transcribeGeminiClip };

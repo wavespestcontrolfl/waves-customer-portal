@@ -68,6 +68,8 @@ describe('word times from Gemini Transcribe', () => {
     const { heard, config } = await hear({ wordTimes: true });
     expect(config.mode).toEqual({ type: 'verbatim', timestamp_granularities: ['word'] });
     expect(heard.timedWords).toEqual([{ text: 'Hi', start: 0.1, end: 0.4 }, { text: 'there', start: 0.5, end: 1 }]);
-    expect((await hear()).config).toEqual({ language_codes: ['en-US'] });
+    const plain = await hear();
+    expect(plain.config).toEqual({ language_codes: ['en-US'] });
+    expect(plain.heard).not.toHaveProperty('timedWords');
   });
 });
