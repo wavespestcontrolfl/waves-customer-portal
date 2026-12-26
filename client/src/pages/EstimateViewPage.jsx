@@ -1233,7 +1233,8 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   // P1) — PPB previews it via extraInvoiceRows, so it is not an "after
   // completion" extra either.
   const setup = (Array.isArray(breakdown?.items) ? breakdown.items : [])
-    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row))
+    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row)
+      || (pricing?.termiteStationSetupFee && row?.service === pricing.termiteStationSetupFee.service))
     .reduce((sum, row) => sum + (Number(row.amount ?? row.price ?? row.total) || 0), 0);
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
@@ -9601,6 +9602,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const rodentSetupInvoiceRows = [
     ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
       ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
+      : []),
+    // The yearly termite plan's station setup bills with the first year.
+    ...(Number(pricing?.termiteStationSetupFee?.amount) > 0
+      ? [{ label: pricing.termiteStationSetupFee.label, amount: Number(pricing.termiteStationSetupFee.amount) }]
       : []),
     // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.

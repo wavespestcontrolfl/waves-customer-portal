@@ -13504,6 +13504,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
     let setupFeeClaimInFlight = false;
     if (shouldInvoice && !isBackfillCompletion && !svc.is_callback) {
       try {
+        // The yearly termite plan's station setup bills with its first year (owner 2026-12-26): queue it now if owed.
+        await require('../services/termite-station-setup').queueSetupForVisit(db, svc);
         const setupParentId = svc.recurring_parent_id || svc.id;
         const parentRow = await db('scheduled_services')
           .where({ id: setupParentId })
@@ -14450,6 +14452,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     if (billsVisit && visitPerformed && require('../services/setup-fee-obligation').isPlanApplicationRow(svc) && !isIncompleteVisit && !isBackfillCompletion
       && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type)) {
       try {
+        await require('../services/termite-station-setup').queueSetupForVisit(db, svc);
         const feeParentId = svc.recurring_parent_id || svc.id;
         const feeParent = await db('scheduled_services').where({ id: feeParentId }).first('pending_setup_fee');
         if (Number(feeParent?.pending_setup_fee) > 0) {

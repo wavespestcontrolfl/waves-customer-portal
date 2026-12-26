@@ -1,0 +1,282 @@
+/**
+ * The yearly termite bait plan's one-time station setup at acceptance (owner 2026-12-26): it bills once, on whichever
+ * bill carries the first year. ROUTE-LEVEL, real migrated Postgres, real pricing engine and converter; only messaging,
+ * logging and card-hold modules are mocked. Harness from estimate-accept-new-customer-billing-mode.postgres.test.js.
+ * Run with SIBLING_RESPLIT_TEST_DATABASE_URL and DATABASE_URL (same value) set to a disposable local database. Every
+ * fixture rolls back.
+ */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
+process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'true';
+jest.setTimeout(60000);
+const { randomUUID } = require('crypto');
+
+const testUrl = process.env.SIBLING_RESPLIT_TEST_DATABASE_URL;
+const local = testUrl && ['localhost', '127.0.0.1'].includes(new URL(testUrl).hostname)
+  && new URL(testUrl).pathname.includes('sibling_resplit');
+const managed = testUrl && process.env.WAVES_LOCAL_DEV === '1' && process.env.WAVES_WORKTREE_ID
+  && testUrl === process.env.DATABASE_URL
+  && new URL(testUrl).pathname === `/waves_qa_${process.env.WAVES_WORKTREE_ID.replaceAll('-', '')}`;
+const ci = testUrl && process.env.CI === 'true' && testUrl === process.env.DATABASE_URL
+  && ['localhost', '127.0.0.1'].includes(new URL(testUrl).hostname) && new URL(testUrl).pathname === '/waves_test';
+if (testUrl && !local && !managed && !ci) {
+  throw new Error('Termite station setup accept tests require a dedicated local sibling_resplit, managed worktree QA, or isolated CI database.');
+}
+const suite = local || managed || ci ? describe : describe.skip;
+
+let mockTransaction;
+jest.mock('../models/db', () => {
+  const database = (...args) => mockTransaction(...args);
+  database.transaction = (...args) => mockTransaction.transaction(...args);
+  database.raw = (...args) => mockTransaction.raw(...args);
+  database.fn = { now: () => new Date() };
+  // Several routes (this one included) probe db.schema (hasColumn/hasTable)
+  // to decide whether a migration has landed — without mirroring it the
+  // probe throws and the route silently falls back to legacy behavior.
+  Object.defineProperty(database, 'schema', { get: () => mockTransaction.schema });
+  return database;
+});
+
+// Side-effect modules only (SMS/email/Stripe-adjacent/short-url/logger/
+// notifications) — EstimateConverter and InvoiceService run for REAL.
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/short-url', () => ({
+  shortenOrPassthrough: jest.fn(async (url) => url),
+  createShortCode: jest.fn(async (url) => ({ code: 'abc12', shortUrl: url })),
+  createTrackedShortLink: jest.fn(async (url) => ({ code: 'abc12', shortUrl: url })),
+  resolveShortCode: jest.fn(async () => null),
+  invoiceShortCodePrefix: jest.fn(() => 'inv'),
+}));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: jest.fn(async () => ({ sent: true })),
+}));
+jest.mock('../services/notification-service', () => ({
+  notifyAdmin: jest.fn(async () => ({})),
+  notifyCustomer: jest.fn(async () => ({})),
+}));
+jest.mock('../services/account-membership-email', () => ({
+  sendMembershipStarted: jest.fn(async () => ({})),
+}));
+// NOT mocked: '../services/new-recurring-welcome-sms' — estimate-converter.js
+// destructure-imports isNewRecurringSignupCandidate from it directly (a bare
+// stub with only sendNewRecurringWelcome breaks that real call), and its own
+// send path already routes through the mocked sendCustomerMessage below (it
+// only ever QUEUES a DB row for the scheduler to deliver later — no network
+// call happens inside the accept transaction either way).
+jest.mock('../services/estimate-accepted-email', () => ({
+  sendEstimateAcceptedOnboarding: jest.fn(async () => ({})),
+}));
+jest.mock('../services/appointment-tagger', () => ({
+  classifyAppointmentType: (...a) => jest.requireActual('../services/appointment-tagger').classifyAppointmentType(...a),
+  onServiceScheduled: jest.fn(async () => ({})),
+}));
+jest.mock('../services/lead-estimate-link', () => ({
+  markLinkedLeadEstimateAccepted: jest.fn(async () => ({})),
+  markLinkedLeadEstimateViewed: jest.fn(async () => ({})),
+}));
+jest.mock('../services/estimate-card-holds', () => ({
+  resolveCardHoldPolicy: jest.fn(() => ({ required: false, enforced: false })),
+  verifyCardHoldIntent: jest.fn(async () => ({ ok: false })),
+  recordCardHoldHeld: jest.fn(async () => ({})),
+  attachCardHoldPaymentMethod: jest.fn(async () => ({})),
+  cardHoldNoShowFee: jest.fn(() => 49),
+  cardHoldCancelWindowHours: jest.fn(() => 24),
+}));
+jest.mock('../services/estimate-membership-context', () => ({
+  buildEstimateMembershipContext: jest.fn(async () => ({})),
+  publicMembershipView: jest.fn(() => null),
+}));
+// NOT mocked: '../services/payer' — DB-only (no network side effects), and
+// several real callers (services/invoice.js's InvoiceService.create among
+// them) destructure its resolved object directly, so a bare `null` stub
+// throws inside the real invoice mint this suite needs to run for real.
+
+jest.mock('../services/estimate-consumer-notice', () => ({ ...jest.requireActual('../services/estimate-consumer-notice'), consumerNoticeBlocksAccept: jest.fn(async () => false) }));
+const express = require('express');
+const knex = require('knex');
+
+suite('public accept — the yearly termite plan bills its station setup with the first year', () => {
+  let db;
+  let server;
+  let baseUrl;
+
+  beforeAll(async () => {
+    db = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 2 } });
+    if (!await db.schema.hasTable('knex_migrations')) throw new Error('Run development migrations first');
+    const router = require('../routes/estimate-public');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/estimates', router);
+    app.use((err, req, res, next) => {
+      res.status(err.status || err.statusCode || 500).json({ error: err.message });
+    });
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  beforeEach(async () => { mockTransaction = await db.transaction(); });
+  afterEach(async () => { await mockTransaction?.rollback(); mockTransaction = null; });
+  afterAll(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await db?.destroy();
+    await require('../models/db').destroy?.();
+  });
+
+  // Estimate with NO customer_id (phone unmatched → the accept mints the
+  // customer) unless `linkedCustomer` is given.
+  async function estimateFixture(trx, { estimateData, linkedCustomer = null, monthly = 15, annual = 180, onetime = 0, phone: phoneOverride = null, showOneTimeOption = false } = {}) {
+    const estimateId = randomUUID();
+    const token = randomUUID().replace(/-/g, '');
+    const tag = estimateId.slice(0, 8);
+    const phone = phoneOverride || `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`;
+    if (linkedCustomer) await trx('customers').insert(linkedCustomer);
+    await trx('estimates').insert({
+      id: estimateId,
+      customer_id: linkedCustomer ? linkedCustomer.id : null,
+      status: 'sent',
+      token,
+      customer_name: 'Synthetic Newlane',
+      customer_phone: linkedCustomer ? linkedCustomer.phone : phone,
+      customer_email: `qa-${tag}@example.test`,
+      address: '123 Synthetic Ave, Bradenton, FL 34205',
+      monthly_total: monthly,
+      annual_total: annual,
+      onetime_total: onetime,
+      waveguard_tier: 'Bronze',
+      show_one_time_option: showOneTimeOption,
+      bill_by_invoice: false,
+      category: 'RESIDENTIAL',
+      estimate_data: JSON.stringify(estimateData),
+    });
+    return { estimateId, token, phone };
+  }
+
+  const putAccept = (token, body = {}) => fetch(`${baseUrl}/api/estimates/${token}/accept`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const quote = (services) => {
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const engineInputs = { homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services };
+    const engineResult = generateEstimate(engineInputs);
+    return { engineInputs, engineResult, result: mapV1ToLegacyShape(engineResult) };
+  };
+  const YEARLY = { termite: { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' } };
+  const PEST = { pest: { frequency: 'quarterly' } };
+  const SETUP_LINE = 'Termite Station Setup — one-time setup fee';
+  const setupRowOf = (data) => data.result.oneTime.items.find((row) => row.kind === 'setup');
+  const setupLines = (invoices) => invoices.flatMap((inv) => inv.line_items).filter((line) => line.description === SETUP_LINE);
+  const cents = (value) => Math.round(Number(value) * 100);
+
+  async function accept(services, { slot = null, invoiceMode = false, body = {}, edit = null } = {}) {
+    const data = quote(services);
+    const setup = setupRowOf(data).price;
+    if (edit) edit(data);
+    const { estimateId, token } = await estimateFixture(mockTransaction, {
+      estimateData: data, monthly: data.result.recurring.monthlyTotal,
+      annual: data.result.recurring.monthlyTotal * 12, onetime: data.result.oneTime.total,
+    });
+    if (invoiceMode) await mockTransaction('estimates').where({ id: estimateId }).update({ bill_by_invoice: true });
+    let request = body;
+    const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+    if (slot) {
+      const date = '2027-01-12';
+      await mockTransaction('scheduled_services').insert({
+        customer_id: null, scheduled_date: date, window_start: '09:00:00', window_end: '10:30:00', service_type: slot,
+        status: 'pending', source_estimate_id: estimateId, estimated_duration_minutes: 75,
+        reservation_expires_at: mockTransaction.raw("NOW() + INTERVAL '15 minutes'"),
+      });
+      request = { paymentMethodPreference: 'pay_at_visit', slotId: `${date}_09-00_unassigned`, ...body };
+    }
+    const res = await putAccept(token, request);
+    const json = await res.json();
+    const estimate = await mockTransaction('estimates').where({ id: estimateId }).first();
+    const byCustomer = (table) => (estimate.customer_id ? mockTransaction(table).where({ customer_id: estimate.customer_id }) : []);
+    const visits = await byCustomer('scheduled_services');
+    return {
+      status: res.status, json, estimate, setup, visits, pricing, invoices: await byCustomer('invoices'),
+      claims: await mockTransaction('setup_fee_claims').where({ estimate_id: estimateId }),
+      termiteRoot: visits.find((v) => !v.recurring_parent_id && /termite/i.test(v.service_type)),
+    };
+  }
+  const { setupOwedAtVisit, withoutBilledSetupLine } = require('../services/termite-station-setup');
+
+  test('a bill sent at acceptance carries the first year and the setup, worded as a yearly plan', async () => {
+    const out = await accept(YEARLY, { invoiceMode: true });
+    expect(out.status).toBe(200);
+    expect(out.invoices).toHaveLength(1);
+    const [invoice] = out.invoices;
+    expect(setupLines(out.invoices).map((line) => cents(line.amount))).toEqual([cents(out.setup)]);
+    expect(cents(invoice.total)).toBe(cents(299 + out.setup));
+    expect(`${invoice.title} ${JSON.stringify(invoice.line_items)}`).not.toMatch(/quarterly/i);
+    expect(out.claims.map((c) => [c.invoice_id, cents(c.amount)])).toEqual([[invoice.id, cents(out.setup)]]);
+    // The booking window no longer offers a second setup line; the yearly line stays.
+    const lines = [{ source: 'recurring', serviceKey: 'termite_bait' }, { source: 'one_time', serviceKey: 'termite_bait' }];
+    expect(await withoutBilledSetupLine(mockTransaction, out.estimate, lines)).toEqual([lines[0]]);
+    // Voided, the setup is owed again and the line comes back.
+    await mockTransaction('invoices').where({ id: invoice.id }).update({ status: 'void' });
+    expect(await withoutBilledSetupLine(mockTransaction, out.estimate, lines)).toEqual(lines);
+  });
+
+  test('termite with pest and no time picked: the shared first bill carries the setup, and the termite visit owes none', async () => {
+    const out = await accept({ ...YEARLY, ...PEST });
+    expect(out.status).toBe(200);
+    expect(out.invoices).toHaveLength(1);
+    expect(setupLines(out.invoices).map((line) => cents(line.amount))).toEqual([cents(out.setup)]);
+    // The page listed the same first bill before the customer accepted.
+    expect(out.pricing.termiteStationSetupFee).toMatchObject({ service: 'termite_bait_installation', amount: out.setup });
+    const shown = out.pricing.frequencies[0].perServiceTreatments.reduce((sum, row) => sum + row.displayPrice, 0);
+    expect(Number(out.invoices[0].total)).toBeCloseTo(shown + out.setup, 2);
+    expect(out.claims).toHaveLength(1);
+    expect(out.claims[0].scheduled_service_id).toBe(out.termiteRoot.id);
+    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toBeNull();
+  });
+
+  test('termite with pest and a pest time picked: the pest bill leaves the setup to the termite visit', async () => {
+    const out = await accept({ ...YEARLY, ...PEST }, { slot: 'Quarterly Pest Control Service' });
+    expect(out.status).toBe(200);
+    expect(out.invoices).toHaveLength(1);
+    expect(setupLines(out.invoices)).toHaveLength(0);
+    expect(out.claims).toHaveLength(0);
+    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toEqual({ rootId: out.termiteRoot.id, amount: out.setup });
+    const pestRoot = out.visits.find((v) => !v.recurring_parent_id && /pest/i.test(v.service_type));
+    expect(await setupOwedAtVisit(mockTransaction, pestRoot)).toBeNull();
+  });
+
+  test('a takeover home (setup waived) is never billed one', async () => {
+    const waive = (data) => { Object.assign(setupRowOf(data), { price: 0, waived: true }); };
+    for (const options of [{ invoiceMode: true }, {}]) {
+      const out = await accept(options.invoiceMode ? YEARLY : { ...YEARLY, ...PEST }, { ...options, edit: waive });
+      expect(out.status).toBe(200);
+      expect(out.invoices).toHaveLength(1);
+      expect(setupLines(out.invoices)).toHaveLength(0);
+      expect(out.claims).toHaveLength(0);
+      expect(out.pricing.termiteStationSetupFee).toBeUndefined();
+    }
+  });
+
+  test('with the gate off no bill or page carries the setup', async () => {
+    process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'false';
+    try {
+      const out = await accept({ ...YEARLY, ...PEST });
+      expect(out.status).toBe(200);
+      expect(setupLines(out.invoices)).toHaveLength(0);
+      expect(out.claims).toHaveLength(0);
+      expect(out.pricing.termiteStationSetupFee).toBeUndefined();
+    } finally { process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'true'; }
+  });
+
+  // The prepay bill does not carry this setup. If prepay ever opens for the yearly plan, it must.
+  test('the yearly plan cannot be prepaid, alone or with pest', async () => {
+    const body = { billingTerm: 'prepay_annual', paymentMethodPreference: 'prepay_annual' };
+    const alone = await accept(YEARLY, { slot: 'Termite Bait Station System Service', body });
+    const withPest = await accept({ ...YEARLY, ...PEST }, { slot: 'Quarterly Pest Control Service', body });
+    for (const out of [alone, withPest]) {
+      expect(out.status).toBeGreaterThanOrEqual(400);
+      expect(out.invoices).toHaveLength(0);
+    }
+  });
+});

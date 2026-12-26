@@ -1,0 +1,297 @@
+/**
+ * The yearly termite bait plan's station setup on install day (owner 2026-12-26): the first performed termite visit bills
+ * it on the same invoice as the first year's fee. Runs the REAL completeScheduledService against migrated Postgres;
+ * wiring copied from pay-after-first-visit-setup-fee-postgres.test.js.
+ */
+jest.mock('../models/marker-db', () => () => require('../models/db'));
+jest.mock('../models/db', () => {
+  const db = (table, ...args) => mockPg(table, ...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/weather-forecast', () => ({
+  ...jest.requireActual('../services/weather-forecast'), getDailyRainOutlookBounded: jest.fn(async () => null),
+}));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+jest.mock('../services/service-report/application-conditions', () => ({ fetchApplicationConditions: jest.fn(async () => null) }));
+jest.mock('../services/recap-visit-context', () => ({ buildRecapVisitContext: jest.fn(async () => '') }));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: jest.fn(async () => ({ sent: false, blocked: true, code: 'test' })),
+}));
+jest.mock('../services/stripe', () => ({
+  // A successful off-session charge settles the invoice inline, like the real
+  // saved-card rail.
+  chargeInvoiceWithSavedCard: jest.fn(async (invoiceId) => {
+    await mockPg('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: new Date() });
+    return { ok: true };
+  }),
+  savedCardChargeSuppressesAlternateCollection: jest.fn(() => false),
+  assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}),
+  retrievePaymentIntent: jest.fn(async () => null),
+  cancelPaymentIntent: jest.fn(async () => null),
+}));
+jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
+jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
+jest.mock('../services/admin-unread', () => ({ getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })) }));
+jest.mock('../services/customer-card', () => ({ ensureCardForCompletion: jest.fn(async () => {}) }));
+jest.mock('../services/tree-shrub-assessment', () => ({
+  ...jest.requireActual('../services/tree-shrub-assessment'),
+  scoreAndStoreTreeShrubAssessment: jest.fn(async () => null),
+}));
+jest.mock('../services/referral-engine', () => ({ creditReferralOnFirstService: jest.fn(async () => {}) }));
+jest.mock('../services/new-recurring-welcome-sms', () => ({
+  isNewRecurringSignupCandidate: jest.fn(async () => false), sendNewRecurringWelcome: jest.fn(async () => {}),
+}));
+jest.mock('../services/account-membership-email', () => ({ sendMembershipStarted: jest.fn(async () => {}), sendMembershipRenewalReminder: jest.fn(async () => {}) }));
+jest.mock('../services/tech-visit-notifications', () => ({ notifyTechVisitChange: jest.fn(async () => {}) }));
+jest.mock('../services/email-template-library', () => ({
+  sendTemplate: jest.fn(), loadTemplateByKey: jest.fn(async () => null), activeSuppressionFor: jest.fn(async () => null),
+}));
+jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
+
+const knex = require('knex');
+const { randomUUID } = require('crypto');
+
+// The literal line below is the marker the CI "DB-gated suites" step greps for to discover and run this file.
+const SKIP = !process.env.DATABASE_URL;
+const testUrl = process.env.DATABASE_URL;
+if (testUrl) {
+  const url = new URL(testUrl);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (!local || !(url.pathname.includes('sibling_resplit') || (process.env.CI === 'true' && url.pathname === '/waves_test'))) {
+    throw new Error('Termite station setup completion tests require a local sibling_resplit database or CI\'s waves_test.');
+  }
+}
+const postgres = SKIP ? describe.skip : describe;
+let mockPg;
+jest.setTimeout(90000);
+
+const SETUP = 360;
+const YEAR = 299;
+
+const termiteData = ({ plan = 'annual_monitoring', waived = false } = {}) => ({
+  result: {
+    results: { tmBait: { plan } },
+    recurring: { services: [{ name: 'Termite Bait', service: 'termite_bait', plan, visitsPerYear: 1, perTreatment: YEAR }] },
+    oneTime: { items: [{
+      service: 'termite_bait_installation', name: 'Station Setup', kind: 'setup', price: waived ? 0 : SETUP, ...(waived ? { waived: true } : {}),
+    }] },
+  },
+});
+
+async function seed({ data = termiteData(), visit = {} } = {}) {
+  const { etDateString } = require('../utils/datetime-et');
+  const f = { customerId: randomUUID(), techId: randomUUID(), estimateId: randomUUID(), pmId: randomUUID(), rootId: randomUUID(), childId: randomUUID() };
+  await mockPg('customers').insert({
+    id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    email: `${f.customerId}@example.invalid`, property_type: 'residential', billing_mode: 'per_application',
+    autopay_enabled: true, active: true,
+  });
+  await mockPg('payment_methods').insert({
+    id: f.pmId, customer_id: f.customerId, processor: 'stripe', stripe_payment_method_id: `pm_${f.pmId.slice(0, 12)}`,
+    method_type: 'card', is_default: true, autopay_enabled: true, exp_month: 12, exp_year: 2099, card_brand: 'visa', last_four: '4242',
+  });
+  await mockPg('customers').where({ id: f.customerId }).update({ autopay_payment_method_id: f.pmId });
+  await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
+  await mockPg('estimates').insert({
+    id: f.estimateId, customer_id: f.customerId, status: 'accepted', accepted_at: new Date(), price_locked_by: 'customer_accept',
+    monthly_total: 24.92, estimate_data: JSON.stringify(data),
+  });
+  const catalog = await mockPg('services').where({ service_key: 'termite_bait' }).first('id', 'name');
+  const base = {
+    customer_id: f.customerId, technician_id: f.techId, service_id: catalog.id, service_type: catalog.name,
+    window_start: '09:00', window_end: '10:00', estimated_price: YEAR, estimated_duration_minutes: 60,
+    is_recurring: true, recurring_pattern: 'annual', ...visit,
+  };
+  await mockPg('scheduled_services').insert({
+    ...base, id: f.rootId, status: 'confirmed', scheduled_date: etDateString(), source_estimate_id: f.estimateId,
+  });
+  await mockPg('scheduled_services').insert({
+    ...base, id: f.childId, recurring_parent_id: f.rootId, status: 'pending', scheduled_date: etDateString(new Date(Date.now() + 365 * 86400000)),
+  });
+  return f;
+}
+
+async function cleanup(f) {
+  const ids = [f.rootId, f.childId];
+  const drop = (table, where) => mockPg(table).where(where).del().catch(() => {});
+  await mockPg('scheduled_service_addons').whereIn('scheduled_service_id', ids).del().catch(() => {});
+  await mockPg('setup_fee_claims').whereIn('scheduled_service_id', ids).del().catch(() => {});
+  await mockPg('dispatch_alerts').whereIn('job_id', ids).del().catch(() => {});
+  await mockPg('service_completion_attempts').whereIn('service_id', ids).del().catch(() => {});
+  await mockPg('invoices').where({ customer_id: f.customerId }).update({ service_record_id: null }).catch(() => {});
+  for (const table of ['service_records', 'invoices']) await drop(table, { customer_id: f.customerId });
+  await drop('scheduled_services', { id: f.childId });
+  await drop('scheduled_services', { id: f.rootId });
+  await drop('activity_log', { customer_id: f.customerId });
+  await drop('estimates', { id: f.estimateId });
+  await mockPg('customers').where({ id: f.customerId }).update({ autopay_payment_method_id: null }).catch(() => {});
+  await drop('payment_methods', { id: f.pmId });
+  await drop('technicians', { id: f.techId });
+  await drop('customers', { id: f.customerId });
+}
+
+async function complete(f, serviceId, overrides = {}) {
+  const { completeScheduledService } = require('../services/complete-scheduled-service');
+  const { etDateString } = require('../utils/datetime-et');
+  await mockPg('scheduled_services').where({ id: serviceId }).update({ status: 'confirmed', scheduled_date: etDateString() });
+  const out = await completeScheduledService({
+    serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
+    body: {
+      customerRecap: 'Visit closed out.', visitOutcome: 'completed', products: [], areasServiced: [],
+      sendCompletionSms: false, requestReview: false,
+      structuredFindings: { type: 'termite_bait_station', values: { total_stations: 12, stations_checked: 12, stations_with_activity: 0, termite_activity: 'None observed', bait_consumption: 'None — bait intact' } },
+      ...overrides,
+    },
+  });
+  if (out.status !== 200) throw new Error(`completion ${out.status}: ${JSON.stringify(out.body)}`);
+}
+
+const visitRow = (id) => mockPg('scheduled_services').where({ id }).first();
+const invoicesOf = (f) => mockPg('invoices').where({ customer_id: f.customerId }).orderBy('created_at');
+const linesOf = (inv) => (typeof inv.line_items === 'string' ? JSON.parse(inv.line_items) : inv.line_items) || [];
+const setupLines = (invoices) => invoices.flatMap(linesOf).filter((line) => /one-time setup fee/i.test(line.description || ''));
+const officeAlerts = (f) => mockPg('dispatch_alerts').where({ type: 'setup_fee_office_billing', job_id: f.rootId });
+const { setupOwedAtVisit } = require('../services/termite-station-setup');
+
+postgres('the yearly termite plan bills its station setup on install day', () => {
+  const fixtures = [];
+  const make = async (options) => { const f = await seed(options); fixtures.push(f); return f; };
+  beforeAll(() => {
+    process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
+    mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 6 } });
+  });
+  beforeEach(() => {
+    process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'true';
+    require('../services/stripe').chargeInvoiceWithSavedCard.mockClear();
+  });
+  afterEach(async () => { while (fixtures.length) await cleanup(fixtures.pop()); });
+  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+
+  test('install day: one invoice with the first year and the setup, one card charge that covers both; year two bills the year only', async () => {
+    const f = await make();
+    // The closeout preview shows the same setup before the visit is finished.
+    const { gatherFacts } = require('../services/closeout-bill-preview');
+    expect((await gatherFacts(f.rootId, mockPg)).setup).toMatchObject({ claim: { amount: SETUP, state: 'queued' }, detectorError: false });
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    await complete(f, f.rootId);
+    const [invoice, ...others] = await invoicesOf(f);
+    expect(others).toHaveLength(0);
+    expect(Number(invoice.subtotal)).toBe(YEAR + SETUP);
+    expect(setupLines([invoice]).map((line) => Number(line.amount ?? line.unit_price))).toEqual([SETUP]);
+    const { chargeInvoiceWithSavedCard } = require('../services/stripe');
+    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(1);
+    expect(chargeInvoiceWithSavedCard.mock.calls[0][2].maxAuthorizedSubtotal).toBe(YEAR + SETUP);
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+
+    await complete(f, f.childId);
+    const all = await invoicesOf(f);
+    expect(all).toHaveLength(2);
+    expect(setupLines(all)).toHaveLength(1);
+    expect(all.map((inv) => Number(inv.subtotal)).sort()).toEqual([YEAR, YEAR + SETUP].sort());
+  });
+
+  test('with the gate off the install bills the first year only', async () => {
+    delete process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR;
+    const f = await make();
+    await complete(f, f.rootId);
+    expect((await invoicesOf(f)).map((inv) => Number(inv.subtotal))).toEqual([YEAR]);
+    expect(await officeAlerts(f)).toHaveLength(0);
+  });
+
+  test('a declined install bills nothing; the visit that does the install bills the setup', async () => {
+    const f = await make();
+    await complete(f, f.rootId, { visitOutcome: 'customer_declined' });
+    expect(await invoicesOf(f)).toHaveLength(0);
+    await complete(f, f.childId);
+    expect(setupLines(await invoicesOf(f))).toHaveLength(1);
+  });
+
+  test.each([
+    ['a takeover home, setup waived', termiteData({ waived: true })],
+    ['the old quarterly plan', termiteData({ plan: 'quarterly' })],
+  ])('%s: no setup is billed or handed to the office', async (_label, data) => {
+    const f = await make({ data });
+    await complete(f, f.rootId);
+    const invoices = await invoicesOf(f);
+    expect(invoices.map((inv) => Number(inv.subtotal))).toEqual([YEAR]);
+    expect(await officeAlerts(f)).toHaveLength(0);
+  });
+
+  test('the office booked the Station Setup line with the visit: it bills once, as that line', async () => {
+    const f = await make();
+    const root = await visitRow(f.rootId);
+    await mockPg('scheduled_service_addons').insert({
+      scheduled_service_id: f.rootId, service_id: root.service_id, service_name: root.service_type,
+      service_key_snapshot: 'termite_bait', estimated_price: SETUP, recurring_pattern: 'one_time',
+    });
+    await mockPg('scheduled_services').where({ id: f.rootId }).update({ estimated_price: YEAR + SETUP, primary_line_price: YEAR });
+    await complete(f, f.rootId);
+    const invoices = await invoicesOf(f);
+    expect(invoices.map((inv) => Number(inv.subtotal))).toEqual([YEAR + SETUP]);
+    expect(setupLines(invoices)).toHaveLength(0);
+    expect(await officeAlerts(f)).toHaveLength(0);
+  });
+
+  test('an install that bills nothing itself hands the setup to the office once', async () => {
+    const f = await make({ visit: { estimated_price: 0, primary_line_price: 0 } });
+    await mockPg('customers').where({ id: f.customerId }).update({ billing_mode: null });
+    await complete(f, f.rootId);
+    expect(setupLines(await invoicesOf(f))).toHaveLength(0);
+    const alerts = await officeAlerts(f);
+    expect(alerts.map((a) => Number(a.payload.amount))).toEqual([SETUP]);
+    await mockPg('customers').where({ id: f.customerId }).update({ billing_mode: 'per_application' });
+    await complete(f, f.childId);
+    expect(setupLines(await invoicesOf(f))).toHaveLength(0);
+    expect(await officeAlerts(f)).toHaveLength(1);
+  });
+
+  test('an install closed without its setup (a back-dated closeout) never puts it on next year\'s bill', async () => {
+    const f = await make();
+    await mockPg('scheduled_services').where({ id: f.rootId }).update({ status: 'completed' });
+    await complete(f, f.childId);
+    expect((await invoicesOf(f)).map((inv) => Number(inv.subtotal))).toEqual([YEAR]);
+  });
+
+  test('an install bill voided after the visit goes to the office, never onto next year\'s bill', async () => {
+    const f = await make();
+    await complete(f, f.rootId);
+    const [invoice] = await invoicesOf(f);
+    await mockPg('invoices').where({ id: invoice.id }).update({ status: 'void' });
+    await require('../services/invoice').restoreRodentSetupObligationForReversedInvoice(mockPg, { ...invoice, status: 'void' });
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
+    await complete(f, f.childId);
+    const live = (await invoicesOf(f)).filter((inv) => inv.status !== 'void');
+    expect(setupLines(live)).toHaveLength(0);
+  });
+
+  test('a setup billed at acceptance before any visit existed, then voided: a rodent series is never handed it, the install bills it', async () => {
+    const f = await make();
+    const rodent = await mockPg('services').where({ service_key: 'rodent_monitoring' }).first('id');
+    const rodentId = randomUUID();
+    const root = await visitRow(f.rootId);
+    await mockPg('scheduled_services').insert({
+      id: rodentId, customer_id: f.customerId, service_id: rodent?.id || null, service_type: 'Rodent Bait Station Service',
+      scheduled_date: root.scheduled_date, status: 'pending', is_recurring: true, recurring_pattern: 'quarterly',
+    });
+    try {
+      const { setupInvoiceLine, recordSetupOnAcceptInvoice } = require('../services/termite-station-setup');
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ source_estimate_id: null });
+      const invoice = await require('../services/invoice').create({
+        customerId: f.customerId, title: 'Termite Bait', lineItems: [{ description: 'Termite Bait', quantity: 1, unit_price: YEAR }, ...setupInvoiceLine(SETUP)],
+      });
+      await recordSetupOnAcceptInvoice(mockPg, { invoiceId: invoice.id, estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ source_estimate_id: f.estimateId });
+      expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
+      await mockPg('invoices').where({ id: invoice.id }).update({ status: 'void' });
+      const voided = await mockPg('invoices').where({ id: invoice.id }).first();
+      await require('../services/invoice').restoreRodentSetupObligationForReversedInvoice(mockPg, voided);
+      expect((await visitRow(rodentId)).pending_setup_fee).toBeNull();
+      expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toEqual({ rootId: f.rootId, amount: SETUP });
+    } finally { await mockPg('scheduled_services').where({ id: rodentId }).del(); }
+  });
+});

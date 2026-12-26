@@ -2580,6 +2580,14 @@ describe('oneTimeExtrasForPaymentNote', () => {
     expect(oneTimeExtrasForPaymentNote(labeled, {}, 'recurring')).toBe(50);
   });
 
+  it("subtracts the yearly termite plan's station setup only when it bills with the first year", () => {
+    const items = [{ service: 'flea_treatment', name: 'Flea treatment', price: 249 }, { service: 'termite_bait_installation', name: 'Station Setup', price: 360 }];
+    const oneTimeBreakdown = { total: 609, items };
+    const termiteStationSetupFee = { service: 'termite_bait_installation', amount: 360, label: 'Termite Station Setup' };
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown, termiteStationSetupFee }, {}, 'recurring')).toBe(249);
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown }, {}, 'recurring')).toBe(609);
+  });
+
   it('subtracts the misting installation too — it is invoiced up front beside the first application, not after completion (misting PR 2a)', () => {
     const misting = {
       oneTimeBreakdown: {

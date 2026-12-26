@@ -1,0 +1,189 @@
+'use strict';
+
+// The one-time station setup of the yearly termite bait plan (plan 'annual_monitoring'), owner 2026-12-26: it bills
+// together with the first year's fee, once per accepted estimate, at the price the estimate stored. A takeover home's
+// setup is waived and bills nothing.
+//
+// Where it bills:
+//  - an acceptance invoice that already bills the first year carries it as its own line (setupForAcceptInvoice);
+//  - otherwise the first performed termite visit does. Visits reach an estimate through many writers, so the fee is
+//    queued when that visit is completed (queueSetupForVisit): it lands on scheduled_services.pending_setup_fee, the
+//    claim the completion mint already bills, or hands to the office when the visit bills nothing;
+//  - a Station Setup line the office booked with the visit already bills it, so nothing is queued beside it.
+// GATE_TERMITE_SETUP_WITH_FIRST_YEAR (default off) stops all new setup charges at once; setups already billed keep their records.
+
+const { recurringServiceKey } = require('./estimates/recurring-service-key');
+const { authoritativeMappedTermiteEnvelope, pricedTermiteProgram } = require('./estimate-termite-program-rows');
+
+const TERMITE_KEY = 'termite_bait';
+const TERMITE_SETUP_LINE = 'Termite Station Setup — one-time setup fee';
+// Money that was never collected: the setup is still owed. A refunded one stays settled.
+const UNCOLLECTED = new Set(['void', 'cancelled', 'canceled']);
+
+const lower = (value) => String(value || '').toLowerCase();
+const list = (value) => (Array.isArray(value) ? value : []);
+const toCents = (value) => Math.round(Number(value) * 100);
+
+function parseJson(raw, fallback) {
+  if (typeof raw !== 'string') return raw || fallback;
+  try { return JSON.parse(raw) || fallback; } catch { return fallback; }
+}
+
+function setupRowOf(data) {
+  const result = data.result || data;
+  if (authoritativeMappedTermiteEnvelope(data)) {
+    return list(result.oneTime?.items).find((row) => lower(row?.service) === 'termite_bait_installation' && lower(row?.kind) === 'setup');
+  }
+  const line = [...list(result.lineItems), ...list(data.engineResult?.lineItems)].find((row) => lower(row?.service) === TERMITE_KEY);
+  return lower(line?.installation?.kind) === 'setup' ? { ...line.installation, waived: line.setup?.waived } : null;
+}
+
+// The dollars the stored estimate disclosed, or 0. Never a live price.
+function disclosedSetup(estimateData) {
+  const data = parseJson(estimateData, {});
+  if (pricedTermiteProgram(data) !== 'annual_monitoring') return 0;
+  const row = setupRowOf(data);
+  if (!row || row.waived === true) return 0;
+  const amount = Number(row.priceAfterDiscount ?? row.totalAfterDiscount ?? row.price);
+  return amount > 0 ? toCents(amount) / 100 : 0;
+}
+
+// What to bill: nothing while GATE_TERMITE_SETUP_WITH_FIRST_YEAR is off.
+const frozenTermiteStationSetup = (estimateData) => (
+  require('../config/feature-gates').termiteSetupWithFirstYearLive() ? disclosedSetup(estimateData) : 0);
+
+const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name: row?.name }) === TERMITE_KEY;
+
+// The setup an acceptance invoice must bill: its first application covers the termite first year. One held slot bills
+// only its own program, so a pest slot leaves the setup to the termite visit. setup_fee_claims holds one fee per
+// invoice, so beside a rodent bait setup the termite one also waits for its visit.
+function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, heldServiceKey = null, otherSetupAmount = 0 }) {
+  if (otherSetupAmount > 0) return 0;
+  const billed = list(rowAmounts).filter((row) => Number(row?.amount) > 0);
+  const services = list(recurringServices);
+  const covered = heldServiceKey
+    ? heldServiceKey === TERMITE_KEY
+    : (billed.length ? billed.some(isTermiteRow) : services.length === 1 && isTermiteRow(services[0]));
+  return covered ? frozenTermiteStationSetup(estimateData) : 0;
+}
+
+const setupInvoiceLine = (amount) => (amount > 0 ? [{ description: TERMITE_SETUP_LINE, quantity: 1, unit_price: amount }] : []);
+
+const isTermiteSetupLine = (line) => /^termite station setup\b/i.test(String(line?.description || '').trim());
+const carriesTermiteSetupLine = (invoice) => list(parseJson(invoice?.line_items, [])).some(isTermiteSetupLine);
+
+async function termiteRoots(conn, { estimateId, customerId }) {
+  const { authoritativeServiceKey } = require('./secure-appointment-plans');
+  const roots = await conn('scheduled_services').where({ source_estimate_id: estimateId, customer_id: customerId })
+    .whereNull('recurring_parent_id').whereNotIn('status', ['cancelled', 'canceled', 'rescheduled'])
+    .select('id', 'service_type', 'service_id');
+  const out = [];
+  for (const root of roots) if ((await authoritativeServiceKey(conn, root)) === TERMITE_KEY) out.push(root);
+  return out;
+}
+
+async function recordSetupOnAcceptInvoice(trx, { invoiceId, estimateId, customerId, amount }) {
+  if (!(amount > 0)) return;
+  const [root] = await termiteRoots(trx, { estimateId, customerId });
+  await require('./secure-appointment-plans').recordSetupFeeClaimForInvoice(trx, {
+    invoiceId, anchorId: root?.id || null, amount, estimateId,
+  });
+}
+
+// A claim is this setup's when it sits on the termite series, or on the estimate with the setup's own line (or, on an
+// invoice staff reworded before any visit existed, its exact amount).
+async function setupClaimed(conn, { estimateId, rootId = null, amount }) {
+  const claims = await conn('setup_fee_claims as c').join('invoices as i', 'i.id', 'c.invoice_id')
+    .where((q) => { q.where('c.estimate_id', estimateId); if (rootId) q.orWhere('c.scheduled_service_id', rootId); })
+    .select('c.scheduled_service_id', 'c.amount', 'i.status', 'i.line_items');
+  return claims.some((claim) => !UNCOLLECTED.has(lower(claim.status))
+    && ((rootId && String(claim.scheduled_service_id) === String(rootId))
+      || carriesTermiteSetupLine(claim)
+      || (!claim.scheduled_service_id && toCents(claim.amount) === toCents(amount))));
+}
+
+const performed = (row) => row.status === 'completed'
+  && require('./visit-outcomes').visitWasPerformed(parseJson(row.structured_notes, {}).visitOutcome);
+
+// Every live termite visit of the estimate or the series, with the closeout outcome.
+async function termiteVisits(conn, { estimateId, rootId }) {
+  const { authoritativeServiceKey } = require('./secure-appointment-plans');
+  const rows = await conn('scheduled_services as s').leftJoin('service_records as r', 'r.scheduled_service_id', 's.id')
+    .where((q) => q.where('s.source_estimate_id', estimateId).orWhere('s.id', rootId).orWhere('s.recurring_parent_id', rootId))
+    .whereNotIn('s.status', ['cancelled', 'canceled'])
+    .select('s.id', 's.status', 's.service_type', 's.service_id', 's.is_recurring', 's.estimated_price', 'r.structured_notes');
+  const out = [];
+  for (const row of rows) if ((await authoritativeServiceKey(conn, row)) === TERMITE_KEY) out.push(row);
+  return { all: rows, termite: out };
+}
+
+// The office booked the Station Setup line itself: a one-time termite add-on, or its own one-time termite visit.
+async function setupBookedAsLine(conn, visits, visitId) {
+  if (visits.termite.some((row) => !row.is_recurring && String(row.id) !== String(visitId) && Number(row.estimated_price) > 0)) return true;
+  const addons = await conn('scheduled_service_addons as a').leftJoin('services as c', 'c.id', 'a.service_id')
+    .whereIn('a.scheduled_service_id', visits.all.map((row) => row.id)).where({ 'a.recurring_pattern': 'one_time' })
+    .where('a.estimated_price', '>', 0).select('a.service_name', 'a.service_key_snapshot', 'c.service_key');
+  return addons.some((a) => recurringServiceKey({ service: a.service_key || a.service_key_snapshot, name: a.service_name }) === TERMITE_KEY);
+}
+
+// A setup line already on a live invoice of the series, also when its claim record was never written.
+async function setupInvoicedOnSeries(conn, visits) {
+  const invoices = await conn('invoices').whereIn('scheduled_service_id', visits.termite.map((row) => row.id))
+    .whereNotIn('status', [...UNCOLLECTED]).select('line_items');
+  return invoices.some((invoice) => list(parseJson(invoice.line_items, []))
+    .some((line) => /one-time setup fee/i.test(line?.description || '') && !/waveguard|bait station/i.test(line.description)));
+}
+
+// { rootId, amount } when completing this visit owes the setup, else null. Read-only. Reads throw: the caller releases
+// the closeout for a retry and never bills the first year without it.
+async function setupOwedAtVisit(conn, visit) {
+  const { authoritativeServiceKey } = require('./secure-appointment-plans');
+  if (!visit?.is_recurring || visit.is_callback || (await authoritativeServiceKey(conn, visit)) !== TERMITE_KEY) return null;
+  const rootId = visit.recurring_parent_id || visit.id;
+  const root = await conn('scheduled_services').where({ id: rootId }).first('source_estimate_id', 'pending_setup_fee');
+  const estimateId = visit.source_estimate_id || root?.source_estimate_id;
+  if (!estimateId || root.pending_setup_fee != null) return null;
+  const estimate = await conn('estimates')
+    .where({ id: estimateId, customer_id: visit.customer_id, status: 'accepted' }).first('estimate_data');
+  const amount = frozenTermiteStationSetup(estimate?.estimate_data);
+  if (!(amount > 0) || await setupClaimed(conn, { estimateId, rootId, amount })) return null;
+  const visits = await termiteVisits(conn, { estimateId, rootId });
+  // An earlier performed visit was the install: whatever happened to its setup is the office's to settle.
+  if (visits.termite.some((row) => String(row.id) !== String(visit.id) && performed(row))) return null;
+  if (await setupBookedAsLine(conn, visits, visit.id) || await setupInvoicedOnSeries(conn, visits)) return null;
+  const { officeParkedSetupFeeSeries } = require('./setup-fee-obligation');
+  return (await officeParkedSetupFeeSeries(conn, visits.termite.map((row) => row.id))) ? null : { rootId, amount };
+}
+
+// Queues the setup on the series root. The root is locked first, so a second closeout of the series reads the claim
+// the first one wrote.
+async function queueSetupForVisit(database, visit) {
+  if (!(await setupOwedAtVisit(database, visit))) return null;
+  return database.transaction(async (trx) => {
+    await trx('scheduled_services').where({ id: visit.recurring_parent_id || visit.id }).forUpdate().first('id');
+    const owed = await setupOwedAtVisit(trx, visit);
+    if (!owed) return null;
+    await trx('scheduled_services').where({ id: owed.rootId }).whereNull('pending_setup_fee')
+      .update({ pending_setup_fee: owed.amount, updated_at: new Date() });
+    return owed;
+  });
+}
+
+// The booking window's lines without the Station Setup, once an invoice already bills it (whatever the gate says now).
+async function withoutBilledSetupLine(conn, estimate, lines) {
+  const amount = disclosedSetup(estimate.estimate_data);
+  if (!(amount > 0) || !(await setupClaimed(conn, { estimateId: estimate.id, amount }))) return lines;
+  return lines.filter((line) => !(line.source === 'one_time' && line.serviceKey === TERMITE_KEY));
+}
+
+// A voided install bill whose visit is already done: the next termite visit is a year away, so the office bills it.
+async function installAlreadyPerformed(conn, rootId) {
+  const { authoritativeServiceKey } = require('./secure-appointment-plans');
+  const root = await conn('scheduled_services').where({ id: rootId }).first('id', 'status', 'service_type', 'service_id');
+  return root?.status === 'completed' && (await authoritativeServiceKey(conn, root)) === TERMITE_KEY;
+}
+
+module.exports = {
+  frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine, carriesTermiteSetupLine,
+  recordSetupOnAcceptInvoice, setupOwedAtVisit, queueSetupForVisit, withoutBilledSetupLine, installAlreadyPerformed,
+};

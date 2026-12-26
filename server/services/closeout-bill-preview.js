@@ -162,7 +162,11 @@ async function loadQueuedSetupClaim(database, visit) {
   const parent = await database('scheduled_services').where({ id: parentId }).first('pending_setup_fee');
   const rawFee = parent?.pending_setup_fee != null ? Number(parent.pending_setup_fee) : null;
   const boosterUnderPlan = !!visit.recurring_parent_id && !visit.is_recurring;
-  if (!rawFee || boosterUnderPlan || visit.is_callback) return null;
+  if (boosterUnderPlan || visit.is_callback) return null;
+  if (!rawFee) {
+    const owed = await require('./termite-station-setup').setupOwedAtVisit(database, visit);
+    return owed ? { amount: owed.amount, state: 'queued' } : null;
+  }
   const amount = money(Math.abs(rawFee));
   if (rawFee < 0) return { amount, state: 'orphaned' };
   return (await SetupFee.prepayWaivesDeferredSetupFee(database, { seriesId: parentId, visit })) ? null : { amount, state: 'queued' };

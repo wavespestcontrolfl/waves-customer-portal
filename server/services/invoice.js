@@ -6543,7 +6543,8 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
   // restored stamp: hand it to the office now, tagged with this invoice so
   // un-voiding it reconciles the handoff.
   const anchorRow = await conn("scheduled_services").where({ id: anchorId }).first("id", "status");
-  if (!(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
+  if (!(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))
+    || await require("./termite-station-setup").installAlreadyPerformed(conn, anchorId)) {
     await require("./setup-fee-obligation").parkSetupFeeStampForOffice(conn, {
       parentId: anchorId, rawAmount: amount, customerId: invoiceRow.customer_id,
       estimateId: claimRecord.estimate_id || null,
@@ -6567,6 +6568,7 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
     [claimRecord.estimate_id],
   );
   if (deferredByPaf) return { waveguard: true, isRodent: false, label: "pay-after-first-visit" };
+  if (require("./termite-station-setup").carriesTermiteSetupLine(invoiceRow)) return { waveguard: true, isRodent: false, label: "termite station" };
   const isRodent = await claimSeriesIsRodentBait(conn, claimRecord);
   if (isRodent === false) return { waveguard: true, isRodent: false, label: "WaveGuard" };
   if (!setupLine && require("./setup-fee-obligation").carriesWaveguardFeeLine(invoiceRow)) {
