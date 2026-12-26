@@ -953,9 +953,11 @@ function InboxRowActions({ thread, booking, displayName, children }) {
 
 // A conversation row that slides left to show Call and Book (phone). The browser does the sliding, so an up or down
 // touch still scrolls the list. A tap on a row that is open closes it. The conversation holds the same two buttons.
-function SwipeRow({ thread, displayName, identity, bookShown, children }) {
+function SwipeRow({ thread, displayName, isAdmin, bookShown, children }) {
   const canCall = useCanAccessCalls();
-  const href = !bookShown && threadBookingHref({ ...identity, thread });
+  const { callViaBridge, callDialog } = useConversationActions(thread, canCall);
+  // The row's own customer decides, never who the composer is set to.
+  const href = !bookShown && threadBookingHref({ thread, isAdmin });
   const call = canCall && isFullPhone(thread.contactPhone);
   if (!href && !call) return children;
   const close = (event) => {
@@ -966,6 +968,7 @@ function SwipeRow({ thread, displayName, identity, bookShown, children }) {
   };
   return (
     <div className="staff-swipe-row" data-own-swipe>
+      {callDialog}
       <div className="staff-swipe-face" onClickCapture={close}>{children}</div>
       <div className="staff-swipe-actions" role="group" aria-label={`Actions for ${displayName}`}>
         {call && (
@@ -4015,7 +4018,7 @@ export function SmsTab({
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
                     <InboxSectionStart chat={staffChat} waiting={waiting} index={i} updating={updating} />
-                    <SwipeRow thread={t} displayName={displayName} identity={recipientIdentity} bookShown={booking}>
+                    <SwipeRow thread={t} displayName={displayName} isAdmin={smsIsAdminRole} bookShown={booking}>
                     <div data-place-id={t.messages.at(-1).id} onClick={() => openRow(t)}
                       className={cn(
                         "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",

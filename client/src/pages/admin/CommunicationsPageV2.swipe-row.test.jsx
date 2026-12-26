@@ -6,9 +6,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
-import { callViaBridge } from "../../components/admin/CallBridgeLink";
-
-vi.mock("../../components/admin/CallBridgeLink", async (original) => ({ ...await original(), callViaBridge: vi.fn() }));
 
 const line = "+19413187612";
 const inbound = (extra) => ({
@@ -38,18 +35,50 @@ beforeEach(() => {
   sessionStorage.clear();
   messages = [inbound()];
   vi.stubGlobal("fetch", vi.fn(async (url) => {
-    const data = String(url).includes("/log") ? { messages, hasMore: false, page: 1 } : {};
+    const data = String(url).includes("/log") ? { messages, hasMore: false, page: 1 } : { success: String(url).endsWith("/communications/call") };
     return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("one known customer gets Call and Book, and Call goes through the bridge", async () => {
+const calls = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/communications/call"));
+
+it("one known customer gets Call and Book, and Call asks before it rings", async () => {
   await openList();
   const row = within(actions());
   expect(row.getByRole("link", { name: "Book" })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=cust-1&chooseTime=1");
   fireEvent.click(row.getByRole("button", { name: "Call" }));
-  expect(callViaBridge).toHaveBeenCalledExactlyOnceWith("+15005550006", "Sample Contact", line, "cust-1");
+  await tick(0);
+  const question = within(screen.getByRole("dialog", { name: "Confirmation" }));
+  expect(question.getByText(/Call Sample Contact at \+15005550006\?/)).toBeInTheDocument();
+  expect(calls()).toHaveLength(0);
+  fireEvent.click(question.getByRole("button", { name: "Call" }));
+  await tick(0);
+  expect(calls()).toHaveLength(1);
+  expect(JSON.parse(calls()[0][1].body)).toMatchObject({ to: "+15005550006", fromNumber: line, customerIdHint: "cust-1" });
+});
+
+it("the Call question closes unanswered when the texts turn out to be another customer's", async () => {
+  await openList();
+  fireEvent.click(within(actions()).getByRole("button", { name: "Call" }));
+  await tick(0);
+  const question = screen.getByRole("dialog", { name: "Confirmation" });
+  await tick(30000);
+  expect(question).toBeVisible();
+  messages = [inbound({ customerId: "cust-9", customerName: "Someone Else" })];
+  await tick(30000);
+  expect(question).not.toBeInTheDocument();
+  expect(calls()).toHaveLength(0);
+});
+
+it("Book stays on the other rows after a conversation was opened and left", async () => {
+  messages = [inbound(), inbound({ id: "m2", from: "+15005550007", body: "Second question", customerId: "cust-2", customerName: "Other Contact" })];
+  await openList();
+  fireEvent.click(screen.getByText("Can you come by?"));
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await tick();
+  expect(within(actions("Other Contact")).getByRole("link", { name: "Book" })).toHaveAttribute("href", expect.stringContaining("customer=cust-2"));
 });
 
 it("an unknown number gets only Call", async () => {
