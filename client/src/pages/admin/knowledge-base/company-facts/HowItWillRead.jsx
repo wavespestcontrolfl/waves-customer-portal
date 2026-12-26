@@ -33,9 +33,6 @@ export default function HowItWillRead({ facts }) {
         <CardTitle className="text-18">Preview: voice calls, email drafts and texting drafts use these facts</CardTitle>
       </CardHeader>
       <CardBody className="space-y-2">
-        <p className="text-ui-caption text-ink-secondary">
-          Texting drafts use them too: staff still review every text draft before it goes out.
-        </p>
         {error && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>{error}</ActionFeedback>}
         {!error && !preview && <ActionFeedback>Loading the preview…</ActionFeedback>}
         {lines && (

@@ -69,10 +69,7 @@ function SectionPreview({ section }) {
       {Array.isArray(section.bullets) && section.bullets.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm leading-5 text-zinc-700">
           {section.bullets.map((bullet, index) => (
-            <li key={`${section.key}-${index}`} className="flex gap-2">
-              <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-600" />
-              <span>{bullet}</span>
-            </li>
+            <li key={`${section.key}-${index}`}>{bullet}</li>
           ))}
         </ul>
       )}
@@ -423,7 +420,6 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               {packet?.id && (
                 <div className="rounded-xs border border-zinc-200 bg-white p-3">
                   <div className="text-14 font-medium text-zinc-500">Regeneration</div>
-                  <p className="mt-1 text-14 leading-5 text-zinc-500">Creates a new packet from current approved modules, facts, protocol, and local rules.</p>
                   {confirmJurisdiction && (
                     <label className="mt-2 block text-sm text-zinc-700">
                       Which fertilizer rule applies to this service address?
@@ -511,16 +507,13 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
             {error && <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
             {notice && <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
 
-            {(packet?.id || events.length > 0) && (
+            {(eventsLoading || events.length > 0) && (
               <div className="mt-3 rounded-md border border-zinc-200 bg-white p-3">
                 <div className="flex items-center gap-2 text-sm font-medium text-zinc-950">
                   <Clock3 size={16} strokeWidth={1.75} className="text-zinc-500" />
                   Outline Timeline
                 </div>
                 {eventsLoading && <div className="mt-3 text-sm text-zinc-500">Loading events...</div>}
-                {!eventsLoading && events.length === 0 && (
-                  <div className="mt-3 text-sm leading-5 text-zinc-500">No customer events yet.</div>
-                )}
                 {!eventsLoading && events.length > 0 && (
                   <ol className="mt-3 space-y-3">
                     {events.slice(0, 8).map((event) => (

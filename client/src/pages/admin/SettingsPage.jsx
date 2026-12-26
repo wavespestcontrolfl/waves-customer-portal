@@ -2091,11 +2091,11 @@ function ServiceCoverageSettingsTab() {
           <Card>
             <CardHeader><CardTitle>Visibility</CardTitle></CardHeader>
             <CardBody>
-            <Toggle checked={!!config.enabled} onChange={(value) => update({ enabled: value })} label="Enable Service Coverage" description="Build the normalized coverage object for service reports." />
-            <Toggle checked={!!config.showOnCustomerReports} onChange={(value) => update({ showOnCustomerReports: value })} label="Show on customer reports" description="Hide this when coverage data should remain internal." />
-            <Toggle checked={config.showSummaryCounts !== false} onChange={(value) => update({ showSummaryCounts: value })} label="Show summary counts" description="Completed, inspected, inaccessible, and needs attention chips." />
-            <Toggle checked={config.showMap !== false} onChange={(value) => update({ showMap: value })} label="Show map" description="Do not render a blank map when no technician-marked map data exists." />
-            <Toggle checked={config.showList !== false} onChange={(value) => update({ showList: value })} label="Show list" description="Show customer-friendly area, station, plant group, or lawn section rows." />
+            <Toggle checked={!!config.enabled} onChange={(value) => update({ enabled: value })} label="Include service coverage" />
+            <Toggle checked={!!config.showOnCustomerReports} onChange={(value) => update({ showOnCustomerReports: value })} label="Show on customer reports" />
+            <Toggle checked={config.showSummaryCounts !== false} onChange={(value) => update({ showSummaryCounts: value })} label="Show summary counts" />
+            <Toggle checked={config.showMap !== false} onChange={(value) => update({ showMap: value })} label="Show map" />
+            <Toggle checked={config.showList !== false} onChange={(value) => update({ showList: value })} label="Show list" />
             <Toggle checked={config.showAddress !== false} onChange={(value) => update({ showAddress: value })} label="Show address" />
             <Toggle checked={config.showServiceDate !== false} onChange={(value) => update({ showServiceDate: value })} label="Show service date" />
             </CardBody>

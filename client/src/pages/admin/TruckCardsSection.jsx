@@ -32,7 +32,7 @@ function SheetHeader({ title, subtitle, asOfDate }) {
 function LawnCalendarSheet({ calendar, asOfDate }) {
   return (
     <Card className="truck-card-sheet" data-testid="truck-card-lawn">
-      <SheetHeader title="Lawn Program v13 — Monthly Calendar" subtitle="One whole-lawn tool per visit (hose or spreader), plus backpack spots. Follow the product label." asOfDate={asOfDate} />
+      <SheetHeader title="Lawn Program v13 — Monthly Calendar" subtitle="Follow the product label." asOfDate={asOfDate} />
       <div className="truck-card-months">
         {calendar.map((m) => (
           <div key={m.visit} className="truck-card-month" data-kind={m.kind}>
@@ -95,7 +95,7 @@ function ProgramMixSheet({ programMixes, asOfDate }) {
   const rows = [...(programMixes.pest || []), ...(programMixes.mosquito || []), ...(programMixes.termite || [])];
   return (
     <Card className="truck-card-sheet" data-testid="truck-card-programs">
-      <SheetHeader title="Pest, Mosquito & Termite Mix Reference" subtitle="Zero mL for sprays — teaspoons / fl oz / oz / g only. Follow label caps and re-entry times." asOfDate={asOfDate} />
+      <SheetHeader title="Pest, Mosquito & Termite Mix Reference" subtitle="Follow label caps and re-entry times." asOfDate={asOfDate} />
       <div className="overflow-x-auto">
         <table className="truck-card-table">
           <thead>
@@ -128,7 +128,7 @@ function ProgramMixSheet({ programMixes, asOfDate }) {
 function TreeShrubSheet({ treeShrub, asOfDate }) {
   return (
     <Card className="truck-card-sheet" data-testid="truck-card-tree-shrub">
-      <SheetHeader title="Tree & Shrub Field Guide & Palm Canopy Chart" subtitle="Rates from live Tree & Shrub field guide. Arborjet trunk injections keep mL per label." asOfDate={asOfDate} />
+      <SheetHeader title="Tree & Shrub Field Guide & Palm Canopy Chart" subtitle="Arborjet trunk injections keep mL per label." asOfDate={asOfDate} />
       <div className="mb-3 overflow-x-auto">
         <table className="truck-card-table">
           <thead>
@@ -209,7 +209,7 @@ function siteBasisText(site) {
 function InventoryMixSheet({ rows, mixRules, asOfDate }) {
   return (
     <Card className="truck-card-sheet" data-testid="truck-card-inventory">
-      <SheetHeader title="Active Inventory Spray & Tank-Mix Reference" subtitle="Live from products_catalog and product_mix_rules. Always verify multi-site products by target site." asOfDate={asOfDate} />
+      <SheetHeader title="Active Inventory Spray & Tank-Mix Reference" subtitle="Check multi-site products by target site." asOfDate={asOfDate} />
       <div className="overflow-x-auto">
         <table className="truck-card-table">
           <thead>

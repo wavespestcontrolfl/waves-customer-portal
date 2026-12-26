@@ -213,7 +213,7 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
 }
 
 function RulesTable({ rules, busy, onToggle }) {
-  if (rules.length === 0) return <div className="text-sm text-ink-secondary">No rules yet.</div>;
+  if (rules.length === 0) return null;
   return (
     <Table layout="records">
       <THead>

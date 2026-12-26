@@ -386,7 +386,7 @@ async function main() {
     await viewsDialog.getByRole("button", { name: "Delete view" }).click();
     await page.getByRole("dialog", { name: "Confirmation", exact: true })
       .getByRole("button", { name: "Delete view", exact: true }).click();
-    await viewsDialog.getByText("No saved views yet.", { exact: true }).waitFor();
+    await viewsDialog.getByRole("button", { name: "Delete view" }).waitFor({ state: "detached" });
     await page.keyboard.press("Escape");
     await viewsDialog.waitFor({ state: "hidden" });
     assert.equal(await viewsButton.evaluate((node) => node === document.activeElement), true);

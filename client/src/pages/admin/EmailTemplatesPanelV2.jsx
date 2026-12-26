@@ -258,9 +258,7 @@ function SendHistoryPanel({ messages, loading }) {
                 ))}
               </tbody>
             </Table>
-        ) : (
-          <div className="py-10 text-center text-14 text-ink-secondary">No email sends yet.</div>
-        )}
+        ) : null}
       </CardBody>
     </Card>
   );

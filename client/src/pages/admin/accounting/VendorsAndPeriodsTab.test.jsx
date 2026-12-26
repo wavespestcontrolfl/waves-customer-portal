@@ -154,11 +154,12 @@ describe("VendorsAndPeriodsTab", () => {
     expect(sent[0]).toEqual({ method: "POST", path: "/periods/2026-09/reopen", body: { notes: "Late vendor bill" } });
   });
 
-  it("says no vendor is on file, with no 1099 group", async () => {
+  it("with no vendor on file, shows the Add button and no 1099 group", async () => {
     serve({ vendors: [] });
     render(<VendorsAndPeriodsTab />);
 
-    expect(await screen.findByText("No vendors added yet.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Add vendor/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Loading vendors...")).toBeNull());
     expect(screen.queryByRole("heading", { name: /1099 (for|due)/ })).toBeNull();
   });
 

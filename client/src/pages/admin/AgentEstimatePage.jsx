@@ -96,10 +96,6 @@ function leadName(lead) {
   return lead?.name || [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || "Unnamed lead";
 }
 
-function laneDot(lane) {
-  return lane === "yellow" ? "bg-[var(--waves-ring-gold)]" : "bg-[var(--waves-ocean)]";
-}
-
 function AgentInline({ children }) {
   return String(children || "").split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) => (
     part.startsWith("**") && part.endsWith("**")
@@ -198,11 +194,11 @@ function EvidencePanel({ context }) {
   const sms = context?.sms_thread || [];
   return (
     <div className="divide-y divide-zinc-200">
-      <div className="grid grid-cols-3 gap-3 p-4">
+      {(quoteFields.length > 0 || calls.length > 0 || sms.length > 0) && <div className="grid grid-cols-3 gap-3 p-4">
         <TinyFact label="Quote fields" value={String(quoteFields.length)} />
         <TinyFact label="Calls / transcripts" value={`${calls.length} / ${calls.filter((call) => call.transcript).length}`} />
         <TinyFact label="SMS messages" value={context?.shared_phone_history_suppressed ? "Hidden" : String(sms.length)} />
-      </div>
+      </div>}
       {context?.shared_phone_history_suppressed && (
         <div className="bg-zinc-50 px-4 py-3 text-ui-body leading-5 text-zinc-700">
           This phone appears on more than one lead, so phone-based SMS and prior-estimate history is hidden to prevent mixing customers.
@@ -392,7 +388,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   if (!draft) {
-    return <div className="p-4 text-ui-body leading-6 text-zinc-500">No Agent Estimate draft yet. Build one, review the AI basis, then confirm the draft card.</div>;
+    return <div className="p-4 text-ui-body leading-6 text-zinc-500">No draft yet</div>;
   }
   const canSend = draft.status === "draft" && draft.editable_here === true;
   // A partial send can settle as "viewed" (the customer opened the successful
@@ -439,12 +435,10 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
   );
   return (
     <div className="space-y-4 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-300 bg-white px-3 py-1 text-ui-body font-medium text-zinc-800">
-          <span className={cn("h-2 w-2 rounded-full", laneDot(draft.lane))} />
-          {draft.lane === "yellow" ? "AI Draft · Review" : "AI Draft"}
-        </span>
-        <span className="rounded-full bg-zinc-100 px-3 py-1 text-ui-body text-zinc-600">{draft.status || "draft"}</span>
+      <div className="text-ui-body font-medium text-zinc-900">
+        AI draft
+        {draft.lane === "yellow" && <span className="text-alert-fg">, needs review</span>}
+        {draft.status && draft.status !== "draft" && `, ${draft.status}`}
       </div>
       <div className="grid grid-cols-3 gap-3 rounded-sm bg-zinc-50 p-3">
         <TinyFact label="Monthly" value={money(draft.monthly_total)} />
@@ -852,7 +846,7 @@ export default function AgentEstimatePage() {
       />
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.55fr)]">
         <div className="min-w-0 space-y-4">
-          <SectionCard title="1 · Choose a lead" subtitle="Open leads include new prospects and existing-customer expansion requests.">
+          <SectionCard title="1 · Choose a lead">
             <LeadPicker
               selectedId={selectedLeadId}
               leads={leadOptions}
@@ -865,11 +859,11 @@ export default function AgentEstimatePage() {
           </SectionCard>
 
           {contextError && <div role="alert" className="rounded-sm border border-alert-fg bg-white p-4 text-ui-body text-alert-fg">{contextError}</div>}
-          {contextLoading && <div className="rounded-md border border-zinc-200 bg-white p-5 text-ui-body text-zinc-600">Loading quote form, transcripts, SMS, profile, and prior estimates…</div>}
+          {contextLoading && <div className="rounded-md border border-zinc-200 bg-white p-5 text-ui-body text-zinc-600">Loading…</div>}
 
           {context && (
             <>
-              <SectionCard title="2 · Lead evidence" subtitle={`${evidenceCount} source records loaded`}>
+              <SectionCard title="2 · Lead evidence" subtitle={evidenceCount > 0 && `${evidenceCount} source records`}>
                 <div className="grid gap-3 border-b border-zinc-200 p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <TinyFact label="Lead" value={leadName(contact)} />
                   <TinyFact label="Service" value={contact?.service_interest} />
@@ -880,7 +874,7 @@ export default function AgentEstimatePage() {
                 <EvidencePanel context={context} />
               </SectionCard>
 
-              <SectionCard title="3 · Ask the estimator" subtitle="Corrections here adapt this estimate immediately. Permanent learning stays approval-controlled.">
+              <SectionCard title="3 · Ask the estimator">
                 <div className="space-y-3 p-4">
                   {!openLead && (
                     <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
@@ -1064,7 +1058,7 @@ export default function AgentEstimatePage() {
         </div>
 
         <aside className="min-w-0 space-y-4 xl:sticky xl:top-0">
-          <SectionCard title="Draft + send" subtitle="The customer receives nothing until you tap a send button.">
+          <SectionCard title="Draft + send">
             <EstimateSendProvider>
               <DraftSummary
                 draft={draft}

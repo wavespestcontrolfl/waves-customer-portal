@@ -296,11 +296,10 @@ describe("Cost cards section", () => {
         expect(await screen.findByText("4 days left out: visits costed before the card.")).toBeInTheDocument();
       });
 
-      it("no finished day with a card yet reads as a plain sentence", async () => {
+      it("no finished day with a card yet leaves the table out", async () => {
         handlers["GET /admin/cost-cards/open-time"] = () => response(openTime({ technicians: [], totals: { days: 0 }, leftOut: { days: 1, visits: 1, byReason: { costed_before_card: 1 } } }));
         render(<CostCardsSection />);
-        expect(await screen.findByText("No finished days with a cost card yet.")).toBeInTheDocument();
-        expect(screen.getByText("1 day left out: visits costed before the card.")).toBeInTheDocument();
+        expect(await screen.findByText("1 day left out: visits costed before the card.")).toBeInTheDocument();
         expect(screen.queryByRole("table", { name: "Open time by technician" })).not.toBeInTheDocument();
       });
 

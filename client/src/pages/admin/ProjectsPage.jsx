@@ -2387,9 +2387,7 @@ export function ProjectDetail({
                 />
               ))}
             </div>
-          ) : (
-            <p className="m-0 text-ink-secondary">No photos yet.</p>
-          )}
+          ) : null}
         </div>
         <ActionRow>
           {/* GET /:id/fdacs-pdf is tech-or-admin scoped via requireProjectAccess, so field
@@ -2517,7 +2515,6 @@ function ProjectHistoryPanel({ activity, onRetry }) {
     <div className="grid gap-2">
       <h3 className="m-0 text-16 font-semibold">History</h3>
       {!activity && <ActionFeedback error onRetry={onRetry}>Could not load the history.</ActionFeedback>}
-      {activity?.length === 0 && <p className="m-0 text-ink-secondary">No activity recorded yet.</p>}
       {activity?.map((item, idx) => (
         <div
           key={item.id || `${item.action}-${item.created_at}-${idx}`}

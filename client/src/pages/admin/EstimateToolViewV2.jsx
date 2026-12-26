@@ -1897,10 +1897,7 @@ function TierRowV2({
         {name}
         {selected && <span className="text-14 u-nums"></span>}
         {!selected && recommended && (
-          <span
-            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)]"
-            title="Recommended"
-          />
+          <span className="text-ink-secondary">Recommended</span>
         )}
       </div>{" "}
       <div className="col-span-2 text-14 text-ink-secondary break-words sm:col-span-1">{detail}</div>{" "}
@@ -7016,7 +7013,6 @@ function EstimateToolViewV2({
               {linkedLead && form.leadId === linkedLead.id && (
                 <div role="status" className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked to lead: <strong>{linkedLead.name}</strong>
                   </span>
                   {canChangeLeadLink && (
@@ -7030,7 +7026,6 @@ function EstimateToolViewV2({
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Existing customer:{" "}
                     <strong>
                       {existingCustomerMatch.firstName}{" "}
@@ -7062,7 +7057,6 @@ function EstimateToolViewV2({
               {!existingCustomerMatch && form.customerId && canUnlink && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked customer:{" "}
                     <strong>{form.customerName || "from the customer record"}</strong>
                   </span>
@@ -9229,7 +9223,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes"><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -9637,7 +9631,6 @@ function EstimateToolViewV2({
                       ))}
                     </fieldset>
                   )}
-                  <p className="text-14 text-zinc-600 mb-4">Service cadence, per-application amounts and payment choices appear in the saved customer preview.</p>
                   <OfficeOnly hide={isWalkupScope}><div>
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">

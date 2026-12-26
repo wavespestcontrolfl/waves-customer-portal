@@ -158,7 +158,7 @@ describe("pest report", () => {
   it("offers the pest library after the ID from the photos, and posts the pick", async () => {
     show({ type: "pest", edits: pestEdits() });
     const dialog = openForm();
-    const select = dialog.getByLabelText("Pest on the report");
+    const select = dialog.getByLabelText("Correct the pest");
     expect(select).toHaveValue("");
     expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["ID from the photos", "German cockroach", "Ghost ant"]);
     fireEvent.change(select, { target: { value: "ghost-ant" } });
@@ -169,7 +169,7 @@ describe("pest report", () => {
   it("a corrected ID opens selected, and going back to the ID from the photos posts a blank pick", async () => {
     show({ type: "pest", edits: pestEdits({ species_slug: "german-cockroach" }) });
     const dialog = openForm();
-    const select = dialog.getByLabelText("Pest on the report");
+    const select = dialog.getByLabelText("Correct the pest");
     expect(select).toHaveValue("german-cockroach");
     fireEvent.change(select, { target: { value: "" } });
     await save(dialog);

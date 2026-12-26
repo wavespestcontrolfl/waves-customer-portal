@@ -351,9 +351,7 @@ function OpenTimePanel({ version }) {
               ))}
             </TBody>
           </Table>
-        ) : (
-          <p className="text-ui-body text-ink-secondary">No finished days with a cost card yet.</p>
-        )}
+        ) : null}
         <p className="text-ui-caption text-ink-secondary">
           Paid hours come from the time clock, else the card&apos;s paid hours a day on days with a visit.
         </p>

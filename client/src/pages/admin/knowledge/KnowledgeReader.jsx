@@ -128,9 +128,12 @@ export function HealthCheck({ onOpenArticle }) {
             <div className="min-w-0 flex-1">
               <CardTitle className="text-18">Knowledge health & freshness</CardTitle>
               <p className="mt-1 text-ui-caption text-ink-secondary u-nums">
-                {health.totalArticles ?? "Unavailable"} written articles • {issuesAvailable ? issues.length : "Unavailable"} issues
-                {typeof health.techVisibleCount === "number" ? ` • ${health.techVisibleCount} tech-visible` : ""}
-                {typeof health.citedResearchCount === "number" ? ` • ${health.citedResearchCount} cited facts` : ""}
+                {[
+                  [health.totalArticles, "written articles"],
+                  [health.issues?.length, "issues"],
+                  [health.techVisibleCount, "tech-visible"],
+                  [health.citedResearchCount, "cited facts"],
+                ].filter(([count]) => typeof count === "number").map(([count, noun]) => `${count} ${noun}`).join(" • ")}
               </p>
             </div>
           </div>

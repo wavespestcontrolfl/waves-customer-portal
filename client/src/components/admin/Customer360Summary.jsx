@@ -79,10 +79,11 @@ function NextVisit({ isAdmin, upcoming, onViewServices }) {
 }
 
 function LastVisit({ service, onViewServices }) {
+  if (!service) return null;
   return <section><h2>Last visit</h2>
-    {service ? <Item title={service.service_type || "Service"} action={<Button onClick={onViewServices}>Report</Button>}>
+    <Item title={service.service_type || "Service"} action={<Button onClick={onViewServices}>Report</Button>}>
       <p>{joined(date(service.service_date), service.technician_name)}</p>
-    </Item> : <p>None yet.</p>}
+    </Item>
   </section>;
 }
 
