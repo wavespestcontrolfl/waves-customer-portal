@@ -213,7 +213,7 @@ function sameService(visit, service) {
   if (asked !== callback && (asked || /\bregular\b/.test(said))) return false; // a callback is not her regular visit, and the other way around
   const tag = kindOf(service);
   const kinds = asked || tag === 'general' ? ANY_SERVICE : KIND_SAID;
-  return said.replace(CALLBACK, ' ').split(' ').every((word) => !word || ANY_SERVICE.has(word) || kinds.has(word) || booked.split(' ').includes(word))
+  return said.replace(CALLBACK, ' ').split(' ').every((word) => !word || word === 'and' || ANY_SERVICE.has(word) || kinds.has(word) || booked.split(' ').includes(word))
     && (asked || tag === 'general' || classifyAppointmentType(visit.service_type).tag === tag);
 }
 
@@ -398,17 +398,23 @@ const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|yank|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
+const HIMSELF_OFF = /\b(?:take|taking|pull|get|remove|drop|knock|cross|scratch|strike) (?:me|us)\b/; // "take me off her visit": somebody else can still go
 function cancelsOneVisit(words, { said, pointed, screen }) {
   const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
   const theOpenOne = Boolean(screen?.visitId) && /\bthis(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
-  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || A_QUESTION.test(plain)) return false;
+  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || HIMSELF_OFF.test(plain) || A_QUESTION.test(plain)) return false;
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
 const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
-const pricedByPeriod = (fields, words) => PRICE_FOR_A_PERIOD.test(norm(words)) || A_PERIOD.test(norm(words).replace(norm(fields.service), ''));
+// "Her monthly pest visits" says which ones; "billed monthly" and "her monthly price" say what the price is for.
+const HOW_OFTEN_SHE_HAS_IT = /\b(?:(?:bi|semi) ?(?:monthly|annual|weekly)|monthly|quarterly|weekly|annual|yearly|seasonal) (?=(?:[a-z]+ )?(?:pest|lawn|mosquito|termite|rodent|tree|shrub|palm|visits?|services?|treatments?|appointments?|stops?|one)\b)/g;
+function pricedByPeriod(fields, words) {
+  const said = norm(words);
+  return PRICE_FOR_A_PERIOD.test(said) || /\b(?:monthly|quarterly|weekly|annual|annually|yearly)\b/.test(said.replace(HOW_OFTEN_SHE_HAS_IT, ' ')) || A_PERIOD.test(said.replace(norm(fields.service), ''));
+}
 
 const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
 
@@ -486,7 +492,11 @@ function atAnotherHome({ customer, visits, exact, words }) {
 // "Jane Doe, cancel this": the visit that is open, or none.
 const THIS_ALONE = /\bthis(?! (?:week|weekend|month|year|morning|afternoon|evening|coming|customer|client|house|home|place|yard|[a-z]+day)\b)/;
 const ON_SCREEN = /\bscreen\b|\b(?:is|i have|i ve got|got|pulled) (?:it |her |him )?(?:open|up)\b/i;
-const notTheOpenOne = ({ visit, words, screen }) => ((THIS_ALONE.test(norm(words)) || ON_SCREEN.test(words)) && String(visit.id) !== String(screen.visitId) ? bar('visit_not_followed') : null);
+function notTheOpenOne({ visit, words, screen, said }) {
+  const that = /\bthat (?:[a-z]+ )?(?:one|visit|appointment|stop|job|service)\b/.test(norm(words)) && !(said.month || said.currentDay || said.currentTime || NEXT_VISIT.test(norm(words))); // "that appointment for Jane Doe"
+  const open = (that && screen.visitId) || THIS_ALONE.test(norm(words)) || ON_SCREEN.test(words);
+  return open && String(visit.id) !== String(screen.visitId) ? bar('visit_not_followed') : null;
+}
 /** Why the visit found is not the one he means, or null. */
 function notTheVisit({ visit, words, technicianId }) {
   return /\b(?:my|with me)\b/.test(norm(words)) && String(visit.technician_id) !== String(technicianId) ? bar('not_his_visit') : null; // "cancel my next visit with Jane"

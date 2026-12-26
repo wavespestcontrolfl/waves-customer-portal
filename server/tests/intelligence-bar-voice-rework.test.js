@@ -125,6 +125,7 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
+    ["take me off Jane Doe's visit tomorrow", { ...cancel, current_day: '2026-12-22' }],
     ["cancel Jane Doe's visit and book her for March 22", { ...cancel, current_day: '2027-03-22' }],
     ["what do I need to do to cancel Jane Doe's visit", cancel],
     ["what do I need to do to move Jane Doe's visit to Thursday", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
@@ -206,5 +207,25 @@ describe('words that limit what he asks are never lost', () => {
   test('"a quarterly pest control service" is the one she has already', async () => {
     expect(await check('schedule Jane Doe for a quarterly pest control service Wednesday at 2 PM', { action: 'book_visit', person: 'Jane Doe', service: 'a quarterly pest control service', day: '2026-12-23', time: '14:00' }))
       .toMatchObject({ kind: 'ask', reason: 'already_booked' });
+  });
+
+  test('"that appointment for Jane Doe" is the open one, not an earlier one', async () => {
+    const visits = await World.find.comingVisits('jane');
+    const got = await check('cancel that appointment for Jane Doe', { ...cancel, open_record: true }, { screen: visits[visits.length - 1].id });
+    expect(got).toMatchObject({ kind: 'full_bar', reason: 'visit_not_followed' });
+  });
+
+  test('"tree and shrub" is the Tree & Shrub she has already', async () => {
+    const openVisits = async (id) => [{ id: 'tree', customer_id: id, date: '2026-12-29', time: '09:00', service_type: 'Quarterly Tree & Shrub Care Service', technician_id: 'adam' }];
+    expect(await check('schedule Jane Doe for quarterly tree and shrub care Wednesday at 2 PM', { action: 'book_visit', person: 'Jane Doe', service: 'quarterly tree and shrub care', day: '2026-12-23', time: '14:00' }, { find: { ...World.find, openVisits } }))
+      .toMatchObject({ kind: 'ask', reason: 'already_booked' });
+  });
+
+  test('a price that is billed by the month is no price per visit', async () => {
+    const openVisits = async (id) => [{ id: 'm', customer_id: id, date: '2026-12-29', time: '09:00', service_type: 'Monthly Pest Control Service', technician_id: 'adam' }];
+    const price = (words, service = '') => check(words, { action: 'visit_price', person: 'Jane Doe', service, amount: 95 }, { find: { ...World.find, openVisits } });
+    expect(await price("set Jane Doe's price to $95 billed monthly")).toMatchObject({ kind: 'full_bar', reason: 'price_of_a_period' });
+    expect(await price("set Jane Doe's price to $95 monthly", 'pest')).toMatchObject({ kind: 'full_bar', reason: 'price_of_a_period' });
+    expect((await price("set Jane Doe's monthly pest visits to $95", 'monthly pest')).kind).toBe('action');
   });
 });
