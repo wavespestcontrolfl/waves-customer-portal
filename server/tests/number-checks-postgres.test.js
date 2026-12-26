@@ -137,6 +137,10 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await pay(pat, '2003-06-12', 72);
     await stripe('2003-06-11T15:00:00Z', 72);
     expect((await check('number_money_in')).off).toBe(false);
+    await stripe('2003-06-11T15:00:00Z', 73, { payment_id: await pay(pat, '2003-06-11', 73, { status: 'failed' }) });
+    expect((await check('number_money_in')).line).toMatch(/1 Stripe payment is not in the portal/);
+    await stripe('2003-06-17T15:00:00Z', -73, { type: 'payment_failure_refund' });
+    expect((await check('number_money_in')).off).toBe(false);
     const payout = await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
     await bank('2003-06-20', 400, { matched_payout_id: payout, status: 'matched_payout' });
     await bank('2003-06-21', 500); // someone else's: the payout has its own deposit

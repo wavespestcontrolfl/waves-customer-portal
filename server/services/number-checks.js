@@ -19,6 +19,7 @@ const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', ''
 const NAME = "TRIM(CONCAT(c.first_name, ' ', c.last_name))";
 const DEAD_BILL = ['void', 'cancelled', 'canceled'];
 const BANK_MAX_DAYS = 2; // the bank feed is read every day
+const FAILED = 'payment_failure_refund';
 const STRIPE_MAX_DAYS = 2; // its list is read at 8 AM and 8 PM
 
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -52,8 +53,8 @@ function chargesOf(payments) {
 }
 
 // By the link first, then by amount and date. A payment from a bank account is dated when it clears, up to 12 days after Stripe took it.
-function againstStripe(payments, listed) {
-  const pool = [...listed];
+function againstStripe(payments, lines) {
+  const pool = lines.filter((t) => t.type !== FAILED);
   // Settled ones first: one still on its way must not use up the line of one that arrived.
   const charges = chargesOf(payments).sort((a, b) => (a.status === 'processing') - (b.status === 'processing'));
   const differ = [];
@@ -62,6 +63,8 @@ function againstStripe(payments, listed) {
     if (line && cents(line.amount) !== charge.cents) differ.push(charge);
     return !line;
   });
+  // A bank payment that failed later: Stripe lists it, then takes it back.
+  for (const back of lines.filter((t) => t.type === FAILED)) take(pool, (t) => cents(t.amount) === Math.abs(cents(back.amount)) && within(t.day, back.day, 12, 0));
   const missing = unlinked.filter((charge) => !take(pool, (t) => !t.payment_id && cents(t.amount) === charge.cents && within(t.day, charge.day, 12, 1)));
   return { differ, missing: missing.filter((charge) => charge.status !== 'processing'), extra: pool };
 }
@@ -107,8 +110,8 @@ async function moneyIn(conn, now) {
         WHERE d.status IN ('received', 'credited', 'refunded') AND d.stripe_payment_intent_id IS NOT NULL AND ${ET_DAY('d.received_at')} BETWEEN ? AND ?
           AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.stripe_payment_intent_id = d.stripe_payment_intent_id)
       ORDER BY day, id`, [daysBefore(now, 44), etDateString(now), daysBefore(now, 44), etDateString(now)]),
-    rowsOf(conn, `SELECT payment_id, amount, ${ET_DAY('created_at_stripe')}::text AS day FROM stripe_payout_transactions
-      WHERE type IN ('charge', 'payment') AND ${ET_DAY('created_at_stripe')} BETWEEN ? AND ? ORDER BY created_at_stripe, id`, [daysBefore(now, 57), to]),
+    rowsOf(conn, `SELECT payment_id, amount, type, ${ET_DAY('created_at_stripe')}::text AS day FROM stripe_payout_transactions
+      WHERE type IN ('charge', 'payment', '${FAILED}') AND ${ET_DAY('created_at_stripe')} BETWEEN ? AND ? ORDER BY created_at_stripe, id`, [daysBefore(now, 57), to]),
     rowsOf(conn, "SELECT id, amount, arrival_date::date::text AS day FROM stripe_payouts WHERE status = 'paid' AND arrival_date::date BETWEEN ?::date AND ?::date - 2 ORDER BY arrival_date, id", [from, feeds.bank]),
     rowsOf(conn, `SELECT d.bank_transaction_id, d.amount_cents / 100.0 AS amount, d.received_date::text AS day, ${NAME} AS name,
         (SELECT SUM(p.amount) FROM payments p WHERE p.status IN ('paid', 'refunded', 'disputed') AND p.metadata::jsonb ->> 'check_deposit_id' = d.id::text) AS paid
