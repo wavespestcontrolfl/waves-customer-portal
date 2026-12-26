@@ -563,7 +563,7 @@ tiers, bracket tables, or fixed floors as identified below.
 | Bed bug hybrid | — | heat base + $175 + $75/room residual add-on | explicit method only; not full heat + full chemical |
 | Flea initial | — | floor $185 (base $225) | follow-up floor $95 |
 | Wasp / hornet / yellow jacket | — | tiered $150/$275/$435/$775 (level 2 was $250 before 2026-11-26) | free with recurring pest (tier-1 paper wasp / mud dauber only) |
-| Rodent exclusion V2 | fixed item/bracket model | $195 point-only; $295 with linear mesh | mesh points, bird boxes, and linear feet from `RODENT.exclusionV2`; $75 inspection subject to waiver rules |
+| Rodent exclusion V2 | fixed item/bracket model | $195 point-only; $295 with linear mesh | mesh points, bird boxes, and linear feet from `RODENT.exclusionV2`; new spot repairs charge $175 a spot with `GATE_SEAL_SPOT_PRICE_175` on (`seal-spot-price.js`; two-story or tile roof spots keep their higher rate, whole-home seals keep $75 / $150); $75 inspection subject to waiver rules |
 | Legacy exclusion V1 | fixed item/bracket model | home-size minimums from $395 | $50/$95/$195 simple/moderate/advanced points from `SPECIALTY.exclusion`; $75 inspection subject to waiver rules |
 | WDO inspection | table | $150 to $275 | new quotes (2026-11-26): by footprint and construction, `SPECIALTY.wdo.sizeTable`; quotes saved before keep the $250 flat default (`legacyWdoFlat` stamp), which database pricing may override |
 

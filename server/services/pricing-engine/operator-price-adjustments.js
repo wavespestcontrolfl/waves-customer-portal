@@ -391,6 +391,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'legacyLawnMinRaiseList',
     'legacyMosquitoWaterFlat',
     'legacyMosquitoPlanPrices',
+    'legacySealSpotPrice',
   ]),
 ]);
 

@@ -153,7 +153,13 @@ function exclusionPricingV2PublicCopy(b, bundlePct, bundleFloor, fullFloorText) 
     : `Package discounts (live terms): trapping+exclusion ${bundlePct(b.trapExclusion)}% (floor ${bundleFloor((b.trapExclusion || {}).floor)}). Trapping+sanitation ${bundlePct(b.trapSanitation)}% (floor ${bundleFloor((b.trapSanitation || {}).floor)}). Trapping+exclusion+sanitation ${bundlePct(b.fullRemediation)}% (floor ${fullFloorText} by sanitation tier).`;
   const twoStoryPct = v2 ? 50 : Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100);
   const waiverText = v2 ? 'on whole-home exclusion signed same day' : 'when bundled with rodent service';
-  const exclusionNotes = `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
+  const { standard, advancedRoofHigh } = constants.RODENT.exclusionV2.wireMeshPoints;
+  const twoStoryRoof = advancedRoofHigh * (1 + twoStoryPct / 100);
+  const { standard: spot } = require('./seal-spot-price').sealSpotRates({ standard, advancedRoofHigh }, 1, { wholeHome: false });
+  const pointText = spot === standard
+    ? `standard point $${Math.round(standard)}, advanced/roof point $${Math.round(advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home`
+    : `spot repair $${spot} a point, roof point on a two-story home $${Math.round(twoStoryRoof)}, tile roof points higher`;
+  const exclusionNotes = `Scope set by inspection findings; components price per unit (${pointText}, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
   return { rodentBundleTerms, exclusionNotes };
 }
 
@@ -810,6 +816,7 @@ function gateSignature() {
     String(fg.palmPricingV2Live?.() === true),
     String(fg.exclusionPricingV2Live?.() === true),
     String(fg.mosquitoPlanPricesLive() === true),
+    String(fg.sealSpotPrice175Live() === true),
   ].join('|');
 }
 
