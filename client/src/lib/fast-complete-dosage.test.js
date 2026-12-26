@@ -10,6 +10,13 @@ import {
 } from './fast-complete-dosage';
 
 describe('suggestedSpecialtyDose', () => {
+  it('computes a mosquito plan’s single product at a gallon per 1,000 sq ft, and nothing on a visit with no spray', () => {
+    const dose = (name, mix) => suggestedSpecialtyDose({ name }, { programKey: 'mosquito', dosageHints: { mosquitoAreaSqft: 1600, mosquitoAreaEstimated: true, mix }, propertySizedAutofill: true });
+    expect(dose('LESCO Crosscheck Plus', 'bifenthrin')).toEqual({ amount: '1.6', unit: 'fl_oz', label: '~1.6 gal · 1,600 sq ft (Estimated)' });
+    expect(dose('Suspend Polyzone', 'polyzone')).toMatchObject({ amount: '1.2' });
+    expect([dose('Tekko Pro IGR', 'polyzone'), dose('Suspend Polyzone', 'none'), dose('LESCO Crosscheck Plus', 'callback')]).toEqual([null, null, null]);
+  });
+
   it('computes Mosquito Polyzone (1.1 fl oz/gal) and Tekko Pro (1.0 fl oz/gal) from reviewed or Estimated area', () => {
     const reviewed = { mosquitoAreaSqft: 3000, mosquitoAreaEstimated: false };
     expect(suggestedSpecialtyDose({ name: 'Suspend Polyzone' }, { programKey: 'mosquito', dosageHints: reviewed }))

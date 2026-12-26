@@ -22,6 +22,8 @@ document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
 const FORM = new URLSearchParams(window.location.search).get('visit');
+// ?visit=mosquito&mix=bifenthrin|polyzone|none|callback: a plan visit's turn, its yard estimated.
+const MIX = new URLSearchParams(window.location.search).get('mix');
 const INSPECTION = FORM === 'inspection';
 const [Sheet, SERVICE_TYPE] = {
   inspection: [FastCompleteTermiteInspectionSheet, 'Termite Inspection Service'],
@@ -40,6 +42,7 @@ const MOSQUITO_CATALOG = [
   { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
+  { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'insecticide' },
 ];
 const VISIT = {
   id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-termite',
@@ -51,7 +54,10 @@ const CONTEXT = {
   reason: null,
   service: VISIT,
   products: FORM === 'mosquito' ? MOSQUITO_CATALOG : CATALOG,
-  yardSqft: 6500,
+  yardSqft: MIX ? 1600 : 6500,
+  yardEstimated: !!MIX,
+  mix: MIX || undefined,
+  mixNote: ['polyzone', 'none'].includes(MIX) ? 'Bifenthrin went down here on Dec 8, so none before Jan 5.' : null,
   bookedWork: 'trench',
   tracedFeet: 160,
   wrapUp: true,

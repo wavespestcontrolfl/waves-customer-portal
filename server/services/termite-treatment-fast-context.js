@@ -24,6 +24,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
+const { mosquitoMixFor } = require('./mosquito-rotation');
 const { trapsLeftOut } = require('./rodent-trap-visits');
 const { storedTrenchingRows } = require('./estimate-result-container');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
@@ -111,10 +112,11 @@ function buildMosquitoFastContext(serviceId, knex = db) {
 async function loadMosquito(profile, svc, knex) {
   const products = await loadRecapCatalogProducts(knex).catch(() => []);
   if (!products.length) return { unavailable: 'catalog_unavailable' };
-  // The close-out's own sizing: the reviewed mosquito area, else the estimate's, else the lot less the house.
+  // The close-out's own sizing: the reviewed mosquito area, else a share of the lot (an estimate).
   // Null (not known, or the read failed) leaves the gallons for the tech.
   const hints = await loadCloseoutDosageHints(knex, svc, { profile, catalog: products });
-  return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, yardSqft: hints?.mosquitoAreaSqft || null };
+  const area = { yardSqft: hints?.mosquitoAreaSqft || null, yardEstimated: hints?.mosquitoAreaEstimated === true };
+  return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, ...area, ...await mosquitoMixFor(knex, svc, profile) };
 }
 
 // The treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision

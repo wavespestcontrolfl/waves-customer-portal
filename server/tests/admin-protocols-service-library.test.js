@@ -179,7 +179,7 @@ describe('a step of our protocols that no service shows', () => {
   test('is listed under the program of a listed service, once, and by its own name', async () => {
     const steps = await rows([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION, { ...SVC_MOSQ_STATION, service_key: 'tree_shrub_program', category: 'tree_shrub', name: 'Tree & Shrub' }]);
     // The barrier is step 1 and the station is step 5. A Tree & Shrub step is a month, which its service shows.
-    expect(steps.map((s) => s.id)).toEqual(['mosquito-2', 'mosquito-3', 'mosquito-4']);
+    expect(steps.map((s) => s.id)).toEqual(['mosquito-2', 'mosquito-3', 'mosquito-4', 'mosquito-6', 'mosquito-7', 'mosquito-8']);
     expect(steps[2]).toMatchObject({ name: 'Mosquito Callback', category: 'mosquito', programKey: 'mosquito', visitNumber: 4, available: true, isMonthly: false });
     expect(await rows([SVC_UNAVAILABLE])).toEqual([]);
   });

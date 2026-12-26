@@ -118,7 +118,7 @@ const MOSQUITO_COPY = Object.freeze({
   treatments: Object.freeze([
     Object.freeze({ key: 'inspection', label: 'Inspection', text: 'A walk of the yard each visit: shady resting spots, and anything holding water.' }),
     Object.freeze({ key: 'dry_spots', label: 'Source reduction', text: 'Standing water tipped out where we can. Sources we can\'t reach, or that need a fix such as a clogged gutter or poor drainage, go on your report.' }),
-    Object.freeze({ key: 'insects', label: 'Barrier spray', text: 'A fine spray from a backpack sprayer into and beneath the shaded leaves where adults rest, with a growth regulator in the same spray: eggs don’t hatch and young insects can’t grow into breeding adults. Kept off blooms with pollinators on them and edible plants, at least 25 feet from ponds, lakes and canals, and 10 feet from storm drains.' }),
+    Object.freeze({ key: 'insects', label: 'Barrier spray', text: 'A fine spray from a backpack sprayer into and beneath the shaded leaves where adults rest. The first spray of a new program also carries a growth regulator: eggs don’t hatch and young insects can’t grow into breeding adults. Kept off blooms with pollinators on them and edible plants, at least 25 feet from ponds, lakes and canals, and 10 feet from storm drains.' }),
     Object.freeze({ key: 'spots', label: 'Larval control', text: 'Bti dunks and a mosquito station when your estimate includes them, where the label and the site allow.' }),
   ]),
   productsTitle: 'Products We May Use',
@@ -176,13 +176,14 @@ const MOSQUITO_COPY = Object.freeze({
 });
 
 // The product list: catalog rows read by name at build time (decision D1-B, as on the lawn and pest outlines), never a
-// typed-in name. The barrier is the mosquito card's own (owner 2026-11-25, protocols pick D7): Suspend PolyZone with Tekko Pro in one
-// tank (server/config/protocols.json, mosquito), so both print in the barrier step. The dunk and station rows print only when the estimate's program row holds that
-// add-on. Left off: Scion (off the card, D7), LESCO Crosscheck Plus (the card's stand-in only when PolyZone runs out),
+// typed-in name. The barrier is the plan's rotation (owner 2026-12-25, mosquito-rotation.js): Suspend PolyZone with Tekko Pro first, then
+// LESCO Crosscheck Plus and PolyZone in turn, so all three print in the barrier step. The dunk and station rows print only when the estimate's program row holds that
+// add-on. Left off: Scion (off the card, D7),
 // Tekko Trio (indoor-only, owner 2026-10-01), Bifen I/T and Talstar P (inactive), Cyzmic CS, Altosid.
 const MOSQUITO_PRODUCTS = Object.freeze([
   { step: 'insects', names: ['Suspend Polyzone'] },
   { step: 'insects', names: ['Tekko Pro IGR'] },
+  { step: 'insects', names: ['LESCO Crosscheck Plus'] },
   { step: 'spots', names: ['Summit Mosquito Dunk Tablets'], addOn: 'dunks' },
   { step: 'spots', names: ['In2Care Mosquito Station'], addOn: 'stations' },
 ].map((product) => Object.freeze(product)));
