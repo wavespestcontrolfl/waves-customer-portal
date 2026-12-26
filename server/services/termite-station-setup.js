@@ -16,8 +16,9 @@ const TERMITE_KEY = 'termite_bait';
 const SETUP_SERVICE_KEY = 'termite_installation_setup';
 const TERMITE_SETUP_LINE = 'Termite Station Setup — one-time setup fee';
 // The same fee on an invoice line, also as staff type it by hand or copy it from the quote ("Station Setup"). A plain
-// "one-time setup fee" on a termite visit is it too; the WaveGuard fee and the rodent "Bait Station Setup" are not.
-const SETUP_LINE_RE = /^(?!.*(?:waveguard|rodent)|\s*bait station)(?:\s*station setup\b|.*(?:one-time setup fee|termite (?:bait )?(?:station|installation) setup))/i;
+// "one-time setup fee" is it only on a termite visit; the WaveGuard fee and the rodent "Bait Station Setup" never are.
+const SETUP_LINE_RE = /^(?!.*(?:waveguard|rodent)|\s*bait station)(?:\s*station setup\b|.*termite (?:bait )?(?:station|installation) setup)/i;
+const PLAIN_SETUP_LINE_RE = /^(?!.*(?:waveguard|rodent)|\s*bait station).*one-time setup fee/i;
 // Money that was never collected: the setup is still owed. A refunded one stays settled.
 const UNCOLLECTED = new Set(['void', 'cancelled', 'canceled']);
 
@@ -162,7 +163,7 @@ const performed = (row) => row.status === 'completed'
 
 // Where this estimate's setup can be booked or billed: every visit of its termite series (a replaced one and a cancelled visit
 // too, since what was billed there still counts) and every other visit booked from it, with the closeout outcome. Every check
-// below reads this one list. `billable` are the visits whose invoices can carry the setup.
+// below reads this one list.
 async function setupVisits(conn, { estimateId, customerId, rootId = null }) {
   const { authoritativeServiceKey } = require('./secure-appointment-plans');
   const { live, all } = await termiteRoots(conn, { estimateId, customerId });
@@ -172,8 +173,7 @@ async function setupVisits(conn, { estimateId, customerId, rootId = null }) {
     .orderBy('s.scheduled_date').select('s.id', 's.status', 's.service_type', 's.service_id', 's.is_recurring', 's.is_callback', 's.recurring_parent_id',
       's.estimated_price', 'r.structured_notes');
   for (const row of rows) row.key = await authoritativeServiceKey(conn, row);
-  const ids = (keys) => rows.filter((row) => keys.includes(row.key)).map((row) => row.id);
-  return { rootIds, liveRootIds: live, all: rows, termite: rows.filter((row) => row.key === TERMITE_KEY), billable: ids([TERMITE_KEY, SETUP_SERVICE_KEY]) };
+  return { rootIds, liveRootIds: live, all: rows, termite: rows.filter((row) => row.key === TERMITE_KEY) };
 }
 
 // The office booked the Station Setup line itself: a one-time termite add-on, or its own one-time termite visit.
@@ -182,7 +182,7 @@ async function setupBookedAsLine(conn, visits, visitId) {
   const counted = visits.all.filter((row) => String(row.id) === String(visitId)
     || (row.status === 'completed' ? performed(row) : !['skipped', 'no_show', ...CANCELLED].includes(row.status)));
   if (counted.some((row) => String(row.id) !== String(visitId) && Number(row.estimated_price) > 0 && isSetupVisit(row))) return true;
-  return setupAddOnBooked(conn, counted.map((row) => row.id));
+  return (await setupAddOns(conn, counted.map((row) => row.id))).length > 0;
 }
 
 // A visit that is the setup itself.
@@ -191,21 +191,27 @@ const isSetupVisit = (row) => row.key === SETUP_SERVICE_KEY || (row.key === TERM
 // The installation setup is a one-time line even when its booking left the pattern empty.
 const isSetupAddOn = (key, pattern) => key === SETUP_SERVICE_KEY || (key === TERMITE_KEY && pattern === 'one_time');
 
-async function setupAddOnBooked(conn, visitIds) {
+async function setupAddOns(conn, visitIds) {
   const addons = await conn('scheduled_service_addons as a').leftJoin('services as c', 'c.id', 'a.service_id')
     .whereIn('a.scheduled_service_id', visitIds).where('a.estimated_price', '>', 0)
-    .select('a.service_name', 'a.service_key_snapshot', 'a.recurring_pattern', 'c.service_key');
-  return addons.some((a) => isSetupAddOn(recurringServiceKey({ service: a.service_key || a.service_key_snapshot, name: a.service_name }), a.recurring_pattern));
+    .select('a.scheduled_service_id', 'a.service_name', 'a.service_key_snapshot', 'a.recurring_pattern', 'c.service_key');
+  return addons.filter((a) => isSetupAddOn(recurringServiceKey({ service: a.service_key || a.service_key_snapshot, name: a.service_name }), a.recurring_pattern));
 }
 
 // The live invoices of those visits that carry a setup line, with its cents, also when their claim record was never written.
+// A setup the office booked goes on the bill under the name it was booked with, on a visit of any service.
 async function setupInvoices(conn, visits, exceptInvoiceId = null) {
-  const invoices = await conn('invoices')
-    .where((q) => q.whereIn('scheduled_service_id', visits.billable)
-      .orWhereIn('service_record_id', conn('service_records').select('id').whereIn('scheduled_service_id', visits.billable)))
-    .whereNotIn('status', [...UNCOLLECTED]).select('id', 'line_items');
+  const ids = visits.all.map((row) => row.id);
+  const booked = [...(await setupAddOns(conn, ids)).map((row) => [row.scheduled_service_id, row.service_name]),
+    ...visits.all.filter(isSetupVisit).map((row) => [row.id, row.service_type])].map(([id, name]) => `${id} ${lower(name).trim()}`);
+  const termite = visits.all.filter((row) => row.key === TERMITE_KEY || isSetupVisit(row)).map((row) => row.id);
+  const isSetupLine = (description, visitId) => SETUP_LINE_RE.test(description) || booked.includes(`${visitId} ${lower(description).trim()}`)
+    || (termite.includes(visitId) && PLAIN_SETUP_LINE_RE.test(description));
+  const invoices = await conn('invoices as i').leftJoin('service_records as r', 'r.id', 'i.service_record_id')
+    .where((q) => q.whereIn('i.scheduled_service_id', ids).orWhereIn('r.scheduled_service_id', ids))
+    .whereNotIn('i.status', [...UNCOLLECTED]).select('i.id', 'i.line_items', conn.raw('COALESCE(i.scheduled_service_id, r.scheduled_service_id) as visit_id'));
   return invoices.filter((invoice) => String(invoice.id) !== String(exceptInvoiceId)).map((invoice) => ({
-    id: invoice.id, lines: list(parseJson(invoice.line_items, [])).filter((line) => SETUP_LINE_RE.test(line?.description || '')),
+    id: invoice.id, lines: list(parseJson(invoice.line_items, [])).filter((line) => isSetupLine(line?.description || '', invoice.visit_id)),
   })).filter((invoice) => invoice.lines.length).map(({ id, lines }) => (
     { id, cents: lines.reduce((sum, line) => sum + (toCents(line.amount ?? line.unit_price) || 0), 0) }));
 }
@@ -291,12 +297,11 @@ async function withdrawQueuedSetup(trx, visit) {
   await trx('scheduled_services').where({ id: root.id }).update({ pending_setup_fee: null, updated_at: new Date() });
 }
 
-// What an office handoff needs to subtract what is already billed: how a setup line reads and the visits to look on. {} for
-// any other fee.
+// The bills an office handoff subtracts from what is left to collect. {} for any other fee.
 async function officeHandoffEvidence(conn, { termite, estimate_id: estimateId, estimate, scheduled_service_id: rootId }) {
   if (!termite) return {};
   const visits = await setupVisits(conn, { estimateId, customerId: estimate.customer_id, rootId });
-  return { setupLineRe: SETUP_LINE_RE, billedVisitIds: visits.billable };
+  return { knownCharges: (await setupInvoices(conn, visits)).map(({ id, cents }) => ({ invoiceId: String(id), cents })) };
 }
 
 // Queues the setup on the series root when this visit owes it. The root is locked first, so a second closeout of the
@@ -384,7 +389,7 @@ async function assertEditAddsNoTakenSetup(trx, visitId, { updates, lines }) {
   if (!estimateId) return;
   const next = { ...visit, ...updates };
   const isSetup = async (row) => isSetupVisit({ ...row, key: await authoritativeServiceKey(trx, row) });
-  const hadLine = await setupAddOnBooked(trx, [visitId]);
+  const hadLine = (await setupAddOns(trx, [visitId])).length > 0;
   const before = Number(hadLine) + Number(await isSetup(visit));
   const after = Number(lines ? postsSetupAddOn(lines) : hadLine) + Number(await isSetup(next));
   if (after <= before) return;

@@ -194,11 +194,11 @@ async function officeParkedSetupFeeSeries(conn, seriesIds) {
 // Cents an invoice's line items bill for a one-time setup fee (the line the
 // completion mint and the office write, "… one-time setup fee"). Unreadable
 // lines count as nothing, so an unclear invoice never retires a fee.
-function setupLineCents(lineItems, setupLineRe = /one-time setup fee/i) {
+function setupLineCents(lineItems) {
   let lines = lineItems;
   if (typeof lines === 'string') { try { lines = JSON.parse(lines); } catch { lines = []; } }
   return rows(lines)
-    .filter((li) => setupLineRe.test(String(li?.description || '')))
+    .filter((li) => /one-time setup fee/i.test(String(li?.description || '')))
     .reduce((sum, li) => {
       const qty = Number(li?.quantity ?? 1);
       const value = li?.amount != null ? Number(li.amount) : Number(li?.unit_price) * (Number.isFinite(qty) ? qty : 1);
@@ -206,11 +206,23 @@ function setupLineCents(lineItems, setupLineRe = /one-time setup fee/i) {
     }, 0);
 }
 
-// The visits whose invoices may already bill a setup: the series', or the ones the caller found (a replaced series too).
-function setupBillVisitIds(trx, parentId, billedVisitIds) {
-  return billedVisitIds || trx('scheduled_services').select('id').where(function series() {
+// What live invoices already bill of a queued setup fee: the caller's own finding, else the setup lines on invoices
+// linked to a series visit directly OR through its service record (the same linkage completion honors).
+async function billedSetupCharges(trx, parentId, knownCharges) {
+  if (knownCharges) return knownCharges.filter((c) => c.cents > 0);
+  const seriesVisitIds = trx('scheduled_services').select('id').where(function series() {
     this.where({ id: parentId }).orWhere({ recurring_parent_id: parentId });
   });
+  const candidates = await trx('invoices')
+    .where((qb) => {
+      qb.whereIn('scheduled_service_id', seriesVisitIds)
+        .orWhereIn('service_record_id', trx('service_records').select('id').whereIn('scheduled_service_id', seriesVisitIds));
+    })
+    .whereNotIn('status', ['void', 'cancelled', 'canceled', 'refunded'])
+    .select('id', 'line_items');
+  return rows(candidates)
+    .map((inv) => ({ invoiceId: String(inv.id), cents: setupLineCents(inv.line_items) }))
+    .filter((c) => c.cents > 0);
 }
 
 // The series an estimate's setup fee can live on: its own roots, plus the
@@ -341,7 +353,7 @@ async function deferredSetupFeeCovers(conn, estimate, { completingVisitId = null
 // is left alone and null is returned); a negative stamp is a completion
 // mid-mint that bills the fee itself and is never touched here. Failures
 // propagate so the stamp clear and the alert commit or roll back together.
-async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe, billedVisitIds } = {}) {
+async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, knownCharges } = {}) {
   if (!parentId || !customerId || !(Number(rawAmount) > 0)) return null;
   // An annual prepay covering the PERFORMED visit waives this fee: it waits,
   // it is not the office's.
@@ -359,19 +371,7 @@ async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId
   // Only a setup line that actually bills the whole fee counts (pre-push audit
   // P0): a $0 or partial setup line is not the fee billed — the office gets it.
   const feeCents = Math.round(amount * 100);
-  // Linked to a series visit directly OR through its service record (the
-  // same direct-or-service-record linkage completion honors).
-  const seriesVisitIds = setupBillVisitIds(trx, parentId, billedVisitIds);
-  const candidates = await trx('invoices')
-    .where((qb) => {
-      qb.whereIn('scheduled_service_id', seriesVisitIds)
-        .orWhereIn('service_record_id', trx('service_records').select('id').whereIn('scheduled_service_id', seriesVisitIds));
-    })
-    .whereNotIn('status', ['void', 'cancelled', 'canceled', 'refunded'])
-    .select('id', 'line_items');
-  const setupCharges = rows(candidates)
-    .map((inv) => ({ invoiceId: String(inv.id), cents: setupLineCents(inv.line_items, setupLineRe) }))
-    .filter((c) => c.cents > 0);
+  const setupCharges = await billedSetupCharges(trx, parentId, knownCharges);
   const billedByHand = setupCharges.find((c) => c.cents >= feeCents) ? { id: setupCharges.find((c) => c.cents >= feeCents).invoiceId } : null;
   // Partly billed (one $40 line, or several lines that only add up to the
   // fee): those invoices stay collectible, so the office is handed only the

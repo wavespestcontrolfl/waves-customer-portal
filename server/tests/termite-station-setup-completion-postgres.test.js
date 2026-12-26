@@ -441,7 +441,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
   });
 
-  test.each([['Station Setup', SETUP, []], ['Termite Station Setup', SETUP, []], ['Termite Bait Station Setup', SETUP, []], ['Termite Bait Station Setup', 40, [SETUP - 40]]])('the office typed its own "%s" line for $%s: only what is left goes to the office', async (description, billed, owed) => {
+  test.each([['One-time setup fee', SETUP, []], ['Station Setup', SETUP, []], ['Termite Station Setup', SETUP, []], ['Termite Bait Station Setup', SETUP, []], ['Termite Bait Station Setup', 40, [SETUP - 40]]])('the office typed its own "%s" line for $%s: only what is left goes to the office', async (description, billed, owed) => {
     const f = await make();
     await handBill(f, description, billed);
     await complete(f, f.rootId);
@@ -594,6 +594,28 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
     await mockPg('invoices').where({ id: bill.id }).update({ status: 'void' });
     expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toMatchObject({ amount: SETUP });
+  });
+
+  test('the setup booked and paid as a line on another service\'s visit, then cancelled: the install does not bill it again', async () => {
+    const f = await make();
+    const pest = await mockPg('services').where({ service_key: 'pest_general_quarterly' }).first('id', 'name');
+    f.setupVisitId = randomUUID();
+    await mockPg('scheduled_services').insert({
+      id: f.setupVisitId, customer_id: f.customerId, service_id: pest?.id, service_type: pest?.name || 'Pest Control', source_estimate_id: f.estimateId,
+      scheduled_date: (await visitRow(f.rootId)).scheduled_date, status: 'confirmed', estimated_price: SETUP, is_recurring: false,
+    });
+    await bookSetup(f.setupVisitId);
+    await mockPg('scheduled_service_addons').where({ scheduled_service_id: f.setupVisitId }).update({ service_name: 'Stations in the ground' });
+    const bill = (description) => require('../services/invoice').create({
+      customerId: f.customerId, scheduledServiceId: f.setupVisitId, title: 'Visit', lineItems: [{ description, quantity: 1, unit_price: SETUP }],
+    });
+    const paid = await bill('Stations in the ground');
+    await mockPg('scheduled_services').where({ id: f.setupVisitId }).update({ status: 'cancelled' });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
+    // Another service's own plain setup fee is not the termite one.
+    await mockPg('invoices').where({ id: paid.id }).update({ line_items: JSON.stringify([{ description: 'One-time setup fee', quantity: 1, unit_price: SETUP, amount: SETUP }]) });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toMatchObject({ amount: SETUP, forOffice: false });
+    await mockPg('scheduled_service_addons').where({ scheduled_service_id: f.setupVisitId }).del();
   });
 
   test('a closeout that died after its bill, linked only through the service record, is settled on that bill', async () => {
