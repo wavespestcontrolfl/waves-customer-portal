@@ -117,3 +117,14 @@ describe('estimate page: the "no visit needed" sentence on the "How we priced it
     expect(document.body.textContent).not.toContain(LINE);
   });
 });
+
+describe('estimate page: the facts on the "How we priced it" card', () => {
+  it('prints each fact once and keeps the ones only the service has', async () => {
+    const data = payload({ extra: { showYourWork: { facts: [{ label: 'Home size', value: '2,150 sq ft', source: 'County records' }] } } });
+    data.estimate.intelligence.metrics = [{ label: 'Home', value: '2,150 sq ft' }, { label: 'Termite perimeter', value: '210 linear ft' }];
+    await renderPage(data);
+    expect(screen.getAllByText('2,150 sq ft')).toHaveLength(1);
+    expect(screen.getByText('Termite perimeter')).toBeInTheDocument();
+    expect(screen.getByText('210 linear ft')).toBeInTheDocument();
+  });
+});

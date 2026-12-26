@@ -1072,6 +1072,16 @@ function FactRows({ facts }) {
 const intelligenceNoteStyle = { margin: '8px 0 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 };
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
+// The plain facts that a sourced fact restates under its own label.
+const RESTATED_AS = { Home: 'Home size', Lot: 'Lot size', 'Pool/Lanai': 'Pool', 'Treatable lawn': 'Treatable turf' };
+
+// The sourced facts, then the plain ones they do not restate (termite perimeter, misting system).
+function propertyFacts(sourcedFacts, metrics) {
+  const sourced = listOf(sourcedFacts);
+  const labels = new Set(sourced.map((fact) => fact.label));
+  return [...sourced, ...listOf(metrics).filter((metric) => !labels.has(RESTATED_AS[metric.label]))];
+}
+
 function IntelligenceNotes({ showYourWork, signals }) {
   const lines = [showYourWork?.parcelLine, showYourWork?.qualityNote, ...signals].filter(Boolean);
   return lines.map((line) => <p key={line} style={intelligenceNoteStyle}>{line}</p>);
@@ -1084,9 +1094,7 @@ function WaveGuardIntelligenceCard({ intelligence, address, showYourWork = null,
   const findingCard = <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="card" />;
   if (!intelligence) return findingCard;
   const photoReplaced = isIntelligencePhotoReplaced({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto });
-  // The sourced facts restate the plain ones, so the plain ones only stand in when there are none.
-  const sourcedFacts = listOf(showYourWork?.facts);
-  const facts = sourcedFacts.length ? sourcedFacts : listOf(intelligence.metrics);
+  const facts = propertyFacts(showYourWork?.facts, intelligence.metrics);
   const signals = listOf(intelligence.signals);
   const satelliteUrl = showYourWork?.overlaySatelliteUrl || intelligence.satelliteUrl;
   const showNoVisitLine = Boolean(noVisitLine) && Boolean(satelliteUrl) && !photoReplaced && failedSatelliteUrl !== satelliteUrl;
