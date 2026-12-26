@@ -11921,12 +11921,12 @@ router.get('/list', async (req, res, next) => {
     q = q.where('scheduled_services.scheduled_date', '>=', dateFrom);
     if (to) q = q.where('scheduled_services.scheduled_date', '<=', to);
 
+    // Named visits only, comma separated (the closeouts a phone still holds). An id that is no uuid matches nothing.
+    if (req.query.ids !== undefined) q = q.whereIn('scheduled_services.id', String(req.query.ids).split(',').filter(isHomeNoteVisitId));
+
     // Status filter — default: exclude cancelled/rescheduled
-    if (status && status !== 'all') {
-      q = q.where('scheduled_services.status', status);
-    } else if (!status) {
-      q = q.whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled']);
-    }
+    if (!status) q = q.whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled']);
+    else if (status !== 'all') q = q.where('scheduled_services.status', status);
 
     // Tech filter (support "unassigned")
     if (techId === 'unassigned') {
