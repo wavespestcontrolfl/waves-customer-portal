@@ -1646,12 +1646,12 @@ async function withDayRules(config) {
 // DAY RULES: the run's Sunday budget, config.maxSundayMovesPerRun visits
 // moved onto a Sunday they are not already on (a same-day re-time on a
 // Sunday visit is not one). Spent, a Sunday move is held and no SLOT_TAKEN
-// fallback is a Sunday. With the day rules off find-time never offers a
-// Sunday, so nothing is ever held or filtered.
+// fallback is a Sunday. It holds with the day rules off too: a customer who
+// picked Sunday as their best day is offered one (candidate-slots.js).
 function sundayBudget(config) {
   let moved = 0;
   const ontoSunday = (service, cand) => !!cand && moveRules.isSundayDate(cand.date) && String(cand.date) !== toDateStr(service.scheduled_date);
-  const spent = () => config.dayRules === true && moved >= config.maxSundayMovesPerRun;
+  const spent = () => moved >= config.maxSundayMovesPerRun;
   const holds = (service, cand) => spent() && ontoSunday(service, cand);
   return {
     holds,

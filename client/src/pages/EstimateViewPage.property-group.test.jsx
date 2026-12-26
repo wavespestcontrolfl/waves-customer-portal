@@ -55,7 +55,7 @@ describe('property group navigation', () => {
   it('hides the unavailable PDF action on a navigation-only expired anchor', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => estimatePayload('expired') })));
     render(<EstimateViewPage />);
-    await screen.findByText('This estimate has expired.');
+    await screen.findByText('This estimate has expired');
     expect(screen.queryByRole('link', { name: 'Download PDF' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download PDF' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument();

@@ -901,6 +901,11 @@ function isActionNeededCoverageStatus(status) {
   return isInaccessibleCoverageStatus(normalized) || ['needs_attention', 'needs_follow_up'].includes(normalized);
 }
 
+// "Exterior areas", and "Treated areas" for a label that already says areas.
+function treatedAreasPhrase(label) {
+  return `${String(label).replace(/\s+areas?$/i, '')} areas`;
+}
+
 export function latestPendingReentryTarget(targets = [], nowMs = Date.now()) {
   return (Array.isArray(targets) ? targets : []).reduce((latest, target) => {
     const readyAtMs = Date.parse(target?.readyAt);
@@ -1182,7 +1187,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
       status: pendingText || 'Follow-up recommended',
       statusTone: pendingText ? 'pending' : 'warning',
       result: pendingText
-        ? `${pendingTarget.label || 'Treated'} areas are still drying. ${primaryFinding.title || 'Activity was noted'} still needs attention.`
+        ? `${treatedAreasPhrase(pendingTarget.label || 'Treated')} are still drying. ${primaryFinding.title || 'Activity was noted'} still needs attention.`
         : `${primaryFinding.title || 'Activity was noted'}${primaryFinding.recommendation ? ` ${primaryFinding.recommendation}` : ''}`,
       completedLine: completedAreas
         ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}`
@@ -1212,7 +1217,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
         heading: reservice.heading || 'about your visit',
         status: pendingReadyText,
         statusTone: 'pending',
-        result: `${pendingTarget.label || 'Treated'} areas are still drying.`,
+        result: `${treatedAreasPhrase(pendingTarget.label || 'Treated')} are still drying.`,
         completedLine: reservice.completedFallback || 'The visit was not completed.',
         detail: [keepAwayLine, reservice.expectation || null, reservice.billingLine || null].filter(Boolean).join(' '),
       };
@@ -1229,7 +1234,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
       status: pendingReadyText || (inaccessible ? 'Action needed' : 'Follow-up recommended'),
       statusTone: pendingReadyText ? 'pending' : 'warning',
       result: pendingReadyText
-        ? `${pendingTarget.label || 'Treated'} areas are still drying. ${area} was marked ${coverageStatusConfig(item.status).label.toLowerCase()}.`
+        ? `${treatedAreasPhrase(pendingTarget.label || 'Treated')} are still drying. ${area} was marked ${coverageStatusConfig(item.status).label.toLowerCase()}.`
         : `${area} was marked ${coverageStatusConfig(item.status).label.toLowerCase()}.`,
       completedLine: completedAreas ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}` : 'Accessible areas were serviced.',
       detail: actionNeededDetail({ pendingReadyText, conditionLine, inaccessible, item, commercialMode }),
@@ -1244,7 +1249,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
       heading: 'your service is complete!',
       status: pendingReadyText,
       statusTone: 'pending',
-      result: `${pendingTarget.label || 'Treated'} areas are still drying.`,
+      result: `${treatedAreasPhrase(pendingTarget.label || 'Treated')} are still drying.`,
       completedLine: completedAreas ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}` : 'Service completed today.',
       detail: keepAwayLine,
     };
@@ -1427,7 +1432,7 @@ function dynamicHeroSummary(data) {
   }
   const pendingTarget = latestPendingReentryTarget(context.reentry?.targets);
   if (pendingTarget) {
-    return `Service is complete. ${pendingTarget.label} areas are ready at ${formatReadyTime(pendingTarget.readyAt, context.reentry.displayTimezone)}.`;
+    return `Service is complete. ${treatedAreasPhrase(pendingTarget.label || 'Treated')} are ready at ${formatReadyTime(pendingTarget.readyAt, context.reentry.displayTimezone)}.`;
   }
   return 'Your routine service is complete.';
 }
@@ -2269,7 +2274,7 @@ function readinessSummary(context, mode = 'live', nowMsOverride) {
     status: targets.length ? (allReady ? 'Ready now' : pendingStatus) : 'See advisory',
     badge: targets.length ? (allReady ? 'Ready now' : 'Re-entry timing') : 'Readiness noted',
     headline: allReady
-      ? (areaTypes.length ? `Treated ${areaTypes.join(', ').toLowerCase()} areas are ready now.` : 'Treated areas are ready now.')
+      ? (areaTypes.length ? `Treated ${treatedAreasPhrase(areaTypes.join(', ')).toLowerCase()} are ready now.` : 'Treated areas are ready now.')
       : (context?.customerSummary || 'Review the readiness details below.'),
     precautions: context?.petAdvisory || 'None listed',
   };
@@ -2473,7 +2478,7 @@ function ServiceStatusCard({ data, mode, resultOverride = null }) {
           .customer-report-template. */}
       <CustomerReportHeader
         className="service-report-hero-copy"
-        eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
+        serviceName={serviceLabel}
         title={`Hi ${firstName}, ${headline}`}
         customerName={data.customerName}
         customerEmail={data.customerEmail} customerPhone={data.customerPhone}
@@ -3353,7 +3358,6 @@ function ProductDetailsAccordion({ app, serviceLine, storyPresentation, commerci
     <details className="solution-detail report-accordion" open={open}>
       <summary>
         <span>{storyPresentation ? 'Product & label details' : 'More information'}</span>
-        <span className="accordion-action">Details</span>
       </summary>
       <div className="accordion-body solution-detail-body">
         {storyPresentation && <TreatmentStoryDetails commercialMode={commercialMode} facts={facts} />}
@@ -3608,7 +3612,6 @@ const DEFAULT_VISIT_TIMELINE_CONFIG = {
   minimumDurationMinutes: 5,
   showTimingNoteWhenDurationUnavailable: true,
   showDataSourceNote: true,
-  dataSourceNote: 'Times are based on available technician status updates, vehicle data, and report completion records.',
 };
 
 const PRIMARY_VISIT_TIMELINE_TYPES = new Set([
@@ -3639,36 +3642,11 @@ function normalizeVisitTimelineEventType(type) {
   return key;
 }
 
-function serviceCompletedDescription(serviceLine, serviceLabel) {
-  // Typed specialty reports name the actual service — "the pest control
-  // service" reads wrong under a Bed Bug Treatment header.
-  if (serviceLabel) return `Your technician completed your ${serviceLabel} and finalized the report.`;
-  const descriptions = {
-    pest: 'Your technician completed the pest control service and finalized the report.',
-    lawn: 'Your technician completed the lawn service and finalized the report.',
-    termite: 'Your technician completed the termite service and finalized the report.',
-    tree_shrub: 'Your technician completed the tree and shrub service and finalized the report.',
-    mosquito: 'Your technician completed the mosquito service and finalized the report.',
-    rodent: 'Your technician completed the rodent service and finalized the report.',
-    default: 'Your technician completed the service and finalized the report.',
-  };
-  return descriptions[serviceLine] || descriptions.default;
-}
-
 function timelineDefaultLabel(type) {
   if (type === 'technician_en_route') return 'Technician en route';
   if (type === 'technician_on_site') return 'Technician on site';
   if (type === 'service_completed') return 'Service completed';
   return formatEnumLabel(type);
-}
-
-function timelineDefaultDescription(type, serviceLine, occurredAt, serviceLabel = null) {
-  if (type === 'technician_en_route') return 'Your technician was on the way to the property.';
-  if (type === 'technician_on_site') return 'Your technician was recorded at the property.';
-  if (type === 'service_completed') {
-    return occurredAt ? serviceCompletedDescription(serviceLine, serviceLabel) : 'The service was marked complete.';
-  }
-  return '';
 }
 
 function visitTimelineSortOrder(type) {
@@ -3695,12 +3673,11 @@ function normalizeVisitTimelineConfig(config = {}) {
   merged.showTimingNoteWhenDurationUnavailable = merged.showTimingNoteWhenDurationUnavailable !== false;
   merged.showDataSourceNote = merged.showDataSourceNote !== false;
   merged.title = String(merged.title || 'Visit Timeline').trim() || 'Visit Timeline';
-  merged.dataSourceNote = String(merged.dataSourceNote || DEFAULT_VISIT_TIMELINE_CONFIG.dataSourceNote).trim()
-    || DEFAULT_VISIT_TIMELINE_CONFIG.dataSourceNote;
+  merged.dataSourceNote = String(merged.dataSourceNote || '').trim();
   return merged;
 }
 
-function normalizeVisitTimelineEvent(event = {}, index = 0, serviceLine = 'default', config = DEFAULT_VISIT_TIMELINE_CONFIG, serviceLabel = null) {
+function normalizeVisitTimelineEvent(event = {}, index = 0, config = DEFAULT_VISIT_TIMELINE_CONFIG) {
   const type = normalizeVisitTimelineEventType(event.type);
   if (!PRIMARY_VISIT_TIMELINE_TYPES.has(type)) return null;
   const occurredAt = firstValidTimelineValue(
@@ -3715,7 +3692,6 @@ function normalizeVisitTimelineEvent(event = {}, index = 0, serviceLine = 'defau
     event.customerDescription
     || event.customerVisibleDescription
     || event.customer_visible_description
-    || timelineDefaultDescription(type, serviceLine, occurredAt, serviceLabel)
     || '',
   ).trim();
   const source = event.source || (type === 'service_completed' ? 'service_report' : 'bouncie');
@@ -3926,12 +3902,9 @@ export function normalizeVisitTimeline({
   const reportCompleted = source?.status === 'completed' || completedTimelineReport(timingSource, workflowEvents);
   // Typed specialty reports carry the linked service name — the completed
   // event then says "your Bed Bug Treatment" instead of the per-line generic.
-  const typedServiceLabel = timingSource?.typedReport && typeof timingSource?.serviceDisplayName === 'string'
-    ? timingSource.serviceDisplayName.trim() || null
-    : null;
   const rawSourceEvents = Array.isArray(source?.events) ? source.events : workflowEvents;
   const nextEvents = (Array.isArray(rawSourceEvents) ? rawSourceEvents : [])
-    .map((event, index) => normalizeVisitTimelineEvent(event, index, normalizedServiceLine, resolvedConfig, typedServiceLabel))
+    .map((event, index) => normalizeVisitTimelineEvent(event, index, resolvedConfig))
     .filter(Boolean);
 
   const enRouteAt = firstValidTimelineValue(
@@ -3952,8 +3925,6 @@ export function normalizeVisitTimeline({
       displayTime: resolvedConfig.showExactTimes !== false ? (formatClockTime(enRouteAt) || null) : null,
       source: 'bouncie',
       status: 'completed',
-      customerDescription: 'Your technician was on the way to the property.',
-      customerVisibleDescription: 'Your technician was on the way to the property.',
       sortOrder: 1,
     });
   }
@@ -3968,8 +3939,6 @@ export function normalizeVisitTimeline({
       displayTime: resolvedConfig.showExactTimes !== false ? (formatClockTime(arrivedAt) || null) : null,
       source: 'bouncie',
       status: 'completed',
-      customerDescription: 'Your technician was recorded at the property.',
-      customerVisibleDescription: 'Your technician was recorded at the property.',
       sortOrder: 2,
     });
   }
@@ -3985,8 +3954,6 @@ export function normalizeVisitTimeline({
       source: 'service_report',
       confidence: completedAt ? 'high' : 'medium',
       status: 'completed',
-      customerDescription: completedAt ? serviceCompletedDescription(normalizedServiceLine, typedServiceLabel) : 'The service was marked complete.',
-      customerVisibleDescription: completedAt ? serviceCompletedDescription(normalizedServiceLine, typedServiceLabel) : 'The service was marked complete.',
       sortOrder: 3,
     });
   }
@@ -4061,7 +4028,6 @@ export function normalizeVisitTimeline({
   return {
     enabled: source?.enabled !== false && resolvedConfig.enabled && resolvedConfig.showOnCustomerReports && events.length > 0,
     title: source?.title || resolvedConfig.title,
-    intro: source?.intro || "Here’s a simple summary of today’s service visit.",
     serviceLine: normalizedServiceLine,
     status: reportCompleted ? 'completed' : 'in_progress',
     events,
@@ -4129,16 +4095,7 @@ function ServiceTimelineSection({ serviceType, visitTimeline, workflowEvents, cu
   const historyRows = (Array.isArray(priorVisits) ? priorVisits : []).filter((v) => v && v.serviceDate);
   return (
     <section data-glass="card" className="sr-section service-workflow-section" id="service-timeline">
-      <div className="coverage-section-header">
-        <div>
-          <h2>{timeline.title || 'Visit Timeline'}</h2>
-          <p className="map-context-copy">
-            {historyRows.length
-              ? 'Here’s a simple summary of this visit and your recent service history.'
-              : (timeline.intro || 'Here’s a simple summary of today’s service visit.')}
-          </p>
-        </div>
-      </div>
+      <h2>{timeline.title || 'Visit Timeline'}</h2>
 
       {!events.length ? (
         <div className="coverage-empty-state">Service timeline details are not available for this visit.</div>
@@ -4324,7 +4281,7 @@ function LegacyReport({ data, token, glass = false }) {
       <CustomerColumn>
         {sharedTemplate ? (
           <CustomerReportHeader
-            eyebrow={`Service report${data.serviceType ? ` · ${data.serviceType}` : ''}`}
+            serviceName={data.serviceType}
             title={`Hi ${firstName}, here's your service report!`}
             customerName={data.customerName}
             address={data.cityState}
@@ -4477,14 +4434,10 @@ function ReserviceLeadReport({ data, mode, token, tools, children }) {
   );
 }
 
-// Download PDF / Share / Print / Portal Login, then Ask Waves. The lawn layout prints Ask Waves in its own section.
-function ReportTools({ data, mode, token, pdfUrl, onShare, lawnLayoutOn }) {
-  return (
-    <>
-      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} />}
-      {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
-    </>
-  );
+// Download PDF / Share / Print / Portal Login.
+function ReportTools({ data, mode, token, pdfUrl, onShare }) {
+  if (mode !== 'live' || data.internalOnly) return null;
+  return <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} />;
 }
 
 function PestLeadReportView({
@@ -4772,7 +4725,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
       />
     </div>
   );
-  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} lawnLayoutOn={lawnLayoutOn} />;
+  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} />;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
@@ -4788,10 +4741,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             and prints both at the end (owner 2026-12-24). */}
         {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
 
-        {/* Ask Waves floats with the customer: sticky under the shell header for
-            the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
-            document keeps the legacy section below, the lawn layout its "ask" section. */}
-
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         <SameStopCard data={data} mode={mode} />
@@ -4805,7 +4754,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
               data={data}
               purposeOf={applicationPurpose}
               slots={{
-                ask: <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />,
                 status: <LawnStatusCard data={data} mode={mode} layout />,
                 blog: <BlogPostCard data={data} mode={mode} />,
                 reservice: <ReserviceReportCard data={data} mode={mode} />,
@@ -5339,6 +5287,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
         </PestLeadSwitch>
+        {/* Questions come last on every report (owner 2026-12-26). */}
+        <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />
         <ServiceReportFooter live={mode === 'live'}>
           Questions about today&apos;s service? Ask Waves in your portal or call (941) 297-5749.
           {/* Owner ask 2026-09-28: every report links to the public Products &

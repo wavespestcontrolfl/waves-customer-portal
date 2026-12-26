@@ -1685,8 +1685,6 @@ describe('service report v1', () => {
       ['technician_en_route', '12:44 PM', 'bouncie'],
       ['service_completed', '2:35 PM', 'service_report'],
     ]);
-    expect(timeline.events.find((event) => event.type === 'service_completed').customerDescription)
-      .toBe('Your technician completed the pest control service and finalized the report.');
     expect(timeline.durationMinutes).toBeNull();
     expect(timeline.timingNote).toBe('Exact on-site duration was not available for this visit.');
     expect(timeline.config).toMatchObject({
@@ -1739,8 +1737,6 @@ describe('service report v1', () => {
     expect(blankCompleted.occurredAt).toBeNull();
     expect(blankCompleted.displayTime).toBeNull();
     expect(blankCompleted.confidence).toBe('medium');
-    expect(blankCompleted.customerDescription)
-      .toBe('Your technician completed the pest control service and finalized the report.');
     const blankOnSite = blankDurationBackfill.events.find((e) => e.type === 'technician_on_site');
     expect(blankOnSite.displayTime).toBe('10:00 AM');
     // Events stay in lifecycle order (sortOrder, not timestamps).
@@ -1798,8 +1794,8 @@ describe('service report v1', () => {
     expect(liveCompleted.confidence).toBe('high');
   });
 
-  test('typed serviceLabel names the actual service in the completed event; absent label keeps the per-line copy', () => {
-    const base = {
+  test('a step prints no sentence of its own, and only a note the office wrote prints', () => {
+    const report = (config) => buildVisitTimeline({
       service: {
         status: 'completed',
         service_line: 'pest',
@@ -1807,13 +1803,14 @@ describe('service report v1', () => {
         completed_at: '2026-06-20T14:30:00.000Z',
       },
       serviceLine: 'pest',
-    };
-    const labeled = buildVisitTimeline({ ...base, serviceLabel: 'Bed Bug Treatment' });
-    expect(labeled.events.find((e) => e.type === 'service_completed').customerDescription)
-      .toBe('Your technician completed your Bed Bug Treatment and finalized the report.');
-    const unlabeled = buildVisitTimeline(base);
-    expect(unlabeled.events.find((e) => e.type === 'service_completed').customerDescription)
-      .toBe('Your technician completed the pest control service and finalized the report.');
+      config,
+    });
+    expect(report().events.map((event) => event.customerDescription)).toEqual(['', '']);
+    expect(report().dataSourceNote).toBeNull();
+    // The former default note, saved with the other settings.
+    const saved = 'Times are based on available technician status updates, vehicle data, and report completion records.';
+    expect(report({ dataSourceNote: saved }).dataSourceNote).toBeNull();
+    expect(report({ dataSourceNote: 'Times are Eastern.' }).dataSourceNote).toBe('Times are Eastern.');
   });
 
   test('visit timeline adds Service completed for completed reports even when Bouncie has no completion event', () => {
@@ -1839,7 +1836,6 @@ describe('service report v1', () => {
     expect(timeline.events.find((event) => event.type === 'service_completed')).toMatchObject({
       occurredAt: '2026-05-17T19:05:00.000Z',
       source: 'service_report',
-      customerDescription: 'Your technician completed the lawn service and finalized the report.',
     });
   });
 

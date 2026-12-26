@@ -1182,6 +1182,11 @@ describe('grouped member guard (codex #3609 r13 P1)', () => {
     await expect(guard(sunday)({ trx: fakeTrx({ siblings: [skipper] }), members }))
       .rejects.toMatchObject({ code: 'VISIT_MEMBER_AUTO_DISPATCH_GUARD', memberId: 's2', message: expect.stringContaining('is a Sunday') });
     await expect(guard(sunday)({ trx: fakeTrx({ siblings: [{ ...skipper, skip_weekends: false }] }), members })).resolves.toBeUndefined();
+    // The customer's own pick of that day wins; it opens no other weekend day.
+    const picked = jest.spyOn(require('../services/auto-dispatch/preferences'), 'getCustomerSchedulingPreferences').mockResolvedValue({ preferred_day_indexes: [6] });
+    await expect(guard(sat)({ trx: fakeTrx({ siblings: [skipper] }), members })).resolves.toBeUndefined();
+    await expect(guard(sunday)({ trx: fakeTrx({ siblings: [skipper] }), members })).rejects.toMatchObject({ memberId: 's2' });
+    picked.mockRestore();
   });
 
   test('per-row eligibility (local audit): a booster, locked, geo-less, archived-customer or lapsed-plan sibling refuses the grouped automatic move', async () => {

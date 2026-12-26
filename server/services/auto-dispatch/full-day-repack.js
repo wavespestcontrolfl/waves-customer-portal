@@ -41,7 +41,7 @@ const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { scoreAppointmentPlacement } = require('./scoring');
 const candidateSlots = require('./candidate-slots');
-const { inBlackout, violatesPreferredDay, violatesPreferredTime, DAY_OPEN, DAY_CLOSE } = candidateSlots;
+const { inBlackout, violatesPreferredDay, skipsWeekendDay, violatesPreferredTime, DAY_OPEN, DAY_CLOSE } = candidateSlots;
 const dayReplan = require('../day-replan/index');
 const { planDay, DEFAULT_OPTIONS } = require('../day-replan/planner');
 const { coVisitGroups, withHour, appSimCheck } = require('../day-replan/app-sim');
@@ -734,7 +734,7 @@ async function passesDestDateFilters({ entry, destDate, origDate, southRule, env
   if (env.unavailableTechDays?.has(`${service.technician_id}:${destDate}`)) return false;
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
-  if (service.skip_weekends === true && cs().isWeekendDay?.(destDate)) return false;
+  if (skipsWeekendDay(service, destDate, prefs)) return false;
   if (southDayKept.blocks(destDate, southRule, service.technician_id)) return false;
   if (!passesPrefsDestDate(service, prefs, destDate)) return false;
   if (await isRainBlockedDest(run, service, destDate)) return false;

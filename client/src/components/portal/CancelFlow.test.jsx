@@ -297,7 +297,7 @@ describe('Screen 2 — reason and resolution', () => {
     // Selects carry the scheduler's canonical values, never free text.
     const daySelect = await screen.findByLabelText('Preferred day');
     expect(daySelect.tagName).toBe('SELECT');
-    expect(Array.from(daySelect.options).map((o) => o.value)).toEqual(['', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
+    expect(Array.from(daySelect.options).map((o) => o.value)).toEqual(['', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
     const timeSelect = screen.getByLabelText('Preferred time');
     expect(timeSelect.tagName).toBe('SELECT');
     expect(Array.from(timeSelect.options).map((o) => o.value)).toEqual(['', 'morning', 'afternoon']);

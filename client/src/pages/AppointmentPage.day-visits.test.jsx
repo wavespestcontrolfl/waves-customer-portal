@@ -80,18 +80,18 @@ it('a visit with no window set never promises one', async () => {
 it('passes the signed day key of the text\'s link to the server, and nothing without one', async () => {
   window.history.pushState({}, '', '/appointment/deadbeef?day=abc123');
   renderPage({});
-  await screen.findByText(/Open times near your route/);
+  await screen.findByText('See open times');
   expect(String(global.fetch.mock.calls[0][0])).toMatch(/\/public\/appointment\/deadbeef\?day=abc123$/);
   cleanup();
   window.history.pushState({}, '', '/appointment/deadbeef');
   renderPage({});
-  await screen.findByText(/Open times near your route/);
+  await screen.findByText('See open times');
   expect(String(global.fetch.mock.calls[0][0])).toMatch(/\/public\/appointment\/deadbeef$/);
 });
 
 it('no key: no list, and the move card reads as before', async () => {
   renderPage({});
-  expect(await screen.findByText(/Open times near your route/)).toBeInTheDocument();
+  expect(await screen.findByText('See open times')).toBeInTheDocument();
   expect(screen.getByTestId('appointment-confirmed')).toHaveTextContent(/^Confirmed\. We'll see you then\.$/);
   expect(screen.queryByTestId('day-visits')).toBeNull();
 });

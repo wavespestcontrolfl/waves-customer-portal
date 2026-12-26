@@ -83,6 +83,15 @@ const APPOINTMENT_TYPE_RULES = [
 
 class AppointmentTagger {
 
+  // The prep guide a customer gets before a roach, bed bug or flea treatment. Any other visit has none.
+  async sendPrepFor(service, tag) {
+    switch (tag) {
+      case 'german_roach': case 'cockroach': await this.triggerPestPrep(service, 'cockroach'); break;
+      case 'bed_bug': await this.triggerPestPrep(service, isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug'); break;
+      case 'flea': await this.triggerPestPrep(service, 'flea'); break;
+    }
+  }
+
   // opts.suppressWelcome skips the new-recurring welcome branch. Callers
   // pass it when the triggering row is not a fresh booking they own the
   // welcome decision for: the admin regenerate-brief endpoint replays old
@@ -91,9 +100,9 @@ class AppointmentTagger {
   // welcome post-commit. The welcome's history checks are scoped to rows
   // created before the triggering booking, which is only meaningful for a
   // just-inserted row. Prep flows carry their own dedupe and always run.
-  // opts.tagOnly labels the visit and stops: no prep, welcome, WDO research or draft estimate (a technician's own booking:
-  // the owner approved only the reminders, no other message and no spend).
-  async onServiceScheduled(scheduledServiceId, { suppressWelcome, tagOnly } = {}) {
+  // opts.prepOnly labels the visit and sends the pest prep, nothing else: no welcome, WDO research or draft estimate (a
+  // technician's own booking: the owner approved the reminders and the prep, no other message and no spend).
+  async onServiceScheduled(scheduledServiceId, { suppressWelcome, prepOnly } = {}) {
     const service = await db('scheduled_services')
       .where('scheduled_services.id', scheduledServiceId)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -107,7 +116,7 @@ class AppointmentTagger {
 
     const type = this.classifyAppointmentType(service.service_type);
     await db('scheduled_services').where({ id: scheduledServiceId }).update({ appointment_type: type.tag });
-    if (tagOnly) return;
+    if (prepOnly) return this.sendPrepFor(service, type.tag);
 
     // Booking-triggered estimate pre-draft (GATE_ESTIMATOR_BOOKING_PREDRAFTS,
     // default OFF): a Waves Assessment booking seeds a draft estimate so the
@@ -126,12 +135,8 @@ class AppointmentTagger {
     }
 
     try {
-      switch (type.tag) {
-        case 'wdo_inspection': await this.triggerWDOPrep(service); break;
-        case 'german_roach': case 'cockroach': await this.triggerPestPrep(service, 'cockroach'); break;
-        case 'bed_bug': await this.triggerPestPrep(service, isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug'); break;
-        case 'flea': await this.triggerPestPrep(service, 'flea'); break;
-      }
+      if (type.tag === 'wdo_inspection') await this.triggerWDOPrep(service);
+      else await this.sendPrepFor(service, type.tag);
     } catch (err) {
       logger.error('[appointment-tagger] Appointment automation failed', {
         appointmentType: type.tag,

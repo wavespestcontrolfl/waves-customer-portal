@@ -34,7 +34,7 @@ describe('synthetic specialty completion → customer report contract', () => {
     '$name keeps its selected area, finding, and protocol in both web and PDF output',
     async ({ name, area, finding, action, payload }) => {
       const web = renderWeb(payload);
-      await waitFor(() => expect(web.container.textContent).toContain(name));
+      await waitFor(() => expect(web.container.textContent.toLowerCase()).toContain(name.toLowerCase()));
       expect(web.container.textContent).toContain(area);
       expect(web.container.textContent.toLowerCase()).toContain(finding.toLowerCase());
       expect(web.container.textContent.toLowerCase()).toContain(action.toLowerCase());

@@ -65,7 +65,7 @@ const SERVICE_OPTION_SCHEMAS = {
   oneTimeLawn: {
     type: 'object',
     properties: {
-      treatmentType: { enum: ['fertilizer', 'weed'] },
+      treatmentType: { enum: ['fertilizer', 'weed', 'fungicide'] },
       // Same vocab as lawn. Without these a one-time-only intent (no lawn
       // key to fall back to) silently priced the St. Augustine table at the
       // enhanced tier regardless of what grass the caller described.

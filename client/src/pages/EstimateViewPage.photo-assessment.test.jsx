@@ -149,7 +149,8 @@ describe('the photo assessment section', () => {
     expect(lawn).toHaveTextContent('Why we think so');
     expect(lawn).toHaveTextContent('Weed pressure');
     expect(lawn).toHaveTextContent('Water Wednesday and Saturday only.');
-    expect(lawn).toHaveTextContent('Watch the sunny edge for spread.');
+    // The report no longer lists what to keep an eye on (owner 2026-12-26).
+    expect(lawn).not.toHaveTextContent('Watch the sunny edge for spread.');
     expect(lawn).toHaveTextContent('Peak chinch bug season in Southwest Florida.');
   });
 

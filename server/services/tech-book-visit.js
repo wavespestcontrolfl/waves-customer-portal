@@ -2,7 +2,7 @@
  * A technician books a visit for the customer of a stop on their own route (owner 2026-12-26). It goes through the office's
  * own create handler with a short list of fields: the service, the day, the hour and a note. The visit is one-time, theirs,
  * at that stop's home and at the price the server gives, never a typed one. No confirmation goes out; the usual reminders
- * come later. Dark until GATE_TECH_BOOK_VISIT, because of those reminders.
+ * and the prep for a first roach, bed bug or flea visit do. Dark until GATE_TECH_BOOK_VISIT, because of those messages.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -98,7 +98,7 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
     await assertStillTheirs(trx, req, stop);
     await assertNotBooked(trx, req, { stop, service, home, day });
   };
-  req.taggerOptions = { tagOnly: true };
+  req.taggerOptions = { prepOnly: true };
   req.body = {
     customerId: stop.customer_id, technicianId: req.technicianId, propertyId: home?.id,
     serviceId: service.id, serviceType: service.name, scheduledDate: day, windowStart: start,

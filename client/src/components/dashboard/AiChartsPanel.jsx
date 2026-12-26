@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ImagePlus, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
   BarRow, CHART_ALERT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS, CHART_TICK, CHART_WARN, ChartCard, EmptyState,
 } from "./chartPrimitives";
+import AskBarTools from "../admin/AskBarTools";
 import DictationButton from "../tech/DictationButton";
+import { WavesFace } from "../WavesIcons";
+import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import useDictationPending from "../../hooks/dictationPending";
 import { adminFetch } from "../../utils/admin-fetch";
 import {
@@ -12,8 +15,6 @@ import {
   Button,
   Card,
   CardBody,
-  Field,
-  Input,
   Table,
   TBody,
   TD,
@@ -264,7 +265,8 @@ export default function AiChartsPanel({ active = true }) {
   const [unpinFailure, setUnpinFailure] = useState(null); // { id, message }
   const [confirm, confirmDialog] = useConfirmDialog();
   const [images, setImages] = useState([]); // [{ data, mimeType, name, preview }]
-  const fileInputRef = useRef(null);
+  const promptRef = useRef(null);
+  useAutoGrowTextarea(promptRef, prompt, 148);
 
   const addImages = async (fileList) => {
     const remaining = MAX_IMAGES - images.length;
@@ -352,37 +354,27 @@ export default function AiChartsPanel({ active = true }) {
 
   return (
     <ChartCard title="Ask for a chart">
-      <div className="mb-3 flex flex-wrap items-end gap-2">
-        <Field label="Describe a metric" className="w-full md:w-auto md:flex-1">
-          <Input data-own-mic="true"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") onGenerate(); }}
-          />
-        </Field>
-        {active && (
-          <DictationButton
-            onAppend={(t) => setPrompt((p) => (p ? `${p} ${t}` : t))}
-            title="Dictate"
-          />
-        )}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={ALLOWED_IMAGE_MIME.join(",")}
-          multiple
-          className="hidden"
-          onChange={(e) => { addImages(e.target.files); e.target.value = ""; }}
-        />
-        <Button
-          onClick={() => fileInputRef.current?.click()}
-          disabled={images.length >= MAX_IMAGES}
-          title="Attach a reference image"
-          aria-label="Attach a reference image"
-          className="ui-icon-action shrink-0"
-        >
-          <ImagePlus size={16} aria-hidden />
-        </Button>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="ask-bar !mx-0 !mb-0 md:!w-auto md:flex-1">
+          <div className="ask-bar__line">
+            <WavesFace className="ask-bar__face" />
+            <textarea data-own-mic="true" ref={promptRef} rows={1}
+              className="ask-bar__input"
+              aria-label="Describe a metric"
+              placeholder="Describe a metric"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onGenerate(); } }}
+            />
+            <AskBarTools shown attaching={images.length >= MAX_IMAGES} addAttachments={addImages}
+              accept={ALLOWED_IMAGE_MIME.join(",")} addLabel="Attach a reference image">
+              {active && (
+                <DictationButton size={38} title="Tap to talk"
+                  onAppend={(t) => setPrompt((p) => (p ? `${p} ${t}` : t))} />
+              )}
+            </AskBarTools>
+          </div>
+        </div>
         <Button
           onClick={onGenerate}
           loading={busy}

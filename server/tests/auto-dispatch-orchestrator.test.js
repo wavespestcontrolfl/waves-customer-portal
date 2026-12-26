@@ -2198,12 +2198,12 @@ describe('day rules (GATE_AUTO_DISPATCH_DAY_RULES, owner 2026-10-24)', () => {
     expect(searches().every((ctx) => ctx.dayRules === true && ctx.departureMinutes === 450)).toBe(true);
   });
 
-  test('past the Sunday cap a Sunday move is held as a valid move, and a weekday move still lands', async () => {
+  test.each([true, false])('past the Sunday cap (day rules %s) a Sunday move is held as a valid move, and a weekday move still lands', async (dayRules) => {
     await withApply(async () => {
       servicesResult = [svc(), svc({ id: 's2', customer_id: 'c2' }), svc({ id: 's3', customer_id: 'c3' })];
       const bySvc = { s1: SUNDAY, s2: SUNDAY_LESS, s3: MONDAY };
       candidateSlots.findValidCandidateSlots.mockImplementation(async (service) => ({ current: CURRENT, candidates: [bySvc[service.id]] }));
-      const res = await runAutoDispatch({ mode: 'apply', dayRules: true, maxSundayMovesPerRun: 1 });
+      const res = await runAutoDispatch({ mode: 'apply', dayRules, maxSundayMovesPerRun: 1 });
       expect(res).toMatchObject({ changed: 2, recommended: 1 });
       expect(apply.applyAutoDispatchMove.mock.calls.map(([service, best]) => [service.id, best.date]))
         .toEqual([['s1', '2026-08-09'], ['s3', '2026-08-10']]);

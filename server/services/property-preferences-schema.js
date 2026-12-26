@@ -85,7 +85,7 @@ const PREFS_FIELD_SCHEMAS = {
   // Postgres ENUM columns (20260401000005_property_preferences.js) —
   // validated on VALUE so an off-list value is a per-field rejection, not
   // a database error that rolls back the whole save. '' clears to null.
-  preferredDay: enumOrNull(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'no_preference']),
+  preferredDay: enumOrNull(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'no_preference']),
   preferredTime: enumOrNull(['early_morning', 'morning', 'midday', 'afternoon', 'no_preference']),
   contactPreference: enumOrNull(['call', 'text', 'email']),
   blackoutStart: dateOrNull(),

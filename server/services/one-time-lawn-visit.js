@@ -1,14 +1,12 @@
 /**
- * What a one-time lawn visit treats (owner 2026-12-26): weeds, fertilizer, insects or fungus, read from the estimate that sold it.
+ * What a one-time lawn visit treats (owner 2026-12-26): weeds, fertilizer, insects or fungus: its services-list
+ * entry says so, and a visit on the general entry is read from the estimate that sold it.
  * The Schedule and the job card name the visit by it ("One-Time Lawn Weed Control Service"), visits booked under an older name
  * included, and a visit nobody picked one for says so.
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { UNPICKED_NAME, lawnTreatment, lawnTreatmentName } = require('../config/one-time-lawn-names');
-
-const KNOCKDOWN_KEY = 'lawn_pest_knockdown';
-const VISIT_KEYS = ['lawn_care_one_time', KNOCKDOWN_KEY];
+const { ONE_TIME_LAWN_KEYS: VISIT_KEYS, UNPICKED_NAME, lawnTreatment, lawnTreatmentName, treatmentOfLawnKey } = require('../config/one-time-lawn-names');
 
 // An estimate can sell a weed visit and an insect visit together: the insect one is the knockdown visit's own.
 function treatmentSold(estimateData) {
@@ -20,7 +18,8 @@ function treatmentSold(estimateData) {
 const parsed = (data) => (typeof data === 'string' ? JSON.parse(data) : data);
 
 function treatmentOf(visit) {
-  if (visit.service_key === KNOCKDOWN_KEY) return 'pest';
+  const own = treatmentOfLawnKey(visit.service_key);
+  if (own) return own;
   return visit.estimate_data ? treatmentSold(parsed(visit.estimate_data)) : null;
 }
 

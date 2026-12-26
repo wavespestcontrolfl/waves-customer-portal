@@ -21,32 +21,18 @@ const DEFAULT_VISIT_TIMELINE_CONFIG = Object.freeze({
   minimumDurationMinutes: 5,
   showTimingNoteWhenDurationUnavailable: true,
   showDataSourceNote: true,
-  dataSourceNote: 'Times are based on available technician status updates, vehicle data, and report completion records.',
+  dataSourceNote: '',
 });
 
-const SERVICE_COMPLETED_DESCRIPTIONS = Object.freeze({
-  pest: 'Your technician completed the pest control service and finalized the report.',
-  lawn: 'Your technician completed the lawn service and finalized the report.',
-  termite: 'Your technician completed the termite service and finalized the report.',
-  tree_shrub: 'Your technician completed the tree and shrub service and finalized the report.',
-  mosquito: 'Your technician completed the mosquito service and finalized the report.',
-  rodent: 'Your technician completed the rodent service and finalized the report.',
-  default: 'Your technician completed the service and finalized the report.',
-});
+// The former default note, still stored on a saved settings row. It is filler to a customer (owner 2026-12-26),
+// so only a note the office wrote prints.
+const RETIRED_DATA_SOURCE_NOTE = 'Times are based on available technician status updates, vehicle data, and report completion records.';
 
-// The label and sentence of the event that closes the visit.
-function completedEventCopy({ visitOutcome, completedAt, serviceLabel, normalizedLine }) {
-  if (visitOutcome === CUSTOMER_DECLINED) {
-    return { label: DECLINED_VISIT_COPY.timelineLabel, customerDescription: DECLINED_VISIT_COPY.timelineDescription };
-  }
-  const label = 'Service completed';
-  if (!completedAt) return { label, customerDescription: 'The service was marked complete.' };
-  return {
-    label,
-    customerDescription: serviceLabel
-      ? `Your technician completed your ${serviceLabel} and finalized the report.`
-      : (SERVICE_COMPLETED_DESCRIPTIONS[normalizedLine] || SERVICE_COMPLETED_DESCRIPTIONS.default),
-  };
+// The event that closes the visit. The label says it all, so only a declined visit adds a sentence.
+function completedEventCopy(visitOutcome) {
+  return visitOutcome === CUSTOMER_DECLINED
+    ? { label: DECLINED_VISIT_COPY.timelineLabel, customerDescription: DECLINED_VISIT_COPY.timelineDescription }
+    : { label: 'Service completed' };
 }
 
 function parseJsonObject(value) {
@@ -105,8 +91,8 @@ function mergeVisitTimelineConfig(value = {}) {
   merged.minimumDurationMinutes = Math.max(1, Number.parseInt(merged.minimumDurationMinutes, 10) || 5);
   merged.showTimingNoteWhenDurationUnavailable = merged.showTimingNoteWhenDurationUnavailable !== false;
   merged.showDataSourceNote = merged.showDataSourceNote !== false;
-  merged.dataSourceNote = String(merged.dataSourceNote || DEFAULT_VISIT_TIMELINE_CONFIG.dataSourceNote).trim()
-    || DEFAULT_VISIT_TIMELINE_CONFIG.dataSourceNote;
+  const note = String(merged.dataSourceNote || '').trim();
+  merged.dataSourceNote = note === RETIRED_DATA_SOURCE_NOTE ? '' : note;
   return merged;
 }
 
@@ -244,7 +230,7 @@ function reportGeneratedText(timestamp, config) {
   return time ? `Report generated ${displayDate} at ${time}.` : `Report generated ${displayDate}.`;
 }
 
-function buildTimelineEvent({ id, type, label, customerDescription, occurredAt, source, sortOrder, confidence = 'high', config }) {
+function buildTimelineEvent({ id, type, label, customerDescription = '', occurredAt, source, sortOrder, confidence = 'high', config }) {
   return {
     id,
     type,
@@ -348,9 +334,6 @@ function buildVisitTimeline({
   workflowEvents = [],
   customerInteraction,
   config,
-  // Typed specialty reports pass the linked service name so the completed
-  // event says "your Bed Bug Treatment" instead of the per-line generic.
-  serviceLabel = null,
   visitOutcome = null,
 } = {}) {
   const resolvedConfig = mergeVisitTimelineConfig(config);
@@ -417,7 +400,6 @@ function buildVisitTimeline({
       id: 'technician_en_route',
       type: 'technician_en_route',
       label: 'Technician en route',
-      customerDescription: 'Your technician was on the way to the property.',
       occurredAt: enRouteAt,
       source: 'bouncie',
       sortOrder: 1,
@@ -429,7 +411,6 @@ function buildVisitTimeline({
       id: 'technician_on_site',
       type: 'technician_on_site',
       label: 'Technician on site',
-      customerDescription: 'Your technician was recorded at the property.',
       occurredAt: onSiteAt,
       source: 'bouncie',
       sortOrder: 2,
@@ -445,8 +426,7 @@ function buildVisitTimeline({
   // event. Day-only shapes render the completion the way the timeline
   // already renders an unknown-time completion (the pre-round-9 NULL path):
   // no occurredAt → no displayTime, medium confidence — the event itself
-  // stays (sorted by sortOrder, so it still follows the on-site event), and
-  // the line-specific copy keeps rendering because the completion is real.
+  // stays (sorted by sortOrder, so it still follows the on-site event).
   const backfillTypedMinutes = minutesFromElapsed(structured.timeOnSite) || null;
   const backfillDayOnlyCompletion = structured.backfill === true
     && !(backfillTypedMinutes && onSiteAt);
@@ -454,7 +434,7 @@ function buildVisitTimeline({
     events.push(buildTimelineEvent({
       id: 'service_completed',
       type: 'service_completed',
-      ...completedEventCopy({ visitOutcome, completedAt, serviceLabel, normalizedLine }),
+      ...completedEventCopy(visitOutcome),
       occurredAt: backfillDayOnlyCompletion ? null : completedAt,
       source: 'service_report',
       sortOrder: 3,
@@ -520,13 +500,12 @@ function buildVisitTimeline({
   return {
     enabled: resolvedConfig.enabled && resolvedConfig.showOnCustomerReports && events.length > 0,
     title: resolvedConfig.title,
-    intro: "Here's a simple summary of today's service visit.",
     serviceLine: normalizedLine,
     status: completedReport ? 'completed' : 'in_progress',
     events: collapseSameTimeTimelineEvents(events.sort((a, b) => a.sortOrder - b.sortOrder)),
     details,
     timingNote: shouldShowTimingNote ? 'Exact on-site duration was not available for this visit.' : null,
-    dataSourceNote: resolvedConfig.showDataSourceNote ? resolvedConfig.dataSourceNote : null,
+    dataSourceNote: (resolvedConfig.showDataSourceNote && resolvedConfig.dataSourceNote) || null,
     durationMinutes: resolvedConfig.showDuration ? durationMinutes : null,
     reportGeneratedAt: reportGeneratedAt || null,
     config: {
@@ -552,7 +531,6 @@ function buildVisitTimeline({
 module.exports = {
   VISIT_TIMELINE_CONFIG_KEY,
   DEFAULT_VISIT_TIMELINE_CONFIG,
-  SERVICE_COMPLETED_DESCRIPTIONS,
   mergeVisitTimelineConfig,
   loadVisitTimelineConfig,
   normalizeTimelineServiceLine,

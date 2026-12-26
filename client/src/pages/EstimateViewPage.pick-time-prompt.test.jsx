@@ -139,7 +139,7 @@ afterEach(() => {
 describe('EstimateViewPage approve with no visit time picked', () => {
   it.each([
     ['classic', false, /^Get service today!/],
-    ['glass', true, /^Approve my plan/],
+    ['glass', true, /^Approve and pick a time$/],
   ])('%s layout: says to pick a time, and picking one clears it for good', async (_layout, glass, approveName) => {
     stubLocalStorage();
     vi.stubGlobal('fetch', makeFetchMock({ glass }));

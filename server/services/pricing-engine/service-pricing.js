@@ -2,6 +2,7 @@
 // service-pricing.js — All service line pricing calculations
 // ============================================================
 const { validDateOnly } = require('../../utils/date-only');
+const { lawnTreatmentKey } = require('../../config/one-time-lawn-names');
 const {
   GLOBAL, PROPERTY_TYPE_ADJ, PEST, LAWN_TIERS, LAWN_SOLD_TIERS, LAWN_PRICING_V2, BERMUDA_SUPPRESSION_COST_DEFAULTS, LAWN_BERMUDA_REMOVAL_SPRAYS_PER_YEAR, LAWN_FREQS,
   LAWN_TABLE_MAX_SQFT, LAWN_TRACK_DISPLAY, GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS,
@@ -7438,12 +7439,6 @@ function oneTimeLawnRule(options) {
   return { ...ONE_TIME_LAWN_NEW_RULE, anchor: { oneLaneAnchor: true } };
 }
 
-function oneTimeLawnCatalogKey(treatmentType) {
-  return String(treatmentType || '').toLowerCase() === 'pest'
-    ? 'lawn_pest_knockdown'
-    : 'lawn_care_one_time';
-}
-
 function priceOneTimeLawn(property, options = {}) {
   const {
     treatmentType = 'weed',
@@ -7514,7 +7509,7 @@ function priceOneTimeLawn(property, options = {}) {
 
   return {
     service: 'one_time_lawn',
-    catalogServiceKey: oneTimeLawnCatalogKey(normalizedTreatment),
+    catalogServiceKey: lawnTreatmentKey(normalizedTreatment),
     price,
     treatmentType: normalizedTreatment,
     // The track the underlying lawn pricer ACTUALLY priced (its grass

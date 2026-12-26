@@ -646,8 +646,7 @@ describe('PublicBookingPage ?service= names', () => {
     renderAt('/book?service=termite');
     await fillAddress();
     fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
-    expect(await screen.findByText(/open 2-hour arrival windows/i)).toBeInTheDocument();
-    expect(screen.getByText(/each is a 2-hour arrival window/i)).toBeInTheDocument();
+    expect(await screen.findByText(/within 2 hours of the time you pick/i)).toBeInTheDocument();
     expect(screen.queryByText(/1-hour|90-minute/i)).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /^Choose 9:00 AM/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue →' }));
