@@ -87,8 +87,19 @@ export function gallonsPatches(rows, row, each, patch) {
   return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
 }
 
-/** Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount. */
-export const strengthPatch = (row, grams) => (row.amountTyped ? { mixRate: String(grams) } : gallonsPatch(row, { amount: grams, unit: 'g' }, {}));
+export const LEVEL_NAMES = ['Low', 'Moderate', 'High'];
+
+// Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
+function strengthPatch(row, amount) {
+  if (row.amountTyped) return { mixRate: String(amount) };
+  return gallonsPatch(row, { amount, unit: eachGallon(row, row.methodInput).unit }, {});
+}
+
+/** What a tapped infestation level changes: this spray's strength, and everything's in the same tank, taken off or not. */
+export function levelPatches(rows, row, level) {
+  const mixed = row.sharedTank ? rows.filter((item) => item.sharedTank && item.levels) : [row];
+  return Object.fromEntries(mixed.map((item) => [item.productId, strengthPatch(item, item.levels[level])]));
+}
 
 /** Whether another product on the visit asks this one's gallons: the surfactant goes in the Crosscheck tank. */
 export function sharesGallons(rows, row) {

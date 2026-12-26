@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The products of a cockroach visit (owner 2026-12-26): one tank inside, Antapex by how bad the infestation is, the optional ones off.
+// The products of a cockroach visit (owner 2026-12-26): one tank inside, its strength by how bad the infestation is, the optional ones off.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -70,36 +70,39 @@ describe('a German roach cleanout', () => {
   test('one tap on the gallons fills both products of the tank, and both go on the record', async () => {
     const sheet = await openVisit('german');
     shows(GENTROL, 'Same tank');
-    shows(GENTROL, '2.6 fl oz per gallon');
+    shows(GENTROL, '1.3 fl oz per gallon');
     expect(hasGallons(GENTROL)).toBe(false);
     expect(isOnVisit(GEL)).toBe(false);
     expect(screen.queryByLabelText('Feet around home')).toBeNull();
     tapGallons(ANTAPEX, '2');
     shows(ANTAPEX, '2 gal · 20 g');
-    shows(GENTROL, '2 gal · 5.2 fl oz');
+    shows(GENTROL, '2 gal · 2.6 fl oz');
     const sent = await sentProducts(sheet);
     expect(Object.keys(sent).sort()).toEqual(['antapex', 'gentrol']);
     expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', applicationMethod: 'spot_treatment' });
-    expect(sent.gentrol).toMatchObject({ totalAmount: 5.2, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(sent.gentrol).toMatchObject({ totalAmount: 2.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
   });
 
-  test('Antapex follows the infestation: 10, 20 or 30 g per gallon, before or after the gallons, and Gentrol stays', async () => {
+  test('the infestation sets the whole tank: Antapex 10, 20 or 30 g, Gentrol 1.3, 2.6 or 5.2 fl oz per gallon, before or after the gallons', async () => {
     const sheet = await openVisit('german');
-    tapIn(ANTAPEX, 'Moderate 20 g');
+    tapIn(ANTAPEX, 'Moderate');
     shows(ANTAPEX, '20 g per gallon');
     tapGallons(ANTAPEX, '2');
     shows(ANTAPEX, '2 gal · 40 g');
-    tapIn(ANTAPEX, 'High 30 g');
-    shows(ANTAPEX, '2 gal · 60 g');
     shows(GENTROL, '2 gal · 5.2 fl oz');
-    expect((await sentProducts(sheet)).antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
+    tapIn(ANTAPEX, 'High');
+    shows(ANTAPEX, '2 gal · 60 g');
+    shows(GENTROL, '2 gal · 10.4 fl oz');
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
+    expect(sent.gentrol).toMatchObject({ totalAmount: 10.4, amountUnit: 'fl_oz', rate: 5.2 });
   });
 
   test('a typed amount stays when the level changes', async () => {
     await openVisit('german');
     tapGallons(ANTAPEX, '1');
     fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '25' } });
-    tapIn(ANTAPEX, 'High 30 g');
+    tapIn(ANTAPEX, 'High');
     shows(ANTAPEX, '25 g');
     shows(ANTAPEX, '30 g per gallon');
   });
@@ -109,11 +112,15 @@ describe('a German roach cleanout', () => {
     tapProduct(GENTROL);
     tapGallons(ANTAPEX, '1');
     expect(isOnVisit(GENTROL)).toBe(false);
+    // The level tapped while it was off counts too.
+    tapIn(ANTAPEX, 'Moderate');
     tapProduct(GENTROL);
     shows(GENTROL, '1 gal · 2.6 fl oz');
-    // With Antapex off, Gentrol asks the gallons itself.
+    // With Antapex off, Gentrol asks the gallons and the level itself.
     tapProduct(ANTAPEX);
     expect(hasGallons(GENTROL)).toBe(true);
+    tapIn(GENTROL, 'High');
+    shows(GENTROL, '1 gal · 5.2 fl oz');
   });
 
   test('the gel is one tap and its grams', async () => {

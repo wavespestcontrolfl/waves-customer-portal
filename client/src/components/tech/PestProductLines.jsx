@@ -10,7 +10,7 @@ import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
-import { PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, gallonsPatches, pestAmountText, pestTankOf, rateText, sharesGallons, strengthPatch, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
+import { LEVEL_NAMES, PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { AmountEntry, Chip } from './FastCompleteParts';
@@ -57,12 +57,12 @@ function OneAmount({ row, justAdded, ...rest }) {
   return <AmountEntry id={id} inputRef={inputRef} row={row} oneUnit {...rest} />;
 }
 
-// How strong it is mixed, by how bad the infestation is.
-function LevelPicker({ row, each, locked, onScale }) {
+// How strong the tank is mixed, by how bad the infestation is.
+function LevelPicker({ row, rows, each, locked, onScale }) {
   return (
     <SlideRow role="group" aria-label="Infestation">
-      {row.levels.map(({ label, grams }) => (
-        <Chip key={label} label={`${label} ${grams} g`} pressed={each.amount === grams} disabled={locked} onClick={() => onScale({ [row.productId]: strengthPatch(row, grams) })} />
+      {LEVEL_NAMES.map((name, level) => (
+        <Chip key={name} label={name} pressed={each.amount === row.levels[level]} disabled={locked} onClick={() => onScale(levelPatches(rows, row, level))} />
       ))}
     </SlideRow>
   );
@@ -75,8 +75,12 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   return (
     <>
       <p className="tech-visit-muted">{rateText(row, each)}</p>
-      {row.levels && <LevelPicker row={row} each={each} locked={locked} onScale={onScale} />}
-      {!sharesGallons(rows, row) && <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />}
+      {!sharesGallons(rows, row) && (
+        <>
+          {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}
+          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
+        </>
+      )}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}
     </>
   );

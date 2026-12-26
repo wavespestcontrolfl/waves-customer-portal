@@ -7,15 +7,25 @@ import { blankRows } from './pest-sheet-rows';
 
 const ANTAPEX = /\bantapex\b/i;
 const ROACH_GEL = /roach gel\b/i;
-/** Antapex by how bad the infestation is, in grams per gallon (owner 2026-12-26). Its label allows 10 to 30. */
-export const ANTAPEX_LEVELS = [{ label: 'Low', grams: 10 }, { label: 'Moderate', grams: 20 }, { label: 'High', grams: 30 }];
+// What goes in a gallon at a low, moderate and high infestation (owner 2026-12-26). Antapex: grams, its label's 10 to 30. Gentrol
+// Complete EC3: fluid ounces, its label's maintenance, clean-out and severe rates. Plain Gentrol IGR has one rate, so no levels.
+const ANTAPEX_LEVELS = [10, 20, 30];
+const GENTROL_EC3 = /\bgentrol complete ec3\b/i;
+const GENTROL_EC3_LEVELS = [1.3, 2.6, 5.2];
 
 export const isRoachCard = (card) => card?.programKey === 'cockroach';
 const reasonOf = (card) => card.matchedVisit?.reason;
 
 const inUnit = (row, unit) => (row.dimension === 'weight' ? { ...row, amountUnit: unit } : row);
-const withLevels = (row) => ({ ...inUnit(row, 'g'), methodInput: 'spot_treatment', mixRate: String(ANTAPEX_LEVELS[0].grams), levels: ANTAPEX_LEVELS });
-const cardRow = (row) => (ANTAPEX.test(row.name) ? withLevels(row) : row);
+const atLevels = (row, levels) => ({ ...row, methodInput: 'spot_treatment', mixRate: String(levels[0]), levels });
+const antapexRow = (row) => atLevels(inUnit(row, 'g'), ANTAPEX_LEVELS);
+// The card's one rate would make the severe rate read as over the label.
+const gentrolRow = (row) => atLevels({ ...row, product: { ...row.product, default_rate: '1.3-5.2', defaultRate: '1.3-5.2' } }, GENTROL_EC3_LEVELS);
+
+function tankRow(row) {
+  if (ANTAPEX.test(row.name)) return antapexRow(row);
+  return GENTROL_EC3.test(row.name) ? gentrolRow(row) : row;
+}
 
 function optionalRow(products, match, makeRow, shape) {
   const product = products.find((item) => match.test(String(item?.name || '')));
@@ -32,10 +42,10 @@ const outsideRow = (row) => (houseMixKey(row.name) === 'crosscheck' ? { ...row, 
 
 /** The sheet's rows. `rows`: the card's products. `home`: what sizes the outside spray. A re-service (`blankStart`) opens with nothing picked. */
 export function roachRows({ rows, card, products, makeRow, home, blankStart }) {
-  const inside = () => optionalRow(products, ANTAPEX, makeRow, withLevels);
+  const inside = () => optionalRow(products, ANTAPEX, makeRow, antapexRow);
   const gel = () => optionalRow(products, ROACH_GEL, makeRow, (row) => ({ ...inUnit(row, 'g'), methodInput: 'bait_placement', rateNote: '0.5 g per spot' }));
   if (reasonOf(card) === 'american_roach_exterior') return [...applyPropertySizedPestRows(rows.map(outsideRow), home), ...inside()];
   if (reasonOf(card) === 'cockroach_followup') return [...inside(), ...gel()];
-  const tank = (blankStart ? blankRows(rows) : rows).map((row) => ({ ...cardRow(row), sharedTank: true }));
+  const tank = (blankStart ? blankRows(rows) : rows).map((row) => ({ ...tankRow(row), sharedTank: true }));
   return blankStart ? tank : [...tank, ...gel()];
 }
