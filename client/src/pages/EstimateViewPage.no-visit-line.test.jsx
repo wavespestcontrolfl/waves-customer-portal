@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The "no visit needed" sentence on the customer estimate page (owner 2026-11-22, option B: under the satellite photo in
-// the Waves AI card). The server decides who gets it and sends the words (GET /api/estimates/:token/data `noVisitLine`).
+// the "How we priced it" card). The server decides who gets it and sends the words (GET /api/estimates/:token/data `noVisitLine`).
 // The card prints them only while the satellite photo itself is the picture on the card: a card with no photo, a card
 // whose photo did not load, and a card whose photo a staff-made picture replaced (roof points), never show them.
 import React from 'react';
@@ -40,8 +40,8 @@ async function renderPage(data) {
   });
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => data })));
   render(<EstimateViewPage />);
-  // The loading screen already has an h1, so wait for words that only the loaded estimate prints: the card's lead.
-  await screen.findByText(LEAD);
+  // The loading screen already has an h1, so wait for the address, which only the loaded estimate prints.
+  await screen.findAllByText(/77 Preview Lane/);
 }
 
 class VisibleObserver {
@@ -67,15 +67,14 @@ const roofPoints = {
 // True when `later` comes after `earlier` in the document.
 const follows = (later, earlier) => Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-describe('estimate page: the "no visit needed" sentence on the Waves AI card', () => {
-  it('prints the words the server sent, once, under the satellite photo; the lead stays as it is', async () => {
+describe('estimate page: the "no visit needed" sentence on the "How we priced it" card', () => {
+  it('prints the words the server sent, once, under the satellite photo', async () => {
     await renderPage(payload());
     const photo = await screen.findByAltText('Satellite view of 77 Preview Lane');
     const line = screen.getByTestId('no-visit-line');
     expect(line).toHaveTextContent(LINE);
     expect(line.textContent).toBe(LINE);
     expect(follows(line, photo)).toBe(true);
-    expect(screen.getByText(LEAD)).toBeInTheDocument();
     expect(document.body.textContent.split(LINE)).toHaveLength(2);
   });
 
@@ -98,7 +97,6 @@ describe('estimate page: the "no visit needed" sentence on the Waves AI card', (
 
   it('prints nothing when the card has no satellite photo', async () => {
     await renderPage(payload({ satelliteUrl: null }));
-    expect(screen.getByText(LEAD)).toBeInTheDocument();
     expect(screen.queryByTestId('no-visit-line')).toBeNull();
     expect(document.body.textContent).not.toContain(LINE);
   });

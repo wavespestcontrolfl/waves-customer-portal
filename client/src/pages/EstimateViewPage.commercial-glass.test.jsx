@@ -244,12 +244,11 @@ describe('commercial first visit on the proposal page', () => {
 });
 
 describe('residential estimate page is unchanged', () => {
-  it('still renders the Waves AI card, the app pitch, the reviews and the old next-steps card', async () => {
+  it('keeps the property facts, the reviews and the questions, and never the proposal card', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(residentialQuotePayload())));
     render(<EstimateViewPage />);
-    await screen.findByText('Sample property review title');
-    expect(screen.getByText('The Waves app')).toBeInTheDocument();
-    expect(await screen.findByText('Reviews')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Your property' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What neighbors say' })).toBeInTheDocument();
     expect(screen.getByLabelText('Ask Waves about this estimate')).toBeInTheDocument();
     expect(screen.queryByTestId('proposal-next-steps')).not.toBeInTheDocument();
   });
