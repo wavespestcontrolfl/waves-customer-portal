@@ -9,7 +9,7 @@ test('a weather caution and a stock shortage survive missing readings and a bloc
   const hourly = [{ startTime: now.toISOString(), windMph: 20, temperatureF: null, rainChance: null }];
   const result = dispatchReadiness({ ...base, sprayCheck: buildSprayCheck({ products: [product], hourly, now }), blocks: [{ code: 'inventory_shortage' }] });
   expect(result.issues).toEqual(expect.arrayContaining([
-    { kind: 'weather', status: 'caution', label: 'Wind caution · Synthetic liquid' },
+    { kind: 'weather', status: 'caution', label: 'Wind caution · Synthetic liquid', product: 'Synthetic liquid', words: '20 mph wind at 9 AM. No spraying above 10 mph.' },
     { kind: 'stock', status: 'hold', label: 'Short: Synthetic liquid, 1 gal left, needs 2' },
     { kind: 'plan', status: 'hold', label: 'Plan blocked' },
   ]));

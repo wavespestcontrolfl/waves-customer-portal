@@ -124,7 +124,7 @@ export function suggestedSpecialtyDose(row, {
 const rowFlOz = (row) => flOzAmount(row?.totalAmount, row?.amountUnit, { nullUnitIsFlOz: true });
 
 const taurusAtStandardRate = ({ spec, row }) => (
-  !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
+  !spec.isTaurus || row.rateInput == null || Number(row.rateInput) === row.mixedAt?.amount || Math.abs(Number(row.rateInput) - 0.4) < 0.01
 );
 
 // The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
@@ -228,15 +228,19 @@ function formatMixAmountForUnit(flOz, amountUnit) {
 
 const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
 
+// The strength this visit's mix sheet was slid to (visit-rates.js), in fluid ounces a gallon.
+const mixedFlOz = (row) => (row.mixedAt?.unit === 'fl_oz' ? row.mixedAt.amount : null);
+
 // The other outside sprays on the visit (outside-spray-rules.js), and each one's amount for a home this many feet around.
 const feetRows = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => row?.takesFeet);
 function outsideSprayPatch(row, feet, band) {
   const sized = outsideSprayFor(row.product, feet, band);
   if (!sized) return {};
   const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+  const perGal = mixedFlOz(row) || sized.perGal;
   return {
-    totalAmount: formatMixAmountForUnit(sized.flOz, amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
-    mixRate: String(sized.perGal), rateInput: String(sized.perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
+    totalAmount: formatMixAmountForUnit(perGal === sized.perGal ? sized.flOz : flOzIn(perGal, sized.gallons), amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
+    mixRate: String(perGal), rateInput: String(perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
   };
 }
 
@@ -291,14 +295,15 @@ export function pestTankPatches(rows, feet, band = null) {
     const row = houseMixRow(rows, spec);
     if (!row) continue;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    const each = mixedFlOz(row) || perGallon[spec.key];
     patches[row.productId] = {
-      totalAmount: formatMixAmountForUnit(flOzIn(perGallon[spec.key], spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal), amountUnit),
+      totalAmount: formatMixAmountForUnit(flOzIn(each, spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal), amountUnit),
       amountUnit,
       // The plan for this home. What was sprayed is only ever the technician's tap (owner 2026-12-24).
       plannedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
       sprayedGallons: '',
       gallonsOther: false,
-      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(each), rateInput: String(each), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
   for (const row of feetRows(rows)) patches[row.productId] = outsideSprayPatch(row, feet, band);
@@ -322,7 +327,7 @@ export function pestGallonsPatches(rows, tank, change) {
   const amountPicked = !!gallonsOf(change);
   for (const { spec, row } of pestTankRows(rows, tank)) {
     const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && isPerGallonUnit(row.rateUnitOverride) && Number(row.rateInput) > 0;
-    const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
+    const perGallon = Number(typedRate ? row.rateInput : mixedFlOz(row) || row.mixRate) || PER_GALLON[spec.key];
     const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
     patches[row.productId] = {
@@ -345,7 +350,7 @@ export function pestFeetInUse(rows, homeFeet, band = null) {
   return [homeFeet, ...pickerFeet(homeFeet)].find((feet) => {
     const sized = pestTankPatches(matched.map((item) => item.row), feet, band);
     return matched.every(({ row }) => Math.abs(rowFlOz(row) - rowFlOz(sized[row.productId])) < 0.005)
-      && outside.every((row) => Math.abs(rowFlOz(row) - outsideSprayFor(row.product, feet, band)?.flOz) < 0.005);
+      && outside.every((row) => Math.abs(rowFlOz(row) - rowFlOz(outsideSprayPatch(row, feet, band))) < 0.005);
   }) ?? null;
 }
 

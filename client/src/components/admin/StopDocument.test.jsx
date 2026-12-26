@@ -130,3 +130,20 @@ test('a page that cannot be drawn says so and leaves no other page in its place'
   expect(await screen.findByText('This page did not draw.')).toBeInTheDocument();
   expect(screen.queryByTitle('drawn 1')).not.toBeInTheDocument();
 });
+
+test('Download saves the copy that is open, and says so when it cannot', async () => {
+  const getData = vi.fn().mockResolvedValue(new Uint8Array([1]));
+  openProductDocument.mockResolvedValue({ numPages: 1, loadingTask: { destroy }, getData });
+  URL.createObjectURL = vi.fn(() => 'blob:label');
+  URL.revokeObjectURL = vi.fn();
+  const saved = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function save() { saved.push([this.download, this.href]); });
+  show();
+  openLabel();
+  fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+  await waitFor(() => expect(saved).toEqual([['Acelepryn Insecticide label.pdf', 'blob:label']]));
+  getData.mockRejectedValueOnce(new Error('x'));
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+  expect(await screen.findByText('The download did not start. Try again.')).toBeInTheDocument();
+  click.mockRestore();
+});

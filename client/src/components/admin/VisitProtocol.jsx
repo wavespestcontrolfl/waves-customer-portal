@@ -36,15 +36,14 @@ function IfNeeded({ steps, D }) {
   return <ul style={{ margin: 0, paddingLeft: 20 }}>{steps.map((step, i) => <li key={i} style={{ marginBottom: 8 }}><Step text={step} mutedColor={D.muted} /></li>)}</ul>;
 }
 
-// The card shows what to do on this stop, in one order: notes for the visit, the steps, safety, amounts, then the
-// "if needed" work behind a tap. Safety is never folded. The source, program name and goal are in the SOP (`full`);
-// amounts are above it on the stop's screen. Only a product with none there keeps its amount and warnings here (`mixRates`).
-function ProcedureText({ procedure, D, full = false, products = null, mixRates = [] }) {
+// What to do on this stop, in one order: notes for the visit, the steps, safety, amounts, then the "if needed" work.
+// Amounts are on the stop's own screen. Only a product with none there keeps its amount and warnings here (`mixRates`).
+function ProcedureText({ procedure, D, products = null, mixRates = [] }) {
   return <>
-    {full && <><p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
-    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3></>}
-    <p style={full ? undefined : { fontWeight: 500, margin: '0 0 4px' }}>{procedure.title}</p>
-    {full && procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
+    <p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
+    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3>
+    <p>{procedure.title}</p>
+    {procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
     {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, margin: '8px 0', borderRadius: 10, background: D.bg }}>{note}</p>)}
     <StepList steps={procedure.steps} D={D} />
     {procedure.safety?.length > 0 && <>
@@ -52,27 +51,23 @@ function ProcedureText({ procedure, D, full = false, products = null, mixRates =
       <ul style={{ margin: 0, paddingLeft: 20 }}>{procedure.safety.map((rule, i) => <li key={i} style={{ marginBottom: 8 }}>{rule}</li>)}</ul>
     </>}
     {mixRates.length > 0 && <div style={{ marginTop: 16 }}><ProtocolMixTable mixRates={mixRates} products={products} stacked /></div>}
-    {procedure.conditional.length > 0 && (full ? <>
+    {procedure.conditional.length > 0 && <>
       <h4 style={headingStyle}>If needed</h4>
       <IfNeeded steps={procedure.conditional} D={D} />
-    </> : <details className="group" style={{ marginTop: 12, borderTop: `1px solid ${D.border}` }}>
-      <summary className="u-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, fontWeight: 600, cursor: 'pointer' }}>
-        If needed<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />
-      </summary>
-      <IfNeeded steps={procedure.conditional} D={D} />
-    </details>)}
-    {full && procedure.notes.length > 0 && <>
+    </>}
+    {procedure.notes.length > 0 && <>
       <h4 style={headingStyle}>Protocol notes</h4>
       {procedure.notes.map((note, i) => <p key={i}>{note}</p>)}
     </>}
   </>;
 }
 
-function SopSheet({ procedure, onClose, D }) {
+function SopSheet({ procedure, products, onJobTab, onClose, D }) {
+  const safety = [...(procedure.safetyRules || []), ...(procedure.safety || [])];
   function download() {
     const content = [procedure.name, procedure.source, procedure.title, procedure.objective, ...procedure.visitNotes,
       'Steps', ...procedure.steps.map((step, i) => `${i + 1}. ${step}`),
-      ...(procedure.safety?.length ? ['Safety', ...procedure.safety] : []),
+      ...(safety.length ? ['Safety', ...safety] : []),
       ...(procedure.conditional.length ? ['If needed', ...procedure.conditional] : []),
       ...procedure.notes,
       "Check the stop's screen for current product weather clearance and verified mixing amounts.",
@@ -86,31 +81,47 @@ function SopSheet({ procedure, onClose, D }) {
   }
   return <StopSheet title="Service SOP" onClose={onClose} D={D} footer={<button type="button" onClick={download} style={{ ...D.action, width: '100%' }}>Download text</button>}>
     <p style={{ color: D.muted }}>Check the stop's screen for current product weather clearance and verified mixing amounts.</p>
-    <ProcedureText procedure={procedure} D={D} full />
+    {procedure.fieldGuide
+      ? <><TreeShrubFieldGuide guide={{ ...procedure.fieldGuide, mixRates: (procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={procedure.safetyRules} products={products} />
+        <details className="group" style={{ marginTop: 12, borderTop: `1px solid ${D.border}` }}>
+          <summary className="u-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, fontWeight: 600, cursor: 'pointer' }}>
+            All steps<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />
+          </summary>
+          <ProcedureText procedure={procedure} D={D} />
+        </details></>
+      : <ProcedureText procedure={procedure} D={D} products={products} mixRates={(procedure.mixRates || []).filter((row) => !onJobTab(row))} />}
   </StopSheet>;
 }
 
-// `action`: the stop's own button beside the first SOP. `reference`: what a technician may want to look up, above the buttons.
+const FERTILIZER = 'Fertilizer safety: ';
+// Every service's safety lines, each once.
+const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) => [
+  ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
+  ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
+]))];
+
+// Safety stands open on the stop; the steps are behind SOP. `action`: the stop's own button beside the first SOP. `reference`: what a technician may want to look up, above the buttons.
 export default function VisitProtocol({ card, D, action = null, reference = null }) {
   const [sheet, setSheet] = useState(null);
   const addons = card.protocol.addons;
   const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons];
   const products = Array.isArray(card.products) ? card.products : [];
   const onJobTab = (row) => isOnJobTab(card, row);
+  const safety = safetyLines(lines.map((line) => line.procedure));
   return <div style={{ fontSize: 16, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
+    {safety.length > 0 && <section aria-label="Safety">
+      <h3 style={headingStyle}>Safety</h3>
+      <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14 }}>{safety.map((rule) => <li key={rule} style={{ marginBottom: 6 }}>{rule}</li>)}</ul>
+    </section>}
     {lines.map((line, i) => <section key={i} style={{ paddingBottom: 20 }}>
-      <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>
-      {line.procedure
-        ? line.procedure.fieldGuide
-          ? <TreeShrubFieldGuide guide={{ ...line.procedure.fieldGuide, mixRates: (line.procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={line.procedure.safetyRules} products={products} />
-          : <ProcedureText procedure={line.procedure} D={D} products={products} mixRates={(line.procedure.mixRates || []).filter((row) => !onJobTab(row))} />
-        : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
-      {i === 0 && reference}
-      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: 1 }}>SOP</button>}
+      {addons.length > 0 && <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>}
+      {!line.procedure && line.note && <p>{line.note}</p>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+        {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: '1 1 40%' }}>SOP</button>}
         {i === 0 && action}
       </div>
+      {i === 0 && reference}
     </section>)}
-    {sheet && <SopSheet procedure={sheet} D={D} onClose={() => setSheet(null)} />}
+    {sheet && <SopSheet procedure={sheet} D={D} products={products} onJobTab={onJobTab} onClose={() => setSheet(null)} />}
   </div>;
 }

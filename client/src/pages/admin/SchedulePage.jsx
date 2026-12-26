@@ -75,8 +75,7 @@ import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 //   (operator double-clicks "Complete" should not double-bill).
 // - RescheduleModal's slot-conflict handling — what happens if the
 //   chosen slot is taken between modal open and submit?
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
+import { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorTrapsSet";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
@@ -102,6 +101,10 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import { OrderControl } from "../../components/schedule/StockOrderRow";
+import { useStockOrders } from "../../components/schedule/StockOrders";
+import { visitNoteRows } from "../../components/schedule/VisitNotes";
+import { fieldName } from "../../lib/field-names";
 import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
@@ -111,15 +114,16 @@ import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import { VisitRatesContext } from "../../components/admin/useVisitRate";
+import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
-import { OpenProductContext, stockWord } from "../../components/admin/ProductName";
+import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
-import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
-import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
@@ -174,6 +178,7 @@ import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
   isPerGallonUnit,
+  startRateOf,
   isTankCalculation,
   derivedTankTotal,
   tankOwnerRow,
@@ -6799,42 +6804,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // header is the one imported component. Server shape: GET
 // /admin/protocols/job-card/:serviceId (services/job-card.js).
 
-const JOB_CARD_CHIP = {
-  ok: { label: "OK", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
-  // Rain warnings still show a dose. Reserve red for an actual hold.
-  caution: { label: "Caution", bg: "var(--waves-tint-warn-bg, #fff7df)", fg: "var(--waves-tint-warn-ink, #754500)" },
-  warning: { label: "Warning", bg: "var(--waves-navy, #1b2c5b)", fg: "var(--surface-primary, #fff)" },
-  hold: { label: "Hold", bg: "#C8312F", fg: "#FFFFFF" },
-  unknown: { label: "Unknown", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
-};
-
-function JobCardChip({ tone = "unknown", label, D }) {
-  const c = JOB_CARD_CHIP[tone] || JOB_CARD_CHIP.unknown;
-  return (
-    <span
-      style={{
-        display: "inline-block",
-        padding: "2px 8px",
-        borderRadius: 6,
-        background: c.bg,
-        color: c.fg,
-        fontSize: 14,
-        fontWeight: 500,
-        textTransform: "uppercase",
-        letterSpacing: "0.06em",
-        border: `1px solid ${tone === "hold" ? "#C8312F" : D.border}`,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {label || c.label}
-    </span>
-  );
-}
-
 // `aside` sits beside the header button, not inside it (a control cannot nest in a button).
 // `summary` stays on screen under the header, open or closed.
-function JobCardCollapsible({ title, right = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
+function CardCorner({ right, children }) {
+  return <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10, flexShrink: 0, maxWidth: "60%", boxSizing: "border-box", padding: "8px 14px 8px 0", fontSize: 16, textAlign: "right" }}>{right}{children}</div>;
+}
+
+// `corner`: a control for the open card's top right corner, beside `right`; `cornerShut` keeps it there on a closed card too.
+function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, defaultOpen = false, children, D, domId }) {
   const [open, setOpen] = useState(defaultOpen);
+  const cornered = (open || cornerShut) && corner;
   const header = (
       <button
         type="button"
@@ -6845,7 +6824,6 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           width: "100%",
           minWidth: 0,
           display: "flex",
-          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
@@ -6856,7 +6834,7 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           cursor: "pointer",
           textAlign: "left",
           color: D.heading,
-          fontSize: 14,
+          fontSize: 16,
           fontWeight: 500,
         }}
       >
@@ -6864,12 +6842,12 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
           <span style={{ overflowWrap: "anywhere" }}>{title}</span>
         </span>
-        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>{right}</span>}
+        {right && !cornered && <span style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "wrap", flexShrink: 0, maxWidth: "50%", textAlign: "right" }}>{right}</span>}
       </button>
   );
   return (
     <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
-      {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
+      {aside || corner ? <div style={{ display: "flex", alignItems: "center" }}>{header}{cornered && <CardCorner right={right}>{corner}</CardCorner>}{aside}</div> : header}
       {summary}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
@@ -6917,6 +6895,7 @@ function JobCardStrip({ strip, D }) {
 }
 
 // A card's title: the product, and for a sold add-on's own card the add-on, so two cards of one product read apart.
+const jobCardShortTitle = (p) => jobCardProductTitle({ ...p, name: fieldName(p.name) });
 const jobCardProductTitle = (p) => (p.source ? `${p.name} · ${p.source}` : p.name);
 // A card's identity: the product, and the add-on for a sold add-on's own card (the server's rowId; the product ID alone for a
 // card without one). Keys the list, the DOM ids and every lookup of a card by product.
@@ -6926,41 +6905,35 @@ const jobCardRowId = (p) => p.rowId || p.id;
 // A forecast that has not come yet is no issue before the visit day; on the day, a check that could not be made is.
 const sprayIssue = (p, sprayCheck) => p.verdict !== "ok" && !(p.forecastGap && sprayCheck?.window === "not_today");
 
-// Shown only with an issue: `products` are the ones that have one.
+const noForecastLine = (sprayCheck) => (sprayCheck.coordsSource === "none" ? "No map pin for this address, so no forecast." : "No forecast right now.");
+
+// Shown only with an issue: `products` are the ones that have one. Each problem is said once in red words, after the
+// products it is about, with what to do, and not again on the product (No clutter, owner 2026-12-26). A missing forecast is
+// one line, not one per product. No separate forecast line: each problem gives its own reading and hour.
 function JobCardSprayCheck({ sprayCheck, products, D }) {
-  const f = sprayCheck?.forecast;
-  const range = f?.tempF && f.tempF[0] != null ? `${f.tempF[0]}–${f.tempF[1]}°F` : null;
+  const problems = new Map();
+  for (const p of products) {
+    if (p.forecastGap || !p.verdictReason) continue;
+    const key = `${p.verdictReason}|${p.verdictAction}`;
+    const known = problems.get(key) || { names: [], reason: p.verdictReason, action: p.verdictAction };
+    problems.set(key, { ...known, names: [...known.names, jobCardShortTitle(p)] });
+  }
   return (
-    <JobCardCollapsible
-      title="Spray check"
-      defaultOpen
-      D={D}
-      right={sprayCheck?.hold ? <JobCardChip tone="hold" D={D} /> : products.some((p) => p.verdictLevel === "warning") ? <JobCardChip tone="warning" D={D} /> : null}
-    >
-      <div style={{ fontSize: 13, color: D.text, marginTop: 10 }}>
-        {f ? (
-          <div>
-            Next {sprayCheck.windowHours} h: {range || "temp n/a"}, wind {f.windMph != null ? `${f.windMph} mph` : "n/a"}, rain {f.rainPct != null ? `${f.rainPct}%` : "n/a"}
-            {f.shortForecast ? `, ${f.shortForecast.toLowerCase()}` : ""}
-          </div>
-        ) : (
-          <div style={{ color: D.muted }}>{sprayCheck.window === "not_today" ? "Judged again on the visit day." : sprayCheck.coordsSource === "none" ? "No property pin on file — no forecast, every product unknown." : "No forecast right now."}</div>
-        )}
+    <JobCardCollapsible title="Spray check" defaultOpen D={D}>
+      <div style={{ fontSize: 14, lineHeight: 1.5, color: D.text, marginTop: 10, display: "grid", gap: 8, overflowWrap: "anywhere" }}>
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
-          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
+          <div data-testid="job-card-heat-safety" style={{ color: D.red, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
-        <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
-          {products.map((p) => (
-            <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-              <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
-              <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
-                {p.verdictReason && <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>}
-                <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
-              </span>
-            </div>
-          ))}
-        </div>
+        {products.some((p) => p.forecastGap) && <div style={{ color: D.red }}>{noForecastLine(sprayCheck)}</div>}
+        {[...problems].map(([key, { names, reason, action }]) => (
+          <div key={key}>
+            <div style={{ fontSize: 16, fontWeight: 500 }}>{names.join(", ")}</div>
+            {/* One sentence to a line. */}
+            <div style={{ color: D.red, whiteSpace: "pre-line" }}>{reason.replace(/\. /g, ".\n")}</div>
+            {action && <div>{action}</div>}
+          </div>
+        ))}
       </div>
     </JobCardCollapsible>
   );
@@ -6972,7 +6945,29 @@ const fmtAmount = formatMeasuredAmount;
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
+const ORDER_WORDS = { idle: "Order", confirm: "Tap again", sending: "Adding…", done: "On the list" };
+
+// `corner`: in a card's top right corner, so the pack and price wait for the first tap.
+// A visit's low products (readiness.stock), by product: the same cart button as on the visit.
+const VisitStockContext = createContext(null);
+function VisitStock({ readiness, children }) {
+  const stock = useMemo(() => new Map((readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: readiness.ordersReadAt }])), [readiness]);
+  return <VisitStockContext.Provider value={stock}>{children}</VisitStockContext.Provider>;
+}
+export function JobCardOrderButton(props) {
+  const stockOrders = useStockOrders();
+  const item = useContext(VisitStockContext)?.get(String(props.productId));
+  if (!stockOrders || !item?.order) return <RestockRequestButton {...props} />;
+  const state = stockOrders.stateOf(item);
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, fontSize: 16 }}>
+      {(state.error || (state.order?.onList && !state.order.request)) && <span style={{ color: state.error ? props.D.red : props.D.muted }}>{state.error || state.order.onList}</span>}
+      <OrderControl item={item} state={state} stockOrders={stockOrders} />
+    </div>
+  );
+}
+
+function RestockRequestButton({ productId, name, order, serviceId, corner = false, D }) {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const submit = async () => {
@@ -6998,17 +6993,17 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
   // the fallback of 1 unit would under-order a multi-unit pack.
   const ready = order?.quantity > 0;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: corner ? "flex-end" : undefined, gap: 8, flexWrap: "wrap" }}>
       <button
         type="button"
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
         style={{ ...D.action, opacity: !ready || state === "done" ? 0.6 : 1 }}
       >
-        {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
+        {ORDER_WORDS[state]}
       </button>
-      {detail && <span style={{ fontSize: 14, color: D.muted }}>{detail}</span>}
-      {msg && <span style={{ fontSize: 14, color: D.muted }}>{msg}</span>}
+      {detail && (!corner || state === "confirm") && <span style={{ fontSize: 16, color: D.muted }}>{detail}</span>}
+      {msg && <span style={{ fontSize: 16, color: D.muted }}>{msg}</span>}
     </div>
   );
 }
@@ -7126,7 +7121,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 function JobCardRates({ rates, pending, D }) {
   if (pending || rates.length === 0) return null;
   return (
-    <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 14, color: D.text }}>
+    <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
       {rates.map((rate, i) => (
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
@@ -7144,11 +7139,12 @@ function JobCardRateDetails({ rates, pending }) {
   return rates.map((rate, i) => rate.detail && <div key={i}>{rates.length > 1 ? `${rate.where}: ` : ""}{rate.detail}</div>);
 }
 
-function ProductSheetBody({ right, aside, summary, children }) {
+function ProductSheetBody({ right, corner, aside, summary, children }) {
   return (
     <>
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>{aside}{right}</div>
-      {summary}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, fontSize: 16 }}>{aside}{right}{corner}</div>
+      {/* The rates' own side padding is for a card; a sheet has its own. */}
+      <div style={{ margin: "8px -14px 0" }}>{summary}</div>
       {children}
     </>
   );
@@ -7156,46 +7152,40 @@ function ProductSheetBody({ right, aside, summary, children }) {
 
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
 // `Frame`: a card in the list, or a product's own sheet, which already names it.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
-  const weatherIssue = sprayIssue(p, sprayCheck);
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, Frame }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // What a short row is short of: the plan's amount, even when no dose is stated, or one full tank when none is planned.
-  const shortOf = p.tankNeed ? `. One ${p.tankNeed.gallons}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
-  const stock = pending ? null : stockWord(p);
+  // What a short row needs: the plan's amount, even when no dose is stated, or one full tank when none is planned.
+  const need = p.tankNeed ? `One ${p.tankNeed.gallons}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
+  // The stock is said once, beside the name, in words (owner 2026-12-26); a problem is red and brings Order with it.
+  const lacking = pending ? null : stockProblem(p);
+  const stock = lacking || (!pending && p.onHand != null && "In stock");
   const right = (
     <>
-      {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
-      {stock && <JobCardChip tone={stock.tone} label={stock.label} D={D} />}
-      {weatherIssue && <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />}
-      {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
+      {p.conditional && <span style={{ color: D.muted }}>If needed</span>}
+      {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
+      {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
-      {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
+      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
+  // While a tick is re-read the order is sized for the old selection, so there is no order button; it comes back idle (any
+  // open confirmation gone) with the new quantity.
+  const order = !pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} corner D={D} />;
   return (
-    <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <Frame corner={order} cornerShut={Boolean(lacking)} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
-        {weatherIssue && (
-          <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
-        )}
-        {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
-        {!pending && p.onHand != null && (
-          <div style={{ color: p.short ? D.red : D.muted }}>On hand {fmtAmount(p.onHand, p.onHandUnit)}{p.short && shortOf}</div>
-        )}
+        {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
         <StopDocuments product={p} D={D} />
-        {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
-            back idle (any open confirmation gone) with the new quantity. */}
-        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
     </Frame>
   );
@@ -7338,12 +7328,9 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
         )}
         {picked && (
           <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
-            <div style={{ fontSize: 14, fontWeight: 500, color: D.heading, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-              <span>{picked.name}</span>
-              {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
-            </div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: D.heading }}>{picked.name}</div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? D.red : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
+              <div style={{ fontSize: 14, color: D.red }}>{mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
@@ -7407,86 +7394,6 @@ export function JobCardCustomerRequest({ request, D }) {
   );
 }
 
-// The customer's own texts from the 14 days up to the visit's day (same
-// gate). null = the history could not be read — said so, never shown as
-// "no texts".
-export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = adminFetch, D }) {
-  if (card?.visitTexts === true && card.customerId && card.scheduledDate) {
-    return (
-      <VisitTextsSection
-        key={`visit-texts:${card.serviceId}`}
-        service={{ id: card.serviceId, customerId: card.customerId, scheduledDate: card.scheduledDate }}
-        byService={{ [card.serviceId]: { brief: { visitTexts: true } } }}
-        request={visitTextsRequest}
-        framed
-        colors={{ card: D.card, border: D.border, text: D.text, muted: D.muted }}
-      />
-    );
-  }
-  if (texts === undefined || (Array.isArray(texts) && texts.length === 0)) return null;
-  return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
-      <div style={{ fontWeight: 500, marginBottom: 4 }}>Customer texts (last 14 days)</div>
-      {texts === null
-        ? <div style={{ color: D.muted }}>Text history unavailable right now.</div>
-        : texts.map((t, i) => (
-          <div key={i}><span style={{ color: D.muted }}>{t.date}: </span>{`\u201C${t.text}\u201D`}</div>
-        ))}
-    </div>
-  );
-}
-
-const JOB_CARD_PREP_TOPICS = { pest: "Pest", lawn: "Lawn", tree_shrub: "Tree & shrub", other: "Something else" };
-const JOB_CARD_PREP_LOCATIONS = {
-  front_yard: "Front yard", back_yard: "Back yard", side_yard: "Side yard", inside_home: "Inside home",
-  garage_lanai: "Garage / lanai", garden_beds: "Garden beds", other: "Other",
-};
-// Photos the customer sent before the visit. Thumbnails come from the
-// ownership-scoped GET /admin/schedule/:id/visit-prep-photos through the
-// Visit Brief's own link hook: refreshed before the one-hour links expire,
-// withheld on resume once stale. A failed fetch is said, with a Retry; the
-// topic, place and note always show.
-export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFetch }) {
-  const photoSignature = (submissions || []).flatMap((s) => s.photoIds || []).join(",");
-  const { urls, failed, retry } = useVisitPrepPhotoState(serviceId, !!photoSignature, request, photoSignature, { retryOnFailure: true });
-  if (!submissions?.length) return null;
-  return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
-      <div style={{ fontWeight: 500, marginBottom: 4 }}>Photos the customer sent</div>
-      {failed && (
-        <div style={{ color: D.muted, marginBottom: 6 }}>
-          Photos unavailable right now.{" "}
-          <button type="button" onClick={retry} style={{ background: "none", border: "none", padding: 0, color: D.text, textDecoration: "underline", cursor: "pointer", fontSize: 14 }}>Retry</button>
-        </div>
-      )}
-      {submissions.map((s, i) => {
-        const where = [JOB_CARD_PREP_LOCATIONS[s.locationOnProperty], JOB_CARD_PREP_TOPICS[s.topic]].filter(Boolean).join(" · ");
-        return (
-          <div key={i} style={{ marginBottom: 8 }}>
-            {where && <div style={{ color: D.muted }}>{where}</div>}
-            {s.note && <div>{`\u201C${s.note}\u201D`}</div>}
-            {s.photoIds?.length > 0 && (
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                {s.photoIds.map((id, n) => (urls[id]
-                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: `1px solid ${D.border}` }} /></a>
-                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 8, border: `1px solid ${D.border}` }} />))}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// GATE_AWAY_WATCH: the Away Watch / Welcome Home lines for a visit inside the member's away window. The server
-// words them; the key is absent while the gate is off or the visit is outside the window.
-export function JobCardAwayWatch({ lines, D }) {
-  return (lines || []).map((line) => (
-    <p key={line} style={{ fontSize: 14, lineHeight: 1.5, fontWeight: 500, color: D.text, margin: "0 0 8px" }}>{line}</p>
-  ));
-}
-
 function JobCardWeatherSection({ card, products, D }) {
   const issues = card.hideSprayCheck ? [] : products.filter((p) => sprayIssue(p, card.sprayCheck));
   if (issues.length) return <JobCardSprayCheck sprayCheck={card.sprayCheck} products={issues} D={D} />;
@@ -7501,7 +7408,7 @@ function JobCardWeatherSection({ card, products, D }) {
         padding: "10px 12px",
         marginBottom: 10,
         fontSize: 16,
-        color: D.amber,
+        color: D.red,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
     >
@@ -7547,7 +7454,18 @@ function tickFor(p, products, lawn) {
   };
 }
 
-const JOB_CARD_NOTES = [["chemicalSensitivity", "Chemical sensitivity"], ["petsSecured", "Pets"], ["instructions", "Instructions"], ["visitNotes", "Visit note"]];
+// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings (`careful`, the Brief's own rows) and the pets.
+function JobCardCareful({ notes, careful = [], D }) {
+  const pets = [notes.pets, notes.petsSecured].filter(Boolean).join(". ");
+  const rows = [
+    notes.chemicalSensitivity && ["Sensitivity", notes.chemicalSensitivity, true],
+    ...careful.filter((row) => row.label !== "Sensitivity").map((row) => [row.label, row.text, true]),
+    pets && ["Pets", pets, false],
+  ].filter(Boolean);
+  return rows.map(([label, text, warn]) => (
+    <p key={`${label}: ${text}`} style={{ fontSize: 14, lineHeight: 1.5, color: warn ? D.red : D.text, margin: "0 0 8px" }}>{label}: {text}</p>
+  ));
+}
 
 // Why the card lists no products. A one-time lawn visit still waiting for its treatment says so in the pick at the top.
 function NoProductsNote({ card, products, D }) {
@@ -7562,7 +7480,7 @@ function NoProductsNote({ card, products, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, customerId, loading, error, D, lawn = null, pestSize, grassBox, visitTextsRequest, onInfoChanged }) {
+export function JobCardTab({ card, careful, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
@@ -7578,32 +7496,29 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
   const planBlocks = (card.planBlocks || []).filter((b) => !card.lawnGrass?.covers.includes(b.code));
   const closeSheet = () => setOpenSheet(null);
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
+  const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
   const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
   const productCard = (p, Frame = JobCardCollapsible) => (
-    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
+    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
   return (
     <div>
-      <JobCardStrip strip={card.strip} D={D} />
+      {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
-      {card.paragraph?.text && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
-      )}
-      <JobCardAwayWatch lines={card.awayWatch?.lines} D={D} />
-      <JobCardCustomerRequest request={notes.customerRequest} D={D} />
-      {JOB_CARD_NOTES.filter(([key]) => notes[key]).map(([key, label]) => (
-        <p key={key} style={{ fontSize: 16, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>{label}: {notes[key]}</p>
-      ))}
+      <JobCardCareful notes={notes} careful={careful} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
+      <VisitRatesContext.Provider value={card.serviceId}>
       <OpenProductContext.Provider value={openProduct}>
+      <OrderProductContext.Provider value={orderButton}>
       <PestMixSheet card={card} colors={D} {...pestSize}>
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
+      <ServiceMixSheet card={card} colors={D}>
       {products.length > 0 && (
-        <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
           Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
         </div>
       )}
@@ -7612,16 +7527,15 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
       ))}
       {products.map((p) => productCard(p))}
       <NoProductsNote card={card} products={products} D={D} />
+      </ServiceMixSheet>
       </TreeShrubMixSheet>
       </LawnMixSheet>
       </PestMixSheet>
+      </OrderProductContext.Provider>
       </OpenProductContext.Provider>
+      </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
-      <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
-      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} customerId={customerId} onChanged={onInfoChanged} />
-      <JobCardCustomerTexts texts={notes.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
-      <JobCardPrepPhotos serviceId={card.serviceId} submissions={notes.prepPhotos} D={D} />
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
       {openSheet === "tank" && (
         <StopSheet title="Tank" onClose={closeSheet} D={D}>
@@ -7672,7 +7586,7 @@ const PROTOCOL_THEME = {
   action: {
     minHeight: 48, padding: "8px 12px", borderRadius: 10, border: "none",
     background: "var(--waves-gold, #ffd700)", color: "var(--waves-gold-ink, #04395e)",
-    fontSize: 16, fontWeight: 500, cursor: "pointer",
+    fontSize: 14, fontWeight: 500, cursor: "pointer",
   },
   inputBorder: "var(--border-strong, #a6baca)",
 };
@@ -8037,7 +7951,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             {jobCard?.strip?.name || "Service Protocol"}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>Products for {jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
@@ -8130,8 +8044,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           </div>
         )}
         {jobCardEnabled || jobCardLoading ? (
-          <JobCardTab
-            card={jobCard} customerId={service.customerId}
+          <VisitStock readiness={service.readiness}><JobCardTab
+            card={jobCard} careful={visitNoteRows(service).filter((row) => row.warn)}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
@@ -8147,7 +8061,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
               }),
               plan: { data: lawnPlanQuery === selectedQuery ? lawnPlan : null, loading: lawnPlanLoading, error: lawnPlanError, retry: rereadCard },
             } : null}
-          />
+          /></VisitStock>
         ) : activeSection === "lawn_plan" && isLawn ? (
           <LawnPlanTab
             jobTab={jobCard ? false : null}
@@ -17012,12 +16926,8 @@ export function CompletionPanel({
     // resolver ServiceRecapModal uses, so both completion paths prefill
     // identically (codex P1 r6).
     const prefill = resolveRatePrefill(ratedProduct, { applicationMethod, serviceLine: serviceLineFromType(rowType), band });
-    const { rate: catalogPrefillRate, rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit, labelMaxRate } = prefill;
-    // The visit card's own tank rate (Antapex at 20 g per gallon on the bed bug card) starts a per-gallon row, never above
-    // the label band's top. A rate two booked cards disagree on starts blank. Any other row starts from the catalog as before.
-    const prefillRate = startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
-      : startRate === "" ? ""
-        : labelMaxRate == null || startRate <= labelMaxRate ? startRate : catalogPrefillRate;
+    const { rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit } = prefill;
+    const prefillRate = startRateOf(prefill, { mixed: visitRateIn(service.id, product.id, prefillRateUnit), cardRate: startRate });
     // Lawn broadcast/granular products treat the whole measured lawn: start
     // the Sq ft field at the turf profile's treatable area and derive Total =
     // rate × area / 1,000 in the rate's own unit. Both stay editable; a
@@ -17092,7 +17002,7 @@ export function CompletionPanel({
         maxLabelRatePer1000: hasMlLabelUnit(product) ? null :
           product.maxLabelRatePer1000 ??
           product.max_label_rate_per_1000 ??
-          labelMaxRate ??
+          prefill.labelMaxRate ??
           null,
         totalAmount: prefillTotal,
         // Gallons of finished mix for a per-gallon rate; blank for every

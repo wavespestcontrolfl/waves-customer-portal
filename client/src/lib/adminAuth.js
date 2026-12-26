@@ -1,3 +1,4 @@
+import { VISIT_RATES_KEY } from './visit-rates-key';
 import { releaseInAppPush } from '../native/wavesAdminPush';
 import { handGlassesPass, isGlassesBridgeAvailable } from '../native/wavesAdminGlasses';
 import { applyFieldView } from './fieldViewRole';
@@ -62,6 +63,7 @@ export function clearStaffDeviceData() {
     STAFF_OFFLINE_PASS_KEY,
     ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
     WALKUP_INTAKE_DRAFT_LEGACY_KEY,
+    VISIT_RATES_KEY,
   ]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }

@@ -73,7 +73,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixFor, mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
+import { atMixedRate, mixFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -581,10 +581,10 @@ const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspect
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
 // The house mix of a general pest visit, for this home; a re-service's waits for its gallons.
-function houseMixRows({ blankStart, products, taurusYearly, serviceType, home }) {
-  const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
-    .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
-  const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
+function houseMixRows({ blankStart, products, taurusYearly, serviceType, home, serviceId }) {
+  const baseRows = atMixedRate(applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount }))), serviceId);
+  const inside = atMixedRate(insideSprayRows(products, (product) => productRow(product, { serviceType })), serviceId);
   if (blankStart) return [...inside, ...blankRows(baseRows, home.dosageHints?.pestBand)];
   return [...applyPropertySizedPestRows(baseRows, home), ...inside];
 }
@@ -595,7 +595,7 @@ function initialSheetRows({
 }) {
   if (isNoChemicalTypedVisit(typedType)) return [];
   const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
-  if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home });
+  if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home, serviceId });
   const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
   // A follow-up's card plans no product, but the sheet still offers what it may use.
   if (!seeds && !listsProducts(cardDefaults)) return [];
@@ -617,19 +617,19 @@ function initialSheetRows({
   }));
   if (onPestLines(cardDefaults)) {
     return protocolRows({
-      rows: seededRows, card: cardDefaults, products, blankStart, home,
+      rows: seededRows, card: cardDefaults, products, blankStart, home, visitId: serviceId,
       makeRow: (product) => productRow(product, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }),
     });
   }
-  if (blankStart) return blankRows(seededRows);
-  return propertySizedAutofill
+  if (blankStart) return blankRows(atMixedRate(seededRows, serviceId));
+  return atMixedRate(propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(seededRows, {
       programKey: cardDefaults?.programKey || null,
       visitReason: cardDefaults?.matchedVisit?.reason || null,
       dosageHints,
       topchoiceYearly,
     })
-    : seededRows;
+    : seededRows, serviceId);
 }
 
 function protocolContextFields({ houseMix, initialRows, cardDefaults, data, typedType = null, propertySizedAutofill = false }) {
@@ -1094,7 +1094,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // prop): off, nothing below renders and the sheet is as it always was.
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), mixRate: mixRateFor(product, ctx) }),
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), ...mixFor(product, ctx) }),
   }), [service?.serviceType, ctx]);
   const voice = useVoiceFillSheet({
     enabled: voiceFillEnabled,
@@ -2407,7 +2407,7 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => talk.rowFor(product) || ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+    makeRow: (product, extras) => talk.rowFor(product) || ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), ...mixFor(product, ctx) }),
   }), [service.serviceType, mode, productLane, ctx, talk]);
   // One-tap that opens on the house mix: no AI read of the note for products (the tech picks them). Talk-first reads it.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap, talk), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode, talk });

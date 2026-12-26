@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { beforeEach, expect, it } from "vitest";
+import { atVisitRate, keepVisitRates, visitGallonRate, visitRate, visitRateIn } from "./visit-rates";
+import { VISIT_RATES_KEY } from "./visit-rates-key";
+import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
+import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
+
+beforeEach(() => localStorage.clear());
+const high = { label: "High", amount: 5.2, unit: "fl oz", per: "gallon" };
+
+it("keeps a pick for its own visit, and a rate only shown never stands over it", () => {
+  keepVisitRates("v1", { G: high }, true);
+  keepVisitRates("v1", { g: { ...high, amount: 2.6 } }, false);
+  expect(visitGallonRate("v1", "g")).toEqual({ amount: 5.2, unit: "fl_oz" });
+  expect(visitRate("v2", "g")).toBeNull();
+  keepVisitRates("v1", { g: { ...high, amount: 1.3 } }, true);
+  expect(visitGallonRate("v1", "g").amount).toBe(1.3);
+});
+
+it("drops a visit's rates after two days, and reads nothing from a broken store", () => {
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high } } }));
+  expect(visitRate("v1", "g")).toBeNull();
+  localStorage.setItem(VISIT_RATES_KEY, "{");
+  expect(visitRate("v1", "g")).toBeNull();
+});
+
+it("records the gallons sprayed at the strength on the slider", () => {
+  keepVisitRates("v1", { g: high }, true);
+  const [row] = atMixedRate([{ productId: "g", name: "Gentrol Complete EC3", dimension: "liquid", amountUnit: "fl_oz", totalAmount: "", rateInput: "2.6", mixRate: "2.6", rateMethod: null, product: { id: "g" } }], "v1");
+  const each = perGallonOf(row, "spot_treatment");
+  expect(gallonsPatch(row, each, { sprayedGallons: 2 })).toMatchObject({ totalAmount: "10.4", rateInput: "5.2", rateUnitOverride: "fl_oz/gal" });
+  expect(row).toMatchObject({ rateInput: "5.2", rateUnitOverride: "fl_oz/gal" });
+});
+
+it("sizes the outside tanks at the slider's rate, for the home and for the gallons tapped", () => {
+  keepVisitRates("v1", { t: { label: "High", amount: 0.8, unit: "fl_oz", per: "gallon" } }, true);
+  const rows = [{ productId: "t", name: "Taurus SC", active: true, amountUnit: "fl_oz" }, { productId: "c", name: "LESCO Crosscheck Plus", active: true, amountUnit: "fl_oz" }];
+  const sized = applyPropertySizedPestRows(atMixedRate(rows, "v1"), { shownFeet: 320 });
+  expect(sized[0]).toMatchObject({ totalAmount: "0.8", rateInput: "0.8", plannedGallons: 1 });
+  expect(sized[1].rateInput).toBe("0.625");
+  expect(pestFeetInUse(sized, 320)).toBe(320);
+  expect(pestGallonsPatches(sized, "taurus", { sprayedGallons: 2 }).t).toMatchObject({ totalAmount: "1.6", rateInput: "0.8" });
+});
+
+it("puts a lawn plan item at the slider's rate, its amount and water too", () => {
+  const arena = { productId: "a", ratePer1000: 0.2203, rateUnit: "oz", carrierGalPer1000: 4, amount: 0.4406 };
+  expect(atVisitRate(arena, "v1", "a")).toBe(arena);
+  keepVisitRates("v1", { a: { label: "High", amount: 0.2938, unit: "oz", per: "1000", carrier: 4 } }, true);
+  expect(atVisitRate(arena, "v1", "a")).toMatchObject({ ratePer1000: 0.2938, carrierGalPer1000: 4, amount: 0.588 });
+  expect(atVisitRate({ ...arena, rateUnit: "g" }, "v1", "a").ratePer1000).toBe(8.3291);
+  expect(atVisitRate({ ...arena, rateUnit: "fl_oz" }, "v1", "a").ratePer1000).toBe(0.2203);
+});
+
+it("answers in a finish row's own unit: per gallon, or per 1,000 sq ft with grams and ounces read alike", () => {
+  keepVisitRates("v1", { a: { amount: 6.2, unit: "g", per: "1000", carrier: 2 }, g: high }, true);
+  expect(visitRateIn("v1", "a", "oz")).toBe(0.2187);
+  expect(visitRateIn("v1", "a", "oz/1000sf")).toBe(0.2187);
+  expect(visitRateIn("v1", "a", "g/gal")).toBe(3.1);
+  expect(visitRateIn("v1", "a", "fl_oz")).toBeNull();
+  expect(visitRateIn("v1", "a", "oz/acre")).toBeNull();
+  expect(visitRateIn("v1", "g", "fl oz/gal")).toBe(5.2);
+  expect(visitRateIn("v1", "g", "fl_oz")).toBeNull();
+  expect(visitRateIn("v1", "z", "oz")).toBeNull();
+});
+
+it("reads a liquid kept in mL or teaspoons in fl oz", () => {
+  keepVisitRates("v1", { x: { amount: 6.8, unit: "mL", per: "1000", carrier: 2 }, b: { amount: 3, unit: "tsp", per: "gallon" } }, true);
+  expect(visitRateIn("v1", "x", "fl_oz")).toBe(0.2299);
+  expect(visitRateIn("v1", "x", "oz")).toBeNull();
+  expect(visitGallonRate("v1", "x")).toEqual({ amount: 0.115, unit: "fl_oz" });
+  expect(visitGallonRate("v1", "b")).toEqual({ amount: 0.5, unit: "fl_oz" });
+  expect(atVisitRate({ ratePer1000: 0.46, rateUnit: "fl_oz", amount: 0.92 }, "v1", "x")).toMatchObject({ ratePer1000: 0.2299, amount: 0.46 });
+});
+
+it("a dry product measured out in teaspoons keeps the label's own weight for the finish screen (DiPel)", async () => {
+  const { visitProductRates } = await import("./visit-product-rates");
+  const row = { product: "DiPel", productId: "d", perGallon: { amount: 0.08, amountMax: 0.16, unit: "oz" }, smallSprayer: { tsp: 2, tspMax: 4 }, sprayers: ["bg_1_gal"] };
+  const [{ steps }] = visitProductRates({ procedure: { mixRates: [row] } }, { id: "d" }, 1);
+  expect(steps.map(({ text }) => text)).toEqual(["2 tsp", "3 tsp", "4 tsp"]);
+  expect(steps.map(({ each }) => [each.amount, each.unit])).toEqual([[0.08, "oz"], [0.12, "oz"], [0.16, "oz"]]);
+});

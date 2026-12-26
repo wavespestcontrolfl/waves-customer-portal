@@ -53,12 +53,12 @@ describe("ProtocolPanel mix previews", () => {
       protocol: { enabled: true, procedure: { name: 'Published fixture protocol', source: 'Published protocol · version 3', title: 'September visit', objective: 'Record current conditions.', visitNotes: [], steps: ['Inspect the marked area.'], conditional: [], notes: ['Read the source notes.'] }, addons: [] },
     } : fixture(url)));
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    expect(await screen.findByText('September visit')).toBeVisible();
+    const opener = await screen.findByRole('button', { name: 'SOP' });
+    expect(screen.queryByText('September visit')).not.toBeInTheDocument(); // its steps are in the SOP
     expect(screen.queryByText('Annual Protocol Calendar')).not.toBeInTheDocument();
-    const opener = screen.getByRole('button', { name: 'SOP' });
     opener.focus();
     fireEvent.click(opener);
-    expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Read the source notes.')).toBeVisible();
+    for (const text of ['September visit', 'Inspect the marked area.', 'Read the source notes.']) expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText(text)).toBeVisible();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Service SOP' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
@@ -151,7 +151,7 @@ describe("ProtocolPanel independent request failures", () => {
     };
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, addons: [], planBlocks: [],
-      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning" }],
+      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning", verdictReason: "rain 85% at 2 pm" }],
       sprayCheck: { window: "not_today" }, hideTank: true,
       protocol: { enabled: true, procedure, addons: [] },
     } : fixture(url)));
@@ -162,7 +162,7 @@ describe("ProtocolPanel independent request failures", () => {
     );
     const opener = await screen.findByRole("button", { name: "SOP" });
     expect(opener.closest(".admin-shell-v2")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Spray check.*Warning/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Spray check/i })).toBeVisible();
     fireEvent.click(opener);
     const sop = screen.getByRole("dialog", { name: "Service SOP" });
     expect(sop.closest(".admin-shell-v2")).not.toBeNull();
@@ -180,7 +180,9 @@ describe("ProtocolPanel independent request failures", () => {
       protocol: { enabled: true, procedure: { name: "Pest Protocol", title: "Visit 1", steps: ["Sweep eaves."], visitNotes: [], conditional: [], notes: [] }, addons: [] },
     } : fixture(url)));
     await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Quarterly Pest Control" }} onClose={() => {}} />); });
-    expect(await screen.findByText("Sweep eaves.")).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "SOP" }));
+    expect(screen.getByText("Sweep eaves.")).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
     for (const removed of ["Job", "Protocol", "Overview", "Pressure", "Guide", "Scripts", "Equipment", "Plan"]) {
       expect(screen.queryByRole("button", { name: new RegExp(`^${removed}`) })).not.toBeInTheDocument();
     }
@@ -365,13 +367,13 @@ describe("Job card chemical area add-on", () => {
     expect(screen.getByText(/^Limit:/)).toBeVisible();
   });
 
-  // A rain caution keeps the dose; the chip says Caution, never Unknown.
+  // A rain caution keeps the dose and says why in words, with no tag.
   it("names a rain caution and shows its reason", async () => {
     const body = card();
-    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "rain 65% at 2 pm — label: no spraying during rain" }];
+    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "65% chance of rain at 2 PM. No spraying during rain." }];
     await show(body);
-    expect((await screen.findAllByText("rain 65% at 2 pm — label: no spraying during rain"))[0]).toBeVisible();
-    expect(screen.getAllByText("Caution").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("65% chance of rain at 2 PM. No spraying during rain."))[0]).toBeVisible();
+    expect(screen.queryByText("Caution")).not.toBeInTheDocument();
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   });
 

@@ -28,6 +28,19 @@ function shortDose({ row, procedure }, only) {
   return shortRate(guide?.summary, row.dose);
 }
 
+const STEPS = ["Low", "Medium", "High"];
+// A label's own named rates, where they are not a plain range: the slider starts on the middle one (owner 2026-12-26). Gentrol
+// Complete EC3: maintenance, clean-out, severe.
+const LABEL_GALLON_STEPS = { "89459-119": [1.3, 2.6, 5.2] };
+// The label's rates in the picked tank as three amounts for the sheet's slider: its named ones, or a range with medium halfway.
+function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+  const spread = (low, high) => (high > low ? [low, (low + high) / 2, high] : null);
+  const each = LABEL_GALLON_STEPS[epa] || spread(amount, amountMax);
+  // Teaspoons are only how it is measured out. The rate kept for the finish screen stays in the label's own unit, a weight for a dry product.
+  const tsp = smallSprayer && gallons <= 4 ? spread(smallSprayer.tsp, smallSprayer.tspMax) : null;
+  return each && each.map((perGal, i) => ({ label: STEPS[i], house: LABEL_GALLON_STEPS[epa] ? i === 1 : perGal === amount, each: { label: STEPS[i], amount: perGal, unit, per: "gallon" }, text: tsp ? `${tsp[i] * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
+}
+
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
 function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
@@ -52,9 +65,13 @@ export function visitProductRates(protocol, product, gallons = null) {
       where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
       condition,
       tank: tanks.length > 0,
+      steps: picked.length === 1 ? rateSteps(row, picked[0]) : null,
+      tanks: allowed,
+      volume: row.sprayVolume || null,
+      rules: [row.note, row.limit].filter(Boolean),
       dose: row.dose || null,
       amounts,
-      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
+      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).map((text) => (/[.!?]$/.test(text) ? text : `${text}.`)).join(" "),
       warning: [row.labelRateMissing ? "Label rate not on file" : row.labelWarning, ...(row.calibrationWarnings || [])].filter(Boolean).join(" · ") || null,
     };
   });
