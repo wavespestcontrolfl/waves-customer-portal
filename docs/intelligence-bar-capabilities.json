@@ -42441,10 +42441,10 @@
       },
       "baselineFingerprint": "bD_41INF407Nfe5lkbpyWSOyxmkFJFySU41hFSaJVG0",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-_zIMKYl9ckXR9ZZBfqNQWQOFBdCh5Mts3qw98tM90s",
+      "reviewedFingerprint": "g2suWWmd8J3_gZVofZdOcV889U17bsdn7KrwcfE7TRI",
       "exception": {
-        "review": "Equipment formatting prerequisite #4230, 2026-09-09; AST comparison with main 0738c95dd462bc7f3429e2eae7aeda314e8701b0",
-        "reason": "The existing request call is AST-identical after source formatting (locations, comments and literal spelling metadata excluded). Endpoint, method, inputs, effects and permission behavior are unchanged. This exact-fingerprint exception records the formatting review only; Intelligence Bar parity remains unverified."
+        "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it.",
+        "reason": "Same endpoint, method and permission. The record now carries the day the work was done (today by default). Staff bookkeeping; no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
       }
     },
     {
