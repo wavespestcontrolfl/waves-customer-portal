@@ -63,9 +63,9 @@ function againstStripe(payments, lines) {
     if (line && cents(line.amount) !== charge.cents) differ.push(charge);
     return !line;
   });
-  // A bank payment that failed later: Stripe lists it, then takes it back.
-  for (const back of lines.filter((t) => t.type === FAILED)) take(pool, (t) => cents(t.amount) === Math.abs(cents(back.amount)) && within(t.day, back.day, 12, 0));
   const missing = unlinked.filter((charge) => !take(pool, (t) => !t.payment_id && cents(t.amount) === charge.cents && within(t.day, charge.day, 12, 1)));
+  // A bank payment that failed later: Stripe lists it, then takes it back. After the payments that did arrive took their own lines.
+  for (const back of lines.filter((t) => t.type === FAILED)) take(pool, (t) => cents(t.amount) === Math.abs(cents(back.amount)) && within(t.day, back.day, 12, 0));
   return { differ, missing: missing.filter((charge) => charge.status !== 'processing'), extra: pool };
 }
 
@@ -75,7 +75,7 @@ function againstBank(payouts, checks, typed, deposits) {
   // A deposit linked to the row is its only witness, right amount or not.
   const arrived = (row, isLinked, before, after) => {
     const own = take(pool, isLinked);
-    if (own) return cents(own.amount) === cents(row.amount);
+    if (own || row.bank_transaction_id) return !!own && cents(own.amount) === cents(row.amount);
     return !!take(pool, (d) => !d.payout_id && !d.of_check && cents(d.amount) === cents(row.amount) && within(d.day, row.day, before, after));
   };
   return {
@@ -229,7 +229,8 @@ async function wonNotPaid(conn, now) {
     .whereBetween('converted_at', [midnight(now, 90), midnight(now, 30)]).select('id');
   const rows = await rowsOf(conn, `SELECT l.customer_id, COALESCE(NULLIF(${NAME}, ''), NULLIF(TRIM(CONCAT(l.first_name, ' ', l.last_name)), ''), 'no name') AS name,
       EXISTS (SELECT 1 FROM scheduled_services s WHERE s.customer_id = l.customer_id AND s.status = 'completed' AND s.scheduled_date >= ${ET_DAY('l.first_contact_at')}) AS visited,
-      EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = l.customer_id AND p.status = 'paid' AND p.payment_date >= ${ET_DAY('l.first_contact_at')}) AS paid
+      EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = l.customer_id AND p.status = 'paid' AND p.payment_date >= ${ET_DAY('l.first_contact_at')})
+        OR EXISTS (SELECT 1 FROM estimate_deposits d JOIN estimates e ON e.id = d.estimate_id WHERE l.customer_id IN (d.customer_id, e.customer_id) AND d.status IN ('received', 'credited') AND ${ET_DAY('d.received_at')} >= ${ET_DAY('l.first_contact_at')}) AS paid
     FROM leads l LEFT JOIN customers c ON c.id = l.customer_id WHERE l.id IN (?) ORDER BY l.converted_at`,
   [leads]);
   const kinds = [

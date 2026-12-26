@@ -141,6 +141,11 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_money_in')).line).toMatch(/1 Stripe payment is not in the portal/);
     await stripe('2003-06-17T15:00:00Z', -73, { type: 'payment_failure_refund' });
     expect((await check('number_money_in')).off).toBe(false);
+    await pay(pat, '2003-06-10', 74);
+    await stripe('2003-06-10T15:00:00Z', 74);
+    await stripe('2003-06-11T15:00:00Z', 74, { payment_id: await pay(pat, '2003-06-11', 74, { status: 'failed' }) });
+    await stripe('2003-06-17T15:00:00Z', -74, { type: 'payment_failure_refund' });
+    expect((await check('number_money_in')).off).toBe(false);
     const payout = await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
     await bank('2003-06-20', 400, { matched_payout_id: payout, status: 'matched_payout' });
     await bank('2003-06-21', 500); // someone else's: the payout has its own deposit
@@ -168,7 +173,9 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await pay(sam, '2003-06-12', 150, { processor: null });
     await bank('2003-06-14', 65, { suggestion: JSON.stringify({ plaidRemoved: { at: '2003-06-15' } }) });
     await pay(lee, '2003-06-12', 65, { processor: null });
-    expect((await check('number_money_in')).line).toMatch(/2 check, Zelle or cash payments with no deposit of that amount \((Sam Fixture, Lee Fixture|Lee Fixture, Sam Fixture)\)/);
+    await trx('bank_transactions').where({ id: deposit }).update({ suggestion: JSON.stringify({ plaidRemoved: { at: '2003-06-18' } }) });
+    await bank('2003-06-17', 150); // Sam's now: Pat's check lost its own deposit
+    expect((await check('number_money_in')).line).toMatch(/2 check, Zelle or cash payments with no deposit of that amount \(Pat Fixture, Lee Fixture\)/);
   });
 
   test('money owed: a part payment is already taken off; an evening payment counts, also beside an old bill of the same amount', async () => {
@@ -283,6 +290,16 @@ postgres('The numbers against migrated PostgreSQL', () => {
     for (const fields of [{ customer_id: pat }, { last_name: 'Nobody' }]) await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z', ...fields });
     await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-31T15:00:00Z', converted_at: '2003-05-31T06:00:00Z' }); // 2 AM: a day too young
     expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 not tied to a customer (Synthetic Nobody); 1 had no visit since (Pat Fixture).');
+  });
+
+  test('leads won: a deposit paid on the estimate is a payment', async () => {
+    const pat = await customer('Pat');
+    await visit(pat, '2003-05-10', 'completed');
+    await add('leads', { customer_id: pat, first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z' });
+    expect((await check('number_won')).line).toMatch(/1 had a visit and no payment since \(Pat Fixture\)/);
+    const estimate_id = await add('estimates', { customer_id: pat, token: randomUUID() });
+    await add('estimate_deposits', { estimate_id, amount: 40, status: 'credited', received_at: '2003-05-02T15:00:00Z', stripe_payment_intent_id: `pi_${randomUUID()}` });
+    expect((await check('number_won')).off).toBe(false);
   });
 
   test('price billed: the setup fee is not a difference, another amount is', async () => {
