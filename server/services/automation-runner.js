@@ -20,6 +20,7 @@ const sendgrid = require('./sendgrid-mail');
 const logger = require('./logger');
 const { parseFragment } = require('parse5');
 const { wrapServiceEmail, ensureLegalTextFooter, blockPalette } = require('./email-template');
+const { PREP_TEMPLATE_BY_SEQUENCE_KEY, fillPrepButton, sequencePrepUrl } = require('./prep-email');
 const { newLeadDripStop, isNewLeadDripStep, NEW_LEAD_DRIP_STEP_IDS, NEW_LEAD_EXTENDED_STEP_IDS } = require('./new-lead-drip-stops');
 
 const ASM_UNSUBSCRIBE_URL = '<%asm_group_unsubscribe_raw_url%>';
@@ -537,8 +538,8 @@ function isWholeBodyDarkAware(html) {
 }
 
 function renderAutomationStepContent({ template, htmlBody, textBody, previewText = '', customer, asmGroupId, consultationHtml = '', consultationText = '' }) {
-  const rawHtml = substitute(htmlBody || '', customer, { html: true }).replace(CONSULTATION_HTML_RE, withSeparator(consultationHtml));
-  const rawText = substitute(textBody || '', customer).replace(CONSULTATION_TEXT_RE, withSeparator(consultationText));
+  const rawHtml = fillPrepButton(substitute(htmlBody || '', customer, { html: true }), customer.prep_url, true).replace(CONSULTATION_HTML_RE, withSeparator(consultationHtml));
+  const rawText = fillPrepButton(substitute(textBody || '', customer), customer.prep_url, false).replace(CONSULTATION_TEXT_RE, withSeparator(consultationText));
   const unsubscribeUrl = asmGroupId ? ASM_UNSUBSCRIBE_URL : null;
   // Every automation renders the service chrome — "Waves Newsletter"
   // header is reserved for actual newsletter sends (owner call 2026-07-10;
@@ -979,12 +980,6 @@ async function rewindEnrollmentToStep({ enrollment, stepId, email, metadata = {}
 // visit rows (minted by the appointment tagger at enroll time) get their
 // prep_sent_at confirmed-delivery stamp — the tracker's prep link gates on
 // it. Fail-soft: a stamp hiccup never fails a step that already sent.
-const PREP_TEMPLATE_BY_SEQUENCE_KEY = Object.freeze({
-  bed_bug: 'prep.bed_bug',
-  cockroach: 'prep.cockroach',
-  flea: 'prep.flea',
-});
-
 async function stampPrepSentForSequence(enrollment, step, steps) {
   const prepKey = PREP_TEMPLATE_BY_SEQUENCE_KEY[enrollment.template_key];
   if (!prepKey || !enrollment.customer_id) return;
@@ -1367,7 +1362,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
   const personal = {
     first_name: enrollment.first_name || '',
     last_name: enrollment.last_name || '',
-    email: enrollment.email, town: enrollmentMetadata(enrollment).town,
+    email: enrollment.email, town: enrollmentMetadata(enrollment).town, prep_url: await sequencePrepUrl(enrollment),
   };
 
   const subject = substitute(step.subject || `(${template.name})`, personal);

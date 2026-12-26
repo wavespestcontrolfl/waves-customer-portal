@@ -69,6 +69,7 @@ function chain({ result = [], first, returning, updateResult = 1 } = {}) {
     'where',
     'whereRaw',
     'whereIn',
+    'whereNotIn',
     'whereNot',
     'join',
     'whereNotNull',
@@ -911,8 +912,8 @@ describe('automation runner prep sequence delivery stamp', () => {
             id: 'step-1',
             step_order: 0,
             subject: 'Your prep guide',
-            html_body: '<p>Prep steps for {{first_name}}</p>',
-            text_body: 'Prep steps',
+            html_body: '<p>Prep steps for {{first_name}}</p>\n{{prep_button}}\n<p>Questions? Reply here.</p>',
+            text_body: 'Prep steps\n\n{{prep_button}}\nQuestions? Reply here.',
             from_email: 'automations@wavespestcontrol.com',
             enabled: true,
           }],
@@ -924,7 +925,7 @@ describe('automation runner prep sequence delivery stamp', () => {
       ],
       email_suppressions: [chain({ result: [] })],
     };
-    if (stampChain) queues.scheduled_services = [stampChain];
+    if (stampChain) queues.scheduled_services = [chain({ first: { prep_token: 'tok-1' } }), stampChain];
     return queues;
   }
 
@@ -936,6 +937,10 @@ describe('automation runner prep sequence delivery stamp', () => {
     const result = await sendStep('enrollment-1');
 
     expect(result.sent).toBe(true);
+    // The one prep email carries the visit's own guide page (owner 2026-12-26).
+    const mail = sendgrid.sendOne.mock.calls.at(-1)[0];
+    expect(mail.html).toMatch(/\/prep\/tok-1"[^>]*>Open the full guide</);
+    expect(mail.text).toMatch(/Open the full guide: \S+\/prep\/tok-1\n\nQuestions/);
     expect(stampChain.where).toHaveBeenCalledWith({ customer_id: 'cust-1', prep_template_key: 'prep.flea' });
     expect(stampChain.update).toHaveBeenCalledWith({ prep_sent_at: 'NOW()' });
   });
