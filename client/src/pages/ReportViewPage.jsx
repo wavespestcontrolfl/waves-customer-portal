@@ -4781,7 +4781,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
       />
     </div>
   );
-  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} />;
+  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} lawnLayoutOn={lawnLayoutOn} />;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
