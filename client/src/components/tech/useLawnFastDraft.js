@@ -14,7 +14,7 @@ const SAVE_DEBOUNCE_MS = 250;
 const ROW_PATCH_FIELDS = [
   'method', 'totalAmount', 'amountUnit', 'fromPlan', 'rateChanged',
   'amountEntered', 'amountPicked', 'unitPicked', 'pickedPlaces', 'spotSqft', 'target',
-  'sprayedGallons', 'gallonsOther', 'mixOpen',
+  'sprayedGallons', 'gallonsOther',
 ];
 
 function draftKey(serviceId) {
@@ -128,6 +128,7 @@ function hasFormChanges(form, defaults) {
     || (form.officeNote || '') !== (defaults.officeNote || '')
     || form.tipId !== defaults.tipId
     || form.customTip !== defaults.customTip
+    || (form.lawnSqft || '') !== (defaults.lawnSqft || '')
     || (form.blogPost?.id || null) !== (defaults.blogPost?.id || null)
     || form.customerHome !== defaults.customerHome,
   );

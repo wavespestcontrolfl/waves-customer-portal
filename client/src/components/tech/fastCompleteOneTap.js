@@ -3,6 +3,7 @@
 
 import { submittedAmount } from '../../lib/measure-units';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
+import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
@@ -69,6 +70,9 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
   };
 }
 
+// A rate left empty on purpose and no gallons: the amount was typed, so nothing worked out for the home comes back beside it.
+const restoredTyping = (row, saved, rate) => (rate === '' && !gallonsOf(saved) ? typedPatch(row, String(saved.totalAmount ?? '')) : { amountTyped: false });
+
 function patchRestoredProductRow(row, saved, meta = null) {
   const explicitMethod = meta ? (meta.methodInput || null) : (saved.applicationMethod || null);
   const explicitRate = meta ? meta.rateInput : null;
@@ -86,6 +90,7 @@ function patchRestoredProductRow(row, saved, meta = null) {
     // With gallons, that rate is also the strength for any picked next.
     ...(explicitRate != null ? { rateInput: String(explicitRate), ...(gallons ? { mixRate: String(explicitRate) } : {}) } : {}),
     ...(explicitMethod ? { methodInput: explicitMethod } : {}),
+    ...restoredTyping(row, saved, explicitRate),
   };
 }
 

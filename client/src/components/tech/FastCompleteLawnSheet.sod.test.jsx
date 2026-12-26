@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountBox, openLine } from './productLinesTestKit';
+import { amountBox, amountIn, isOnVisit, openLine, tapProduct } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
@@ -345,7 +345,7 @@ describe('the rooted tick', () => {
       await tickIt();
       expect(heldGroup()).toBeNull();
       expect(bagRow()).toHaveLength(1);
-      expect(within(openLine('Test 24-0-11 Bag')).getByRole('spinbutton').value).toBe('12.5');
+      expect(amountIn(openLine('Test 24-0-11 Bag')).value).toBe('12.5');
       await analyzeAndComplete();
       expect(completeCalls()[0].body.products.map((p) => p.productId)).toEqual([P_NUTRA, P_BAG24]);
     });
@@ -370,10 +370,10 @@ describe('the rooted tick', () => {
     test('a line the technician added and then removed stays removed (and is not offered again)', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-      fireEvent.click(within(bagRow()[0]).getByRole('button', { name: 'Didn’t use' }));
-      expect(bagRow()).toHaveLength(0);
+      tapProduct('Test 24-0-11 Bag');
+      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
       await tickIt();
-      expect(bagRow()).toHaveLength(0);
+      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
     });
 
     test('a re-read that could not check the sod record releases nothing: the line stays in the held group', async () => {
@@ -530,9 +530,9 @@ describe('the rooted tick', () => {
     test('a row the technician changed himself stays as he left it', async () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), context(AFTER, { items: [item(P_BAG24, 'Test 24-0-11 Bag')] }));
       const nutra = () => openLine('Test Nutra Mix');
-      fireEvent.change(within(nutra()).getByRole('spinbutton'), { target: { value: '22' } });
+      fireEvent.change(amountIn(nutra()), { target: { value: '22' } });
       await tickIt();
-      expect(within(nutra()).getByRole('spinbutton').value).toBe('22');
+      expect(amountIn(nutra()).value).toBe('22');
     });
   });
 

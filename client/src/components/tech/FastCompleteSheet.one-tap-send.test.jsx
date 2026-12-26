@@ -15,6 +15,7 @@ vi.mock('./TechServicePhotosModal', () => ({
 }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { sizedForMethod } from '../../lib/fast-complete-dosage';
 import { buildVisitFooterConfig, hydrateProductRowsFromUndo, shouldShowRecoveredCompletion } from './fastCompleteOneTap';
 import { rowAmountText } from './FastCompleteProductSizing';
 import { putFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
@@ -393,6 +394,19 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(restored({ sprayedGallons: 1.5 })).toMatchObject({ sprayedGallons: 1.5, gallonsOther: false, mixRate: '0.8' });
     expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
     expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
+  });
+
+  test('Undo brings back a typed spray amount as typed, so the house rate is not sent beside it', () => {
+    const restored = (rateInput) => hydrateProductRowsFromUndo(
+      [{ productId: 'taurus', name: 'Taurus SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', plannedGallons: 0.75, rateAutoSized: true, takesFeet: true }],
+      { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 0.45, amountUnit: 'fl_oz' }],
+        autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput }] } },
+    )[0];
+    expect(restored('')).toMatchObject({ amountTyped: true, rateInput: '', totalAmount: '0.45', plannedGallons: null, rateAutoSized: false, tapGallons: true });
+    // A change of How keeps it.
+    expect(sizedForMethod(restored(''), {}, 'spot_treatment').totalAmount).toBe('0.45');
+    expect(restored('0.4')).toMatchObject({ amountTyped: false, plannedGallons: 0.75 });
+    expect(restored(null).amountTyped).toBe(false);
   });
 
   test('Undo brings back bait saved in pounds as pounds, and bait saved in blocks as blocks', () => {

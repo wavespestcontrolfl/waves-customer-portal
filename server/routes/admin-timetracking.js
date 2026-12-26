@@ -31,6 +31,7 @@ const {
 const { etParts, etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const { dateOnlyString } = require('../utils/date-only');
+const { sendCharts } = require('../services/chart-window');
 const {
   addStaffWorkDays,
   staffWorkDate,
@@ -468,6 +469,9 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     next(err);
   }
 });
+
+// GET /charts: the office's charts on the Staff dashboard. Money and hours of the whole team, so never a technician's.
+router.get('/charts', requireAdmin, sendCharts('6m', (period) => require('../services/staff-charts').staffCharts(period)));
 
 // ---------------------------------------------------------------------------
 // GET /entries — paginated entries with filters
