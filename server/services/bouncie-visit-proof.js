@@ -30,8 +30,9 @@ const MAX_VISITS = 10;
 const MATCH_RADIUS_METERS = 175;
 const AGREEMENT_TOLERANCE_MINUTES = 15;
 const STOP_MAX_GAP_METERS = 150;
-// The truck moved along the same street and parked again: still one time there.
-const SAME_TIME_THERE_MS = 10 * 60 * 1000;
+// The truck moved along the same street and parked again: still one time there. Long enough to re-park, too short to
+// drive off and come back.
+const REPARK_MS = 3 * 60 * 1000;
 
 function resolveVisitPin(visit) {
   const visitPin = usablePin(visit.visit_lat, visit.visit_lng);
@@ -217,8 +218,9 @@ function timesAtPin(trips, pin) {
     const gap = next ? distanceMeters(trip.endLat, trip.endLng, next.startLat, next.startLng) : null;
     const endMs = gap !== null && gap <= STOP_MAX_GAP_METERS ? next.startMs : null;
     const last = times[times.length - 1];
-    if (last?.endMs && trip.endMs - last.endMs <= SAME_TIME_THERE_MS) last.endMs = endMs;
-    else times.push({ startMs: trip.endMs, endMs });
+    // One trip from this door to this door, never past another stop.
+    if (last?.endMs && last.trip === i - 1 && trip.endMs - last.endMs <= REPARK_MS) Object.assign(last, { endMs, trip: i });
+    else times.push({ startMs: trip.endMs, endMs, trip: i });
   });
   return times;
 }
