@@ -55,6 +55,57 @@ test.each([
   expect(book(669, agent(said))).toEqual({ price: 669, source: 'transcript', officeNote });
 });
 
+// Owner 2026-12-26 "fix gaps": a fee the customer was excused from is never marked. Marked only when the total is said to hold
+// the fee and nobody says anything unclear about the price after that.
+test.each([
+  ['the total plus the fee, then skipped', 'Agent: It is $669 plus the $75 same-day fee. We can skip the fee today.\nCaller: Okay.'],
+  ['the total plus the fee, nothing after', 'Agent: It is $669 plus the $75 same-day fee.\nCaller: Okay.'],
+  ['the fee on top of the total', 'Agent: The same-day fee is $75 on top of $669.\nCaller: Okay.'],
+  ['"with a $75 fee" may mean added', "Agent: It's $669 with a $75 same-day fee.\nCaller: Okay."],
+  ['the fee, then a total that may or may not hold it', "Agent: The same-day fee is $75. It's $669.\nCaller: Okay."],
+  ['included, then skipped by name', "Agent: It's $669 with the same-day fee. We can skip the fee today.\nCaller: Okay."],
+  ['included, then skipped a sentence later', "Agent: It's $669 with the same-day fee. Let me see. We can skip that today.\nCaller: Okay."],
+  ['included, then skipped in the next turn', "Agent: It's $669 with the same-day fee.\nCaller: Oh.\nAgent: Tell you what. Forget about that today.\nCaller: Okay."],
+  ['included, then skipped much later', "Agent: It's $669 with the same-day fee.\nCaller: Okay.\nAgent: Great.\nCaller: Thanks.\nAgent: You know, I'll knock the fee off.\nCaller: Okay."],
+  ['skipped as a question', "Agent: It's $669 with the same-day fee. How about we skip that?\nCaller: Okay."],
+  ['skipped before the total', "Agent: We can skip the fee today. It's $669 with the same-day fee.\nCaller: Okay."],
+  ['the customer asks to drop it and staff say yes', "Agent: It's $594 plus $75 for same day, so $669 total.\nCaller: Can you drop that?\nAgent: Sure."],
+  ['the customer says they do not owe it', "Agent: It's $594 plus $75 for same day, so $669 total.\nCaller: I was told members don't pay that.\nAgent: You're right, my mistake."],
+  ['dropped, then the total said again', "Agent: It's $594 plus $75 for same day, so $669 total.\nCaller: Can you drop that?\nAgent: Sure.\nCaller: Thanks.\nAgent: So it's $669 with the same-day fee."],
+  ['skipped long after the price was agreed', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: That is the total.\nCaller: Actually, can we skip that?\nAgent: Sure."],
+  ['said to be extra after all', "Agent: It is $669 with the same-day fee.\nCaller: Is that extra?\nAgent: Yes, that is extra."],
+  ['staff add it again', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: That is $669 and the $75 same-day fee."],
+  ['the customer asks if it is in there', "Agent: It is $669 with the same-day fee.\nCaller: Does that include the same-day fee?\nAgent: No."],
+  ['taken off with everyday words', "Agent: It is $669 with the same-day fee. We will remove that charge.\nCaller: Okay."],
+  ['taken off with "that" alone', "Agent: It is $669 with the same-day fee. We will remove that.\nCaller: Okay."],
+  ['all three amounts, but on top', "Agent: It is $594 for removal. The same-day fee is $75 on top of $669.\nCaller: Okay."],
+  ['all three amounts, then plus the fee', "Agent: It's $594 and $75 for same day, so $669 plus the same-day fee.\nCaller: Okay."],
+  ['a new price with no dollar sign', "Agent: It's $669 with the same-day fee.\nCaller: Hmm.\nAgent: Actually, how about 550?\nCaller: Okay."],
+  ['the customer names a price with no dollar sign', "Agent: It's $669 with the same-day fee.\nCaller: Could you do 600\nAgent: Sure."],
+  ['the customer settles on the list price', "Agent: It's $669 with the same-day fee.\nCaller: Let's do $594.\nAgent: That works."],
+  ['a counteroffer with a comma after it', "Agent: It's $669 with the same-day fee.\nCaller: Can you do 600, please?\nAgent: That works."],
+  ['a counteroffer with more words after it', "Agent: It's $669 with the same-day fee.\nCaller: I can do 600 I guess\nAgent: Sure."],
+  ['a new price', "Agent: It's $669 with the same-day fee.\nCaller: Hmm.\nAgent: How about $550?\nCaller: Okay."],
+  ['the list price said last', "Agent: It's $669 with the same-day fee.\nCaller: Hmm.\nAgent: It's $594 today.\nCaller: Okay."],
+])('$669 agreed, and the fee may not be in it: %s', (_, transcript) => {
+  expect(book(669, transcript)).toEqual({ price: 669, source: 'transcript', officeNote: ASK_OFFICE });
+});
+
+test('$75 for something else is not the same-day fee', () => {
+  expect(book(274, agent("It's $199. Plus $75 for the cleanup. So $274 today."), { serviceType: 'Dead Rodent Removal' })).toEqual({ price: 274, source: 'transcript', officeNote: ASK_OFFICE });
+});
+
+test.each([
+  ['the customer repeats the total', "Agent: It's $594 plus $75 for same day, so $669.\nCaller: Okay, $669 is fine, let's do it.\nAgent: Perfect. We will see you at five."],
+  ['times and an address after it', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: We will see you at 5.\nCaller: That works, see you at 5:30 pm.\nAgent: 2401 Cedar Lane, right?\nCaller: No, 410 Cedar Lane. My number is 239-555-0188."],
+  ['staff say it again', "Agent: It's $594 plus $75 for same day, so $669.\nCaller: Okay.\nAgent: That's $669 with the same-day fee."],
+  ['staff ask if the price is good', "Agent: It's $669 including the $75 same-day fee. Does that price work for you?\nCaller: Yes, that sounds good."],
+  ['the pieces said over two turns', "Agent: It's $594.\nCaller: Okay.\nAgent: Plus $75 for same day. That's $669.\nCaller: That works."],
+  ...['That works for me.', "That'll be fine, thank you.", "Yes please, let's book it.", 'Okay then, $669 works.', "That's great, sir."].map((yes) => [yes, `Agent: It is $669 with the same-day fee.\nCaller: ${yes}\nAgent: Perfect.`]),
+])('a plain yes keeps the mark: %s', (_, transcript) => {
+  expect(book(669, transcript)).toEqual({ price: 669, source: 'transcript', visitFields: { same_day_fee: 75 } });
+});
+
 test.each([
   ['nobody said it', 594, 'Agent: It is $594 and we can come today.\nCaller: Great.'],
   ['only the caller asked about it', 669, 'Caller: Is there a $75 same-day fee?\nAgent: Let me check on that for you.'],
@@ -119,4 +170,13 @@ test('the booking writes all three: the total, the fee, and the office note, and
   // internal_notes comes after the customer's own notes and before booking_source in the row.
   expect(src).toMatch(/internal_notes: \[(?:(?!\n {17}\S)[\s\S])*bookedPriceInfo\.officeNote/);
   expect(src.match(/bookedPriceInfo\.officeNote/g)).toHaveLength(1);
+});
+
+test('a visit staff typed in gets the note in the booking transaction, matched to the call or booked from it', () => {
+  const src = require('node:fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
+  const callAt = String.raw`\{ call, startedAt: callStartedAt\(call\) \}\);`;
+  expect(src).toMatch(new RegExp(String.raw`if \(!stamped\) \{(?:(?!if \(attachable\.ambiguous)[\s\S])*const primaryRow = await noteFeeOnStaffVisit\(trx, await addRenterNoteToVisit\(trx, stamped, [^;]*${callAt}`));
+  // A visit staff booked from the call itself already names the call, so the call finds it as its own.
+  expect(src).toMatch(new RegExp(String.raw`primaryRow = await noteFeeOnStaffVisit\(trx, await addRenterNoteToVisit\(trx, await appendExcludedAccessNoteOnReusedRow\(trx, primaryRow, [^;]*${callAt}`));
+  expect(src.match(/noteFeeOnStaffVisit\(/g)).toHaveLength(2);
 });

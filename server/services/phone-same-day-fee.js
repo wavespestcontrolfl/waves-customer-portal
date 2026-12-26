@@ -12,25 +12,46 @@ const { speakersKnown } = require('./call-renter-booking');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
-const FEE_NAMED_RE = /\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge)/i;
-const FEE_AMOUNT_RE = /(?<![\d.,])75(?:\.00)?(?!\d|[.,]\d)|\bseventy[- ]?five\b/i;
+const FEE_NAMED_RE = /\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge)|\bfees?\b/i;
+const FEE_AMOUNT_RE = /(?<![\d.,])75(?:\.00)?(?!\d|[.,]\d)/;
 const FEE_REASON_RE = /\b(?:same[- ]day|emergency)\b|^(?=.*\btoday\b)(?=.*\b(?:extra|additional|plus)\b)/i;
 const namesFee = (text) => FEE_NAMED_RE.test(text) || (FEE_AMOUNT_RE.test(text) && FEE_REASON_RE.test(text));
+const PRICE_TALK_RE = /\$|\b(?:fees?|charg\w*|surcharge|extra|additional|same[- ]day|emergency|prices?|cost\w*|total|75|hundred|dollars?|bucks)\b/i;
+// A price said with no dollar sign. A house number has a street name after it, a phone number more digits.
+const BARE_PRICE_RE = /(?<![\d,.-])\d{3}(?:\.\d\d)?(?!\d|-|[.,]\d|\s+(?:\d|[A-Z][a-z]))/;
+const talksPrice = (text) => PRICE_TALK_RE.test(text) || BARE_PRICE_RE.test(text);
+const POINTS_BACK_RE = /\b(?:that|this|it)\b/i;
+// The only ways to say the $75 is the same-day fee, that a total includes it, and that a total is what it adds up to.
+const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
+const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
+const ADDS_RE = /\b(?:plus|extra|additional|add\w*|top)\b/i;
+const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:it|that)) \$?\d/i;
 // Staff said the fee is charged when the sentence is made of these words only. One that says anything more ("won't",
 // "without", another job) may be about not charging it.
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
-  will would the a an our your total price comes makes altogether bringing to with including includes included for removal removing remove
+  will would the a an our your total price comes makes altogether bringing to with including includes included for removal
   sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding on top of
   same day same-day emergency service today dollar dollars bucks seventy five seventy-five if you want need us get come coming out since because
   this also`.split(/\s+/));
+// What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
+const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today".split(' '));
+// All that may be said about the price once the total is given: agreeing, asking whether it works, saying it again, booking it.
+const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
+  and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
+  me us that'll then please absolutely definitely awesome correct sir ma'am`.split(/\s+/));
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
 const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => cents(n.replace(/,/g, '')));
 
-function staffSentences(transcript) {
-  return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).filter((turn) => /^agent$/i.test(turn.label))
-    .flatMap((turn) => turn.text.replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').split(/(?<=[.?!])\s+|\n+/));
+// "at 5", "at 5:30 pm": a time of day, which is not an amount.
+const CLOCK_RE = /\b(?:at|by|around) (?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)/gi;
+
+// Every sentence of the call in order, with who said it.
+function sentencesOf(transcript) {
+  return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
+    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(CLOCK_RE, '').split(/(?<=[.?!])\s+|\n+/)
+    .map((said) => ({ text: said, staff: /^agent$/i.test(label) })));
 }
 
 // The list price in cents when `price` is that plus the fee, else null.
@@ -43,37 +64,89 @@ function listPriceUnderFee(price, serviceKey) {
   return list.find((amount) => amount === price - cents(SAME_DAY_FEE)) ?? null;
 }
 
-// Staff said this total and the fee together: in one sentence ("it's $594 plus $75 for same day, so $669"), or in two where the
-// second gives the total or says what it includes. What they said next does not point back at it ("we can skip that"), every
-// other time they named the fee was as plain, and nothing was about waiving.
-function feeInPrice(price, serviceKey, staff) {
-  const list = listPriceUnderFee(price, serviceKey);
-  if (list === null || staff.some((text) => /\bwaiv/i.test(text))) return false;
-  const plain = (text) => (text.toLowerCase().match(/[a-z][a-z'-]*/g) || []).every((word) => PLAIN_WORDS.has(word))
-    && amountsIn(text).every((amount) => [list, cents(SAME_DAY_FEE), price].includes(amount));
-  const hasTotal = (text = '') => amountsIn(text).includes(price);
-  const pointsBack = (text = '') => /\b(?:that|this|it)\b/i.test(text) && !/\?\s*$/.test(text) && !(plain(text) && hasTotal(text));
-  const together = (first, second = '') => plain(first) && plain(second)
-    && ((namesFee(first) && hasTotal(second)) || (hasTotal(first) && namesFee(second) && /\binclud/i.test(second)));
-  return staff.filter(namesFee).every(plain) && staff.some((text, i) => (
-    (plain(text) && namesFee(text) && hasTotal(text) && !pointsBack(staff[i + 1])) || (together(text, staff[i + 1]) && !pointsBack(staff[i + 2]))));
+const madeOf = (words, text, amounts) => (text.toLowerCase().match(/[a-z][a-z'-]*/g) || []).every((word) => words.has(word))
+  && amountsIn(text).every((amount) => amounts.includes(amount));
+
+// One to three staff sentences in a row that say the total holds the fee: "$594 plus $75 for same day, so $669", "$669
+// including the same-day fee", or "the same-day fee is $75, bringing that to $669". "$669 plus $75" says no such thing.
+const saysIncluded = (text) => INCLUDES_FEE_RE.test(text) && !ADDS_RE.test(text);
+function saysTotalHoldsFee(run, [list, fee, price]) {
+  const said = run.map((one) => one.text).join(' ');
+  const amounts = amountsIn(said).join();
+  const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
+  const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
+  if (sum && FEE_75_RE.test(said) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
+  return saysIncluded(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
 }
+
+// A sentence after the total was given that leaves no doubt the fee is still in it. Staff name the fee, or anything added, only
+// to say again that the total holds it; the customer does neither, and asks nothing about the price. No other price is said.
+function leavesItIn(one, amounts) {
+  const { text, staff } = one;
+  if (!talksPrice(text) && !POINTS_BACK_RE.test(text)) return true;
+  if (!staff && /\?\s*$/.test(text)) return false;
+  const [, fee, price] = amounts;
+  if (!namesFee(text) && !ADDS_RE.test(text)) return madeOf(AGREED_WORDS, text, [price]);
+  return staff && madeOf(PLAIN_WORDS, text, amounts) && (saysTotalHoldsFee([one], amounts) || (saysIncluded(text) && amountsIn(text).every((amount) => amount === fee)));
+}
+
+// Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
+function feeInPrice(price, serviceKey, sentences) {
+  const list = listPriceUnderFee(price, serviceKey);
+  const staff = sentences.filter((one) => one.staff);
+  if (list === null || staff.some((one) => /\bwaiv/i.test(one.text))) return false;
+  const amounts = [list, cents(SAME_DAY_FEE), price];
+  const plain = (one) => madeOf(PLAIN_WORDS, one.text, amounts);
+  if (!staff.filter((one) => namesFee(one.text)).every(plain)) return false;
+  const run = staff.flatMap((_, i) => [1, 2, 3].map((length) => staff.slice(i, i + length)))
+    .find((some) => some.every(plain) && saysTotalHoldsFee(some, amounts));
+  return Boolean(run) && sentences.slice(sentences.indexOf(run[0])).every((one) => run.includes(one) || leavesItIn(one, amounts));
+}
+
+const savedAt = (price) => (price == null ? 'This visit has no price yet' : `This visit is saved at ${dollars(price)}`);
+const CHECK_THE_CALL = 'Check the call. Add the fee only if the customer agreed to it before booking and the price does not already include it, and never on a free recheck.';
 
 /** The price a phone booking is saved with, unchanged, plus `visitFields` for the visit row or `officeNote` for its internal note. */
 function phoneSameDayPrice(priceInfo, { serviceType, scheduledDate, callAt, transcript, outbound = false }) {
   const serviceKey = deadRodentKeyForText(serviceType || '');
   if (!serviceKey || !callAt || dateOnlyString(scheduledDate) !== etDateString(new Date(callAt))) return priceInfo;
-  const staff = staffSentences(transcript);
+  const sentences = sentencesOf(transcript);
   // Which words are staff's matters, so the speaker labels must be ones the other call booking rules would trust.
   const known = speakersKnown({ transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), callDirection: outbound ? 'outbound' : 'inbound', transcript });
-  if (known && priceInfo.source === 'transcript' && feeInPrice(cents(priceInfo.price), serviceKey, staff)) {
+  if (known && priceInfo.source === 'transcript' && feeInPrice(cents(priceInfo.price), serviceKey, sentences)) {
     return { ...priceInfo, visitFields: { same_day_fee: SAME_DAY_FEE } };
   }
-  const saved = priceInfo.price > 0 ? `This visit is saved at ${dollars(priceInfo.price)}` : 'This visit has no price yet';
   return {
     ...priceInfo,
-    officeNote: `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee was not confirmed from the call. ${saved}, and nothing was added. Check the call. Add the fee only if the customer agreed to it before booking and the price does not already include it, and never on a free recheck.`,
+    officeNote: `Same-day dead rodent job: the $${SAME_DAY_FEE} same-day fee was not confirmed from the call. ${savedAt(priceInfo.price)}, and nothing was added. ${CHECK_THE_CALL}`,
   };
 }
 
-module.exports = { phoneSameDayPrice };
+const ALREADY_BOOKED_LEAD = `This same-day dead rodent job was already on the schedule when its call was read: the $${SAME_DAY_FEE} same-day fee may be missing.`;
+
+/**
+ * The call belongs to a visit it did not book, one staff typed in themselves: the office gets a note, once, and the visit keeps
+ * its price. One statement, so what it checks and the price it quotes are the visit's as saved, whoever edited it meanwhile. A
+ * visit typed in before the day of the call is not a same-day job.
+ */
+async function noteFeeOnStaffVisit(trx, row, { call, startedAt }) {
+  const callAt = startedAt || call.created_at;
+  // Lazy: that module loads the database, which the price rules above do without.
+  const { TERMINAL_BOOKING_STATUSES } = require('./call-realtor-buyer');
+  const ours = row?.booking_source !== 'phone_call' && (!row?.source_call_log_id || String(row.source_call_log_id) === String(call.id));
+  if (!ours || !callAt || !deadRodentKeyForText(row?.service_type || '')) return row;
+  const callDay = etDateString(new Date(callAt));
+  const [updated] = await trx('scheduled_services').where({ id: row.id, scheduled_date: callDay, service_type: row.service_type })
+    .whereNull('same_day_fee').whereNotIn('status', [...TERMINAL_BOOKING_STATUSES])
+    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date = ?::date", [callDay])
+    .whereRaw("position(? in COALESCE(internal_notes, '')) = 0", [ALREADY_BOOKED_LEAD])
+    .update({
+      internal_notes: trx.raw(`CONCAT_WS(' ', NULLIF(BTRIM(internal_notes), ''), ?::text,
+        COALESCE('This visit is saved at $' || to_char(estimated_price, 'FM999999990.00'), 'This visit has no price yet') || ', and the app added nothing.', ?::text)`, [ALREADY_BOOKED_LEAD, CHECK_THE_CALL]),
+      updated_at: new Date(),
+    })
+    .returning('*');
+  return updated || row;
+}
+
+module.exports = { phoneSameDayPrice, noteFeeOnStaffVisit };
