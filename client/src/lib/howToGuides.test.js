@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { HOW_TO_GUIDE_LINKS, howToGuideText } from "./howToGuides";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, libraryLinkClause, staticLinkPresent } from "./composerLinks";
 import emailSeed from "../../../server/models/migrations/20261120200000_seed_how_to_guide_email_templates";
+import alertStep from "../../../server/models/migrations/20261226170000_alert_guide_emails_turn_on";
 
 const guide = (key) => HOW_TO_GUIDE_LINKS.find((link) => link.key === `howto:${key}`);
 const insert = (body, link) => appendStaticLinkClause(body, { url: link.url, clause: libraryLinkClause(link), guide: link });
@@ -31,10 +32,10 @@ describe("how-to guide rows", () => {
     for (const link of HOW_TO_GUIDE_LINKS) {
       const emailed = emailSeed.GUIDES.find((g) => `howto:${g.key}` === link.key);
       expect(emailed.title).toBe(link.title);
-      expect(emailed.after).toBe(link.after);
+      expect(emailed.after && alertStep.swapNew(emailed.after)).toBe(link.after);
       // The pasted "get the app" step holds the store links; the email has a button.
       const from = link.key === "howto:get_app" ? 1 : 0;
-      expect(emailed.steps.slice(from)).toEqual(link.steps.slice(from));
+      expect(emailed.steps.map(alertStep.swapNew).slice(from)).toEqual(link.steps.slice(from));
       expect(link.url).toBe(`portal.wavespestcontrol.com/login?next=${encodeURIComponent(emailed.path)}`);
     }
   });

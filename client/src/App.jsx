@@ -749,22 +749,16 @@ export function ProtectedRoute({ children }) {
           <img
             src="/waves-logo.png"
             alt="Waves"
-            style={{ height: 64, display: 'block', margin: '0 auto 14px', animation: 'portalPulse 1.4s ease infinite' }}
+            style={{ height: 64, display: 'block', margin: '0 auto 14px' }}
           />
-          <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Loading your portal</div>
+          <div style={{ fontSize: 17, fontWeight: 700, fontFamily: FONTS.heading }}>Opening your account</div>
           {/* Headline + logo only on a normal (fast) load — but while useAuth
               retries a transient failure, still tell the customer what's
               happening instead of an indefinite generic check. */}
           {error && (
-            <p style={{ fontSize: 14, color: '#475569', margin: '6px 0 0', lineHeight: 1.45 }}>{error}</p>
+            <p style={{ fontSize: 16, color: '#475569', margin: '6px 0 0', lineHeight: 1.45 }}>{error}</p>
           )}
         </div>
-        <style>{`
-          @keyframes portalPulse {
-            0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.04); opacity: 0.76; }
-          }
-        `}</style>
       </div>
     );
   }

@@ -48,7 +48,7 @@ afterEach(cleanup);
 
 it('offers App on both reminder rows and saves each existing channel field', async () => {
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText('Connected to your Waves app.');
+  await screen.findByText('Your Waves app is connected.');
   for (const select of [reminder72(), reminder24()]) {
     expect(within(select).getByRole('option', { name: 'App', exact: true })).toBeEnabled();
     expect(within(select).queryByRole('option', { name: 'App first' })).not.toBeInTheDocument();
@@ -136,16 +136,17 @@ it('keeps a stored App report choice visible without offering a new App choice o
 it('scopes the visit App shortcut away from billing without enabling a muted category or text/email', async () => {
   prefs.serviceReminder72h = false;
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText('Connected to your Waves app.');
+  const more = await screen.findByRole('button', { name: 'More settings' });
   expect(screen.queryByRole('button', { name: 'Use app for visit updates' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Manage app notification settings' }));
+  fireEvent.click(more);
   expect(api.updateNotificationPrefs).not.toHaveBeenCalled();
   expect(screen.queryByRole('switch', { name: 'App notifications for my account' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Turn on app notifications' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument();
   const shortcut = await screen.findByRole('button', { name: 'Use app for visit updates' });
   await waitFor(() => expect(shortcut).toBeEnabled());
   fireEvent.click(shortcut);
   await waitFor(() => expect(reminder24()).toHaveValue('push'));
+  expect(screen.queryByRole('button', { name: 'Use app for visit updates' })).not.toBeInTheDocument();
   expect(api.updateNotificationPrefs).toHaveBeenCalledWith({
     appointmentConfirmationChannel: 'push', serviceReminder72hChannel: 'push', serviceReminder24hChannel: 'push',
     enRouteChannel: 'push', techArrivedChannel: 'push', serviceCompleteChannel: 'push', requestChannel: 'push',
@@ -416,26 +417,25 @@ it('a rejected receipt-text opt-in leaves the existing opt-out visible', async (
 it('requires a fresh connected app before selecting App for reminders', async () => {
   api.getCustomerPushStatus.mockResolvedValue({ available: true, enabled: true, registered: true, fresh: false });
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText(/Open the app to refresh its connection/);
+  await screen.findByText('Open the Waves app to refresh its connection.');
+  fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
   expect(within(reminder72()).getByRole('option', { name: 'App', exact: true })).toBeDisabled();
   expect(within(reminder24()).getByRole('option', { name: 'App', exact: true })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Use app for visit updates' })).toBeDisabled();
 });
 
-it('keeps an all-devices off control under Delivery details', async () => {
+it('keeps the all-phones off control under More settings', async () => {
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText('Connected to your Waves app.');
-  fireEvent.click(screen.getByRole('button', { name: 'Manage app notification settings' }));
-  fireEvent.click(screen.getByText('Delivery details'));
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off app notifications on all devices' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'More settings' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Turn off on all phones' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledWith({ pushEnabled: false }));
 });
 
 it('offers a way back on when app notifications were turned off for the account', async () => {
   prefs.pushEnabled = false;
   render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText('App notifications are off.');
-  fireEvent.click(screen.getByRole('button', { name: 'Turn on app notifications' }));
+  await screen.findByText('App alerts are off on all phones');
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledWith({ pushEnabled: true }));
 });
 
