@@ -373,8 +373,7 @@ export default function SettingsPage() {
       <AdminCommandHeader
         variant="workspace"
         title="Settings"
-        icon={SettingsIcon}
-        swipe
+        icon={SettingsIcon} swipe
         sections={visibleGroups}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {

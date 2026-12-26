@@ -984,8 +984,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
         <SettingsCard
           open={settingsOpen}
           onToggle={() => setSettingsOpen((v) => !v)}
-          draft={settingsDraft}
-          unsaved={JSON.stringify(settingsDraft) !== JSON.stringify(settingsDraftFrom(config))}
+          draft={settingsDraft} unsaved={JSON.stringify(settingsDraft) !== JSON.stringify(settingsDraftFrom(config))}
           onDraft={(key, value) => setSettingsDraft((prev) => ({ ...prev, [key]: value }))}
           saving={savingSettings}
           disabled={sending}

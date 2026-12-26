@@ -119,10 +119,8 @@ export default function AdminPriceChangePage() {
     setPreview(null);
     setResult(null);
     try {
-      const data = await adminFetch("/admin/price-change/preview", {
-        method: "POST",
-        body: JSON.stringify({ locationId: locationId || undefined, increase }),
-      });
+      const data = await adminFetch("/admin/price-change/preview",
+        { method: "POST", body: JSON.stringify({ locationId: locationId || undefined, increase }) });
       if (previewSeq.current === requestId) {
         setPreview({ ...data, locationId, increase, effectiveDate });
       }

@@ -137,9 +137,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
     effectiveDate: today,
     kind: "w2",
     hourlyWage: tech.payRate != null ? plain(tech.payRate) : "",
-    imputedHourlyRate: "",
-    vehicleEquipmentId: "",
-    note: "",
+    imputedHourlyRate: "", vehicleEquipmentId: "", note: "",
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);

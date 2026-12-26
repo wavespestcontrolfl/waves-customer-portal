@@ -512,8 +512,7 @@ function GeoGridTab() {
           <Button onClick={openKwEditor} title="Edit the tracked keywords">
             Keywords
           </Button>
-          <Select
-            data-swipe-free
+          <Select data-swipe-free
             className="!w-auto"
             value={scanGridSize}
             onChange={(e) => setScanGridSize(Number(e.target.value))}
@@ -3230,8 +3229,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
           {loading ? "Loading…" : "Search"}
         </Button>
-        <Select
-          data-swipe-free
+        <Select data-swipe-free
           className="!w-auto" aria-label="State"
           value={stateFilter}
           onChange={(e) => {

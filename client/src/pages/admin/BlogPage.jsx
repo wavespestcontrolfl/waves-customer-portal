@@ -602,8 +602,7 @@ function BlogPage() {
     <div>
       <AdminCommandHeader
         title="Blog"
-        icon={Newspaper}
-        swipe
+        icon={Newspaper} swipe
         sections={TABS}
         activeKey={tab}
         onSectionChange={setTab}
