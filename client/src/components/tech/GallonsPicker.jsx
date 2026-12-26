@@ -1,7 +1,8 @@
 // client/src/components/tech/GallonsPicker.jsx
 //
 // "How many gallons did you spray?": the one gallons question on the Complete sheets (the lawn weed mix and a sprayed product on the
-// pest sheet). The gallons start empty and are never carried over from another visit. `onChange` gets `{ sprayedGallons, gallonsOther }`.
+// pest sheet). The gallons start empty, or at the whole lawn's on the lawn
+// sheet, and are never carried over from another visit. `onChange` gets `{ sprayedGallons, gallonsOther }`.
 import React, { useId } from 'react';
 import { Input } from '../ui';
 import { Chip } from './FastCompleteParts';

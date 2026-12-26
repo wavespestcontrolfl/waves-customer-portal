@@ -168,25 +168,16 @@ function unreadableAt(placeId, row, { weedMix, chinch }) {
   return false;
 }
 
-/**
- * The place a row starts on when the tech has not tapped one: the lawn's single known trouble area of the row's type
- * whose place is not held for the row (`problems` = the holds; a yearly limit is a warning, never a hold). Two or more
- * known places of that type, or none, leave the choice to the tech. One place only: the tech taps more chips to add others.
- */
-export function defaultPlaceFor(row, { areas, problems }) {
-  const type = troubleTypeOfRow(row);
-  if (!type) return '';
-  const here = areas.known.filter((area) => area.type === type && !problems[area.place]);
-  const places = [...new Set(here.map((area) => area.place))];
-  return places.length === 1 ? places[0] : '';
-}
+/** The last day a known trouble area of the type was treated ('YYYY-MM-DD'), or null. */
+export const lastTreatedOfType = (areas, type) => (areas?.known || []).filter((area) => area.type === type && area.lastTreatedOn)
+  .map((area) => String(area.lastTreatedOn).slice(0, 10)).sort().pop() || null;
 
 /** The known areas of a type, for ordering a row's choices (a known place first). */
 export const knownPlacesOfType = (areas, type) => new Set(areas.known.filter((area) => area.type === type).map((area) => area.place));
 
 /**
- * What a row's places are, given the tech's own taps (`chosen`: a list of place ids; '' when not touched): the taps, else the one
- * default (a list, even an empty one, is the tech's own choice and takes no default). One spray on several places is one row. The row's `placeRule` says the server asks for a place; `places` is [] and `place`
+ * What a row's places are: the tech's own taps (`chosen`: a list of place ids) and nothing else, so the record never names a side
+ * nobody tapped (owner 2026-12-26). One spray on several places is one row. The row's `placeRule` says the server asks for a place; `places` is [] and `place`
  * ('' ) while it is missing. `place` is the FIRST place (what the sheet's one-place readers still use).
  */
 export function withPlace(row, { areas, chosen, weedMix, chinch, weedRows, takeAll = null, takeAllPlaces = null }) {
@@ -202,12 +193,9 @@ function placed(row, { areas, chosen, weedMix, chinch, weedRows, takeAllPlaces }
   const problems = placeProblems(row, { areas, weedMix, chinch, weedRows, takeAllPlaces });
   // The holds are the problems that are not a yearly limit; they alone close a chip and hold Complete.
   const holds = Object.fromEntries(Object.entries(problems).map(([id, reason]) => [id, reason && heldAt(id, row, { areas, takeAllPlaces }) ? reason : null]));
-  // The tapped places, in the closed list's own order (a stable order for the first place and the payload), each once. A list (even an
-  // empty one: the tech un-tapped every chip) is the tech's own choice and keeps the default away; '' or nothing is "not touched yet".
+  // The tapped places, in the closed list's own order (a stable order for the first place and the payload), each once.
   const tapped = new Set([].concat(chosen || []));
-  const picked = areas.places.map((place) => place.id).filter((id) => tapped.has(id));
-  const defaulted = picked.length || Array.isArray(chosen) ? '' : defaultPlaceFor(row, { areas, problems: holds });
-  const places = picked.length ? picked : (defaulted ? [defaulted] : []);
+  const places = areas.places.map((place) => place.id).filter((id) => tapped.has(id));
   const place = places[0] || '';
   const heldAtPlaces = places.filter((id) => holds[id]);
   const warned = places.filter((id) => problems[id] && !holds[id]);
@@ -219,7 +207,6 @@ function placed(row, { areas, chosen, weedMix, chinch, weedRows, takeAllPlaces }
     places,
     placeProblems: problems,
     placeHolds: holds,
-    placeDefaulted: !picked.length && !!place,
     // The reason a row may not go where it is (or anywhere), for the hold under the Complete button: the first held place picked.
     placeBlock: heldAtPlaces.length ? holds[heldAtPlaces[0]] : null,
     placeBlockPlace: heldAtPlaces[0] || '',
@@ -234,30 +221,3 @@ function placed(row, { areas, chosen, weedMix, chinch, weedRows, takeAllPlaces }
 
 /** What a place chip says when it is closed, for the row. */
 export const placeLabel = (areas, id) => areas.places.find((place) => place.id === id)?.label || id;
-
-/**
- * The guide as the sheet shows it after the tech cleared known take-all areas here (`clearedPlaces`: where they were; `clearedIds`: the
- * cleared areas of `known`): a take-all card (the one that names `allowedPlaces`) drops each place that has no active take-all area left,
- * without waiting for a re-read. With no place left the card is the check-only card again (no product offered, the product held, as the
- * server builds it when no area is on file). A card the clears do not touch, and a guide with no take-all card, come back as they were (the
- * same object). The server stays authoritative.
- */
-export function withClearedTakeAll(guide, { known = [], clearedIds = [], clearedPlaces = [] } = {}) {
-  if (!guide || !clearedPlaces.length) return guide;
-  const remaining = (known || []).filter((area) => area.type === 'take_all' && !clearedIds.includes(area.id));
-  const dropped = clearedPlaces.filter((place) => !remaining.some((area) => area.place === place));
-  if (!dropped.length) return guide;
-  const cards = (guide.cards || []).map((card) => takeAllCardNow(card, dropped, remaining));
-  return cards.every((card, index) => card === guide.cards[index]) ? guide : { ...guide, cards };
-}
-
-function takeAllCardNow(card, dropped, remaining) {
-  if (!Array.isArray(card?.allowedPlaces) || !card.allowedPlaces.some((place) => dropped.includes(place))) return card;
-  const allowedPlaces = card.allowedPlaces.filter((place) => !dropped.includes(place));
-  if (allowedPlaces.length) {
-    const labels = [...new Set(allowedPlaces.map((place) => remaining.find((area) => area.place === place)?.placeLabel || place))];
-    return { ...card, allowedPlaces, note: `Take-all area on file: ${labels.join(', ')}.` };
-  }
-  const { allowedPlaces: _gone, ...rest } = card;
-  return { ...rest, productIds: [], items: [], heldProductIds: [...new Set([...(card.heldProductIds || []), ...card.productIds])], note: card.checkOnlyNote || null, actionLabel: null, dismissLabel: null };
-}

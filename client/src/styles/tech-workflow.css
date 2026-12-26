@@ -99,6 +99,8 @@
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
 }
+/* A footer clears the home bar itself; counting it twice leaves an empty strip under the button. */
+.tech-visit-dialog--fullscreen:has(.tech-visit-footer) { padding-bottom: 0; }
 .tech-visit-header {
   flex-shrink: 0;
   display: flex;
@@ -620,7 +622,8 @@
 .tech-lawn-sheet .ui-action.tech-visit-action { min-height: 44px; border: 1px solid var(--tech-lawn-btn-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-lawn-btn-bg); color: var(--tech-text); font-weight: var(--tech-lawn-btn-weight); letter-spacing: var(--tech-lawn-btn-tracking); text-transform: var(--tech-lawn-btn-transform); }
 .tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: var(--tech-muted); }
-/* "Also in this month's protocol": the window's products as one hairline list. */
+.tech-spot-treatments { margin-top: 24px; }
+/* The guide's suggestions as one hairline list. */
 .tech-spot-area { display: flex; flex-direction: column; gap: 8px; }
 .tech-weed-ask { margin: 0; }
 .tech-lawn-sheet .tech-protocol-addons { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); overflow: hidden; box-shadow: var(--tech-card-shadow); }

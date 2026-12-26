@@ -157,7 +157,7 @@ afterEach(() => {
 async function openSheet(first, ...rest) {
   contexts = [first, ...rest];
   render(<FastCompleteLawnSheet service={SERVICE} request={makeRequest()} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
 }
 
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
@@ -196,8 +196,8 @@ describe('with no newSod (older server, no hold today)', () => {
     expect(heldGroup()).toBeNull();
     expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Test Nutra Mix' })).toBeTruthy();
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    const addons = screen.getByRole('group', { name: 'Spot treatments' });
+    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
   });
 });
 
@@ -220,9 +220,9 @@ describe('whole lawn, day 5', () => {
     expect(within(held).getByText('Test 24-0-11 Bag')).toBeTruthy();
     expect(within(held).getByText(HELD_FERT)).toBeTruthy();
     // Held add-ons say so on their own line.
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
-    expect(within(addons).getByText(`${HELD_WEED} · Spot treatment`)).toBeTruthy();
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius anyway' }).textContent).toBe('Add anyway');
+    const addons = screen.getByRole('group', { name: 'Spot treatments' });
+    expect(within(addons).getByText(HELD_WEED)).toBeTruthy();
+    expect(within(addons).getByRole('button', { name: 'Add Test Celsius anyway' })).toBeTruthy();
   });
 
   test('the technician can still add a held line by hand: it becomes a row with a warning, never a block', async () => {
@@ -257,10 +257,10 @@ describe('part of the lawn', () => {
     expect(heldGroup()).toBeNull();
     expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Test Nutra Mix' }).textContent).toContain('Skip the new sod: Back left corner');
-    const addons = screen.getByRole('group', { name: 'Also in October’s protocol' });
+    const addons = screen.getByRole('group', { name: 'Spot treatments' });
     expect(within(addons).getByText(/Skip the new sod: Back left corner/)).toBeTruthy();
     // A skip note is not a hold: the plain Add button.
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
   });
 });
 
@@ -274,7 +274,7 @@ describe('the rooted tick', () => {
 
   test('day 31: the banner offers the tick; ticking sends the sod date, reads the holds again and un-holds the weed lines', async () => {
     await openSheet(context(DAY31), context(AFTER));
-    const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
+    const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
     expect(within(addons()).getByText(/Weed killer waits until the sod has been mowed twice/)).toBeTruthy();
     fireEvent.click(within(banner()).getByRole('checkbox', { name: 'Sod mowed twice and does not lift' }));
     await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
@@ -283,7 +283,7 @@ describe('the rooted tick', () => {
     expect(post.body).toEqual({ sodLaidOn: '2026-09-05' });
     // The server's re-read decides: the weed add-on is a plain Add again.
     expect(within(addons()).queryByText(/Weed killer waits/)).toBeNull();
-    expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+    expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
     expect(banner().textContent).toContain('Held: pre-emergent.');
   });
 
@@ -352,10 +352,10 @@ describe('the rooted tick', () => {
 
     test('an add-on released by the tick is a plain Add again', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
-      const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
+      const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
       expect(within(addons()).getByRole('button', { name: 'Add Test Celsius anyway' })).toBeTruthy();
       await tickIt();
-      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' }).textContent).toBe('Add');
+      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
     });
 
     test('a line the technician added with "Add anyway" before the tick stays exactly one row', async () => {
@@ -443,7 +443,7 @@ describe('the rooted tick', () => {
     // Codex round 4 on #6240.
     test('the add-ons follow the re-read too: one the refreshed plan dropped is gone, a new one is offered', async () => {
       await openSheet(context(DAY31), context(AFTER, { addOns: [addOn(P_DYLOX, 'Test Dylox'), addOn(P_DIM, 'Test Dimension Bag')] }));
-      const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
+      const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
       expect(within(addons()).queryByText('Test Celsius')).toBeTruthy();
       await tickIt();
       expect(within(addons()).queryByText('Test Celsius')).toBeNull();
@@ -638,7 +638,7 @@ describe('the October bag swap and the all-held message', () => {
       const onCompleted = vi.fn();
       contexts = [context(FLAGGED, onlyBag)];
       render(<FastCompleteLawnSheet service={SERVICE} request={makeRequest()} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={() => {}} />);
-      await screen.findByRole('heading', { name: 'Lawn assessment' });
+      await screen.findByRole('heading', { name: 'Lawn photos' });
       await analyzeAndComplete();
       await screen.findByText('The new sod record changed. Reopen the visit.');
       expect(onCompleted).not.toHaveBeenCalled();

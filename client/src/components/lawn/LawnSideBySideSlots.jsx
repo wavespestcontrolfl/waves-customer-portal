@@ -144,7 +144,7 @@ export default function LawnSideBySideSlots({
               data-testid={`lawn-shot-${shot.key}`}
               className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
             >
-              <header className="flex items-start gap-2">
+              <header className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-14 font-medium text-zinc-900">
                     {shot.label}

@@ -1,7 +1,7 @@
 // The sheet's reading of the server's places and trouble areas (GATE_LAWN_TROUBLE_AREAS, owner 2026-10-09):
 // pure functions, synthetic data. The rules live on the server; these only read its answers.
 import { describe, expect, test } from 'vitest';
-import { defaultPlaceFor, knownPlacesOfType, placeProblems, troubleAreasOf, troubleTypeOfRow, withClearedTakeAll, withPlace } from './lawn-trouble-places';
+import { knownPlacesOfType, lastTreatedOfType, placeProblems, troubleAreasOf, troubleTypeOfRow, withPlace } from './lawn-trouble-places';
 
 const PLACES = [{ id: 'front', label: 'Front' }, { id: 'back', label: 'Back' }];
 const block = (extra = {}) => ({ v: 1, places: PLACES, known: [], knownUnavailable: false, blocked: {}, ...extra });
@@ -53,11 +53,6 @@ describe('a take-all product added through Search', () => {
     expect(withPlace(fungicide, { areas, chosen: 'back' }).takeAllRow).toBeUndefined();
   });
 
-  test('its default place is the lawn\'s known take-all area, not the fungus one', () => {
-    const fungicide = row({ productId: 'T1' });
-    expect(withPlace(fungicide, { areas, chosen: '', takeAll: new Set(['t1']) }).place).toBe('back');
-    expect(withPlace(fungicide, { areas, chosen: '' }).place).toBe('front');
-  });
 });
 
 describe('placeProblems', () => {
@@ -94,43 +89,36 @@ describe('placeProblems', () => {
   });
 });
 
-describe('defaults and withPlace', () => {
+describe('withPlace', () => {
   const area = (id, place, type) => ({ id, place, type, typeLabel: type, placeLabel: place });
-  test('the single known area of the row\'s type that is open is the default; two, none or a closed one are not', () => {
-    const one = troubleAreasOf(data({ known: [area('a', 'back', 'fungus')] }));
-    expect(defaultPlaceFor(row(), { areas: one, problems: { front: null, back: null } })).toBe('back');
-    expect(defaultPlaceFor(row(), { areas: one, problems: { front: null, back: 'closed' } })).toBe('');
-    const two = troubleAreasOf(data({ known: [area('a', 'back', 'fungus'), area('b', 'front', 'fungus')] }));
-    expect(defaultPlaceFor(row(), { areas: two, problems: {} })).toBe('');
-    const other = troubleAreasOf(data({ known: [area('a', 'back', 'weeds')] }));
-    expect(defaultPlaceFor(row(), { areas: other, problems: {} })).toBe('');
-    expect(defaultPlaceFor(row({ product: { category: 'adjuvant' } }), { areas: one, problems: {} })).toBe('');
+  test('known areas: the places of a type, and the last day any of them was treated', () => {
+    const two = troubleAreasOf(data({ known: [{ ...area('a', 'back', 'fungus'), lastTreatedOn: '2026-09-12' }, { ...area('b', 'front', 'fungus'), lastTreatedOn: '2026-11-22' }, area('c', 'back', 'weeds')] }));
     expect(knownPlacesOfType(two, 'fungus')).toEqual(new Set(['back', 'front']));
+    expect(lastTreatedOfType(two, 'fungus')).toBe('2026-11-22');
+    expect(lastTreatedOfType(two, 'weeds')).toBeNull();
+    expect(lastTreatedOfType(null, 'weeds')).toBeNull();
   });
 
-  test('the tech\'s tap beats the default; a tap on a place not on the list is ignored; the row says what holds it', () => {
+  test('only the tech\'s tap picks a place, never a known area; a tap on a place not on the list is ignored; the row says what holds it', () => {
     const a = troubleAreasOf(data({ known: [area('a', 'back', 'fungus')], blocked: { p1: { front: 'closed up front' } } }));
-    const defaulted = withPlace(row(), { areas: a, chosen: '' });
-    expect(defaulted).toMatchObject({ placeRule: true, place: 'back', placeDefaulted: true, placeBlock: null, placeWarning: null, placeNowhere: null, placeLabels: { front: 'Front', back: 'Back' } });
+    expect(withPlace(row(), { areas: a, chosen: '' })).toMatchObject({ placeRule: true, place: '', places: [], placeBlock: null, placeWarning: null, placeNowhere: null, placeLabels: { front: 'Front', back: 'Back' } });
     // A yearly limit is a warning (owner 2026-10-30): the row keeps the place, nothing holds it, and the limit's words ride placeWarning.
-    expect(withPlace(row(), { areas: a, chosen: 'front' })).toMatchObject({ place: 'front', placeDefaulted: false, placeBlock: null, placeWarning: 'closed up front', placeHolds: { front: null, back: null } });
-    expect(withPlace(row(), { areas: a, chosen: 'roof' })).toMatchObject({ place: 'back', placeDefaulted: true });
+    expect(withPlace(row(), { areas: a, chosen: 'front' })).toMatchObject({ place: 'front', placeBlock: null, placeWarning: 'closed up front', placeHolds: { front: null, back: null } });
+    expect(withPlace(row(), { areas: a, chosen: 'roof' })).toMatchObject({ place: '' });
     const every = troubleAreasOf(data({ blocked: { p1: { front: 'no', back: 'no' } } }));
     // Every place limit-closed is still no hold: the tech picks where it went (the place is still asked for), with a warning.
     expect(withPlace(row(), { areas: every, chosen: '' })).toMatchObject({ place: '', placeNowhere: null, placeWarning: null });
     expect(withPlace(row(), { areas: every, chosen: 'back' })).toMatchObject({ place: 'back', placeBlock: null, placeNowhere: null, placeWarning: 'no' });
   });
 
-  test('several places on one row: the list is kept in the closed list\'s order, the first is `place`, each limit warning is named by place, a list (even empty) beats the default', () => {
+  test('several places on one row: the list is kept in the closed list\'s order, the first is `place`, each limit warning is named by place', () => {
     const a = troubleAreasOf(data({ known: [area('a', 'back', 'fungus')], blocked: { p1: { front: 'closed up front', back: 'closed at the back' } } }));
     const both = withPlace(row(), { areas: a, chosen: ['back', 'front', 'roof', 'front'] });
-    expect(both).toMatchObject({ places: ['front', 'back'], place: 'front', placeDefaulted: false, placeBlock: null, placeWarning: 'closed up front' });
+    expect(both).toMatchObject({ places: ['front', 'back'], place: 'front', placeBlock: null, placeWarning: 'closed up front' });
     expect(both.placeWarnings).toEqual([{ place: 'front', text: 'closed up front' }, { place: 'back', text: 'closed at the back' }]);
     // One place of the two with a limit: only that one is named.
     expect(withPlace(row(), { areas: troubleAreasOf(data({ blocked: { p1: { back: 'closed at the back' } } })), chosen: ['front', 'back'] }).placeWarnings).toEqual([{ place: 'back', text: 'closed at the back' }]);
-    // The default is one place; the tech un-tapping everything (an empty list) is his choice, and the row asks for a place again.
-    expect(withPlace(row(), { areas: a, chosen: '' })).toMatchObject({ places: ['back'], place: 'back', placeDefaulted: true });
-    expect(withPlace(row(), { areas: a, chosen: [] })).toMatchObject({ places: [], place: '', placeDefaulted: false, placeWarning: null, placeWarnings: [] });
+    expect(withPlace(row(), { areas: a, chosen: [] })).toMatchObject({ places: [], place: '', placeWarning: null, placeWarnings: [] });
     expect(withPlace(row(), { areas: a, chosen: ['roof'] })).toMatchObject({ places: [], place: '' });
     // The old single string still reads as a list of one.
     expect(withPlace(row(), { areas: a, chosen: 'front' })).toMatchObject({ places: ['front'], place: 'front' });
@@ -144,10 +132,6 @@ describe('defaults and withPlace', () => {
     expect(withPlace(guideRow, { areas: held, chosen: ['back'] })).toMatchObject({ placeBlock: null, placeBlockPlace: '' });
   });
 
-  test('a known place closed by a yearly limit is still the default (the limit only warns)', () => {
-    const closed = troubleAreasOf(data({ known: [area('a', 'front', 'fungus')], blocked: { p1: { front: 'closed up front' } } }));
-    expect(withPlace(row(), { areas: closed, chosen: '' })).toMatchObject({ place: 'front', placeDefaulted: true, placeBlock: null, placeWarning: 'closed up front' });
-  });
 });
 
 describe('a place whose limit read failed', () => {
@@ -243,11 +227,10 @@ describe('a chinch-ladder row is chinch when the program makes it so', () => {
   const insecticide = (id, extra = {}) => row({ productId: id, product: { category: 'insecticide' }, ...extra });
   const chinch = { chinchOnlyIds: ['A1'], rungIds: ['A1', 'T1'], byPlace: { front: { item: { productId: 'T1' }, note: null, unreadableIds: [] }, back: { item: { productId: 'A1' }, note: null, unreadableIds: [] } } };
 
-  test('the chinch-only rung (Arena, by the staged triggers) is chinch with no tag, and pre-fills from the known chinch area', () => {
+  test('the chinch-only rung (Arena, by the staged triggers) is chinch with no tag', () => {
     const out = withPlace(insecticide('a1'), { areas, chosen: '', chinch });
     expect(out.chinchRow).toBe(true);
     expect(troubleTypeOfRow(out)).toBe('chinch');
-    expect(out.place).toBe('back');
   });
 
   test('the later rung (also the caterpillar product) stays an insect unless the chinch entry or card opened it, or it is the decision\'s product where it sits', () => {
@@ -289,7 +272,6 @@ describe('a take-all row from the guide card is held to the mapped places', () =
   test('the card row has only the mapped place open; the others carry the reason', () => {
     const out = withPlace(fungicide(), { areas, chosen: '', takeAll: new Set(['t1']), takeAllPlaces: mapped });
     expect(out.placeProblems).toEqual({ front: expect.stringMatching(/mapped take-all areas only/), back: null });
-    expect(out.place).toBe('back');
     // Moved to an unmapped place, the row says so and Complete holds on it.
     const moved = withPlace(fungicide(), { areas, chosen: 'front', takeAll: new Set(['t1']), takeAllPlaces: mapped });
     expect(moved.placeBlock).toMatch(/mapped take-all areas only/);
@@ -331,45 +313,6 @@ describe('a block of the yearly AMOUNT ends when the row\'s dose moved; a count 
     expect(placeProblems(chinchRow, { areas: withMoved({}, ['c1']), chinch: chinch({ amountBlocked: true }) }).front).toBeNull();
     expect(placeProblems(chinchRow, { areas: withMoved({}, []), chinch: chinch({ amountBlocked: true }) }).front).toBe('Arena is at its limit.');
     expect(placeProblems(chinchRow, { areas: withMoved({}, ['c1']), chinch: chinch({}) }).front).toBe('Arena is at its limit.');
-  });
-});
-
-describe('withClearedTakeAll: the take-all card follows the areas cleared on the sheet', () => {
-  const BACK = { id: 'a1', place: 'back', placeLabel: 'Back', type: 'take_all' };
-  const FRONT = { id: 'a2', place: 'front', placeLabel: 'Front', type: 'take_all' };
-  const card = (extra = {}) => ({ kind: 'fungus', title: 'Fungus', note: 'Take-all area on file: Back, Front.', productIds: ['p1'], items: [{ productId: 'p1' }], heldProductIds: [], allowedPlaces: ['back', 'front'], checkOnlyNote: 'None is on file.', actionLabel: 'Add', dismissLabel: 'No', ...extra });
-  const guide = (cards) => ({ assessmentId: 'x', cards });
-
-  test('nothing cleared, or nothing take-all cleared: the same guide object', () => {
-    const g = guide([card()]);
-    expect(withClearedTakeAll(g, { known: [BACK, FRONT], clearedIds: [], clearedPlaces: [] })).toBe(g);
-    expect(withClearedTakeAll(g, { known: [BACK, FRONT], clearedIds: ['zz'], clearedPlaces: [] })).toBe(g);
-    expect(withClearedTakeAll(null, { clearedPlaces: ['back'] })).toBeNull();
-  });
-
-  test('one of two places cleared: the card keeps the other and names it', () => {
-    const out = withClearedTakeAll(guide([card()]), { known: [BACK, FRONT], clearedIds: ['a1'], clearedPlaces: ['back'] });
-    expect(out.cards[0]).toMatchObject({ allowedPlaces: ['front'], note: 'Take-all area on file: Front.', productIds: ['p1'] });
-    expect(out.cards[0].items).toHaveLength(1);
-  });
-
-  test('another active take-all area at the same place keeps the place', () => {
-    const second = { id: 'a3', place: 'back', placeLabel: 'Back', type: 'take_all' };
-    const g = guide([card()]);
-    expect(withClearedTakeAll(g, { known: [BACK, second, FRONT], clearedIds: ['a1'], clearedPlaces: ['back'] })).toBe(g);
-  });
-
-  test('every place cleared: the check-only card (no product offered, the product held, no action)', () => {
-    const out = withClearedTakeAll(guide([card(), { kind: 'weeds', productIds: ['w'], items: [{ productId: 'w' }] }]), { known: [BACK, FRONT], clearedIds: ['a1', 'a2'], clearedPlaces: ['back', 'front'] });
-    expect(out.cards[0]).toMatchObject({ productIds: [], items: [], heldProductIds: ['p1'], note: 'None is on file.', actionLabel: null, dismissLabel: null });
-    expect('allowedPlaces' in out.cards[0]).toBe(false);
-    // The other card is untouched.
-    expect(out.cards[1].productIds).toEqual(['w']);
-  });
-
-  test('a cleared place after a fresh read (the area is no longer in known) still drops the place', () => {
-    const out = withClearedTakeAll(guide([card({ allowedPlaces: ['back'] })]), { known: [], clearedIds: ['a1'], clearedPlaces: ['back'] });
-    expect(out.cards[0].items).toEqual([]);
   });
 });
 
