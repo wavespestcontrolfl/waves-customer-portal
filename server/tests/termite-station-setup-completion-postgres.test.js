@@ -746,6 +746,26 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
     });
 
+    test('voided after every termite visit was cancelled: the office gets it once, and a later booking does not bill it too', async () => {
+      const { f, invoice } = await acceptedEarly();
+      await mockPg('scheduled_services').where({ id: f.rootId }).orWhere({ recurring_parent_id: f.rootId }).update({ status: 'cancelled' });
+      await InvoiceService.restoreRodentSetupObligationForReversedInvoice(mockPg, await setStatus(invoice.id, 'void'));
+      expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
+      const { id: _id, ...root } = await visitRow(f.rootId);
+      const [later] = await mockPg('scheduled_services').insert({ customer_id: root.customer_id, service_id: root.service_id, service_type: root.service_type,
+        source_estimate_id: f.estimateId, scheduled_date: root.scheduled_date, status: 'pending', is_recurring: true, estimated_price: YEAR }).returning('*');
+      expect(await setupOwedAtVisit(mockPg, later)).toBeNull();
+    });
+
+    test('voided before any termite visit was booked: nobody is asked, and the visit booked later bills it', async () => {
+      const { f, invoice } = await acceptedEarly();
+      await mockPg('scheduled_services').where({ id: f.rootId }).orWhere({ recurring_parent_id: f.rootId }).update({ source_estimate_id: null });
+      await InvoiceService.restoreRodentSetupObligationForReversedInvoice(mockPg, await setStatus(invoice.id, 'void'));
+      expect(await officeAlerts(f)).toHaveLength(0);
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ source_estimate_id: f.estimateId });
+      expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toMatchObject({ amount: SETUP, forOffice: false });
+    });
+
     test('voided and restored: the termite visit stops owing it, and the rodent series keeps its own fee', async () => {
       const { f, invoice } = await acceptedEarly();
       await mockPg('scheduled_services').where({ id: f.rodentId }).update({ pending_setup_fee: SETUP });

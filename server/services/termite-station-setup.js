@@ -128,7 +128,8 @@ async function recordSetupOnAcceptInvoice(trx, invoice, { estimateId, customerId
 }
 
 // A setup claim that is this setup's (the estimate's own setup amount, on its termite series or on no series yet),
-// marked `termite` with its estimate and its termite series, if one is booked by now. Any other claim comes back as is.
+// marked `termite` with its estimate and its termite series: a live one, else a cancelled one (a void then hands the setup to
+// the office). With none ever booked there is no install to owe it; one booked later works that out. Any other claim comes back as is.
 async function termiteSetupClaim(conn, claim) {
   if (!claim) return claim;
   const { authoritativeServiceKey } = require('./secure-appointment-plans');
@@ -141,8 +142,8 @@ async function termiteSetupClaim(conn, claim) {
   const disclosed = disclosedSetup(estimate?.estimate_data);
   const amount = anchor ? disclosed : besideNoRodentSetup(disclosed, estimate?.estimate_data);
   if (toCents(amount) !== toCents(claim.amount)) return claim; // a recorded claim is never $0
-  const { live: [rootId] } = anchor ? { live: [claim.scheduled_service_id] } : await termiteRoots(conn, { estimateId, customerId: estimate.customer_id });
-  return { ...claim, termite: true, estimate: { ...estimate, id: estimateId }, estimate_id: estimateId, scheduled_service_id: rootId || null };
+  const { live, all } = anchor ? { live: [claim.scheduled_service_id], all: [] } : await termiteRoots(conn, { estimateId, customerId: estimate.customer_id });
+  return { ...claim, termite: true, estimate: { ...estimate, id: estimateId }, estimate_id: estimateId, scheduled_service_id: live[0] || all[0] || null };
 }
 
 // A claim is this setup's when it sits on the termite series for the whole amount, or on the estimate with the setup's own line (or, on an
