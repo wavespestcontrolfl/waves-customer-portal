@@ -14,6 +14,7 @@ import SocialMediaPage from "./SocialMediaPage";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
 
 vi.mock("./social/SocialVideos", () => ({ default: () => null }));
+vi.mock("@react-google-maps/api", () => ({ useJsApiLoader: () => ({ isLoaded: true }), GoogleMap: () => <div>Map</div>, Marker: () => null, InfoWindow: () => null }));
 
 let answers;
 beforeEach(() => {
@@ -32,15 +33,15 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); delete
 const open = (name) => within(screen.getAllByRole("navigation")[0]).getByRole("button", { current: "page", name });
 // Long enough for the page to listen, or for a slide to end.
 const settle = () => new Promise((done) => { setTimeout(done, 250); });
-async function swipe() {
+async function swipe(from) {
   document.activeElement?.blur();
   await settle();
   const page = screen.getAllByRole("navigation")[0];
   const at = (x) => ({ touches: [{ clientX: x, clientY: 500 }], cancelable: true });
   const area = page.parentElement.parentElement;
-  fireEvent.touchStart(area, at(300));
-  fireEvent.touchMove(area, at(120));
-  fireEvent.touchEnd(area, { touches: [] });
+  fireEvent.touchStart(from || area, at(300));
+  fireEvent.touchMove(from || area, at(120));
+  fireEvent.touchEnd(from || area, { touches: [] });
   await settle();
 }
 const type = (field, value) => { fireEvent.focusIn(field); fireEvent.change(field, { target: { value } }); };
@@ -54,6 +55,17 @@ function Page({ children }) {
     </div>
   );
 }
+
+it("a finger on the SEO map moves the map, not the page", async () => {
+  vi.stubEnv("VITE_GOOGLE_MAPS_API_KEY", "synthetic"); // read as the file loads
+  const { default: GeoGridMap } = await import("../../components/admin/GeoGridMap");
+  render(<Page><GeoGridMap /></Page>);
+  await swipe(await screen.findByText("Map"));
+  expect(open("Work")).toBeInTheDocument();
+  await swipe();
+  expect(open("Next")).toBeInTheDocument();
+  vi.unstubAllEnvs();
+});
 
 it("Blog goes through its post lists, then on to Autopilot", async () => {
   render(<MemoryRouter initialEntries={["/admin/blog"]}><BlogPage /></MemoryRouter>);
