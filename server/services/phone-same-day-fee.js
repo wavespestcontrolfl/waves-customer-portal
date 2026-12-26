@@ -44,7 +44,7 @@ const SUM_WORDS = new Set("for the same day same-day emergency service fee charg
 const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
-  bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate
+  bye goodbye nice have night soon later can there here between by around tech technician with very appreciate
   to day you'll we'll will they got text you're welcome i'll set calling waves pest control noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: words from here, and names, which are written with a capital. The first word of a
 // sentence always has one, so it is never taken for a name.
@@ -61,10 +61,13 @@ const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) =>
 const HOUR = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
 const CLOCK_RE = new RegExp(String.raw`\b(?:at|by|around|between|from|and|to) (?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:${HOUR})\b(?![ -](?:${HOUR}|\d|\w+teen|\w+ty|hundred|dollar|buck)))`, 'gi');
 
+// Whole phrases that are never about the price, though a word in them could be ("that is too much").
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
+
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
   return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
-    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(CLOCK_RE, '').split(/(?<=[.?!])\s+|\n+/)
+    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(COURTESY_RE, '').replace(CLOCK_RE, '').split(/(?<=[.?!])\s+|\n+/)
     .map((said) => ({ text: said.trim(), staff: /^agent$/i.test(label) })));
 }
 
