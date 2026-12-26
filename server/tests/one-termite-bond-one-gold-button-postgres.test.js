@@ -1,5 +1,7 @@
 // Owner 2026-12-26: one termite bond (20261226040000) and one gold button per email (20261226040100), run against the
 // migrated PostgreSQL database in a transaction that is rolled back (skips without DATABASE_URL; CI runs it).
+const SKIP = !process.env.DATABASE_URL;
+
 const knexLib = require('knex');
 const documents = require('../models/migrations/20261226040000_one_termite_bond_and_pest_agreement_price_line');
 const buttons = require('../models/migrations/20261226040100_one_gold_button_per_email');
@@ -28,7 +30,7 @@ describe('one gold button (pure)', () => {
   });
 });
 
-(process.env.DATABASE_URL ? describe : describe.skip)('against PostgreSQL', () => {
+(SKIP ? describe.skip : describe)('against PostgreSQL', () => {
   let knex;
   let trx;
   beforeAll(() => { knex = knexLib({ client: 'pg', connection: process.env.DATABASE_URL }); });
