@@ -45,13 +45,13 @@ const offices = (onOffice) => ({ offices: list }) => {
 // Best first. A text sent only a few times is last, because its share says little yet.
 function texts({ texts: list }) {
   if (!list.length) return { say: "Nobody asked yet" };
-  const shown = [...list].sort((a, b) => b.sent - a.sent).slice(0, TOP_TEXTS).map((text) => ({ ...text, share: pct(text.reviewed, text.sent) }));
-  const tried = shown.filter((text) => text.sent >= ENOUGH).sort((a, b) => b.share - a.share);
+  const all = list.map((text) => ({ ...text, share: pct(text.reviewed, text.sent) })).sort((a, b) => b.sent - a.sent);
+  const tried = all.filter((text) => text.sent >= ENOUGH).sort((a, b) => b.share - a.share);
   const best = tried[0]?.share > (tried[1]?.share ?? -1) && tried[0].share > 0 ? tried[0] : null;
   const alike = tried.length ? "No one text stands out" : "Too few asks to name the best text";
   return {
     say: best ? `${textName(best.key)} works best` : alike,
-    rows: [...tried, ...shown.filter((text) => text.sent < ENOUGH)]
+    rows: [...tried, ...all.filter((text) => text.sent < ENOUGH)].slice(0, TOP_TEXTS)
       .map((text) => row(`${text.key}`, textName(text.key), text.share, text === best ? CHART_BAR : CHART_BAR_SOFT, `${text.share}% of ${text.sent}`)),
   };
 }

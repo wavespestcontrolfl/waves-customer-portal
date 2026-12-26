@@ -37,6 +37,13 @@ describe("reviewSlides", () => {
     expect(slides({ offices: FEED.offices.map((o) => ({ ...o, reviews: 0 })) })[2].say).toBe("No new reviews yet");
   });
 
+  it("compares every text with enough asks before it shows five", () => {
+    const five = [60, 70, 80, 90, 100].map((sent, i) => ({ key: `text_${i}`, sent, reviewed: sent * (i + 1) / 10 }));
+    const texts = slides({ texts: [...five, { key: "winner", sent: 50, reviewed: 50 }] })[3];
+    expect(texts.say).toBe("Winner works best");
+    expect(texts.rows.map((r) => r.label)).toEqual(["Winner", "Text 4", "Text 3", "Text 2", "Text 1"]);
+  });
+
   it("names the best text only from enough asks, in readable words", () => {
     const texts = slides()[3];
     expect(texts.say).toBe("Day 0 ask from the technician works best");
