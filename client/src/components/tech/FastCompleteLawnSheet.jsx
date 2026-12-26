@@ -122,11 +122,11 @@ import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
 import { LAWN_DEFAULT_AREAS, knownLawnArea } from '../../lib/lawn-completion';
 import { normalizeApplicationMethod } from '@application-method';
-import { defaultApplicationMethodForLine, isPerBasisUnit, resolveRatePrefill } from '../../lib/product-rate-prefill';
+import { defaultApplicationMethodForLine, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
-import { isMlUnit, submittedAmount } from '../../lib/measure-units';
+import { submittedAmount } from '../../lib/measure-units';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, ProductTileButton, useFastCompleteCloseGuard,
   RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
@@ -144,7 +144,7 @@ import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { convertAmount, gallonsDose, gallonsOf, isGallonSpot, joinMix, mixKeyOf, mixesOf, weedSpotAsk, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
-import { tankRateOf } from '../../lib/spray-gallons';
+import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
 import { atLawnSize, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, lawnSizeWarnings, perGallonRate, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
 import SprayGallons from './SprayGallons';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
@@ -924,22 +924,17 @@ const areaOf = (row, wholeLawn) => {
 // before any "/"), or null when there is none the sheet can figure from: the
 // catalog's. A per-acre rate is read per 1,000 sq ft; any other per-basis rate
 // (per gallon, per spot) or one in mL figures nothing.
-const SQFT_PER_ACRE = 43560;
 function figuringRate(row) {
   // A spot row under the spot rules figures from the rate the program approved (the server
   // sends it on the plan item when the plan gave none); only a row whose protocol line has
   // none falls back to the catalog's. A unit the row cannot express still figures nothing.
   const program = (row.spotRule || row.sodSwap) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
   const source = program || resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
-  const rateUnit = String(source?.rateUnit || '').trim();
-  const perAcre = /\/acre$/i.test(rateUnit);
-  if (!rateUnit || (isPerBasisUnit(rateUnit) && !perAcre) || isMlUnit(rateUnit)) return null;
-  // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;
-  // shared/rate-units.json spells it fl_oz), so the figured rate is sendable.
-  const base = rateUnit.split('/')[0].trim().toLowerCase().replace(/\s+/g, '_');
-  const listed = perAcre ? Number(((source.rate * 1000) / SQFT_PER_ACRE).toFixed(4)) : Number(source.rate);
+  const listed = areaRateOf(source);
+  if (!listed) return null;
+  const { base } = listed;
   // The rate it was mixed at on this visit (per 1,000 sq ft) comes before the catalog's, for a product the plan does not have too.
-  const rate = visitRateIn(row.visitId, row.productId, base) || listed;
+  const rate = visitRateIn(row.visitId, row.productId, base) || listed.rate;
   return rate > 0 ? { rate, base } : null;
 }
 

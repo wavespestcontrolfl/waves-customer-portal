@@ -58,7 +58,7 @@ import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import { recordedDimension } from '../../lib/fast-complete-products';
 import { inUsageUnit, lawnAmountText, spotAmountText } from '../../lib/lawn-sheet-rows';
-import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
+import { areaRateOf, atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
 import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
@@ -146,7 +146,10 @@ const GALLON_METHODS = new Set(['', 'spot_treatment', 'broadcast_spray', 'foliar
 function gallonRateOf(row, ctx) {
   if (!GALLON_METHODS.has(row.method)) return null;
   const program = row.method !== 'broadcast_spray' && ctx.sprays.find((item) => String(item.productId) === String(row.productId));
-  const planned = program && atVisitRate(program, ctx.visit?.id, row.productId);
+  // A program line that names no rate goes down at the catalog's.
+  const source = program && (program.ratePer1000 ? { rate: program.ratePer1000, rateUnit: program.rateUnit } : resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' }));
+  const listed = source && areaRateOf(source);
+  const planned = listed?.rate > 0 && atVisitRate({ ratePer1000: listed.rate, rateUnit: listed.base, carrierGalPer1000: program.carrierGalPer1000 }, ctx.visit?.id, row.productId);
   const unit = planned && measureUnit(planned.rateUnit, row.dimension);
   if (!unit || unit === 'lb') return tankRateOf(row.product, { visitId: ctx.visit?.id, serviceLine: 'lawn', method: row.method, dimension: row.dimension });
   return { amount: planned.ratePer1000 / planned.carrierGalPer1000, unit, rate: { rate: planned.ratePer1000, unit: planned.rateUnit } };
@@ -277,9 +280,9 @@ function contextFrom(data, service) {
     return { ...EMPTY_CONTEXT, loading: false, loadError: 'Couldn’t load this visit’s products. Try again.' };
   }
   const products = (Array.isArray(data?.products) ? data.products : []).filter(Boolean);
-  const weedMixes = data?.weedMix?.mixes || [];
+  const { mixes: weedMixes, sprays } = { mixes: [], sprays: [], ...data?.weedMix };
   const lastVisit = lastVisitOf(data, weedMixes);
-  const base = { ...methodContext(data), weedMixes, sprays: data?.weedMix?.sprays || [] };
+  const base = { ...methodContext(data), weedMixes, sprays };
   return {
     loading: false,
     loadError: '',

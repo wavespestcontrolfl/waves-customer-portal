@@ -762,6 +762,14 @@ describe('a spray entered in gallons', () => {
     expect(sent.areaValue ?? null).toBeNull();
   });
 
+  test('a program spray with no rate of its own goes by the catalog\'s rate in the program\'s water', async () => {
+    const labeled = products.map((product) => (product.id === 'velista' ? { ...product, default_rate_per_1000: 0.5, rate_unit: 'oz' } : product));
+    const request = makeRequest({ context: { ...CONTEXT, products: labeled, weedMix: { mixes: [], sprays: [{ productId: 'velista', name: 'Velista', carrierGalPer1000: 2 }] }, lastVisit: last([recorded('velista', 'Velista')]) } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Velista/ }));
+    expect(within(editorFor('Velista')).getByText('7.09 g per gallon')).toBeTruthy();
+  });
+
   test('a product kept by the gallon is entered in gallons, and Complete asks for them', async () => {
     const request = await open([recorded('tank', 'Tank Spray', { totalAmount: null, amountUnit: null })]);
     fireEvent.click(tile('Tank Spray'));

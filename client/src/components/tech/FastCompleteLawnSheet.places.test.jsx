@@ -5,7 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountIn, openLine } from './productLinesTestKit';
+import { openLine } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -96,8 +96,6 @@ const REVIEW = { status: 'complete', findings: [{ finding_id: 'f-1', name: 'Doll
 // GET /admin/schedule/:id/property-areas for the visit's own property.
 const VERSION = 'a'.repeat(64);
 const areasAnswer = (areas, extra = {}) => ({ enabled: true, propertyId: 'prop-1', customerId: 'cust-1', addressKey: 'k', version: VERSION, areas: { beds: null, lawn: null, mosquito: null, ...areas }, ...extra });
-
-const refusal = (status, code, message, details = {}) => Object.assign(new Error(message), { status, code, details: { code, error: message, ...details } });
 
 let requests;
 let completeErrors;
@@ -210,10 +208,6 @@ async function analyzeOnly() {
 
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
 const completeCalls = () => requests.filter((r) => r.path.endsWith('/complete'));
-const editorFor = (name) => openLine(name);
-// The limit warnings on the footer (a yearly limit warns, never holds: owner 2026-10-30).
-const limitWarnings = () => [...document.querySelectorAll('.tech-visit-footer .tech-visit-status--warn')].map((node) => node.textContent).filter((text) => /You can still complete/.test(text));
-const footerNote = () => document.querySelector('.tech-visit-footer [role="status"]')?.textContent || '';
 
 async function submit() {
   fireEvent.click(completeButton());

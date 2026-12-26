@@ -3,13 +3,14 @@
 // Gallons sprayed to the product that went in them (owner 2026-12-23): the technician says the gallons, the sheet works out the
 // fluid ounces or grams from the strength this visit mixes the product at (mixRateFor), else the low end of its catalog rate. A product with no rate per gallon (a granule, a bait, a dust) is measured as before.
 import { measureUnit } from './fast-complete-products';
+import { isMlUnit } from './measure-units';
 import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsDose, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
 import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
-import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
+import { isPerBasisUnit, isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
 
 const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
 
@@ -65,6 +66,20 @@ export function perGallonOf(row, method) {
   // The house mix's rates are fluid ounces whatever the catalog keeps them in.
   const unit = perGallon || (row.mixRate && houseMixKey(row.name) ? 'fl_oz' : null);
   return unit && amount > 0 ? { amount, unit } : null;
+}
+
+const SQFT_PER_ACRE = 43560;
+
+/** `{ rate, base }` per 1,000 sq ft of a program or catalog rate, or null for one kept another way (per gallon, per palm, mL). */
+export function areaRateOf(source) {
+  const rateUnit = String(source?.rateUnit || '').trim();
+  const perAcre = /\/acre$/i.test(rateUnit);
+  if (!rateUnit || (isPerBasisUnit(rateUnit) && !perAcre) || isMlUnit(rateUnit)) return null;
+  // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;
+  // shared/rate-units.json spells it fl_oz), so the figured rate is sendable.
+  const base = rateUnit.split('/')[0].trim().toLowerCase().replace(/\s+/g, '_');
+  const rate = perAcre ? Number(((source.rate * 1000) / SQFT_PER_ACRE).toFixed(4)) : Number(source.rate);
+  return { rate, base };
 }
 
 /**

@@ -276,12 +276,12 @@ async function reserviceWeedMix(svc, knex) {
     const addOns = (structured?.products || []).filter((row) => row.productId && row.applicationMode === 'spot')
       .map((row) => ({ product: { id: row.productId, name: row.productName }, gates: row.gates }));
     const mix = await buildWeedMix({ addOns, svc, structured, knex });
-    // The month's other spot sprays, each with its rate and water: the sheet enters them in gallons (owner 2026-12-26).
+    // The month's other spot sprays, each with its water, and its rate when the program names one: the sheet enters them in gallons (owner 2026-12-26).
     const inMix = new Set(mix ? mix.groupProductIds : []);
     const { programRateFor } = require('./lawn-fast-complete');
     const itemsOf = (ids) => ids.map((id) => addOns.find((item) => idOf(item) === id))
       .map((item) => ({ productId: item.product.id, name: item.product.name, ...programRateFor(item, rows) }));
-    const sprays = itemsOf([...new Set(addOns.map(idOf))].filter((id) => !inMix.has(id))).filter((item) => item.ratePer1000 && item.carrierGalPer1000);
+    const sprays = itemsOf([...new Set(addOns.map(idOf))].filter((id) => !inMix.has(id))).filter((item) => item.carrierGalPer1000);
     if (!mix && !sprays.length) return null;
     return { mixes: mix ? reserviceMixes(mix).map(({ ids, note }) => ({ items: itemsOf(ids), note })) : [], sprays };
   } catch (err) {
