@@ -18,7 +18,7 @@ export function RateSlider({ steps, step, onStep, name }) {
   );
 }
 
-/** A problem by its name, and what to use once it is tapped. */
+/** A problem by its name, and what to use once it is tapped (owner 2026-12-26: docs/design/decisions/2026-12-26-problems-open-with-a-tap.md). */
 export function ProblemRow({ problem, children }) {
   return (
     <details className="group" style={{ padding: "2px 14px", background: "var(--mix-card)" }}>
