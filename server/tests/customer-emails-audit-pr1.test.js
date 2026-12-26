@@ -51,8 +51,9 @@ describe('Customer emails audit PR 1 regressions', () => {
     expect(html).toContain('>Pay $125.00</a>');
     expect(html).toContain('mso-hide:all;');
     expect(html).toContain('font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;');
-    expect(html).toContain('padding:3px 0;text-decoration:none;border:0;"><img src="https://portal.wavespestcontrol.com/app-email/apple-app-store-badge.png"');
-    expect(html).toContain('padding:12px;text-decoration:none;border:0;"><img src="https://portal.wavespestcontrol.com/app-email/social/facebook.png"');
+    for (const store of ['https://apps.apple.com/', 'https://play.google.com/']) {
+      expect(html).toMatch(new RegExp(`<a href="${store}[^"]+" style="display:inline-block;padding:11px 8px;`));
+    }
     expect(html).toContain('<a class="dm-link" href="https://stripe.com"');
     expect(html).toContain('valign="top" style="padding:7px 12px 7px 0;vertical-align:top;');
 

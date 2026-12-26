@@ -33,13 +33,16 @@ const { inferEstimateServiceLines } = require('./estimate-service-lines');
 const logger = require('./logger');
 
 const RECURRING_TERMS_BENEFIT =
-  'No long-term contract, unlimited free callbacks, and a money-back guarantee.';
+  'No long-term contract, unlimited free callbacks, and a 90-day money-back guarantee.';
 const LAWN_BENEFIT =
-  'No long-term contract, free between-visit service calls, and a money-back guarantee.';
+  'No long-term contract, free between-visit service calls, and a 90-day money-back guarantee.';
 const TREE_SHRUB_BENEFIT =
   'No long-term contract, and free between-visit service calls.';
 const NEUTRAL_BENEFIT =
   'Licensed and insured, satisfaction guaranteed.';
+// Same-day service is a promise for one-time work only (owner 2026-12-26):
+// a plan's re-service visits are scheduled differently.
+const ONE_TIME_BENEFIT = `Same-day service is often available. ${NEUTRAL_BENEFIT}`;
 // Termite and palm injection carry no guarantee of any kind (owner ruling:
 // termite re-treatment requires the paid bond; palm injections are protection
 // only, never a guarantee), so any estimate with a termite or palm injection
@@ -83,9 +86,8 @@ const ONE_TIME_MULTI_VISIT_INCLUDED =
 // produces — pest/lawn/tree_shrub their own, palm injection folds into the
 // tree & shrub report (its visits are documented on that report). The
 // REPORT tours state the recurring-terms benefits on camera, as three
-// closing cards cut word for word from RECURRING_TERMS_BENEFIT ("No
-// long-term contract" / "Unlimited free callbacks" / "A money-back
-// guarantee"), so ONLY packs carrying RECURRING_TERMS_BENEFIT may reference
+// closing cards ("No long-term contract" / "Unlimited free callbacks" /
+// "A money-back guarantee"), so ONLY packs carrying RECURRING_TERMS_BENEFIT may reference
 // one — bundle/mosquito/rodent/termite/commercial/unknown get empty slots
 // and the renderer drops the blocks. The APP tour (static block in the
 // 20260723300000 migration, all categories) is deliberately TERMS-NEUTRAL
@@ -97,7 +99,7 @@ const ONE_TIME_MULTI_VISIT_INCLUDED =
 //
 // History: the report tours were off in emails from 2026-09-26, because
 // the first cuts said "90-day money-back guarantee" on camera and the owner
-// removed that promise. The files were re-cut 2026-11-22 from the current
+// removed that promise (he put it back in the written emails 2026-12-26). The files were re-cut 2026-11-22 from the current
 // UI with no day count on the guarantee, no price and no star line; the
 // owner watched the cuts and approved them (2026-11-22, "videos ok"). A
 // later cut that changes an on-camera claim needs the owner's OK again; to
@@ -272,7 +274,7 @@ const PACKS = {
     smsHook: 'service quote',
     headline: 'Your service quote is ready',
     hook: 'One visit, priced from your property.',
-    benefit: NEUTRAL_BENEFIT,
+    benefit: ONE_TIME_BENEFIT,
     question: 'Wondering what’s included, or about pricing and scheduling? Reply with your question.',
     included: 'One visit, priced from your actual property — with the work documented so you know exactly what was done.',
     process: 'Approve online, pick a time, and your tech completes the treatment — documented so you know exactly what was done.',
