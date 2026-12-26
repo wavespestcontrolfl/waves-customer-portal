@@ -62,13 +62,13 @@ const HOUR = String.raw`(?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,
 const CLOCK_RE = new RegExp(String.raw`\b(?:(?:between|from) ${HOUR} (?:and|to) ${HOUR}|(?:at|by|around) ${HOUR})`, 'gi');
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much").
-const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
 
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
   return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
-    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(COURTESY_RE, '').replace(CLOCK_RE, '').split(/(?<=[.?!])\s+|\n+/)
-    .map((said) => ({ text: said.trim(), staff: /^agent$/i.test(label) })));
+    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(COURTESY_RE, '').split(/(?<=[.?!])\s+|\n+/)
+    .map((said) => ({ text: (PRICE_TALK_RE.test(said) ? said : said.replace(CLOCK_RE, '')).trim(), staff: /^agent$/i.test(label) })));
 }
 
 // The list price in cents when `price` is that plus the fee, else null.
