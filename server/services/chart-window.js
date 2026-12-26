@@ -1,4 +1,4 @@
-/** The times a Dashboard tab can show (Quotes, Banking), as Eastern days cut into weeks or months. */
+/** The times a Dashboard tab can show (Quotes, Banking, Customers, Invoices), as Eastern days cut into weeks or months. */
 const { etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 
