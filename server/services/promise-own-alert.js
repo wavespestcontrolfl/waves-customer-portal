@@ -4,7 +4,8 @@
  * A quote promised on a call has its own alert within minutes ("Quote promised on call", which later carries the draft),
  * and a caller who rings again raises "X called back, we still owe". The one-hour list (followup-sla-watcher.js) and the
  * overdue reminder (call-commitments-watchdog.js) each wrote another row for the same promise. While the promise's own
- * alert is open they push that one again instead, at most once a day and never from 9 PM to 7 AM. Once it is closed and the promise is still owed,
+ * alert is open they push that one again instead, at most once a day, never from 9 PM to 7 AM, and only through the third
+ * day after it rang (owner rule 2026-11-26: every repeat reminder has an end). It stays open after that. Once it is closed and the promise is still owed,
  * they take it over as before.
  */
 const db = require('../models/db');
@@ -16,9 +17,18 @@ const { hiddenFromSomeoneColumn } = require('./alert-choice-scope');
 const STAMP = 'promiseReminderAt';
 const LABEL = 'promise-own-alert';
 const PREFIX = 'Reminder: this promise is still owed.';
+const LAST_PREFIX = 'Last reminder: this promise is still owed.';
+const REMIND_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const PUSH_LIVE_MS = 2 * 60 * 60 * 1000;
 
 const parse = (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+
+/** The last Eastern day an alert is pushed again, counted from its latest ring. */
+function lastReminderDay(row) {
+  const rung = Date.parse(row.metadata.rungAt || '') || new Date(row.created_at).getTime();
+  return etDateString(new Date(rung + REMIND_DAYS * DAY_MS));
+}
 
 function openAlerts(conn, sids, ids) {
   const { excludeActivityOnlyFromBell } = require('./notification-service')._private;
@@ -56,7 +66,7 @@ async function ownAlertsFor(promises, conn = db) {
   return own;
 }
 
-/** Push each alert again, once a day, and mark it unread. At night it waits for 7 AM. Never throws. Returns how many it pushed. */
+/** Push each alert again, once a day for three days, and mark it unread. At night it waits for 7 AM. Never throws. Returns how many it pushed. */
 async function remindOwnAlerts(own, { now = new Date(), clock = () => new Date() } = {}) {
   if (isNightQuiet(now)) return 0;
   const awake = () => !isNightQuiet(clock());
@@ -66,12 +76,15 @@ async function remindOwnAlerts(own, { now = new Date(), clock = () => new Date()
   let pushed = 0;
   for (const row of new Map([...own.values()].map((r) => [r.id, r])).values()) {
     const last = row.metadata[STAMP];
-    if (last && etDateString(new Date(last)) === etDateString(now)) continue;
+    const today = etDateString(now);
+    const lastDay = lastReminderDay(row);
+    if (today > lastDay || (last && etDateString(new Date(last)) === today)) continue;
     try {
       const patch = await stampOnce(STAMP, { row, meta: row.metadata }, () => now, awake);
       if (!patch) continue;
       pushed += 1;
-      void sendPush({ row, customerId: row.metadata.customerId || null, stamped: { ...row.metadata, ...patch }, reminderPrefix: PREFIX }, LABEL,
+      // The title says it is a reminder: "X called back" alone reads as a new call.
+      void sendPush({ row: { ...row, title: `Reminder: ${row.title}` }, customerId: row.metadata.customerId || null, stamped: { ...row.metadata, ...patch }, reminderPrefix: today === lastDay ? LAST_PREFIX : PREFIX }, LABEL,
         awake, async () => true, expiresAt);
     } catch (err) {
       logger.warn(`[${LABEL}] reminder failed for notification ${row.id}: ${err.code || err.name}`);
