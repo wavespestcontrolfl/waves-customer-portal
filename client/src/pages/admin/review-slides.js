@@ -8,7 +8,7 @@ import { sum } from "./dashboard/money-cards";
 const TOP_TEXTS = 5;
 const reviewCount = (n) => `${n} review${n === 1 ? "" : "s"}`;
 
-// A stored template key in readable words ("day0_ask_tech_voice" reads "Day 0 ask tech voice").
+// A stored template key in readable words ("day0_ask_tech_voice" reads "Day 0 ask from the technician").
 function textName(key) {
   if (!key) return "Standard";
   const name = key.replace(/_tech_voice$/, " from the technician").replace(/_personalized$/, " made personal").replace(/_/g, " ").replace(/^day(\d)/, "day $1");
