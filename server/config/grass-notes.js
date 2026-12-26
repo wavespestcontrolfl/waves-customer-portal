@@ -3,6 +3,7 @@
  * every grass, with warnings and what to use instead). A warning, never a block. Which grass a product stays off comes from the rules
  * the finish screen reads (services/lawn-product-grass-warnings.js); here are only the short words.
  */
+const { speedzoneOnStAugustine } = require('./speedzone-varieties');
 const { PRODUCT_GRASS_RULES } = require('../services/lawn-product-grass-warnings');
 
 const GRASSES = { st_augustine: 'St. Augustine', bermuda: 'Bermuda', zoysia: 'Zoysia', bahia: 'Bahia', carpetgrass: 'carpetgrass' };
@@ -51,12 +52,21 @@ function grassNotes(name) {
   return Object.keys(notes).length ? notes : null;
 }
 
+const isSouthern = (name) => ruleFor(name)?.key === 'speedzone_southern';
+/** Why this lawn gets no amount of a product at all, or null. Only SpeedZone Southern holds (owner 2026-12-26); the rest warn. */
+function lawnHold(name, { grassType, cultivar } = {}) {
+  if (!isSouthern(name) || (grassType || 'st_augustine') !== 'st_augustine') return null;
+  const { hold, note } = speedzoneOnStAugustine(cultivar);
+  return hold ? note : null;
+}
+
 /** The same for one lawn: its own grass, and the patches of another that the product has to stay off. Null with nothing to say. */
-function lawnGrassNote(name, { grassType, otherGrasses = [] } = {}) {
+function lawnGrassNote(name, { grassType, otherGrasses = [], cultivar } = {}) {
   const notes = grassNotes(name);
   if (!notes) return null;
   const patches = otherGrasses.map((grass) => PATCHES[grass]).filter((grass) => grass && grass !== grassType && notes[grass]?.stop);
-  const lines = [notes[grassType]?.text, patches.length && `Keep it off the ${patches.map((grass) => GRASSES[grass]).join(' and ')} patches.`].filter(Boolean);
+  const own = isSouthern(name) && grassType === 'st_augustine' ? speedzoneOnStAugustine(cultivar).note : notes[grassType]?.text;
+  const lines = [own, patches.length && `Keep it off the ${patches.map((grass) => GRASSES[grass]).join(' and ')} patches.`].filter(Boolean);
   return lines.length ? lines.join(' ') : null;
 }
 
@@ -65,4 +75,4 @@ const withGrassNotes = (products, lawnGrass) => (lawnGrass ? products.map((produ
   return grassNote ? { ...product, grassNote } : product;
 }) : products);
 
-module.exports = { BAHIA_GUIDE, grassNotes, lawnGrassNote, withGrassNotes };
+module.exports = { BAHIA_GUIDE, lawnHold, grassNotes, lawnGrassNote, withGrassNotes };

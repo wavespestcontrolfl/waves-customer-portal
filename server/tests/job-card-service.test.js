@@ -792,6 +792,22 @@ describe('mixForProduct', () => {
     expect(out.warnings).toContain('No treatment protocol for this visit (no catalog identity)');
   });
 
+  test('the Tank search gives no SpeedZone Southern amount on St. Augustine until the variety is on file as one it may go on', async () => {
+    const grass = jest.spyOn(require('../services/lawn-product-grass-warnings'), 'loadVisitGrassProfile');
+    const search = async (profile, name = 'SpeedZone Southern', booked = lawnVisit) => {
+      grass.mockResolvedValue({ otherGrasses: [], ...profile });
+      const dbh = makeDb({ scheduled_services: [booked], products_catalog: [{ ...product, name }], equipment_calibrations: [live] });
+      return jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn().mockResolvedValue({ propertyGate: { blocks: [] } }), evaluateApprovals: approve() }, ...at });
+    };
+    try {
+      for (const profile of [{ grassType: 'st_augustine' }, { grassType: null }, { grassType: 'st_augustine', cultivar: 'Floratam' }]) {
+        expect(await search(profile)).toMatchObject({ amount: null, ratePer1000: null, reason: expect.stringMatching(/^Not on /) });
+      }
+      for (const profile of [{ grassType: 'st_augustine', cultivar: 'Common' }, { grassType: 'bermuda' }]) expect((await search(profile)).amount).toBe(6.215);
+      expect((await search({ grassType: 'st_augustine' }, 'Celsius WG')).amount).toBe(6.215);
+    } finally { grass.mockRestore(); }
+  });
+
   test('the Tank search builds the plan with the same Use ticks as the card', async () => {
     const dbh = makeDb({ scheduled_services: [lawnVisit], products_catalog: [product], equipment_calibrations: [live] });
     const buildPlan = jest.fn().mockResolvedValue({ propertyGate: { blocks: [] } });

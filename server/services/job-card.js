@@ -2770,6 +2770,12 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   return { planned, plannedRate, rowCarrier, minCarrier };
 }
 
+// A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
+async function grassHold(name, svc, dbh) {
+  const { lawnHold } = require('../config/grass-notes');
+  return lawnHold(name) && lawnHold(name, await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, dbh));
+}
+
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
   const [product, svc] = await Promise.all([
     dbh('products_catalog').where({ id: productId }).where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); }).where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); }).select('id', 'name', 'epa_reg_number', 'formulation', 'label_weather_review', 'category', 'application_method', 'analysis_n', 'analysis_p', 'analysis_k', 'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'inventory_on_hand', 'inventory_unit', 'best_price_amount_cached', 'label_verified_at', 'min_temp_f', 'max_temp_f', 'max_wind_mph', 'rain_free_hours', 'rainfast_minutes').first().catch((err) => { throw unavailable('Product catalog unavailable', err); }),
@@ -2944,11 +2950,12 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   }[doseMode]();
   const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
+  const hold = primaryIsLawn ? await grassHold(product.name, svc, dbh) : null;
   return {
     productId: product.id,
     name: product.name,
     // The known per-1,000 sq ft rate shows unless a protocol requires a direct dose (e.g. Merit 2F plant-size soil drench, where a catalog turf area rate is a different use).
-    ratePer1000: displayRatePer1000(governedRate, ratePer1000, directDoseOnly),
+    ratePer1000: hold ? null : displayRatePer1000(governedRate, ratePer1000, directDoseOnly),
     governedRates: governedRows.map(({ warnings: _w, ...row }) => row),
     rateSource: governedRate ? 'governed' : (planned ? 'plan' : (lineBand ? 'protocol' : 'catalog')),
     // A protocol-only dilution (no catalog per-gallon band) is not verified by the catalog row's label check.
@@ -2956,7 +2963,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     tankMixable,
     sprayCheck,
     context: protocolLine ? { line: protocolLine.addon, conditional: !protocolLine.selected } : { line: null },
-    ...mix,
+    ...(hold ? { ...mix, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason: hold } : mix),
     // Every group repeat this product would make (Headway can repeat FRAC 3 and FRAC 11), shown beside the amount.
     rotationWarnings: productBlocks.filter(isRotationWarning).map((block) => clean(block.message, 200)).filter(Boolean),
     // Every other check that used to withhold the dose (owner 2026-11-26), in guard order. The client shows each

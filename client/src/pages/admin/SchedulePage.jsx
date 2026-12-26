@@ -7821,7 +7821,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
-      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnSqft={card.lawnGrass?.lawnSqft} lawnGrass={card.lawnGrass?.grassType} lines={[mixLine]} onClose={closeSheet} />}
+      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnSqft={card.lawnGrass?.lawnSqft} lawnGrass={card.lawnGrass} lines={[mixLine]} onClose={closeSheet} />}
       {openSheet === "photo" && <VisitDiagnose card={card} colors={D} onOther={() => setOpenSheet("mix")} onClose={closeSheet} />}
       {openSheet === "tank" && (
         <StopSheet title="Tank" onClose={closeSheet} D={D}>
@@ -25238,7 +25238,7 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
   speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",

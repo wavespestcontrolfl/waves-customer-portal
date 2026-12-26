@@ -4,6 +4,7 @@
  * PUT /admin/customers/:id/turf-profile.
  */
 const logger = require('./logger');
+const { speedzoneOnStAugustine } = require('../config/speedzone-varieties');
 const { grassTypeLabel, loadCustomerGrassContext } = require('./lawn-grass-context');
 
 // A lawn with no grass on file is planned as St. Augustine (owner 2026-12-24: "95% St. Augustine here"), as the plan engine does
@@ -31,8 +32,8 @@ async function loadLawnGrass({ customerId, lawnSqft }, dbh) {
     const grass = await loadCustomerGrassContext(customerId, dbh, { strict: true });
     const grassType = grass.grassType || grass.trackKey || DEFAULT_GRASS;
     // The patches of another grass, for the products that have to stay off them.
-    const { otherGrasses } = await require('./lawn-product-grass-warnings').loadVisitGrassProfile({ customer_id: customerId }, dbh);
-    return { ...lawnGrassState({ grass, lawnSqft }), ...(grass.noProgram && { guide: require('../config/grass-notes').BAHIA_GUIDE }), otherGrasses, grassType, grassLabel: grassTypeLabel(grassType), lawnSqft: lawnSqft || null };
+    const { otherGrasses, cultivar = null } = await require('./lawn-product-grass-warnings').loadVisitGrassProfile({ customer_id: customerId }, dbh);
+    return { ...lawnGrassState({ grass, lawnSqft }), ...(grass.noProgram && { guide: require('../config/grass-notes').BAHIA_GUIDE }), otherGrasses, cultivar, speedzone: speedzoneOnStAugustine(cultivar), grassType, grassLabel: grassTypeLabel(grassType), lawnSqft: lawnSqft || null };
   } catch (err) {
     logger.warn(`[job-card] grass and lawn size unavailable: ${err.message}`);
     return null;

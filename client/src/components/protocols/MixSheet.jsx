@@ -142,9 +142,11 @@ function ReportRate({ product }) {
 
 // On a visit, this lawn's grass; off one, every grass the product stays off and what to mind on the others.
 const GRASS_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia", carpetgrass: "carpetgrass" };
-function grassLines({ grassNotes }, lines, lawnGrass) {
+const onStAugustine = ({ name }, lawnGrass) => lawnGrass?.grassType === "st_augustine" && /speed\W*zone\W*southern/i.test(name) && lawnGrass.speedzone;
+function grassLines(product, lines, lawnGrass) {
+  const { grassNotes } = product;
   if (!grassNotes || (lines.length && !lines.includes("lawn"))) return [];
-  if (lawnGrass) return [grassNotes[lawnGrass]?.text].filter(Boolean);
+  if (lawnGrass) return [(onStAugustine(product, lawnGrass) || { note: grassNotes[lawnGrass.grassType]?.text }).note].filter(Boolean);
   const all = Object.entries(grassNotes);
   const off = all.filter(([, note]) => note.stop).map(([grass]) => GRASS_NAMES[grass]);
   return [off.length > 0 && `Not on ${off.join(", ").replace(/, ([^,]+)$/, " or $1")}.`, ...all.map(([, note]) => !note.stop && note.text)].filter(Boolean);
@@ -153,7 +155,7 @@ function grassLines({ grassNotes }, lines, lawnGrass) {
 // "Zoysia patch" is not for a Bermuda lawn.
 function forThisLawn(siteLabel, lawnGrass) {
   const named = Object.keys(GRASS_NAMES).filter((grass) => (siteLabel || "").includes(GRASS_NAMES[grass]));
-  return !lawnGrass || !named.length || named.includes(lawnGrass);
+  return !lawnGrass || !named.length || named.includes(lawnGrass.grassType);
 }
 
 function ProductMix({ product, lines, lawnGrass, ...sizes }) {
@@ -161,6 +163,9 @@ function ProductMix({ product, lines, lawnGrass, ...sizes }) {
   const uses = usesOf(product).filter(({ siteLabel }) => forThisLawn(siteLabel, lawnGrass));
   const use = uses.find(({ site }) => site === picked) || firstUse(uses, lines);
   const links = <ProductLinks key="links" product={product} />;
+  // Held on this lawn: why, and no amount (owner 2026-12-26).
+  const held = onStAugustine(product, lawnGrass);
+  if (held?.hold) return <><div role="alert" className="text-14 text-alert-fg">{held.note}</div><SheetRows title="Safety" lines={[...cautions(product), links]} /></>;
   if (!uses.length) return <>
     <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
     <ReportRate product={product} />
