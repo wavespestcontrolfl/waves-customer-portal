@@ -58,6 +58,17 @@ export function StatusBadge({ status }) {
   return <Badge tone={statusTone(status)}>{STATUS_LABELS[status] || plainWords(status)}</Badge>;
 }
 
+export async function downloadFile(url, token, fileName, failure) {
+  const response = await fetch(url, { headers: headers(token) });
+  if (!response.ok) throw new Error(`${failure} (HTTP ${response.status}). Please try again.`);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = fileName;
+  // The file is read after the click returns (the iPhone app hands it to the share sheet), so it is let go of later.
+  try { anchor.click(); } finally { setTimeout(() => URL.revokeObjectURL(objectUrl), 40000); }
+}
+
 // One save at a time for a dialog that adds and removes rows. The license list behind it reloads when the dialog closes, not on
 // each change, so the open dialog is not unmounted by the list's loading state.
 export function useRecordSender(token, reload, onClose) {
