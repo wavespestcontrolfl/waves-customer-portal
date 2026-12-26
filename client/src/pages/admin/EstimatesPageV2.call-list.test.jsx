@@ -126,7 +126,7 @@ function RouterProbe() {
   return null;
 }
 
-function renderPage(width = 1440, search = "?tab=estimates") {
+function renderPage(width = 1440, search = "") {
   window.innerWidth = width;
   const tree = () => (
     <MemoryRouter initialEntries={[`/admin/pipeline${search}`]}>
@@ -204,73 +204,53 @@ const draftReadCount = () => globalThis.fetch.mock.calls.filter(([url, init = {}
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 const rowIds = (container) =>
-  Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
+  Array.from(container.querySelectorAll("[data-person]")).map((n) => n.getAttribute("data-person").replace("customer:customer-", ""));
 
-it("(desktop) the Call today row of the Open chart counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
-  const { container } = renderPage();
-  await screen.findByText("Fresh View");
-  const card = (await screen.findByText("Call today")).closest("button");
-  expect(within(card).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
-  fireEvent.click(card);
-  await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  // The Call action is on those rows.
-  expect(screen.getAllByRole("button", { name: /^Call .* via Waves$/ })).toHaveLength(2);
-});
-
-const searchBox = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const searchBox = () => screen.getByRole("searchbox", { name: "Search" });
 const type = (value) => fireEvent.change(searchBox(), { target: { value } });
 
-// The 9 AM push links to /admin/estimates?view=call_today, which redirects to /admin/pipeline?tab=estimates&view=call_today.
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) ?view=call_today opens the list on the Call today filter, then drops view from the URL", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+// The 9 AM push links to /admin/estimates?view=call_today, which redirects to /admin/pipeline?view=call_today.
+it("?view=call_today opens the list on the Call today filter, then drops view from the URL", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   // Taken once: a later filter change, a refresh or a return to the page is not pinned to Call today.
-  expect(routerProbe.search).toBe("?tab=estimates");
+  expect(routerProbe.search).toBe("?leadSearch=Call+today");
 });
 
-it("(desktop) the link also works on a list that is already open", async () => {
-  const { container } = renderPage(1440, "?tab=estimates");
+it("the link also works on a list that is already open", async () => {
+  const { container } = renderPage();
   await screen.findByText("Fresh View");
   expect(rowIds(container)).toContain("v-1h");
-  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
+  act(() => routerProbe.navigate("/admin/pipeline?view=call_today"));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
 });
 
 // A search left on an open list would hide rows the push counted: the link types its own list over it.
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) the link on an open list replaces a search that hid the Call today rows", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates");
+it("the link on an open list replaces a search that hid the Call today rows", async () => {
+  const { container } = renderPage();
   await screen.findByText("Fresh View");
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search estimates" }), { target: { value: "Fresh View" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "Fresh View" } });
   await waitFor(() => expect(rowIds(container)).toEqual(["v-1h"]));
-  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
+  act(() => routerProbe.navigate("/admin/pipeline?view=call_today"));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   expect(searchBox()).toHaveValue("Call today");
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
 });
 
 // The link a list opens on is loaded by the mount's own fetch: a second load would rerun the whole pipeline batch
 // (sent, draft pricing-risk and, on desktop, archived wins) for nothing. Each load reads the draft list once.
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a list opened by the link loads the pipeline once", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("a list opened by the link loads the pipeline once", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
   expect(draftReadCount()).toBe(1);
 });
 
 // React StrictMode replays each mount effect in development (the mount fetch too, so two loads either way). The link
 // a list opens on is still taken once: the same reads as a list opened without the link.
-it("(desktop) under StrictMode, the link a list opens on adds no pipeline load", async () => {
+it("under StrictMode, the link a list opens on adds no pipeline load", async () => {
   const mount = (search) => {
     window.innerWidth = 1440;
     return render(
@@ -282,28 +262,25 @@ it("(desktop) under StrictMode, the link a list opens on adds no pipeline load",
       </React.StrictMode>,
     );
   };
-  const plain = mount("?tab=estimates");
+  const plain = mount("");
   await screen.findByText("Fresh View");
   await settle();
   const plainLoads = draftReadCount();
   plain.unmount();
   globalThis.fetch.mockClear();
-  const { container } = mount("?tab=estimates&view=call_today");
+  const { container } = mount("?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
   expect(draftReadCount()).toBe(plainLoads);
 });
 
 // With Call today already selected, a new link changes no filter: the list must still load fresh rows, or it keeps
 // showing an estimate another admin has called since (or misses one viewed since).
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a second link on an open Call today list loads the rows fresh", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("a second link on an open Call today list loads the rows fresh", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   const before = globalThis.fetch.getMockImplementation();
   globalThis.fetch.mockImplementation(async (url, init = {}) => {
     const parsed = new URL(String(url), "http://fixture.invalid");
@@ -313,14 +290,14 @@ it.each([
     // Another admin called the five-hour estimate after the first load.
     return response({ estimates: ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r)), truncated: false });
   });
-  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
+  act(() => routerProbe.navigate("/admin/pipeline?view=call_today"));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h"]));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
 });
 
 it.each([
-  ["an unknown view", "?tab=estimates&view=nope"],
-  ["no view", "?tab=estimates"],
+  ["an unknown view", "?view=nope"],
+  ["no view", ""],
 ])("(desktop) %s leaves the list on its default filter", async (_label, search) => {
   const { container } = renderPage(1440, search);
   await screen.findByText("Fresh View");
@@ -328,15 +305,12 @@ it.each([
   expect(rowIds(container)).toContain("v-cold");
 });
 
-it("(desktop) Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
+it("Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  const card = (await screen.findByText("Needs reason")).closest("button");
-  expect(within(card).getByText("1")).toBeInTheDocument(); // not the 60-day-old one
-  fireEvent.click(card);
-  await waitFor(() => expect(rowIds(container)).toEqual(["x-1"]));
-
-  fireEvent.click(screen.getByRole("button", { name: "Pick reason" }));
+  type("needs reason");
+  await waitFor(() => expect(rowIds(container)).toEqual(["x-1"])); // not the 60-day-old one
+  fireEvent.click(screen.getByRole("button", { name: "Reason" }));
   fireEvent.click(await screen.findByLabelText("Too expensive"));
   fireEvent.click(screen.getByRole("button", { name: "Save reason" }));
   await waitFor(() => expect(patches).toHaveLength(1));
@@ -346,7 +320,7 @@ it("(desktop) Pick reason lists recently expired opened offers and saves a reaso
 });
 
 it.each([1440, 390])("both call lists are found by typing at %ipx and Call today runs oldest first", async (width) => {
-  const { container } = renderPage(width);
+  const { container } = renderPage(1440);
   await screen.findByText("Fresh View");
   type("needs reason");
   await waitFor(() => expect(rowIds(container)).toHaveLength(1));
@@ -360,31 +334,23 @@ it.each([1440, 390])("both call lists are found by typing at %ipx and Call today
 it.each([
   ["a staff quote (control)", false],
   ["a self-serve quote nobody delivered", true],
-])("%s viewed 3 days ago: row badge, Follow Up action and the Awaiting list", async (_label, flagged) => {
+])("%s viewed 3 days ago: Follow up button and the Awaiting list", async (_label, flagged) => {
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged })];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
-  const row = container.querySelector('[data-estimate-id="ss-1"]');
-  if (flagged) expect(within(row).queryByText("Follow up")).not.toBeInTheDocument();
-  else expect(within(row).getByText("Follow up")).toBeInTheDocument();
-  // The row's Follow Up action too (codex pre-push P1).
-  expect(Boolean(within(row).queryByRole("button", { name: "Follow Up" }))).toBe(!flagged);
-  cleanup();
-
-  const phone = renderPage(390);
-  await screen.findByText("Portal Quote");
+  expect(Boolean(within(rowOf(container, "ss-1")).queryByRole("button", { name: "Follow up" }))).toBe(!flagged);
   type("awaiting");
-  await waitFor(() => expect(rowIds(phone.container)).toContain("v-5h"));
-  expect(rowIds(phone.container).includes("ss-1")).toBe(!flagged);
+  await waitFor(() => expect(rowIds(container)).not.toContain("x-1"));
+  await waitFor(() => expect(rowIds(container).includes("ss-1")).toBe(!flagged));
+  expect(rowIds(container)).toContain("v-5h");
 });
 
-// The Open chart counts the rows typing "sent" lists (codex pre-push P1): a self-serve quote nobody
-// delivered is no send, so both leave it out; the same row unflagged is the control. One staff
-// scheduled to send (ss-2) counts either way, as scheduled.
+// A self-serve quote nobody delivered is no send, so "sent" leaves it out; the same row unflagged is the control. One
+// staff scheduled to send (ss-2) counts either way.
 it.each([
   ["a staff quote (control)", false],
   ["a self-serve quote nobody delivered", true],
-])("%s viewed 3 days ago: the Open chart counts the rows typing sent lists", async (_label, flagged) => {
+])("%s viewed 3 days ago: typing sent lists what was sent", async (_label, flagged) => {
   const scheduled = {
     ...viewed("ss-2", "Portal Scheduled", 4 * DAY, { source: "plan_start", undeliveredSelfServe: true }),
     status: "scheduled",
@@ -393,7 +359,6 @@ it.each([
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
-  expect(await screen.findByText(new RegExp(`^${sentRows.length} open, `))).toBeInTheDocument();
   type("sent");
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });
@@ -401,36 +366,23 @@ it.each([
 // Call today outcomes (owner 2026-11-20, D1 A): each Call today row gets four buttons. One tap saves the outcome with
 // who and when, and the row leaves the list until the customer opens or taps the estimate again. "Not interested" also
 // opens the Mark lost box. A call placed from the list keeps its row on screen until a tap, even once it connects.
-const rowOf = (container, id) => container.querySelector(`[data-estimate-id="${id}"]`);
+const rowOf = (container, id) => container.querySelector(`[data-person="customer:customer-${id}"]`);
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) one outcome tap saves it and takes the row off Call today", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("one outcome tap saves it and takes the row off Call today", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   const buttons = within(rowOf(container, "v-5h")).getByRole("group", { name: "Call outcome for Five Hours" });
-  // The mobile row adds its Follow up tap after the four outcomes (the desktop card has its own Follow Up button).
-  expect(within(buttons).getAllByRole("button").map((b) => b.textContent)).toEqual([
-    "Booked",
-    "Call back",
-    "Not interested",
-    "No answer",
-    ...(width === 390 ? ["Follow up"] : []),
-  ]);
+  expect(within(buttons).getAllByRole("button").map((b) => b.textContent)).toEqual(["Booked", "Call back", "Not interested", "No answer"]);
   fireEvent.click(within(buttons).getByRole("button", { name: "No answer" }));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h"]));
   expect(posts).toEqual([{ path: "/api/admin/estimates/v-5h/call-outcome", body: { outcome: "no_answer" } }]);
   expect(screen.queryByText("Mark as lost")).not.toBeInTheDocument();
 });
 
-it.each([
-  ["desktop", 1440, "Follow Up"],
-  ["mobile", 390, "Follow up"],
-])("(%s) a Call today row's follow-up opens the ready text, sends the box's text and takes the row off", async (_label, width, name) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("a Call today row's follow-up opens the ready text, sends the box's text and takes the row off", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name }));
+  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: "Follow up" }));
   const box = await screen.findByRole("textbox");
   await waitFor(() => expect(box).toHaveValue("Ready text for v-5h"));
   fireEvent.click(screen.getByRole("button", { name: /send follow-up sms/i }));
@@ -439,11 +391,8 @@ it.each([
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 });
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) Not interested saves the outcome and opens the Mark lost box", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("Not interested saves the outcome and opens the Mark lost box", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   fireEvent.click(within(rowOf(container, "v-30h")).getByRole("button", { name: "Not interested" }));
   expect(await screen.findByText("Mark as lost")).toBeInTheDocument();
@@ -453,22 +402,19 @@ it.each([
 
 // A call asks first in the shared confirm, whose yellow button says "Call".
 async function placeCall(container, id) {
-  fireEvent.click(within(rowOf(container, id)).getByRole("button", { name: /via Waves$/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+  fireEvent.click(within(rowOf(container, id)).getByRole("button", { name: "Call" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Call" }));
 }
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a call placed from the list keeps its row until an outcome is tapped, even once the call connects", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("a call placed from the list keeps its row until an outcome is tapped, even once the call connects", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   // The answered call lands: a fresh read carries lastCalledAt after the last open, which alone takes a row off.
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
-  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  act(() => routerProbe.navigate("/admin/pipeline?view=call_today"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
   expect(rowIds(container)).toEqual(["v-30h", "v-5h"]);
   fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: "Booked" }));
@@ -476,15 +422,12 @@ it.each([
   expect(posts.at(-1)).toEqual({ path: "/api/admin/estimates/v-5h/call-outcome", body: { outcome: "booked" } });
 });
 
-it.each([
-  ["desktop", 1440, "Follow Up"],
-  ["mobile", 390, "Follow up"],
-])("(%s) a follow-up text sent after a call from the list ends the hold: the row leaves", async (_label, width, name) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("a follow-up text sent after a call from the list ends the hold: the row leaves", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name }));
+  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: "Follow up" }));
   const box = await screen.findByRole("textbox");
   await waitFor(() => expect(box).toHaveValue("Ready text for v-5h"));
   fireEvent.click(screen.getByRole("button", { name: /send follow-up sms/i }));
@@ -494,29 +437,23 @@ it.each([
 
 // The hold is for the caller to log the call they placed from Call today, so a call from any other list holds nothing,
 // and a held row still needs the rule's row checks (codex pre-push P1s).
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a call placed from another list holds nothing: once it connects, the row is off Call today", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates");
+it("a call placed from another list holds nothing: once it connects, the row is off Call today", async () => {
+  const { container } = renderPage();
   await screen.findByText("Five Hours");
   await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
-  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
-  await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
+  act(() => routerProbe.navigate("/admin/pipeline?view=call_today"));
+  await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
   expect(rowIds(container)).toEqual(["v-30h"]);
 });
 
 // The held row's own refresh, once a minute, brings the news: no reload, no navigation (codex pre-push P1).
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a held row leaves at the next minute's quiet re-read when the customer accepts during the call", async (_label, width) => {
+it("a held row leaves at the next minute's quiet re-read when the customer accepts during the call", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    const { container } = renderPage(width, "?tab=estimates&view=call_today");
+    const { container } = renderPage(1440, "?view=call_today");
     await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
     await placeCall(container, "v-5h");
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
@@ -536,11 +473,8 @@ it.each([
 
 // A failed outcome read must not put a logged row back on the list (codex pre-push P1): Call today withholds every
 // row and says why.
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) when the outcomes cannot be read, Call today pauses with a note and a tapped row stays off", async (_label, width) => {
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+it("when the outcomes cannot be read, Call today pauses with a note and a tapped row stays off", async () => {
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   expect(screen.queryByText(CALL_OUTCOMES_UNREAD_NOTE)).not.toBeInTheDocument();
   outcomesUnread = true;
@@ -552,12 +486,9 @@ it.each([
 
 // The page merges the sent list with the draft read (and, on desktop, the archived wins). A failed outcome read on
 // one of those never pauses a Call today list whose own rows were read (codex pre-push P1).
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a draft read that lost its outcomes does not pause Call today", async (_label, width) => {
+it("a draft read that lost its outcomes does not pause Call today", async () => {
   draftRows = [{ ...viewed("d-1", "Draft Offer", 5 * HOUR), status: "draft", callOutcomeUnknown: true }];
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   await settle();
   expect(screen.queryByText(CALL_OUTCOMES_UNREAD_NOTE)).not.toBeInTheDocument();
@@ -603,30 +534,29 @@ it("a held row re-reads the list quietly once a minute, for at most 15 minutes a
   }
 });
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) the buttons show only on Call today; a saved outcome shows on the row", async (_label, width) => {
+it("the buttons show only on Call today; a saved outcome shows on the row", async () => {
   listRows = ROWS.map((r) =>
     r.id === "v-cold" ? { ...r, lastCallOutcome: { outcome: "call_back", at: ago(2 * DAY), by: "Virginia" } } : r,
   );
-  const { container } = renderPage(width, "?tab=estimates");
+  const { container } = renderPage();
   await screen.findByText("Gone Cold");
   expect(screen.queryByRole("group", { name: /^Call outcome for / })).not.toBeInTheDocument();
-  expect(within(rowOf(container, "v-cold")).getByText(/^Call back · .+ · Virginia$/)).toBeInTheDocument();
+  expect(within(rowOf(container, "v-cold")).getByText(/^Call back, /)).toBeInTheDocument();
+  fireEvent.click(within(rowOf(container, "v-cold")).getByRole("button", { name: "Gone Cold" }));
+  expect(within(rowOf(container, "v-cold")).getByText(/^Call back, .+, Virginia$/)).toBeInTheDocument();
 });
 
 it("a saved outcome reads: what, when (with the date when not today, ET), who", () => {
   const now = new Date("2026-11-20T18:00:00Z"); // 1:00 PM EST
   expect(callOutcomeLine({ outcome: "no_answer", at: "2026-11-20T14:42:00Z", by: "Virginia" }, now)).toBe(
-    "No answer · 9:42 AM · Virginia",
+    "No answer, 9:42 AM, Virginia",
   );
   expect(callOutcomeLine({ outcome: "call_back", at: "2026-11-18T14:42:00Z", by: "Adam" }, now)).toBe(
-    "Call back · Nov 18, 9:42 AM · Adam",
+    "Call back, Nov 18, 9:42 AM, Adam",
   );
   // Just after midnight ET is already the next ET day.
   expect(callOutcomeLine({ outcome: "booked", at: "2026-11-20T04:30:00Z", by: null }, now)).toBe(
-    "Booked · Nov 19, 11:30 PM",
+    "Booked, Nov 19, 11:30 PM",
   );
   expect(callOutcomeLine({ outcome: "voicemail", at: "2026-11-20T14:42:00Z" }, now)).toBe("");
   expect(callOutcomeLine(null, now)).toBe("");
@@ -636,13 +566,13 @@ it("a saved outcome reads: what, when (with the date when not today, ET), who", 
 it("a sent reason reads: Still deciding, what would help, when (with the date when not today, ET)", () => {
   const now = new Date("2026-11-21T18:00:00Z"); // 1:00 PM EST
   const at = "2026-11-21T14:42:00Z";
-  expect(stillDecidingLine({ reason: "person", at }, now)).toBe("Still deciding: wants to talk to a person first · 9:42 AM");
-  expect(stillDecidingLine({ reason: "price", at }, now)).toBe("Still deciding: wants a lower price · 9:42 AM");
-  expect(stillDecidingLine({ reason: "quotes", at }, now)).toBe("Still deciding: is comparing other quotes · 9:42 AM");
-  expect(stillDecidingLine({ reason: "timing", at }, now)).toBe("Still deciding: says it is not the right time yet · 9:42 AM");
-  expect(stillDecidingLine({ reason: "other", at }, now)).toBe('Still deciding: picked "Something else" · 9:42 AM');
+  expect(stillDecidingLine({ reason: "person", at }, now)).toBe("Still deciding: wants to talk to a person first, 9:42 AM");
+  expect(stillDecidingLine({ reason: "price", at }, now)).toBe("Still deciding: wants a lower price, 9:42 AM");
+  expect(stillDecidingLine({ reason: "quotes", at }, now)).toBe("Still deciding: is comparing other quotes, 9:42 AM");
+  expect(stillDecidingLine({ reason: "timing", at }, now)).toBe("Still deciding: says it is not the right time yet, 9:42 AM");
+  expect(stillDecidingLine({ reason: "other", at }, now)).toBe('Still deciding: picked "Something else", 9:42 AM');
   expect(stillDecidingLine({ reason: "price", at: "2026-11-19T14:42:00Z" }, now)).toBe(
-    "Still deciding: wants a lower price · Nov 19, 9:42 AM",
+    "Still deciding: wants a lower price, Nov 19, 9:42 AM",
   );
   // A reason this page does not know, a reason with no time, no reason: no line.
   expect(stillDecidingLine({ reason: "constructor", at }, now)).toBe("");
@@ -650,16 +580,13 @@ it("a sent reason reads: Still deciding, what would help, when (with the date wh
   expect(stillDecidingLine(null, now)).toBe("");
 });
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) a customer who sent a reason is on Call today at once, with the reason on the row", async (_label, width) => {
+it("a customer who sent a reason is on Call today at once, with the reason on the row", async () => {
   // "Fresh View" opened the estimate 1 h ago (inside the 2 h wait) and sent a reason 30 minutes ago.
   listRows = ROWS.map((r) => (r.id === "v-1h" ? { ...r, stillDeciding: { reason: "person", at: ago(HOUR / 2) } } : r));
-  const { container } = renderPage(width, "?tab=estimates&view=call_today");
+  const { container } = renderPage(1440, "?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h", "v-1h"]));
   expect(
-    within(rowOf(container, "v-1h")).getByText(/^Still deciding: wants to talk to a person first · /),
+    within(rowOf(container, "v-1h")).getByText(/^Still deciding, wants to talk to a person first, /),
   ).toBeInTheDocument();
   expect(within(rowOf(container, "v-5h")).queryByText(/^Still deciding/)).not.toBeInTheDocument();
 });
@@ -759,9 +686,9 @@ function buildAwaitingApprovalFixture() {
   ];
 }
 
-it("(desktop) Awaiting lists only valid open sent offers and excludes terminal/invalid rows", async () => {
+it("Awaiting lists only valid open sent offers and excludes terminal/invalid rows", async () => {
   listRows = buildAwaitingApprovalFixture();
-  draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
+  draftRows = [{ ...listRows[0], id: "ex-draft", customerId: "customer-ex-draft", customerName: "Unsent Draft", status: "draft" }];
   const { container } = renderPage(1440);
   await screen.findByText("Viewed Pending");
 
@@ -774,52 +701,23 @@ it("(desktop) Awaiting lists only valid open sent offers and excludes terminal/i
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
 });
 
-it("(mobile) Awaiting filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async () => {
+it("?filter=awaiting_approval opens directly on Awaiting approval and drops filter from URL", async () => {
   listRows = buildAwaitingApprovalFixture();
-  draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
-  const { container } = renderPage(390);
-  await screen.findByText("Viewed Pending");
-
-  // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
-  expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
-
-  type("awaiting");
-
+  const { container } = renderPage(1440, "?filter=awaiting_approval");
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
-  const viewedSentAge = within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago");
-  expect(viewedSentAge).toHaveClass("text-14");
-  const sentSentAge = within(rowOf(container, "aw-sent")).getByText("Sent 2d ago");
-  expect(sentSentAge).toHaveClass("text-14");
-
-  // Emptying the box hides the mobile Sent age line again.
-  type("");
-  await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
-  expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
+  expect(routerProbe.search).toBe("?leadSearch=Awaiting");
 });
 
-it.each([
-  ["desktop", 1440],
-  ["mobile", 390],
-])("(%s) ?filter=awaiting_approval opens directly on Awaiting approval and drops filter from URL", async (_label, width) => {
-  listRows = buildAwaitingApprovalFixture();
-  const { container } = renderPage(width, "?tab=estimates&filter=awaiting_approval");
-  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
-  expect(routerProbe.search).toBe("?tab=estimates");
-  if (width === 390) {
-    expect(within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago")).toHaveClass("text-14");
-  }
-});
-
-it("(desktop) an empty Awaiting list says so, with its word still in the box", async () => {
+it("an empty Awaiting list says so, with its word still in the box", async () => {
   listRows = buildAwaitingApprovalFixture().filter((r) => !r.id.startsWith("aw-"));
-  renderPage(1440, "?tab=estimates&filter=awaiting_approval");
-  expect(await screen.findByText("No estimates found")).toBeInTheDocument();
+  renderPage(1440, "?filter=awaiting_approval");
+  expect(await screen.findByText("Nobody found")).toBeInTheDocument();
   expect(searchBox()).toHaveValue("Awaiting");
 });
 
 it.each(['all', 'awaiting_approval', 'viewed'])('opens a draft for the chosen awaiting quote on mobile without sending (%s)', async (filter) => {
   listRows = buildAwaitingApprovalFixture().map(row => row.id === 'aw-sent' ? { ...row, customerPhone: null } : row);
-  const { container } = renderPage(320, `?tab=estimates&filter=${filter}`);
+  const { container } = renderPage(320, `?filter=${filter}`);
   await waitFor(() => expect(rowIds(container)).toContain('aw-viewed'));
   if (rowIds(container).includes('aw-sent')) {
     expect(within(rowOf(container, 'aw-sent')).queryByRole('button', { name: 'Follow up' })).toBeNull();

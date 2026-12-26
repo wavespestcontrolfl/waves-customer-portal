@@ -153,7 +153,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     expect(screen.queryByDisplayValue("Jane Veteran")).toBeNull();
   });
 
-  it("returns to Quotes (estimates tab) when Back is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
+  it("returns to Leads when Back is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
     render(
       <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
         <Routes>

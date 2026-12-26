@@ -1565,7 +1565,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
       {waiting && pipelineLoadState !== "error" && (
         <Card role="status" className="p-10 text-center text-ink-secondary">Loading…</Card>
       )}
-      {!waiting && pipelineLoadState !== "error" && (
+      {!waiting && pipelineLoadState !== "error" && !(desk.failed && !people.length) && (
         <HoldUntilFresh held={held}>
           <Card className="min-w-0 p-0">
             {people.slice((page - 1) * PEOPLE_PER_PAGE, page * PEOPLE_PER_PAGE).map(renderPerson)}

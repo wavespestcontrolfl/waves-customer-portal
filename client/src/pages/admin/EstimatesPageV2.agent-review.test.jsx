@@ -7,7 +7,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EngineReviewBadge, EngineReviewModal } from "./EstimatesPageV2";
+import { draftNeedsReview, EngineReviewModal } from "./EstimatesPageV2";
 
 const AGENT_REVIEW = {
   reasoning: "Quarterly pest fits the request and the home size.",
@@ -35,30 +35,14 @@ const ESTIMATE = {
 
 afterEach(() => cleanup());
 
-// The badge sits on the desktop list row.
-describe("agent draft review badge", () => {
-  it("flags an ai_agent draft with uncertainty or a below-target margin, and opens the review", () => {
-    const onOpen = vi.fn();
-    render(<EngineReviewBadge agentReview={AGENT_REVIEW} onOpen={onOpen} />);
-    fireEvent.click(screen.getByText("AI Review").closest("button"));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows an unflagged AI Draft badge when there is nothing to warn about", () => {
-    render(<EngineReviewBadge agentReview={{ ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [] }} onOpen={vi.fn()} />);
-    expect(screen.getByText("AI Draft")).toBeInTheDocument();
-  });
-
-  it("flags the badge when priced-line margins could not be verified", () => {
-    const review = { ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [], unverifiedLineCount: 2 };
-    render(<EngineReviewBadge agentReview={review} onOpen={vi.fn()} />);
-    expect(screen.getByText("AI Review")).toBeInTheDocument();
-  });
-
-  it("shows nothing for an estimate without engine or agent notes", () => {
-    const { container } = render(<EngineReviewBadge onOpen={vi.fn()} />);
-    expect(container).toBeEmptyDOMElement();
-  });
+it("asks for a look at an AI draft it was unsure of, priced under target or could not check, and at no other", () => {
+  const sure = { ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [] };
+  expect(draftNeedsReview(null, AGENT_REVIEW)).toBe(true);
+  expect(draftNeedsReview(null, { ...sure, belowTargetServices: ["lawn_care"] })).toBe(true);
+  expect(draftNeedsReview(null, { ...sure, unverifiedLineCount: 2 })).toBe(true);
+  expect(draftNeedsReview({ lane: "yellow" })).toBe(true);
+  expect(draftNeedsReview(null, sure)).toBe(false);
+  expect(draftNeedsReview()).toBe(false);
 });
 
 describe("agent draft review modal", () => {

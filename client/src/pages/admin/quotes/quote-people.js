@@ -180,7 +180,7 @@ const OPENED_OFTEN = 3;
 export function buttonOrder({ estimate: e }) {
   if (!e) return ["call", "text", "estimate", "book", "history"];
   if (e.archivedAt) return ["unarchive", "call", "text", "estimate", "history"];
-  if (UNSENT.includes(e.status)) return ["send", "review", "call", "text", "edit", "book", "history"];
+  if (UNSENT.includes(e.status)) return ["send", "review", "remove", "call", "text", "edit", "book", "history"];
   if (e.status === "accepted") return ["book", "price", "call", "text", "link", "estimate", "history"];
   if (isPickReasonEstimate(e)) return ["reason", "extend", "call", "text", "estimate", "history"];
   if (!OUT.includes(e.status)) return ["estimate", "call", "text", "extend", "history"];

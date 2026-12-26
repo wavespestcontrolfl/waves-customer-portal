@@ -4,7 +4,7 @@ import { LeadsSection as Section } from "../LeadsTabs";
 const NONE = [];
 const no = () => null;
 export const NO_ESTIMATES = {
-  on: {}, found: NONE, estimates: NONE, typed: { list: "all" }, loaded: true, saves: 0, held: false, blank: false, truncated: false, above: null,
+  on: {}, found: NONE, estimates: NONE, typed: { list: "all" }, loaded: true, saves: 0, held: false, blank: false, truncated: false, failed: false, above: null,
   canWin: () => false, canLose: () => false, price: no, source: no, problem: no, buttons: () => ({}), outcomes: no, renderEstimate: no,
   openHistory: no, reload: no,
 };

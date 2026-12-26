@@ -431,23 +431,21 @@ function callListWhen(stamp, now) {
     ? time
     : `${formatETDate(at, { month: "short", day: "numeric" })}, ${time}`;
 }
-// A row's newest outcome: "No answer · 9:42 AM · Virginia", with the date when it was not today (ET).
+// A row's newest outcome: "No answer, 9:42 AM, Virginia", with the date when it was not today (ET).
 export function callOutcomeLine(callOutcome, now = new Date()) {
   const label = CALL_OUTCOMES.find((o) => o.key === callOutcome?.outcome)?.label;
   if (!label || !callOutcome.at) return "";
-  return [label, callListWhen(callOutcome.at, now), callOutcome.by].filter(Boolean).join(" · ");
+  return [label, callListWhen(callOutcome.at, now), callOutcome.by].filter(Boolean).join(", ");
 }
 // What the customer said would help them decide (the estimate page's "Not ready yet?" sheet), as a row says it:
-// "Still deciding: wants to talk to a person first · 9:42 AM". "" for a reason this page does not know.
+// "Still deciding: wants to talk to a person first, 9:42 AM". "" for a reason this page does not know.
 export function stillDecidingLine(stillDeciding, now = new Date()) {
   if (!stillDeciding?.at) return "";
   const help = Object.hasOwn(STILL_DECIDING_HELP, String(stillDeciding.reason)) ? STILL_DECIDING_HELP[stillDeciding.reason] : null;
-  return help ? `Still deciding: ${help} · ${callListWhen(stillDeciding.at, now)}` : "";
+  return help ? `Still deciding: ${help}, ${callListWhen(stillDeciding.at, now)}` : "";
 }
 // The four outcome buttons on a Call today row.
-// `onFollowUp` (the mobile rows, which show these buttons on Call today only): a "Follow up" tap after the four outcomes opens the Follow Up modal
-// for the row. The desktop cards already carry their own Follow Up button, so they pass nothing.
-export function CallOutcomeButtons({ estimate, onPick, saving = false, className, onFollowUp }) {
+export function CallOutcomeButtons({ estimate, onPick, saving = false, className }) {
   return (
     <div
       role="group"
@@ -458,7 +456,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
         <Button
           key={o.key}
           size="sm"
-          variant="primary"
+          variant="secondary"
           className="whitespace-nowrap"
           disabled={saving}
           onClick={(evt) => {
@@ -469,19 +467,6 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
           {o.label}
         </Button>
       ))}
-      {onFollowUp && (
-        <Button
-          size="sm"
-          variant="primary"
-          className="whitespace-nowrap"
-          onClick={(evt) => {
-            evt.stopPropagation();
-            onFollowUp(estimate);
-          }}
-        >
-          Follow up
-        </Button>
-      )}
     </div>
   );
 }
@@ -588,7 +573,7 @@ function estimatePriceDisplay(estimate) {
       suffix: " per application",
       lead: fmtApplicationPrice(line.amount),
       secondary: [
-        `${visits > 0 ? `${visits} a year · ` : ""}${fmtMoney(base.value)}/mo avg`,
+        [visits > 0 && `${visits} a year`, `${fmtMoney(base.value)} a month`].filter(Boolean).join(", "),
       ],
     };
   }
@@ -1734,7 +1719,7 @@ const markLeadLost = (lead, reason) => adminFetch(`/admin/leads/${lead.id}/lost`
 });
 
 // The estimate's buttons for its person's row. A missing one does not apply.
-function estimateButtons(e, on, locks) {
+function estimateButtons(e, on, locks, list) {
   const phone = Boolean(e.customerPhone);
   const canSend = canSendEstimate(e) && !e.archivedAt;
   const editable = canEditEstimateInPlace(e);
@@ -1748,6 +1733,8 @@ function estimateButtons(e, on, locks) {
     call: phone && { label: "Call", disabled: locks.isBusy(`call:${e.id}`), onClick: () => on.call(e) },
     text: button(phone, "Text", on.text),
     follow: button(phone && canFollowUp(e), "Follow up", on.follow),
+    // Clearing the unsent drafts is sending or deleting each one.
+    remove: button(list === "drafts" && e.status === "draft", "Delete", on.remove),
     copy: button(open && Boolean(e.token), "Copy", on.copy),
     extend: button(canExtendEstimate(e), e.status === "expired" ? "Reopen" : "Extend", on.extend),
     reason: button(isPickReasonEstimate(e), "Reason", on.reason),
@@ -1791,28 +1778,43 @@ function useEstimateDesk({ search, selectedId }) {
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
-  const refreshEstimates = useCallback((options) => {
-    // A save here can move the lead too: Leads reads it again.
-    if (!options?.silent) setSaves((n) => n + 1);
+  const foregroundRequestRef = useRef(null);
+  const queuedSilentRefreshRef = useRef(false);
+  // A quiet read waits for the one someone is watching, and says nothing when it fails. `saved`: a save here can move
+  // the lead too, so Leads reads it again.
+  const refreshEstimates = useCallback(({ silent = false, saved = !silent } = {}) => {
+    if (saved) setSaves((n) => n + 1);
+    if (silent && foregroundRequestRef.current !== null) {
+      queuedSilentRefreshRef.current = true;
+      return;
+    }
     const requestId = ++estimatesRequestRef.current;
+    const current = () => requestId === estimatesRequestRef.current;
+    if (!silent) {
+      foregroundRequestRef.current = requestId;
+      setError(null);
+    }
     const loadFilter = activeFilterRef.current;
-    setError(null);
     const ownRead = selectedId || loadFilter === "archived";
     (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedId) : fetchEstimateAnalyticsRows())
       .then(({ rows, truncated: capped }) => {
-        if (requestId === estimatesRequestRef.current) {
-          setLoadedKind(loadFilter === "archived" ? "archived" : "open");
-          setEstimates(rows);
-          setTruncated(!!capped);
-        }
+        if (!current()) return;
+        setLoadedKind(loadFilter === "archived" ? "archived" : "open");
+        setEstimates(rows);
+        setTruncated(!!capped);
+        setError(null);
       })
       .catch((err) => {
-        if (requestId !== estimatesRequestRef.current) return;
+        if (!current() || silent) return;
         if (selectedId) setEstimates([]);
         setError(err);
       })
       .finally(() => {
-        if (requestId === estimatesRequestRef.current) setLoading(false);
+        if (current()) setLoading(false);
+        if (foregroundRequestRef.current === requestId) foregroundRequestRef.current = null;
+        if (!current() || !queuedSilentRefreshRef.current) return;
+        queuedSilentRefreshRef.current = false;
+        refreshEstimates({ silent: true });
       });
   }, [selectedId]);
   const callOutcomes = useCallOutcomes({
@@ -1823,7 +1825,7 @@ function useEstimateDesk({ search, selectedId }) {
   });
   useEffect(() => {
     setLoading(true);
-    refreshEstimates({ silent: true });
+    refreshEstimates({ saved: false });
     // A filter change or unmount invalidates every callback of the old load.
     return () => {
       estimatesRequestRef.current += 1;
@@ -1922,7 +1924,7 @@ function useEstimateDesk({ search, selectedId }) {
   );
   const archiveEstimate = useCallback(
     async (e) => {
-      const ok = await confirm(`Archive this ${e.status} estimate for ${e.customerName || "this customer"}?`, { confirmLabel: "Archive" });
+      const ok = await confirm(`Archive this ${e.status} estimate? Search "archived" to find it again.`, { confirmLabel: "Archive" });
       if (!ok) return;
       if (!actionLocks.enter(`archive:${e.id}`)) return;
       try {
@@ -1991,6 +1993,7 @@ function useEstimateDesk({ search, selectedId }) {
     reason: setReasonTarget,
     follow: setFollowUpTarget,
   };
+  const reload = useCallback(() => refreshEstimates({ silent: true }), [refreshEstimates]);
   const dialogs = (
     <>
       {confirmDialog}
@@ -2083,15 +2086,15 @@ function useEstimateDesk({ search, selectedId }) {
     </>
   );
   return {
-    on, dialogs, found, estimates, typed, held, blank, error, truncated, saves,
+    on, dialogs, found, estimates, typed, failed: Boolean(error), held, blank, error, truncated, saves,
     loaded: !loading,
-    reload: () => refreshEstimates({ silent: true }),
+    reload,
     canWin: (e) => Boolean(e) && canMarkEstimateWon(e),
     canLose: (e) => Boolean(e) && canMarkEstimateLost(e),
     price: estimatePriceWords,
     source: (e) => <EstimateSource source={e?.source} />,
     problem: (e) => (e && isOpenEstimate(e) ? estimateProblems(e, on)[0] : null),
-    buttons: (e) => estimateButtons(e, on, actionLocks),
+    buttons: (e) => estimateButtons(e, on, actionLocks, filter),
     openHistory: setCustomerPanelId,
     renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
     outcomes: (e, lead) => filter === "call_today" && e && (
@@ -2162,7 +2165,16 @@ function useDeleteDraftEstimate(actionLocks, refreshEstimates, confirm, notify) 
 function LeadsTab({ newLeadRequest }) {
   const [params] = useSearchParams();
   const selectedId = params.get("estimateId") || params.get("selectedQuote");
-  const desk = useEstimateDesk({ search: params.get("leadSearch") || params.get("search") || "", selectedId });
+  // A link that names a list reads as its words from the first paint, so the rows load once.
+  const linked = estimateListWords(readLinkedEstimateFilter(params));
+  const desk = useEstimateDesk({ search: linked || params.get("leadSearch") || params.get("search") || "", selectedId });
+  // The same link on an open page asks for fresh rows: someone may have been called since.
+  const last = useRef(linked);
+  const { reload } = desk;
+  useEffect(() => {
+    if (linked && linked !== last.current) reload();
+    last.current = linked;
+  }, [linked, reload]);
   return (
     <>
       <LeadsSection newLeadRequest={newLeadRequest} desk={desk} selectedEstimateId={selectedId} />

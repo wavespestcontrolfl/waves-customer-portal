@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// The Contact and Details blocks of an open lead. The row above already shows the name, service, stage
-// and source, so none of those repeat here (admin UI contract, rules 15 and 22).
+// The Details block of an open lead. The row above already shows the name, contact, service, stage and source, so none
+// of those repeat here (admin UI contract, rules 15 and 22).
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
@@ -137,14 +137,14 @@ function LeadRequest({ lead, extracted }) {
   );
 }
 
-// The row names the source. This adds which page, campaign or town it was, and how sure we are.
+// The row names the source. This adds which page, campaign or town it was, and why we think so when we are not sure.
 function LeadSourceDetail({ evidence }) {
   if (!evidence) return null;
-  const proven = evidence.strength === "proven";
+  const town = profileTown(evidence);
   return (
     <>
-      <Fact label="Source">{[profileTown(evidence) || evidence.detail, proven && "proven"].filter(Boolean).join(", ")}</Fact>
-      {!proven && evidence.basis && <p className="m-0">{evidence.basis}</p>}
+      <Fact label={town ? "Town" : "Source"}>{town || evidence.detail}</Fact>
+      {evidence.strength !== "proven" && evidence.basis && <p className="m-0">{evidence.basis}</p>}
       {evidence.said && <Fact label={`${evidence.said.who === "caller" ? "Caller" : "Customer"} said`}>{evidence.said.answer}</Fact>}
     </>
   );
