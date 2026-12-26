@@ -127,6 +127,31 @@ describe('a quote already made', () => {
     expect(revised(after, technician)).toBe(700);
   });
 
+  test('a technician quote keeps its price through the page\'s frequency choices and when a service is added', async () => {
+    const { buildPricingBundle } = require('../routes/estimate-public');
+    const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
+    const services = { pest: { frequency: 'quarterly', version: 'v1', roachType: 'none' }, ...input(SPOTS).services };
+    const engineInputs = { ...input(SPOTS), services, operatorAdjustmentsAllowed: false };
+    const quoted = async (madeLive, now) => {
+      process.env.GATE_SEAL_SPOT_PRICE_175 = String(madeLive);
+      const result = mapV1ToLegacyShape(generateEstimate(engineInputs));
+      process.env.GATE_SEAL_SPOT_PRICE_175 = String(now);
+      const estimate = { id: `est-${madeLive}-${now}`, status: 'sent', estimate_data: { inputs: engineInputs, engineInputs, result } };
+      const bundle = await buildPricingBundle({ ...estimate, estimate_data: { engineInputs } }); // inputs only: the page prices it live
+      const revision = await buildEstimateServiceRevisionDraft(estimate, 'Seasonal Mosquito');
+      const sealing = [].concat(revision.draftEstimateData.result.oneTime.items, revision.draftEstimateData.result.oneTime.specItems)
+        .filter((row) => /exclusion/i.test(row?.service || row?.name || '')).map((row) => [row.component, row.price]);
+      return { page: bundle.frequencies.map((choice) => choice.oneTimeTotal), sealing };
+    };
+    const [older, olderNow] = [await quoted(false, false), await quoted(false, true)];
+    expect(older.page.length).toBeGreaterThan(1);
+    expect(older.sealing.length).toBeGreaterThan(0);
+    expect(olderNow).toEqual(older);
+    const newer = await quoted(true, true);
+    expect(newer.sealing).not.toEqual(older.sealing);
+    expect((await quoted(true, false)).sealing).toEqual(newer.sealing);
+  });
+
   test('the staff form is told which price a saved quote is on', () => {
     const { savedSealSpotPrice } = require('../services/pricing-engine/seal-spot-price');
     const none = { engineInputs: { services: { flea: {} } } };

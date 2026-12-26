@@ -1696,7 +1696,7 @@ export function roofStyleReset() {
 // The flat price a spot repair charges per spot when the server sends one (owner 2026-12-25); a whole-home seal keeps the older rates.
 // A reopened quote shows the price it was made at.
 const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_home" ? null : saved?.sealSpotPrice ?? live);
-const keptSpotPrice = (saved, id) => (saved && saved.id === id ? { sealSpotPrice: saved.sealSpotPrice } : {});
+const keptSpotPrice = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { sealSpotPrice: saved.sealSpotPrice } : {});
 const exclusionStandardLabel = (spotPrice) => `Standard — $${spotPrice || 75}/pt`;
 
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
@@ -6229,7 +6229,7 @@ function EstimateToolViewV2({
         setConfirmAddress(false);
       }
       // The address this save persisted, so the roof read stays linked to this estimate through non-address edits.
-      setEditMode((current) => ({ ...keptSpotPrice(current, id), id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
+      setEditMode((current) => ({ ...keptSpotPrice(current, id, form), id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
       if (!isEditRevision && moveRequestId) {
         const savedMove = moveSeed.data?.move || {};
         setMoveEstimate({ estimateId: id, moveId: moveRequestId, moveOutDate: savedMove.moveOutDate || null, moveInDate: savedMove.moveInDate || null });
