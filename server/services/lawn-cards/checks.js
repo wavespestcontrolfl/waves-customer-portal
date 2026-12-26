@@ -57,7 +57,11 @@ const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
 // A new thought inside a sentence: ", which can spread" does not hedge what came before it.
 const CLAUSE_BREAK = /(?<=[.!?;:])\s+|\s+[-–—]+\s*|—|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
 
-const CODE_WORDS = /\d|\b(?:gate|door|garage|code|lock\w*|key\w*|combo|combination|pin|password|alarm)\b|\b(?:(?:one|two|three|four|five|six|seven|eight|nine|zero|oh)[\s,-]+){2}/i;
+// Two lawn phrases the shared screen reads as someone getting in with a code: "the grass is pressed flat", "letting weeds in".
+// Only these words are swapped before it runs. Every other word on the line is screened as it stands.
+const asScreened = (line) => line
+  .replace(/\b(is|are|worn and)\s+pressed\s+(?:down|flat)\b/gi, '$1 flattened')
+  .replace(/\b(?:lets?|letting)\s+(?:weeds?|seeds?|weed seeds)\s+in\b(?!\s+(?:through|with|by|using|at|the)\b)/gi, 'bringing weeds');
 // "A large patch by the walk", "the brown patch": a spot that is seen. "Large patch" and "brown patch" bare are the disease.
 const SEEN_PATCH = /\b(a|an|the|one|another)\s+(?:large|brown)\s+patch(?:es)?\b(?!\s+(?:disease|fung\w+))/gi;
 
@@ -88,9 +92,8 @@ function lineViolations(field, value, ctx = {}) {
   if (!line) return ['empty'];
   const found = [];
   if (line.length > LIMITS[field]) found.push('too_long');
-  const screened = findDisallowedWalkthroughReason(line, { serviceKey: 'lawn_care', estimateScope: 'none' });
-  // The shared screen reads "side yard" beside a loose word as a gate code. A line with no number and no word for one holds none.
-  if (!screened.ok && !(screened.code === 'access_code' && !CODE_WORDS.test(line))) found.push(screened.code);
+  const screened = findDisallowedWalkthroughReason(asScreened(line), { serviceKey: 'lawn_care', estimateScope: 'none' });
+  if (!screened.ok) found.push(screened.code);
   // The scrubber rewrites product names, contact details, addresses and "confirmed" claims: a line it would change fails.
   if (scrubCustomerText(line) !== line.replace(/\s{2,}/g, ' ')) found.push('scrubbed');
   RULES.forEach(([code, rule]) => { if (rule.test(line)) found.push(code); });
