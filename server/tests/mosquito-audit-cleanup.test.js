@@ -1,6 +1,6 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { priceMosquito, laborCost } = require('../services/pricing-engine/service-pricing');
+const { priceMosquito } = require('../services/pricing-engine/service-pricing');
 const { GLOBAL } = require('../services/pricing-engine/constants');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { calcProductsCost } = require('../services/job-costing');
@@ -20,17 +20,16 @@ describe('mosquito & misting audit cleanup', () => {
 
   test('priceMosquito exposes size-scaled diagnostic labor/margin without mutating costs or manualReviewReasons', () => {
     const small = priceMosquito({ lotSqFt: 8000, homeSqFt: 1800 });
-    expect(small.costs.laborPerVisit).toBe(round2(laborCost(30)));
+    // The reported cost uses the owner's standard minutes; the diagnostic uses scheduling's. Both add 10 of drive.
+    expect(small.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (25 + 10) / 60));
     expect(small.diagnosticEstimatedMinutes).toBe(27);
-    expect(small.diagnosticLaborPerVisit).toBe(round2(laborCost(27)));
-    expect(small.diagnosticMargin).toBeGreaterThan(small.margin);
+    expect(small.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (27 + 10) / 60));
+    expect(small.diagnosticMargin).toBeLessThan(small.margin);
 
     const large = priceMosquito({ lotSqFt: 87120, homeSqFt: 3000 });
-    expect(large.costs.laborPerVisit).toBe(round2(laborCost(30)));
+    expect(large.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (190 + 10) / 60));
     expect(large.diagnosticEstimatedMinutes).toBeGreaterThan(30);
-    expect(large.diagnosticLaborPerVisit).toBeGreaterThan(large.costs.laborPerVisit);
-    expect(large.diagnosticAnnualCost).toBeGreaterThan(large.costs.annualCost);
-    expect(large.diagnosticMargin).toBeLessThan(large.margin);
+    expect(large.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (large.diagnosticEstimatedMinutes + 10) / 60));
     expect(large.diagnosticMarginFloorOk).toBe(large.diagnosticMargin >= GLOBAL.MARGIN_FLOOR);
     expect(large.manualReviewReasons).not.toContain('margin_below_floor');
   });

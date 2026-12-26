@@ -25,7 +25,7 @@ const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-
 const { HEARD_ABOUT_OPTIONS, heardAboutHistory, sanitizeHeardAbout, staffHeardAboutUpdate } = require('../services/heard-about');
 const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
-const { withQuotePath, quotePathReport } = require('../services/lead-quote-paths');
+const { withQuotePath } = require('../services/lead-quote-paths');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -230,6 +230,7 @@ const { ensureCustomerAccount } = require('./admin-customers');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { loadLeadReachStats } = require('../services/lead-reach-stats');
+const { sendCharts } = require('../services/chart-window');
 
 // Median of an array of numbers (minutes), or null when empty. Robust to the
 // multi-day response-time outliers that skew a mean.
@@ -437,12 +438,8 @@ router.get('/analytics/overview', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/leads/analytics/speed: the Speed to lead card in Quotes, Leads
-router.get('/analytics/speed', async (_req, res, next) => {
-  try {
-    res.json(await require('../services/quote-charts').speedToLead());
-  } catch (err) { next(err); }
-});
+// GET /api/admin/leads/analytics/quotes?period=6m: the Dashboard tab in Quotes
+router.get('/analytics/quotes', sendCharts('6m', (period) => require('../services/quote-charts').quoteCharts(period)));
 
 // GET /api/admin/leads/analytics/by-source — ROI per source
 router.get('/analytics/by-source', async (req, res, next) => {
@@ -490,13 +487,6 @@ router.get('/analytics/by-channel', async (req, res, next) => {
     }));
 
     res.json({ channels });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/leads/analytics/quote-paths — web form vs price tool, by person
-router.get('/analytics/quote-paths', async (_req, res, next) => {
-  try {
-    res.json(await quotePathReport());
   } catch (err) { next(err); }
 });
 
@@ -588,47 +578,6 @@ router.get('/analytics/response', async (req, res, next) => {
     // unlike the month-bounded overview/funnel/sources, and was previously
     // unlabeled so it read as "this month".
     res.json({ buckets: result, startDate: start, endDate: end });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/leads/analytics/lost — lost reasons analysis
-router.get('/analytics/lost', async (req, res, next) => {
-  try {
-    const { start_date, end_date } = req.query;
-    const start = start_date ? parseInclusiveStart(start_date) : parseETDateTime(`${etDateString().slice(0, 4)}-01-01T00:00:00`);
-    const end = end_date ? parseInclusiveEnd(end_date) : new Date();
-
-    // The staleness sweep parks quiet leads as 'unresponsive' with lost_reason
-    // 'no_response'; count them as reasons too.
-    const reasons = await db('leads')
-      .select('lost_reason')
-      .count('* as count')
-      .whereNull('deleted_at')
-      .whereIn('status', ['lost', 'unresponsive'])
-      .where('first_contact_at', '>=', start)
-      .where('first_contact_at', '<=', end)
-      .groupBy('lost_reason')
-      .orderBy('count', 'desc');
-
-    const competitors = await db('leads')
-      .select('lost_to_competitor')
-      .count('* as count')
-      .whereNull('deleted_at')
-      .where('status', 'lost')
-      .whereNotNull('lost_to_competitor')
-      .where('first_contact_at', '>=', start)
-      .where('first_contact_at', '<=', end)
-      .groupBy('lost_to_competitor')
-      .orderBy('count', 'desc');
-
-    res.json({
-      reasons: reasons.map(r => ({ reason: r.lost_reason || 'Not specified', count: parseInt(r.count, 10) })),
-      competitors: competitors.map(c => ({ competitor: c.lost_to_competitor, count: parseInt(c.count, 10) })),
-      // Year-to-date window (see /analytics/response) — returned so the client
-      // labels it, since it differs from the month-bounded sections above.
-      startDate: start,
-      endDate: end,
-    });
   } catch (err) { next(err); }
 });
 

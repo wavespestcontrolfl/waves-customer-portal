@@ -106,7 +106,7 @@ postgres('billing email detail rows dedupe migration (PostgreSQL)', () => {
     fillMissing = require('../models/migrations/20260930100100_billing_email_detail_rows_fill_missing');
     second = require('../models/migrations/20260930120000_billing_email_detail_rows_dedupe');
     library = jest.requireActual('../services/email-template-library');
-    MARKERS = [second._private.FIRST_MARKER, MARKER, 'migration:20260930100100'];
+    MARKERS = [second._private.FIRST_MARKER, MARKER, 'migration:20260930100100', 'migration:20261226030000'];
 
     pre = {};
     for (const key of KEYS()) {

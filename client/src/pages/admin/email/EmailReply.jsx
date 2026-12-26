@@ -10,9 +10,9 @@ import useIsMobile from "../../../hooks/useIsMobile";
 import useModalFocus from "../../../hooks/useModalFocus";
 import { appendStaticLinkClause } from "../../../lib/composerLinks";
 import CopyFields from "./CopyFields";
-import EmailBody from "./EmailBody";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
+import MessageBody from "./MessageBody";
 import MessageEditor from "./MessageEditor";
 import { draftNote, everyoneElse, replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
@@ -80,6 +80,7 @@ function DiscardReply({ email, editor, disabled }) {
 function PhoneReply({ label, onClose, shared }) {
   const { email, mailbox, editor, busy, wordsPending } = shared;
   const density = useUiDensity();
+  const [showOriginal, setShowOriginal] = useState(false);
   // Closing would drop words still on their way; the talk bar has its own Cancel.
   const locked = busy || wordsPending;
   const close = () => { if (!locked) onClose(); };
@@ -99,9 +100,9 @@ function PhoneReply({ label, onClose, shared }) {
       <ReplyStatus {...shared} />
       {editor.storageError && <ActionFeedback error>{editor.recoveryNotice}</ActionFeedback>}
       <EmailSignature active />
-      {original && <details>
+      {original && <details onToggle={(event) => setShowOriginal(event.currentTarget.open)}>
         <summary className="u-focus-ring flex min-h-11 cursor-pointer items-center text-ink-secondary">Show their message</summary>
-        <EmailBody html={original.body_html} text={original.body_text} />
+        {showOriginal && <MessageBody message={original} />}
       </details>}
       <DiscardReply email={email} editor={editor} disabled={locked} />
     </div>

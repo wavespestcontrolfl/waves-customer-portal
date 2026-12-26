@@ -100,7 +100,7 @@ function mount(services) {
       ? { products: [] }
       : { services, technicians: [], techSummary: [], products: [], types: [] }
   ));
-  return render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
 }
 const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-1' }));
 

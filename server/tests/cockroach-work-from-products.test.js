@@ -177,7 +177,7 @@ describe('complete-scheduled-service wiring (source-level guards)', () => {
     const deleteAt = source.indexOf('delete structuredFindings.values.work_completed;');
     const validateAt = source.indexOf('const findingsValidation = ActivityIndicators.validateTypedFindings({');
     const deriveAt = source.indexOf('deriveCockroachWorkFromSubmittedProducts({\n                products: products');
-    const snapshotAt = source.indexOf('serviceData.typedReportSnapshot = ActivityIndicators.buildTypedReportSnapshot({');
+    const snapshotAt = source.indexOf("serviceData.typedReportSnapshot = require('./station-plan').reportSnapshot({");
     expect(stripAt).toBeGreaterThan(-1);
     expect(deleteAt).toBeGreaterThan(stripAt);
     expect(validateAt).toBeGreaterThan(deleteAt);

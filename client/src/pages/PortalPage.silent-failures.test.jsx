@@ -28,7 +28,8 @@ vi.mock('../utils/api', () => {
 });
 
 import api from '../utils/api';
-import { ScheduleTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
+import { ScheduleTab, VisitsTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
+import { openPropertySection } from '../test-property-sections';
 import NotificationBell from '../components/NotificationBell';
 import InstallPrompt from '../components/InstallPrompt';
 import { PortalReadProvider } from '../hooks/usePortalRead';
@@ -107,7 +108,7 @@ describe('open service reports', () => {
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
     }
-    expect(screen.getByRole('heading', { name: 'Saved completed visits' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: transition === 'offline' ? 'Completed visits' : 'Saved completed visits' })).toBeInTheDocument();
     expect(screen.getByRole('dialog').querySelector('iframe')).toBe(frame);
     if (transition === 'offline') {
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
@@ -120,18 +121,76 @@ describe('open service reports', () => {
   });
 });
 
+describe('Home with no signal', () => {
+  const home = <PortalReadProvider enabled><PortalRefreshArea><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>;
+  const signal = (on) => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: on });
+    fireEvent(window, new Event(on ? 'online' : 'offline'));
+  };
+
+  it('says it once with the oldest saved time, keeps both visits, and updates by itself when the signal is back', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(Date.parse('2026-12-25T23:54:00Z'));
+    api.getNextService.mockResolvedValue({ next: { id: 'visit-next', date: futureDate, serviceType: 'Next fixture treatment' } });
+    let finishLast;
+    api.getServices.mockImplementationOnce(() => new Promise((resolve) => { finishLast = resolve; }));
+    render(home);
+    await screen.findByText('Next fixture treatment');
+    clock.mockReturnValue(Date.parse('2026-12-26T00:30:00Z'));
+    await act(async () => finishLast({ services: [{ id: 'visit-last', date: '2024-01-01', type: 'Completed fixture treatment' }] }));
+    clock.mockRestore();
+    signal(false);
+
+    expect(screen.getByText('No signal. Showing what we saved Dec 25, 6:54 PM. You can change things once you’re back online.')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Next visit' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Last visit' })).toBeInTheDocument();
+    expect(screen.getByText('Next fixture treatment')).toBeInTheDocument();
+    expect(screen.getByText('Completed fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/may have changed|Reconnect to update/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toHaveClass('sr-only');
+
+    api.getNextService.mockResolvedValue({ next: { id: 'visit-new', date: futureDate, serviceType: 'Rebooked fixture treatment' } });
+    signal(true);
+    expect(await screen.findByText('Rebooked fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/^No signal\./)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['Upcoming visits', () => <ScheduleTab customer={customer} onRequestVisit={() => {}} />, () => api.getSchedule.mockResolvedValue({ upcoming: [{ id: 'v1', date: futureDate, serviceType: 'Fixture treatment' }] })],
+    ['Completed visits', () => <ServicesTab />, () => api.getServices.mockResolvedValue({ services: [{ id: 'v1', date: futureDate, type: 'Fixture treatment' }] })],
+  ])('%s: the notice gives the saved time and the card repeats nothing', async (title, tab, load) => {
+    load();
+    render(<PortalReadProvider enabled><PortalRefreshArea>{tab()}</PortalRefreshArea></PortalReadProvider>);
+    await screen.findAllByText(/Fixture treatment/);
+    signal(false);
+    expect(screen.getByText(/^No signal\. Showing what we saved .+ You can change things once you’re back online\.$/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByText('Fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/may have changed|Reconnect to update/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('claims no saved time when nothing was saved', async () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    render(home);
+    expect(await screen.findByText('No signal. You can change things once you’re back online.')).toBeVisible();
+    expect(screen.getByText('Open Home while connected to load your next visit.')).toBeInTheDocument();
+  });
+});
+
 describe('dashboard appointment confirmation', () => {
   it('keeps billing available and the next visit read-only when its refresh fails', async () => {
     api.getBalance.mockResolvedValue({ currentBalance: 123 });
     api.getNextService.mockResolvedValueOnce({ next: { id: 'visit-next', date: futureDate, serviceType: 'Next fixture treatment', customerConfirmed: false } })
       .mockRejectedValueOnce(new Error('Next visit unavailable'));
     render(<PortalReadProvider enabled><PortalRefreshArea><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>);
-    await screen.findByRole('button', { name: 'Confirm Visit', exact: true });
+    await screen.findByRole('button', { name: 'Confirm', exact: true });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
     await screen.findByText('Couldn’t refresh these details. Showing the last loaded information.', { exact: true });
     expect(screen.getByRole('heading', { name: 'Saved next visit' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Confirm Visit', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Pay now/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Balance due/ })).toBeEnabled();
   });
 
   it('keeps the rest of Home available when refreshing the latest completed visit fails', async () => {
@@ -140,11 +199,11 @@ describe('dashboard appointment confirmation', () => {
     api.getServices.mockResolvedValueOnce({ services: [{ id: 'visit-last', date: '2024-01-01', type: 'Completed fixture treatment' }] })
       .mockRejectedValueOnce(new Error('Latest visit unavailable'));
     render(<PortalReadProvider enabled><PortalRefreshArea><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>);
-    await screen.findByText('Completed fixture treatment');
+    await screen.findByText(/Completed fixture treatment/);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Visit', exact: true })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled());
     expect(screen.getByRole('heading', { name: 'Saved completed visit' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Pay now/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^Balance due/ })).toBeEnabled();
     expect(screen.getByText('Completed fixture treatment', { exact: true })).toBeInTheDocument();
   });
 
@@ -157,14 +216,14 @@ describe('dashboard appointment confirmation', () => {
       id: 'visit-b', date: futureDate, serviceType: 'Replacement appointment', customerConfirmed: false,
     } });
     render(<PortalReadProvider enabled><PortalRefreshArea><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Visit', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm', exact: true }));
     // The slot the card showed rides along: the server confirms only that one.
     expect(api.confirmAppointment).toHaveBeenCalledWith('visit-a', { date: futureDate, windowStart: undefined });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
     expect(await screen.findByText('Replacement appointment')).toBeInTheDocument();
     await act(async () => { finishConfirmation({ success: true }); });
     await waitFor(() => expect(api.getNextService).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole('button', { name: 'Confirm Visit', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled();
     expect(screen.queryByText('Confirmed', { exact: true })).not.toBeInTheDocument();
   });
 });
@@ -213,7 +272,7 @@ describe('schedule survives notification-preference failures', () => {
       id: customer.id, label: 'Home', preferences: {},
       serviceContacts: [{ firstName: 'Fixture', lastName: '', phone: '', email: '' }],
     }] });
-    render(<PortalReadProvider enabled><PortalRefreshArea><ScheduleTab customer={customer} properties={[]} /></PortalRefreshArea></PortalReadProvider>);
+    render(<PortalReadProvider enabled><PortalRefreshArea><ScheduleTab settingsView="contacts" customer={customer} properties={[]} /></PortalRefreshArea></PortalReadProvider>);
     const input = await screen.findByLabelText('First name');
     fireEvent.change(input, { target: { value: 'Unsaved edit' } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
@@ -232,8 +291,22 @@ describe('schedule survives notification-preference failures', () => {
 
     expect(await screen.findByText('Pest Control')).toBeInTheDocument();
     expect(screen.queryByText(/could not load your schedule/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/notification preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Visit reminders.*could not be loaded.*Try again/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['reminders', 'Visit reminders', 'getNotificationPrefs'],
+    ['contacts', 'Who else gets updates', 'getPropertyNotificationPrefs'],
+  ])('the %s screen says its settings failed, tries again, and goes back', async (view, title, read) => {
+    api[read].mockRejectedValue(new Error('unavailable'));
+    const onSettingsView = vi.fn();
+    render(<VisitsTab subTab={view} onSubTabChange={onSettingsView} customer={customer} properties={[]} onRequestVisit={() => {}} />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /could not be loaded.*Try again/ }));
+    await waitFor(() => expect(api[read]).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Visits' }));
+    expect(onSettingsView).toHaveBeenCalledWith('upcoming');
   });
 });
 
@@ -242,10 +315,11 @@ describe('service preferences fail closed', () => {
     api.getServicePreferences.mockRejectedValue(new Error('unavailable'));
 
     render(<PropertyTab customer={customer} />);
+    await openPropertySection('Pest visit choices');
 
     expect(await screen.findByText(/visit preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.queryByText('Interior spraying')).not.toBeInTheDocument();
-    expect(screen.queryByText('Exterior eave sweep')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inside spraying')).not.toBeInTheDocument();
+    expect(screen.queryByText('Eave sweep')).not.toBeInTheDocument();
   });
 });
 
@@ -309,7 +383,7 @@ describe('Google review card (the 1-10 rating is retired)', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     await waitFor(() => expect(api.getGoogleReviewCard).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
   });
 
   it('tapping Open Google hides the card IMMEDIATELY (same handler), while the link still points at Google', async () => {
@@ -319,7 +393,7 @@ describe('Google review card (the 1-10 rating is retired)', () => {
     expect(link).toHaveAttribute('href', card.reviewLink);
     link.addEventListener('click', (e) => e.preventDefault()); // jsdom cannot navigate
     fireEvent.click(link);
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open Google' })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('waves.googleReviewCardDone'))).toEqual(['svc-9']);
   });
@@ -329,19 +403,19 @@ describe('Google review card (the 1-10 rating is retired)', () => {
     api.getGoogleReviewCard.mockResolvedValue({ card: recordless });
     const first = render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /dismiss feedback prompt/i }));
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('waves.googleReviewCardDone'))).toEqual(['ss-9']);
     first.unmount();
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     await waitFor(() => expect(api.getGoogleReviewCard).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
   });
 
   it('dismissing the card hides it and remembers it', async () => {
     api.getGoogleReviewCard.mockResolvedValue({ card });
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /dismiss feedback prompt/i }));
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('waves.googleReviewCardDone'))).toEqual(['svc-9']);
   });
 
@@ -349,7 +423,7 @@ describe('Google review card (the 1-10 rating is retired)', () => {
     api.getGoogleReviewCard.mockResolvedValue({ card: null });
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     await waitFor(() => expect(api.getGoogleReviewCard).toHaveBeenCalled());
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
   });
 });
 

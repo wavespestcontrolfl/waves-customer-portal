@@ -29,7 +29,7 @@ import { Chip } from './FastCompleteParts';
 import useStationRegistry, { registryHold } from '../../hooks/useStationRegistry';
 import useStationReadState from '../../hooks/useStationReadState';
 import useStationMarks from '../../hooks/useStationMarks';
-import useStationMapEdits from '../../hooks/useStationMapEdits';
+import useStationMapEdits, { planEntries } from '../../hooks/useStationMapEdits';
 import StationMapEditor from './FastCompleteStationMap';
 import { InspectedStations, inspectionSummary, VisitOutcomeChoice } from './FastCompleteStationInspection';
 import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
@@ -50,18 +50,20 @@ export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none, and nothing to say
 // about how the visit ended.
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, mapCard: () => null });
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
-  stationMapOpen: checks.map.open,
+  stationMapOpen: checks.active && checks.map.open,
   inspectionOnly: checks.inspectionOnly,
   visitOutcome: checks.outcome.id,
   textFields: checks.outcome.textFields,
+  // An install's planned stations open at the top of the visit; every other map sits under how the visit ended.
+  planCard: (locked) => (checks.planned ? <StationPlanCard checks={checks} locked={locked} /> : null),
   mapCard: (locked) => (checks.active ? (
     <>
       <VisitOutcomeChoice service={service} value={checks.outcome.id} onChange={checks.setOutcome} notBilled={checks.inspectionOnly} locked={locked} />
-      <StationMapCard checks={checks} locked={locked} />
+      {!checks.planned && <StationMapCard checks={checks} locked={locked} />}
     </>
   ) : null),
 });
@@ -83,6 +85,17 @@ const OUTCOMES = Object.freeze({
     rosterHold: (registry, mapOpen) => (mapOpen ? registryHold(registry, true) : ''),
   },
 });
+
+// An install's planned stations are new: the note has nothing to say about their condition, no card asks about them, and only a
+// completed visit installs them. Each is sent as a new station where the map shows it: finishing the visit installs them.
+// `values`: what the form asks about a station's condition, for stations minutes old; what the note says or the tech picks stays.
+const NEW_STATION_VALUES = { termite: { termite_activity: 'None observed', bait_consumption: 'None — bait intact' }, rodent: { bait_consumption: 'None' } };
+// A visit left open beside this one (FastCompleteBothVisits.jsx) is not `active`: it shows and sends no plan.
+const plannedView = ({ registry, outcomeId, program, active }) => (active && registry.planned ? {
+  values: outcomeId === 'completed' ? NEW_STATION_VALUES[program] : null,
+  known: outcomeId === 'completed', opensCard: false, asksNote: false,
+  entries: planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })),
+} : null);
 
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
@@ -116,16 +129,17 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   // No hold: the registry is loaded and every station has its pin.
   const ready = active && !declined && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
-  const view = READ_VIEW[read.status];
+  const plan = plannedView({ registry, outcomeId, program, active });
+  const viewOf = (status) => plan || READ_VIEW[status];
+  const view = viewOf(read.status);
   // The stations are KNOWN: the note's read succeeded for this note, or the tech
   // checked them by hand. Everything asserted goes through this.
-  const known = () => ready && READ_VIEW[read.statusNow()].known;
+  const known = () => ready && viewOf(read.statusNow()).known;
   const statuses = () => checkedStatuses(marks.marksRef.current, inspectionOnly);
   const checkedCount = Object.keys(checkedStatuses(marks.marks, inspectionOnly)).length;
   const roster = pinned.map((station) => ({ id: station.id, number: station.number }));
 
-  const stationRead = ready && read.status !== 'hand' ? {
-    roster,
+  const stationRead = ready && view.asksNote !== false ? {
     body: () => ({ stations: roster }),
     begin: (readNote) => read.send({ type: 'readStarted', note: readNote }),
     // Settles the read for the note it read; '' when it succeeded, else why not.
@@ -144,7 +158,8 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   } : NO_STATION_READ;
 
   return {
-    active,
+    active, service,
+    planned: plan != null, plan,
     program,
     state: registry.state,
     hold,
@@ -161,11 +176,13 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     byHand: read.status === 'hand',
     // The card shows before a report exists when the read failed or was done by hand.
     cardOpen: active && view.opensCard,
+    // Nothing to say on the report step: declined, or planned stations, which have their own card at the top of the visit.
+    silent: [declined, plan].some(Boolean),
     // What may happen now: Generate waits on the registry; Complete on the stations
     // being known, then on a consumption mark beside "None".
     gate: {
       generate: hold,
-      complete: (ready && outcome.hold(view.hold, checkedCount)) || '',
+      complete: ([ready, !plan].every(Boolean) && outcome.hold(view.hold, checkedCount)) || '',
       conflict: (values) => (active && !declined ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
     },
     stationRead,
@@ -175,13 +192,11 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     applyHeard: marks.applyHeard,
     // `termiteStations` as the full form sends it: an entry per pinned station, and
     // none while the stations are not known (never built from defaults).
-    entries: () => (known() ? pinned.map((station) => stationCheckEntry(station.id, statuses())) : []),
+    entries: () => (known() ? view.entries || pinned.map((station) => stationCheckEntry(station.id, statuses())) : []),
     // The tech's per-station statuses for the report writer, an exception each by
     // station number (an empty list: every station is OK; on an inspection only, the
     // stations checked, OK included); null while the stations are not known. Authoritative over what the note says.
-    currentChecks: () => (known()
-      ? pinned.filter((station) => statuses()[station.id]).map((station) => ({ number: station.number, status: statuses()[station.id] }))
-      : null),
+    currentChecks: () => (known() ? pinned.map(({ id, number }) => ({ number, status: statuses()[id] })).filter((check) => check.status) : null),
     tap: marks.tap,
     checkAll: marks.checkAll,
     flag: marks.flag,
@@ -190,8 +205,6 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     reloadRegistry: reload,
     rosterChanged,
     rosterEpoch,
-    // The ids the completion binds to (stationRosterSeen): the stations checked.
-    rosterIds: () => pinned.map((station) => station.id),
   };
 }
 
@@ -281,6 +294,9 @@ export function StationMapPart({ checks, locked }) {
   );
 }
 
+// By its kind when rodent and termite stations are on one sheet.
+const titleOf = ({ service }) => service.stationsTitle || 'Bait stations';
+
 export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
   ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
@@ -295,7 +311,7 @@ export function StationMapCard({ checks, locked = false }) {
   const summary = checks.inspectionOnly || checks.declined ? inspectionSummary(checks) : `${count} station${count === 1 ? '' : 's'} on the map`;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
       {!checks.map.open && (
         <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">
           {checks.hold || summary}
@@ -304,6 +320,25 @@ export function StationMapCard({ checks, locked = false }) {
       <LoadAgain checks={checks} locked={locked} />
       {!checks.hold && <InspectedStations checks={checks} locked={locked} />}
       <StationMapPart checks={checks} locked={locked} />
+    </section>
+  );
+}
+
+// An install visit's stations, planned by AI before the visit (GATE_STATION_AI_PLACEMENT): the map is open, a pin can be
+// dragged, added or removed, and finishing the visit records them. Nothing has to be tapped.
+const PLAN_NOTES = {
+  completed: (n) => `${n} planned. Finishing the visit records them as installed.`,
+  other: () => 'No station is recorded as installed.',
+};
+export function StationPlanCard({ checks, locked = false }) {
+  const titleId = useId();
+  const say = PLAN_NOTES[checks.outcome.id] || PLAN_NOTES.other;
+  return (
+    <section className="tech-visit-card" aria-labelledby={titleId}>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
+      <p className="tech-lane-value" role="status">{say(checks.map.stations.length)}</p>
+      {checks.program === 'termite' && <p className="tech-visit-muted">On your way around, look for wet spots and wood touching the soil.</p>}
+      <StationMapEditor map={checks.map} locked={locked} />
     </section>
   );
 }
@@ -330,7 +365,7 @@ function StationMarks({ checks, view, locked }) {
 // on screen (the card also shows before a report when its read failed).
 export function StationCard({ checks, locked = false, shown = true }) {
   const titleId = useId();
-  if (!checks?.active || checks.declined || !(shown || checks.cardOpen)) return null;
+  if (!checks?.active || checks.silent || !(shown || checks.cardOpen)) return null;
   const { marks, pinned } = checks;
   const flagged = pinned.filter((station) => marks.statuses[station.id]).length;
   const view = READ_VIEW[checks.readStatus];
@@ -342,7 +377,7 @@ export function StationCard({ checks, locked = false, shown = true }) {
   const warn = (checks.hold && checks.state !== 'loading') || view.warn;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
       {!checks.map.open && <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">{summary}</p>}
       <LoadAgain checks={checks} locked={locked} />
       {usable && <StationMarks checks={checks} view={view} locked={locked} />}

@@ -194,9 +194,9 @@ describe('CreateProjectModal WDO Property & scope prefill', () => {
 
   it('starts with the usual answers, and reads them back above the signature', async () => {
     renderWdoSheet();
-    await waitFor(() => expect(field('previous_treatment_evidence')).toBeTruthy());
-    const pressed = (key) => within(field(key)).queryByRole('button', { pressed: true })?.textContent;
-    expect(pressed('previous_treatment_evidence')).toBe('No');
+    const pressed = (key) => field(key) && within(field(key)).queryByRole('button', { pressed: true })?.textContent;
+    // The answers come one render after the fields.
+    await waitFor(() => expect(pressed('previous_treatment_evidence')).toBe('No'));
     expect(pressed('treated_at_inspection')).toBe('No');
     expect(field('notice_location').value).toBe('Electrical Panel');
     // The licensee's own finding and the areas they looked at are never filled in for them.

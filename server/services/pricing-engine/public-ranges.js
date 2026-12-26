@@ -405,7 +405,7 @@ function buildRows() {
     const atticPrice = sp.priceDeadAnimalRemoval({ tier: 'attic' }).price;
     add('rodent_dead_animal_removal', () => rangeRow({
       key: 'rodent_dead_animal_removal',
-      name: 'Dead Rodent Removal & Odor Treatment',
+      name: 'Dead Rodent Removal',
       unit: 'per job',
       values: sweepValues(
         ['reachable', 'attic'],
@@ -417,17 +417,14 @@ function buildRows() {
 
   // Bare and complex-perimeter/structural profiles — a typical home's
   // structural complexity range.
-  const TERMITE_BAIT_PROFILES = [
-    {},
-    { complexity: 'complex' },
-  ];
+  const TERMITE_BAIT_HOMES = TYPICAL_FOOTPRINTS.flatMap((f) => [{ f, opts: {} }, { f, opts: { complexity: 'complex' } }]);
   add('termite_bait_install', () => rangeRow({
     key: 'termite_bait_install',
     name: 'Termite Bait System Installation (Trelona)',
     unit: 'per installation',
     values: sweepValues(
-      TYPICAL_FOOTPRINTS,
-      (f) => sp.priceTermiteBait({ footprint: f }, NEW_TERMITE_BAIT_OFFER),
+      TERMITE_BAIT_HOMES,
+      ({ f, opts }) => sp.priceTermiteBait({ footprint: f }, { ...opts, ...NEW_TERMITE_BAIT_OFFER }),
       (r) => (r.quoteRequired ? NaN : r.installation && r.installation.price)),
     notes: 'One-time station setup on the yearly plan, added to the first yearly fee; priced by the number of stations the home needs.',
   }));
@@ -435,9 +432,9 @@ function buildRows() {
   add('termite_bait_monitoring', () => rangeRow({
     key: 'termite_bait_monitoring',
     name: 'Termite Bait Monitoring',
-    unit: 'per application',
+    unit: 'per year',
     values: sweepValues(
-      TYPICAL_FOOTPRINTS.flatMap((f) => TERMITE_BAIT_PROFILES.map((opts) => ({ f, opts }))),
+      TERMITE_BAIT_HOMES,
       ({ f, opts }) => sp.priceTermiteBait({ footprint: f }, { ...opts, ...NEW_TERMITE_BAIT_OFFER }),
       (r) => (r.quoteRequired ? NaN : r.perApp)),
     notes: 'The yearly fee, billed once a year, with one full station inspection a year; priced by the number of stations. The first year also has the one-time station setup. Counts toward your WaveGuard multi-service tier.',
@@ -603,7 +600,7 @@ function buildRows() {
 
   add('lawn_pest_knockdown', () => rangeRow({
     key: 'lawn_pest_knockdown',
-    name: 'Lawn Pest Knockdown Service',
+    name: 'One-Time Lawn Pest Control Service',
     unit: 'per treatment',
     // The canonical lawnPestControl service: a standalone one-time
     // turf-pest treatment (chinch bugs, sod webworms, armyworms, grubs)
@@ -686,13 +683,11 @@ function buildRows() {
     // (owner approved 2026-10-30; the 2026-10-20 ruling keeps "$X a month"
     // to an averaged note, never the price). One sweep feeds both: perApp is
     // the row, monthly only the averaged note.
-    // 'light' (4x/quarterly) is hidden:true — retired for new sales (owner
-    // directive 2026-09-24: stop offering quarterly tree & shrub care) — so
-    // it is never swept here.
+    // Only the 6x program is published: 'light' (owner 2026-09-24) and
+    // 'enhanced'/9x (owner 2026-12-24) are retired for new sales.
     const results = TYPICAL_LOTS.flatMap((lot) =>
-      ['standard', 'enhanced'].flatMap((tier) =>
-        TREE_SHRUB_PROFILES.map((p) =>
-          sp.priceTreeShrub({ ...p.property, lotSqFt: lot }, { ...p.options, tier }))));
+      TREE_SHRUB_PROFILES.map((p) =>
+        sp.priceTreeShrub({ ...p.property, lotSqFt: lot }, { ...p.options, tier: 'standard' })));
     const pick = (field) => results.map((r) => r[field]).filter((v) => Number.isFinite(v) && v > 0);
     const average = rangeRow({ key: 'tree_shrub_care', name: 'Tree & Shrub Care Program', unit: 'per month', values: pick('monthly') });
     return rangeRow({
@@ -700,7 +695,7 @@ function buildRows() {
       name: 'Tree & Shrub Care Program',
       unit: 'per application',
       values: pick('perApp'),
-      notes: `Billed after each application; 6 or 9 applications per year depending on the schedule you choose ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+      notes: `Billed after each application; 6 applications per year ($${average.low}-$${average.high} a month, averaged over the year); priced by planting beds and tree count — larger counts price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
     });
   });
 

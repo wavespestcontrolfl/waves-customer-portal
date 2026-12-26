@@ -27,6 +27,9 @@ const fs = require('fs');
 const path = require('path');
 const featureGates = require('../config/feature-gates');
 const { etParts } = require('../utils/datetime-et');
+// Plain names for staff: { GATE_X: [name, one sentence] }. A gate not listed here
+// shows a name made from its variable and the summary of its description.
+const GATE_NAMES = require('../config/gate-names.json');
 
 const GATE_INDEX = path.join(__dirname, '..', '..', 'docs', 'gate-index.md');
 
@@ -302,10 +305,11 @@ function listGates() {
       const description = catalog.get(name)?.description || read.get(name) || null;
       return {
         name,
+        label: GATE_NAMES[name]?.[0] || null,
         ...gateSetting(name),
         readByCode: read.has(name),
         description,
-        summary: summarizeGateDescription(description),
+        summary: GATE_NAMES[name]?.[1] || summarizeGateDescription(description),
         inverted: catalog.get(name)?.inverted === true,
         readsOn: readsOnFor(name, catalog.get(name)),
         takesMode: catalog.get(name)?.kind === 'mode',

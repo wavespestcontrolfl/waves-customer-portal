@@ -300,6 +300,33 @@ function PayeeTable({ year, formType, payees, threshold, openKey, trackKey, busy
   );
 }
 
+// What the list leaves out or cannot place. A payment with no name sits on its
+// own row, so several to one person can pass the threshold unseen.
+function ListNotes({ data, payees }) {
+  const { left_out: left, inbox_pending: inbox } = data;
+  const unnamed = payees.filter((p) => p.unresolved);
+  return (
+    <div className="flex flex-col gap-1 text-sm text-ink-secondary">
+      {unnamed.length > 0 && (
+        <div>
+          Payments that do not say who was paid: {unnamed.length} ({money(unnamed.reduce((sum, p) => sum + p.total, 0))}). Check whether one person got several.
+        </div>
+      )}
+      {left?.count > 0 && (
+        <div>
+          Left out: {left.count} card, debit card or platform payments ({money(left.total)}). The card network or the platform files a 1099-K for those.
+        </div>
+      )}
+      {inbox?.count > 0 && (
+        <div>
+          {inbox.count} Zelle, Venmo, Cash App or Wise payments ({money(inbox.total)}) still wait in the Inbox. Book the helper payments as contract labor to complete this list.
+        </div>
+      )}
+      {(data.notes || []).map((n) => <div key={n}>{n}</div>)}
+    </div>
+  );
+}
+
 export default function Form1099Tab() {
   const thisYear = etParts().year;
   const [year, setYear] = useState(thisYear - 1);
@@ -346,8 +373,6 @@ export default function Form1099Tab() {
 
   const years = [];
   for (let y = thisYear; y >= FIRST_YEAR; y -= 1) years.push(y);
-  const left = data?.left_out;
-  const inbox = data?.inbox_pending;
   const miscPayees = Array.isArray(data?.misc_payees) ? data.misc_payees : [];
 
   return (
@@ -403,19 +428,7 @@ export default function Form1099Tab() {
                   />
                 </div>
               )}
-              <div className="flex flex-col gap-1 text-sm text-ink-secondary">
-                {left?.count > 0 && (
-                  <div>
-                    Left out: {left.count} card, debit card or platform payments ({money(left.total)}). The card network or the platform files a 1099-K for those.
-                  </div>
-                )}
-                {inbox?.count > 0 && (
-                  <div>
-                    {inbox.count} Zelle, Venmo, Cash App or Wise payments ({money(inbox.total)}) still wait in the Inbox. Book the helper payments as contract labor to complete this list.
-                  </div>
-                )}
-                {(data.notes || []).map((n) => <div key={n}>{n}</div>)}
-              </div>
+              <ListNotes data={data} payees={[...data.payees, ...miscPayees]} />
             </>
           )}
         </CardBody>

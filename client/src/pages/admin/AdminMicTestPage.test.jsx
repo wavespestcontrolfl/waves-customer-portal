@@ -43,7 +43,7 @@ function renderAtMicTest(role = "admin") {
       <Routes>
         <Route path="/admin" element={<Shell />}>
           <Route path="mic-test" element={<AdminMicTestPage />} />
-          <Route path="today" element={<div>Tech Today Redirect</div>} />
+          <Route path="dispatch" element={<div>Schedule</div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -83,7 +83,7 @@ describe("AdminMicTestPage", () => {
 
   it("redirects technicians away from /admin/mic-test", () => {
     renderAtMicTest("technician");
-    expect(screen.getByText("Tech Today Redirect")).toBeTruthy();
+    expect(screen.getByText("Schedule")).toBeTruthy();
   });
 
   it("loads 25 lines for Adam, switches to Matt (15) and Pass 2 (filters off), and saves clips with telemetry headers", async () => {

@@ -9,8 +9,9 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const script = path.join(__dirname, '..', '..', 'ops', 'agents', 'second-tech-handover.js');
 const {
   buildPlan, parseArgs, defaultStart, isOpenVisit, isGroupedVisit, seriesTechnicianId, isBaitSeries, isTermiteBaitAddon,
-  printPlan, offCapabilityLines, MOVABLE_LINES, trainingLineOf,
+  printPlan, offCapabilityLines, MOVABLE_LINES,
 } = require(script);
+const { clearanceFor } = require('../services/auto-dispatch/service-category');
 
 const OWNER = '00000000-0000-4000-8000-000000000001';
 const HIRE = '00000000-0000-4000-8000-000000000002';
@@ -647,7 +648,7 @@ describe('second-tech-handover — he takes all visits, the owner takes the over
     expect(p.would_change.visits).toBe(1);
     expect(p.needs_training).toEqual({ wdo: 1, arborjet: 2 });
     expect(text(p)).toMatch(/need the WDO license category, kept with the owner: 1\nVisits that need Arborjet training, kept with the owner: 2/);
-    const line = (serviceType, o = {}) => trainingLineOf({ serviceType, ...o });
+    const line = (serviceType, o = {}) => clearanceFor({ serviceType, ...o });
     expect(['WDO Inspection Service', 'Wood-Destroying Organism Inspection'].map((n) => line(n))).toEqual(['wdo', 'wdo']);
     expect(line('Home Inspection', { catalog: { category: 'wdo' } })).toBe('wdo');
     expect(line('Inspection', { serviceKey: 'wdo_inspection' })).toBe('wdo');

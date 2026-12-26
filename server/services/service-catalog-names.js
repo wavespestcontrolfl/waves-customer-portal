@@ -15,7 +15,8 @@
  * tests import, and an unprimed cache simply falls back to the regex map.
  */
 
-const { CADENCE_CONVENTION_RENAMES, counterpartServiceName, legacyCatalogName } = require('../config/service-name-aliases');
+const { ALL_RENAMES, counterpartServiceName, legacyCatalogName } = require('../config/service-name-aliases');
+const { ONE_TIME_LAWN_NAMES } = require('../config/one-time-lawn-names');
 
 // Migration-owned rename history is always resolvable, primed or not: an
 // unlinked terminal visit (service_id null, completed/cancelled) keeps its
@@ -23,8 +24,9 @@ const { CADENCE_CONVENTION_RENAMES, counterpartServiceName, legacyCatalogName } 
 // names from LINKED rows — without this seed those frozen labels would
 // collapse to a family label after the catalog rename (codex #3579 r1 P1).
 function renameSeed() {
-  const m = new Map();
-  for (const [from, to] of CADENCE_CONVENTION_RENAMES) {
+  // The one-time lawn names have no catalog row of their own: the visit's treatment picks one.
+  const m = new Map(ONE_TIME_LAWN_NAMES.map((name) => [name.toLowerCase(), name]));
+  for (const [from, to] of ALL_RENAMES) {
     m.set(from.toLowerCase(), from);
     m.set(to.toLowerCase(), to);
   }

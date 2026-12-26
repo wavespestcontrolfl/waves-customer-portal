@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ActionFeedback, Button, SearchInput, Tab, TabList, Tabs } from "../ui";
 import { SmsThreadRowLikeButton } from "./SmsLikeControls";
 import useIsMobile from "../../hooks/useIsMobile";
+import { useSwipeRow } from "./PageSwipe";
 import { SPOKEN_SEARCH_EVENT, spokenChoice } from "../../lib/spokenSearch";
 
 export function SmsTriageActionButton({ thread, spamTagged, disabled = false, onTriageThread, triageBusy = false }) {
@@ -81,6 +82,8 @@ function useSpokenPile(piles, onPile) {
 export function SmsListControls({ view, filter, onPile, search, onRetry, loadError, markAllRead, messageTechnician }) {
   const phone = useIsMobile();
   const piles = phone ? SMS_PILES.slice(0, -1) : SMS_PILES;
+  // A swipe goes through the piles, then on to Calls. With a chat open it does nothing.
+  useSwipeRow({ sections: piles.map(([key]) => key), active: filter, onSelect: onPile, held: view === "conversation" });
   const barRef = useSpokenPile(view === "conversation" ? [] : piles, onPile);
   // The Log is a desktop view: a window that narrows to a phone while it is open goes back to All.
   useEffect(() => { if (phone && view === "log") onPile("all"); }, [phone, view, onPile]);
@@ -91,13 +94,13 @@ export function SmsListControls({ view, filter, onPile, search, onRetry, loadErr
   // An open chat keeps the search: it still filters what the 30-second poll loads.
   if (view === "conversation") return <>{bar}{error}</>;
   return <>
-    {bar}
+    <div data-swipe-still>{bar}
     {messageTechnician}
     <Tabs variant="section" value={view === "log" ? "log" : filter} onValueChange={onPile} className="mb-3">
       <TabList scrollable aria-label="Conversations">
         {piles.map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
       </TabList>
-    </Tabs>
+    </Tabs></div>
     {error}
     {markAllRead.offered && view !== "log" && <div className="mb-3">
       <Button className="w-full md:w-auto" disabled={markAllRead.busy} onClick={markAllRead.run}>Mark all read</Button>

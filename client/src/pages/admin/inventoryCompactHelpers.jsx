@@ -1,10 +1,10 @@
 // admin-ui-standard: v1
 import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
-import { MakerName } from "../../components/admin/BrandLogo";
 import ProductPhoto from "../../components/ProductPhoto";
 import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Package, Plus, X } from "lucide-react";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
@@ -140,17 +140,19 @@ export const formatStockText = (p) => {
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
   const label = product.displayName || product.name;
+  // A number stays beside its unit when the line wraps.
+  const size = product.containerSize?.replace(/(\d|fl) /g, "$1\u00a0");
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
       <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} enlarge={label} /></span>
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
-          <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
+          {label}
           {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
         </span>
         <span className="inv-row-meta">
-          {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+          {[product.categoryGroup || product.category, size].filter(Boolean).join(" · ") || "—"}
           {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
         </span>
       </button>
@@ -200,80 +202,22 @@ export function CountTab({ label, value, showCount, active, alert, onClick }) {
   );
 }
 
-function focusStripKey(event, container) {
-  const buttons = Array.from(container.querySelectorAll("button"));
-  const idx = buttons.indexOf(event.target);
-  if (idx < 0) return;
-  let nextIdx = -1;
-  if (event.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
-  else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + buttons.length) % buttons.length;
-  else if (event.key === "Home") nextIdx = 0;
-  else if (event.key === "End") nextIdx = buttons.length - 1;
-  if (nextIdx < 0) return;
-  event.preventDefault();
-  buttons[nextIdx].focus();
-  buttons[nextIdx].scrollIntoView?.({ inline: "nearest", block: "nearest" });
-}
-
 export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
-  const headerRef = useRef(null);
-  // A count that loads later widens its label and can push the open section off a phone, so it is revealed again.
-  const labels = visibleTabs.map(leafLabel).join();
-  useLayoutEffect(() => {
-    headerRef.current?.querySelectorAll('[aria-current="page"]')
-      .forEach((el) => el.scrollIntoView?.({ inline: "center", block: "nearest" }));
-  }, [tab, labels]);
   const inVendors = vendorTabs.includes(tab);
   const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
-
   return (
-    <header ref={headerRef} className="inv-header">
-      <div className="inv-header-top">
-        <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
-        {tab === "products" && isAdminRole && (
-          <Button
-            type="button"
-            density="comfortable"
-            variant="primary"
-            onClick={onAddProduct}
-            className="ui-command-action inv-add-btn"
-          >
-            <Plus size={15} strokeWidth={1.9} aria-hidden="true" />
-            <span>Add Product</span>
-          </Button>
-        )}
-      </div>
-      <nav
-        aria-label="Inventory section"
-        className="inv-section-strip u-scroll-strip"
-        onKeyDown={(event) => focusStripKey(event, event.currentTarget)}
-      >
-        {sections.map((key) => {
-          const active = tab === key || (key === "vendors" && inVendors);
-          return (
-            <button
-              key={key}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              onClick={() => onSelectTab(key)}
-              className={cn("inv-section-btn u-focus-ring", active && "inv-section-btn-active")}
-            >
-              {leafLabel(key)}
-            </button>
-          );
-        })}
-      </nav>
-      {inVendors && (
-        <nav aria-label="Vendors section" className="inv-tabs-row u-scroll-strip" onKeyDown={(event) => focusStripKey(event, event.currentTarget)}>
-          {vendorTabs.map((key) => (
-            <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => onSelectTab(key)}
-              className={cn("inv-tab-btn u-focus-ring", tab === key && "inv-tab-active")}>
-              {key === "vendors" ? "All vendors" : leafLabel(key)}
-            </button>
-          ))}
-        </nav>
-      )}
-    </header>
+    <AdminCommandHeader
+      title="Inventory"
+      icon={Package}
+      action={tab === "products" && isAdminRole ? { label: "Add Product", icon: Plus, onClick: onAddProduct } : null}
+      sections={sections.map((key) => ({ key, label: leafLabel(key) }))}
+      activeKey={inVendors ? "vendors" : tab}
+      onSectionChange={onSelectTab}
+      secondarySections={inVendors ? vendorTabs.map((key) => ({ key, label: key === "vendors" ? "All vendors" : leafLabel(key) })) : []}
+      secondaryActiveKey={tab}
+      onSecondaryChange={onSelectTab}
+      secondaryAriaLabel="Vendors section"
+    />
   );
 }
 

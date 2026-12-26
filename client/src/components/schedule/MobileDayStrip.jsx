@@ -1,9 +1,9 @@
 // Mobile-only scrollable day strip for the Dispatch day view.
 //
 // Replaces the fixed 7-pill row (selected ±3) with a horizontally
-// scrollable window of days that extends itself at either end, a month
-// label that tracks whichever days are in view, and a heavier rule at
-// each month boundary. Scrolling only browses — the selected date (and
+// scrollable window of days that extends itself at either end, with the
+// month's name beside its first day (owner 2026-12-24: no month above the
+// days). Scrolling only browses — the selected date (and
 // the schedule fetch behind it) changes on tap, and Prev / Next / Today /
 // client-search jumps re-center the strip on the new date.
 //
@@ -62,59 +62,33 @@ function buildDays(start, end) {
   return out;
 }
 
-function monthLabel(iso) {
-  return anchor(iso).toLocaleDateString('en-US', {
-    timeZone: 'UTC',
-    month: 'long',
-    year: 'numeric',
-  });
-}
-
 const notBefore = (iso, min) => (min && iso < min ? min : iso);
 function seedRange(iso, min) {
   return { start: notBefore(shiftISO(iso, -DAYS_BACK), min), end: shiftISO(iso, DAYS_FORWARD) };
 }
 
-// `tools` are the buttons that sit beside the month, above the days. `min`: the first day offered.
-export default function MobileDayStrip({ date, onSelect, tools, min }) {
+// `min`: the first day offered.
+export default function MobileDayStrip({ date, onSelect, min, className = 'mb-4' }) {
   const [range, setRange] = useState(() => seedRange(date, min));
-  const [visibleMonth, setVisibleMonth] = useState(() => monthLabel(date));
   const listRef = useRef(null);
   // scrollWidth captured before a prepend so the viewport stays put.
   const prependWidthRef = useRef(null);
   const extendingRef = useRef(false);
   const mountedRef = useRef(false);
-  const rafRef = useRef(0);
   const days = useMemo(() => buildDays(range.start, range.end), [range]);
   const today = etDateString();
 
-  const updateVisibleMonth = useCallback(() => {
+  const centerOn = useCallback((iso, smooth) => {
     const list = listRef.current;
-    // No layout (jsdom, or not yet painted): nothing measurable, keep the
-    // label pinned to the selected date.
-    if (!list || list.clientWidth === 0) return;
-    const left = list.getBoundingClientRect().left;
-    const first = Array.from(list.children).find(
-      (el) => el.getBoundingClientRect().left >= left - 1,
-    );
-    if (first?.dataset.iso) setVisibleMonth(monthLabel(first.dataset.iso));
+    const el = list?.querySelector(`[data-iso="${iso}"]`);
+    if (!list || !el) return;
+    const left = el.offsetLeft - (list.clientWidth - el.offsetWidth) / 2;
+    if (typeof list.scrollTo === 'function') {
+      list.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      list.scrollLeft = left;
+    }
   }, []);
-
-  const centerOn = useCallback(
-    (iso, smooth) => {
-      const list = listRef.current;
-      const el = list?.querySelector(`[data-iso="${iso}"]`);
-      if (!list || !el) return;
-      const left = el.offsetLeft - (list.clientWidth - el.offsetWidth) / 2;
-      if (typeof list.scrollTo === 'function') {
-        list.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
-      } else {
-        list.scrollLeft = left;
-      }
-      updateVisibleMonth();
-    },
-    [updateVisibleMonth],
-  );
 
   // Selection changed (tap, Prev/Next, Today, search jump): keep it in
   // the window and bring it to the middle of the strip.
@@ -122,7 +96,6 @@ export default function MobileDayStrip({ date, onSelect, tools, min }) {
     const outside =
       (range.start !== min && date < shiftISO(range.start, EDGE_GUARD)) ||
       date > shiftISO(range.end, -EDGE_GUARD);
-    setVisibleMonth(monthLabel(date));
     if (outside) {
       setRange(seedRange(date, min));
       return;
@@ -151,8 +124,6 @@ export default function MobileDayStrip({ date, onSelect, tools, min }) {
     mountedRef.current = true;
   }, [range]);
 
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
-
   // The strip's width can change without a remount (rotation, split view,
   // a resize that stays under the breakpoint); scrollLeft was computed for
   // the old width, so re-center the selection on a real size change.
@@ -172,9 +143,6 @@ export default function MobileDayStrip({ date, onSelect, tools, min }) {
   }, [centerOn]);
 
   const handleScroll = () => {
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(updateVisibleMonth);
-
     const list = listRef.current;
     if (!list || extendingRef.current) return;
     const nearStart = range.start !== min && list.scrollLeft < EXTEND_THRESHOLD_PX;
@@ -205,13 +173,7 @@ export default function MobileDayStrip({ date, onSelect, tools, min }) {
   };
 
   return (
-    <div className={tools ? undefined : 'mb-4'}>
-      <div className={cn('flex items-center px-1', tools ? 'min-h-11' : 'pb-1.5')}>
-        <span className={cn('flex-1 font-medium text-[color:var(--waves-navy)] u-nums', tools ? 'text-16' : 'text-14')} aria-live="polite">
-          {visibleMonth}
-        </span>
-        {tools}
-      </div>
+    <div className={className}>
       <div
         ref={listRef}
         onScroll={handleScroll}

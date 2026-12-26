@@ -56,9 +56,6 @@ export function plannedAmountText(row) {
   return hasAmount(row) && gallons ? `${gallonsText(gallons)} · ${amountText(row.totalAmount, row.amountUnit)}` : rowAmountText(row);
 }
 
-/** The outside tank a house-mix product is sprayed from, or null. */
-export const tankOf = (rows, row) => ['taurus', 'crosscheck'].find((tank) => pestTankRows(rows, tank).some((item) => item.row.productId === row.productId)) || null;
-
 /** The gallons buttons for one outside tank. Not answered, the visit still closes on the planned amounts. */
 export function TankGallons({ tank, rows, locked, onScale }) {
   const { row } = pestTankRows(rows, tank)[0];
@@ -93,7 +90,7 @@ export function TopchoiceLimitNotice({ note }) {
  * walls) one line says so and offers the feet: a tap sizes this visit's sprays and is kept for the home (owner 2026-12-24).
  */
 function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
-  const { dosageHints, visitId, saveHomeFeet, houseMix } = dosageCtx;
+  const { dosageHints, visitId, saveHomeFeet } = dosageCtx;
   const { kept, keep } = useHomeFeetSave(visitId, saveHomeFeet);
   const { feet: typical } = pestHomeSize(dosageHints);
   const band = dosageHints?.pestBand;
@@ -104,10 +101,9 @@ function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
     if (visitId) pickedFeetByStop.set(visitId, feet);
     keep(feet);
   };
-  const forTypical = houseMix && !pickedFeetByStop.has(visitId);
   return (
     <>
-      <p className="tech-visit-muted" role="status">{kept || `No home size on file. ${forTypical ? 'These amounts are for a typical home until you pick' : 'Pick'} the feet around it.`}</p>
+      <p className={kept ? 'tech-visit-muted' : 'tech-visit-warning tech-visit-missing'} role="status">{kept || 'Linear feet missing'}</p>
       <SlideRow role="group" aria-label="Feet around the home">
         {pickerFeet(typical).map((feet) => <Chip key={feet} disabled={locked} label={`${feet} ft`} pressed={inUse === feet} onClick={() => pick(feet)} />)}
       </SlideRow>
@@ -137,7 +133,7 @@ export function sizingUiFor(ctx, rows) {
 
 export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
-  const askFeet = (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
+  const askFeet = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
       {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
@@ -155,14 +151,15 @@ export function autofillContextFrom(data) {
   };
 }
 
-export function dosageCtxFor(ctx, stationServicedCount = 0) {
+export function dosageCtxFor(ctx, stationBaits) {
   return {
     programKey: ctx.programKey,
     visitReason: ctx.visitReason,
     dosageHints: ctx.dosageHints,
     pickerProducts: ctx.pickerProducts,
-    stationServicedCount,
+    stationBaits,
     houseMix: ctx.houseMix === true,
+    blankStart: ctx.blankStart === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
     saveHomeFeet: ctx.saveHomeFeet || null,

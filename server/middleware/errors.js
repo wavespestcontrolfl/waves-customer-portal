@@ -106,6 +106,9 @@ function uploadHangUp(err, req, res, next) {
   return undefined;
 }
 
+// A database error's message starts with the SQL that failed: only the sentence the trigger raised may leave the server.
+const SAME_DAY_MOVE_WORDS = /This visit cannot move to another day yet: [^"]*\.$/;
+
 function errorHandler(err, req, res, next) {
   // Public bearer tokens ride the PATH (/api/pay/<token>, …) — redact before
   // logging or the error log becomes a reusable-credential store.
@@ -122,6 +125,9 @@ function errorHandler(err, req, res, next) {
       code: err.code,
     });
   }
+
+  // A visit the database will not move while the same-day fee is on it (migrations 20261224240000 to 20261225030000): the words are ours.
+  if (err.code === 'WVFEE') return res.status(409).json({ error: SAME_DAY_MOVE_WORDS.exec(err.message)?.[0], code: 'SAME_DAY_FEE_MOVE_REFUSED' });
 
   // Joi validation errors
   if (err.isJoi) {

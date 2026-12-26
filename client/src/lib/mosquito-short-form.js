@@ -18,23 +18,31 @@ export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.inc
 
 // ── the products ────────────────────────────────────────────────────────────
 const round1 = (value) => Math.round(value * 10) / 10;
+// Ounces keep hundredths: 0.75 fl oz a gallon must never read 0.8.
+const round2 = (value) => Math.round(value * 100) / 100;
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 /**
- * The mosquito protocol's products the catalog holds: `tank` goes in the barrier
+ * This visit's barrier mix. A plan's visits take turns (server mosquito-rotation.js), the one-time spray is always `start`,
+ * and a callback starts with no spray: its card has the tech look first.
+ */
+export const mosquitoMixFor = (mix) => shortForm.mixes[mix === 'callback' ? 'none' : mix || 'start'];
+
+/**
+ * The mix's products the catalog holds: `tank` goes in the barrier
  * tank (`ozPerGal`) and starts on; the dunk starts off.
  */
-export const protocolRows = (products) => shortForm.products.flatMap(({ name, where, flOzPerGallon }) => {
+export const protocolRows = (products, mix) => mosquitoMixFor(mix).products.flatMap(({ name, where, flOzPerGallon }) => {
   const product = products.find((item) => sameName(item.name, name));
   return product ? [{ product, productId: product.id, name: product.name, where, kind: flOzPerGallon ? 'tank' : 'dunk', ozPerGal: flOzPerGallon || null, active: !!flOzPerGallon }] : [];
 });
 
-/** The barrier tank for a yard of this size, in gallons, or null when the size is not known. */
-export const tankGallons = (yardSqft) => (Number(yardSqft) > 0 ? Math.max(0.1, round1(Number(yardSqft) / shortForm.sqftPerGallon)) : null);
+/** The barrier tank for this many sprayed square feet, in gallons, or null when the size is not known or nothing is sprayed. */
+export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? Math.max(0.1, round1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon)) : null);
 
 /** What the record gets for one row, or null while its amount is missing. */
 export function rowAmount(row, { gallons, dunks }) {
-  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.1, round1(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
+  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.01, round2(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
   if (row.kind === 'dunk') return Number(dunks) > 0 ? { totalAmount: Number(dunks), amountUnit: 'each' } : null;
   return hasAmount(row) ? submittedAmount(row.totalAmount, row.amountUnit) : null;
 }

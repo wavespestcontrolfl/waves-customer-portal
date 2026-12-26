@@ -90,7 +90,7 @@ import {
 } from "../../lib/typed-findings-rules";
 // The station labels and the typed station counts are shared with the Fast Complete
 // sheet (lib/station-checks.js): one copy of each rule.
-import { STATION_PROGRAM_UI, STATION_STATUS_UI, stationAutoCounts, stationStatusLabel } from "../../lib/station-checks";
+import { STATION_PROGRAM_UI, STATION_STATUS_UI, onStationPhoto, photoOf, stationAutoCounts, stationStatusLabel } from "../../lib/station-checks";
 // Typed findings rules live in lib/typed-findings-rules.js (shared with the
 // tech Fast Complete sheet, which never imports this module); re-exported
 // here for existing importers.
@@ -124,7 +124,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
+import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
 import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -251,16 +251,13 @@ import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.js
 import completionMarkerGrammar from "../../../../shared/completion-marker-grammar.json";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
-import {
-  EditMoveNotificationSection,
+import MoveNotificationSection, {
   moveTimePromiseBlocked,
   editMoneyPreviewBlocked,
   editTakePaymentBlocked,
   buildRescheduleTimePromiseProps,
   submitRescheduleBlocked,
 } from "../../components/schedule/TimePromiseChoice";
-import { usePropertyReminderAnswer } from "../../components/schedule/useHydratedOfficeService";
-import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
 import { Check } from "lucide-react";
@@ -1862,6 +1859,8 @@ const EDIT_FALLBACK_SERVICES = [
       { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
+      { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
+      { name: "Dead Rodent Removal & Sanitation", serviceKey: "rodent_dead_animal_sanitation" },
       {
         name: "Rodent Bait Station Service",
         serviceKey: "rodent_bait_quarterly",
@@ -1895,7 +1894,6 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "tree_shrub",
     items: [
-      { name: "Every 6 Weeks Tree & Shrub Care Service", serviceKey: "tree_shrub_6week" },
       { name: "Bi-Monthly Tree & Shrub Care Service", serviceKey: "tree_shrub_program" },
     ],
   },
@@ -2136,8 +2134,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // the box's value and the value it opened with; the server acts only on a
   // flip, and may also set the lock itself when the date or time changes.
   const [onSiteContact, setOnSiteContact] = useState(() => normalizeOnSiteDraft(service.onSiteContact || service.on_site_contact)); const initialOnSitePayloadRef = useRef(JSON.stringify(onSiteContactPayload(onSiteContact)));
-  const autoDispatchLockedSeed = autoDispatchLockSeed(service);
-  const [autoDispatchLocked, setAutoDispatchLocked] = useState(autoDispatchLockedSeed);
+  const [locked, setLocked] = useState(() => lockSeed(service));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [saveError, setSaveErrorState] = useState("");
@@ -2200,8 +2197,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // reschedule modal (no text).
   const [notificationType, setNotificationType] = useState("none");
   const [timePromisePicked, setTimePromisePicked] = useState(false);
-  // "Customer asked for this time" for a save that moves the visit, pre-filled from the stored choice (true = checked).
-  const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
   // Collective series moves (GATE_ADMIN_COLLECTIVE_MOVE, owner ruling
   // 2026-08-28): a DATE change on a recurring visit moves its later sister
   // visits. The server's preview renders as one line under the date, and
@@ -2333,8 +2328,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   const [addressOptions, setAddressOptions] = useState([]);
   const [addressState, setAddressState] = useState("loading");
   const [selectedPropertyId, setSelectedPropertyId] = useState("");
-  // GATE_DAY_ONLY_PROMISE part E: the 24-hour-reminder answer for the property the save will use (the phone-script hint).
-  const reminder24hOn = usePropertyReminderAnswer(service, selectedPropertyId);
   // Advisory drive-detour suggestions for the same fixed day — picking a
   // chip only fills the window fields (never saves). A terminal visit's
   // date/window edit is a record correction: there is no route to price,
@@ -3405,11 +3398,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       currentWindowStart !== initialWindowStart) &&
     !!currentWindowStart;
   const moveNotifyOffered = scheduleMoved;
-  const autoDispatchCovered = isCoveredByAskedTime(service, {
-    moveNotifyOffered,
-    customerAskedTime,
-    hasWindowStart: Boolean(currentWindowStart),
-  });
 
   // See lineDiscountSaveBlocked's own comment for the compounding hazard
   // this guards against. Also the ONE condition (interaction between the
@@ -3592,7 +3580,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     comboMove,
   };
   const { confirmLeave, leaveDialog, markStart } = useLeaveEditor(service.id, {
-    ...saveInputsRef.current, onSiteContact, autoDispatchLocked,
+    ...saveInputsRef.current, onSiteContact, locked,
   });
   const saveInputsDrifted = (before) => {
     const after = saveInputsRef.current;
@@ -3742,9 +3730,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         method: "PUT",
         body: JSON.stringify({
           ...form, ...changedOnSitePatch(onSiteContact, initialOnSitePayloadRef.current),
-          // The auto-dispatch box and the value it opened with; the server acts only on a flip.
-          autoDispatchLocked: autoDispatchLockSaveValue(autoDispatchLocked, autoDispatchLockedSeed, autoDispatchCovered),
-          autoDispatchLockedWas: autoDispatchLockedSeed,
+          ...lockSaveFields(service, locked, { moved: moveNotifyOffered, hasWindowStart: Boolean(currentWindowStart) }),
           // A shared stop: the server runs the choice in this one request.
           comboMove: comboSlotChanged ? comboMove : undefined,
           // The stop this form showed; the server refuses if it changed.
@@ -3753,8 +3739,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             : undefined,
           ...(selectedPropertyId ? { propertyId: selectedPropertyId } : {}),
           notifyCustomer: notifyOnMove || undefined,
-          // The office's choice for the new slot; only a moving save.
-          ...askedTimeMoveFields(moveNotifyOffered, customerAskedTime),
           // Collective-move ack — bound to the previewed occurrence set the
           // modal showed (empty when this save is not a collective move).
           ...(comboTogether ? {} : seriesAckPayload(seriesPreview.preview)),
@@ -5255,7 +5239,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
           style={{
             width: "100%",
-            maxWidth: 1180,
+            boxSizing: "border-box",
+            maxWidth: 1212,
             margin: "0 auto",
             padding: "18px 16px 36px",
             gap: 20,
@@ -6135,9 +6120,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   >
                     Find open times
                   </button>
-                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                    Runs route check only when moving this visit ($0 spent until tapped).
-                  </div>
                 </div>
               ) : (
                 <>
@@ -6288,34 +6270,20 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </div>{" "}
                 </div>
               )}{" "}
-              {moveNotifyOffered && (
-                <EditMoveNotificationSection
+              {moveNotifyOffered ? (
+                <MoveNotificationSection
                   service={service}
-                  form={form}
-                  seriesPreview={seriesPreview}
-                  reminder24hOn={reminder24hOn}
                   notificationType={notificationType}
                   setNotificationType={setNotificationType}
-                  customerAskedTime={customerAskedTime}
-                  setCustomerAskedTime={setCustomerAskedTime}
-                  saving={saving}
-                  comboMove={comboMove}
+                  locked={locked}
+                  setLocked={setLocked}
+                  disabled={saving}
                   picked={timePromisePicked}
                   onPicked={() => setTimePromisePicked(true)}
-                  colors={D}
-                  labelStyle={labelStyle}
-                  inputStyle={inputStyle}
                 />
-              )}{" "}
-              <AutoDispatchLockBox
-                service={service}
-                checked={autoDispatchLocked}
-                onChange={setAutoDispatchLocked}
-                disabled={saving}
-                helperColor={D.muted}
-                coveredByAskedTime={autoDispatchCovered}
-                rowProps={{ style: { marginBottom: 14 } }}
-              />
+              ) : (
+                <AutoDispatchLockSwitch service={service} checked={locked} onChange={setLocked} disabled={saving} />
+              )}
               <div
                 style={{
                   display: "flex",
@@ -6336,9 +6304,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   {" "}
                   <div style={{ fontSize: 14, fontWeight: 500 }}>
                     Repeat
-                  </div>{" "}
-                  <div style={{ fontSize: 14, color: D.muted }}>
-                    Create future appointments from this date
                   </div>{" "}
                 </div>{" "}
               </div>
@@ -9152,52 +9117,21 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
   const { dialog, inform } = useVisitDialogs(service.id);
-  const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
   // Immediate reschedule text — admin chooses per move ('none' | 'sms'),
   // matching the drag-and-drop RescheduleConfirmModal's default of no text.
   const [notificationType, setNotificationType] = useState("none");
   const [timePromisePicked, setTimePromisePicked] = useState(false);
-  // "Customer asked for this time" for the new slot, pre-filled from the stored choice.
-  const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
-  const askedTimeFields = { customerAskedTime: customerAskedTime === true };
-  const [loading, setLoading] = useState(true);
+  const [locked, setLocked] = useState(() => lockSeed(service));
+  const askedTimeFields = lockMoveFields(service, locked);
   const [sending, setSending] = useState(false);
-  const [showManual, setShowManual] = useState(false);
-
-  // A failed load must read as a failure, not as "no suggestions": the
-  // dialog shows Retry and points at the custom date picker.
-  const [optionsError, setOptionsError] = useState(false);
-  const optionsSeqRef = useRef(0);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  const loadOptions = useCallback(() => {
-    const seq = ++optionsSeqRef.current;
-    setLoading(true);
-    setOptionsError(false);
-    return adminFetch(`/admin/dispatch/${service.id}/reschedule-options`)
-      .then((d) => {
-        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
-        setOptions(d.options || []);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
-        setOptions([]);
-        setOptionsError(true);
-        setLoading(false);
-      });
-  }, [service.id]);
-
-  useEffect(() => {
-    loadOptions();
-  }, [loadOptions]);
-
   const notifyCustomer = notificationType === "sms";
 
   // window_end is the visit's SCHEDULING block — it must carry the visit's
@@ -9248,8 +9182,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 
   // Advisory overlap hint for the custom picker — same block derivation the
   // submit uses (windowFor), warn-only (the Reschedule button never keys off
-  // it). Suggested options are left unannotated: the server already ranks
-  // them.
+  // it).
   const manualBlock = windowFor(manualTime);
   const { conflicts: manualConflicts, shiftWarning: manualShiftWarning } = useSlotConflicts({
     serviceId: service.id,
@@ -9259,10 +9192,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     windowEnd: manualBlock?.end,
     durationMinutes,
     excludeServiceIds: [service.id],
-    enabled: showManual && !!manualDate,
+    enabled: !!manualDate,
   });
-  // Advisory open-times box for the picked day — a row only sets the
-  // date and start select, never submits the reschedule.
+  // The open times under the fields: a tapped time only fills the date and
+  // start time, never submits the reschedule.
   const { availability: manualAvailability } = useBestTimes({
     // Same route check as the manual save and the edit form: under
     // GATE_ADMIN_ARRIVAL_WINDOWS the list must not endorse an hour the
@@ -9276,10 +9209,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     excludeServiceIds: [service.id],
     // The reschedule submit can't change assignment, so an unassigned
     // visit's all-tech detours would be unactionable — no tech, no hint.
-    enabled: showManual && !!manualDate && !!(service.technicianId || service.technician_id),
+    enabled: !!manualDate && !!(service.technicianId || service.technician_id),
   });
 
-  // One POST path for the suggested and custom pickers. A 409
+  // The one POST path. A 409
   // COLLECTIVE_MOVE_ACK_REQUIRED (GATE_ADMIN_COLLECTIVE_MOVE: this recurring
   // visit's later visits move with it) is not a failure — the server hands
   // back the previewed set; the modal shows that line, asks once more, and
@@ -9351,36 +9284,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     });
   })();
 
-  const handleReschedule = async (opt) => {
-    // Suggested starts are morning slots, but stay consistent with the
-    // manual path: never submit a midnight-truncated block.
-    const suggestedBlock = windowFor(opt.suggestedWindow?.start);
-    if (!suggestedBlock) {
-      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
-      return;
-    }
-    // Same no-op guard as the manual path: a suggestion can equal the
-    // current slot (the visit excludes itself from conflict checks), and
-    // submitting it would log a reschedule and text an unchanged customer.
-    if (opt.date === currentDateOnly && suggestedBlock.start === currentStart) {
-      await inform("The appointment is already scheduled at that date and time.");
-      return;
-    }
-    await submitReschedule({
-      newDate: opt.date,
-      // Re-derive the block from the visit's own duration — the
-      // suggested window's 2-3h span is arrival copy, not occupancy.
-      newWindow: suggestedBlock,
-      // Server re-derives window_end from the CURRENT row, so a stale
-      // board snapshot can't shrink or expand the visit's block.
-      deriveWindowFromCurrentVisit: true,
-      reasonCode: reason,
-      reasonText: notes,
-      notifyCustomer,
-      ...askedTimeFields,
-    });
-  };
-
   const handleManualReschedule = async () => {
     if (!manualDate) return;
     // No-op guard: submitting the visit's existing slot would log a
@@ -9429,7 +9332,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
       <RescheduleDialogView
         service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
         notificationType={notificationType} setNotificationType={setNotificationType}
-        customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
+        locked={locked} setLocked={setLocked}
         sending={sending}
         timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
         seriesConfirm={seriesConfirm}
@@ -9437,18 +9340,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         confirmSeriesMove={confirmSeriesMove}
         clearSeriesConfirm={() => setSeriesConfirm(null)}
         reasons={REASONS}
-        loading={loading}
-        options={options}
-        optionsError={optionsError}
-        onRetryOptions={loadOptions}
-        windowFor={windowFor}
-        handleReschedule={handleReschedule}
-        showManual={showManual}
-        setShowManual={setShowManual}
         manualDate={manualDate}
-        setManualDate={setManualDate}
+        setManualDate={(value) => { setManualDate(value); setSeriesConfirm(null); }}
         manualTime={manualTime}
-        setManualTime={setManualTime}
+        setManualTime={(value) => { setManualTime(value); setSeriesConfirm(null); }}
         durationMinutes={durationMinutes}
         handleManualReschedule={handleManualReschedule}
         manualConflicts={manualConflicts}
@@ -12885,7 +12780,7 @@ export function CompletionPanel({
     setStationRegistryState("loading");
     setStationPreloads([]);
     setStationNumberBase(1);
-    adminFetch(`/admin/dispatch/${service.id}/property-map`)
+    adminFetch(`/admin/dispatch/${service.id}/property-map`).then((loaded) => onStationPhoto(loaded, stationProgram))
       .then((res) => {
         if (cancelled) return;
         setPropertyMap(res || null);
@@ -15581,7 +15476,7 @@ export function CompletionPanel({
             center: propertyMap.image.center || null,
             zoom: propertyMap.image.zoom,
             width: propertyMap.image.width || 640,
-            height: propertyMap.image.height || 340,
+            height: propertyMap.image.height || 340, ...photoOf(propertyMap.image),
           }
           : null,
         // Bait station edits survive the billing-409 checkout detour like
@@ -18728,7 +18623,7 @@ export function CompletionPanel({
                 zoom: image.zoom,
                 width: image.width || 640,
                 height: image.height || 340,
-                capturedAt: new Date().toISOString(),
+                capturedAt: new Date().toISOString(), ...photoOf(image),
               }
               : null;
             const entries = [];

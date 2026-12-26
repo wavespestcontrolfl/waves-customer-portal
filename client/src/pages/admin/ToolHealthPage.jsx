@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Link } from "react-router-dom";
 import {
   Activity,
   ChevronDown,
@@ -90,7 +89,6 @@ export default function ToolHealthPage() {
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState({});
-  const [adminUser, setAdminUser] = useState(null);
   const requestRef = useRef(0);
 
   const load = useCallback(() => {
@@ -117,16 +115,10 @@ export default function ToolHealthPage() {
 
   useVisiblePageRefresh(load, { intervalMs: 30_000, enabled: !loading });
 
-  useEffect(() => {
-    adminFetch("/admin/auth/me")
-      .then((user) => setAdminUser(user))
-      .catch(() => setAdminUser(null));
-  }, []);
-
   return (
     <UiSurface
       density="comfortable"
-      className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"
+      className="ui-tags-plain mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
       <AdminCommandHeader
         variant="workspace"
@@ -156,7 +148,6 @@ export default function ToolHealthPage() {
           // (health audit HE-04): its status and totals are not live.
           stale={Boolean(err)}
           staleWindow={loadedHours !== hours ? TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label : null}
-          adminUser={adminUser}
           expanded={expanded}
           setExpanded={setExpanded}
         />
@@ -182,10 +173,7 @@ function PdfRendererCard({ pdfRenderer }) {
   return (
     <Card className={pdfStatus === "critical" ? "border-alert-fg" : undefined}>
       <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <CardTitle>PDF render success rate</CardTitle>
-          <p className="mt-1 text-ui-body text-ink-secondary">The last hour, whatever window is selected.</p>
-        </div>
+        <CardTitle>PDFs, last hour</CardTitle>
         <Badge tone={statusTone(pdfStatus)} dot>
           {statusLabel(pdfStatus)}
         </Badge>
@@ -203,7 +191,7 @@ function PdfRendererCard({ pdfRenderer }) {
             alert={pdfRenderer.terminalFailed > 0}
           />
           <Metric
-            label="P95 latency"
+            label="Slowest PDFs"
             value={pdfRenderer.p95LatencyMs ? `${pdfRenderer.p95LatencyMs}ms` : "—"}
           />
         </dl>
@@ -212,7 +200,7 @@ function PdfRendererCard({ pdfRenderer }) {
   );
 }
 
-function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setExpanded }) {
+function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) {
   const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts, liveCircuitBreakers } =
     data;
   const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
@@ -238,7 +226,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
             <Metric label="Success rate" value={pct(1 - summary.errorRate, summary.total)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
             <Metric
-              label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
+              label={liveCircuitOpen ? "Shut-offs (one is off now)" : "Shut-offs"}
               value={summary.circuitOpenCount}
               alert={summary.circuitOpenCount > 0 || liveCircuitOpen}
             />
@@ -249,19 +237,6 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
           </dl>
         </CardBody>
       </Card>
-
-      {adminUser?.role === "admin" && (
-        <p className="text-ui-body text-ink-secondary">
-          Credential health and provider configuration are in{" "}
-          <Link
-            to="/admin/settings?tab=integrations"
-            className="inline-flex min-h-11 items-center rounded-xs font-medium text-zinc-900 underline underline-offset-2 u-focus-ring"
-          >
-            Settings → Integrations
-          </Link>
-          .
-        </p>
-      )}
 
       <PdfRendererCard pdfRenderer={pdfRenderer} />
 

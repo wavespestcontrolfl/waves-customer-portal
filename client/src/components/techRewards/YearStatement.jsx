@@ -88,7 +88,8 @@ export function YearStatementView({ statement }) {
 }
 
 // `path` is the statement's API path for one person: the caller's own, or the one technician the owner picked.
-export default function YearStatement({ path }) {
+// `titled` is off in a pop-up that says its name.
+export default function YearStatement({ path, titled = true }) {
   // '' = no year asked: the server answers with this year
   const [year, setYear] = useState('');
   const [years, setYears] = useState([]);
@@ -115,7 +116,7 @@ export default function YearStatement({ path }) {
   return <Card className="grid gap-3 p-4" aria-label="Pay statement">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h3 className="m-0 text-ui-title font-medium">Pay statement</h3>
+        {titled && <h3 className="m-0 text-ui-title font-medium">Pay statement</h3>}
         <p className="m-0 text-ui-caption text-ink-secondary">Amounts from finalized paychecks, by pay date. Not estimates.</p>
       </div>
       {years.length > 0 && <Field label="Year">

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Copy } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { TieToHome } from "../../components/admin/HomePeopleSection";
 import { Badge, Button, Card, CardBody, UiSurface, ActionFeedback, useConfirmDialog } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
@@ -143,6 +144,17 @@ function sameNameConfirm(customer, winner, evidence, { keepAddress }) {
   return `Merge ${displayName(customer)} into ${displayName(winner)}? ${base} All history moves to the kept customer. ${addressLine} ${carrySentence(evidence?.phone_carry?.status, customer, { past: false, shared: state === "shared_phone" })}`.replace(/\s+/g, " ").trim();
 }
 
+// The merge adds this person's saved contacts to the kept customer's, whose permission to text covered only their own.
+function permissionNote(evidence, winner) {
+  if (evidence?.clears_text_permission === "unknown") return " We could not check whether this clears a permission to text.";
+  return evidence?.clears_text_permission
+    ? ` The permission to text the contacts of ${displayName(winner)} will be cleared, so they get no texts until it is given again.` : "";
+}
+
+// Nearly every merge folds two rows of message settings into one, and the server refuses to undo that.
+const NO_ONE_TAP_UNDO = " This cannot be undone with one tap.";
+const MERGE_LABELS = ["Merge into kept", "Merge + keep address"];
+
 function fmtAddress(addr) {
   return [addr?.address_line1, addr?.address_line2, addr?.city, addr?.zip].filter(Boolean).join(", ");
 }
@@ -247,14 +259,15 @@ export default function DuplicateCustomersPage() {
   }, [load]);
   useVisiblePageRefresh(() => load({ background: true }), { intervalMs: 60000, enabled: !loading && !actionKey });
 
-  const runAction = async ({ key, endpoint, body, confirmText, confirmLabel, successText, onResult }) => {
-    if (!(await confirm(confirmText, { title: confirmLabel, confirmLabel }))) return;
+  // No confirmText = a step the office can take back on the customer page (a tie to a home).
+  const runAction = async ({ key, endpoint, method = "POST", body, confirmText, confirmLabel, successText, onResult }) => {
+    if (confirmText && !(await confirm(confirmText + (MERGE_LABELS.includes(confirmLabel) ? NO_ONE_TAP_UNDO : ""), { title: confirmLabel, confirmLabel }))) return;
     loadSeq.current += 1;
     setActionKey(key);
     setActionError("");
     setToast("");
     try {
-      const result = await api(endpoint, { method: "POST", body: JSON.stringify(body) });
+      const result = await api(endpoint, { method, body: JSON.stringify(body) });
       // Reload first so onResult can report a partial mutation failure after
       // the updated records have been applied.
       await load();
@@ -320,6 +333,8 @@ export default function DuplicateCustomersPage() {
               // it says: the other record has an address AND the kept customer
               // already has one (when it has none, a plain merge copies the
               // other address onto it, so there is nothing left to keep).
+              // Address-conflict candidates must go through "Merge + keep address": the server 409s a plain merge so
+              // the second service address isn't lost.
               const addressConflict = sameName
                 ? (!!customer.address_line1 && evidence?.address_outcome !== "copied")
                 : reasons.some((r) => r.startsWith("address_"));
@@ -350,9 +365,6 @@ export default function DuplicateCustomersPage() {
                     </div>
                   </div>
                   <div className="grid w-full grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2 md:flex md:w-auto md:shrink-0">
-                    {/* Address-conflict candidates must go through
-                        "Merge + keep address" — the server 409s a plain
-                        merge so the second service address isn't lost. */}
                     {tier !== "red" && (!addressConflict || sameName) && (
                       <Button
                         disabled={acting}
@@ -360,11 +372,11 @@ export default function DuplicateCustomersPage() {
                           key: `${customer.id}:merge`,
                           endpoint: "/admin/customer-duplicates/merge",
                           body: { winnerId: group.winner.id, loserId: customer.id, ...pairKind },
-                          confirmText: sameName
+                          confirmText: (sameName
                             ? sameNameConfirm(customer, group.winner, evidence, { keepAddress: false })
                             : sameAddress
                               ? sameAddressConfirm(customer, group.winner, evidence)
-                              : `Merge ${displayName(customer)} into ${displayName(group.winner)}? All history moves to the kept customer.`,
+                              : `Merge ${displayName(customer)} into ${displayName(group.winner)}? All history moves to the kept customer.`) + permissionNote(evidence, group.winner),
                           confirmLabel: "Merge into kept",
                           ...(reviewOnly
                             ? {
@@ -387,9 +399,9 @@ export default function DuplicateCustomersPage() {
                           key: `${customer.id}:link`,
                           endpoint: "/admin/customer-duplicates/link-as-property",
                           body: { winnerId: group.winner.id, loserId: customer.id, ...pairKind },
-                          confirmText: sameName
+                          confirmText: (sameName
                             ? sameNameConfirm(customer, group.winner, evidence, { keepAddress: true })
-                            : `Merge ${displayName(customer)} into ${displayName(group.winner)} and keep ${customer.address_line1} as an additional property?`,
+                            : `Merge ${displayName(customer)} into ${displayName(group.winner)} and keep ${customer.address_line1} as an additional property?`) + permissionNote(evidence, group.winner),
                           confirmLabel: "Merge + keep address",
                           // The merge can commit while the property write
                           // fails — never claim the address was saved
@@ -405,6 +417,7 @@ export default function DuplicateCustomersPage() {
                         Merge + keep address
                       </Button>
                     )}
+                    <TieToHome home={group.winner} person={customer} disabled={acting} run={runAction} />
                     <Button
                       variant="ghost"
                       disabled={acting}

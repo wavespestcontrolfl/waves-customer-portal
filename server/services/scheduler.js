@@ -1222,6 +1222,7 @@ async function runDaytimeHourlyAlertsTick() {
     await runExclusive('report-only-payment-alert', async () => {
       const result = await require('./report-only-payment-alert').runReportOnlyPaymentCheck();
       if (result.checked || result.closed) logger.info(`[report-only-payment-alert] ${result.checked} open bill(s), ${result.closed} alert(s) closed`);
+      await require('./linked-day-alerts').closeSentInvoices();
     });
   } catch (err) {
     logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
@@ -3711,7 +3712,7 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // The found-codes bell (owner ruling 2026-10-24): one standing admin row for
-  // the codes waiting on Customers → Gate codes, 90 seconds after each sweep
+  // the codes waiting on Schedule → Gates, 90 seconds after each sweep
   // tick so a code the sweep just filed is listed. It rings when a code joins,
   // refreshes quietly when one leaves and closes itself when none wait. No cron lease: the
   // sync holds the row's own advisory lock in one transaction (one pooled
@@ -4464,14 +4465,14 @@ function initScheduledJobs() {
   // gated, PII-redacted); writes ONLY customer_insight_clusters aggregates —
   // never raw transcripts. Without this the clusters table goes stale (it was
   // empty in prod until the first manual run). Same gate as the engine.
+  // The duplicates email goes first, on its own (owner 2026-12-24): no new cron slot.
   cron.schedule('15 7 * * *', async () => {
+    await runDuplicatesEmailTick();
     if (!isEnabled('autonomousContentEngine')) return;
     logger.info('Running: Customer Insights Miner');
     try {
-      const insightsMiner = require('./content/customer-insights-miner');
-      const result = await insightsMiner.mineAll({ days: 120, persist: true });
-      const persistedCount = Array.isArray(result?.persisted) ? result.persisted.length : (result?.persisted ?? '?');
-      logger.info(`Customer insights mine: ${result?.cluster_count ?? '?'} clusters (${result?.qualifying_count ?? '?'} qualifying), ${persistedCount} persisted`);
+      const result = await require('./content/customer-insights-miner').mineAll({ days: 120, persist: true });
+      logger.info(`Customer insights mine: ${result?.cluster_count ?? '?'} clusters (${result?.qualifying_count ?? '?'} qualifying), ${result?.persisted?.length ?? result?.persisted ?? '?'} persisted`);
     } catch (err) { logger.error(`Customer insights miner failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
@@ -8227,8 +8228,8 @@ function initScheduledJobs() {
       await require('./estimate-no-time-soon-check').closeSettledNoTimeSoonAlerts();
       // And the first-visit request bells (GATE_ESTIMATE_APPROVE_PREFERRED_TIME) once their estimate is accepted, declined, expired or archived (never throws).
       await require('./estimate-first-visit-request').closeSettledRequestBells();
-      // Raise and clear the self-clearing bells: late bills, unsent and expiring estimates, low stock (attention-bells.js; never throws).
-      await runExclusive('attention-bells', () => require('./attention-bells').runAttentionBells());
+      // Resolve the dispatch alerts whose problem is gone, then raise and clear the self-clearing bells: late bills, estimates, low stock (neither throws).
+      await runExclusive('attention-bells', () => require('./dispatch-alert-fixes').closeFixedAlerts().then(() => require('./attention-bells').runAttentionBells()));
     } catch (err) {
       logger.error(`[est-engage] cron failed: ${err.message}`);
     }
@@ -8864,14 +8865,15 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 6:10AM — Google Local Services Ads sync (account row, cost, leads)
+  // DAILY 5:10AM and 6:10AM — Google Local Services Ads sync (account row, cost, leads)
+  // The 5:10 run brings yesterday's cost in for the 5:30 Morning Ops email.
   // Local Services runs in its own Google Ads account. The sync mirrors it into
   // one ad_campaigns row and its ad_performance_daily days (platform='google_lsa'), so the Ads page
   // shows its cost and its charged leads. Read-only; it runs before the 6:25
   // cost allocation. runExclusive records job_health ('google-lsa-sync'). A
   // failed step throws with Google's reason, so the job reads failed.
   // =========================================================================
-  cron.schedule('10 6 * * *', async () => {
+  cron.schedule('10 5,6 * * *', async () => {
     try {
       const googleLsa = require('./ads/google-lsa');
       if (!googleLsa.isConfigured()) return;
@@ -11197,6 +11199,7 @@ function initScheduledJobs() {
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
   registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
+  registerDeployKillRetry('duplicates-agent-email', runDuplicatesEmailTick);
 
   logger.info('Scheduled jobs initialized');
 }
@@ -11209,6 +11212,12 @@ function runMorningOpsAuditTick() {
     const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
     if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
   }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+}
+
+// DAILY 7:15 AM ET — the duplicates agent's ties and its email (duplicates-agent-email.js), after the office Mac's run.
+function runDuplicatesEmailTick() {
+  return runExclusive('duplicates-agent-email', () => require('./duplicates-agent-email').runDuplicatesEmail())
+    .catch((err) => logger.error(`[duplicates-email] cron failed: ${err.message}`));
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side

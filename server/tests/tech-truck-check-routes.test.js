@@ -45,6 +45,13 @@ test('GET reads the status of the signed-in technician and never caches it', asy
   expect(res.headers['Cache-Control']).toBe('private, no-store');
 });
 
+test('GET gives each item the stock picture Equipment shows, and null where there is none', async () => {
+  truckKit.truckKitStatus.mockResolvedValue({ truck: { id: 'v1' }, kit: [{ id: 'e1', name: 'B&G 1 gal sprayer N124-S', open_issue: null }, { id: 'e2', name: 'Sample hose reel', open_issue: 'missing' }] });
+  const { kit } = (await run('get')).body;
+  expect(kit[0]).toEqual({ id: 'e1', name: 'B&G 1 gal sprayer N124-S', open_issue: null, photoUrl: expect.stringMatching(/^data:image\/webp;base64,/) });
+  expect(kit[1]).toEqual({ id: 'e2', name: 'Sample hose reel', open_issue: 'missing', photoUrl: null });
+});
+
 test('POST passes the page\'s idempotency key through', async () => {
   await run('post', { body: { results: [], clientKey: 'page-key-0001' } });
   expect(truckKit.recordTruckCheck).toHaveBeenCalledWith(expect.objectContaining({ clientKey: 'page-key-0001' }));

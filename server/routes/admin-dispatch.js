@@ -1,3 +1,4 @@
+const { moveLockOptions } = require('../services/auto-dispatch/staff-edit-lock');
 const { sanitizeTechCompletionPayload } = require('../services/tech-response-filter');
 const {
   completeScheduledService,
@@ -916,7 +917,7 @@ router.get('/:serviceId/promises', async (req, res, next) => {
       return res.json({ available: false, promises: [] });
     }
     const include = String(req.query?.include || '').split(',').map((id) => id.trim()).filter(Boolean);
-    const { promises, total } = await VisitPromises.loadVisitPromises(db, { customerId: svc.customer_id, include });
+    const { promises, total } = await VisitPromises.loadVisitPromises(db, { customerId: svc.customer_id, include, forTechnician: isTechnicianRequest(req) });
     res.json({ available: true, promises, total });
   } catch (err) { next(err); }
 });
@@ -1403,7 +1404,9 @@ router.get('/:serviceId/property-map', async (req, res, next) => {
     }
     // Number(null) is 0 — a finite value that would sail past the payload's
     // missing_coordinates check and center the map at 0,0 (codex round-9 P2).
-    return res.json(await buildPropertyMapPayload(svc.customer_id, coordOrNaN(svc.latitude), coordOrNaN(svc.longitude)));
+    const payload = await buildPropertyMapPayload(svc.customer_id, coordOrNaN(svc.latitude), coordOrNaN(svc.longitude));
+    // An install visit's planned stations, and the photo they stand on (services/station-plan.js).
+    return res.json(await require('../services/station-plan').planForMap(db, { visitId: svc.id, payload }));
   } catch (err) { next(err); }
 });
 
@@ -1418,7 +1421,8 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
       .first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
-    return res.json(await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude)));
+    const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
+    return res.json(await require('../services/station-plan').withStationPhotos(payload));
   } catch (err) { next(err); }
 });
 
@@ -1543,6 +1547,28 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
     if (sendStationMapRefusal(res, err)) return undefined;
     return next(err);
   }
+});
+
+// PUT /api/admin/dispatch/:serviceId/station-plan — the technician's own arrangement of an install visit's PLANNED
+// stations (body: { stations: [{ shape }], seen: [shape] }, `seen` the pins the map showed), a visit of their own only. Nothing is installed by it: finishing the visit does.
+router.put('/:serviceId/station-plan', async (req, res, next) => {
+  try {
+    const visit = await db('scheduled_services')
+      .where('scheduled_services.id', req.params.serviceId)
+      .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
+      .first('id');
+    if (!visit) return res.status(404).json({ error: 'Service not found' });
+    const entries = req.body?.stations;
+    const invalid = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false });
+    const { seen } = req.body || {};
+    if (invalid || !Array.isArray(seen) || !entries?.length || entries.some((entry) => entry.id != null || !entry.shape)) {
+      return res.status(400).json({ error: invalid || 'stations must be the planned stations, each with its shape', code: 'termite_stations_invalid' });
+    }
+    if (!(await require('../services/station-plan').savePlan(db, { visitId: visit.id, entries, seen }))) {
+      return res.status(409).json({ error: 'The stations on this property changed, so they are loaded again. Check the map.', code: 'station_roster_changed' });
+    }
+    return res.json({ ok: true });
+  } catch (err) { return next(err); }
 });
 
 // PUT /api/admin/dispatch/:serviceId/stations — the same save from a bait station
@@ -7287,7 +7313,7 @@ async function planVisitMoveForStaff({ serviceId, newDate, newWindow, notifyCust
   rescheduleOptions.sourceSurface = sourceSurface;
   // GATE_DAY_ONLY_PROMISE part B2/B3: the office's "customer asked for this time" (or day only) for the new slot. The rebooker writes it
   // in the same UPDATE that moves each visit (per member of a grouped stop), so it belongs to this move alone.
-  rescheduleOptions.customerAskedTime = body?.customerAskedTime === true;
+  Object.assign(rescheduleOptions, moveLockOptions(body, actor.techRole));
   rescheduleOptions.notifyRequested = notifyCustomer !== false;
   if (operationKey) rescheduleOptions.operationKey = operationKey;
   const expectVisit = body.expectVisit;
@@ -7296,7 +7322,7 @@ async function planVisitMoveForStaff({ serviceId, newDate, newWindow, notifyCust
   const disclosureRefusal = await planCollectiveDisclosure({ serviceId, newDate, observedForMove, body, actor, rescheduleOptions, seriesPolicy });
   if (disclosureRefusal) return disclosureRefusal;
   mergeCallerExpect(rescheduleOptions, expect);
-  return { plan: { rescheduleOptions, effectiveWindow, expectVisit, qualityDates, customerAskedTime: body?.customerAskedTime === true } };
+  return { plan: { rescheduleOptions, effectiveWindow, expectVisit, qualityDates, customerAskedTime: rescheduleOptions.customerAskedTime } };
 }
 
 // Effects: the collective choke point widened this move to the series.
@@ -7605,7 +7631,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
         sourceSurface: 'dispatch_board',
         // GATE_DAY_ONLY_PROMISE: the office's "customer asked for this time" for the anchor's new slot, as the single move
         // passes it; the series writer records it on the anchor only.
-        customerAskedTime: req.body?.customerAskedTime === true,
+        ...moveLockOptions(req.body, req.techRole),
         notifyRequested: notifyCustomer !== false,
         ...(operationKey ? { operationKey } : {}),
         // Staff surface: occupancy clashes commit with a warning instead of
@@ -8254,6 +8280,11 @@ router.get('/techs/:id', requireAdmin, async (req, res, next) => {
 // Default ORDER BY created_at DESC (newest first) — that's the
 // dispatch board's primary read pattern. ?limit caps the result;
 // default 50, max 200 to keep payloads bounded if the table grows.
+// ?offset reads the pages after it (Schedule's Follow-ups reads them all).
+//
+// A follow_up_needed or visit_incomplete row also says whether a visit is
+// already booked for it, and the first kind when it is due
+// (services/followup-due-alerts.js).
 //
 // Distinct from the dispatch:alert socket broadcast (PR #293):
 // broadcast carries the bare row at insert time (cheap, narrow);
@@ -8270,6 +8301,7 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
     const limit = Number.isFinite(requestedLimit)
       ? Math.min(Math.max(requestedLimit, 1), 200)
       : 50;
+    const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
 
     const q = db('dispatch_alerts as a')
       .leftJoin('technicians as t', 'a.tech_id', 't.id')
@@ -8293,6 +8325,9 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
         db.raw('COALESCE(s.service_address_city, c.city) as city'),
         db.raw('COALESCE(s.service_address_state, c.state) as state'),
         db.raw('COALESCE(s.service_address_zip, c.zip) as zip'),
+        's.customer_id',
+        's.property_id',
+        's.status as job_status',
         's.service_type',
         's.scheduled_date',
         's.window_start',
@@ -8306,9 +8341,10 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
           ? DECISION_ONLY_ALERT_TYPES
           : ['visit_not_closed_out']).filter((t) => /^[a-z0-9_]+$/i.test(String(t)));
         const list = decisionTypes.map((t) => `'${t}'`).join(', ');
-        return `CASE WHEN a.severity = 'critical' THEN 0 WHEN a.type IN (${list}) THEN 1 WHEN a.severity = 'warn' THEN 2 ELSE 3 END ASC, a.created_at DESC, NULLIF(a.payload->>'bump_order', '')::int ASC NULLS LAST`;
+        return `CASE WHEN a.severity = 'critical' THEN 0 WHEN a.type IN (${list}) THEN 1 WHEN a.severity = 'warn' THEN 2 ELSE 3 END ASC, a.created_at DESC, NULLIF(a.payload->>'bump_order', '')::int ASC NULLS LAST, a.id ASC`;
       })())
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
 
     const countQ = db('dispatch_alerts as a');
     if (unresolved) {
@@ -8322,38 +8358,18 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
     ]);
     const total = Number(totalRow?.count ?? rows.length);
 
-    const alerts = rows.map((r) => {
+    const alerts = rows.map(({ address_line1: line1, address_line2, city, state, zip, ...alert }) => {
       // Address normalization, same shape as /board and /jobs/:id.
       // Null-safe — alerts can be tech-scoped or job-scoped or neither,
       // so customer/job fields may all be null.
       let address = null;
-      if (r.address_line1) {
-        const line2 = r.address_line2 ? ` ${r.address_line2}` : '';
-        const cityState = r.city ? `, ${r.city}` : '';
-        const stateZip = r.state ? `, ${r.state}${r.zip ? ` ${r.zip}` : ''}` : '';
-        address = `${r.address_line1}${line2}${cityState}${stateZip}`.trim();
+      if (line1) {
+        const line2 = address_line2 ? ` ${address_line2}` : '';
+        const cityState = city ? `, ${city}` : '';
+        const stateZip = state ? `, ${state}${zip ? ` ${zip}` : ''}` : '';
+        address = `${line1}${line2}${cityState}${stateZip}`.trim();
       }
-
-      return {
-        id: r.id,
-        type: r.type,
-        severity: r.severity,
-        tech_id: r.tech_id,
-        tech_name: r.tech_name || null,
-        job_id: r.job_id,
-        customer_first_name: r.customer_first_name || null,
-        customer_last_name: r.customer_last_name || null,
-        address,
-        service_type: r.service_type || null,
-        scheduled_date: r.scheduled_date || null,
-        window_start: r.window_start || null,
-        window_end: r.window_end || null,
-        // payload is JSONB — pg returns it as object directly.
-        payload: r.payload || null,
-        created_at: r.created_at,
-        resolved_at: r.resolved_at,
-        resolved_by: r.resolved_by,
-      };
+      return { ...alert, address };
     });
 
     let enrichedAlerts = alerts;
@@ -8363,7 +8379,7 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
     }
 
-    res.json({ alerts: enrichedAlerts, total });
+    res.json({ alerts: await require('../services/followup-due-alerts').withFollowupState(enrichedAlerts), total });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);
@@ -8383,7 +8399,7 @@ router.post('/not-closed-out/:logId/confirm-miss', requireAdmin, async (req, res
   try {
     if (!NOT_CLOSED_OUT_LOG_ID_RE.test(String(req.params.logId || ''))) return res.status(404).json({ error: 'Not found' });
     const result = await require('../services/not-closed-out').confirmMiss({ logId: req.params.logId, confirmedBy: req.technicianId });
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/confirm-miss] failed: ${err.message}`);
@@ -8395,7 +8411,7 @@ router.post('/not-closed-out/:logId/dismiss', requireAdmin, async (req, res, nex
     if (!NOT_CLOSED_OUT_LOG_ID_RE.test(String(req.params.logId || ''))) return res.status(404).json({ error: 'Not found' });
     const note = typeof req.body?.note === 'string' ? req.body.note : null;
     const result = await require('../services/not-closed-out').dismiss({ logId: req.params.logId, dismissedBy: req.technicianId, note });
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/dismiss] failed: ${err.message}`);
@@ -8409,33 +8425,10 @@ router.post('/not-closed-out/:logId/done', requireAdmin, async (req, res, next) 
     if (!result.ok && result.reason === 'not_confirmed') {
       return res.status(409).json({ error: 'Say whether this was a miss first.', code: 'NOT_CONFIRMED' });
     }
-    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled. Refresh the queue.' });
+    if (!result.ok) return res.status(404).json({ error: 'This visit was already settled.' });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[dispatch/not-closed-out/done] failed: ${err.message}`);
-    next(err);
-  }
-});
-
-// POST /api/admin/dispatch/alerts/resolve-all — clear current Action Queue.
-//
-// Bulk version of PATCH /alerts/:id/resolve. It marks every unresolved
-// dispatch_alerts row resolved, keeps rows for audit history, and emits
-// dispatch:alert_resolved for each cleared row so connected dispatch
-// boards drop the cards without a refresh.
-router.post('/alerts/resolve-all', requireAdmin, async (req, res, next) => {
-  try {
-    const { resolveAllOpenAlerts } = require('../services/dispatch-alerts');
-    const result = await resolveAllOpenAlerts({
-      resolvedBy: req.technicianId,
-    });
-    res.json({
-      resolved: result.resolved,
-      counts: result.counts,
-      alert_ids: result.alerts.map((alert) => alert.id),
-    });
-  } catch (err) {
-    logger.error(`[dispatch/alerts/resolve-all] failed: ${err.message}`);
     next(err);
   }
 });
@@ -8557,7 +8550,7 @@ router.patch('/alerts/:id/resolve', requireAdmin, async (req, res, next) => {
       resolvedBy: req.technicianId,
     });
     if (result.outcome === 'decision_required') {
-      return res.status(409).json({ error: 'This card needs a decision. Use "This was a miss" or "Not a miss".', code: 'DECISION_REQUIRED' });
+      return res.status(409).json({ error: 'This visit needs a decision: close it, or mark it Missed.', code: 'DECISION_REQUIRED' });
     }
     if (result.outcome === 'not_found') return res.status(404).json({ error: 'alert not found' });
     return res.json({ alert: result.alert });

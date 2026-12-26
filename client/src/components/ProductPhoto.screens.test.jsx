@@ -74,7 +74,7 @@ test('the mix list, its mixing order and the product labels', async () => {
 
 test('the load on the truck page', async () => {
   const products = ['a', 'b', 'none'].map((productId) => ({ productId, name: NAME }));
-  render(<TruckNeeds row={{ stops: [{}], errands: [], tools: [], gates: [], bring: [], stock: [], products }} />);
+  render(<TruckNeeds row={{ stops: [{}], errands: [], tools: [], gates: [], bring: [], stock: [], load: products }} />);
   await waitFor(() => expect(pictures()).toEqual(both));
 });
 

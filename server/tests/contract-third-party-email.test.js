@@ -719,7 +719,7 @@ describe('Contact fan-out, public signing attestation, contact redaction, and PD
     expect(Buffer.isBuffer(buf)).toBe(true);
     expect(buf.length).toBeGreaterThan(500);
     const pdfText = extractPdfText(buf);
-    expect(pdfText).toContain('AUTHORIZED REPRESENTATIVE SIGNATURE');
+    expect(pdfText).toContain('Authorized representative signature');
     expect(pdfText).toContain('Signed on behalf of Pat Homeowner');
     expect(pdfText).not.toContain('Signed on behalf of Renamed Account');
 

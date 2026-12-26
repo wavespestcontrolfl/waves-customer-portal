@@ -1,0 +1,3 @@
+[
+  {"id":"3ca2240c77597882de4680eb","module":"shared admin","ui":{"file":"client/src/components/staffDocuments/DocumentEditor.jsx","line":14,"handler":"askUploads"},"operation":{"method":"GET","endpoint":"/admin/timetracking/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"yHKmLEnxIaOOPAcQ_JQhJWZm4gtibYLfMO5IaiASi5w","exception":{"review":"client/src/components/staffDocuments/DocumentEditor.test.jsx","reason":"The company's uploaded files, so a new staff document can name the one it was made from, read only: the request the document form already sends (handler DocumentEditor, unmapped), now a named function. No Intelligence Bar capability is claimed."}}
+]

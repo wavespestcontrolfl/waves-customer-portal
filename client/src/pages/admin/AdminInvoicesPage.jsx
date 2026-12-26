@@ -136,6 +136,8 @@ import {
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
 import BoxWithTools from "../../components/admin/BoxWithTools";
+import useIsMobile from "../../hooks/useIsMobile";
+import PageSwipe from "../../components/admin/PageSwipe";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
 const INVOICE_SECTIONS = [
@@ -148,6 +150,7 @@ const INVOICE_SECTIONS = [
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
 ];
+const SECTION_KEYS = INVOICE_SECTIONS.map(({ key }) => key);
 // V2 token pass: teal/blue/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly — sent/viewed were both #0A7EC2 in V1, stay identical post-fold.
 
@@ -744,6 +747,17 @@ export function invoiceDocumentTerms(items, serviceLineItems, discountRowById, p
     });
 }
 
+// The same-day fee takes no discount (owner 2026-12-24): the client half of server/services/same-day-fee.js isSameDayFeeLine,
+// so a preview never takes off what the save will not.
+const SAME_DAY_FEE_NAME = "Same-Day Service Fee";
+export function discountableLineAmount(line) {
+  const isFee = line?.service_key === "dead_rodent_same_day_fee" || [line?.category, line?.description].includes(SAME_DAY_FEE_NAME);
+  return isFee ? 0 : Math.max(0, invoiceLineAmount(line));
+}
+const noDiscountWords = (line) => (invoiceLineAmount(line) > 0 && line.description
+  ? "The same-day fee takes no discount"
+  : "Choose a service and enter a price before applying a discount");
+
 // The form's discount total: additive (pre-lane, byte-identical) when the
 // gate is off; compounded (client/src/lib/discountStack.js — the parity-
 // tested mirror of the server engine) when it is on. GATE_DISCOUNT_STACKING
@@ -771,13 +785,14 @@ export function computeInvoiceLineDiscountTotal({
       .filter((i) => i._kind === "discount")
       .reduce((sum, i) => sum + Math.min(0, invoiceLineAmount(i)), 0),
   );
-  if (!stackingEnabled) return additive;
+  const discountable = items.reduce((sum, i) => sum + (i._kind === "discount" ? 0 : discountableLineAmount(i)), 0);
+  if (!stackingEnabled) return Math.min(additive, Math.round(discountable * 100) / 100);
   const discountRowById = new Map(
     (availableDiscounts || []).map((d) => [String(d.id), d]),
   );
   const serviceLineItems = items.filter((i) => i._kind !== "discount");
   const lines = serviceLineItems.map((line) => ({
-    gross: Math.max(0, invoiceLineAmount(line)),
+    gross: discountableLineAmount(line),
     terms: items
       .filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
       .map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds)),
@@ -838,7 +853,7 @@ export function repriceLineWithNewDiscountPick({
       .filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
       .map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds));
     return {
-      gross: Math.max(0, invoiceLineAmount(line)),
+      gross: discountableLineAmount(line),
       terms: line.client_id === parentClientId ? [...terms, newTerm] : terms,
     };
   });
@@ -899,7 +914,7 @@ export function repriceAllFreshDiscounts({
     items.filter((i) => i._kind === "discount" && i.discount_for === line.client_id)
   ));
   const lines = serviceLineItems.map((line, lineIdx) => ({
-    gross: Math.max(0, invoiceLineAmount(line)),
+    gross: discountableLineAmount(line),
     terms: lineDiscountItemsByLine[lineIdx].map((i) => invoiceDiscountItemTerm(i, discountRowById, persistedClientIds)),
   }));
   const documentItems = items.filter((i) => i._kind === "discount" && !i.discount_for);
@@ -1108,12 +1123,7 @@ export default function AdminInvoicesPage() {
   // Set when an already-delivered invoice was just edited: the list view
   // opens the resend modal for this id so the customer gets the new version.
   const [promptResendId, setPromptResendId] = useState(null);
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
-  useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth < 768);
-    window.addEventListener("resize", handler);
-    return () => window.removeEventListener("resize", handler);
-  }, []);
+  const isMobile = useIsMobile();
 
   // Bumped when something outside InvoiceList settles an invoice (the Zelle
   // notice card or paper check modal) so the list refetches instead of showing it still open.
@@ -1137,6 +1147,7 @@ export default function AdminInvoicesPage() {
   // Another URL of this page keeps the form mounted, so only leaving the page asks.
   useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
   return (
+    <PageSwipe sections={SECTION_KEYS} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-zinc-900 u-nums"
@@ -1216,6 +1227,7 @@ export default function AdminInvoicesPage() {
         )}
       </div>{" "}
     </UiSurface>
+    </PageSwipe>
   );
 }
 
@@ -5697,11 +5709,9 @@ function CreateInvoice({
   const addDiscountToLine = async (lineIdx, discount) => {
     const parent = lineItems[lineIdx];
     if (!parent || parent._kind === "discount") return;
-    const baseAmount = Math.max(0, lineAmount(parent));
+    const baseAmount = discountableLineAmount(parent);
     if (!parent.description || baseAmount <= 0) {
-      showToast(
-        "Choose a service and enter a price before applying a discount",
-      );
+      showToast(noDiscountWords(parent));
       return;
     }
     // undefined = the discount has its own figure; null = no valid one was typed.

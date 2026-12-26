@@ -32,6 +32,8 @@
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const logger = require('./logger');
+const { stampSameDayFee } = require('./same-day-fee');
+const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
@@ -62,6 +64,8 @@ const {
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
 const { serviceDurationMinutes } = require('./service-library');
+const { mentionsLawnPest } = require('../config/one-time-lawn-names');
+const { bookedLawnName } = require('./scheduling/onetime-lawn-profile');
 const { expectedServiceMinutes, expectedMinutesForServices, ensureCatalogLoaded } = require('./scheduling/expected-service-minutes');
 const { loadTechRampMinutes } = require('./scheduling/tech-ramp');
 const { violatesTravelGap } = require('./scheduling/travel-gap');
@@ -315,7 +319,8 @@ function serviceKeyForLabel(value = '') {
   if (/tree|shrub|ornamental/.test(raw)) return 'tree_shrub';
   if (/palm/.test(raw)) return 'palm_injection';
   // Own identity (see estimate-public classifyServiceFamilyText): never the bait bucket below.
-  if (/dead[\s_-]*(?:rodent|animal)/.test(raw)) return 'rodent_dead_animal_removal';
+  const deadRodentKey = deadRodentKeyForText(raw);
+  if (deadRodentKey) return deadRodentKey;
   if (/rodent.*trap|trap.*rodent/.test(raw)) return 'rodent_trapping';
   if (/rodent.*exclusion|exclusion.*rodent/.test(raw)) return 'rodent_exclusion';
   if (/rodent.*sanitation|sanitation.*rodent/.test(raw)) return 'rodent_sanitation';
@@ -412,7 +417,7 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   if (key === 'rodent_trapping') return 'Rodent Trapping Service';
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
-  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal & Odor Treatment';
+  if (DEAD_RODENT_NAMES[key]) return DEAD_RODENT_NAMES[key];
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }
@@ -511,7 +516,7 @@ const ONE_TIME_LAWN_CATALOG_KEYS = new Set(['lawn_care_one_time', 'lawn_pest_kno
 
 function oneTimeLawnCatalogKeyForLegacyRow(primary, identityText) {
   if (String(primary?.treatmentType || '').trim().toLowerCase() === 'pest') return 'lawn_pest_knockdown';
-  if (/\blawn\s+pest\s+knockdown\b/i.test(String(identityText || ''))) return 'lawn_pest_knockdown';
+  if (mentionsLawnPest(identityText)) return 'lawn_pest_knockdown';
   return 'lawn_care_one_time';
 }
 
@@ -1814,7 +1819,7 @@ async function reserveSlot({
       const catalogServiceId = catalogLink ? catalogLink.id : null;
       const holdCanonicalLabel = canonicalServiceTypeForProfile(serviceProfile, estimate.service_interest, { serviceMode });
       const serviceType = catalogLink?.name
-        ? classifierStableServiceType(catalogLink.name, holdCanonicalLabel)
+        ? classifierStableServiceType(bookedLawnName(serviceProfile, catalogLink.name), holdCanonicalLabel)
         : holdCanonicalLabel;
 
       // Assignable-technician check: find-time only generates slots for
@@ -2756,7 +2761,7 @@ async function commitReservation({
     if (paymentMethodPreference) {
       updates.payment_method_preference = paymentMethodPreference;
     }
-    require('./member-free-wasp-usage').stampCommittedVisitPrice(updates, estimatedPrice, estimate);
+    require('./member-free-wasp-usage').stampCommittedVisitPrice(stampSameDayFee(updates, { estimate, serviceMode, visitDate: scheduledDate }), estimatedPrice, estimate);
     if (windowEnd) {
       updates.window_end = windowEnd;
       updates.estimated_duration_minutes = effectiveDurationMinutes;
@@ -2792,7 +2797,7 @@ async function commitReservation({
       updates.service_id = commitLink ? commitLink.id : null;
       updates.service_key_snapshot = commitLink?.service_key || null;
       updates.service_type = commitLink?.name
-        ? classifierStableServiceType(commitLink.name, commitCanonicalLabel)
+        ? classifierStableServiceType(bookedLawnName(serviceProfile, commitLink.name), commitCanonicalLabel)
         : commitCanonicalLabel;
     }
 

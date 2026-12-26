@@ -7,7 +7,6 @@ const {
   loadScheduleDayReminderInputs,
   applyScheduleDayReminders,
   enrichScheduleDayWithReminders,
-  attachWeekRemindersAndBlocks,
 } = require('../services/scheduling/schedule-feed-reminders');
 
 const HQ = RouteOptimizer.HQ;
@@ -315,7 +314,7 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(services[1].driveLateMin).toBeNull();
   });
 
-  test('enrichScheduleDayWithReminders and attachWeekRemindersAndBlocks fail closed when non-admin lacks technicianId', async () => {
+  test('enrichScheduleDayWithReminders fails closed when non-admin lacks technicianId', async () => {
     const fakeConn = jest.fn(() => {
       throw new Error('should not query DB without technicianId for non-admin');
     });
@@ -333,15 +332,6 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     });
     expect(dayResult).toEqual({ calendarReminders: [], scheduleBlocks: [], dayDriveMinutes: null });
     expect(listRemindersFn).not.toHaveBeenCalled();
-
-    const days = [{ date: '2026-12-15', services: [] }];
-    await attachWeekRemindersAndBlocks({
-      conn: fakeConn,
-      days,
-      req: { techRole: 'technician', technicianId: null },
-    });
-    expect(days[0].calendarReminders).toEqual([]);
-    expect(days[0].scheduleBlocks).toEqual([]);
     expect(fakeConn).not.toHaveBeenCalled();
   });
 

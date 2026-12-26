@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { isBrowserOffline } from '../../lib/adminOfflineCore';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { formatETTime } from '../../lib/timezone';
-import TechMyHoursCard from './TechMyHoursCard';
+import TechMyHoursCard, { hoursLabel } from './TechMyHoursCard';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -37,8 +39,9 @@ export async function timeClockRequest(path, options = {}) {
       ...(options.headers || {}),
     },
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Time tracking failed (${response.status})`);
+  // An answer cut off half-way is no answer: read as empty, it says "Off the clock" to someone who is on it. A punch needs none.
+  const data = await response.json().catch((err) => { if (response.ok && !options.method) throw err; return {}; });
+  if (!response.ok) throw Object.assign(new Error(data.error || `Time tracking failed (${response.status})`), { status: response.status });
   return data;
 }
 
@@ -55,11 +58,6 @@ export function punchClock(path, { location = false, after = null } = {}) {
 
 function customerLabel(service) {
   return service?.customerName || service?.customer_name || 'next stop';
-}
-
-export function hoursLabel(minutes) {
-  const total = Math.round(Number(minutes) || 0);
-  return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
 
 function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }, nextStop) {
@@ -172,6 +170,7 @@ export function useTimeClock() {
   // Only the newest status read may land: an older one arriving last would
   // put back the pre-change controls (Codex #5786 P2).
   const latest = useRef(0);
+  const [round, failed] = useReadAgain();
   const load = useCallback(async () => {
     const mine = latest.current + 1;
     latest.current = mine;
@@ -183,19 +182,24 @@ export function useTimeClock() {
     } catch (error) {
       if (latest.current !== mine) return;
       setFeedback({ text: error.message, isError: true });
+      failed(error);
     } finally {
       if (latest.current === mine) setLoading(false);
     }
-  }, []);
+  }, [failed]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, round]);
   useEffect(() => {
-    // Window focus: the clock is long-lived on Today and on Schedule.
+    // Window focus: the clock is long-lived on Today and on Schedule. With no signal it waits for the signal: a read
+    // that fails would look like a punch that did.
+    const back = () => { if (!isBrowserOffline()) load(); };
+    window.addEventListener('focus', back);
+    window.addEventListener('online', back);
     // A clock alert above the page can punch too, so its change is read here.
-    window.addEventListener('focus', load);
     window.addEventListener('waves:time-clock-changed', load);
     return () => {
-      window.removeEventListener('focus', load);
+      window.removeEventListener('focus', back);
+      window.removeEventListener('online', back);
       window.removeEventListener('waves:time-clock-changed', load);
     };
   }, [load]);
@@ -204,10 +208,13 @@ export function useTimeClock() {
     if (busy) return;
     setBusy(key);
     setFeedback(null);
+    // A read that began before the punch no longer counts, and its failure is not the punch's.
+    latest.current += 1;
     try {
       await punchClock(path, { location, after: () => { setFeedback({ text: `${key} recorded`, isError: false }); return load(); } });
     } catch (error) {
       setFeedback({ text: error.message, isError: true });
+      failed(error); // the clock then says whether the punch counted
     } finally {
       setBusy('');
     }

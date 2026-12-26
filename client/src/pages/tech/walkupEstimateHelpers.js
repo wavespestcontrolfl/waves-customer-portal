@@ -4,7 +4,7 @@ const DISALLOWED_WALKUP_KEYS = [
   'manualDiscount', 'manualDiscountPreset', 'manualDiscountValue', 'manualDiscountLabel',
   'manualDiscountInternalReason', 'linePriceOverrides', 'operatorPriceAdjustment',
   'firstVisitDiscount', 'firstVisitDiscountAmount', 'operatorFirstVisitDiscount',
-  'operatorSetupFeeWaiver', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
+  'operatorSetupFeeWaiver', 'operatorTermiteTerms', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
   'serviceSpecificDiscountKeys', 'customLines', 'customItems', 'waiveSetupFee',
   'waiveWaveGuardSetupFee', 'waiveInspection', 'exclWaiveInspection',
   'dethatchingManagerApproved', 'dethatchingManagerApprovalReason', 'managerApproved',
@@ -109,7 +109,6 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
         : officeOpenSend(id, opts)
     ),
     canAddressMatch: (alreadyLinked) => !isWalkupScope && !alreadyLinked,
-    canPreviewCustomer: (savedViewUrl) => !isWalkupScope || Boolean(savedViewUrl),
     restoreSavedDraft: (seedForm) => !isWalkupScope && !seedForm,
     isAdminOperator: (checkFn) => !isWalkupScope && Boolean(checkFn()),
     pickOffice: (val, fallback = undefined) => (isWalkupScope ? fallback : val),

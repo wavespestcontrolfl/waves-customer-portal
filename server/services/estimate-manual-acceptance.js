@@ -530,13 +530,13 @@ function manualAcceptRowRefusal(estimate, { billingTerm = 'standard' } = {}) {
 
 // Checked after the accept re-reads estimate_data under its row lock.
 function manualAcceptLockedRowRefusal(estimate) {
-  // Retired T&S cadence (4x/quarterly, retired 2026-09-24): same gate as
+  // Retired T&S cadence (old 4x, retired 2026-09-24; 9x, 2026-12-24): same gate as
   // the customer PUT /accept (codex P1 r9). Already-accepted estimates
   // returned above, so pre-retirement plans are unaffected.
   {
-    const { recurringTreeShrubRowAtRetiredCadence } = require('../routes/estimate-public');
-    if (recurringTreeShrubRowAtRetiredCadence(parseEstimateData(estimate.estimate_data || estimate.estimateData))) {
-      return refusal('This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 9x program before accepting.', 409);
+    const { retiredTreeShrubPlanSold } = require('../routes/estimate-public');
+    if (retiredTreeShrubPlanSold(parseEstimateData(estimate.estimate_data || estimate.estimateData))) {
+      return refusal('This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 4x program before accepting.', 409);
     }
   }
 
@@ -918,6 +918,8 @@ async function revalidateLockedRow(trx, ctx, estimate) {
   const locked = freshLinkRow ? { ...estimate, ...freshLinkRow } : estimate;
   await assertAddOnsAcceptable(trx, locked, { billingTerm: ctx.billingTerm, bookedAppointmentIds: ctx.bookedAppointmentIds });
   await assertNotQuarantined(trx, freshLinkRow, lockedEstimateData(freshLinkRow));
+  await require('./pricing-engine/termite-operator-terms').assertQuarterlyPestAtHome(trx, locked, lockedEstimateData(locked),
+    'The termite price on this estimate counts on quarterly pest control at this home, and none is scheduled there now. Make a new estimate before accepting.');
   return require('./pricing-engine/exclusion-pricing-v2').reconcileExpiredSameDayCreditOnManualRow(locked, trx);
 }
 

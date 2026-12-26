@@ -1,4 +1,4 @@
-// Pure display helpers for the tech Visit Brief (StopRow + VisitBriefPanel).
+// Pure display helpers for the visit's Brief.
 // Money is DISPLAY-ONLY here and never re-derived: the headline number is
 // the day payload's billingLane.prediction (server-computed, already nets
 // prepaid/credit and prefers the attached invoice), and the invoice detail
@@ -6,17 +6,6 @@
 // exclusively in MobileCheckoutSheet — the brief displays, checkout charges.
 import { attachedVisitInvoice, visitInvoiceStatusNote } from '../../components/schedule/visitInvoice';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
-
-// A status-only completion still needs the combined closeout to create its
-// canonical service record. Require the explicit false from the current day
-// payload; missing/true means the completed member is retained history.
-export function recordlessVisitNeedsCloseout(service) {
-  return String(service?.status || '') === 'completed'
-    && service?.has_service_record === false
-    && !!(service?.visitId || service?.visit_id)
-    && service?.visitCloseoutEnabled === true
-    && !service?.visitCloseoutPacket;
-}
 
 export function fmtMoney(n) {
   // null/undefined/'' are "no value", never $0 — Number(null) is 0.
@@ -112,7 +101,7 @@ export function visitMoneySummary(service) {
   const copy = PREDICTION_COPY[kind];
   // codex round-7 P1: a covered_sibling_invoice prediction whose sibling
   // invoice is still collectible flags collectNeeded too — same amber
-  // "needs action" treatment VisitBriefPanel already gives an `invoice`
+  // "needs action" treatment the brief gives an `invoice`
   // row, so the brief doesn't bury a real balance due in quiet gray text.
   const siblingCollectNeeded = kind === 'covered_sibling_invoice'
     && siblingCoverage?.state === 'collect_on_combined_invoice';
@@ -124,24 +113,6 @@ export function visitMoneySummary(service) {
     note,
     invoice,
   };
-}
-
-/** "Prepaid $120 (card)" line from the visit's recorded prepayment. */
-export function prepaidLine(service) {
-  const method = String(service?.prepaidMethod || '');
-  // The annual-prepay stamp is a historical marker, not proof of live
-  // coverage: after a refund/void/expired term the prediction rejects it
-  // and returns kind 'invoice'. Only the term-validated covered_annual
-  // prediction may claim coverage — and never the stamp's amount (the
-  // billing lane zeroes it as non-authoritative).
-  if (method === 'annual_prepay_invoice') {
-    return service?.billingLane?.prediction?.kind === 'covered_annual'
-      ? 'Annual prepay on file'
-      : null;
-  }
-  const amount = Number(service?.prepaidAmount);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  return `Prepaid ${fmtMoney(amount)}${method ? ` (${method.replace(/_/g, ' ')})` : ''}`;
 }
 
 /**
@@ -204,56 +175,6 @@ export function quotedTermsLabel(estimate) {
     ].join(' + ');
   }
   return fmtMoney(estimate.quotedTotal);
-}
-
-// Operational wording for a lawn protocol product's structured gates —
-// many seeded rows carry gates (premiumTier, maxTempF, soil thresholds)
-// with no convenience `trigger`, and "conditional" alone tells the tech
-// nothing. Bookkeeping keys that are not field conditions are skipped;
-// unknown keys degrade to a humanized key:value so nothing is dropped.
-const GATE_SKIP_KEYS = new Set(['gateProduct', 'frac', 'annualCounter']);
-const humanizeKey = (k) => String(k).replace(/([A-Z])/g, ' $1').toLowerCase().trim();
-
-export function lawnGateLabels(gates) {
-  if (!gates || typeof gates !== 'object') return [];
-  const out = [];
-  for (const [key, value] of Object.entries(gates)) {
-    if (value == null || value === false || GATE_SKIP_KEYS.has(key)) continue;
-    switch (key) {
-      case 'trigger': out.push(String(value).replace(/_/g, ' ')); break;
-      case 'premiumTier': out.push('premium plan only'); break;
-      case 'maxTempF': out.push(`skip above ${value}°F`); break;
-      case 'soilPIndexBelow': out.push(`soil P index below ${value}`); break;
-      case 'soilPIndexAtOrAbove': out.push(`soil P index at/above ${value}`); break;
-      case 'soilKGatePpmBelow': out.push(`soil K below ${value} ppm`); break;
-      case 'requiresZeroNP': out.push('blackout: zero N-P only'); break;
-      case 'blackoutSensitive': out.push('blackout-sensitive'); break;
-      case 'finalNBeforeBlackout': out.push('final N before blackout'); break;
-      case 'finalN': out.push('final N of season'); break;
-      case 'sdsPreventive': out.push('SDS preventive'); break;
-      case 'blockInOrdinanceZones':
-        out.push(`not in ${(Array.isArray(value) ? value : [value]).map((z) => String(z).replace(/_/g, ' ')).join(', ')}`);
-        break;
-      case 'annualMaxApps': out.push(`max ${value} apps/year`); break;
-      case 'minIntervalDays': out.push(`min ${value} days between apps`); break;
-      case 'minLabelRate': out.push(`label rate min ${value}`); break;
-      case 'maxLabelRate': out.push(`label rate max ${value}`); break;
-      case 'postAppIrrigation': out.push('irrigate after application'); break;
-      case 'targetN': out.push(`target ${value}`); break;
-      // Customer-specific application-limit violations arrive as
-      // [{severity, type, message}] — render every message, never the
-      // default array-to-string collapse.
-      case 'applicationLimits':
-        for (const v of Array.isArray(value) ? value : []) {
-          if (v?.message) out.push(String(v.message));
-        }
-        break;
-      default: out.push(value === true ? humanizeKey(key) : `${humanizeKey(key)}: ${value}`);
-    }
-  }
-  // The trigger convenience field mirrors the first application-limit
-  // message — dedupe identical wording.
-  return [...new Set(out)];
 }
 
 /**

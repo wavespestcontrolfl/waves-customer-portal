@@ -6,6 +6,7 @@ const {
   loadPriorOutboundBodies,
 } = require('./sms-response-policy');
 const { signMediaForClient } = require('./sms-media');
+const { NOT_A_DRAFT_SQL } = require('./email/label-sql');
 
 const TIMELINE_TYPES = new Set([
   'all', 'interaction', 'sms', 'call', 'service', 'invoice', 'estimate',
@@ -156,7 +157,7 @@ function money(value) {
 function eventSource(config) {
   return {
     ...config,
-    async load({ db, customerId, readBefore, searchTerms, position, limit }) {
+    async load({ db, customerId, readBefore, searchTerms, position, limit, visitsThrough }) {
       const query = config.query(db, customerId, readBefore)
         .select(config.columns)
         .select(db.raw(`${config.eventAt} AS event_at`))
@@ -166,6 +167,7 @@ function eventSource(config) {
         .select(db.raw(`CASE WHEN (${config.eventAt}) IS NULL THEN NULL ELSE floor(extract(epoch FROM (${config.eventAt})) * 1000000)::text END AS event_sort_us`))
         .select(db.raw(`${config.eventKey} AS event_key`));
       applySearch(query, config.search, searchTerms);
+      if (visitsThrough && config.key === 'scheduled') query.where(config.eventAt, '<=', visitsThrough);
       applyKeyset(query, config.eventAt, config.eventKey, position);
       return query.orderByRaw(`(${config.eventAt}) DESC NULLS LAST, (${config.eventKey}) COLLATE "C" DESC`).limit(limit + 1);
     },
@@ -195,6 +197,18 @@ function lifecycleSource({ key, table, alias, type, lifecycle, title, descriptio
     }),
   });
 }
+
+// Read only when a caller names it (the Intelligence Bar): the profile has its own email tab. The sync links no reply we
+// send to a customer, so those come by the email reader's own rule: a thread that is this customer's alone.
+const EMAIL_SOURCE = eventSource({
+  key: 'email', type: 'email', eventAt: 'e.received_at', eventKey: "'email:' || e.id::text",
+  columns: ['e.id as email_id', 'e.subject', 'e.snippet', 'e.from_address', 'e.to_address', 'e.label_ids'],
+  query: (knex, customerId, readBefore) => knex('emails as e')
+    .where(mine => mine.where('e.customer_id', customerId).orWhere(thread => require('./intelligence-bar/email-tools').scopeEmailCandidates(thread, [customerId]))).where('e.received_at', '<=', readBefore)
+    .whereRaw(NOT_A_DRAFT_SQL),
+  search: "concat_ws(' ', e.subject, coalesce(nullif(e.body_text, ''), e.snippet))",
+  map: row => ({ id: row.event_key, type: 'email', title: `Email ${JSON.stringify(row.label_ids || '').includes('SENT') ? `from us to ${row.to_address}` : `from ${row.from_address}`}: ${row.subject || 'no subject'}`, description: row.snippet || '', date: row.event_at, metadata: { emailId: row.email_id } }),
+});
 
 function buildTimelineSources(db) {
   const sources = [
@@ -227,7 +241,7 @@ function buildTimelineSources(db) {
         ) c ON TRUE`, [customerId, readBefore])
         .where('conv.customer_id', customerId).where('m.channel', 'voice').where('m.created_at', '<=', readBefore),
       search: "concat_ws(' ', 'Phone call', coalesce(nullif(m.ai_summary, ''), nullif(c.call_summary, ''), m.body), c.disposition)",
-      map: row => ({ id: row.event_key, type: 'call', title: 'Phone call', description: [row.ai_summary || row.call_summary || row.body, row.disposition].filter(Boolean).join(' · '), date: row.event_at, metadata: { durationSeconds: row.duration_seconds, callId: row.call_id || null } }),
+      map: row => ({ id: row.event_key, type: 'call', title: 'Phone call', description: [row.ai_summary || row.call_summary || row.body, row.disposition].filter(Boolean).join(' · '), date: row.event_at, metadata: { durationSeconds: row.duration_seconds, callId: row.call_id || null, noSummary: !(row.ai_summary || row.call_summary) } }),
     }),
     eventSource({
       key: 'legacy_call', type: 'call', eventAt: 'c.created_at', eventKey: "'legacy_call:' || c.id::text",
@@ -245,11 +259,11 @@ function buildTimelineSources(db) {
     }),
     eventSource({
       key: 'service', type: 'service', eventAt: 's.service_date', eventKey: "'service:' || s.id::text",
-      columns: ['s.service_type', 't.name as tech_name'],
+      columns: ['s.service_type', 's.status', 't.name as tech_name'],
       query: (knex, customerId, readBefore) => simpleQuery('service_records', 's')(knex, customerId, readBefore)
         .leftJoin('technicians as t', 's.technician_id', 't.id'),
       search: "concat_ws(' ', 'Service:', s.service_type, CASE WHEN t.name IS NULL THEN 'Service recorded' ELSE 'Performed by ' || t.name END)",
-      map: row => ({ id: row.event_key, type: 'service', title: `Service: ${row.service_type}`, description: row.tech_name ? `Performed by ${row.tech_name}` : 'Service recorded', date: row.event_at, metadata: { serviceType: row.service_type, techName: row.tech_name } }),
+      map: row => ({ id: row.event_key, type: 'service', title: `Service: ${row.service_type}`, description: row.tech_name ? `Performed by ${row.tech_name}` : 'Service recorded', date: row.event_at, metadata: { serviceType: row.service_type, techName: row.tech_name, serviceStatus: row.status } }),
     }),
   ];
 
@@ -318,8 +332,13 @@ function compareEvents(a, b) {
   return leftKey === rightKey ? 0 : (leftKey > rightKey ? -1 : 1);
 }
 
-async function listCustomerTimeline(db, customerId, query = {}) {
-  const sources = buildTimelineSources(db);
+/**
+ * `only`: read just these source keys, whatever `type` says. Without it, every source the profile shows.
+ * `visitsThrough` (YYYY-MM-DD): leave out visits booked after that day, which on a plan can fill the whole first page.
+ */
+async function listCustomerTimeline(db, customerId, query = {}, { only = null, visitsThrough = null } = {}) {
+  const shown = buildTimelineSources(db);
+  const sources = only ? [...shown, EMAIL_SOURCE].filter(source => only.includes(source.key)) : shown;
   const sourceKeys = new Set(sources.map(source => source.key));
   const optionalSourceKeys = new Set(sources.filter(source => source.optionalLabel).map(source => source.key));
   const parsed = parseTimelineRequest(query, customerId, sourceKeys, optionalSourceKeys);
@@ -331,7 +350,7 @@ async function listCustomerTimeline(db, customerId, query = {}) {
   const sourceResults = await Promise.all(selected.map(async (source) => {
     if (cursorMissing.has(source.key)) return { rows: [], missing: source.optionalLabel, missingKey: source.key };
     try {
-      const rows = await source.load({ db, customerId, readBefore, searchTerms, position: positions[source.key], limit: parsed.limit });
+      const rows = await source.load({ db, customerId, readBefore, searchTerms, position: positions[source.key], limit: parsed.limit, visitsThrough });
       return { rows: rows.map(row => ({ ...row, source })), missing: null, missingKey: null };
     } catch (error) {
       if (!source.optionalLabel) throw error;

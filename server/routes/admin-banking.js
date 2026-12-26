@@ -5,12 +5,13 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const logger = require('../services/logger');
 const StripeBanking = require('../services/stripe-banking');
+const { sendCharts } = require('../services/chart-window');
 const BankingExport = require('../services/banking-export');
 const plaidSync = require('../services/plaid-sync');
 const CashForecastInputs = require('../services/cash-forecast/inputs');
 const { loadForecastInput } = require('../services/cash-forecast/load');
 const { computeForecast } = require('../services/cash-forecast/engine');
-const { parseETDateTime, etWeekStart, etMonthStart, etDateString } = require('../utils/datetime-et');
+const { etMonthStart, etDateString } = require('../utils/datetime-et');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -51,77 +52,6 @@ function parsePayoutAmount(value) {
 function parseIdempotencyKey(value) {
   const key = String(value || '').trim();
   return IDEMPOTENCY_KEY_RE.test(key) ? key : null;
-}
-
-function summarizeCashFlowForUi(cashFlow, period) {
-  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  const buckets = new Map();
-
-  const addToBucket = (key, label, day) => {
-    if (!buckets.has(key)) {
-      buckets.set(key, {
-        key,
-        label,
-        money_in: 0,
-        money_out: 0,
-        net: 0,
-        revenue: 0,
-        expenses: 0,
-        fees: 0,
-        payouts: 0,
-      });
-    }
-    const row = buckets.get(key);
-    const revenue = Number(day.revenue || 0);
-    const expenses = Number(day.expenses || 0);
-    const fees = Number(day.fees || 0);
-    const payouts = Number(day.payouts || 0);
-    row.money_in += revenue;
-    row.money_out += expenses + fees;
-    row.net += revenue - expenses - fees;
-    row.revenue += revenue;
-    row.expenses += expenses;
-    row.fees += fees;
-    row.payouts += payouts;
-  };
-
-  for (const day of cashFlow.daily || []) {
-    const date = String(day.date).slice(0, 10);
-    if (period === 'monthly') {
-      addToBucket(date.slice(0, 7), date.slice(0, 7), day);
-    } else if (period === 'weekly') {
-      const key = etWeekStart(parseETDateTime(`${date}T12:00`));
-      addToBucket(key, key, day);
-    } else {
-      addToBucket(date, date, day);
-    }
-  }
-
-  const periods = Array.from(buckets.values())
-    .sort((a, b) => a.key.localeCompare(b.key))
-    .map(row => ({
-      ...row,
-      money_in: round2(row.money_in),
-      money_out: round2(row.money_out),
-      net: round2(row.net),
-      revenue: round2(row.revenue),
-      expenses: round2(row.expenses),
-      fees: round2(row.fees),
-      payouts: round2(row.payouts),
-    }));
-
-  const summary = cashFlow.summary || {};
-  const totalOut = Number(summary.total_expenses || 0) + Number(summary.stripe_fees || 0);
-  return {
-    ...cashFlow,
-    periods,
-    summary: {
-      ...summary,
-      total_in: round2(summary.total_revenue),
-      total_out: round2(totalOut),
-      net: round2(summary.operating_cash_flow ?? summary.net_cash_flow),
-    },
-  };
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -266,28 +196,8 @@ router.post('/sync', async (req, res) => {
   }
 });
 
-// ═══════════════════════════════════════════════════════════════
-// GET /cash-flow — daily/weekly/monthly cash flow
-// ═══════════════════════════════════════════════════════════════
-router.get('/cash-flow', async (req, res) => {
-  try {
-    const { period, start_date, end_date } = req.query;
-    validateDateParam(start_date, 'start_date');
-    validateDateParam(end_date, 'end_date');
-    // Defaults follow the Eastern calendar, not the UTC server clock.
-    const startDate = start_date || etMonthStart();
-    const endDate = end_date || etDateString();
-
-    const cashFlow = await StripeBanking.getCashFlow(startDate, endDate);
-    res.json(summarizeCashFlowForUi(cashFlow, period || 'daily'));
-  } catch (err) {
-    logger.error('[banking] Cash flow failed:', err);
-    // A failed source query fails the whole report (getCashFlow). The page
-    // shows the reason in its "unavailable, not zero" notice, so send a
-    // plain one instead of the SQL text; a 400 keeps its own reason.
-    res.status(err.status || 500).json({ error: err.status ? err.message : 'the cash-flow read failed' });
-  }
-});
+// GET /charts?period=6m: the Dashboard tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/banking-charts').bankingCharts(period)));
 
 // ═══════════════════════════════════════════════════════════════
 // GET /reconciliation — paid payouts with reconciliation status

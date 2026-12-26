@@ -67,7 +67,8 @@ function EmailFrame({ html, text, title }) {
     return () => window.removeEventListener("message", onMessage);
   }, []);
   // The frame's own 12px padding hangs outside the column, so its text lines up with the page.
-  return <iframe ref={frameRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={srcDoc}
+  // New contents (pictures arriving) get a new frame: one that reloads can measure itself as empty.
+  return <iframe key={srcDoc} ref={frameRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={srcDoc}
     style={{ colorScheme: "light", backgroundColor: "Canvas", height: height ? `${height}px` : estimatedHeight(html, text) }}
     className="-mx-3 block w-[calc(100%+24px)] max-w-none rounded-md border-0" />;
 }

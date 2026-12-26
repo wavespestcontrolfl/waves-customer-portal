@@ -21,6 +21,7 @@ Each page chooses glass through `useGlassSurface(active)`. Check the page before
 3. **Start on the phone.** Design at 390px first.
 4. **Use the homeowner's words.** Write "lawn fertilizer", not "agronomic nitrogen amendment". Write "We'll be out Tuesday morning", not "Your technician has been dispatched".
 5. **Show real photos.** Use Waves trucks, the team and Southwest Florida homes, not stock images.
+6. **Leave out the clutter.** Follow "No clutter" at the top of the [style guide](customer-doc-style-guide.md).
 
 ## Look
 

@@ -125,20 +125,18 @@ describe('week-view-batches', () => {
     expect(retryOut[0]).toEqual({ completionProfile: { serviceKey: 'flaky_key' }, completionProfileLookupFailed: false });
   });
 
-  test('empty week skips all service and customer batch queries except absentTechDays', async () => {
+  test('empty week skips all service and customer batch queries', async () => {
     const loaders = {
       loadAddonsByServiceId: jest.fn(),
       loadProjectCompletionContextByServiceId: jest.fn(),
       loadBatchCheckoutInvoices: jest.fn(),
       deferredPrepayHoldCustomerIds: jest.fn(),
-      absentTechDays: jest.fn(async () => new Set(['t1:2026-12-14'])),
       neighborhoodGateWaypointsForVisits: jest.fn(),
     };
     const res = await loadWeekViewBatches({
       db: {}, services: [], weekGateVisits: [], forTech: false, traceGateOn: true,
-      dateFrom: '2026-12-14', dateTo: '2026-12-20', ...loaders,
+      weekDates: ['2026-12-14', '2026-12-20'], ...loaders,
     });
-    expect(loaders.absentTechDays).toHaveBeenCalledTimes(1);
     expect(loaders.loadAddonsByServiceId).not.toHaveBeenCalled();
     expect(loaders.loadProjectCompletionContextByServiceId).not.toHaveBeenCalled();
     expect(loaders.loadBatchCheckoutInvoices).not.toHaveBeenCalled();
@@ -146,7 +144,6 @@ describe('week-view-batches', () => {
     expect(loaders.neighborhoodGateWaypointsForVisits).not.toHaveBeenCalled();
     expect(autopayEligibility.loadBatchStripePaymentMethods).not.toHaveBeenCalled();
     expect(balance.loadOpenSelfPayCandidateCustomerIds).not.toHaveBeenCalled();
-    expect(res.absentTechs.has('t1:2026-12-14')).toBe(true);
     expect(await res.resolveOpenInvoices('c1')).toEqual({ balance: 0, count: 0, overdue: false, complete: true });
   });
 
@@ -184,7 +181,6 @@ describe('week-view-batches', () => {
         loadProjectCompletionContextByServiceId: jest.fn(async () => new Map()),
         loadBatchCheckoutInvoices: jest.fn(async () => new Map([['s1', { id: 'inv1' }]])),
         deferredPrepayHoldCustomerIds: jest.fn(async () => new Set()),
-        absentTechDays: jest.fn(async () => new Set()),
       });
 
       const failures = [
@@ -193,7 +189,6 @@ describe('week-view-batches', () => {
         ['checkoutInvoices', (l) => { l.loadBatchCheckoutInvoices.mockRejectedValue(new Error('inv')); }],
         ['paymentMethods', () => { autopayEligibility.loadBatchStripePaymentMethods.mockRejectedValue(new Error('pm')); }],
         ['openCandidates', () => { balance.loadOpenSelfPayCandidateCustomerIds.mockRejectedValue(new Error('open')); }],
-        ['absentTechDays', (l) => { l.absentTechDays.mockRejectedValue(new Error('abs')); }],
         ['prepaidApplied', () => { dayBatches.loadBatchPrepaidApplied.mockRejectedValue(new Error('prepaid')); }],
         ['monthlyDues', () => { billingLane.loadBatchMonthlyDuesEvidence.mockRejectedValue(new Error('dues')); }],
       ];
@@ -208,7 +203,7 @@ describe('week-view-batches', () => {
         inject(loaders);
         const res = await loadWeekViewBatches({
           db: {}, services, forTech: false, traceGateOn: false,
-          dateFrom: '2026-12-14', dateTo: '2026-12-20', ...loaders,
+          weekDates: ['2026-12-14', '2026-12-20'], ...loaders,
         });
         if (name === 'openCandidates') {
           expect(await res.resolveOpenInvoices('c1')).toEqual(UNAVAILABLE_OPEN_INVOICES);

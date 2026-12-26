@@ -6,7 +6,7 @@ const { MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES } = require('../pricing-engine/servi
 const SELF_BOOK_MAX_MINUTES = MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES;
 const SERVICE_SEASON_WINDOWS = Object.freeze({ dethatching: Object.freeze({ startMonth: 4, endMonth: 8, label: 'April through August' }), plugging: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }), top_dressing: Object.freeze({ startMonth: 4, endMonth: 9, label: 'April through September' }) });
 const ATTIC_MORNING_START_MONTH = 5; const ATTIC_MORNING_END_MONTH = 10; const ATTIC_LATEST_START_MINUTES = 9 * 60;
-const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation']);
+const ATTIC_HEAT_SERVICE_KEYS = new Set(['bora_care', 'rodent_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_dead_animal_sanitation']);
 const SERVICE_PREP_LEAD_HOURS = Object.freeze({ german_roach: 48, flea_tick: 48, flea_package: 48, bed_bug: 72, bed_bug_treatment: 72 });
 const PACKAGE_FOLLOWUP_FUNNEL_KEYS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
 const SINGLE_SERVICE_ONLY_FUNNEL_KEYS = new Set([...PACKAGE_FOLLOWUP_FUNNEL_KEYS, 'area_addon_fire_ant_yard']);
@@ -74,9 +74,9 @@ const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']], ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
   ['vehicle_german_roach', 30, 'pest_control', 'Vehicle German Roach Treatment', []], ['flea_tick', 45, 'pest_control', 'Flea & Tick Treatment Service', []],
   ['tick_control', 45, 'pest_control', 'Tick Control Service', []], ['wdo_inspection', 90, 'inspection', 'WDO Inspection Service', []],
-  ['mud_dauber_removal', 30, 'pest_control', 'Mud Dauber Nest Removal', []], ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal & Odor Control', []],
+  ['mud_dauber_removal', 30, 'pest_control', 'Mud Dauber Nest Removal', []], ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal', ['dead rodent removal & odor control', 'dead rodent removal & odor treatment']],
   ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []], ['area_addon_fire_ant_yard', 60, 'lawn_care', 'Fire Ant Yard Treatment', []],
-  ['lawn_pest_knockdown', 30, 'lawn_care', 'Lawn Pest Knockdown Service', []], ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
+  ['lawn_pest_knockdown', 30, 'lawn_care', 'One-Time Lawn Pest Control Service', ['lawn pest knockdown service']], ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
   ['mosquito_misting_service', 45, 'mosquito', 'Mosquito Misting Service Plan', []], ['mosquito_misting_refill', 30, 'mosquito', 'Mosquito Misting Refill', []],
 ]);
 const UNLOCKED_FUNNEL_CATALOG_KEYS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k]) => [k, k])));

@@ -60,7 +60,8 @@ afterEach(() => {
 it("reads its two answers once each and lets the clicks chart read its own", async () => {
   await renderDashboard();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/admin/seo/rankings?days=7", "/api/admin/seo/ai-overview"]);
-  expect(clicksFetch.mock.calls).toEqual([["/admin/seo/weekly-clicks"]]);
+  // The chart asks just after "Loading." leaves.
+  await waitFor(() => expect(clicksFetch.mock.calls).toEqual([["/admin/seo/weekly-clicks"]]));
 });
 
 it("draws the rankings chart from the keywords that were checked", async () => {

@@ -159,6 +159,12 @@ function StationMapCard(props) {
   return <PreloadableStationMapCard {...props} />;
 }
 
+// The second program's map, on a pest report joined by both the termite and the rodent bait station visit.
+function ExtraStationMaps({ data, mode }) {
+  if (mode !== 'live') return null;
+  return (data.extraStationMaps || []).map((stationMap) => <StationMapCard key={stationMap.program} stationMap={stationMap} trapPins={false} animate={false} stationPins={false} />);
+}
+
 function ServiceCoverageCard(props) {
   if (!props.coverage?.enabled && !props.tracedMap?.snapshotUrl) return null;
   return <PreloadableServiceCoverageCard {...props} />;
@@ -860,6 +866,7 @@ export function customerInteractionCopy(value) {
     not_home_full_access: 'No one was home, and the technician had full access to complete service.',
     not_home_partial_access: 'No one was home, and the technician completed the accessible areas.',
     customer_specific_concern: 'The customer shared a specific concern with the technician.',
+    customer_home: 'Someone was home during the visit.',
     customer_not_home: 'No one was home during the visit.',
     no_customer_contact: 'No customer interaction was recorded for this visit.',
     gate_access_used: 'The technician used the recorded access instructions.',
@@ -5325,20 +5332,17 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             wording from components/report/markedPhotoCopy.js. */}
         <MarkedPhotosSection data={data} mode={mode} />
 
-        {/* Bait station map (station-map-v1) — live web only; pdf/static have
-            no satellite basemap to pin against (provider ToS). Rodent refresh
-            draws trapping pins as animated snap traps. */}
-        {/* Suppressed only when the termite dashboard actually OWNS the map
-            (termite program) — a rodent primary with a termite companion
-            keeps its rodent map here (codex P2 #3600 r27). */}
+        {/* Bait station map (station-map-v1) — live web only; pdf/static have no satellite
+            basemap (provider ToS). Rodent refresh animates trapping pins as snap traps. */}
+        {/* Suppressed only when the termite dashboard OWNS the map (termite program): a
+            rodent primary with a termite companion keeps its rodent map here (codex P2 #3600 r27). */}
         {shouldShowStandaloneStationMap(data, mode) && (
           <StationMapCard
-            stationMap={data.stationMap}
-            trapPins={Boolean(data.rodentReportRefresh)}
-            animate={Boolean(data.rodentReportRefresh)}
-            stationPins={Boolean(data.termiteStationPins)}
+            stationMap={data.stationMap} stationPins={Boolean(data.termiteStationPins)}
+            trapPins={Boolean(data.rodentReportRefresh)} animate={Boolean(data.rodentReportRefresh)}
           />
         )}
+        <ExtraStationMaps data={data} mode={mode} />
 
         {/* Lawn: program explainer drops below the factual record, just above
             Ask-Waves. Removed from the V2 report (the visit-specific dashboard
@@ -5659,7 +5663,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
           treatmentMap: prev.treatmentMap
             ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
             : prev.treatmentMap,
-          stationMap: fresh.stationMap ?? prev.stationMap,
+          stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps,
         } : prev));
       })
       .catch(() => {})

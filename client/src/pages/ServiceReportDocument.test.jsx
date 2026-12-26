@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import ServiceReportDocument from './ServiceReportDocument';
 import { LawnLeadCard } from '../components/report/lawnV2/LawnReportV2';
@@ -59,7 +59,7 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.querySelector('.waves-field-document.service-report-v1')).not.toBeNull();
     expect(container.querySelector('.field-document-masthead img')).toHaveAttribute('src', '/waves-logo.png');
     expect(container.querySelector('.field-info-grid')).not.toBeNull();
-    expect(screen.getByText('SERVICE REPORT')).toBeInTheDocument();
+    expect(screen.getByText('Service report')).toBeInTheDocument();
     expect(screen.getByText('Test Customer')).toBeInTheDocument();
     expect(screen.getByText('499-561')).toBeInTheDocument();
     expect(screen.getByText(/Dinotefuran 40\.0%/)).toBeInTheDocument();
@@ -1312,15 +1312,15 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
   it('links to the environment that rendered the PDF, not always production', () => {
     const { container } = render(<ServiceReportDocument data={BASE_DATA} token="tok123" />);
     // jsdom origin is localhost — a preview-rendered PDF must not hardcode prod
-    expect(container.textContent).toContain(`${window.location.origin}/report/tok123`);
+    expect(container.querySelector(`a[href="${window.location.origin}/report/tok123"]`)).not.toBeNull();
   });
 
   it('always points to the interactive report, which carries what the record omits', () => {
     // Scope ruling A (record of service): the richer V2 analysis lives online,
     // so the link out is load-bearing and must render on every document.
     const { container } = render(<ServiceReportDocument data={BASE_DATA} token="tok123" />);
-    expect(container.textContent).toContain('Full interactive report');
-    expect(container.textContent).toContain(`${window.location.origin}/report/tok123`);
+    const link = within(container).getByRole('link', { name: 'Open the full report' });
+    expect(link).toHaveAttribute('href', `${window.location.origin}/report/tok123`);
   });
 
   it('does not stack legacy assessment recommendations on top of the V2 ones', () => {
@@ -1614,6 +1614,16 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/Not accessible/);
   });
 
+  it('prints a map for each program when termite and rodent stations were finished with the pest visit', () => {
+    const map = (program, number) => ({ available: true, program, stations: [{ id: `${program}-1`, number, cx: 0.3, cy: 0.4, status: 'ok' }], summary: { total: 1, checked: 1 } });
+    const { container, rerender } = render(<ServiceReportDocument data={{ ...BASE_DATA, stationMap: map('termite', 4), extraStationMaps: [map('rodent', 7)] }} token="t" />);
+    expect(screen.getByText('Termite bait station placement')).toBeInTheDocument();
+    expect(screen.getByText('Rodent bait station placement')).toBeInTheDocument();
+    expect([...container.querySelectorAll('.doc-station-pin')].map((pin) => pin.textContent).filter(Boolean)).toEqual(['4', '7']);
+    rerender(<ServiceReportDocument data={{ ...BASE_DATA, stationMap: map('rodent', 7) }} token="t" />);
+    expect(screen.getByText('Bait station placement')).toBeInTheDocument();
+  });
+
   it('humanizes an unlisted historical contact value instead of dropping the row', () => {
     render(<ServiceReportDocument data={{ ...BASE_DATA, customerInteraction: 'interior' }} token="t" />);
     expect(screen.getByText('Interior')).toBeInTheDocument();
@@ -1819,9 +1829,9 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/until sprays have dried/);
   });
 
-  it('hides the conditions readings when the visit recorded none', () => {
+  it('prints no conditions box when the visit recorded none', () => {
     render(<ServiceReportDocument data={{ ...BASE_DATA, conditions: {} }} token="tok123" />);
-    expect(screen.getByText('Not recorded for this visit.')).toBeInTheDocument();
+    expect(screen.queryByText('Conditions')).not.toBeInTheDocument();
   });
 
   // The PDF path returns before ReportViewPage's live marked-photo card ever

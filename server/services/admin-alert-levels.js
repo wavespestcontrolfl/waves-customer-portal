@@ -23,6 +23,7 @@ const OFF_KEYS = Object.freeze([
 const LIST_KEYS = Object.freeze([
   'closeout-sweeper', // visits not closed out
   'stale_visit_sweep:', // past visits still open
+  'visit-check:', // photos to check, a product to rotate next time
   'truck-kit:',
   'tech-restock-ask:',
   'tech-billing:', // a technician took a payment or gave a refund

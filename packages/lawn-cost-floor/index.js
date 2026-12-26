@@ -104,6 +104,39 @@ function lawnComplexityMinutes({ landscapeComplexity, shrubDensity, hasPrivacyFe
   );
 }
 
+// What a lawn visit really takes, for the REPORTED cost and margin only (owner 2026-12-25): 20 minutes on site at every
+// size (the owner's standard, the same minutes job costing books) and the 12-minute report-only drive (owner 2026-12-02).
+// computeLawnCostFloor below keeps its own minutes: saved cost-plus quotes and a re-armed floor price from them.
+const LAWN_REPORTING_MINUTES = Object.freeze({ onSite: 20, drive: 12 });
+
+// Reported annual cost of a lawn plan. It carries only the default callback reserve: real lawn callbacks (2 of 98 visits,
+// Aug to Dec 2026) cost under $1 a visit, so high pressure or poor condition adds nothing here. It never sets a price.
+function computeLawnReportedCost({
+  visits,
+  materialCostPerVisit,
+  laborRate,
+  callbackReservePerVisit,
+  equipmentReservePerVisit = 0,
+  adminAnnual,
+  onSiteMinutes = LAWN_REPORTING_MINUTES.onSite,
+  driveMinutes = LAWN_REPORTING_MINUTES.drive,
+}) {
+  const annualMaterial = materialCostPerVisit * visits;
+  const annualLabor = (laborRate * onSiteMinutes / 60) * visits;
+  const annualDrive = (laborRate * driveMinutes / 60) * visits;
+  const annualEquipment = equipmentReservePerVisit * visits;
+  const annualCallbackReserve = callbackReservePerVisit * visits;
+  return {
+    annualMaterial,
+    annualLabor,
+    annualDrive,
+    annualEquipment,
+    annualCallbackReserve,
+    annualAdmin: adminAnnual,
+    annualCost: annualMaterial + annualLabor + annualDrive + annualEquipment + annualCallbackReserve + adminAnnual,
+  };
+}
+
 // The canonical collected-margin cost-floor arithmetic (the caller's
 // targetGrossMargin — 35% today — sets the floor). All inputs are fully
 // resolved numbers supplied by the caller. Returns the per-component annual
@@ -161,5 +194,7 @@ module.exports = {
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
+  LAWN_REPORTING_MINUTES,
+  computeLawnReportedCost,
   computeLawnCostFloor,
 };

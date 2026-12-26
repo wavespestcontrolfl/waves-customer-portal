@@ -5,8 +5,8 @@
  * Read-only, no model call: every word is already stored.
  *   why      the summary of the call that booked this visit, else of the newest call since the last completed service, else
  *            what the customer's lead asked for. At most two sentences.
- *   we_owe   open promises Waves made on a call, text or email (visit-loops-facts.js, each channel under its own gate).
- *   waiting  what the customer asked for by text or email that is still open.
+ *   waiting  what the customer asked for by text or email that is still open (visit-loops-facts.js, each channel under its own gate).
+ *   do_on_site  what the visit needs before or during the work (visit-do-on-site.js).
  *   emails   the inbox's own one-line summary of the customer's newest emails since the last completed service (owner
  *            2026-12-23), at most two and one per thread, without an email `waiting` already lists.
  *
@@ -87,11 +87,16 @@ async function whyHere(svc, dbh, codes) {
   return lead ? pick('lead', lead.created_at, lead.transcript_summary) || pick('lead', lead.created_at, lead.service_interest) : null;
 }
 
-async function openItems(svc, dbh, codes) {
-  const { weOwe, customerWaiting } = await require('./visit-loops-facts').loadCommitments({ conn: dbh, customerId: svc.customer_id, now: new Date() });
-  const shown = (rows) => rows.filter((row) => row.description && mayShow(row.description, codes))
+async function onSiteRows(svc, dbh, codes, why) {
+  const [booked] = await safely('booking call', [], () => bookingCall(svc, dbh));
+  const extraction = booked?.v2_extraction_status === 'valid' ? booked.ai_extraction_enriched : null;
+  return require('./visit-do-on-site').doOnSiteRows(svc, { extraction, why, mayShow: (text) => mayShow(text, codes) });
+}
+
+async function waitingItems(svc, dbh, codes) {
+  const { customerWaiting } = await require('./visit-loops-facts').loadCommitments({ conn: dbh, customerId: svc.customer_id, now: new Date() });
+  return customerWaiting.filter((row) => row.description && mayShow(row.description, codes))
     .map(({ id, description, since, source }) => ({ id, text: description, since, source }));
-  return { we_owe: shown(weOwe), waiting: shown(customerWaiting) };
 }
 
 // The inbox links a customer only to mail they sent. A summary the front-door router wrote is the subject line, the
@@ -118,23 +123,23 @@ async function recentEmails(svc, dbh, codes, waiting) {
 
 /**
  * @param {object} svc the visit's scheduled_services row
- * @returns {Promise<{ why: object|null, we_owe: object[], waiting: object[], emails: object[], account_wide: boolean } | null>}
+ * @returns {Promise<{ why: object|null, waiting: object[], emails: object[], account_wide: boolean } | null>}
  */
 async function visitContextFacts(svc, dbh) {
   if (!svc?.customer_id) return null;
   // Codes that cannot be read cannot be screened for: nothing shows.
   const codes = await require('./tech-visit-texts').readStoredCodes(dbh, svc.customer_id);
   if (codes === false) return null;
-  const [why, open, single] = await Promise.all([
+  const [why, waiting, single] = await Promise.all([
     safely('why', null, () => whyHere(svc, dbh, codes)),
-    safely('open items', { we_owe: [], waiting: [] }, () => openItems(svc, dbh, codes)),
+    safely('waiting', [], () => waitingItems(svc, dbh, codes)),
     safely('premises proof', false, () => require('./reservice-property-scope').accountProvesSinglePremises(dbh, svc.customer_id)),
   ]);
-  const emails = await safely('emails', [], () => recentEmails(svc, dbh, codes, open.waiting));
-  if (!why && !open.we_owe.length && !open.waiting.length && !emails.length) return null;
+  const emails = await safely('emails', [], () => recentEmails(svc, dbh, codes, waiting));
+  const doOnSite = await safely('do on site', [], () => onSiteRows(svc, dbh, codes, why?.text));
+  if (!why && !waiting.length && !emails.length && !doOnSite.length) return null;
   // A call, text or email names no home: with several, it may be about another one, and the screen says so.
-  const plain = (rows) => rows.map(({ text, since, source }) => ({ text, since, source }));
-  return { why, we_owe: plain(open.we_owe), waiting: plain(open.waiting), emails, account_wide: !single };
+  return { why, waiting: waiting.map(({ text, since, source }) => ({ text, since, source })), emails, account_wide: !single, ...(doOnSite.length && { do_on_site: doOnSite }) };
 }
 
 // Both blocks of customer words the Visit Brief route shows; a failed or empty one leaves its key out.

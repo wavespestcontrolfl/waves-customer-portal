@@ -984,7 +984,7 @@ const canAttachConfirmationEstimateLink = ({ smsBody, redirectImpliedToAni, buye
 );
 
 module.exports = {
-  BUYER_PROPERTY_CONFLICT_FLAG, CALLER_REALTOR_OPTIN_SOURCE, callRealtorBuyerBookingActive,
+  TERMINAL_BOOKING_STATUSES, BUYER_PROPERTY_CONFLICT_FLAG, CALLER_REALTOR_OPTIN_SOURCE, callRealtorBuyerBookingActive,
   isRodentInspectionRequest, selectSinglePayingBuyerCandidate, isAuthorizedRodentInspectionArrangerBooking,
   findConflictingPropertyOwner, resolveRealtorBuyerCustomerTarget, createOrLinkPromotedBuyerCustomer,
   confirmPromotedCallerServiceContactOptin, ensureBuyerPrimaryNotifyPrefs, resolveImpliedSmsRouting,

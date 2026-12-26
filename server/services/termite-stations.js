@@ -33,6 +33,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { savepointRead } = require('../utils/savepoint-read');
+const { photoHere, rowsShownOn } = require('./station-map-photo');
 
 const STATION_STATUSES = ['ok', 'activity', 'serviced', 'inaccessible'];
 // Who owns a station. Matches the termite_stations.owned_by CHECK exactly —
@@ -636,6 +637,7 @@ async function loadStationsForPropertyMap(db, customerId, imageContext) {
       label: row.label || null,
       geometryImage: row.geometry_image || null,
       staleMark: Boolean(active[i]?.geometry_image) && !row.geometry_image,
+      savedImage: active[i]?.geometry_image || null, // as stored; station-plan.js withStationPhotos uses it and takes it off
     })),
     nextStationNumber: nextStationNumberByProgram.termite,
     nextStationNumberByProgram,
@@ -714,6 +716,15 @@ function stationRowsOnVisitDay(stationRows, serviceDate, visitCompletedAt = null
   });
 }
 
+// The picture under a customer's station map: the live one, or the photo AI placed the stations on (station-map-photo.js).
+const mapPicture = (satelliteMap, photo) => {
+  const { url, width, height } = photo || satelliteMap.live;
+  return { image: { url, width: width || 640, height: height || 340 }, attributionText: (photo || satelliteMap).attributionText || '' };
+};
+
+// Only when every station on the map went in on this visit. In the summary, so every reader of the counts knows them for what they are.
+const installMark = (installed, program, statuses) => (installed && program !== 'trapping' && statuses.every(Boolean) ? { installed: true } : {});
+
 /**
  * Customer-report context for the station map. Pure given its inputs —
  * report-data supplies the rows (ACTIVE AND RETIRED — visit scoping happens
@@ -730,6 +741,8 @@ function buildStationMapReportContext({
   stationRows = [],
   checkRows = [],
   satelliteMap = null,
+  // station-map-photo.js photosByProgram: pins and picture then share that photo's frame.
+  photos = {},
   imageContext = {},
   typedTypes = [],
   serviceDate = null,
@@ -745,6 +758,8 @@ function buildStationMapReportContext({
   // to confirm the map and the typed finding agree before the map restates
   // that count in setup wording.
   typedTrapCount = null,
+  // The visit put these bait stations in from its plan (station-plan.js): they are new, so nothing was inspected.
+  installed,
 } = {}) {
   if (!isStationMapReportEnabled()) return { available: false, reason: 'disabled' };
   // The visit's typed flow picks the PROGRAM: a rodent bait report renders
@@ -791,13 +806,15 @@ function buildStationMapReportContext({
     activity: visitStatuses.filter((status) => status === 'activity').length,
     serviced: visitStatuses.filter((status) => status === 'serviced').length,
     inaccessible: visitStatuses.filter((status) => status === 'inaccessible').length,
+    ...installMark(installed, program, visitStatuses),
   };
 
   if (!satelliteMap?.available || !satelliteMap.live?.url) {
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable', program, checkSummary: summary };
   }
 
-  const resolved = resolveZoneRowsImageDrift(visitRows, imageContext);
+  const photo = photoHere(photos[program], imageContext);
+  const resolved = resolveZoneRowsImageDrift(rowsShownOn(photo, visitRows), photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -869,12 +886,7 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    image: {
-      url: satelliteMap.live.url,
-      width: satelliteMap.live.width || 640,
-      height: satelliteMap.live.height || 340,
-    },
-    attributionText: satelliteMap.attributionText || '',
+    ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,
   };
@@ -893,6 +905,7 @@ function buildStationMapCurrentContext({
   stationRows = [],
   latestStatusByStationId = new Map(),
   satelliteMap = null,
+  photos = {},
   imageContext = {},
   program = null,
 } = {}) {
@@ -911,7 +924,8 @@ function buildStationMapCurrentContext({
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable' };
   }
 
-  const resolved = resolveZoneRowsImageDrift(programRows, imageContext);
+  const photo = photoHere(photos[program], imageContext);
+  const resolved = resolveZoneRowsImageDrift(rowsShownOn(photo, programRows), photo || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -946,12 +960,7 @@ function buildStationMapCurrentContext({
   return {
     available: true,
     program: normalizedProgram,
-    image: {
-      url: satelliteMap.live.url,
-      width: satelliteMap.live.width || 640,
-      height: satelliteMap.live.height || 340,
-    },
-    attributionText: satelliteMap.attributionText || '',
+    ...mapPicture(satelliteMap, photo),
     stations: pins,
     summary,
   };
@@ -1017,7 +1026,7 @@ async function stationMapPdfSignature(service, knex) {
     // (station_id, service_record_id) upsert without touching any station, so
     // geometry alone would leave the cached PDF showing the old outcome.
     const checks = await knex('termite_station_checks')
-      .where({ service_record_id: require('./finished-together').joinedStationMap(service).recordId })
+      .whereIn('service_record_id', require('./finished-together').joinedStationMap(service).recordIds)
       .max({ updated: 'updated_at' })
       .count({ n: '*' })
       .first();

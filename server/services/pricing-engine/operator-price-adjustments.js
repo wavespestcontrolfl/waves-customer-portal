@@ -22,6 +22,7 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'firstVisitDiscount',
     'operatorFirstVisitDiscount',
     'operatorSetupFeeWaiver',
+    'operatorTermiteTerms',
     'setupFeeQuote',
     'proposal',
   ]),
@@ -221,7 +222,7 @@ function assertNoOfficeOnlyProgram(payload) {
     data?.inputs?.tsTier,
   ];
   if (tiers.some(isOfficeOnlyTreeShrubTier)) {
-    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x or 9x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
+    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
   }
 }
 
@@ -304,7 +305,7 @@ const PRICER_OVERRIDE_KEYS_BY_KIND = Object.freeze({
     'labTestPalmCountReplay', 'legacyNutritionReplay', 'appsPerYearReplay',
   ]),
   mosquito: Object.freeze([]),
-  termiteBait: Object.freeze(['knobs']),
+  termiteBait: Object.freeze(['knobs', 'operatorTerms']),
   trenching: Object.freeze([
     'customProductCost', 'customProductOzPerFinishedGallon', 'customContainerOz',
     'customContainerCost', 'customPriceOverride', 'allowWarrantyOverride',

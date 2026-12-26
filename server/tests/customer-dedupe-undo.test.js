@@ -330,6 +330,7 @@ describe('executeMerge repointed_ids journal record', () => {
         state.journal = q.args('insert')[0];
         return [{ id: 'j1' }];
       }
+      if (table === 'autopay_log' && q.called('first')) return { id: 'log-1' }; // the loser really turned it off
       if (q.called('first')) return null;
       if (q.called('update')) return 0;
       return [];

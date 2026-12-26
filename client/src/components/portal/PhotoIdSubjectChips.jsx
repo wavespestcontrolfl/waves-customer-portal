@@ -16,12 +16,12 @@ function ChipButton({ selected, onClick, children }) {
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      data-glass={selected ? 'chip-selected' : 'chip'}
+      {...(selected ? { 'data-glass-accent': '' } : { 'data-glass': 'chip' })}
       style={{
-        display: 'inline-flex', alignItems: 'center', minHeight: 40, padding: '7px 14px',
-        borderRadius: 999, border: `1px solid ${selected ? B.glassNavy : SHELL.border}`,
-        background: selected ? B.glassNavy : SHELL.surface,
-        color: selected ? '#fff' : SHELL.text,
+        flex: '1 1 auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, padding: '7px 6px',
+        borderRadius: 16, border: `1px solid ${selected ? B.yellow : SHELL.border}`,
+        background: selected ? '#F8FCFE' : SHELL.surface,
+        color: selected ? B.glassNavy : SHELL.text,
         fontSize: 15, fontWeight: 700, fontFamily: FONTS.body, cursor: 'pointer',
       }}
     >
@@ -35,7 +35,7 @@ function ChipQuestion({ question, value, onChange }) {
   return (
     <div role="group" aria-label={question.label} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ fontSize: 15, fontWeight: 700, color: SHELL.text }}>{question.label}</div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: '8px 6px', flexWrap: 'wrap' }}>
         {question.options.map((opt) => (
           <ChipButton key={opt.value} selected={value === opt.value} onClick={() => pick(opt.value)}>
             {opt.label}
@@ -64,7 +64,7 @@ export default function PhotoIdSubjectChips({ subject, answers, onAnswersChange,
       borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 14,
       display: 'flex', flexDirection: 'column', gap: 16,
     }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, }}>
         A few quick questions (optional)
       </div>
       {showPlantName && (

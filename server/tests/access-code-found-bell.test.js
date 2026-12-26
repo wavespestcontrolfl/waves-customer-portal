@@ -121,7 +121,7 @@ describe('the copy', () => {
     expect(alert.why).toBe('From Pat Synthetic, an unknown sender and Kim Sample; the oldest is from Oct 22.');
     expect(composed.itemKeys).toEqual(['f1', 'f2', 'f3', 'f4']);
     expect(composed.detail.split('\n')).toEqual([
-      '4 codes wait on Customers → Gate codes, Found in messages. A technician sees a code only after the office saves it. Save, dismiss or link each one there.',
+      '4 codes wait on Schedule → Gates, under Review. A technician sees a code only after the office saves it. Save, dismiss or link each one there.',
       '- Garage code from Pat Synthetic (text, Oct 24)',
       '- Lockbox code from Pat Synthetic (text, Oct 24)',
       '- Gate code from an unknown sender (text, Oct 23)',

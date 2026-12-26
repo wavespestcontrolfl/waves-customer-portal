@@ -157,7 +157,7 @@ While the aftercare holds watering, no model sentence may tell the customer
 to water. Scrub: a house number before a street (any USPS street type, any
 case) and lockbox or keypad shorthand ("lockbox 42") are masked.
 
-**Pest and bait station visits finished together (`GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24, ships DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` prints the same customer's bait station visit as one more `companionReports` entry (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names both services, `applications` also lists that visit's products (with the label facts its own completion froze), and `stationMap` reads that visit's station checks. The key is written only at completion, only while the gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after the gate goes off. The bait station visit keeps its own token and report. Every other report is unchanged.
+**Pest and bait station visits finished together (rodent: `GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24; termite: `GATE_FINISH_PEST_AND_TERMITE`, owner 2026-12-26; both ship DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` (the rodent visit) or `structured_notes.joinedTermiteRecordId` (the termite visit), or both, prints each of those bait station visits of the same customer as one more `companionReports` entry, termite first (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names every service, `applications` also lists those visits' products (with the label facts each completion froze), and `stationMap` reads those visits' station checks. With both joined, `stationMap` is the termite map and `extraStationMaps` (an array, absent otherwise) holds the rodent map in the same shape. Each key is written only at completion, only while its own gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after a gate goes off. Each bait station visit keeps its own token and report. Every other report is unchanged.
 
 Symptom and ingestion questions (behavior change to the public route, owner review round 5, 2026-10-05; narrowed by owner option A, 2026-10-05): a question that reports a symptom, an ingestion or eye/skin contact ("the spray made me dizzy", "my dog ate the bait", "got it in my eyes", "I can't breathe", a rash) gets one fixed `answer` on every report (pest, lawn, tree & shrub) **whether `GATE_REPORT_ASK_AI` is on or off**, and never reaches a model. The fixed-rule answers had no medical handling ("the spray made me dizzy" answered "No product applications were recorded"). The answer: call Poison Control at 1-800-222-1222 (free, confidential, 24/7), call 911 in a medical emergency, call a veterinarian or emergency animal hospital for a pet, then text or call Waves at (941) 297-5749. A deterministic cue list (`medicalExposureAnswer`, `report-ask-ai.js`) decides; the reply shape, the recorded event and its `topic` are unchanged. A question that mentions spray plus a person, a pet or a body part from the cue list (`exposureSafetyLine`) and reports no symptom keeps its normal answer, with the fixed line "If anyone or a pet was exposed or feels unwell, call Poison Control at 1-800-222-1222 (free, confidential, 24/7). In an emergency, call 911." in front, gate on or off (owner 2026-10-05, option A); an unlisted word gets no line.
 
@@ -1339,6 +1339,15 @@ any case). Any other value, `any` or none applies no time-of-day filter. Before
 2026-11-07 any string passed through: an unknown value filtered like `afternoon`
 and, because the slot cache key carries it, forced a fresh list build on every new
 value. The estimate page sends no `timeOfDay`.
+An estimate that sells the $75 same-day fee on a dead rodent job (owner 2026-12-24) is for one
+day, the day the customer contacted us. For its one-time choice, `available-slots` holds
+only that day's times (none once it has passed; no new field), and
+`PUT /api/estimates/:token/accept` with a visit on any other day answers `409 { error, code: 'SAME_DAY_FEE_OTHER_DAY' }`,
+where `error` names the day and says to contact the office. Once that day has passed, every
+one-time accept of it answers the same 409, with or without a time picked. `POST /api/public/estimates/:token/reserve`
+and `/reserve/:id/extend` answer it too, for a time on another day, before anything is held. Nothing is booked or charged,
+and the page shows `error` as it does for its other coded refusals. Any other estimate:
+byte-identical.
 `/book`'s self-booking offers (`/api/booking/availability`, `/find-slots`,
 the `/capture-intent` revalidation, public re-service, and inspection
 booking) evaluate the new visit at every position in the technician's route,
@@ -2777,10 +2786,11 @@ The same accept path answers 409 `{ error, reason:
 'retired_tree_shrub_cadence_selection' }` when a recurring tree & shrub row
 still resolves to a retired T&S cadence — 4x/Light/quarterly (hidden via
 `TREE_SHRUB.tiers.light.hidden` since 2026-09-24, catalog key
-`tree_shrub_quarterly`) or the already-retired 12x/Premium — by explicit
+`tree_shrub_quarterly`), 9x/Enhanced (since 2026-12-24, catalog key
+`tree_shrub_6week`) or the already-retired 12x/Premium — by explicit
 cadence, visit count, cadence wording, catalog key, or an explicit tier field
 (`tier` / `tierKey` / `serviceTier` / `selectedTier`, any spelling).
-9x/Enhanced and 6x/Standard stay current. One existing customer's already-scheduled quarterly program is
+6x/Standard stays current, as does the office-only `four_x`. One existing customer's already-scheduled quarterly program is
 grandfathered and untouched by this gate; it only blocks a NEW self-serve
 accept from landing on the retired cadence.
 
@@ -3286,6 +3296,10 @@ sum of the add-ons' on-site minutes (plus the primary service's usual allowance)
 the slot offers, reserve, extend and commit. No request, response or status code of these routes changes; the
 `serviceProfile.services[]` of the slot payload carries no add-on price (stripped like the engine key). Browse routes
 (`available-slots`, `find-slots`) answer as before. With no add-on on the estimate, every body and status is unchanged.
+`GET /:token/data` one-time lawn rows (owner 2026-12-26): a `one_time_lawn` row in `pricing.oneTimeBreakdown.items[]` whose saved name is the
+engine's own is labelled by its treatment (`One-Time Lawn Weed Control Service`, `… Fertilization …`, `… Pest Control …`, `… Fungus Control …`;
+`server/config/one-time-lawn-names.js`) and also carries `name`, the name it was saved under, which only sorts the row. A name the office typed stays.
+
 `GET /:token/data` one-time rows (`pricing.oneTimeBreakdown.items[]`, and the render rows behind the page) for an
 add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area_addon_<addOnKey>`), `addOnCategory`
 (`pest_control` for the web sweep, `lawn_care` for the rest), `areaSqFt` and `tierSqFt` (null on the web sweep) and
@@ -3489,18 +3503,21 @@ gate has never been on, no agreement carries that wording, so the field is absen
 byte-identical to before. No message is sent because of this field.
 
 GET `/api/estimates/:token/data` narrows to match (2026-09-24): a saved
-estimate's `pricing.frequencies` tree & shrub ladder omits any 4x/Light (and
-12x/Premium) entry, so only Standard 6x / Enhanced 9x cards render. What the
+estimate's `pricing.frequencies` tree & shrub ladder omits any 4x/Light,
+12x/Premium and (since 2026-12-24) 9x/Enhanced entry, so only the Standard 6x
+card renders. What the
 response does next depends on what is left:
-- **Mixed ladder** (the saved ladder still has a 6x or 9x entry): self-service
+- **Mixed ladder** (the saved ladder still has a 6x entry, and the quote was not sold at 9x): self-service
   stays on and no quote requirement is added, even when the stored recurring
   T&S row is itself 4x. The customer must pick a current card: the selection
   restamps the row to that tier (cadence, visit count, catalog key and tier
   fields) before accept. A PUT `/accept` that still carries the retired row
   (no current T&S selection) gets the 409 `retired_tree_shrub_cadence_selection`
   above.
-- **All-retired ladder** (only Light and/or Premium entries), or no tier ladder
-  at all with a stored recurring T&S row at a retired cadence: the response's
+- **All-retired ladder** (only Light, Enhanced and/or Premium entries), a quote
+  sold at 9x even with a 6x entry beside it (its row, tier, price or frozen page
+  says so), or no tier ladder at all with a stored recurring T&S row at a
+  retired cadence: the response's
   quote requirement is `{ quoteRequired: true, reason:
   'retired_tree_shrub_cadence_requote' }` with the friendly "call Waves to
   refresh your tree & shrub plan" copy, so the page shows the requote state
@@ -5237,6 +5254,8 @@ Lead call/text follow-up (owner 2026-10-24; always on): on `POST /api/webhooks/t
 
 Settings gate switch (staff-only, not public): `POST /api/admin/settings/gates/:name/preview` and `/commit` (owner login) still change any gate the page lists as switchable, `GATE_IB_*` included. They share `set_railway_gate` with the Intelligence Bar and pass it `fromSettings`; without that option the tool refuses every `GATE_IB_*` gate with `by_owner_rule` (owner 2026-12-24). No public or token route changes.
 
+Settings switch names (staff-only, not public): `GET /api/admin/settings/gates` (admin sign-in) gives each gate a `label`, its plain name from `server/config/gate-names.json`, or `null`. Its `summary` is the sentence from that file when there is one. No public or token route changes.
+
 Staff call-ring pause (`staff_call_ring` `system_settings` row; always on, `$0/mo`, owner 2026-12-15): `GET`/`PUT /api/admin/settings/call-routing/staff-ring` (admin-only, advisory-locked) pauses individual phones from `WAVES_FALLBACK_FORWARD_NUMBERS` while requiring at least one phone to remain active (HTTP 400 on last-active pause; runtime fail-open to full env list if a stale row pauses every configured phone, and stored numbers outside the configured list are ignored). On `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, `getActiveForwardNumbers` reads `staff_call_ring` fresh from Postgres (1 s timeout, falling back to last-known paused list on warm DB error or full env list on cold-start error) so changes take effect immediately across processes while staff identity / CSR attribution stays on the full env list. On `POST /api/webhooks/twilio/sms` (`ringForCallReply` / `lead-call-reply-ring.js`), paused staff are skipped using the same effective pause list (never bypassing Virginia's gate, weekday 8–5 ET hours, or booked-callback boundary; when no eligible staff phone can ring on an immediate CALL reply, raises a daily-deduped admin bell with zero customer SMS and inserts no `call_log` row so the 24-hour ring allowance stays intact if staff resume later; when a Virginia cascade skips a paused Adam, competing-call and TEXT-switch suppression still run under the phone advisory lock). Booked callbacks (`lead-callback-scheduler.js`) still raise the owner's 15-minute reminder bell (noting that incoming call ring is paused) while suppressing the 15-minute customer reminder SMS and deferring the booked ring for retry or explicit `needs_owner` handoff if late.
 
 `GATE_CALL_WARM_TRANSFER` (dark; owner 2026-11-16 "ok build all", live-call suite part 6; needs `GATE_CALL_CONFERENCE_PATH`, `GATE_CALL_HOLD` and `CALL_TRANSFER_TO`): five Twilio-signed routes next to the conference routes, all with `parent=<CallSid>` (a bad or missing `parent` or `n` answers `<Hangup/>`, or 200 for the status route). `POST /conference-staff-menu-choice` Digits 2 starts the transfer when it is offered. `POST /conference-transfer-wait?parent=…[&first=1]` is the staff loop while it rings: a 5 s `<Gather numDigits="1">` whose action is `/conference-staff-menu-choice?parent=…&wait=1` (1 cancels and returns; with `wait=1` any key other than 1 or 2 goes back to this loop, never to the hold menu), saying "Calling now. Press 1 to go back to the caller." on `first=1`, then `<Redirect>` to itself; when taken it says "Your call is transferred. Stay on to introduce the caller, or hang up." and joins the room as `staff-2` (no star, no action); when unanswered it says "No answer." and returns the caller as a press 1 does. `POST /conference-transfer-answer?parent=…&n=<n>` is the url of the REST call to `CALL_TRANSFER_TO`: a `<Gather numDigits="1" timeout="8">` with "<name> is transferring a caller. Press 1 to take the call." (twice; "A team member" when the number is not a mapped CSR), else "The transfer ended. Goodbye." or "The caller hung up.". `POST /conference-transfer-accept?parent=…&n=<n>` Digits 1: "Connecting." and the staff `<Dial><Conference>` (his leg becomes the winning leg), or the voicemail goodbye, "The caller hung up.", "The transfer ended. Goodbye." An unhold not confirmed in time answers "One moment.", a 1 s `<Pause>` and a `<Redirect>` to the same route with `&retry=1` (a fetch with no Digits that settles again), never a hang-up: his leg is already the winning leg, so its end would end the room. A closed call ends the loop with "The caller hung up.". After he took the call, any other staff leg that returns (a key on the transfer wait or the menu) joins as a second staff (`participantLabel="staff-2"`, no star, no action), also during a later hold of his: the hold's decision point reads the call's stored winner under its lock, so a press 1 or 2 from that leg neither returns nor transfers his hold, a late or redelivered `/conference-staff-left` from its old `<Dial>` starts no hold (it joins as `staff-2`), and the menu route never gives that leg the hold menu. The roles never depend on the gate: turning it off only stops new transfers. `POST /conference-transfer-status?parent=…&n=<n>` (statusCallback, terminal statuses only, answers 200 either way): an end without a press 1 fails the transfer, and the end of the winning leg after a press 1 ends the room as `/conference-staff-status` does. Gate off = none of these is reached and the hold menu is byte-identical.
@@ -6057,7 +6076,7 @@ not-found screen. Estimate token format gate (same slug-or-64-hex regex as
 the slots router), generic 404 — unknown token, malformed token, ineligible
 row, gate-off, (while GATE_SEND_REQUIRES_SERVER_PRICING is on) a row or
 group link that fails the engine-pricing-authority verdict (#3750; judged
-before the auto-grant claim, nothing burned), and — gate on or off — a row
+before any write), and — gate on or off — a row
 under the legacy autofill hold (#4941; gate off the row alone, its revivable
 siblings only while the gate is on) are indistinguishable — 5
 req/hr per-IP limit, dark
@@ -6073,31 +6092,39 @@ customer's way back is the office; both the POST and the expired `/data` respons
 answer the generic 404 without the extension-offer bit. Fixed-validity bids and groups containing any live
 fixed-validity sibling (draft, scheduled, mid-send, published or expired —
 not only the rows an extension would revive) are ineligible before
-any claim: both the POST and the expired `/data` response use generic 404
+any write: both the POST and the expired `/data` response use generic 404
 without the extension-offer bit. Admin extensions refuse the whole group
-before changing any expiry. Concurrency: the 24h dedupe stamp and the
-lifetime auto-grant burn live in DEDICATED estimates columns
-(`extension_requested_at` / `extension_auto_granted_at`, migration
-20260711000001 — never estimate_data, whose full-blob writers could erase
-jsonb stamps and un-burn the cap), claimed by one atomic conditional
-UPDATE so concurrent POSTs can't fan out duplicates. First request per
-estimate AUTO-GRANTS a 7-day extension via the shared
-services/estimate-extension.js core (same expiry anchoring, status
-revival, `estimate_extended` SMS, and `estimate.extended` email as the
-admin extend route — consent/opt-out/Twilio-gate enforcement inside
-sendCustomerMessage, suppression/dedupe inside the email template
-library; post-write SMS/email plumbing never throws; the write is guarded on the
-snapshot's status/archived_at and never moves an expiry backwards, 409 on
-conflict; LIVE 'sending' claims are refused — only date-expired stale
-ones extend), burned ATOMICALLY in the same claim UPDATE before any
-mutation. Failure handling is fail-closed: provably pre-write errors
-(400/409) release both stamps; ambiguous errors keep the BURN but release
-the dedupe stamp so a retry reaches the notify-office path instead of a
-false alreadyRequested. Repeat requests fall back to notify-office-only.
-Every path raises an in-app admin notification (the auto-grant alert
-retries once and error-logs on double failure; the notify-only path
-treats the notification as the deliverable and releases its claim + 500s
-when it can't persist); response carries only
+before changing any expiry. EVERY request on an expired eligible estimate
+reopens it for 7 days (owner 2026-12-24: no once-per-estimate cap, no 24-hour
+wait) via the shared services/estimate-extension.js core (same expiry
+anchoring, status revival, `estimate_extended` SMS, and `estimate.extended`
+email as the admin extend route — consent/opt-out/Twilio-gate enforcement
+inside sendCustomerMessage, suppression/dedupe inside the email template
+library; post-write SMS/email plumbing never throws; the write is guarded on
+the snapshot's status/archived_at and never moves an expiry backwards, 409 on
+conflict; LIVE 'sending' claims are refused — only date-expired stale ones
+extend). Concurrency: the POST passes `onlyIfExpired`, so the row must still
+be expired once the extension holds its lock (the group's lock for a grouped
+estimate). Of two POSTs at once the first extends, sends and tells the office
+(201); the second writes and sends nothing and answers 200
+`{success, autoExtended: true, expiresAt, smsSent: false, emailSent: false}`
+with the date the first one set. A POST that arrives after that gets the same 200:
+a row that is live for the customer and was reopened before
+(`extension_auto_granted_at` set) is already what the tap asks for, and `/data`
+serves it in full. A live row that was never reopened, or that a fixed date or
+the pricing verdict now refuses, stays the generic 404. A hold, fixed date, pricing refusal or call-side block (all judged again on the
+locked row, the call as if the row were open, since some verdicts spare an
+expired one), a staff resend in flight on an expired row (a `sending` claim under 15 minutes
+old; a row reopened before and still open answers the 200 with its date, resend
+or not), or a row that was accepted, declined, archived or unpublished
+since the preflight, is the generic 404; any other failure is a 500 and
+the card says to call. `extension_auto_granted_at` is when the estimate was
+last reopened (the returning-visitor strip reads it) and limits nothing;
+`extension_requested_at` is no longer written. A grouped extension,
+from the customer or from staff, never revives or re-dates a `plan_restart`
+sibling: it always sells at a current price. Every reopen raises an in-app
+admin notification (retried once, error-logged on double failure); response
+carries only
 success/autoExtended/expiresAt/smsSent/emailSent — no PII),
 `/api/public/lawn-diagnostic/:token` (read-only prospect lawn report;
 32-hex token format gate, 60 req/min rate limit, privacy headers
@@ -6155,7 +6182,17 @@ restriction, it is unchanged. Optional `new_sod` (string): present only when a
 staff-created assessment recorded sod that is still rooting; fixed text in
 `server/services/lawn-public-findings.js`, never the date or the area staff
 named. A finding whose stored confidence is missing or unrecognized never names
-a cause (its `confidence` is still `null`)),
+a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
+"ok go"): present only on a staff-created report whose stored contract holds
+photo cards (nothing writes them yet; a stored card
+report keeps rendering with the gate off). `{ headline, intro, dated, findings:
+[{ id, title, see, could_be, visit, photos }], healthy,
+sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
+`sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
+ids; the written lines are screened again at egress and one that fails is left
+off; `photo_urls` are signed links to this diagnostic's own customer-visible
+photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
+key),
 `/api/public/lawn-diagnostic/:token/quote-request` (write; same token gate
 + sent/unexpired requirement + generic 404, 10 req/min limit, strict body
 validation before coercion — name plus a valid email or phone — links one
@@ -6498,6 +6535,15 @@ Home termite bait (owner 2026-12-23): a `termite` service is always priced as th
 `bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
 `visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
 `termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
+Free station setup (2026-12-24): GET `/api/estimates/:token/data` can carry a `termite_bait_installation` one-time row with
+`amount: 0`, `kind: "included"` and the existing `waived: true`; the page, website flow and PDF print it as "No charge".
+Its line in `proposal.buildings[].lineItems[]` carries `noCharge: true`, so the document page prints the words, not $0.00.
+When the termite price on such a quote depends on the pest schedule, `pricing.frequencies` holds the quoted schedule only, and an
+accept that names another gets the existing 400 (`selectedFrequency is not available for this estimate`).
+When that price leaned on quarterly pest already active at the home and the plan is gone or changed, the open quote
+answers the existing `quoteRequired` with reason `membership_lapsed_requote`, and accept refuses.
+The staff fields behind it (`operatorTermiteTerms`, `termiteTermsApplied`) are stripped from every public payload, and a
+public, website, app or accept request that carries either one is ignored: pricing reads them from the estimate row only.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
@@ -7207,6 +7253,8 @@ table `SPECIALTY.wdo.sizeTable` (`server/services/pricing-engine/constants.js`),
 table's floor and ceiling ($150-$275, the sweep widens them if a value ever falls outside) and `notes` ends "Price by home size and
 construction." The row's shape and key are unchanged; only its numbers moved (it read $150-$350). The staff-only notes on a
 WDO estimate line (construction, foundation, an unconfirmed home size) are never part of this payload. The lawn row publishes no 6x column (that tier is retired for new sales).
+The `termite_bait_monitoring` row's `unit` is `per year` (was `per application`): that plan is billed once a year. It is the only
+row that may say so. `termite_bait_install` sweeps the same homes as the yearly fee, complex ones included, so its `high` rises.
 The `tree_shrub_care` row contracted with the Light tier's retirement
 (2026-09-24): the sweep is now `standard`/`enhanced` only (`light` dropped
 from the tier sweep the same way the lawn row above dropped its retired
@@ -7441,7 +7489,9 @@ estimate without termite or unclassifiable work. An estimate with termite work
 states no callback, money-back, satisfaction or no-contract terms for any
 service; its termite work states "no guarantee" except the terms of a
 termite bond, trenching warranty or pre-slab warranty option the customer
-selected. Where no estimate-wide terms apply, Ask Waves answers every
+selected. The follow-up emails state the pest and lawn
+money-back guarantee as 90 days (owner 2026-12-26); the page names no day count.
+Where no estimate-wide terms apply, Ask Waves answers every
 guarantee question with one per-service list under these rules, never infers
 from a question's wording which service is meant, and never serves a model
 answer that makes a plan-terms claim. A service that carries the plan terms
@@ -7827,12 +7877,12 @@ pricing mutations (`/select-tier`, `/bond`, `/interior-service`,
 row as not accept-active / not answerable at the pre-read, and the five
 mutations predicate their whole-blob writes on the marker's absence, so
 none of them can overwrite the hold off the row; `/extension-request`
-treats a held row as ineligible (the generic 404), and the auto-grant
-claim, the notify-only claim, the guarded expiry write, and the sibling
-revive all carry the marker predicate — a hold that lands after the
-eligibility read never burns the grant, texts a link the renderer
-refuses, or pages the office with a 201 (the zero-row claim re-reads and
-answers the generic 404); `/bundle-inquiry` judges the locked row with
+treats a held row as ineligible (the generic 404), the extension judges
+the marker again on the locked row, and the guarded expiry write and the
+sibling revive carry the marker predicate — a hold that lands after the
+eligibility read never reopens the row, texts a link the renderer
+refuses, or tells the office of a reopen (the locked check's refusal is
+the generic 404); `/bundle-inquiry` judges the locked row with
 the same verdict (409 "no longer active", the route's existing shape for
 an inactive row); the slots `/reserve` write re-judges the LOCKED row
 with the same verdict before minting a hold (generic 404, no
@@ -8194,7 +8244,8 @@ they were quoted after the gate goes off. Only
 `includesReentryGuarantee === true` makes the row's copy state the guarantee: its bullet stays in
 the `'satisfaction'` and `'none'` guarantee scopes (as a purchased trenching warranty does) and its terms
 line names the renewal price; a row without the flag never states it.
-Dead Rodent Removal & Odor Treatment rows (`rodent_dead_animal_removal`, dark behind
+Dead Rodent Removal rows (`rodent_dead_animal_removal`, and
+`rodent_dead_animal_sanitation` for the one sold with light sanitation, dark behind
 `GATE_DEAD_ANIMAL_REMOVAL`) never carry `deadAnimalTier` or `onSiteMinutes`: the sold access
 tier and its on-site minutes stay in the unsanitized breakdown the booking path reads
 (`sanitizePublicOneTimeBreakdown` strips both), and the row shows its label, price and copy like
@@ -11409,8 +11460,9 @@ worth keeping same-origin (two are empty, the 404 is the generic one).
 Body: `{"f":"<form>","s":"<step>"}` as `text/plain`. The allowlist
 (`FORM_STEPS` in `server/routes/public-form-steps.js`, own-property lookup
 only) is: `quote` (the main quote form on any site) = `view`, `start`,
-`interest`, `frequency`, `family`, `product`, `cadence`, `name`, `email`,
-`phone`, `address`, `lead`; `pest_quiz` and `lawn_quiz` (same list for both) =
+`interest`, `frequency`, `lawn_need` (the one-time lawn question, asked only
+after Lawn Care or Pest + Lawn and One-Time), `family`, `product`, `cadence`,
+`name`, `email`, `phone`, `address`, `lead`; `pest_quiz` and `lawn_quiz` (same list for both) =
 `view`, `start`, `seeing`, `property`, `timeline`, `name`, `email`, `phone`,
 `address`, `lead`, `end_call`, `end_business`, `end_price`, `end_review`,
 `call_tap`, `price_tap`. An unknown form (a prototype name such as `__proto__`
@@ -11503,7 +11555,7 @@ Lawn protocol card, December potassium bag (GATE_LAWN_DEC_LARGE_PATCH_K, dark, o
 Misting system card (GATE_MOSQUITO_MISTING, dark, owner 2026-10-30): `GET /api/misting-system` feeds the small card on the app's Home tab for a customer with an automatic mosquito misting system. It is behind the customer JWT (`authenticate`), not public, and it is listed here because it is a new customer-facing read. With the gate off (read at call time via `mosquitoMistingLive()`) the answer is `{ system: null }` and nothing is read from the database. A household-contact login (`req.contactSession`) also gets `{ system: null }` with no read: v1 shows the card to the account holder only. Otherwise the answer is `{ propertyScope, system }`. `propertyScope` is the resolved saved-property scope, echoed like `/api/schedule/next` so Home drops a card served under another house than it shows. `system` is `null` when the selected house has no current calibration or no upcoming misting service-plan visit (a cancelled plan has none, so the card disappears by itself); otherwise it is `{ installedOn, lastRefillOn, nextCheckOn, nextMistAt, mistTimes }`: `installedOn`, `lastRefillOn` (or `null`) and `nextCheckOn` are ET calendar dates (`YYYY-MM-DD`), `nextMistAt` is an ISO instant built from the calibration's ET wall-clock mist times (later today, else the first time tomorrow), and `mistTimes` is the stored sorted list of `HH:MM` strings. `nextCheckOn` is the next plan visit (catalog key `mosquito_misting_service`, never the service label) under the same rules as `/api/schedule/next`: pending or confirmed, today or later, the same saved-property predicate, and no unreviewed dispatch-owned follow-up. The payload holds no ids, no product or chemistry data, no prices and no staff names. No new token, public surface, write or rate-limit change.
 `/api/public/email-resubscribe/:token` (GET, and `POST /:token`; the "Turn Waves emails back on?" page an account holder reaches from the email the app's **Turn emails back on** button sends to their own address on file). The privacy headers and undecodable-path 404 check run in `preParserGuard`, which `server/index.js` mounts BEFORE the global `/api/` limiter and the body parsers (the router runs it again), so every answer, 429s, parser 400s, and invalid percent-encoded segments included, carries the privacy headers and undecodable paths return the generic 404 expired response before Express param decoding. The token is 32 random bytes as base64url (43 characters, `^[A-Za-z0-9_-]{43}$`, checked before any query) and only its sha256 is stored (`email_resubscribe_requests.token_hash`); the token exists only in the emailed link and the request log redacts it (40+ base64url characters). A malformed, unknown, never-sent or expired (7 days) token is the same 404 page ("This link has expired or was already used."). Privacy headers (`Cache-Control: no-store`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer`) on every answer. Router limit 20 req/min per IP. **GET is read-only** (mail scanners fetch every link; a test asserts no insert or update): an open link whose address still has a customer unsubscribe renders the address (HTML-escaped) and a POST form button; a used link, or an address with nothing left to release, renders "You're all set."; nothing is written. **POST is the state change.** It re-validates the token, then in one transaction takes the request row `FOR UPDATE` (a concurrent or late second POST waits, then finds `used_at` set and answers "You're all set." with no SendGrid call and no release; a request that expired meanwhile is the expired page), takes the address lock and re-checks hard blocks (a bounce, spam complaint or do-not-email on the address, added after the link was issued, means no SendGrid call, no release, the request invalidated with `outcome {refused:'hard_block'}`, and the generic 404 expired page / JSON `expired`; GET renders that same expired page and never the button), then clears SendGrid's own unsubscribe list for the address's releasable rows FIRST while holding both locks (request row, then address key) (8 s bound; 2xx or 404 counts as cleared; error codes only are logged), then in one transaction under the per-address email lock releases only the rows SendGrid confirmed (row version `xmin` unchanged since the pre-read; consent source `email_confirm_link`) and marks the request `used_at` only when no releasable row is left. A failed clear or a row that changed leaves the link usable and answers 503 "We couldn't finish that." Responses: an HTML page for a form submit, JSON `{ success, state }` (`done` | `already` | `retry` | `expired`) otherwise. Releasable rows are active, customer-made `unsubscribe` rows only (global or `service_operational`; never newsletter, bounce, spam complaint, do-not-email or staff-made rows). The payload shows only the address the holder already owns; it never reveals why an address is blocked. The page and the email are the only customer-visible surface, and sending the email is a customer click in the app (`POST /api/notifications/email-resubscribe`, customer JWT, holder sessions only, at most one email per address per 24 hours: a still-usable link answers `sent`, a used or expired one answers `wait` with `nextAt`; 6 requests per 10 minutes per customer), not a staff or cron send.
 
-Expired-estimate card details (2026-11-05, estimate page audit): GET `/api/estimates/:token/data` on the eligible-expired 404 (a real, published estimate that died of expiry, `GATE_ESTIMATE_EXTENSION_REQUEST` on, not blocked by a fixed-bid validity window, and, new here, deliverable under the pricing-authority verdict the POST `/:token/extension-request` checks first, since that POST answers the generic 404 for any other row; the same case that carries `extensionRequestEligible: true`) now also carries `expiresAt` (the stored `expires_at`), `sentAt` (only when the row has a `sent_at`) and `extensionSelfServe: true` (only while a tap would win the POST `/:token/extension-request` auto-claim: `extension_auto_granted_at` unset and no `extension_requested_at` in the last 24 hours, so the tap is the self-serve 7-day reopen; never an explicit `false`). The not-found card uses them to say "Your estimate from Oct 28 expired on Nov 4" and to word its button. Every other 404 (unknown token, draft, archived, `plan_restart`, a plan offer quote, send_failed, gate off, fixed-bid window) stays the bare `{ error: 'Estimate not found' }`, byte-identical to before. Side effect: when a customer request (sent estimate, not a bot user agent, no admin marker cookie, not an admin IP, not a verified staff preview, not the page's own `refresh=1` re-read, not a PDF render pass) reaches that branch for an eligible row, the route writes one `audit_log` row (`actor_type` `customer`, `action` `estimate_expired_open`, `resource_type` `estimate`, `metadata` `{ expires_at, extension_offered }`) whether or not the button shows. It never writes `estimate_views` or `estimate_checkout_events`, which customer follow-up jobs read without a kind filter.
+Expired-estimate card details (2026-11-05, estimate page audit): GET `/api/estimates/:token/data` on the eligible-expired 404 (a real, published estimate that died of expiry, `GATE_ESTIMATE_EXTENSION_REQUEST` on, not blocked by a fixed-bid validity window, not being resent by staff right now, not blocked by its call once reopened, and deliverable under the pricing-authority verdict the POST `/:token/extension-request` checks first, since that POST answers the generic 404 for any other row; the same case that carries `extensionRequestEligible: true`) now also carries `expiresAt` (the stored `expires_at`), `sentAt` (only when the row has a `sent_at`) and `extensionSelfServe: true` (always, since 2026-12-24: a tap on any row that gets this body is the self-serve 7-day reopen; the page no longer reads it, but bundles loaded before that date do; never an explicit `false`). The not-found card uses them to say "Your estimate from Oct 28 expired on Nov 4" and to offer "Reopen my estimate". Every other 404 (unknown token, draft, archived, `plan_restart`, a plan offer quote, send_failed, gate off, fixed-bid window) stays the bare `{ error: 'Estimate not found' }`, byte-identical to before. Side effect: when a customer request (sent estimate, not a bot user agent, no admin marker cookie, not an admin IP, not a verified staff preview, not the page's own `refresh=1` re-read, not a PDF render pass) reaches that branch for an eligible row, the route writes one `audit_log` row (`actor_type` `customer`, `action` `estimate_expired_open`, `resource_type` `estimate`, `metadata` `{ expires_at, extension_offered }`) whether or not the button shows. It never writes `estimate_views` or `estimate_checkout_events`, which customer follow-up jobs read without a kind filter.
 
 `/api/webhooks/sendgrid/events` (POST; SendGrid signed-event webhook, ECDSA signature + timestamp headers, fail-closed without `SENDGRID_WEBHOOK_PUBLIC_KEY`; contract otherwise unchanged): **Body cap 1 MB** (the route's own `express.raw({ type: '*/*', limit: '1mb' })`, raised from body-parser's 100 KB default in sweep #7765 B6; SendGrid's docs say a batch posts when it reaches about 768 KB; 1 MB is the same pre-auth bound as the global `express.json` limit in `server/index.js`): a larger body answers 413 before the signature check. A body within the cap is verified and processed as below. The response is 200 once the batch is processed, with one documented rule on retries. A non-2xx (500) is returned when any event in the batch failed AND that event is a `bounce`, `dropped` or `blocked` event, carries `err.retryWebhook` (rate review letters, and the retry delivery below), or is retry-critical; SendGrid then redelivers the batch and the event-ledger row (`sendgrid_webhook_events`, unique `event_id`) makes every redelivery idempotent. Other-spelling retry (`GATE_CALL_BOUNCE_OTHER_SPELLING`, dark, strict `'true'`, read per event): when the gate is on, a `delivered` event whose send (named by its `sg_message_id`, or, when it beats the runner's save of that id, by the bound retry send's own SendGrid custom arg `automation_step_send_id`, trusted only while the event's recipient is the send's recipient and the claim's retry address and the row is unbound or bound to the event's message id) is bound by `retry_send_id` to a `call_email_spelling_retries` claim still `resending` (the delivery that commits the customer's email to the address that worked), or for which that pre-check cannot be answered, is retry-critical, decided BEFORE the event's lookups and transaction: ANY failure while processing it (message lookups, event-ledger insert, delivery update, the retry commit with its fanout and audit row, the COMMIT itself) answers 500, nothing is half-written (the ledger row rolls back with the transaction), and the redelivery commits once (a later delivery of the same event is a no-op through the ledger; a different delivery finds no `resending` claim). Gate off, any other event, and any send not bound to a pending claim keep the previous contract (200 even when processing failed, except the bounce / dropped / blocked and rate-review cases above). A hard bounce, a blocked dead-domain event or a delivery of a bound retry send never changes the response code on success, which stays 200. No new route, auth, rate limit or header change.
 
@@ -11649,6 +11701,9 @@ Offer-vs-commit arrival-grace parity & 409 anti-loop refresh (2026-12-14, `serve
 Paper check deposit reconciliation & dark receipt gate (`GATE_CHECK_DEPOSIT_RECEIPTS`, owner 2026-12-15 `"do your picks"`, `server/config/feature-gates.js`, `server/services/check-deposit-reconciler.js`, `server/services/accounting/posting-rules.js`, `server/services/accounting/sync-bridge.js`, `server/services/plaid-sync.js`, `server/services/scheduler.js`):
 - `GATE_CHECK_DEPOSIT_RECEIPTS` (`checkDepositReceiptsMode()` in `server/config/feature-gates.js`, modes `off | shadow | true`, ships DARK by default, est. ~$0.07-$0.13/mo Twilio SMS once enabled): governs only whether the hourly Plaid bank-feed check-deposit reconciler enqueues paid self-pay invoice receipts via `receipt-delivery-queue` when a recorded check matches a posted Capital One Mobile Deposit (`off` and `shadow` enqueue zero customer receipts). No public routes added or modified.
 
+Bills paid by check wait for their bank deposit (owner 2026-12-24 `"fix checks"`, `server/services/check-deposit-auto.js`, `server/services/check-deposit-plan.js`, `server/services/check-deposit-reconciler.js`, `server/routes/admin-check-deposits.js`, migration `20261224210000_check_deposit_source.js`):
+- `POST /api/admin/invoices/check-deposits/orphans/:orphanId/match` (admin-only `requireAdmin`) with `{ checkDepositIds }`: matches an open bank deposit to one answer its card offers. Returns `{ ok, id }`; `400` for an answer the card does not offer, `404` for a card no longer open, `409` when the deposit or check changed. A card's `candidates` list either open invoices (`invoice_id`) or waiting checks (`check_deposit_ids`), never both. `POST .../dismiss` takes the same optional `{ checkDepositIds }` (the checks the page showed): only those are ruled out for that deposit. No customer message, gate or public route added.
+
 Customer 360 optional desktop Property Outlines viewer & tracer (owner 2026-12-15 `"PACK, MAKE THEM ALL OPTIONAL FOR NOW"`, `server/services/customer-property-outlines.js`, `server/routes/admin-dispatch.js`, `client/src/components/admin/Customer360OutlinesSection.jsx`, `client/src/components/admin/Customer360ProfileV2.jsx`):
 - `GET /api/admin/dispatch/customers/:customerId/property-outlines` (admin-only `requireAdmin`): returns `{ enabled, customerName, address, lat, lng, items }` summarizing hand-saved Pest, Lawn, and Mosquito outlines (with presigned S3 snapshot previews) and the best target visit per family (upcoming visit preferred, else latest completed) so desktop admins can open `TechTreatmentZoneModal` (`openVisitOnly=false`) to outline a property once without DB migrations. No public routes added or modified.
 
@@ -11700,7 +11755,7 @@ Admin API live timing & SQL query-count baseline (`server/middleware/admin-timin
 Dynamic Sales Commission Ladder & 4-Layer Cancellation Ledger (`GATE_DYNAMIC_SALES_LADDER`, owner 2026-12-18 `"ok do your picks"`, migration `20261218213000_dynamic_sales_ladder_and_cancel_events.js`, `server/config/feature-gates.js`, `server/services/dynamic-sales-ladder.js`, `server/services/cancellation-resolution/index.js`):
 - `GATE_DYNAMIC_SALES_LADDER` (`dynamicSalesLadderLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo` vendor spend): enforces dark-mode no-op on internal rolling 90-day recurring origination commission tiering, Visit #2 early-cancel guards, annual-prepay 50/50 release and refund offsets, and zero-pay-impact route-cancel audit logging (`route_cancel_audit_log`, wired fail-soft inside `openCancellationCase` only when the gate is `'true'`). Payroll pay-line cutover remains flat `10%` until a separate pilot activation PR. No public routes added or modified.
 
-Lean Scoreboard v3 UI, Daily Rings, Weekly Pace & Parked Recaps (`GATE_TECH_REWARDS_SCOREBOARD`, owner 2026-12-18 `"ok do your picks"`, `server/services/tech-scoreboard-v3-daily.js`, `server/services/tech-scoreboard-v3-notifications.js`, `server/services/tech-scorecard-v2-scoreboard.js`, `client/src/components/techRewards/TechLeanScoreboardCards.jsx`, `client/src/components/techRewards/Scoreboard.jsx`, `client/src/pages/tech/TechFieldHome.jsx`):
+Lean Scoreboard v3 UI, Daily Rings, Weekly Pace & Parked Recaps (`GATE_TECH_REWARDS_SCOREBOARD`, owner 2026-12-18 `"ok do your picks"`, `server/services/tech-scoreboard-v3-daily.js`, `server/services/tech-scoreboard-v3-notifications.js`, `server/services/tech-scorecard-v2-scoreboard.js`, `client/src/components/techRewards/TechLeanScoreboardCards.jsx`, `client/src/components/techRewards/Scoreboard.jsx`):
 - Staff-only `GET /api/tech/rewards-scoreboard` (dark behind `GATE_TECH_REWARDS_SCOREBOARD`, own-numbers-only) and `GET /api/admin/tech-rewards-scoreboard/:technicianId` (admin-only preview) add read-only `scoreboard.leanV3`: `dailyRings` (3 daily rings pausing at clock-out per `29 CFR §785.11–.13`, exempting day-of customer/office cancels), `weeklyPace` (4-shift stable bar with plan-count price privacy — zero per-stop or revenue dollar figures), `salesLadder` (rolling 90-day `10/13/16/20%` snapshot + `80+` quality gate), and `fridayPay` (latest finalized paycheck + own sold-plan commission proof with zero customer PII). Parked Thu/Fri staff recaps run only while `GATE_TECH_REWARDS_SCOREBOARD='true'`, strictly while clocked in and parked (suppressed while `en_route` or off-clock), capped at 2 pushes/day via advisory-locked `tech_notifications`. No public routes added or modified.
 - Staff-only additions to the same routers (owner 2026-12-22): `scoreboard.game` (current month only: level, points, weekly challenge, perks; points never reach payroll), `POST /api/tech/rewards-scoreboard/challenge` and `POST /api/tech/rewards-scoreboard/perks/:perkId/seen` (same gate, own rows only), and `POST /api/admin/tech-rewards-scoreboard/:technicianId/perks` (full-access admin only). No public routes added or modified.
 - Staff-only additions to the admin router (owner 2026-12-23): `GET /api/admin/tech-rewards-scoreboard/sales-check` (admin) and `POST /api/admin/tech-rewards-scoreboard/sales-check/:estimateId` (full-access admin; previews and rolls back unless `apply` is true). `GET /api/admin/tech-rewards-scoreboard/ladder-start` (admin) and `PUT /api/admin/tech-rewards-scoreboard/ladder-start` (full-access admin; saves the sales ladder's start date and written notice, never the gate). No public routes added or modified.
@@ -11768,9 +11823,11 @@ Photo assessment report text from Send report (`GATE_ASSESSMENT_ESTIMATE_PAGE`, 
 
 Email signature preview (owner 2026-12-22, live with no gate, `$0/mo`, no migration; `server/routes/admin-email.js`, `server/services/email/gmail-client.js`). No public route added or changed:
 - `GET /api/admin/email/signature` (admin only, `requireAdmin`): read-only, answers `{ signature }`, the saved Gmail signature HTML every email send appends, or `""` when none is saved, which is also when a send is refused. `?fresh=1` skips the 60-minute cache. A Gmail failure answers `502` with a fixed message and no provider detail. The Email page shows the HTML only inside a sandboxed frame.
+- `GET /api/admin/email/message/:id/pictures` (admin only, `requireAdmin`; owner 2026-12-23, no gate, `$0/mo`, no migration): read-only, answers `{ pictures: [{ cid, name, src }], missed }`, the pictures one email carries, read live from Gmail as `data:` addresses (25 MB at most). `missed` counts pictures that did not load. A Gmail failure answers `502` with a fixed message and no provider detail.
+- `POST /api/admin/email/message/:id/like` (admin only, `requireAdmin`; owner 2026-12-25, `GATE_EMAIL_LIKE`, `$0/mo`, migration `20261225050000_emails_likes`): sends the sender of one received email a thumbs-up as a Gmail reaction, once, and answers `{ office_like: { by, at, status } }` with status `sent` or `unconfirmed`. An email that has a like or cannot get one, and every email while the gate is off, answers `409`; a refused send answers `502` and leaves no like. `GET /api/admin/email/thread/:threadId` adds `likeable`, `office_like` and `reactions` to each email, and a reaction is listed on its email instead of as one.
 - `GET /api/admin/email/oauth/status` (admin only) adds `address`, the mailbox every email is sent from, so Reply all can leave it out. `POST /api/admin/email/send` and `/schedule` (admin only) take optional `cc` and `bcc` text; an entry that is not an address answers `400` and sends nothing.
 - `POST /api/admin/email/files` (admin only, migration `20261222182000_email_files.js`): stores one attachment (multipart `file`, 18 MB at most) in private storage and answers `201 { file: { id, name, size } }`. `/send` and `/schedule` take optional `fileIds`; a file that is gone or a total over 18 MB answers `400` and sends nothing. Scheduled emails add `files`. No link to a stored file is ever made. With `GATE_EMAIL_FILE_CLEANUP` on, a stored copy is deleted 30 days after upload unless a scheduled email still needs it.
-- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, stamp }` (admin only; `stamp` = the `box.stamp` the list came with, 409 when it changed since or the jobs were already sent), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day. No public route reads the gate or changes; nothing is sent or charged.
+- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, stamp }` (admin only; `stamp` = the `box.stamp` the list came with, 409 when it changed since or the jobs were already sent), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day with nothing waiting. For an admin `box.send` (or null) is what Send would do now: `{ jobs, left, invoices, total, to, autopay }`. `POST /api/admin/schedule/:visitId/same-day-jobs/send` with `{ stamp }` (admin only, same 409s) sends the finished jobs now: it records the request, and within seconds `linked-day-release.js` makes the invoice, charges Auto Pay when the customer has it, and sends the text and the email. The other two send and charge nothing.
 - `POST /api/admin/email/message/:id/ai-draft` (admin only, migration `20261223150000_emails_draft_message_id.js`): takes an optional `useReady: true`, which answers with the reply draft the email agent already saved in Gmail for that email when one waits, and otherwise writes a new one. The answer adds `files_in_gmail`, the names of files added to that draft in Gmail (the reply does not carry them). `GET /api/admin/email/inbox` rows and `GET /api/admin/email/message/:id` add `draft_ready` (boolean). With `GATE_EMAIL_DRAFT_CLEANUP` on, the nightly run deletes answered or 30-day-old agent drafts nobody edited from Gmail. No public route changes.
 - `POST /api/admin/email/files/video` (admin only): `{ parts, name, room }`, where `parts` are the ids of up to 20 files stored by the route above that together make one MP4 or MOV video. Joins them, makes the video fit `room` bytes (18 MB at most), deletes the parts, and answers `200` with `{ file: { id, name, size } }` or `{ error }`; the answer is kept open with spaces while it works. Ids or a room that are not valid answer `400`.
 
@@ -11788,7 +11845,8 @@ Office messages for a technician (`technicians.can_use_office_messages`, off for
 - `PUT /api/ai/admin/escalations/:id` lets a technician send `status: "resolved"` only; any other change answers `403`, and a chat about a bill or payment answers `404`.
 
 Office-only 4x tree & shrub program (`four_x`, owner 2026-12-22; `server/services/pricing-engine/retired-sale-catalog.js`, `server/routes/estimate-public.js`, `server/routes/property-lookup-v2.js`): no new public or `/:token` route, body or token change. The public quote and the Intelligence Bar still refuse it, and `light` and any 4-visit row not marked `four_x` on every tier key stay retired (409, above).
-- `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x or 9x quote never lists `four_x`.
+- `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x quote never lists `four_x`.
+- 9x tree & shrub retired (owner 2026-12-24, migration `20261224220000_tree_shrub_retire_6week.js`): no route, body or token change. `/data` no longer lists a `tree_shrub` frequency or combination keyed `enhanced`, including on a quote whose page was frozen when it was sent; the 6x price beside it is unchanged and accepts. A quote sold at 9x answers `quoteRequired` with reason `retired_tree_shrub_cadence_requote`; `/accept` and the deposit and card routes refuse it on that same quote gate, before the `retired_tree_shrub_cadence_selection` check above is reached. `/api/public/quote/calculate` answers 400 for `treeShrub.tier: "enhanced"`; a form post keyed `tree_shrub_6week` still files a quote request, never an instant price. Lawn's `enhanced` 9x is unchanged.
 - Staff only: `POST /api/admin/estimator/calculate-estimate` answers a technician who asks for `four_x` with 403 `{ error, code: 'TECH_OFFICE_ONLY_PROGRAM' }`, as the technician walk-up routes do.
 
 Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-push.js`): not public routes, listed because their router also serves the public VAPID key.
@@ -11815,6 +11873,8 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar En route (`GATE_IB_EN_ROUTE`, owner 2026-12-24): no public route changes.** `PUT /api/admin/schedule/:id/status` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for an admin. The new gate is read only by the Intelligence Bar.
 
 **Bait stations planned before an install visit (`GATE_STATION_AI_PLACEMENT`, owner 2026-12-24): no public route changes.** The new gate is read only by the 15-minute appointment tick (`server/services/station-placement.js`). No route returns a plan, and no customer page changes.
+
+**Station maps on their own photo (`GATE_STATION_AI_PLACEMENT`, owner 2026-12-24).** When AI placed a home's bait stations, the `image.url` of the station map on the service report (`GET /api/reports/:token/data`) and in `GET /api/property/station-map` is a signed link to our copy of the county aerial the stations were placed on (`station-maps/<source>/<lat>,<lng>.jpg`, public-record photo, 24 hours) and `attributionText` names the county. Every other map keeps the signed Google path. Field names, statuses and guards are unchanged, and a planned station is never in either payload: it becomes a station only when the install visit is completed. Staff only: `GET /api/admin/dispatch/:serviceId/property-map` adds `stationPlan` and `stationPhoto`, and `PUT /api/admin/dispatch/:serviceId/station-plan` saves the technician's arrangement of the plan (own current visit only, 404 otherwise; 409 `station_roster_changed` when there is no open plan). The report's `stationMap.summary` gains `installed: true` on the visit that put its bait stations in from a plan (the card then says installed, not inspected).
 
 **Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
 

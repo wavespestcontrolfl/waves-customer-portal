@@ -120,7 +120,7 @@ test('opening a saved record keeps its answers, even ones equal to the prefill',
   expect(screen.queryByText(/Filled from the staff record/)).not.toBeInTheDocument();
 });
 
-test('non-admin signing a signature agreement sees Sign this agreement, no due picker, and must tick + type full name', async () => {
+test('a technician signs an agreement: no owner or due date to pick, the box ticked and a full name typed', async () => {
   request.mockResolvedValue({
     record: {
       id: 'rec-signed', owner_id: 'hire', answers: { vehicle: 'Truck 7', agree: true, 'signed-name': 'Sample Hire' },
@@ -132,10 +132,12 @@ test('non-admin signing a signature agreement sees Sign this agreement, no due p
   const sigDetail = detail();
   sigDetail.rendered.metadata.fields = sigDetail.rendered.metadata.fields.map(f => ({ ...f, required: true }));
   render(<DocumentRecord detail={sigDetail} people={people} selfId="hire" manage={false} canWrite onSaved={onSaved} />);
-  expect(screen.getByRole('heading', { name: 'Sign this agreement' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Sign' })).toBeInTheDocument();
+  expect(screen.getByText('Your typed name is your electronic signature under Florida Statutes 668.50.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Record owner')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Next action due (Eastern)')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Save open record|Save draft/ })).not.toBeInTheDocument();
-  const submit = screen.getByRole('button', { name: 'Sign and submit agreement' });
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  const submit = screen.getByRole('button', { name: 'Sign' });
   expect(submit).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Typed name *'), { target: { value: 'Sample' } });
   fireEvent.click(screen.getByLabelText('I agree *'));
@@ -149,7 +151,7 @@ test('non-admin signing a signature agreement sees Sign this agreement, no due p
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith('Agreement signed and saved.'));
-  expect(screen.getByText(/Signed by Sample Hire/)).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Signed' })).toHaveTextContent('Sample HireNov 1, 2026, 7:05 AMPDF');
 });
 
 test('an optional signed-name field does not activate agreement mode or label a blank record Signed', () => {
@@ -164,12 +166,13 @@ test('an optional signed-name field does not activate agreement mode or label a 
     due_at: '2026-11-02T12:00:00Z', completed_at: '2026-11-01T12:05:00Z',
   }];
   render(<DocumentRecord detail={base} people={people} selfId="hire" manage={false} canWrite onSaved={() => {}} />);
-  expect(screen.getByRole('heading', { name: 'Create a record' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Record' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Complete' })).toBeInTheDocument();
   expect(screen.getByRole('option', { name: /Completed/ })).toBeInTheDocument();
   expect(screen.queryByRole('option', { name: /Signed/ })).not.toBeInTheDocument();
 });
 
-test('a historical completed signature record with a single-character name does not render a Signed agreement heading', () => {
+test('an old agreement completed with a single character for a name is shown as completed, not as signed', () => {
   const legacy = {
     id: 'rec-legacy', owner_id: 'hire', answers: { vehicle: 'Truck 7', agree: true, 'signed-name': 'x' },
     completed_steps: [], created_at: '2026-04-01T12:00:00Z', updated_at: '2026-04-01T12:00:00Z',
@@ -177,9 +180,8 @@ test('a historical completed signature record with a single-character name does 
   };
   render(<DocumentRecord detail={detail({ records: [legacy] })} people={people} selfId="hire" manage={false} canWrite onSaved={() => {}} />);
   fireEvent.change(screen.getByLabelText('Saved records'), { target: { value: 'rec-legacy' } });
-  expect(screen.getByRole('heading', { name: 'Completed record' })).toBeInTheDocument();
-  expect(screen.queryByRole('heading', { name: 'Signed agreement' })).not.toBeInTheDocument();
-  expect(screen.queryByText(/Signed by/)).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Completed' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Signed' })).not.toBeInTheDocument();
 });
 
 test('opening an admin-assigned draft clears prefilled signature and consent fields before the employee can sign', () => {
@@ -194,7 +196,7 @@ test('opening an admin-assigned draft clears prefilled signature and consent fie
   expect(screen.getByLabelText('Assigned vehicle')).toHaveValue('Truck 7');
   expect(screen.getByLabelText('Typed name *')).toHaveValue('');
   expect(screen.getByLabelText('I agree *')).not.toBeChecked();
-  expect(screen.getByRole('button', { name: 'Sign and submit agreement' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Sign' })).toBeDisabled();
 });
 
 test('an admin viewing another employee\'s completed agreement sees the saved signature and consent', () => {
@@ -208,5 +210,19 @@ test('an admin viewing another employee\'s completed agreement sees the saved si
   fireEvent.change(screen.getByLabelText('Saved records'), { target: { value: 'rec-done' } });
   expect(screen.getByLabelText('Typed name *')).toHaveValue('Sample Hire');
   expect(screen.getByLabelText('I agree *')).toBeChecked();
-  expect(screen.getByText(/Signed by Sample Hire/)).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Signed' })).toHaveTextContent('Sample Hire');
+});
+
+test('the office reads whose record each one is, the one just saved too; a technician not their own name', async () => {
+  const saved = { id: 'rec-new', owner_id: 'hire', answers: {}, completed_steps: [], created_at: '2026-12-02T15:00:00Z', updated_at: '2026-12-02T15:00:00Z', due_at: '2026-12-03T15:00:00Z', completed_at: null };
+  request.mockResolvedValue({ record: saved });
+  const choices = () => Array.from(screen.getByLabelText('Saved records').options, option => option.textContent);
+  view();
+  expect(screen.queryByLabelText('Saved records')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Record owner'), { target: { value: 'hire' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(choices()).toEqual(['New', 'Sample Hire, Open, Dec 2, 2026, 10:00 AM']));
+  cleanup();
+  render(<DocumentRecord detail={detail({ records: [{ ...saved, owner_name: 'Sample Hire' }] })} people={people} selfId="hire" manage={false} canWrite onSaved={() => {}} />);
+  expect(choices()).toEqual(['New', 'Open, Dec 2, 2026, 10:00 AM']);
 });

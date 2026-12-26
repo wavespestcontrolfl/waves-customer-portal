@@ -111,7 +111,7 @@ beforeEach(() => {
 });
 
 describe('GET /:token/data — expired estimate that can be reopened', () => {
-  test('carries the expiry, send date and self-serve flag while the first reopen is unused', async () => {
+  test('carries the expiry, send date and self-serve flag', async () => {
     const { status, body } = await get(expiredRow());
     expect(status).toBe(404);
     expect(body).toEqual({
@@ -123,27 +123,12 @@ describe('GET /:token/data — expired estimate that can be reopened', () => {
     });
   });
 
-  test('leaves out extensionSelfServe once the first reopen was granted', async () => {
-    const { body } = await get(expiredRow({ extension_auto_granted_at: '2026-10-31T12:00:00.000Z' }));
-    expect(body).toEqual({
-      error: 'Estimate not found',
-      extensionRequestEligible: true,
-      expiresAt: EXPIRED,
-      sentAt: SENT,
-    });
-    expect(Object.hasOwn(body, 'extensionSelfServe')).toBe(false);
-  });
-
-  test('leaves out extensionSelfServe after a request in the last 24 hours (the tap only tells the office)', async () => {
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-    const { body } = await get(expiredRow({ extension_requested_at: twoHoursAgo }));
+  test.each([
+    ['reopened before', { extension_auto_granted_at: '2026-10-31T12:00:00.000Z' }],
+    ['asked about in the last 24 hours', { extension_requested_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() }],
+  ])('still offers the self-serve reopen on an estimate %s', async (_label, stamps) => {
+    const { body } = await get(expiredRow(stamps));
     expect(body.extensionRequestEligible).toBe(true);
-    expect(Object.hasOwn(body, 'extensionSelfServe')).toBe(false);
-  });
-
-  test('offers the self-serve reopen again once a request is over 24 hours old', async () => {
-    const thirtyHoursAgo = new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
-    const { body } = await get(expiredRow({ extension_requested_at: thirtyHoursAgo }));
     expect(body.extensionSelfServe).toBe(true);
   });
 
@@ -217,14 +202,14 @@ describe('GET /:token/data — recording that a customer opened an expired estim
   test('tells the office the customer came back, with what the page offered them', async () => {
     await get(expiredRow(), { headers: { 'x-forwarded-for': '198.51.100.20' } });
     expect(noteExpiredReturn).toHaveBeenCalledTimes(1);
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.objectContaining({ id: 'est-expired-1' }), { offered: true, selfServe: true });
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.objectContaining({ id: 'est-expired-1' }), { offered: true });
     noteExpiredReturn.mockClear();
     await get(expiredRow({ extension_auto_granted_at: '2026-10-31T12:00:00.000Z' }));
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: true, selfServe: false });
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: true });
     noteExpiredReturn.mockClear();
     featureGates.isEnabled.mockImplementation(() => false);
     await get(expiredRow());
-    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ offered: false }));
+    expect(noteExpiredReturn).toHaveBeenCalledWith(expect.anything(), { offered: false });
   });
 
   test('a staff browser, a bot, an admin IP, a PDF render or the page refresh tells the office nothing', async () => {

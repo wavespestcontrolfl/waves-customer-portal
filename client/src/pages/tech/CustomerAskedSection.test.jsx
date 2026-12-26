@@ -6,7 +6,6 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import CustomerAskedSection from './CustomerAskedSection';
-import VisitBriefPanel from './VisitBriefPanel';
 
 afterEach(cleanup);
 
@@ -75,13 +74,5 @@ describe('CustomerAskedSection', () => {
   it('names no service on a single-service stop', () => {
     render(<CustomerAskedSection memberBits={[{ service: { id: 'a', serviceType: 'Pest Control' }, facts: { customer_asked: { items: [ITEMS[3]] } } }]} />);
     expect(screen.getByText('Booking note · Nov 20')).toBeInTheDocument();
-  });
-
-  it('shows in the Visit Brief panel from the served facts', () => {
-    const service = { id: 'svc-1', status: 'confirmed', customerName: 'Pat Sample', address: '123 Palm Ave, Bradenton, FL 34205', serviceType: 'Quarterly Pest Control' };
-    const stop = { key: 'row:svc-1', isVisit: false, services: [service], primary: service, liveCount: 1 };
-    const detail = { status: 'ready', byService: { 'svc-1': { estimate: null, brief: { brief: null, facts: { access: null, last_visit: null, customer_asked: { items: [ITEMS[3]] } } } } } };
-    render(<VisitBriefPanel stop={stop} detail={detail} request={async () => ({})} onRetry={() => {}} />);
-    expect(screen.getByTestId('visit-brief-customer-asked')).toHaveTextContent('Please text before you arrive');
   });
 });

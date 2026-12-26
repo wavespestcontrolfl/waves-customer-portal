@@ -1489,7 +1489,7 @@ function publicQuoteTreeShrubTierRejection(tier) {
   if (tier === undefined || tier === null) return null;
   if (typeof tier === 'string' && tier.trim() === '') return null;
   if (!isSellableTreeShrubTier(tier)) {
-    return 'Tree & Shrub program must be standard or enhanced.';
+    return 'Tree & Shrub program must be standard.';
   }
   return null;
 }

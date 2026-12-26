@@ -3,9 +3,9 @@
 // The found-codes bell (owner ruling 2026-10-24, "i think we should"): one
 // standing admin row for the access codes that wait on the office. A code the
 // sweep finds in a text, call or email reaches a technician only after the
-// office saves it on Customers → Gate codes, and before this nothing told
-// anyone a code was waiting. The list is the page's own "Found in messages"
-// list (listFound), so the row's count is the tab's count. The row rings when a
+// office saves it on Schedule → Gates, and before this nothing told anyone a
+// code was waiting. The list is the page's own "Codes from messages" list
+// (listFound), so the row's count is that list's count. The row rings when a
 // code joins the list, refreshes quietly when one leaves, and closes itself
 // (done) when the list is empty; a person's own done stays until a new code
 // joins. Differing codes in one neighborhood still never ring (owner ruling
@@ -21,7 +21,7 @@ const { fitAction, shortDateET, tidyName, listWords } = require('./admin-alert-n
 const CATEGORY = 'access_codes';
 const DEDUPE_KEY = 'access-codes-found';
 const AREA = 'Customers';
-// The page opens on its "Found in messages" view for this marker.
+// The page opens on Review for this marker; these codes come first there.
 const LINK = '/admin/dispatch?tab=gate-codes&view=found';
 // The newest codes the row's words name. The count, the ring check and the
 // oldest day use every waiting code, so a code that only moves into these 50
@@ -105,7 +105,7 @@ function detailOf(items, count) {
     return `- ${capitalized(kindWord(item.kind))}${life} from ${senderName(item)} (${sourceNoun(item.sourceType)}${day ? `, ${day}` : ''})${hint}`;
   });
   if (count > items.length) lines.push(`- and ${count - items.length} more`);
-  const lead = `${count === 1 ? '1 code waits' : `${count} codes wait`} on Customers → Gate codes, Found in messages. `
+  const lead = `${count === 1 ? '1 code waits' : `${count} codes wait`} on Schedule → Gates, under Review. `
     + 'A technician sees a code only after the office saves it. Save, dismiss or link each one there.';
   return [lead, ...lines].join('\n').slice(0, DETAIL_MAX_CHARS);
 }

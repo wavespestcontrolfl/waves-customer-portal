@@ -1,0 +1,6 @@
+# December 25, 2026 — Homes in no neighborhood wait under Review on Gates
+
+**Decision:** Review has a third card, "Homes to place": each home that is in no neighborhood and needs a person, with its address, one reason, and Place. Place opens a pop-up that starts with the community the county names, if it names one, and has a search for another. It says that the neighborhood's gate codes will show at this home, and its own Place button is the yes. The tab Unplaced is gone, and its old links open Review. A search on Neighborhoods also finds such a home.
+**Context:** The approved picture of Gates (December 24) has four views: Neighborhoods, Review, Missing and Entrances. Unplaced was a fifth that came and went with its count, and each home had two buttons, a sentence about the county's records and a second question box.
+**Reasoning:** Review is where the office works through what waits for a person, and a home without a neighborhood is that. The pop-up shows the pick and what follows from it before the button, so a second question adds nothing. A person still picks for every home (owner, October 26): nothing is placed by opening the pop-up.
+**Revisit if:** homes get placed in the wrong neighborhood.

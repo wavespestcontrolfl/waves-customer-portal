@@ -2323,7 +2323,7 @@ async function neighborPasses(conn, customerId, hoodId, visitHomeId) {
   return out;
 }
 
-// Every code waiting for a decision: the rows the Found in messages list
+// Every code waiting for a decision: the rows the Codes from messages list
 // (listFound) and the found-codes bell (listFoundWaiting) both read.
 function foundRows(conn) {
   return conn('customer_access_codes as a')

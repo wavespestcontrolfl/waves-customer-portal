@@ -44,6 +44,7 @@ const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
 const { getAvailableSlots, findEstimateSlots, invalidateEstimate, MAX_SLOT_HORIZON_DAYS } = require('../services/estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const slotReservation = require('../services/slot-reservation');
 // Office alert when a customer gets stuck booking, plus the search and hold records (fire-and-forget, never throws).
 const stuckAlert = require('../services/estimate-stuck-alert');
@@ -568,11 +569,13 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
 // the first service the customer picked. A one-time hold on a quote that no longer offers one-time is judged on the plan.
 function heldVisitRefusal(estimate, hold) {
   const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
-  return multiHourScheduleRefusal(estimate, {
-    serviceMode: (estimate.show_one_time_option && inferHeldReservationServiceMode(hold)) || resolveSlotServiceMode(estimate),
-    firstVisitService: hold.reservation_service_mix ? undefined : slotReservation.heldFirstVisitServiceForRow(hold),
-    browse: false,
-  });
+  const serviceMode = (estimate.show_one_time_option && inferHeldReservationServiceMode(hold)) || resolveSlotServiceMode(estimate);
+  return require('../services/same-day-fee').otherDayRefusal(estimate, serviceMode, dateOnlyString(hold.scheduled_date))
+    || multiHourScheduleRefusal(estimate, {
+      serviceMode,
+      firstVisitService: hold.reservation_service_mix ? undefined : slotReservation.heldFirstVisitServiceForRow(hold),
+      browse: false,
+    });
 }
 
 router.get('/:token/available-slots', async (req, res) => {
@@ -963,14 +966,14 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         ...slotOpts,
         // The same blocking states the checks above refuse, re-judged on the LOCKED row inside the service
         // (an estimate that turned trenching-review or contact_review after the pre-transaction read must
-        // not consume capacity).
-        // The add-on yearly limits are judged on the SELECTED slot's day (`date`), not on today.
+        // not consume capacity). The add-on yearly limits and the same-day fee are judged on the SELECTED slot's day (`date`).
         revalidateEstimate: async (row, trx, { date } = {}) => {
           // The add-on gate and the one-time-only rule are re-judged on the LOCKED row too: an estimate revised to carry an
           // add-on (or a gate turned off) after the pre-transaction read must not take a hold the accept would refuse.
           return (await lockedContactReviewRefusal(row, trx))
             || lockedAreaAddOnRuleRefusal(row, requestedServiceMode)
             || (await lockedAreaAddOnLimitRefusal(row, trx, date))
+            || require('../services/same-day-fee').otherDayRefusal(row, resolveSlotServiceMode(row, requestedServiceMode), date)
             || multiHourScheduleRefusal(row, {
               serviceMode: resolveSlotServiceMode(row, requestedServiceMode),
               selectedFrequency: slotOpts.selectedFrequency,
@@ -981,11 +984,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         },
       });
       stuckAlert.noteHoldStarted(req, estimate, { scheduledServiceId, expiresAt });
-      return res.status(201).json({
-        scheduledServiceId,
-        expiresAt,
-        slotConfirmed: { slotId },
-      });
+      return res.status(201).json({ scheduledServiceId, expiresAt, slotConfirmed: { slotId } });
     } catch (svcErr) {
       if (svcErr.code === 'INVALID_SLOT_ID') {
         return res.status(400).json({ error: 'invalid slotId format' });

@@ -28,8 +28,21 @@ const CADENCE_CONVENTION_RENAMES = [
   ['Termite Active Annual Bait Station Service', 'Annual Termite Active Bait Station Service'],
 ];
 
+/**
+ * One-off service renames after the cadence convention, [old, new]. A visit
+ * booked before the rename keeps its old label, so both names must resolve.
+ */
+const SERVICE_RENAMES = [
+  // Owner 2026-12-24, migration 20261224220000.
+  ['Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal'],
+  // Owner 2026-12-26, migration 20261226120000.
+  ['Lawn Pest Knockdown Service', 'One-Time Lawn Pest Control Service'],
+];
+
+const ALL_RENAMES = [...CADENCE_CONVENTION_RENAMES, ...SERVICE_RENAMES];
+
 const BY_LOWER = new Map();
-for (const [from, to] of CADENCE_CONVENTION_RENAMES) {
+for (const [from, to] of ALL_RENAMES) {
   BY_LOWER.set(from.toLowerCase(), to);
   BY_LOWER.set(to.toLowerCase(), from);
 }
@@ -37,6 +50,13 @@ for (const [from, to] of CADENCE_CONVENTION_RENAMES) {
 /** The other spelling of a renamed catalog service, or null. */
 function counterpartServiceName(name) {
   return BY_LOWER.get(String(name || '').trim().toLowerCase()) || null;
+}
+
+const CURRENT_BY_LOWER = new Map(ALL_RENAMES.map(([from, to]) => [from.toLowerCase(), to]));
+
+/** The name a service goes by today: a retired name becomes its new one, any other is returned as given. */
+function currentServiceName(name) {
+  return CURRENT_BY_LOWER.get(String(name || '').trim().toLowerCase()) || name;
 }
 
 /**
@@ -81,8 +101,11 @@ function legacyCatalogName(label, recurringPattern) {
 }
 
 module.exports = {
+  ALL_RENAMES,
   CADENCE_CONVENTION_RENAMES,
+  SERVICE_RENAMES,
   LEGACY_LABEL_CADENCE_NAMES,
   counterpartServiceName,
+  currentServiceName,
   legacyCatalogName,
 };

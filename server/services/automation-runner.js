@@ -20,6 +20,7 @@ const sendgrid = require('./sendgrid-mail');
 const logger = require('./logger');
 const { parseFragment } = require('parse5');
 const { wrapServiceEmail, ensureLegalTextFooter, blockPalette } = require('./email-template');
+const { PREP_TEMPLATE_BY_SEQUENCE_KEY, fillPrepButton, sequencePrepUrl } = require('./prep-email');
 const { newLeadDripStop, isNewLeadDripStep, NEW_LEAD_DRIP_STEP_IDS, NEW_LEAD_EXTENDED_STEP_IDS } = require('./new-lead-drip-stops');
 
 const ASM_UNSUBSCRIBE_URL = '<%asm_group_unsubscribe_raw_url%>';
@@ -52,6 +53,8 @@ function substitute(text, customer, { html = false } = {}) {
     .replace(/\{\{\s*first_name\s*\}\}/g, () => first)
     .replace(/\{\{\s*last_name\s*\}\}/g, () => last)
     .replace(/\{\{\s*email\s*\}\}/g, () => email)
+    // The review thank-you's town; a test send has none.
+    .replace(/\{\{\s*town\s*\}\}/g, () => value(customer.town || 'Southwest Florida'))
     .replace(/\{first_name\}/g, () => first)          // also support single-brace for parity with SMS templates
     .replace(/\{last_name\}/g, () => last);
 }
@@ -535,8 +538,8 @@ function isWholeBodyDarkAware(html) {
 }
 
 function renderAutomationStepContent({ template, htmlBody, textBody, previewText = '', customer, asmGroupId, consultationHtml = '', consultationText = '' }) {
-  const rawHtml = substitute(htmlBody || '', customer, { html: true }).replace(CONSULTATION_HTML_RE, withSeparator(consultationHtml));
-  const rawText = substitute(textBody || '', customer).replace(CONSULTATION_TEXT_RE, withSeparator(consultationText));
+  const rawHtml = fillPrepButton(substitute(htmlBody || '', customer, { html: true }), customer.prep_url, true).replace(CONSULTATION_HTML_RE, withSeparator(consultationHtml));
+  const rawText = fillPrepButton(substitute(textBody || '', customer), customer.prep_url, false).replace(CONSULTATION_TEXT_RE, withSeparator(consultationText));
   const unsubscribeUrl = asmGroupId ? ASM_UNSUBSCRIBE_URL : null;
   // Every automation renders the service chrome — "Waves Newsletter"
   // header is reserved for actual newsletter sends (owner call 2026-07-10;
@@ -676,7 +679,7 @@ async function enrollCustomer({ templateKey, customer, dbh = db, commsLockMode =
         last_name: fresh.last_name || customer.last_name || null,
       };
     }
-    return enrollCustomerLocked({ conn, templateKey, customer: enrollTarget, normalizedEmail, steps, leadId, recipientRole, estimateId });
+    return enrollCustomerLocked({ conn, templateKey, customer: enrollTarget, normalizedEmail, steps, leadId, recipientRole, estimateId, town: context.town });
   };
   if (!customer.id) return runEnrollment(dbh);
   if (dbh.isTransaction) {
@@ -737,7 +740,7 @@ async function enrollmentLeadIdFor({ templateKey, customer, normalizedEmail, con
   }
 }
 
-async function enrollCustomerLocked({ conn: dbh, templateKey, customer, normalizedEmail, steps, leadId, recipientRole = null, estimateId = null }) {
+async function enrollCustomerLocked({ conn: dbh, templateKey, customer, normalizedEmail, steps, leadId, recipientRole = null, estimateId = null, town }) {
   const existingQuery = dbh('automation_enrollments').where({ template_key: templateKey });
   if (customer.id) {
     existingQuery.where({ customer_id: customer.id });
@@ -790,13 +793,11 @@ async function enrollCustomerLocked({ conn: dbh, templateKey, customer, normaliz
   // estimate whose send started this episode, never a prior episode's. So
   // is the sequence cursor (passed_step_*): the new episode starts again at
   // the first step.
-  const stamps = {
-    ...(leadId ? { lead_id: leadId } : {}),
-    ...(recipientRole ? { recipient_role: recipientRole } : {}),
-    ...(estimateId ? { estimate_id: estimateId } : {}),
-  };
+  const stamps = Object.fromEntries(Object.entries({
+    lead_id: leadId, recipient_role: recipientRole, estimate_id: estimateId, town,
+  }).filter(([, value]) => value));
   reactivatePayload.metadata = dbh.raw(
-    "(COALESCE(automation_enrollments.metadata,'{}'::jsonb) - 'lead_id' - 'recipient_role' - 'estimate_id' - 'passed_step_order' - 'passed_step_id' - 'passed_step_ids' - 'spelling_retry_email' - 'spelling_retry_step' - 'hot_click' - 'closed_file_at') || ?::jsonb",
+    "(COALESCE(automation_enrollments.metadata,'{}'::jsonb) - 'lead_id' - 'recipient_role' - 'estimate_id' - 'town' - 'passed_step_order' - 'passed_step_id' - 'passed_step_ids' - 'spelling_retry_email' - 'spelling_retry_step' - 'hot_click' - 'closed_file_at') || ?::jsonb",
     [JSON.stringify(stamps)],
   );
   if (existing) {
@@ -979,12 +980,6 @@ async function rewindEnrollmentToStep({ enrollment, stepId, email, metadata = {}
 // visit rows (minted by the appointment tagger at enroll time) get their
 // prep_sent_at confirmed-delivery stamp — the tracker's prep link gates on
 // it. Fail-soft: a stamp hiccup never fails a step that already sent.
-const PREP_TEMPLATE_BY_SEQUENCE_KEY = Object.freeze({
-  bed_bug: 'prep.bed_bug',
-  cockroach: 'prep.cockroach',
-  flea: 'prep.flea',
-});
-
 async function stampPrepSentForSequence(enrollment, step, steps) {
   const prepKey = PREP_TEMPLATE_BY_SEQUENCE_KEY[enrollment.template_key];
   if (!prepKey || !enrollment.customer_id) return;
@@ -1367,7 +1362,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
   const personal = {
     first_name: enrollment.first_name || '',
     last_name: enrollment.last_name || '',
-    email: enrollment.email,
+    email: enrollment.email, town: enrollmentMetadata(enrollment).town, prep_url: await sequencePrepUrl(enrollment),
   };
 
   const subject = substitute(step.subject || `(${template.name})`, personal);

@@ -69,11 +69,11 @@ describe('CustomerDirectoryTable (Customers page)', () => {
 });
 
 describe('ScheduleClientSearch', () => {
-  it('at rest shows only the Waves face; a tap shows "Search" and the plus; a press outside puts them away', () => {
+  it('says "Search" at rest; a tap adds the plus; a press outside puts it away', () => {
     render(<ScheduleClientSearch onSelect={() => {}} />);
     const box = screen.getByRole('searchbox', { name: 'Search' });
     const plus = () => screen.queryByRole('button', { name: 'Add a photo' });
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Search');
     expect(plus()).not.toBeInTheDocument();
     fireEvent.focus(box);
     expect(box).toHaveAttribute('placeholder', 'Search');
@@ -81,7 +81,7 @@ describe('ScheduleClientSearch', () => {
     fireEvent.blur(box);
     fireEvent.pointerDown(document.body);
     expect(plus()).not.toBeInTheDocument();
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Search');
   });
 
   const svc = (id, customerId, customerName, extra = {}) => ({

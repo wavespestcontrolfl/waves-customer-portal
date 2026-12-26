@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { WAVES_FL_LICENSE_LINE, WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
+import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { fmtMoney, fmtMoneySigned } from '../lib/money';
 import { RATE_REVIEW_TERMS_LINE, copyAllowedInScope, guaranteeScope, serviceGuaranteeScope, withoutClaimsOutsideScope } from '@estimate-copy-claims';
 import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, retainOptInRenewalInTerms, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
@@ -723,7 +723,6 @@ export default function EstimateProposalDocument({ data, token }) {
         </div>
       ) : null}
       <FieldTitle
-        eyebrow={authoredProposal ? 'Service proposal' : 'Service estimate'}
         title={docTitle}
         subtitle={proposal?.propertyAddress || estimate.address || null}
         reference={(
@@ -857,7 +856,7 @@ export default function EstimateProposalDocument({ data, token }) {
                       ) : ''}
                     </span>
                     <span style={{ whiteSpace: 'nowrap', fontWeight: 700, color: NAVY, fontVariantNumeric: 'tabular-nums' }}>
-                      {fmtMoney(item.amount)}
+                      {item.noCharge ? 'No charge' : fmtMoney(item.amount)}
                       {item.taxable === true ? ' *' : ''}
                       {item.frequencyLabel ? (
                         <span style={{ fontWeight: 400, color: MUTED }}> {String(item.frequencyLabel).toLowerCase()}</span>
@@ -997,9 +996,9 @@ export default function EstimateProposalDocument({ data, token }) {
         )}
 
         {/* What's included */}
-        {inclusionStacks.map((stack) => (
+        {inclusionStacks.map((stack, index) => (
           <div className="doc-keep" key={stack.key} data-testid={`doc-inclusions-${stack.key}`}>
-            <SectionHeader>{stack.title}</SectionHeader>
+            {stack.title === inclusionStacks[index - 1]?.title ? null : <SectionHeader>{stack.title}</SectionHeader>}
             {stack.outcome ? (
               <p style={{ margin: '3px 0 4px', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{stack.outcome}</p>
             ) : null}
@@ -1109,10 +1108,6 @@ export default function EstimateProposalDocument({ data, token }) {
           </div>
         ) : null}
 
-        {/* Footer */}
-        <div style={{ marginTop: 16, paddingTop: 6, borderTop: `1px solid ${LINE}`, fontSize: 9.5, color: MUTED, lineHeight: 1.5 }}>
-          Thank you for considering Waves Pest Control &middot; {WAVES_FL_LICENSE_LINE}
-        </div>
     </FieldDocument>
   );
 }

@@ -144,6 +144,14 @@ describe('client/server lawn parity — callback reserve (maintenance / pressure
   });
 });
 
+describe('client/server lawn parity — reported cost', () => {
+  it.each([6, 9, 12].flatMap((visits) => [2500, 4250, 12000].map((sf) => [sf, visits])))('%i sqft at %i visits', (sf, visits) => {
+    const { costs } = client.calcLawnFloorPrice(sf, 'st_augustine', visits, { callbackReservePerVisit: 12, complexityMinutes: 15 });
+    const tier = priceLawnCare({ turfSf: sf }, { track: 'st_augustine', includeHiddenTiers: true }).tiers.find((t) => t.visits === visits);
+    expect(costs.total).toBe(tier.costFloorDetails.reportedCost.annualCost);
+  });
+});
+
 describe('client/server lawn parity — full calculateEstimate integration', () => {
   function clientLawnTier(inputs, visits) {
     const est = client.calculateEstimate(inputs);

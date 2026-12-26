@@ -553,11 +553,8 @@ describe('unit-answer fence (clarify write-back) — stamp, read, decide', () =>
     expect(triage).toContain("if (verdict === 'deny' && denyRejectsUnitEvidence(wrongFields) && resolvedRows.some((r) => r?.reason_code === 'missing_unit_number')) {");
   });
 
-  test('the extension writes carry the hold predicate: the public auto-grant claim, the guarded expiry update, and the sibling revive (codex r7 P0 on #3804)', () => {
+  test('the extension writes carry the hold predicate: the guarded expiry update and the sibling revive (codex r7 P0 on #3804)', () => {
     const fs = require('fs'); const path = require('path');
-    const pub = fs.readFileSync(path.join(__dirname, '../routes/estimate-public.js'), 'utf8');
-    const claim = pub.slice(pub.indexOf('const autoClaimed = await db(\'estimates\')'), pub.indexOf('extension_auto_granted_at: db.fn.now()'));
-    expect(claim).toContain('.whereRaw(REPRICE_PENDING_ABSENT_SQL)');
     const ext = fs.readFileSync(path.join(__dirname, '../services/estimate-extension.js'), 'utf8');
     expect(ext).toContain("const { REPRICE_PENDING_ABSENT_SQL, ADDRESS_UNVERIFIED_ABSENT_SQL, DELIVERY_CLAIM_NOT_LIVE_SQL } = require('../utils/estimate-claim-sql');");
     // Each write pinned separately: the guarded expiry update, the sibling
@@ -686,19 +683,9 @@ describe('generation fence + call-lock wiring (source pins)', () => {
     // The customer DECLINE carries the hold predicate on its UPDATE too, and its guard answers the
     // accept path's 409; the legacy SSR renderer checks the hold beside the linkage markers (codex r4 P1).
     const pub = src('../routes/estimate-public.js');
-    // decline + the five CAS whole-blob mutations (select-tier, bond, interior, service mix, preferences) + the extension auto-grant claim (r7) + the notify-only claim (r10)
+    // decline + the five CAS whole-blob mutations (select-tier, bond, interior, service mix, preferences)
     // + the accept-card phone save (PUT /:token/contact-phone, owner 2026-10-04): it writes the estimate's phone, so a held row refuses it too.
-    expect((pub.match(/\.whereRaw\(REPRICE_PENDING_ABSENT_SQL\)/g) || []).length).toBe(9);
-    // A zero-row notify-only claim re-reads and answers the generic 404 for a held row — never a 201 that pages the office (codex r10 P0).
-    // The claim itself now rides the group lock + fixed-hold recheck in
-    // claimNotifyOnlyExtensionRequest (GH codex P1 r5 on #4309); the held-row
-    // re-read still follows a zero-row claim at the call site.
-    // …and, since #4667 r23, the county-roll address block rides the same
-    // write: the extension claim reasserts BOTH holds.
-    expect(pub).toContain(".whereRaw(REPRICE_PENDING_ABSENT_SQL)\n      // …and the county-roll address block (codex #4667 r23 P1).\n      .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)\n      .update({ extension_requested_at: trx.fn.now() });");
-    const notifyClaimAt = pub.indexOf("const { claimed, blocked } = await claimNotifyOnlyExtensionRequest(estimate.id, DEDUPE_OPEN);");
-    expect(notifyClaimAt).toBeGreaterThan(-1);
-    expect(pub.slice(notifyClaimAt, notifyClaimAt + 500)).toContain("if (!fresh || estimateOffCustomerSurface(fresh)) {\n        return res.status(404).json({ error: 'Estimate not found' });");
+    expect((pub.match(/\.whereRaw\(REPRICE_PENDING_ABSENT_SQL\)/g) || []).length).toBe(7);
     expect(pub).toContain("return { ok: false, status: 409, error: 'This estimate is being re-priced — please try again in a few minutes' };");
     // The accept preflight answers the documented re-price 409 BEFORE the generic accept-active refusal (codex r6 P0).
     const acceptRepriceAt = pub.indexOf("return res.status(409).json({ error: 'This estimate is being re-priced — please try again in a few minutes' });");

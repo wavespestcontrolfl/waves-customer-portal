@@ -62,7 +62,7 @@ jest.mock('../services/visual-service-notes', () => ({
 
 const db = require('../models/db');
 const adminEstimatesRouter = require('../routes/admin-estimates');
-const { lastCalledAtByEstimateId, callLogPhoneFor, CUSTOMER_ANSWERED_SQL, estimateListQuery } = require('../services/estimate-call-list');
+const { lastCalledAtByEstimateId, callLogPhoneFor, CUSTOMER_ANSWERED_SQL, estimateListQuery, leadByEstimateId } = require('../services/estimate-call-list');
 const { extendEstimate } = require('../services/estimate-extension');
 
 function routeHandler(router, path, method) {
@@ -186,8 +186,8 @@ describe('revive clears a staff loss reason', () => {
       status: 'viewed', disposition: null, disposition_source: null, disposition_at: null, disposition_note: null,
       competitor_name: null, competitor_price: null, decline_reason: null,
     });
-    // The locked read carries the loss columns the verdict needs.
-    expect(q.first).toHaveBeenCalledWith('estimate_data', 'disposition', 'disposition_source');
+    // The locked read carries the columns the loss and still-expired verdicts need.
+    expect(q.first).toHaveBeenCalledWith('status', 'expires_at', 'updated_at', 'archived_at', 'price_locked_at', 'pricing_authority', 'estimate_data', 'disposition', 'disposition_source');
   });
 
   test('a Pick reason saved after the snapshot (seen only on the locked row) is still cleared', async () => {
@@ -289,6 +289,26 @@ describe('lastCalledAt (one batched read)', () => {
 });
 
 // The list route's row selection, shared with the 9 AM Call today push (estimate-call-today-push.js).
+describe('leadByEstimateId (the person an estimate belongs to in Quotes)', () => {
+  test('one read; a lead still being worked comes before a newer closed one; a deleted lead is not read', async () => {
+    const calls = [];
+    const q = {};
+    for (const name of ['whereIn', 'whereNull', 'select']) q[name] = (...args) => { calls.push([name, ...args]); return q; };
+    q.orderBy = async () => [
+      { id: 'l-lost', estimate_id: 'e1', status: 'lost' },
+      { id: 'l-open', estimate_id: 'e1', status: 'contacted' },
+      { id: 'l-won', estimate_id: 'e2', status: 'won' },
+    ];
+    const database = jest.fn(() => q);
+    const leads = await leadByEstimateId(database, ['e1', 'e2', 'e3']);
+    expect(Object.fromEntries(leads)).toEqual({ e1: { leadId: 'l-open', leadStatus: 'contacted' }, e2: { leadId: 'l-won', leadStatus: 'won' } });
+    expect(database).toHaveBeenCalledTimes(1);
+    expect(calls).toContainEqual(['whereNull', 'deleted_at']);
+    expect((await leadByEstimateId(database, [])).size).toBe(0);
+    expect(database).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('estimateListQuery', () => {
   const recorder = () => {
     const calls = [];

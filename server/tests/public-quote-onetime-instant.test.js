@@ -64,7 +64,7 @@ describe('lawn pest knockdown as a keyed public quote', () => {
     const keyed = (bodyServices) => generateEstimate({
       ...BASE_PROPERTY,
       services: mergeKeyedRequestOptions(quoteServicesForKey('lawn_pest_knockdown'), bodyServices),
-    }).lineItems.find((l) => l.name === 'Lawn Pest Knockdown Service');
+    }).lineItems.find((l) => l.name === 'One-Time Lawn Pest Control Service');
     expect(keyed({}).track).toBe('st_augustine');
     expect(keyed({ lawn: { track: 'bahia' } }).track).toBe('bahia');
     expect(keyed({ lawn: { track: 'bahia' } }).requiresManualReview).toBeFalsy();
@@ -72,7 +72,7 @@ describe('lawn pest knockdown as a keyed public quote', () => {
   test('a lot-only lookup routes it to review instead of pricing a lot-derived guess', () => {
     const { estimatedTurfSf, ...lotOnly } = BASE_PROPERTY;
     const line = generateEstimate({ ...lotOnly, services: quoteServicesForKey('lawn_pest_knockdown') })
-      .lineItems.find((l) => l.name === 'Lawn Pest Knockdown Service');
+      .lineItems.find((l) => l.name === 'One-Time Lawn Pest Control Service');
     expect(line.requiresManualReview).toBe(true);
   });
 });

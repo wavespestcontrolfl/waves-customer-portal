@@ -52,7 +52,7 @@ describe('Newsletter subscriber dialogs', () => {
     render(<SubscribersView />);
 
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     let dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), {
       target: { value: 'new@example.com' },
@@ -60,12 +60,12 @@ describe('Newsletter subscriber dialogs', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(fetchMock.mock.calls.some(([, options = {}]) => options.method === 'POST')).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), {
       target: { value: 'new@example.com' },
     });
-    const addButton = within(dialog).getByRole('button', { name: 'Add subscriber' });
+    const addButton = within(dialog).getByRole('button', { name: 'Add' });
     expect(addButton).toHaveAttribute('type', 'submit');
     fireEvent.submit(addButton.closest('form'));
     fireEvent.click(addButton);
@@ -94,7 +94,7 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', fetchMock);
     const posts = () => fetchMock.mock.calls.filter(([, options = {}]) => options.method === 'POST').map(([, options]) => JSON.parse(options.body));
     const openWith = async (email) => {
-      fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
       const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
       fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: email } });
       return dialog;
@@ -103,18 +103,18 @@ describe('Newsletter subscriber dialogs', () => {
     await screen.findByText('reader@example.com');
 
     const dialog = await openWith('gone@example.com');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('gone@example.com unsubscribed on Mar 4, 2030. Add them again only if they asked.');
     expect(posts()).toEqual([{ email: 'gone@example.com' }]);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Resubscribe' }));
     expect(await screen.findByText('gone@example.com is subscribed again.')).toBeInTheDocument();
     expect(posts()[1]).toEqual({ email: 'gone@example.com', confirmResubscribe: true });
 
-    fireEvent.click(within(await openWith('reader@example.com')).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(await openWith('reader@example.com')).getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('reader@example.com is already subscribed.')).toBeInTheDocument();
 
     const paused = await openWith('quiet@example.com');
-    fireEvent.click(within(paused).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(paused).getByRole('button', { name: 'Add' }));
     expect(await within(paused).findByRole('alert')).toHaveTextContent('Not added: quiet@example.com was paused for not opening.');
     expect(posts()[3]).toEqual({ email: 'quiet@example.com' });
   });
@@ -127,12 +127,12 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', vi.fn((url, options = {}) => Promise.resolve(options.method === 'POST' ? answers.shift() : subscriberList())));
     render(<SubscribersView />);
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: 'not-an-address' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter a valid email address.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('Could not add this address. Try again.'));
   });
 
@@ -145,16 +145,16 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<SubscribersView />);
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Subscriber' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     const box = within(dialog).getByLabelText(/Email address/);
     fireEvent.change(box, { target: { value: 'gone@example.com' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('gone@example.com unsubscribed. Add them again only if they asked.');
 
     fireEvent.change(box, { target: { value: 'other@example.com' } });
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Add subscriber' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('Added other@example.com.')).toBeInTheDocument();
     const second = fetchMock.mock.calls.filter(([, options = {}]) => options.method === 'POST')[1][1];
     expect(JSON.parse(second.body)).toEqual({ email: 'other@example.com' });
@@ -339,7 +339,101 @@ describe('Newsletter subscriber list reads', () => {
     ...subscriber, id: `active-${i}`, email: `active-${i}@example.invalid`,
   }));
 
-  it('discards a Load more page that belongs to the previous filter', async () => {
+  const listReads = (fetchMock) => fetchMock.mock.calls
+    .filter(([url, o = {}]) => !o.method && String(url).includes('/subscribers?'))
+    .map(([url]) => new URL(String(url), 'http://portal.invalid').searchParams);
+
+  it('lists active subscribers when nothing is typed, and searches everyone when something is', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(subscriberList()));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    expect(listReads(fetchMock).at(-1).get('status')).toBe('active');
+    expect(listReads(fetchMock).at(-1).has('q')).toBe(false);
+
+    // A typed state word is read by the server, so no state is sent beside it.
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search subscribers' }), { target: { value: ' pending ' } });
+    await waitFor(() => expect(listReads(fetchMock).at(-1).get('q')).toBe('pending'));
+    expect(listReads(fetchMock).at(-1).has('status')).toBe(false);
+
+    // Only spaces is nothing typed.
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  ' } });
+    await waitFor(() => expect(listReads(fetchMock).at(-1).get('status')).toBe('active'));
+    expect(listReads(fetchMock).at(-1).has('q')).toBe(false);
+  });
+
+  it('has no heading, paragraph or row of state buttons, and draws the counts as one bar', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({
+      subscribers: [subscriber],
+      counts: { active: 630, pending: 582, unsubscribed: 42, bounced: 3, all: 1260 },
+    }))));
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+    const part = (text) => screen.getByText((_, el) => el.tagName === 'LI' && el.textContent.replace(/\s+/g, ' ').trim() === text);
+    ['Active 630', 'Pending 582', 'Unsubscribed 42', 'Other 6'].forEach((text) => expect(part(text)).toBeInTheDocument());
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Active|Pending|Unsubscribed|Bounced|All)/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Add', 'Import', 'Export', 'Unsubscribe']);
+    expect(screen.getByRole('searchbox')).not.toHaveAttribute('placeholder');
+  });
+
+  it('says who, from where and since when in plain words, and marks only what needs a look', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({
+      subscribers: [
+        // 03:00 UTC on Jan 2 is still Jan 1 in Florida.
+        { ...subscriber, id: 'a', email: 'avery@example.invalid', first_name: 'Avery', last_name: 'Example', source: 'astro-website', subscribed_at: '2030-01-02T03:00:00.000Z' },
+        { ...subscriber, id: 'b', email: 'blake@example.invalid', status: 'unsubscribed', source: 'beehiiv_migration_orphan' },
+        { ...subscriber, id: 'c', email: 'casey@example.invalid', status: 'pending', source: 'new_source_word', bounce_count: 2, customer_id: 'customer-1' },
+      ],
+      counts: { active: 1, pending: 1, unsubscribed: 1, all: 3 },
+    }))));
+    render(<SubscribersView />);
+    const row = async (email) => (await screen.findByText(email)).closest('li');
+
+    const avery = await row('avery@example.invalid');
+    expect(avery).toHaveTextContent('Avery Example · Website · Jan 1, 2030');
+    expect(within(avery).getByRole('button', { name: 'Unsubscribe' })).toBeInTheDocument();
+    expect(avery).not.toHaveTextContent(/Active|Customer|bounce/);
+
+    const blake = await row('blake@example.invalid');
+    expect(blake).toHaveTextContent('Unsubscribed');
+    expect(blake).toHaveTextContent('Beehiiv · Jan 2, 2030');
+    expect(within(blake).queryByRole('button')).not.toBeInTheDocument();
+
+    const casey = await row('casey@example.invalid');
+    ['Pending', '2 bounces', 'New source word · Jan 2, 2030'].forEach((text) => expect(casey).toHaveTextContent(text));
+    // Most active subscribers are customers: that is not a mark.
+    expect(casey).not.toHaveTextContent('Customer');
+    expect(within(casey).queryByRole('button')).not.toBeInTheDocument();
+    // The stored words and the old labels are not printed.
+    expect(document.body).not.toHaveTextContent(/astro-website|beehiiv_migration|new_source_word|Source:|Joined/);
+  });
+
+  it('exports the list that is on screen: active when nothing is typed, the search when something is', async () => {
+    const exported = [];
+    const fetchMock = vi.fn((url) => {
+      if (String(url).includes('/subscribers.csv')) {
+        exported.push(String(url).split('?')[1]);
+        return Promise.resolve({ ok: true, status: 200, text: async () => 'email' });
+      }
+      return Promise.resolve(subscriberList());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    URL.createObjectURL = vi.fn(() => 'blob:synthetic');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<SubscribersView />);
+    await screen.findByText('reader@example.com');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(exported).toEqual(['status=active']));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unsubscribed' } });
+    await waitFor(() => expect(listReads(fetchMock).at(-1).get('q')).toBe('unsubscribed'));
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(exported).toEqual(['status=active', 'q=unsubscribed']));
+  });
+
+  it('discards a Load page that belongs to the previous search', async () => {
     let finishOldPage;
     const fetchMock = vi.fn((url, options = {}) => {
       const qs = new URL(String(url), 'http://portal.invalid').searchParams;
@@ -349,7 +443,7 @@ describe('Newsletter subscriber list reads', () => {
           options.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
         });
       }
-      if (qs.get('status') === 'pending') {
+      if (qs.get('q') === 'pending') {
         return Promise.resolve(response({
           subscribers: [{ ...subscriber, id: 'pending-1', email: 'pending@example.invalid', status: 'pending' }],
           counts: { active: 101, pending: 1 },
@@ -360,9 +454,9 @@ describe('Newsletter subscriber list reads', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<SubscribersView />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load 100 more' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
     await waitFor(() => expect(finishOldPage).toBeTypeOf('function'));
-    fireEvent.click(screen.getByRole('button', { name: /^Pending/ }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pending' } });
     await screen.findByText('pending@example.invalid');
     // The old page's request was aborted; even a late answer adds nothing.
     finishOldPage(response({
@@ -372,7 +466,7 @@ describe('Newsletter subscriber list reads', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByText('stale-active@example.invalid')).not.toBeInTheDocument();
     expect(screen.getByText('pending@example.invalid')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Load 100 more' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load' })).not.toBeInTheDocument();
   });
 
   it('shows a failed list read as an error with retry, not as an empty filter', async () => {
@@ -387,7 +481,7 @@ describe('Newsletter subscriber list reads', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Subscribers could not be loaded.');
     expect(document.body).not.toHaveTextContent('Synthetic outage');
-    expect(screen.queryByText('No subscribers in this filter.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No subscribers found.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('reader@example.com');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -403,14 +497,14 @@ describe('Newsletter subscriber list reads', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<SubscribersView />);
     await screen.findByText('active-0@example.invalid');
-    expect(screen.getByRole('button', { name: 'Load 100 more' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'smith' } });
     await waitFor(() => expect(finishSearch).toBeTypeOf('function'));
     expect(screen.getByText('active-0@example.invalid')).toBeInTheDocument();
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     // A page of the old list must not be added while the new one is on its way.
-    expect(screen.queryByRole('button', { name: 'Load 100 more' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load' })).not.toBeInTheDocument();
 
     finishSearch(response({
       subscribers: [{ ...subscriber, id: 'smith-1', email: 'smith@example.invalid' }],

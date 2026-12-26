@@ -310,9 +310,25 @@ const STREET_TYPE_WORDS = [
   'court', 'ct', 'circle', 'cir', 'way', 'place', 'pl', 'terrace', 'ter', 'trail', 'trl',
   'parkway', 'pkwy', 'highway', 'hwy', 'loop', 'lp',
 ];
-function withoutStateNamedStreets(base, tok) {
-  return base.replace(new RegExp(`\\b${tok.replace(/ /g, '\\s+')}\\s+(?:${STREET_TYPE_WORDS.join('|')})\\b`, 'gi'), ' ');
-}
+// Every state name and code with its patterns, built once: findState runs for each address on lists of thousands
+// (customer-dedupe.js sameAddressEdges), and building about 150 patterns per address blocked the server for 2 seconds.
+const STATE_MATCHERS = STATE_TOKENS.map((token) => {
+  const tok = escapeRegExp(token);
+  if (token.length > 2) {
+    return {
+      token,
+      namedStreet: new RegExp(`\\b${tok.replace(/ /g, '\\s+')}\\s+(?:${STREET_TYPE_WORDS.join('|')})\\b`, 'gi'),
+      fullName: new RegExp(`\\b(${tok})\\b`, 'i'),
+    };
+  }
+  if (!FILLER_STATE_CODES.has(token)) return { token, codes: [new RegExp(`\\b(${tok})\\b`, 'i')] };
+  // Case-sensitive on purpose: the code may be in any case ("Id"),
+  // but the preceding locality must actually be capitalized.
+  const addressTail = new RegExp(
+    `(?:^|${SEGMENT_PUNCTUATION.source}\\s*|(?:^|\\s)[A-Z][A-Za-z]*\\s+)(${anyCase(token)})(?=\\s*${SEGMENT_PUNCTUATION.source}?\\s*(?:$|\\d{5}(?:-\\d{4})?\\b))`,
+  );
+  return { token, codes: FILLER_CODES_UPPERCASE_AMBIGUOUS.has(token) ? [addressTail] : [new RegExp(`\\b(${tok})\\b`), addressTail] };
+});
 function findState(value) {
   // Country first, before any punctuation rewrite ("U.S.A." must still
   // match its own dotted form — codex r5 P1).
@@ -322,21 +338,14 @@ function findState(value) {
   // North Carolina); codes see the punctuation, which marks segment starts.
   const plainOf = (text) => text.replace(/[.,;:!?]/g, ' ').replace(/\s+/g, ' ').trim();
   const segmented = base.replace(/\s*([.,;:!?])\s*/g, '$1 ').trim();
-  for (const token of STATE_TOKENS) {
-    const tok = escapeRegExp(token);
+  const plainBase = plainOf(base);
+  for (const { token, namedStreet, fullName, codes } of STATE_MATCHERS) {
     let match = null;
-    if (token.length > 2) {
-      match = plainOf(withoutStateNamedStreets(base, tok)).match(new RegExp(`\\b(${tok})\\b`, 'i'));
-    } else if (!FILLER_STATE_CODES.has(token)) {
-      match = segmented.match(new RegExp(`\\b(${tok})\\b`, 'i'));
+    if (fullName) {
+      const withoutStreets = base.replace(namedStreet, ' ');
+      match = (withoutStreets === base ? plainBase : plainOf(withoutStreets)).match(fullName);
     } else {
-      match = (!FILLER_CODES_UPPERCASE_AMBIGUOUS.has(token) && segmented.match(new RegExp(`\\b(${tok})\\b`)))
-        // Case-sensitive on purpose: the code may be in any case ("Id"),
-        // but the preceding locality must actually be capitalized.
-        || segmented.match(new RegExp(
-          `(?:^|${SEGMENT_PUNCTUATION.source}\\s*|(?:^|\\s)[A-Z][A-Za-z]*\\s+)(${anyCase(token)})(?=\\s*${SEGMENT_PUNCTUATION.source}?\\s*(?:$|\\d{5}(?:-\\d{4})?\\b))`,
-        ))
-        || null;
+      for (const code of codes) match = match || segmented.match(code);
     }
     if (match) return { raw: match[1], state: normalizeState(token) };
   }

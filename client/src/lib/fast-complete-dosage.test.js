@@ -10,6 +10,13 @@ import {
 } from './fast-complete-dosage';
 
 describe('suggestedSpecialtyDose', () => {
+  it('computes a mosquito plan’s single product at a gallon per 1,000 sq ft, and nothing on a visit with no spray', () => {
+    const dose = (name, mix) => suggestedSpecialtyDose({ name }, { programKey: 'mosquito', dosageHints: { mosquitoAreaSqft: 1600, mosquitoAreaEstimated: true, mix }, propertySizedAutofill: true });
+    expect(dose('LESCO Crosscheck Plus', 'bifenthrin')).toEqual({ amount: '1.6', unit: 'fl_oz', label: '~1.6 gal · 1,600 sq ft (Estimated)' });
+    expect(dose('Suspend Polyzone', 'polyzone')).toMatchObject({ amount: '1.2' });
+    expect([dose('Tekko Pro IGR', 'polyzone'), dose('Suspend Polyzone', 'none'), dose('LESCO Crosscheck Plus', 'callback')]).toEqual([null, null, null]);
+  });
+
   it('computes Mosquito Polyzone (1.1 fl oz/gal) and Tekko Pro (1.0 fl oz/gal) from reviewed or Estimated area', () => {
     const reviewed = { mosquitoAreaSqft: 3000, mosquitoAreaEstimated: false };
     expect(suggestedSpecialtyDose({ name: 'Suspend Polyzone' }, { programKey: 'mosquito', dosageHints: reviewed }))
@@ -91,15 +98,15 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
   });
 
   const mix = [
-    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.292', amountUnit: 'fl_oz' },
+    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz' },
     { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '1.25', amountUnit: 'fl_oz' },
   ];
 
   it('gives Taurus and Crosscheck their own tanks, sized by the feet around the home', () => {
     const hints = { homeSqft: 2500, linearFtPerimeter: 265 };
     const sized = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: hints });
-    expect(sized[0]).toMatchObject({ totalAmount: '0.292', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
-    expect(sized[1]).toMatchObject({ totalAmount: '1.4', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
+    expect(sized[0]).toMatchObject({ totalAmount: '0.3', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(sized[1]).toMatchObject({ totalAmount: '1.406', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
     expect(productSizingBadge({ houseMix: true, rows: sized, dosageHints: hints })).toEqual({
       text: 'Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 2,500 sq ft · 265 ft around',
       tank: 'Taurus ¾ gal, then Crosscheck 2¼ gal', size: 'Home 2,500 sq ft · 265 ft around', unknown: false,
@@ -127,14 +134,14 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     expect(tapped.s1).not.toHaveProperty('rateInput');
     expect(pestGallonsPatches(rows, 'crosscheck', { sprayedGallons: '', gallonsOther: true }).c1.totalAmount).toBe('1.25');
     const stronger = rows.map((row) => (row.productId === 't1' ? { ...row, rateInput: '0.8', rateUnitOverride: 'fl_oz/gal', rateAutoSized: false } : row));
-    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.792', amountUnit: 'fl_oz', amountPicked: true });
+    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.8', amountUnit: 'fl_oz', amountPicked: true });
     for (const amountUnit of ['fl_oz', 'tsp']) {
       const small = rows.map((row) => ({ ...row, amountUnit }));
-      expect(Number(pestGallonsPatches(small, 'crosscheck', { sprayedGallons: 0.25 }).s1.totalAmount)).toBeCloseTo(amountUnit === 'tsp' ? 0.096 : 0.016, 2);
+      expect(Number(pestGallonsPatches(small, 'crosscheck', { sprayedGallons: 0.25 }).s1.totalAmount)).toBeCloseTo(amountUnit === 'tsp' ? 0.09 : 0.015, 2);
     }
     // A rate typed in bare oz is no strength per gallon: the known one stands, with its unit.
     const bare = stronger.map((row) => ({ ...row, rateUnitOverride: null }));
-    expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '0.792', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '0.8', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
     // Switched off when the gallons are tapped, it comes back on with them.
     const off = rows.map((row) => (row.productId === 's1' ? { ...row, active: false } : row));
     expect(pestGallonsPatches(off, 'crosscheck', { sprayedGallons: 4 }).s1).toMatchObject({ sprayedGallons: 4, totalAmount: '0.25' });

@@ -7,8 +7,7 @@ import { staffProfileFrom, useStaffContext, usesOfficeMessages } from "./useStaf
 // only 403.
 //
 // The profile is the SERVER-returned one the shell hands down through its
-// Outlet context: the admin shell as `user`, the Today workspace
-// (TechFieldShell) as `staffProfile` with the role also in `techRole`. Outside
+// Outlet context as `user`. Outside
 // the shell (a unit test) it is unknown and this returns true: callers that
 // always render for a technician pass their own explicit flag instead.
 export function useCanAccessCalls() {

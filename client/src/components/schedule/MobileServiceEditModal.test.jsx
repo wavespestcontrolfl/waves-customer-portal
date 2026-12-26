@@ -115,27 +115,26 @@ describe('MobileServiceEditModal save payload', () => {
 
   describe('auto-dispatch lock box', () => {
     const OCCURRENCE = { ...SERVICE, isRecurring: true, recurringParentId: 'parent-1', autoDispatchLocked: true };
-    const LABEL = 'Keep auto-dispatch off this visit';
     const saveBody = () => JSON.parse(fetch.mock.calls.find(([url]) => String(url).endsWith('/update-details'))[1].body);
 
     it('shows the box for recurring occurrences, plan first visits, and one-time visits, and hides it for booster-month rows', () => {
       const view = render(<MobileServiceEditModal desktopVisible service={OCCURRENCE} onClose={vi.fn()} onSaved={vi.fn()} />);
-      expect(screen.getByLabelText(new RegExp(LABEL))).toBeChecked();
+      expect(screen.getByRole('switch', { name: 'Lock from auto-dispatch' })).toBeChecked();
       view.unmount();
       const parentView = render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, isRecurring: true, recurringParentId: null, autoDispatchLocked: false }} onClose={vi.fn()} onSaved={vi.fn()} />);
-      expect(screen.getByLabelText(new RegExp(LABEL))).not.toBeChecked();
+      expect(screen.getByRole('switch', { name: 'Lock from auto-dispatch' })).not.toBeChecked();
       parentView.unmount();
       const oneTimeView = render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, isRecurring: false, recurringParentId: null, autoDispatchLocked: true }} onClose={vi.fn()} onSaved={vi.fn()} />);
-      expect(screen.getByLabelText(new RegExp(LABEL))).toBeChecked();
+      expect(screen.getByRole('switch', { name: 'Lock from auto-dispatch' })).toBeChecked();
       oneTimeView.unmount();
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, isRecurring: false, recurringParentId: 'parent-1' }} onClose={vi.fn()} onSaved={vi.fn()} />);
-      expect(screen.queryByText(LABEL)).not.toBeInTheDocument();
+      expect(screen.queryByRole('switch', { name: 'Lock from auto-dispatch' })).not.toBeInTheDocument();
     });
 
     it('a cleared box rides the one save: the new value and the value the form opened with', async () => {
       const onSaved = vi.fn();
       render(<MobileServiceEditModal desktopVisible service={OCCURRENCE} onClose={vi.fn()} onSaved={onSaved} />);
-      fireEvent.click(screen.getByLabelText(new RegExp(LABEL)));
+      fireEvent.click(screen.getByRole('switch', { name: 'Lock from auto-dispatch' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(saveBody()).toMatchObject({ autoDispatchLocked: false, autoDispatchLockedWas: true });
@@ -145,26 +144,19 @@ describe('MobileServiceEditModal save payload', () => {
     it('an untouched box sends the same value twice, which the server reads as no decision', async () => {
       const onSaved = vi.fn();
       render(<MobileServiceEditModal desktopVisible service={OCCURRENCE} onClose={vi.fn()} onSaved={onSaved} />);
-      expect(screen.getByText('Auto-dispatch will not move this visit. Use this for a promised day or special coordination when no exact time was asked.')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(saveBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true });
     });
 
-    it('when customerAskedTime is true on a timed visit, shows the covered note instead of a duplicate checkbox and preserves the stored lock state on save', async () => {
+    it('an asked time shows On; Off releases it', async () => {
       const onSaved = vi.fn();
-      render(<MobileServiceEditModal desktopVisible service={{ ...OCCURRENCE, windowStart: '08:00', customerAskedTime: true }} onClose={vi.fn()} onSaved={onSaved} />);
-      expect(screen.getByTestId('auto-dispatch-covered-note')).toHaveTextContent('Auto-dispatch is already off because the customer asked for this time.');
-      expect(screen.queryByLabelText(new RegExp(LABEL))).not.toBeInTheDocument();
+      render(<MobileServiceEditModal desktopVisible service={{ ...OCCURRENCE, autoDispatchLocked: false, windowStart: '08:00', customerAskedTime: true }} onClose={vi.fn()} onSaved={onSaved} />);
+      expect(screen.getByRole('switch', { name: 'Lock from auto-dispatch' })).toBeChecked();
+      fireEvent.click(screen.getByRole('switch', { name: 'Lock from auto-dispatch' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
-      expect(saveBody()).toMatchObject({ autoDispatchLocked: true, autoDispatchLockedWas: true });
-    });
-
-    it('when customerAskedTime is true on a windowless visit, keeps the manual lock checkbox visible', () => {
-      render(<MobileServiceEditModal desktopVisible service={{ ...OCCURRENCE, windowStart: '', autoDispatchLocked: false, customerAskedTime: true }} onClose={vi.fn()} onSaved={vi.fn()} />);
-      expect(screen.queryByTestId('auto-dispatch-covered-note')).not.toBeInTheDocument();
-      expect(screen.getByLabelText(new RegExp(LABEL))).not.toBeChecked();
+      expect(saveBody()).toMatchObject({ autoDispatchLocked: false, autoDispatchLockedWas: false, releaseAskedTime: true });
     });
   });
 

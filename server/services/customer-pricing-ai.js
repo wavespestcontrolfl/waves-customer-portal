@@ -221,17 +221,12 @@ function variantsForService(serviceKey, prompt = '', generic = false) {
     return generic ? all.slice(1) : all;
   }
   if (serviceKey === 'tree_shrub') {
-    // 6-visit Standard is the mandated default; Enhanced (9x, un-retired
-    // 2026-07-24) is the every-6-weeks upsell — offered, never recommended.
-    // Premium (12x) stays retired. Light (4x/quarterly) is likewise retired
-    // for new sales as of 2026-09-24 (owner directive: "remove quarterly
-    // tree and shrub care from the estimates and services") — dropped from
-    // this ladder entirely, never offered under any label.
-    const all = [
+    // 6 visits is the only program offered here. 9x (owner 2026-12-24), Light 4x
+    // (owner 2026-09-24) and Premium 12x are retired; the office's own 4-visit
+    // program (four_x) is quoted by staff, never by this assistant.
+    return [
       { id: 'tree-standard', serviceKey, label: 'Standard tree & shrub care', tier: 'standard', cadence: '6 visits/year' },
-      { id: 'tree-enhanced', serviceKey, label: 'Enhanced tree & shrub care', tier: 'enhanced', cadence: '9 visits/year' },
     ];
-    return generic ? all.slice(0, 1) : all;
   }
   if (serviceKey === 'termite') {
     // ONE variant (owner 2026-07-28): the Premier tier is retired and the

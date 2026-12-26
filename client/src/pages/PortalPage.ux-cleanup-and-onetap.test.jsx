@@ -207,7 +207,7 @@ describe('Item 1: Learn removal, top Ask Waves AI bar removal, floating pill rem
     expect(within(sheet).getByRole('button', { name: 'Ask Waves AI' })).toBeInTheDocument();
   });
 
-  it('collapses the duplicate Visits header card while keeping Request Visit in the primary Visits header', async () => {
+  it('collapses the duplicate Visits header card while keeping Request a visit in the primary Visits header', async () => {
     const onRequestVisit = vi.fn();
     render(
       <VisitsTab
@@ -221,7 +221,7 @@ describe('Item 1: Learn removal, top Ask Waves AI bar removal, floating pill rem
     expect(await screen.findByRole('heading', { name: 'Visits' })).toBeInTheDocument();
     expect(screen.queryByText('Schedule status')).toBeNull();
     expect(screen.queryByText(/Appointment timing, confirmation status/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Request Visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Request a visit' }));
     expect(onRequestVisit).toHaveBeenCalledTimes(1);
   });
 
@@ -280,7 +280,7 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     api.oneTapRelease.mockResolvedValue({ released: true });
 
     const view = render(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(await screen.findByRole('dialog', { name: /Add Lawn Care/ })).toBeInTheDocument();
 
     biometricState.locked = true;
@@ -377,20 +377,18 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     }
   });
 
-  it('shows Plan billing / Per application fallback when billing_mode is null and monthlyRate <= 0', async () => {
+  it('shows the after-each-application line when billing_mode is null and monthlyRate <= 0', async () => {
     const perAppCustomer = { ...baseCustomer, monthlyRate: 0 };
     api.getAutopay.mockResolvedValue({ state: 'disabled', billing_mode: null, non_monthly_billing: false });
 
     const dash = render(<DashboardTab customer={perAppCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Plan billing')).toBeInTheDocument();
-    expect(screen.getByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).toBeNull();
+    expect(await screen.findByText('Billed after each application')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).toBeNull();
     dash.unmount();
 
     render(<BillingTab customer={perAppCustomer} />);
-    expect(await screen.findByText('Plan billing')).toBeInTheDocument();
-    expect(screen.getByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly plan')).toBeNull();
+    await screen.findByRole('heading', { name: 'Payments' });
+    expect(screen.queryByText(/ a month$/)).toBeNull();
   });
 
   it('skips ServiceTracker weather/prefs when tracker is null and pauses polling when hidden or biometricLocked', async () => {
@@ -456,7 +454,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     const refreshCustomer = vi.fn().mockResolvedValue(baseCustomer);
 
     render(<DashboardTab customer={baseCustomer} refreshCustomer={refreshCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     await screen.findByText(/held for 15 minutes/);
@@ -470,18 +468,18 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     await waitFor(() => expect(api.getAutopay).toHaveBeenCalledTimes(2));
   });
 
-  it('MyPlanTab lifts Add to your plan above Included Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
+  it('MyPlanTab lifts Add to your plan above Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
     api.oneTapOffers
       .mockResolvedValueOnce({ offers: [PLAN_OFFER_RAW] })
       .mockResolvedValueOnce({ offers: [] });
     const refreshCustomer = vi.fn().mockResolvedValue(baseCustomer);
 
     render(<MyPlanTab customer={baseCustomer} refreshCustomer={refreshCustomer} />);
-    const addHeading = await screen.findByText('Add to your plan');
-    const includedHeading = await screen.findByText('Included Services');
+    const addHeading = await screen.findByText('You could add');
+    const includedHeading = await screen.findByText('Services');
     expect(addHeading.compareDocumentPosition(includedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    fireEvent.click(screen.getByText('Add now — $84.00 per application'));
+    fireEvent.click(screen.getByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     await screen.findByText(/held for 15 minutes/);
@@ -512,7 +510,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     try {
       const view = render(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-      fireEvent.click(screen.getByText('Add now — $84.00 per application'));
+      fireEvent.click(screen.getByText('Add now, $84.00 per application'));
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       fireEvent.click(screen.getByText('Agree and choose a time'));
       fireEvent.click(screen.getByText(/Arrival 8:00 AM–10:00 AM/));

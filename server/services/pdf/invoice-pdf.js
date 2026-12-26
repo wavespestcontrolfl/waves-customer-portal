@@ -47,17 +47,19 @@ function currency(n) {
 }
 
 function headerBar(doc, title, statusLabel, statusColor) {
-  drawFieldMasthead(doc, {
-    title,
-    eyebrow: title === 'Receipt' ? 'Payment confirmation' : 'Billing document',
-    statusLabel: statusLabel ? statusLabel.toUpperCase() : '',
-    statusColor,
-  });
+  drawFieldMasthead(doc, { title, eyebrow: '', statusLabel, statusColor });
+}
+
+// "Due $129.00 / by June 15, 2026": what is still owed, then when.
+function openStatusLabel(invoice, isOverdue) {
+  const owed = `${isOverdue ? 'Overdue' : 'Due'} ${currency(invoiceAmountDue(invoice))}`;
+  if (!invoice.due_date) return owed;
+  return `${owed}\n${isOverdue ? 'since' : 'by'} ${formatInvoiceDateOnly(invoice.due_date)}`;
 }
 
 function sectionLabel(doc, label, x, y) {
   doc.fontSize(PDF_TYPE.micro).font('Helvetica-Bold').fillColor(MUTED)
-    .text(label.toUpperCase(), x, y, { characterSpacing: 1.2 });
+    .text(label, x, y);
   return y + 14;
 }
 
@@ -196,7 +198,7 @@ function annualPrepayCallout(doc, prepay, x, y, width) {
   const boxH = padY * 2 + labelGap + bodyH + visitsH;
   doc.roundedRect(x, y, width, boxH, 6).lineWidth(1).fillAndStroke(SOFT, WAVES_BLUE);
   doc.fontSize(PDF_TYPE.micro).font('Helvetica-Bold').fillColor(WAVES_BLUE)
-    .text('ANNUAL PREPAYMENT', x + padX, y + padY, { characterSpacing: 1.2 });
+    .text('Annual prepayment', x + padX, y + padY);
   doc.fontSize(PDF_TYPE.body).font('Helvetica').fillColor(BODY)
     .text(body, x + padX, y + padY + labelGap, { width: textW, lineGap: 2 });
 
@@ -246,7 +248,7 @@ function ensureRoom(doc, y, needed) {
   if (y + needed <= PAGE_BOTTOM) return y;
   drawFieldFooter(doc, { tagline: 'Continued on the next page' });
   doc.addPage();
-  return drawFieldContinuationMasthead(doc, { title: 'Billing document · continued' });
+  return drawFieldContinuationMasthead(doc, { title: 'Continued' });
 }
 
 // One service row, exactly as the flat table has always printed it. Returns the next y.
@@ -305,10 +307,10 @@ function lineItemsTable(doc, lineItems, x, y, width, totalsHeight = 170) {
   doc.moveTo(x, y).lineTo(x + width, y).lineWidth(0.5).strokeColor(RULE).stroke();
   y += 8;
   doc.fontSize(PDF_TYPE.micro).font('Helvetica-Bold').fillColor(MUTED);
-  doc.text('DESCRIPTION', x, y, { characterSpacing: 1.2 });
-  doc.text('QTY', x + width - 190, y, { width: 40, align: 'right', characterSpacing: 1.2 });
-  doc.text('RATE', x + width - 140, y, { width: 60, align: 'right', characterSpacing: 1.2 });
-  doc.text('AMOUNT', x + width - 70, y, { width: 70, align: 'right', characterSpacing: 1.2 });
+  doc.text('Description', x, y);
+  doc.text('Qty', x + width - 190, y, { width: 40, align: 'right' });
+  doc.text('Rate', x + width - 140, y, { width: 60, align: 'right' });
+  doc.text('Amount', x + width - 70, y, { width: 70, align: 'right' });
   y += 14;
   doc.moveTo(x, y).lineTo(x + width, y).lineWidth(0.5).strokeColor(RULE).stroke();
   doc.restore();
@@ -398,7 +400,7 @@ function totalsRowHeightFor(doc, label) {
 }
 function totalsBlockHeight(doc, invoice, opts = {}) {
   const {
-    highlightTotal = true, paidStamp = false, refundAmount = 0, customer = null, partPayments = false, surcharge = null,
+    highlightTotal = true, refundAmount = 0, customer = null, partPayments = false, surcharge = null,
     trailingNoteHeight = 0,
   } = opts;
   const facts = invoiceTotalsFacts(invoice, customer);
@@ -422,7 +424,6 @@ function totalsBlockHeight(doc, invoice, opts = {}) {
     doc.font('Helvetica-Bold');
     height += totalsRowHeightFor(doc, 'Refunded') + totalsRowHeightFor(doc, 'Net paid');
   }
-  if (paidStamp) height += 46;
   if (trailingNoteHeight > 0) height += trailingNoteHeight;
   doc.restore();
   return height;
@@ -488,7 +489,7 @@ function drawPaginatedTotalsRow(doc, { label, value, color, font, labelX, valueX
 
 function totalsBlock(doc, invoice, x, y, width, opts = {}) {
   const {
-    highlightTotal = true, paidStamp = false, refundAmount = 0, cashPaid = 0, customer = null, partPayments = false,
+    highlightTotal = true, refundAmount = 0, cashPaid = 0, customer = null, partPayments = false,
   } = opts;
   // Never wrap multi-row totals across doc.save()/doc.restore(): a page break
   // inside ensureRoom would strand the save on the previous page and leave an
@@ -531,7 +532,7 @@ function totalsBlock(doc, invoice, x, y, width, opts = {}) {
     // a fixed-offset block (y += 20 below) tuned for this size — snapping to h2
     // would change rendered output beyond the intended navy-only delta.
     doc.fontSize(13).font('Helvetica-Bold').fillColor(NAVY);
-    doc.text('TOTAL', labelX, y, { width: 160, align: 'right', characterSpacing: 1.2 });
+    doc.text('Total', labelX, y, { width: 160, align: 'right' });
     doc.text(currency(total), valueX, y, { width: 70, align: 'right' });
     y += 20;
   }
@@ -558,17 +559,6 @@ function totalsBlock(doc, invoice, x, y, width, opts = {}) {
     row('Net paid', currency(Math.max(0, netBasis - refundAmount)), NAVY, true);
   }
 
-  if (paidStamp) {
-    y = ensureRoom(doc, y, 46);
-    doc.save();
-    const stampY = y + 6;
-    doc.roundedRect(x, stampY, 130, 32, 4)
-      .lineWidth(1.5).strokeColor(GREEN).stroke();
-    doc.fontSize(PDF_TYPE.h2).font('Helvetica-Bold').fillColor(GREEN)
-      .text('PAID IN FULL', x, stampY + 9, { width: 130, align: 'center', characterSpacing: 1.5 });
-    doc.restore();
-    y = stampY + 40;
-  }
   return y;
 }
 
@@ -591,7 +581,7 @@ function previousBalanceBlock(doc, previousBalance, x, y, width) {
   y = ensureRoom(doc, y + 16, 32 + rowH + captionH);
   y = sectionLabel(doc, 'Previous balance', x, y);
   doc.fontSize(PDF_TYPE.caption).font('Helvetica').fillColor(MUTED)
-    .text('Other invoices that are still unpaid. They are not part of the TOTAL above.', x, y, { width });
+    .text('Other invoices that are still unpaid. They are not part of the total above.', x, y, { width });
   y += 12;
   doc.moveTo(x, y).lineTo(x + width, y).lineWidth(0.5).strokeColor(RULE).stroke();
   y += 6;
@@ -703,7 +693,7 @@ function drawPaginatedNotes(doc, customerNotes, x, y, width) {
   // Keep NOTES heading together with at least its first line.
   y = ensureRoom(doc, y + 10, 12 + firstH);
   doc.fontSize(PDF_TYPE.caption).font('Helvetica-Bold').fillColor(MUTED)
-    .text('NOTES', x, y, { characterSpacing: 1.2 });
+    .text('Notes', x, y);
   y += 12;
   for (const line of lines) {
     doc.fontSize(PDF_TYPE.body).font('Helvetica').fillColor(BODY);
@@ -725,15 +715,15 @@ function generateInvoicePDF(invoice, res) {
   doc.pipe(res);
 
   // `prepaid` is settled (covered by account credit) — never label it Due/
-  // Overdue. It gets its own "Prepaid" badge and no "PAID IN FULL" cash stamp
-  // (the credit may be goodwill, not a payment).
+  // Overdue. It gets its own "Prepaid" label (the credit may be goodwill, not a
+  // payment).
   const isPrepaid = invoice.status === 'prepaid';
   const isPaid = invoice.status === 'paid';
   const isSettled = isPaid || isPrepaid;
   const dueYmd = dateOnlyString(invoice.due_date);
   const isOverdue = !isSettled && !!dueYmd && dueYmd < etDateString();
 
-  const statusLabel = isPaid ? 'Paid' : isPrepaid ? 'Prepaid' : isOverdue ? 'Overdue' : 'Due';
+  const statusLabel = isPaid ? 'Paid' : isPrepaid ? 'Prepaid' : openStatusLabel(invoice, isOverdue);
   const statusColor = isSettled ? GREEN : isOverdue ? RED : WAVES_BLUE;
   headerBar(doc, 'Invoice', statusLabel, statusColor);
 
@@ -745,7 +735,7 @@ function generateInvoicePDF(invoice, res) {
 
   let y = Math.max(yLeft, yRight) + 16;
   y = annualPrepayCallout(doc, invoice.annual_prepay, L, y, W);
-  const invoiceTotalsOpts = { highlightTotal: true, paidStamp: isPaid, customer, partPayments: true };
+  const invoiceTotalsOpts = { highlightTotal: true, customer, partPayments: true };
   y = lineItemsTable(doc, invoice.line_items, L, y, W, totalsBlockHeight(doc, invoice, invoiceTotalsOpts));
   y = totalsBlock(doc, invoice, L, y + 8, W, invoiceTotalsOpts);
   if (!isSettled) y = previousBalanceBlock(doc, invoice.previous_balance, L, y, W);
@@ -753,7 +743,7 @@ function generateInvoicePDF(invoice, res) {
   const customerNotes = customerVisibleInvoiceNotes(invoice.notes);
   if (customerNotes) drawPaginatedNotes(doc, customerNotes, L, y, W);
 
-  footerBar(doc, isPaid ? 'Paid — thank you' : isPrepaid ? 'Covered by account credit — thank you' : 'Thank you for choosing Waves');
+  footerBar(doc, 'Thank you for choosing Waves');
   doc.end();
   return doc;
 }
@@ -778,7 +768,7 @@ function generateReceiptPDF(invoice, payment, res) {
     : Math.max(0, Number(invoice.total || 0) - Number(invoice.credit_applied || 0));
   const fullRefund = refundAmount > 0 && refundAmount >= cashBasis - 0.005;
 
-  const statusLabel = fullRefund ? 'Refunded' : refundAmount > 0 ? 'Partially Refunded' : 'Paid';
+  const statusLabel = fullRefund ? 'Refunded' : refundAmount > 0 ? 'Partially refunded' : 'Paid';
   const statusColor = fullRefund ? RED : refundAmount > 0 ? WAVES_BLUE : GREEN;
   headerBar(doc, 'Receipt', statusLabel, statusColor);
 
@@ -805,7 +795,6 @@ function generateReceiptPDF(invoice, payment, res) {
   }
   const receiptTotalsOpts = {
     highlightTotal: true,
-    paidStamp: !refundAmount,
     refundAmount,
     cashPaid,
     customer,
@@ -823,7 +812,7 @@ function generateReceiptPDF(invoice, payment, res) {
     );
   }
 
-  footerBar(doc, fullRefund ? 'Refund processed' : 'Thank you — payment received');
+  footerBar(doc, fullRefund ? 'Refund processed' : 'Thank you for choosing Waves');
   doc.end();
   return doc;
 }

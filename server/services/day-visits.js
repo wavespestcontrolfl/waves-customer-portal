@@ -39,6 +39,9 @@ async function loadDayVisits(conn, customerId, day) {
 const dayMayBeListed = (customer, visits) => !visits.some((v) => v.visit_id) && require('./app-link-cards')
   .linkReachesOnlyAccountHolder(customer, [customer?.payer_id, ...visits.map((v) => v.payer_id)]);
 
+// A booking the office has not reviewed yet: the page does not list it, so no other visit's text may stand for it.
+const toldToCustomer = (v) => !require('./call-booking-source-actions').isUnreviewedDispatchOwned(v);
+
 /**
  * The day's visits for the appointment page of `svc`, or null. Only for the link of that day's own text (`key`,
  * appointment-link.js: a link of the same visit that someone else was given earlier has none), only until the day is over,
@@ -52,10 +55,9 @@ async function listedDay(conn, svc, day, key, now = new Date()) {
   // This visit counts too when it is no longer one of the day's (cancelled, on hold): its payer has the same link.
   const own = await conn('scheduled_services').where({ id: svc.id }).first('payer_id', 'visit_id');
   if (!own || !dayMayBeListed(customer, [own, ...visits])) return null;
-  // A booking the office has not reviewed yet is not told to the customer here either.
-  const listed = visits.filter((v) => !require('./call-booking-source-actions').isUnreviewedDispatchOwned(v));
+  const listed = visits.filter(toldToCustomer);
   if (!listed.some((v) => String(v.id) !== String(svc.id))) return null;
   return { customer, visits: listed };
 }
 
-module.exports = { live, loadDayVisits, dayMayBeListed, listedDay };
+module.exports = { live, loadDayVisits, dayMayBeListed, toldToCustomer, listedDay };

@@ -17,7 +17,7 @@
 - The property lookup costs money, so it starts when a service is picked, not when the screen opens.
 - A technician gives set discounts from the Discounts list only (`GATE_TECH_ESTIMATE_DISCOUNTS`, off by default). The server reads the amount; the browser sends only the name.
 - The note shows on the customer's estimate page and PDF. Notes saved before this were never shown there, so they stay hidden until somebody edits them.
-- Technicians have Send and no Preview: the customer page shows monthly prices, which technicians do not see.
+- Technicians have Send and Preview, like the office (owner 2026-12-26: "they should have preview"). Preview is the customer's page, monthly prices included.
 
 **Not here yet.** Area add-ons and per-line price changes stay in Details.
 

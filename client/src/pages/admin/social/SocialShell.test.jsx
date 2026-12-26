@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import SocialMediaPage from "../SocialMediaPage";
 
+vi.mock("./SocialVideos", () => ({ default: () => null }));
+
 const API = "/api/admin/social-media";
 let automation;
 let down;
@@ -43,7 +45,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Social automation", () => {
   it("pauses and resumes with the same request", async () => {
-    renderPage();
+    renderPage("campaigns");
     fireEvent.click(await screen.findByRole("button", { name: /^Pause/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
     await screen.findByRole("button", { name: /^Pause/ });
@@ -52,8 +54,8 @@ describe("Social automation", () => {
 
   it("offers no pause when automation is disabled", async () => {
     automation.enabled = false;
-    renderPage();
-    expect(await screen.findByText(/Disabled/)).toBeInTheDocument();
+    renderPage("campaigns");
+    expect(await screen.findByText("Automation is off")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Pause/ })).toBeNull();
   });
 });
@@ -87,7 +89,7 @@ describe("Post history", () => {
   });
 
   it("names the automation that is off, and nothing that is on", async () => {
-    renderPage();
+    renderPage("campaigns");
     expect(await screen.findByText("Off: Scheduled posts")).toBeInTheDocument();
   });
 });

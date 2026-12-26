@@ -54,6 +54,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // Access codes of one assigned visit (owner 2026-10-05); the route pins the
   // technician to their own visit. Every other access-codes route is admin-only.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/access-codes\/visits\/[^/]+$/ },
+  // The clip a technician adds on Complete service, on their own visit (the router scopes it).
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST', 'DELETE'], pattern: /^\/api\/admin\/social-videos\/visits\/[^/]+\/clip(\/.*)?$/ },
   // Schedule > Reports: past service reports of EVERY customer, read-only (owner 2026-12-20, "Yes, every
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
@@ -157,9 +159,9 @@ const TECHNICIAN_ALLOW_LIST = [
   // Mix safety rules (owner 2026-11-27): the tech reads them for the tank (no customer data). Writes are requireAdmin.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/product-mix-rules(\/check)?$/ },
   // Neighborhood gate codes from a visit (owner 2026-10-03): add a code that
-  // worked, or report one wrong. The router pins both to a visit on the
+  // worked, or say one on file worked or is wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/wrong)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices\/[^/]+$/ },

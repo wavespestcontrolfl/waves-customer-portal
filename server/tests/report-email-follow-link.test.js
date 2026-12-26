@@ -33,8 +33,8 @@ describe('report email follow line', () => {
         expect(html).toContain(`href="${url}" target="_blank"`);
         expect(text).toContain(url);
       }
-      // Above the universal Waves footer (its social icon row) in HTML.
-      expect(html.indexOf(LEAD)).toBeLessThan(html.indexOf('app-email/social/facebook.png'));
+      // Above the universal Waves footer in HTML.
+      expect(html.indexOf(LEAD)).toBeLessThan(html.lastIndexOf('13649 Luxe Ave'));
       // Plain text: signature line stays last.
       expect(text.trimEnd().endsWith('Waves Pest Control')).toBe(true);
       expect(text.indexOf(LEAD)).toBeLessThan(text.lastIndexOf('Waves Pest Control'));
@@ -64,7 +64,7 @@ describe('report email follow line', () => {
       expect(count(out.html, LEAD)).toBe(1);
       expect(count(out.text, LEAD)).toBe(1);
       expect(out.html.indexOf('Questions? Reply here.')).toBeLessThan(out.html.indexOf(LEAD));
-      expect(out.html.indexOf(LEAD)).toBeLessThan(out.html.indexOf('app-email/social/facebook.png'));
+      expect(out.html.indexOf(LEAD)).toBeLessThan(out.html.lastIndexOf('13649 Luxe Ave'));
       expect(out.text.indexOf('Questions? Reply here.')).toBeLessThan(out.text.indexOf(LEAD));
       expect(out.text).toContain(TT);
     });

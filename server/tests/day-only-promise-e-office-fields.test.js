@@ -2,7 +2,7 @@
  * GATE_DAY_ONLY_PROMISE part E, second round: (1) the office fields reach every editor entry point: the list feed and the
  * visit-summary read (the fallback for a row from any other feed) carry customerAskedTime / told / reminder24hOn;
  * (2) `reminder24hOn` follows the senders' own rule (appointment-reminders.loadReminder24hAnswers over reminder24hWillSend),
- * from bulk reads; (3) the client's 24.25-hour cutoff equals the server's DAY_PROMISE_CUTOFF_HOURS. Synthetic ids only.
+ * from bulk reads. Synthetic ids only.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.setTimeout(30000);
@@ -28,7 +28,6 @@ const propertyPrefs = require('../services/property-notification-prefs');
 
 const db = require('../models/db');
 const { resolvePromises } = require('../services/auto-dispatch/told-visits');
-const { DAY_PROMISE_CUTOFF_HOURS } = require('../services/time-promise');
 const reminders = require('../services/appointment-reminders');
 const adminSchedule = require('../routes/admin-schedule');
 const adminCustomers = require('../routes/admin-customers');
@@ -207,7 +206,7 @@ describe('GET /:id/visit-summary (the fallback read for a row from any other fee
   test('{visit, office} with customerAskedTime, told and reminder24hOn', async () => {
     const soon = new Date(Date.now() + 4 * 86400000);
     const tables = {
-      scheduled_services: [{ id: 'v1', customer_id: 'c-default', scheduled_date: soon.toISOString().slice(0, 10), status: 'confirmed', customer_asked_time: true, customer_asked_time_at: null, has_slot_change: false, slot_after_intent: false }],
+      scheduled_services: [{ id: 'v1', customer_id: 'c-default', scheduled_date: soon.toISOString().slice(0, 10), status: 'confirmed', customer_asked_time: true, customer_asked_time_at: null, auto_dispatch_locked: true, has_slot_change: false, slot_after_intent: false }],
       customers: [{ id: 'c-default', account_id: 'a1', is_primary_profile: true }],
       notification_prefs: [],
     };
@@ -217,7 +216,7 @@ describe('GET /:id/visit-summary (the fallback read for a row from any other fee
     resolvePromises.mockResolvedValue(new Map([['v1', { start_at: soon.toISOString() }]]));
     const reply = await run();
     expect(reply.visit).toBeNull();
-    expect(reply.office).toMatchObject({ customerAskedTime: true, reminder24hOn: true, told: { level: 'hour', dayOnly: false } });
+    expect(reply.office).toMatchObject({ customerAskedTime: true, autoDispatchLocked: true, reminder24hOn: true, told: { level: 'hour', dayOnly: false } });
     expect(resolvePromises).toHaveBeenCalledTimes(1);
   });
 
@@ -258,12 +257,5 @@ describe('the list feed and the client cutoff', () => {
     const end = source.indexOf("router.post('/bulk-action'");
     const list = source.slice(start, end);
     expect(list).toMatch(/await attachOfficeToldFields\(req, mapped\);\s+res\.json\(\{\s+services: mapped/);
-  });
-
-  test('the client\'s cutoff constant equals the server\'s DAY_PROMISE_CUTOFF_HOURS', () => {
-    const client = fs.readFileSync(path.join(__dirname, '../../client/src/components/schedule/dayOnlyPromise.js'), 'utf8');
-    const match = client.match(/export const DAY_PROMISE_CUTOFF_HOURS = ([0-9.]+);/);
-    expect(match).not.toBeNull();
-    expect(Number(match[1])).toBe(DAY_PROMISE_CUTOFF_HOURS);
   });
 });

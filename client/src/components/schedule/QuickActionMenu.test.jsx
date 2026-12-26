@@ -2,13 +2,12 @@
 /**
  * The phone stop menu (owner 2026-12-03): which rows each login sees, and that the menu never acts by itself.
  * A row acts only on a press that began inside the open menu after it settled (the finger that long-pressed
- * the card must not land on a row), and the office Call row reaches the customer only through the Waves-line
- * confirm.
+ * the card must not land on a row). Call, Text and Move are on the stop's row, not here (owner 2026-12-24).
  */
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWIPE_CLOSE_PX } from '../../hooks/useSwipeDownToClose';
 import QuickActionMenu, { MENU_SETTLE_MS } from './QuickActionMenu';
@@ -33,7 +32,7 @@ vi.mock('../../utils/admin-fetch', async (real) => ({ ...await real(), adminFetc
 vi.mock('../../lib/quickLinkCodes', async (real) => ({ ...await real(), visitLinkForCode: (...a) => makeCode(...a) }));
 
 function renderMenu(props = {}) {
-  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
+  const handlers = { onQuickLink: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
   const parentClick = vi.fn();
   const menu = (more = {}) => (
     <MemoryRouter>
@@ -79,44 +78,35 @@ afterEach(() => {
 });
 
 describe('QuickActionMenu rows', () => {
-  it('office login: Message, Call, Quick links, Reschedule and Cancel appointment under the Close bar; no Mark prepaid row', () => {
+  it('office login: Quick links and Cancel appointment under the Close bar; nothing the row already has, and no Mark prepaid', () => {
     renderMenu();
-    expect(rowNames()).toEqual(['Close', 'Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment']);
+    expect(rowNames()).toEqual(['Close', ...QUICK, 'Cancel appointment']);
     expect(screen.getByText('9:00–10:00 AM · 123 Palm Ave, Bradenton')).toBeInTheDocument();
-    // Office calls go through the Waves line: a button, not the phone's dialer.
-    expect(screen.queryByRole('link', { name: 'Call' })).not.toBeInTheDocument();
     expect(screen.queryByText(/mark prepaid/i)).not.toBeInTheDocument();
   });
 
-  it('technician login: Message, Call on the Waves line (no dialer link that would show their own cell) and Quick links as codes', () => {
+  it('technician login: Quick links as codes', () => {
     renderMenu({ office: false });
-    expect(rowNames()).toEqual(['Close', 'Message', 'Call', ...CODES]);
-    expect(screen.getByRole('button', { name: 'Call' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
+    expect(rowNames()).toEqual(['Close', ...CODES]);
   });
 
-  it('technician login: Protocol and En route from the compact card, with no reassignment', () => {
-    const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onProtocol: vi.fn(), onEnRoute: vi.fn(), onRefresh: vi.fn() };
+  it('technician login: En route from the compact card, with no reassignment', () => {
+    const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onEnRoute: vi.fn(), onRefresh: vi.fn() };
     renderMenu({ office: false, dayActions });
     const tools = within(screen.getByRole('group', { name: 'Visit tools' }));
-    expect(tools.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Protocol', 'En route']);
+    expect(tools.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['En route']);
   });
 
-  it('technician login on a stop with no customer id: no Message row, as on the card', () => {
-    renderMenu({ office: false, service: { ...STOP, customerId: '' } });
-    expect(rowNames()).toEqual(['Close', 'Call']);
-  });
-
-  it('no phone: no Call row', () => {
+  it('no phone: no Quick links to text or show', () => {
     renderMenu({ service: { ...STOP, customerPhone: '' } });
-    expect(rowNames()).toEqual(['Close', 'Reschedule', 'Cancel appointment']);
+    expect(rowNames()).toEqual(['Close', 'Cancel appointment']);
   });
 
   it.each([
-    ['completed', ['Close', 'Message', 'Call', ...QUICK]],
-    ['cancelled', ['Close', 'Message', 'Call', ...QUICK]],
-    ['no_show', ['Close', 'Message', 'Call', ...QUICK]],
-    ['en_route', ['Close', 'Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment']],
+    ['completed', ['Close', ...QUICK]],
+    ['cancelled', ['Close', ...QUICK]],
+    ['no_show', ['Close', ...QUICK]],
+    ['en_route', ['Close', ...QUICK, 'Cancel appointment']],
   ])('office login on a %s visit offers only the moves its own screens allow', (status, rows) => {
     renderMenu({ service: { ...STOP, status } });
     expect(rowNames()).toEqual(rows);
@@ -259,46 +249,41 @@ describe('QuickActionMenu Quick links', () => {
 describe('QuickActionMenu never acts by itself', () => {
   it('the release of the press that opened it, and a tap before it settles, do nothing', () => {
     const h = renderMenu();
-    const message = screen.getByRole('button', { name: 'Message' });
+    const cancel = screen.getByRole('button', { name: 'Cancel appointment' });
 
     // The long-press finger lifts over the row: no press began inside the menu.
-    fireEvent.click(message, { detail: 1 });
+    fireEvent.click(cancel, { detail: 1 });
     // A quick second tap: it began inside, but before the menu settled.
     now += MENU_SETTLE_MS - 1;
-    tap(message);
-    expect(h.onMessage).not.toHaveBeenCalled();
+    tap(cancel);
+    expect(h.onCancel).not.toHaveBeenCalled();
     expect(h.onClose).not.toHaveBeenCalled();
 
     now += 1;
-    tap(message);
-    expect(h.onMessage).toHaveBeenCalledWith(STOP);
-    // The menu closes first, so the message sheet never opens under it.
-    expect(h.onClose.mock.invocationCallOrder[0]).toBeLessThan(h.onMessage.mock.invocationCallOrder[0]);
+    tap(cancel);
+    expect(h.onCancel).toHaveBeenCalledWith(STOP);
+    // The menu closes first, so Details never opens under it.
+    expect(h.onClose.mock.invocationCallOrder[0]).toBeLessThan(h.onCancel.mock.invocationCallOrder[0]);
   });
 
   it('a press that began before the menu settled does nothing, even when it lifts after', () => {
-    const h = renderMenu({ office: false });
-    const call = screen.getByRole('button', { name: 'Call' });
+    const h = renderMenu();
+    const cancel = screen.getByRole('button', { name: 'Cancel appointment' });
     now += MENU_SETTLE_MS - 50;
-    fireEvent.pointerDown(call);
+    fireEvent.pointerDown(cancel);
     now += 100;
-    // false = the click was stopped: no call is asked for.
-    expect(fireEvent.click(call, { detail: 1 })).toBe(false);
+    // false = the click was stopped.
+    expect(fireEvent.click(cancel, { detail: 1 })).toBe(false);
+    expect(h.onCancel).not.toHaveBeenCalled();
     expect(h.onClose).not.toHaveBeenCalled();
   });
 
-  it('a keyboard press acts at once', () => {
-    const h = renderMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
-    expect(h.onReschedule).toHaveBeenCalledWith(STOP);
-    expect(h.onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('Cancel appointment only hands the stop to the page; it sends no request', () => {
+  it('a keyboard press acts at once: Cancel appointment only hands the stop to the page and sends no request', () => {
     vi.stubGlobal('fetch', vi.fn());
     const h = renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
     expect(h.onCancel).toHaveBeenCalledWith(STOP);
+    expect(h.onClose).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -311,14 +296,12 @@ describe('QuickActionMenu never acts by itself', () => {
     tap(backdrop);
     expect(h.onClose).toHaveBeenCalledTimes(1);
     expect(h.parentClick).not.toHaveBeenCalled();
-    expect(h.onMessage).not.toHaveBeenCalled();
-    expect(h.onReschedule).not.toHaveBeenCalled();
     expect(h.onCancel).not.toHaveBeenCalled();
   });
 
-  // One finger from the Message button; steps are [x, y] offsets, ending at ms after the touch began.
+  // One finger from the Cancel button; steps are [x, y] offsets, ending at ms after the touch began.
   function swipe(steps, ms = 1000) {
-    const target = screen.getByRole('button', { name: 'Message' });
+    const target = screen.getByRole('button', { name: 'Cancel appointment' });
     const send = (type, x, y, at) => {
       const event = createEvent[type](target, { touches: type === 'touchEnd' ? [] : [{ clientX: 200 + x, clientY: 300 + y }] });
       Object.defineProperty(event, 'timeStamp', { value: at });
@@ -342,7 +325,7 @@ describe('QuickActionMenu never acts by itself', () => {
     const h = renderMenu();
     swipe(steps, ms);
     expect(h.onClose).toHaveBeenCalledTimes(closes);
-    expect(h.onMessage).not.toHaveBeenCalled();
+    expect(h.onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog').style.transform).toBe('');
   });
 
@@ -357,33 +340,5 @@ describe('QuickActionMenu never acts by itself', () => {
     const h = renderMenu();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(h.onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('office Call closes the menu, and only the Waves-line confirm places the call', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) }));
-    vi.stubGlobal('fetch', fetchMock);
-    const h = renderMenu();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Call' }));
-    expect(h.onClose).toHaveBeenCalledTimes(1);
-    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
-    expect(question.textContent).toContain('Call Avery Sample at +19415550101?');
-    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(question.isConnected).toBe(false));
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    cleanup();
-    renderMenu();
-    fireEvent.click(screen.getByRole('button', { name: 'Call' }));
-    const approved = await screen.findByRole('dialog', { name: 'Confirmation' });
-    fireEvent.click(within(approved).getByRole('button', { name: 'Call' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/api/admin/communications/call');
-    expect(JSON.parse(init.body)).toEqual({
-      to: '+19415550101',
-      fromNumber: '+19412975749',
-      customerIdHint: STOP.customerId,
-    });
   });
 });

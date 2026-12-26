@@ -10,7 +10,6 @@ const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" })
 const monthName = (date) => formatETDateOnly(date, { month: "long", year: "numeric" });
 export const compact = (n) => (n < 0 ? `−${fmtMoneyCompact(-n)}` : fmtMoneyCompact(n)).replace(".0k", "k");
 export const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
-const solid = (to, color = CHART_BAR) => [{ from: 0, to, color }];
 
 export const monthColumn = (month, last) => ({ key: month, name: last ? `${monthName(month)} so far` : monthName(month), label: formatETDateOnly(month, { month: "narrow" }) });
 
@@ -48,11 +47,8 @@ function revenueYear({ revenueByMonth: feed }, errors) {
   const best = months.reduce((a, b) => (b.total > a.total ? b : a));
   return {
     name: "Year", say: `${formatETDateOnly(best.month, { month: "long" })} was your best month`, sub: `Revenue by month, ${money(sum(months, (m) => m.total))} in all`,
-    columns: months.map((m, i) => {
-      const last = i === months.length - 1;
-      return { ...monthColumn(m.month, last), value: money(m.total), sub: "collected", text: compact(m.total), bars: solid(m.total, last ? CHART_BAR : CHART_BAR_SOFT) };
-    }),
-    legend: [["This month so far", CHART_BAR]],
+    line: months.map((m, i) => ({ ...monthColumn(m.month, i === months.length - 1), value: money(m.total), sub: "collected", text: compact(m.total), amount: m.total })),
+    unfinished: true,
   };
 }
 
@@ -75,14 +71,15 @@ function serviceRows(name, services, when, note) {
 function serviceMonths(months, top) {
   const now = months[months.length - 1];
   return {
-    name: "Trend", say: `${money(now.services[top] || 0)} of ${serviceName(top)} so far`, sub: `Completed work by month, ${serviceName(top)} and the rest`,
-    legend: [[serviceName(top), CHART_BAR], ["Other services", CHART_BAR_SOFT]],
-    columns: months.map((m) => {
+    name: "Trend", say: `${money(now.services[top] || 0)} of ${serviceName(top)} so far`, sub: `Completed work by month, all and ${serviceName(top)}`,
+    legend: [["All services", CHART_BAR], [serviceName(top), CHART_BAR_SOFT]],
+    unfinished: true,
+    line: months.map((m) => {
       const [first, total] = [m.services[top] || 0, totalOf(m.services)];
       const parts = inOrder(m.services).slice(0, 3).map(([service, amount]) => `${serviceName(service)} ${compact(amount)}`);
       return {
         ...monthColumn(m.month, m === now), value: money(total), sub: parts.join(", ") || "no completed work", text: compact(total),
-        bars: [{ from: 0, to: first, color: CHART_BAR }, { from: first, to: total, color: CHART_BAR_SOFT }],
+        amount: total, soft: first,
       };
     }),
   };
@@ -154,14 +151,15 @@ function recurringSlides({ recurringPlansBridge: bridge }, errors) {
       note: floor > 0 && `Columns start at ${money(floor)}` },
     { name: "Changes", say: againstLost(net), tone: bad(net), sub: `Plan dollars by month. ${moved({ added: { count: added }, lost: { count: lost } })}`,
       legend: [["Added", CHART_BAR], ["Lost", CHART_ALERT]],
-      columns: months.map((m) => ({
-        ...monthColumn(m.month, isLast(m)), value: signedMoney(m.net), text: signedMoney(m.net),
+      unfinished: true,
+      line: months.map((m) => ({
+        ...monthColumn(m.month, isLast(m)), value: signedMoney(m.net), text: compact(m.added.monthly),
         sub: `${m.added.count} added (${money(m.added.monthly)}), ${m.lost.count} lost (${money(m.lost.monthly)})`,
-        bars: [{ from: 0, to: m.added.monthly, color: CHART_BAR }, { from: 0, to: -m.lost.monthly, color: CHART_ALERT }],
+        amount: m.added.monthly, bad: m.lost.monthly,
       })) },
     { name: "Total", say: change(grown, `since ${monthName(months[0].month)}`), tone: bad(grown), sub: "Total plan dollars a month",
-      columns: months.map((m) => ({
-        ...monthColumn(m.month, isLast(m)), value: money(m.monthly), sub: `a month, ${signedMoney(m.net)}`, text: compact(m.monthly), bars: solid(m.monthly, isLast(m) ? CHART_BAR : CHART_BAR_SOFT),
+      line: months.map((m) => ({
+        ...monthColumn(m.month, isLast(m)), value: money(m.monthly), sub: `a month, ${signedMoney(m.net)}`, text: compact(m.monthly), amount: m.monthly,
       })) },
     keptSlide(bridge.kept),
   ];
@@ -175,17 +173,13 @@ function cashWeeks({ cashForecast: cash }, errors) {
   const { bank_usd: bank, partial, card_owed_usd: owed, card_partial: cardPartial } = cash.opening;
   if (bank == null) return { name: "Weeks", say: "Bank balance unavailable" };
   const ends = cash.week_ends;
-  const color = (week) => {
-    if (week.booked < 0) return CHART_ALERT;
-    return week.week_start === low.week_start ? CHART_BAR : CHART_BAR_SOFT;
-  };
   return {
     name: "Weeks", say: low.usd < 0 ? `Cash short the week of ${day(low.week_start)}` : `Cash stays above ${money(Math.floor(low.usd / 100) * 100)}`, tone: low.usd < 0 ? "bad" : undefined,
     sub: `Cash at the end of each week, next ${ends.length} weeks`, note: `Booked work only.${partial || cardPartial || owed == null ? " Some accounts are missing." : ""}`,
-    columns: ends.map((week, i) => ({
-      key: week.week_start, name: `Week of ${day(week.week_start)}`, label: i % 6 === 0 ? day(week.week_start) : "\u00a0",
+    line: ends.map((week) => ({
+      key: week.week_start, name: `Week of ${day(week.week_start)}`, label: day(week.week_start),
       value: money(week.booked), tone: week.booked < 0 ? "bad" : undefined, sub: week.expected == null ? "from booked work" : `from booked work, ${money(week.expected)} with expected work`,
-      text: compact(week.booked), bars: solid(week.booked, color(week)),
+      text: compact(week.booked), amount: week.booked,
     })),
   };
 }

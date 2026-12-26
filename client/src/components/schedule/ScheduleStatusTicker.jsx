@@ -94,14 +94,14 @@ function routeStatusItems(totals) {
   return items;
 }
 
-// The rest of the desktop totals row. Revenue shows to the office only.
-function planStatusItems({ range, finishTime, showRevenue } = {}) {
+// The rest of the desktop totals row.
+function planStatusItems({ range, finishTime } = {}) {
   if (!range?.totalCount) return [];
   const items = [
     { id: 'visits', Icon: ClipboardList, label: `${range.totalCount} ${range.totalCount === 1 ? 'service' : 'services'}` },
     { id: 'planned', Icon: Timer, label: workLabel(range.totalMin) },
     finishTime && { id: 'eta', Icon: Flag, label: `ETA ${finishTime}` },
-    showRevenue && { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
+    { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
   ];
   return items.filter(Boolean).map((item) => ({ ...item, tone: 'default' }));
 }
@@ -110,7 +110,7 @@ export function buildStatusItems({ weather, totals, plan } = {}) {
   return [...weatherStatusItems(weather), ...routeStatusItems(totals), ...planStatusItems(plan)];
 }
 
-function StatusItem({ item }) {
+export function StatusItem({ item }) {
   const { Icon } = item;
   return (
     <span
@@ -121,7 +121,7 @@ function StatusItem({ item }) {
       )}
       title={item.title}
     >
-      <Icon size={15} strokeWidth={1.9} aria-hidden="true" className="schedule-status-item__icon" />
+      {Icon && <Icon size={15} strokeWidth={1.9} aria-hidden="true" className="schedule-status-item__icon" />}
       <span>{item.label}</span>
     </span>
   );
@@ -142,12 +142,10 @@ export function ScheduleStatusBar({ weather, hidden = false }) {
   );
 }
 
-// Mobile Day unified single-line ticker combining weather and route totals in one
-// continuously scrolling seamless loop. Pauses while held/hovered and degrades to
-// horizontal swipe under prefers-reduced-motion.
-export default function ScheduleStatusTicker({ weather, totals, plan }) {
+// One line of facts in a continuously scrolling seamless loop. Pauses while
+// held/hovered and degrades to horizontal swipe under prefers-reduced-motion.
+export function StatusTicker({ items, label }) {
   const [paused, setPaused] = useState(false);
-  const items = buildStatusItems({ weather, totals, plan });
   if (!items.length) return null;
   const durationSec = Math.max(18, Math.round(items.length * 3.4));
   const pause = () => setPaused(true);
@@ -163,7 +161,7 @@ export default function ScheduleStatusTicker({ weather, totals, plan }) {
       data-status-ticker="true"
       data-paused={paused ? 'true' : undefined}
       role="region"
-      aria-label="Day weather and route summary"
+      aria-label={label}
       tabIndex={0}
       onPointerDown={pause}
       onPointerUp={resume}
@@ -189,4 +187,9 @@ export default function ScheduleStatusTicker({ weather, totals, plan }) {
       </div>
     </div>
   );
+}
+
+// Mobile Day ticker: weather and route totals in one loop.
+export default function ScheduleStatusTicker({ weather, totals, plan }) {
+  return <StatusTicker items={buildStatusItems({ weather, totals, plan })} label="Day weather and route summary" />;
 }

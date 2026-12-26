@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
+import { Link, MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
@@ -13,8 +13,6 @@ import DispatchStagedHoldStrip, {
   useCompleteServiceDeepLink,
   useScheduleHolds,
 } from "./DispatchStagedHoldStrip";
-import ForgottenMoneyStrip from "../../pages/admin/ForgottenMoneyStrip";
-import RouteFocus from "./RouteFocus";
 
 afterEach(() => {
   cleanup();
@@ -121,83 +119,6 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     expect(shouldMarkCompletionStatusDone({ staged: true })).toBe(false);
     expect(shouldMarkCompletionStatusDone({ status: "completed", staged: true })).toBe(true);
     expect(shouldMarkCompletionStatusDone({ ok: true })).toBe(true);
-  });
-
-  it("renders clickable active-visit chips in RouteFocus when multiple stops are active", () => {
-    const onViewStop = vi.fn();
-    const stops = [
-      { id: "a1", status: "on_site", customerName: "Alice Active", windowStart: "09:00" },
-      { id: "a2", status: "en_route", customerName: "Bob EnRoute", windowStart: "10:30" },
-    ];
-    render(
-      <RouteFocus
-        focus={{
-          kind: "multi_active",
-          stops,
-          onSiteCount: 1,
-          enRouteCount: 1,
-          doneCount: 0,
-          totalCount: 2,
-          leftCount: 2,
-        }}
-        verifiedRole="admin"
-        isMobile={false}
-        services={stops}
-        onViewStop={onViewStop}
-      />,
-    );
-    const chip = screen.getByRole("button", { name: /Alice Active · On site/i });
-    fireEvent.click(chip);
-    expect(onViewStop).toHaveBeenCalledWith(stops[0]);
-  });
-
-  it("navigates in-app via React Router Link when clicking Open visit in ForgottenMoneyStrip", async () => {
-    localStorage.setItem("waves_admin_token", "test-token");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          totalCount: 1,
-          summary: { stuckOnSiteCount: 1, stuckOnSiteUsd: 135, droppedBookingsCount: 0, forgottenQuotesCount: 0 },
-          stuckOnSite: [
-            {
-              id: "svc-stuck-1",
-              customerName: "Synthetic Customer",
-              serviceType: "Pest Control",
-              scheduledDate: "2026-12-18",
-              estimatedPrice: 135,
-              link: "/admin/dispatch?tab=schedule&date=2026-12-18&completeService=svc-stuck-1",
-            },
-          ],
-          droppedBookings: [],
-          forgottenQuotes: [],
-        }),
-        text: async () => "{}",
-        clone() { return this; },
-      })),
-    );
-
-    function Probe() {
-      const loc = useLocation();
-      return <output data-testid="loc">{loc.pathname}{loc.search}</output>;
-    }
-
-    render(
-      <MemoryRouter initialEntries={["/admin/dispatch"]}>
-        <ForgottenMoneyStrip enabled />
-        <Routes>
-          <Route path="*" element={<Probe />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    const openLink = await screen.findByRole("link", { name: "Open visit" });
-    fireEvent.click(openLink);
-    expect(screen.getByTestId("loc")).toHaveTextContent(
-      "/admin/dispatch?tab=schedule&date=2026-12-18&completeService=svc-stuck-1",
-    );
   });
 
   it("opens consecutive same-date ?completeService deep links immediately without waiting for a schedule reload", async () => {

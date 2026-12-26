@@ -50,8 +50,15 @@ function asFlOz(amount, normalized) {
 // measures it: at or below the dose, never more than 5% under. Otherwise the
 // exact fl oz stands, so the spoon never over- or under-states the dose.
 const SPOON_TOLERANCE = 0.05;
-function liquidText(flOz) {
+// Fluid ounces with no spoons, to the hundredth (owner 2026-12-26: the Job tab and the pest close-out). `mode` keeps a range inside the label's.
+const ROUND = { up: Math.ceil, down: Math.floor, near: Math.round };
+export function flOzNumber(flOz, mode = 'near') {
+  const places = flOz < 0.01 || (mode !== 'near' && flOz < 0.1) ? 1000 : 100;
+  return ROUND[mode](Number((flOz * places).toFixed(6))) / places;
+}
+function liquidText(flOz, spoons) {
   const precise = `${plainNumber(flOz)} fl oz`;
+  if (!spoons) return flOz >= 100 ? precise : `${flOzNumber(flOz)} fl oz`;
   // A shortage (on hand below zero) keeps its signed deficit.
   if (flOz <= 0 || flOz >= 1) return precise;
   const exact = flOz * TSP_PER_FL_OZ;
@@ -60,7 +67,7 @@ function liquidText(flOz) {
 }
 
 /** One mix amount: a prescribed dose, an on-hand quantity, or a per-area rate. */
-export function formatMeasuredAmount(amount, unit, { truckMeasures = false } = {}) {
+export function formatMeasuredAmount(amount, unit, { truckMeasures = false, spoons = true } = {}) {
   if (amount == null || amount === "") return null;
   const n = Number(amount);
   if (!Number.isFinite(n)) return null;
@@ -70,7 +77,7 @@ export function formatMeasuredAmount(amount, unit, { truckMeasures = false } = {
     const rounded = Math.floor(flOz * 4 + 1e-9) / 4;
     return `${rounded < flOz - 1e-9 ? '≈ ' : ''}${measureText(rounded, 'fl oz')}`;
   }
-  if (flOz != null) return liquidText(flOz);
+  if (flOz != null) return liquidText(flOz, spoons);
   if (normalized === "oz" && n > 0 && n < 1) return `${(n * G_PER_OZ).toFixed(1).replace(/\.0$/, "")} g`;
   const u = displayUnit(unit);
   return `${plainNumber(n)}${u ? ` ${u}` : ""}`;
@@ -128,4 +135,12 @@ export function formatMeasuredRange(low, high, unit, { truckMeasures = false } =
   const highText = formatMeasuredAmount(high, unit);
   if (lowText == null || highText == null) return lowText || highText;
   return lowText === highText ? lowText : `${lowText} – ${highText}`;
+}
+
+/** The same range with no spoons: a small one stays in fluid ounces, its ends rounded inward. */
+export function formatFlOzRange(low, high, unit, { truckMeasures = false } = {}) {
+  if (high == null) return formatMeasuredAmount(low, unit, { truckMeasures, spoons: false });
+  const [from, to] = [low, high].map((end) => asFlOz(Number(end), normalizeUnit(unit)));
+  if (from > 0 && to < 1) return `${flOzNumber(from, 'up')} – ${flOzNumber(to, 'down')} fl oz`;
+  return formatMeasuredRange(low, high, unit, { truckMeasures });
 }

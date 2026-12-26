@@ -21,8 +21,9 @@ afterEach(() => { cleanup(); platform.native = false; localStorage.clear(); });
 
 describe('retired /tech portal redirect', () => {
   it.each([
-    ['/tech', '/admin/today'],
-    ['/tech/', '/admin/today'],
+    // The old icon: /admin decides.
+    ['/tech', '/admin'],
+    ['/tech/', '/admin'],
     ['/tech?visit=row%3Atwo', '/admin/today?visit=row%3Atwo'],
     ['/tech/tools?visit=row%3Atwo', '/admin/today/tools?visit=row%3Atwo'],
     ['/tech/protocols#x', '/admin/today/protocols#x'],

@@ -11,8 +11,9 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
-import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
 
 beforeEach(() => { globalThis.indexedDB = new IDBFactory(); vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -20,6 +21,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const CATALOG = [
   { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'oz' },
+  { id: 'trelona', name: 'Trelona ATBS', category: 'termite bait', default_unit: 'each' },
 ];
 const STOP = { customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', scheduledDate: '2026-12-24', address: { line1: '123 Main St' }, status: 'confirmed' };
 const PEST = { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' };
@@ -59,7 +61,26 @@ const answer = (value) => {
   if (next instanceof Error) throw next;
   return next;
 };
-function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ } = {}) {
+// The same stop's termite bait station visit (GATE_FINISH_PEST_AND_TERMITE).
+const TERMITE_SCHEMA = {
+  type: 'termite_bait_station', label: 'Termite Bait Station Inspection',
+  fields: [
+    { key: 'stations_checked', label: 'Stations checked', type: 'count', required: true },
+    { key: 'termite_activity', label: 'Termite activity', type: 'select', required: true, options: ['None observed', 'Active termites present'] },
+    { key: 'bait_consumption', label: 'Bait consumption', type: 'select', required: true, options: ['None — bait intact', 'Light feeding'] },
+  ],
+};
+const TERMITE_VISIT = {
+  ...SERVICE.alsoFinish, id: 'svc-termite', serviceType: 'Termite Bait Stations', typedType: 'termite_bait_station', typedSchema: TERMITE_SCHEMA,
+};
+const TERMITE_READ = {
+  available: true, status: 'read', type: 'termite_bait_station', heard: {}, unclearFields: [], values: { termite_activity: 'Active termites present', bait_consumption: 'Light feeding' },
+  stationRead: 'read', stationExceptions: [{ id: 'tt-1', number: 1, status: 'activity', quote: 'termites in termite station 1' }],
+};
+const TITLED = (word) => ({ outcomeTitle: `${word} bait station visit`, stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` });
+const ALL_THREE = { ...SERVICE, alsoFinish: [{ ...SERVICE.alsoFinish, ...TITLED('Rodent') }, { ...TERMITE_VISIT, ...TITLED('Termite') }] };
+
+function makeRequest({ termiteComplete = [{ success: true }], termiteStations = TERMITE_READ, pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
@@ -67,12 +88,20 @@ function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ suc
       ok: true, eligible: false, lane: null, typedType: 'rodent_bait_station', service: BAIT, products: CATALOG,
       dosageHints: { stationBait: { productId: 'contrac', name: 'Contrac Blox', perStation: null, unit: 'each' } }, ...baitContext,
     })],
+    ['svc-termite/pest-recap/context', () => ({
+      ok: true, eligible: false, lane: null, typedType: 'termite_bait_station', products: CATALOG,
+      service: { ...STOP, id: 'svc-termite', catalogServiceId: 'cat-3', serviceType: 'Termite Bait Stations', serviceKey: 'termite_active_bait_quarterly' },
+      dosageHints: { stationBait: { productId: 'trelona', name: 'Trelona ATBS', perStation: 2, unit: 'each' } },
+    })],
+    ['svc-termite/property-map', () => ({ ...REGISTRY, stations: [1, 2].map((n) => ({ ...REGISTRY.stations[0], id: `tt-${n}`, number: n, program: 'termite' })) })],
+    ['svc-termite/typed-facts', () => termiteStations],
+    ['svc-termite/complete', () => answer(termiteComplete)],
     ['/tech-rating-allowed', () => ({ allowed: true, firstVisit: false })],
     ['/tech-tips', () => ({ available: false })],
     ['/blog-posts', () => ({ available: false, posts: [] })],
     ['/photos', () => ({ photos: [] })],
     ['/treatment-zone', () => ({ enabled: true, treatmentZone: null })],
-    ['svc-bait/property-map', () => REGISTRY],
+    ['svc-bait/property-map', () => registry],
     ['/admin/schedule/generate-report', () => ({ report: REPORT })],
     ['svc-pest/voice-facts', () => ({ available: true, status: 'read', areas: ['Outside'], pests: ['ghost ants'], spray: 'perimeter' })],
     ['svc-bait/typed-facts', () => stations],
@@ -98,6 +127,7 @@ const press = async (name) => {
 async function toReport(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 5000 });
+  sprayBothTanks();
 }
 async function generate() {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
@@ -142,6 +172,30 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body.termiteStations).toHaveLength(3);
     expect(bait.body.idempotencyKey).not.toBe(pest.body.idempotencyKey);
   });
+
+  test('stations AI planned are installed with the bait station visit: the pest report never says they were checked', async () => {
+    const shapes = [0.3, 0.6].map((cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { lat: 27.4, lng: -82.5, zoom: 20, width: 640, height: 340, photo: 'p' } }));
+    const request = makeRequest({
+      registry: { ...REGISTRY, stations: [], nextStationNumberByProgram: { rodent: 1 }, stationPlan: { program: 'rodent', shapes }, stationPhoto: { photo: 'p', url: 'county.jpg' } },
+      stations: { available: true, status: 'read', type: 'rodent_bait_station', heard: {}, unclearFields: [], values: {} },
+    });
+    await toReport(request);
+    const plan = '2 planned. Finishing the visit records them as installed.';
+    expect(await screen.findByText(plan)).toBeTruthy();
+    // Left open, that visit installs nothing, so its plan is not shown.
+    fireEvent.click(button('Leave open'));
+    expect(screen.queryByText(plan)).toBeNull();
+    fireEvent.click(button('Add back'));
+    expect(await screen.findByText(plan)).toBeTruthy();
+    await generate();
+    expect(request.body('/generate-report').observations).toEqual([]);
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    const [pest, bait] = request.completes();
+    expect(pest.body).not.toHaveProperty('termiteStations');
+    expect(bait.body.termiteStations.map((entry) => [entry.id, entry.shape.cx])).toEqual([[undefined, 0.3], [undefined, 0.6]]);
+    expect(bait.body.structuredFindings.values).toMatchObject({ bait_consumption: 'None', stations_checked: '2' });
+  }, 20000);
 
   test('the sheet closes by itself only once the bait station visit is finished too', async () => {
     let finishBait;
@@ -256,7 +310,7 @@ describe('pest and bait stations on one sheet', () => {
     await waitFor(() => expect(refused).toHaveBeenCalled());
     await new Promise((resolve) => { setTimeout(resolve, 100); });
     const { attempt } = await getFastCompletionAttempt('svc-pest', 'tech-a');
-    expect(attempt.body.alsoFinish.body).toMatchObject({ finishedWith: 'svc-pest' });
+    expect(attempt.body.alsoFinish.map(({ body }) => body.finishedWith)).toEqual(['svc-pest']);
   });
 
   test.each([
@@ -266,9 +320,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, alsoFinish: { ...SERVICE.alsoFinish, ...BILLED } };
     const request = makeRequest({ pestContext: { ...wrapUp, service: { ...PEST, serviceKey: 'pest_re_service', isCallback: true } } });
     await toReport(request, { service });
+    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await generate();
     setBaitAmount();
-    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.includePayLink)).toEqual([false, true]);
@@ -301,9 +355,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, ...(pestCharges ? charges : {}), alsoFinish: { ...SERVICE.alsoFinish, ...charges } };
     const request = makeRequest({ pestContext: { wrapUp: true } });
     await toReport(request, { service });
+    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await generate();
     setBaitAmount();
-    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.skipCardCharge)).toEqual(expected);
@@ -326,7 +380,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     await screen.findByRole('region', { name: 'Bait used' }, { timeout: 5000 });
     setBaitAmount();
-    await press('Write again');
+    await press('Rewrite');
     await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/generate-report'))).toHaveLength(2), { timeout: 5000 });
     await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
     await waitFor(() => expect(button('Send and finish both').disabled).toBe(false), { timeout: 5000 });
@@ -368,7 +422,108 @@ describe('pest and bait stations on one sheet', () => {
     setBaitAmount();
     await press('Back');
     fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Didn’t use' }));
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });
+});
+
+describe('termite bait stations on the pest visit’s sheet', () => {
+  const setAmount = (region, product, value) => {
+    const card = within(screen.getByRole('region', { name: region }));
+    fireEvent.change(card.getByRole('spinbutton', { name: product }), { target: { value } });
+  };
+  const finishAll = async () => {
+    setAmount('Rodent bait used', 'Contrac Blox', '2');
+    setAmount('Termite bait used', 'Trelona ATBS', '4');
+    await press('Send and finish all 3');
+  };
+  const sentTo = (request) => request.completes().map((call) => call.path.split('/')[3]);
+
+  test('pest and termite: two completions, the termite bait on the termite visit', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: { ...SERVICE, alsoFinish: [TERMITE_VISIT] } });
+    await generate();
+    expect(request.body('/generate-report').observations).toEqual(['Termite bait station 1: activity', '1 other termite bait station checked and OK']);
+    setAmount('Bait used', 'Trelona ATBS', '2');
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    const [pest, termite] = request.completes();
+    expect(sentTo(request)).toEqual(['svc-pest', 'svc-termite']);
+    expect(pest.body.products.map(({ productId }) => productId)).toEqual(['taurus']);
+    expect(termite.body).toMatchObject({
+      finishedWith: 'svc-pest', structuredFindings: { type: 'termite_bait_station', values: { termite_activity: 'Active termites present', stations_checked: '2' } },
+      products: [{ productId: 'trelona', totalAmount: 2, applicationMethod: 'bait_placement', targets: [] }],
+    });
+    expect(termite.body).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('all three: one note and one button, each visit with its own stations and product', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: ALL_THREE });
+    expect(screen.getByRole('region', { name: 'Finishing all 3 visits' })).toBeTruthy();
+    for (const name of ['Rodent bait station visit', 'Termite bait station visit']) expect(screen.getByRole('region', { name })).toBeTruthy();
+    await generate();
+    expect(within(screen.getByRole('region', { name: 'Rodent bait stations' })).getByText('3 stations, 1 flagged, the rest OK')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Termite bait stations' })).getByText('2 stations, 1 flagged, the rest OK')).toBeTruthy();
+    expect(request.body('/generate-report').observations).toHaveLength(4);
+    await finishAll();
+    await screen.findByText('All 3 visits are finished.', {}, { timeout: 5000 });
+    expect(sentTo(request)).toEqual(['svc-pest', 'svc-bait', 'svc-termite']);
+    expect(request.completes().map(({ body }) => body.products.map(({ productId }) => productId))).toEqual([['taurus'], ['contrac'], ['trelona']]);
+    expect(request.completes().map(({ body }) => body.finishedWith)).toEqual([undefined, 'svc-pest', 'svc-pest']);
+    expect(request.completes().slice(1).map(({ body }) => body.termiteStations.length)).toEqual([3, 2]);
+  }, 20000);
+
+  test('one that fails stops no other, and its Retry sends only itself', async () => {
+    const request = makeRequest({ baitComplete: [Object.assign(new Error('Network down'), { status: 503 }), { success: true }] });
+    await toReport(request, { service: ALL_THREE });
+    await generate();
+    await finishAll();
+    await screen.findByText(/Rodent Bait Stations is not finished/, {}, { timeout: 5000 });
+    await waitFor(() => expect(sentTo(request)).toEqual(['svc-pest', 'svc-bait', 'svc-termite']), { timeout: 5000 });
+    await press('Retry');
+    await screen.findByText('All 3 visits are finished.', {}, { timeout: 5000 });
+    expect(sentTo(request)).toEqual(['svc-pest', 'svc-bait', 'svc-termite', 'svc-bait']);
+  }, 20000);
+
+  test('one left open: the other two finish, with nothing of it on them', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: ALL_THREE });
+    await press('Leave open: Termite Bait Stations');
+    expect(screen.getByRole('region', { name: 'Finishing 2 visits' })).toBeTruthy();
+    await generate();
+    setAmount('Rodent bait used', 'Contrac Blox', '2');
+    await press('Send and finish 2');
+    await screen.findByText('Termite Bait Stations is still open.', {}, { timeout: 5000 });
+    expect(sentTo(request)).toEqual(['svc-pest', 'svc-bait']);
+    expect(request.body('svc-termite/typed-facts')).toBeUndefined();
+  }, 20000);
+
+  test('what one still needs holds the button and says which', async () => {
+    const request = makeRequest({ termiteStations: { ...TERMITE_READ, values: { termite_activity: 'Active termites present' } } });
+    await toReport(request, { service: ALL_THREE });
+    await generate();
+    setAmount('Rodent bait used', 'Contrac Blox', '2');
+    setAmount('Termite bait used', 'Trelona ATBS', '4');
+    expect(screen.getByText(/Termite bait stations: Pick Bait consumption/)).toBeTruthy();
+    expect(button('Send and finish all 3').disabled).toBe(true);
+  }, 20000);
+
+  test.each([
+    ['all three', (alsoFinish) => alsoFinish, ['svc-pest', 'svc-bait', 'svc-termite']],
+    // As this device saved it before a sheet could finish three.
+    ['the one an earlier version saved', ([{ visit: { typedType, ...visit }, body }]) => ({ visit, body }), ['svc-pest', 'svc-bait']],
+  ])('closed before the pest visit is confirmed: Retry after a reload finishes %s', async (_, saved, expected) => {
+    const request = makeRequest({ pestComplete: [Object.assign(new Error('Network down'), { status: 503 }), { success: true }] });
+    await toReport(request, { service: ALL_THREE, operatorId: 'tech-a' });
+    await generate();
+    await finishAll();
+    await screen.findByText(/We couldn't confirm it saved/, {}, { timeout: 5000 });
+    cleanup();
+    const { attempt } = await getFastCompletionAttempt('svc-pest', 'tech-a');
+    await putFastCompletionAttempt('svc-pest', 'tech-a', { ...attempt, body: { ...attempt.body, alsoFinish: saved(attempt.body.alsoFinish) }, expectedBody: attempt.body });
+    render(<FastCompleteSheet service={{ ...SERVICE, alsoFinish: undefined }} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Retry/ }, { timeout: 5000 }));
+    await screen.findByText(expected.length === 3 ? 'All 3 visits are finished.' : 'Both visits are finished.', {}, { timeout: 5000 });
+    expect(sentTo(request).slice(1)).toEqual(expected);
+  }, 20000);
 });

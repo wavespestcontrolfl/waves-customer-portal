@@ -5,7 +5,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
-const readPhoto = require('../middleware/one-photo');
+const { largeProductPicture, productThumb } = require('../services/product-thumbs');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
@@ -994,6 +994,12 @@ function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
     for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    // The name of a duplicate merged into this product still finds it.
+    this.orWhereExists(function mergedName() {
+      this.select(db.raw('1')).from('products_catalog as merged')
+        .whereRaw('merged.merged_into_id = products_catalog.id')
+        .where((row) => row.whereILike('merged.name', like).orWhereILike('merged.display_name', like));
+    });
     if (!isAdminRequest) return;
     this.orWhereILike('sku', like).orWhereExists(function soldByVendor() {
       this.select(db.raw('1')).from('vendor_pricing')
@@ -1033,7 +1039,8 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
   if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
-  return query;
+  // A duplicate merged into another product is that product now, so it is not listed on its own.
+  return query.whereNull('merged_into_id');
 }
 
 // =========================================================================
@@ -1082,12 +1089,12 @@ router.get('/', async (req, res, next) => {
   });
 
     res.json({
-      products: await Promise.all(products.map(async (p) => {
+      products: products.map((p) => {
         // Only the Products tab shows pictures; every picker reads this list too.
-        const photo = req.query.photos === '1' ? { photoUrl: await productPhotos.photoFor(p) } : {};
+        const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
         const mapped = { ...mapProduct(p, pricingMap[p.id] || []), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
-      })),
+      }),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
@@ -1248,17 +1255,6 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
     });
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
-    next(err);
-  }
-});
-
-// POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
-router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
-  try {
-    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
-    res.json({ success: true, ...(await productPhotos.setProductPhoto(req.params.id, req.file)) });
-  } catch (err) {
-    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -2992,7 +2988,7 @@ router.post('/aliases', async (req, res, next) => {
 router.get('/stats', async (req, res, next) => {
   try {
     const [productStats] = await db('products_catalog')
-      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).select(
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
@@ -3274,9 +3270,10 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /photos — product pictures by id, and nothing else about a product (both roles).
-router.get('/photos', async (_req, res, next) => {
+// GET /photos — product pictures by id, and nothing else about a product (both roles). ?large=<picture name>: that one picture, large.
+router.get('/photos', async (req, res, next) => {
   try {
+    if (req.query.large) return res.json({ photo: largeProductPicture(req.query.large) });
     res.json({ photos: await productPhotos.allProductPhotos() });
   } catch (err) { next(err); }
 });

@@ -768,7 +768,7 @@ describe('stationChecksWriterLines: the tech\'s statuses for the report writer',
 });
 
 describe('stationSheetProgramFor and stationFastCompleteEnabled', () => {
-  const GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL', 'GATE_FINISH_PEST_AND_BAIT'];
+  const GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL', 'GATE_FINISH_PEST_AND_BAIT', 'GATE_FINISH_PEST_AND_TERMITE'];
   const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
   afterEach(() => { for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; } });
   const { stationSheetProgramFor, stationFastCompleteEnabled } = require('../services/visit-station-facts');
@@ -793,14 +793,21 @@ describe('stationSheetProgramFor and stationFastCompleteEnabled', () => {
     }
   });
 
-  test('finishing with the pest visit also needs its own gate, and is for rodent bait stations only', () => {
+  test.each([
+    ['rodent_bait_station', 'GATE_FINISH_PEST_AND_BAIT'],
+    ['termite_bait_station', 'GATE_FINISH_PEST_AND_TERMITE'],
+  ])('finishing a %s visit with the pest visit also needs %s', (findingsType, gate) => {
     const { finishWithPestOffered } = require('../services/finished-together');
     for (const name of GATES) process.env[name] = 'true';
-    expect(finishWithPestOffered({ findingsType: 'rodent_bait_station' })).toBe(true);
-    expect(finishWithPestOffered({ findingsType: 'termite_bait_station' })).toBe(false);
-    expect(finishWithPestOffered(null)).toBe(false);
-    process.env.GATE_FINISH_PEST_AND_BAIT = 'false';
-    expect(finishWithPestOffered({ findingsType: 'rodent_bait_station' })).toBe(false);
+    expect(finishWithPestOffered({ findingsType })).toBe(true);
+    process.env[gate] = 'false';
+    expect(finishWithPestOffered({ findingsType })).toBe(false);
+  });
+
+  test('no other visit is finished with the pest visit', () => {
+    const { finishWithPestOffered } = require('../services/finished-together');
+    for (const name of GATES) process.env[name] = 'true';
+    for (const profile of [{ findingsType: 'rodent_trapping' }, { findingsType: 'constructor' }, {}, null]) expect(finishWithPestOffered(profile)).toBe(false);
   });
 });
 

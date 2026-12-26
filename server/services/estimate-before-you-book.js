@@ -262,6 +262,7 @@ const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
   ['rodent_inspection', 'rodent'],
   ['rodent_sanitation', 'rodent'],
   ['rodent_dead_animal_removal', 'rodent'],
+  ['rodent_dead_animal_sanitation', 'rodent'],
   ['trap_only_retainer', 'rodent'],
   ['rodent_guarantee', 'rodent'],
 ]);

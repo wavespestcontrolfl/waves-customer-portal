@@ -21,7 +21,7 @@ const { rowBlockMinutes } = require('../services/scheduling/window-rules');
 const { normalizeRampMinutes, validateRampMinutesInput } = require('../services/scheduling/tech-ramp');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
-  categoriesForServices,
+  capabilitiesForServices,
   listCapabilities,
   normalizeCapabilityEntries,
   seedNewHireCapabilities,
@@ -1024,6 +1024,7 @@ function applyPayrollProfileFields(updates, body) {
     payRate: 'pay_rate',
     hireDate: 'hire_date',
     jobTitle: 'job_title',
+    legalName: 'applicator_printed_name',
     employmentType: 'employment_type',
     address: 'address',
     dob: 'dob',
@@ -1069,6 +1070,12 @@ function employmentTypeError(body) {
 function jobTitleError(body) {
   const v = body.jobTitle;
   return v != null && v !== '' && (typeof v !== 'string' || v.length > 100) ? 'Job title must be 100 characters or fewer' : null;
+}
+
+// The full legal name printed on state forms; blank prints the display name.
+function legalNameError(body) {
+  const v = body.legalName;
+  return v != null && (typeof v !== 'string' || v.trim().length > 120) ? 'Legal name must be 120 characters or fewer' : null;
 }
 
 function ssnLast4Error(body) {
@@ -1130,7 +1137,7 @@ function profileFieldError(body) {
   if (body.name !== undefined && typeof body.name === 'string' && body.name.trim().length > 120) {
     return 'Name must be 120 characters or fewer';
   }
-  return [payRateError, hireDateError, employmentEndedOnError, dobError, employmentTypeError, jobTitleError, ssnLast4Error, supplyStoreError]
+  return [payRateError, hireDateError, employmentEndedOnError, dobError, employmentTypeError, jobTitleError, legalNameError, ssnLast4Error, supplyStoreError]
     .map((check) => check(body))
     .find(Boolean) || null;
 }
@@ -1909,8 +1916,8 @@ async function putTechnicianCapabilities(req, res, next) {
         if (turnedOff.size) {
           // The same category the capability checks use (catalog first with GATE_TECH_JOB_TYPE_CHECKS).
           const future = await listFutureAssignedVisits(trx, target.id);
-          const categories = await categoriesForServices(trx, future);
-          futureAssignedVisits = future.filter((v, i) => turnedOff.has(categories[i]));
+          const needed = await capabilitiesForServices(trx, future);
+          futureAssignedVisits = future.filter((v, i) => needed[i].some((category) => turnedOff.has(category)));
         }
         const capabilities = await listCapabilities(trx, target.id);
         return { capabilities, futureAssignedVisits };

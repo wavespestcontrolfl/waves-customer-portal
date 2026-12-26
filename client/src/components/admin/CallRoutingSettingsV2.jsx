@@ -10,6 +10,7 @@
 // read-only here — these toggles only tune behavior WHEN the gate is on.
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
+import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
 
@@ -35,15 +36,26 @@ const DAYS = [
 ];
 
 const MODE_LABEL = {
-  disabled: "Off. Every call routes normally, with no AI.",
-  no_endpoint: "No agent endpoint set. Calls route normally until you add one.",
+  no_endpoint: "No AI phone number set. Calls route normally until you add one.",
   answers_first: "AI answers first right now.",
   backstop_on_no_answer: "AI answers calls no one picks up. Staff ring first.",
   normal_only: "AI off. Unanswered calls go to voicemail.",
 };
 
-export default function CallRoutingSettingsV2() {
+// The settings on screen. A stray swipe must not drop a choice that is not saved.
+function useRoutingConfig() {
   const [config, setConfig] = useState(null);
+  const [unsaved, setUnsaved] = useState(false);
+  useSwipeHold(unsaved);
+  return {
+    config,
+    loaded: (next) => { setUnsaved(false); setConfig(next); },
+    edit: (change) => { setUnsaved(true); setConfig(change); },
+  };
+}
+
+export default function CallRoutingSettingsV2() {
+  const { config, loaded, edit } = useRoutingConfig();
   const { ask, dialog, inform } = useAdminDialogs(config);
   const [gateEnabled, setGateEnabled] = useState(false);
   const [status, setStatus] = useState(null);
@@ -56,10 +68,10 @@ export default function CallRoutingSettingsV2() {
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
       .then((r) => {
-        setConfig(r.config);
+        loaded(r.config);
         setGateEnabled(!!r.gateEnabled);
       })
-      .catch(() => setConfig(null))
+      .catch(() => loaded(null))
       .finally(() => setLoading(false));
     loadStatus();
   }, []);
@@ -69,10 +81,10 @@ export default function CallRoutingSettingsV2() {
     setTimeout(() => setToast(""), 2500);
   };
 
-  const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setField = (key, value) => edit((c) => ({ ...c, [key]: value }));
+  const setSched = (field, value) => edit((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
-    setConfig((c) => {
+    edit((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
       days.has(i) ? days.delete(i) : days.add(i);
       return { ...c, answerFirstSchedule: { ...c.answerFirstSchedule, openDays: [...days].sort() } };
@@ -85,7 +97,7 @@ export default function CallRoutingSettingsV2() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      setConfig(r.config);
+      loaded(r.config);
       await loadStatus();
       showToast("Call routing saved");
     } catch (e) {
@@ -100,7 +112,7 @@ export default function CallRoutingSettingsV2() {
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
-      setConfig(r.config);
+      loaded(r.config);
       await loadStatus();
       showToast("Reset to defaults");
     } catch (e) {
@@ -119,7 +131,7 @@ export default function CallRoutingSettingsV2() {
     <div className="space-y-4">
       {dialog}
       <StaffCallRingCard />
-      <Card id="call_routing">
+      <Card id="call_routing" className="ui-tags-plain">
       <CardBody>
         <div className="flex justify-between items-center mb-4 gap-3 flex-wrap">
           <div className="text-16 font-medium text-ink-primary">Call routing</div>
@@ -135,14 +147,14 @@ export default function CallRoutingSettingsV2() {
             <span className="text-14 font-medium text-ink-primary">AI voice agent</span>
             <Badge tone={gateEnabled ? "strong" : "neutral"}>{gateEnabled ? "On" : "Off"}</Badge>
           </div>
-          {status && <div className="text-14 text-ink-secondary mt-1">{MODE_LABEL[status.effectiveMode]}</div>}
+          {status && <div className="empty:hidden text-14 text-ink-secondary mt-1">{MODE_LABEL[status.effectiveMode]}</div>}
         </div>
 
         <div className="bg-white border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200">
-          <Row label="Agent endpoint" hint="The number or SIP address the AI answers on. Without it, calls route normally.">
+          <Row label="AI phone number">
             <Input
               type="text"
-              aria-label="Agent endpoint"
+              aria-label="AI phone number"
               value={config.agentEndpoint || ""}
               onChange={(e) => setField("agentEndpoint", e.target.value)}
               placeholder="+19415551234 or sip:agent@…"
@@ -165,26 +177,24 @@ export default function CallRoutingSettingsV2() {
           </Row>
 
           {/* No-answer backstop */}
-          <Row inline label="Backstop unanswered calls" hint="The AI picks up when no one answers in time, instead of voicemail.">
-            <Switch aria-label="Backstop unanswered calls" checked={!!config.noAnswerBackstopEnabled} onChange={(v) => setField("noAnswerBackstopEnabled", v)} />
+          <Row inline label="AI answers missed calls">
+            <Switch aria-label="AI answers missed calls" checked={!!config.noAnswerBackstopEnabled} onChange={(v) => setField("noAnswerBackstopEnabled", v)} />
           </Row>
 
           {/* AI answers first */}
           <Row
             inline
-            label="AI answers first (override)"
-            hint="The AI picks up every call at once, before staff ring. Leave off to ring staff first."
+            label="AI answers every call first"
           >
-            <Switch aria-label="AI answers first (override)" checked={!!config.aiAnswersFirst} onChange={(v) => setField("aiAnswersFirst", v)} />
+            <Switch aria-label="AI answers every call first" checked={!!config.aiAnswersFirst} onChange={(v) => setField("aiAnswersFirst", v)} />
           </Row>
 
           {/* Nightly answers-first schedule */}
           <Row
             inline
-            label="Nightly answers-first schedule"
-            hint="The AI answers first only inside the hours below, so after-hours callers skip the ring."
+            label="AI answers first after hours"
           >
-            <Switch aria-label="Nightly answers-first schedule" checked={!!sched.enabled} onChange={(v) => setSched("enabled", v)} />
+            <Switch aria-label="AI answers first after hours" checked={!!sched.enabled} onChange={(v) => setSched("enabled", v)} />
           </Row>
 
           {sched.enabled && (
@@ -217,7 +227,6 @@ export default function CallRoutingSettingsV2() {
           <Row
             inline
             label="Spanish menu (press 2)"
-            hint="Adds “Para español, oprima dos” to the greeting. Press 2 hands the call to the AI agent in Spanish. Works only while the Spanish menu gate is on."
           >
             <Switch aria-label="Spanish menu (press 2)" checked={!!config.spanishMenuEnabled} onChange={(v) => setField("spanishMenuEnabled", v)} />
           </Row>
@@ -235,7 +244,7 @@ export default function CallRoutingSettingsV2() {
           )}
 
           {/* Agent connect timeout */}
-          <Row label="Agent answer timeout" hint="If the AI does not pick up in time, the call goes to voicemail.">
+          <Row label="Agent answer timeout">
             <div className="flex items-center gap-2">
               <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Agent answer timeout, seconds"
                 onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} /></div>

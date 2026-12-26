@@ -179,8 +179,8 @@ const MATCH_RULES = [
       'rodent followup',
     ],
   },
-  // An exclusion follow-up: the traps came out at the exclusion visit (owner 2026-11-25, D15a), so it is a re-inspection of the sealed
-  // entries, never a trap reset. Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
+  // An exclusion follow-up: a re-inspection of the sealed entries about a week later. Traps left in from before the sealing come out
+  // on this card once it is quiet (owner 2026-12-24). Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
   {
     programKey: 'rodent',
     visit: 7,
@@ -196,6 +196,13 @@ const MATCH_RULES = [
     reason: 'rodent_trapping_sanitation',
     serviceKeys: ['rodent_trapping_exclusion_sanitation', 'rodent_trapping_sanitation'],
     terms: ['trapping & sanitation', 'trapping and sanitation', 'exclusion & sanitation', 'exclusion and sanitation'],
+  },
+  {
+    programKey: 'rodent',
+    visit: 12,
+    reason: 'rodent_dead_animal_sanitation',
+    serviceKeys: ['rodent_dead_animal_sanitation'],
+    terms: ['dead rodent removal & sanitation', 'dead rodent removal and sanitation'],
   },
   {
     programKey: 'rodent',
@@ -257,6 +264,10 @@ const MATCH_RULES = [
     serviceKeys: ['rodent_inspection', 'rodent_general_one_time'],
     terms: ['rodent', 'rat', 'mouse', 'mice', 'droppings'],
   },
+  // The mosquito plans' rotation, claimed only by the card key mosquito-rotation.js returns from the home's logged products.
+  { programKey: 'mosquito', visit: 6, reason: 'mosquito_plan_bifenthrin', serviceKeys: ['mosquito_plan_bifenthrin'], terms: [] },
+  { programKey: 'mosquito', visit: 7, reason: 'mosquito_plan_polyzone', serviceKeys: ['mosquito_plan_polyzone'], terms: [] },
+  { programKey: 'mosquito', visit: 8, reason: 'mosquito_plan_no_spray', serviceKeys: ['mosquito_plan_no_spray'], terms: [] },
   // A mosquito callback (a re-service booked from a finished visit, or named so): inspection and larvicide; the only spray is
   // low-rate CrossCheck Plus, picked by the tech, so the card prefills nothing (owner 2026-11-25, D7). Only mosquito rules are read for a
   // mosquito name, so the bare callback words anywhere in it ("Mosquito Control Re-Service") are enough.
@@ -264,6 +275,7 @@ const MATCH_RULES = [
     programKey: 'mosquito',
     visit: 4,
     reason: 'mosquito_followup',
+    serviceKeys: ['mosquito_plan_callback'],
     explicitStage: true,
     followupOf: ['mosquito_barrier', 'mosquito_event_service', 'mosquito_source_reduction'],
     terms: ['callback', 'call back', 'follow up', 'followup', 'recheck', 're service', 'reservice'],

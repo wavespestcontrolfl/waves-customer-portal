@@ -42,6 +42,7 @@
  */
 const db = require('../models/db');
 const { savepointRead: ledgerReferenceRead } = require('../utils/savepoint-read');
+const AutomationMerge = require('./merge-automation-enrollments');
 const logger = require('./logger');
 const { HOLD_FLAG, isDisputeHoldReason, embedPriorHoldReason, withoutPriorHoldReason, priorHoldReasonOf } = require('./collections/collection-hold');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -831,7 +832,7 @@ function decorateSameAddress(sanitized, row, upcomingVisits) {
 // The rows same-address detection reads. ids = null reads the whole live
 // table (the queue); an id list narrows every leg to those customers (the
 // merge-time pair recheck, which must not rescan the building under locks).
-async function readSameAddressRows(database, ids = null) {
+async function readSameAddressRows(database, ids = null, { failClosed = false } = {}) {
   const customerColumns = [...DUPLICATE_GROUP_COLUMNS, 'active', 'deleted_at', 'property_type', 'waveguard_tier', ...SAME_ADDRESS_SLOT_COLUMNS].map((c) => `c.${c}`);
   const customerQuery = database('customers as c')
     .where((q) => q.where('c.active', true).orWhereNull('c.active'))
@@ -862,6 +863,8 @@ async function readSameAddressRows(database, ids = null) {
   } catch (e) {
     // Best-effort like customer-address-match's property leg: without it only
     // customer-row addresses pair, which under-reports, never over-merges.
+    // An alert reads it fail-closed: a short list would close standing bells.
+    if (failClosed) throw e;
     logger.warn(`[customer-dedupe] same-address property leg skipped: ${e.message}`);
   }
   return { customers, properties };
@@ -887,9 +890,9 @@ async function readUpcomingVisitCounts(database, customerIds, label) {
   }
 }
 
-async function findSameAddressGroups(database = db, { failClosedOnDismissals = false } = {}) {
-  const { customers, properties } = await readSameAddressRows(database);
-  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals });
+async function findSameAddressGroups(database = db, { failClosedOnDismissals = false, respectUndoMergeSuppression = false } = {}) {
+  const { customers, properties } = await readSameAddressRows(database, null, { failClosed: failClosedOnDismissals });
+  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals, respectUndoMergeSuppression });
 
   // Detect first without blockers/visit counts, then fetch those for the
   // pair members only (one grouped query per blocker table, as the phone
@@ -1179,7 +1182,7 @@ function buildSameNameGroups(input) {
 // same-address queue's premise test needs them). Property read is best-effort,
 // like the same-address read: without it only customer-row addresses count as
 // "same address", which can only list MORE same-name pairs, never merge one.
-async function readSameNameRows(database, ids = null, group = null) {
+async function readSameNameRows(database, ids = null, group = null, { failClosed = false } = {}) {
   const customerColumns = [...DUPLICATE_GROUP_COLUMNS, 'active', 'deleted_at', 'property_type', 'waveguard_tier', ...SAME_ADDRESS_SLOT_COLUMNS].map((c) => `c.${c}`);
   const customerQuery = whereSameNameLive(database('customers as c'))
     .whereRaw("COALESCE(TRIM(c.first_name), '') <> ''")
@@ -1215,15 +1218,16 @@ async function readSameNameRows(database, ids = null, group = null) {
         .select('cp.customer_id', 'cp.address_line1', 'cp.address_line2', 'cp.city', 'cp.zip',
           'cp.property_type', 'cp.occupancy_type', 'cp.relationship', 'cp.is_primary');
     } catch (e) {
+      if (failClosed) throw e;
       logger.warn(`[customer-dedupe] same-name property leg skipped: ${e.message}`);
     }
   }
   return { customers, properties };
 }
 
-async function findSameNameGroups(database = db, { failClosedOnDismissals = false } = {}) {
-  const { customers, properties } = await readSameNameRows(database);
-  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals });
+async function findSameNameGroups(database = db, { failClosedOnDismissals = false, respectUndoMergeSuppression = false } = {}) {
+  const { customers, properties } = await readSameNameRows(database, null, null, { failClosed: failClosedOnDismissals });
+  const dismissed = await readDismissedPairKeys(database, { failClosedOnDismissals, respectUndoMergeSuppression });
   const detected = sameNameEdges({ customers, properties, dismissed });
   if (!detected.edges.size) return [];
   const memberIds = new Set();
@@ -1537,7 +1541,40 @@ const REPOINT_PK_COLUMNS = {
 const SINGLETON_BOOLEAN_SEMANTICS = { notification_prefs: 'and', property_preferences: 'or' };
 // Channel-choice stamps on notification_prefs: provenance, not SMS consent, so
 // they never pass through the boolean AND rule (each is settled on its own).
-const CHANNEL_CHOICE_STAMPS = new Set(['request_channel_explicit', 'appointment_confirmation_channel_explicit']);
+// NOTICE_CHOICE_COLUMNS: each `<column>_explicit` stamp says a person picked the
+// channel (migrations 20260829000001, 20261105020000); its default, false, says nobody did.
+const NOTICE_CHOICE_COLUMNS = ['service_reminder_24h_channel', 'service_reminder_72h_channel', 'en_route_channel',
+  'tech_arrived_channel', 'service_complete_channel', 'payment_receipt_channel'];
+const CHANNEL_CHOICE_STAMPS = new Set(['request_channel_explicit', 'appointment_confirmation_channel_explicit',
+  ...NOTICE_CHOICE_COLUMNS.map((col) => `${col}_explicit`)]);
+
+// The notice stamps after a merge: each says whether the person whose channel was kept chose it. Folding the stamp as
+// consent let a duplicate nobody touched erase the kept customer's own Text choice; and when both records say Text, the
+// duplicate's choice (possibly another person's) does not become the kept customer's.
+function mergedNoticeChoices(winnerRow, loserRow, updates) {
+  const stamps = {};
+  for (const col of NOTICE_CHOICE_COLUMNS) {
+    const stamp = `${col}_explicit`;
+    const chosen = (Object.hasOwn(updates, col) ? loserRow : winnerRow)[stamp] === true;
+    if (Object.hasOwn(winnerRow, stamp) && Boolean(winnerRow[stamp]) !== chosen) stamps[stamp] = chosen;
+  }
+  return stamps;
+}
+
+// The notification_prefs columns the fold must not touch:
+//  - billing delivery channels are native text[], not JSONB: mergedBillingChannelUpdates keeps their intersection or
+//    refuses incompatible choices
+//  - the choice stamps are settled on their own (mergedConfirmationChoice, mergedNoticeChoices, the request stamp)
+//  - payment receipts are always on after a merge
+//  - a loser value that is only the column's default may not overrule the kept customer's own setting: reports to a
+//    billing contact are off by default and mean nothing on a record with no billing contact, and an unstamped Text
+//    channel (the default) is no answer to a channel the kept customer chose
+function isSettledOutsideFold(col, winnerRow, loserRow) {
+  if (Object.values(BILLING_DELIVERY_FIELDS).includes(col) || CHANNEL_CHOICE_STAMPS.has(col) || col === 'payment_receipt') return true;
+  if (col === 'service_report_notify_billing') return !loserRow.billing_email;
+  return NOTICE_CHOICE_COLUMNS.includes(col) && loserRow[col] === 'sms'
+    && loserRow[`${col}_explicit`] === false && winnerRow[`${col}_explicit`] === true;
+}
 
 // The confirmation channel's choice stamp after a merge:
 // the kept row reads as chosen when either row was chosen or predates the stamp
@@ -1819,14 +1856,7 @@ async function mergeSingletonPrefRow(trx, table, column, winnerId, loserId, { co
   if (table === 'notification_prefs' && winnerRow.payment_receipt === false) updates.payment_receipt = true;
   for (const [col, loserVal] of Object.entries(loserRow)) {
     if (['id', column, 'created_at', 'updated_at'].includes(col)) continue;
-    // These columns are native text[], not JSONB. The shared merge rule
-    // above preserves their intersection or refuses incompatible choices.
-    if (table === 'notification_prefs' && Object.values(BILLING_DELIVERY_FIELDS).includes(col)) continue;
-    // Choice provenance is settled on its own (the request stamp follows its
-    // channel below, the confirmation stamp in mergedConfirmationChoice above).
-    if (table === 'notification_prefs' && CHANNEL_CHOICE_STAMPS.has(col)) continue;
-    // Settled above: receipts are always on after a merge.
-    if (table === 'notification_prefs' && col === 'payment_receipt') continue;
+    if (table === 'notification_prefs' && isSettledOutsideFold(col, winnerRow, loserRow)) continue;
     // The new-sod record and the sprinkler timer on file are each settled as one group below, never column by column.
     if (table === 'property_preferences' && WHOLE_RECORD_PREF_COLUMNS.has(col)) continue;
     const winnerVal = winnerRow[col];
@@ -1848,6 +1878,7 @@ async function mergeSingletonPrefRow(trx, table, column, winnerId, loserId, { co
       updates[col] = forUpdate(loserVal);
     }
   }
+  Object.assign(updates, mergedNoticeChoices(winnerRow, loserRow, updates));
   // The new-sod record (a fact about one home): on a same-home merge a winner with no sod date takes the
   // loser's whole record; a winner that has a date keeps its own record untouched. A different-homes merge
   // never copies it (the winner's primary home did not move).
@@ -2817,6 +2848,8 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Partial unique one open/submitted move per customer: close the loser's
   // colliding live move instead of aborting the merge with 23505.
   customer_moves: repointCustomerMoves,
+  // UNIQUE(template_key, customer_id): both finished one email automation: one enrollment stays with the sends of both.
+  automation_enrollments: AutomationMerge.repointAutomationEnrollments,
   // Partial unique redeemed promo code per (discount_id, customer): preserve
   // audit rows by detaching the duplicate nullable customer link on 23505.
   estimate_promo_codes: repointPromoCodesNullCollisions,
@@ -2873,16 +2906,22 @@ const REFERRAL_FOLD_COUNTERS = ['referral_balance_cents', 'total_earned_cents',
 // INHERITS from the loser (applied by executeMerge under its locks; read by
 // the IB merge preview so the approval card shows them). Pure: same inputs,
 // same answer, on any row shape that carries the three columns.
-//   autopay_enabled=false      — a retired row that turned autopay off keeps it off
+//   autopay_enabled=false      — a retired row that turned autopay off keeps it off.
+//                                The column DEFAULTS to false (20260815000001), so
+//                                false alone is not a choice: `loserHadAutopay` false
+//                                (hadAutopayHistory) says nobody ever set it, and the
+//                                kept customer's own Auto Pay stays as it is
 //   auto_apply_account_credit  — the account-credit auto-apply opt-in (owner
 //                                ruling 2026-08-28) is consent the same way:
 //                                the loser's ledger and cached balance move
 //                                to the winner, so "don't apply my credit"
-//                                must survive on the surviving row
+//                                must survive on the surviving row. It defaults to
+//                                false too, but nothing records who set it, so false
+//                                always wins (the credit is kept, never spent)
 //   autopay_paused_until       — a longer, still-future pause wins (+ its reason)
-function inheritedAutopayRestrictions(winner, loser, now = Date.now()) {
+function inheritedAutopayRestrictions(winner, loser, now = Date.now(), { loserHadAutopay = true } = {}) {
   const restrictions = {};
-  if (loser.autopay_enabled === false && winner.autopay_enabled !== false) {
+  if (loserHadAutopay && loser.autopay_enabled === false && winner.autopay_enabled !== false) {
     restrictions.autopay_enabled = false;
   }
   if (loser.auto_apply_account_credit === false && winner.auto_apply_account_credit === true) {
@@ -2896,6 +2935,15 @@ function inheritedAutopayRestrictions(winner, loser, now = Date.now()) {
     if (loser.autopay_pause_reason) restrictions.autopay_pause_reason = loser.autopay_pause_reason;
   }
   return restrictions;
+}
+
+// Whether anyone ever dealt with Auto Pay on this record: a saved card now or once, or an `autopay_` row in its log
+// (every turn-off commits one with the state change). The log's other rows are written for customers who never enrolled
+// too: the daily billing run's skips, a declined manual charge, a new billing day. Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
+// rather than guess about a charge setting.
+async function hadAutopayHistory(database, customerId) {
+  const card = await database('payment_methods').where({ customer_id: customerId }).first('id');
+  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).whereRaw("(starts_with(event_type, 'autopay_') OR starts_with(event_type, 'payment_method_'))").first('id'));
 }
 
 // ---------------------------------------------------------------------------
@@ -3305,6 +3353,8 @@ async function dbLevelMergeConflict(database, winner, loser) {
     }
     throw err;
   }
+  const automationConflict = await AutomationMerge.automationMergeConflict(database, winner.id, loser.id);
+  if (automationConflict) return automationConflict;
   // An incompatible winner address must be anchored before the property sweep.
   // ensurePrimaryProperty deliberately preserves an existing inactive primary,
   // so this state can never satisfy the executor's active-primary invariant.
@@ -3330,7 +3380,7 @@ async function dbLevelMergeConflict(database, winner, loser) {
   // special billing.
   const winnerMode = winner.billing_mode || null;
   const loserMode = loser.billing_mode || null;
-  if (winnerMode !== loserMode && (winnerMode === null || loserMode === null)) {
+  if ((winnerMode === null) !== (loserMode === null)) {
     const flippingSideId = winnerMode === null ? winner.id : loser.id;
     for (const table of ['scheduled_services', 'invoices']) {
        
@@ -4151,11 +4201,11 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     // Validate before the sweep moves them; when neither customer row names
     // a Stripe profile but the saved cards agree on one, derive it (same
     // spirit as the loser-only-profile transfer below).
-    const savedCards = await deriveSavedCardStripeCustomer(trx, winner, loser);
-    if (savedCards.conflict) {
+    const { derivedStripeCustomerId, stripeDerivedFrom, conflict: savedCardConflict } = await deriveSavedCardStripeCustomer(trx, winner, loser);
+    if (savedCardConflict) {
       throw new Error("executeMerge: saved cards belong to a different Stripe profile than the surviving customer's — resolve in Stripe first");
     }
-    const { derivedStripeCustomerId, stripeDerivedFrom } = savedCards;
+    const loserHadAutopay = await hadAutopayHistory(trx, loserId);
     // (Payer / billing-mode / per-application-fee refusals: rowLevelMergeConflict above.)
     // Deterministic refusals that need a query (legacy/special billing
     // modes with live billing history, a loser whose multi-property account
@@ -4462,8 +4512,8 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     await prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loser.id);
     // The loser's open pin suggestion (and its bell) is retired, not moved: it names the retired profile.
     await retirePinSuggestionsBeforeSweep(trx, loser.id);
-    const fks = await customerFkColumns(trx);
-    for (const { table_name: table, column_name: column } of fks) {
+    await require('./home-people').endTiesBeforeMerge(trx, winnerId, loserId);
+    for (const { table_name: table, column_name: column } of await customerFkColumns(trx)) {
       // Capture the moving row keys BEFORE the update, in an own savepoint:
       // a table without a plain `id` PK (and no REPOINT_PK_COLUMNS entry)
       // must not poison the outer transaction — it just journals count-only
@@ -4846,11 +4896,9 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     }
 
     // Autopay consent is most-restrictive, like notification_prefs: an
-    // explicit opt-out or live pause on EITHER row survives the merge — the
-    // monthly cron must never charge a customer whose retired row said stop.
-    // autopay_log keeps the provenance; re-enabling is an operator action on
-    // the surviving row.
-    const autopayRestrictions = inheritedAutopayRestrictions(winner, loser);
+    // explicit opt-out or live pause on EITHER row survives the merge;
+    // re-enabling is an operator action on the surviving row.
+    const autopayRestrictions = inheritedAutopayRestrictions(winner, loser, Date.now(), { loserHadAutopay });
     // Journal the winner's ORIGINAL customer-level autopay fields for
     // exactly the columns this block overwrites (applied directly, not via
     // winner_backfills), so an undo can put the winner's own autopay state
@@ -5549,8 +5597,13 @@ const ACTIVITY_CHECKED_TABLES = new Set(['scheduled_services', 'estimates', 'cus
   // A home note only the archived customer had moves with the plain sweep; staff who then rewrite it for the kept
   // customer stamp updated_at, and the undo must not carry that edited text back to the restored profile.
   'home_notes',
+  // Who is who at a home: a role changed for the kept customer since the merge must not go back to the restored one.
+  'home_people',
   // Moving rows can accumulate post-merge service requests, estimates, or to_property_id on winner.
   'customer_moves']);
+// Tables whose moved-back rows an undo stamps as changed, so a writer holding an old read fails. A tie to a home has no such
+// reader (its writers lock both customers first), so it keeps its own time and an older merge can still be undone.
+const STAMPED_BY_UNDO = new Set([...ACTIVITY_CHECKED_TABLES].filter((table) => table !== 'home_people'));
 
 // The undo's email-clear guard probes every surface that delivers to a
 // denormalized copy of the customer email. This table MIRRORS the canonical
@@ -5788,6 +5841,7 @@ const TABLE_TIMESTAMP_COLUMNS = {
   customer_properties: ['created_at', 'updated_at'],
   // explicit pair (20261127134200): the staff note's last edit stamp.
   home_notes: ['created_at', 'updated_at'],
+  home_people: ['created_at', 'updated_at'],
   // created_at ONLY (20260617120000, 20260401000107, 20260424000014,
   // 20260511000002) — append-only ledgers/authorizations/audit rows; no
   // in-place update to detect.
@@ -7061,7 +7115,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       // reads the bump as post-merge activity and refuses — fail-closed,
       // exactly the untouched-merges contract (an interleaved undo IS
       // activity).
-      if (ACTIVITY_CHECKED_TABLES.has(plan.table)) repointPayload.updated_at = trx.fn.now();
+      if (STAMPED_BY_UNDO.has(plan.table)) repointPayload.updated_at = trx.fn.now();
       const count = await trx(plan.table)
         .whereIn(plan.pkColumn, plan.ids)
         .where(plan.column, winnerId)
@@ -7377,8 +7431,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
         Object.prototype.hasOwnProperty.call(backfills, f)
         || Object.prototype.hasOwnProperty.call(priorValues, f));
       if (!touched.length) continue;
-      const checkSet = group.allMembers ? group.fields : touched;
-      if (checkSet.some(memberChangedSinceMerge)) {
+      if ((group.allMembers ? group.fields : touched).some(memberChangedSinceMerge)) {
         for (const f of group.fields) frozenGroupFields.add(f);
       }
     }
@@ -7955,6 +8008,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       })
       .onConflict(['customer_id_a', 'customer_id_b'])
       .ignore();
+    await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId]);
 
     await trx('customer_merge_journal').where({ id: journalId }).update({
       undone_at: trx.fn.now(),
@@ -8392,6 +8446,7 @@ async function predictFamilyCollisionFold(database, winnerId, loserId, details) 
 }
 
 async function predictExtraTableCollisionFolds(database, read, winnerId, loserId, details) {
+  await AutomationMerge.predictAutomationFolds(read, winnerId, loserId, details);
   const rawMoveRows = await read('customer_moves', ['customer_id', 'status']);
   const moveRows = (Array.isArray(rawMoveRows) ? rawMoveRows : [])
     .filter((r) => r.status === 'open' || r.status === 'submitted');
@@ -8562,7 +8617,7 @@ async function describeMergeEffects(database, winner, loser) {
     per_application_fee_adopted_from_loser: adoptsFee ? Number(loser.per_application_fee) : null,
     loser_plan_rate_rows_deleted: loserPlanRates,
     referral_fold: referral,
-    autopay_restrictions_inherited: inheritedAutopayRestrictions(winner, loser),
+    autopay_restrictions_inherited: inheritedAutopayRestrictions(winner, loser, Date.now(), { loserHadAutopay: await hadAutopayHistory(database, loser.id) }),
     // Fill-if-empty identity/address/contact/billing values the winner takes
     // from the loser (predictWinnerBackfills — the executor's own rule).
     winner_backfills: backfills,

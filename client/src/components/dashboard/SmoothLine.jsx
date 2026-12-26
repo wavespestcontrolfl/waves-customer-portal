@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 // How something went over time: one smooth line that draws itself in, with its last, highest and lowest point named. A tap
 // names any other. A point is { key, name, label, value, text, spoken, bad }: `label` is under the chart, `name` and
-// `spoken` are read aloud, and `bad` is the part of the value that failed, drawn as a red line. Colors and motion are the
-// .waves-line rules in admin-waves.css.
+// `spoken` are read aloud. Two more lines can be drawn: `bad` in red (what failed or was lost) and `soft` in pale blue
+// (what to compare with). `unfinished` dashes the way to the last point, for a month still running. A card that shows the
+// tapped point itself passes `picked` and `onPick`. Colors and motion are the .waves-line rules in admin-waves.css.
 import { useId, useState } from "react";
 import { cn } from "../ui";
 
@@ -21,19 +22,31 @@ export function curve(spots) {
   }, `M${spots[0].x},${spots[0].y}`);
 }
 
-// The points that carry their number: the last, the highest and the lowest, where they do not crowd each other.
-export function named(values) {
+// The points that carry their number: the last, the highest and the lowest, where they do not crowd each other. An
+// unfinished last point gives way to the highest. The lowest goes unnamed when
+// a second line runs through where its number would be.
+export function named(values, { unfinished = false, crowded = false } = {}) {
   const room = Math.ceil(values.length / 7);
-  return [values.length - 1, values.lastIndexOf(Math.max(...values)), values.lastIndexOf(Math.min(...values))]
+  const ends = [values.length - 1, values.lastIndexOf(Math.max(...values))];
+  return [...(unfinished ? ends.reverse() : ends), ...(crowded ? [] : [values.lastIndexOf(Math.min(...values))])]
     .reduce((kept, i) => (kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
 }
 
-const FLOOR = 82; // percent down the chart where zero sits; the room under it is for a low point's number
+const FLOOR = 82; // percent down the chart where the lowest value or zero sits; the room under it is for a low point's number
 const TOP = 18;
+const NUMBER_ROOM = 18; // percent of the chart a number under its point takes up
 
-function Marks({ main, bad, shown }) {
+// The curve in two parts: the finished run, and the way to a last point that is still open.
+function parts(spots, unfinished) {
+  const [start, ...bends] = curve(spots).split(" C");
+  if (!unfinished || bends.length === 0) return [curve(spots)];
+  const from = spots.at(-2);
+  return [[start, ...bends.slice(0, -1)].join(" C"), `M${from.x},${from.y} C${bends.at(-1)}`];
+}
+
+function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
   const fade = useId();
-  const path = curve(main);
+  const [done, open] = parts(main, unfinished);
   return (
     <div aria-hidden="true" className="waves-line absolute inset-0">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
@@ -41,34 +54,50 @@ function Marks({ main, bad, shown }) {
           <stop offset="0" stopColor="var(--waves-bar)" stopOpacity="0.28" />
           <stop offset="1" stopColor="var(--waves-bar)" stopOpacity="0" />
         </linearGradient>
-        <path d={`${path} L${main.at(-1).x},${FLOOR} L${main[0].x},${FLOOR} Z`} fill={`url(#${fade})`} />
-        <path d={path} className="waves-line-stroke" />
+        {under && <path d={`M0,${zero} L100,${zero}`} className="waves-line-zero" />}
+        <path d={`${curve(main)} L${main.at(-1).x},${zero} L${main[0].x},${zero} Z`} fill={`url(#${fade})`} />
+        {soft && <path d={curve(soft)} className="waves-line-stroke waves-line-soft" />}
+        <path d={done} className="waves-line-stroke" />
+        {open && <path d={open} className="waves-line-stroke waves-line-open" />}
         {bad && <path d={curve(bad)} className="waves-line-stroke waves-line-bad" />}
       </svg>
-      {shown.map((i) => <i key={i} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
+      {shown.map((i) => <i key={i} className={main[i].y > zero ? "waves-line-below" : undefined} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
     </div>
   );
 }
 
-export default function SmoothLine({ points }) {
-  const [tapped, setTapped] = useState(null); // the point itself: its place moves when the period changes
+const lineOf = (points, name) => points.some((p) => p[name] > 0) && points.map((p) => p[name] || 0);
+
+export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick }) {
+  const [own, setOwn] = useState(null); // the point itself: its place moves when the period changes
+  const [tapped, setTapped] = onPick ? [held, onPick] : [own, setOwn];
   const at = points.findIndex((p) => p.key === tapped);
   const picked = at < 0 ? null : at;
   const values = points.map((p) => p.value);
-  const most = Math.max(...values) || 1;
-  const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: FLOOR - (value / most) * (FLOOR - TOP) }));
+  const [soft, bad] = [lineOf(points, "soft"), lineOf(points, "bad")];
+  const all = [...values, ...(soft || []), ...(bad || []), 0];
+  const low = Math.min(...all);
+  const span = Math.max(...all) - low || 1;
+  const yOf = (value) => FLOOR - ((value - low) / span) * (FLOOR - TOP);
+  const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: yOf(value) }));
   const main = spots(values);
-  const shown = picked === null ? named(values) : [picked];
-  // A number sits outside the bend, so the line never runs through it.
-  const under = (i) => main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
-  const every = points.length <= 8 && points.every((p) => p.label.length <= 5);
+  const lowest = values.lastIndexOf(Math.min(...values));
+  // Whether a second line runs through where the number under a point would be.
+  const crowded = (i) => [soft, bad].some((line) => {
+    const gap = line ? yOf(line[i]) - main[i].y : -1;
+    return gap >= 0 && gap < NUMBER_ROOM;
+  });
+  const shown = picked === null ? named(values, { unfinished, crowded: crowded(lowest) }) : [picked];
+  // A number sits outside the bend, so the line never runs through it, and above its point when a second line is just below.
+  const under = (i) => !crowded(i) && main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
+  const every = points.every((p) => p.label.length <= (points.length <= 8 ? 5 : 1));
   const labels = every || points.length === 1 ? points : [points[0], points[picked], points.at(-1)].filter((p, i, all) => p && all.indexOf(p) === i);
   return (
-    <div>
+    <div role={label && "group"} aria-label={label}>
       <div className="relative h-40">
-        <Marks main={main} bad={points.some((p) => p.bad > 0) && spots(points.map((p) => p.bad || 0))} shown={shown} />
+        <Marks main={main} soft={soft && spots(soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0} unfinished={unfinished} />
         {shown.map((i) => (
-          <span key={points[i].key} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
+          <span key={points[i].key} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", values[i] < 0 && "text-alert-fg", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
             {points[i].text}
           </span>
         ))}

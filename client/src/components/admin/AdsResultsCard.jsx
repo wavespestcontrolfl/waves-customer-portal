@@ -244,21 +244,6 @@ export default function AdsResultsCard() {
           ))}
         </div>
       </div>
-      <details className="text-ui-body text-ink-secondary space-y-1">
-        <summary className="min-h-11 cursor-pointer py-3 u-focus-ring">How we count results</summary>
-        <p className="m-0">
-          Collected 90 d shows net payments and deposits after refunds, from lead day through day 90.
-          Each customer’s collections go to their first lead in this period. Bookings include repeat bookings.
-        </p>
-        <p className="m-0">
-          First staff contact excludes automation. “None verified” means we found no staff contact.
-          “Unknown” means we can’t judge the timing or the lead falls outside tracking.
-        </p>
-        <p className="m-0">
-          Calls include linked leads only. Call linking began August 9, 2026. Unlinked Local Services calls and messages are excluded.
-          Plan and one-time counts use each customer’s current status.
-        </p>
-      </details>
       {state === "loading" && <div className="text-ui-body text-ink-secondary">Loading.</div>}
       {state === "error" && (
         <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Ad results could not load: {message}</ActionFeedback>

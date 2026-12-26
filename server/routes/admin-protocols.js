@@ -40,12 +40,14 @@ const {
   normalizeOptionList,
 } = require('../services/waveguard-plan-engine');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
-const { cardKeyFor, CARD_COLUMNS } = require('../services/reservice-pest-card');
+const { CARD_COLUMNS } = require('../services/reservice-pest-card');
+const { ROTATION_COLUMNS, bookedCardKey } = require('../services/mosquito-rotation');
 const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
+const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
@@ -77,6 +79,7 @@ const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 const {
   listFieldProducts,
   loadFieldProduct,
+  STEP_ID,
   listFieldServices,
   loadFieldServiceDetail,
   pdfFilenameForService,
@@ -1004,12 +1007,12 @@ async function matchForBookedVisit(req, protocols, serviceType) {
       .leftJoin('services', 'scheduled_services.service_id', 'services.id')
       .first(
         'scheduled_services.id',
-        'scheduled_services.followup_source_service_id', 'scheduled_services.recurring_parent_id', 'scheduled_services.recurring_ongoing',
-        'scheduled_services.service_type', ...CARD_COLUMNS.map((column) => `scheduled_services.${column}`),
+        'scheduled_services.recurring_parent_id', 'scheduled_services.recurring_ongoing',
+        ...ROTATION_COLUMNS.map((column) => `scheduled_services.${column}`), ...CARD_COLUMNS.map((column) => `scheduled_services.${column}`),
         db.raw('COALESCE(scheduled_services.service_key_snapshot, services.service_key) as service_key'),
       )
     : null;
-  const match = matchServiceProtocol(protocols, serviceType, { serviceKey: visit ? cardKeyFor(visit, visit.service_key) : null, month: req.query.month || null });
+  const match = matchServiceProtocol(protocols, serviceType, { serviceKey: visit ? await bookedCardKey(db, visit, visit.service_key) : null, month: req.query.month || null });
   return followupVisitMatch(match, visit?.followup_source_service_id != null || await isLaterPackageVisit(db, visit, { protocols }));
 }
 
@@ -1082,6 +1085,12 @@ function unmatchedPricedProtocolLines(items) {
 function protocolCatalogForViewer(req, payload) {
   if (viewerSeesPricing(req)) return { ...payload, viewerRole: 'admin' };
   return { ...deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(payload)), viewerRole: 'technician' };
+}
+
+// A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
+function sopForViewer(req, sop) {
+  const shown = protocolCatalogForViewer(req, sop);
+  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
 }
 
 function stripLawnMixItemPricing(item) {
@@ -2313,7 +2322,7 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
     const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
-    res.json(protocolCatalogForViewer(req, service ? { ...sop, service } : sop));
+    res.json(sopForViewer(req, service ? { ...sop, service } : sop));
   } catch (err) { next(err); }
 });
 
@@ -2392,6 +2401,9 @@ async function attachMixRateLabelLinks(programData) {
   };
 }
 
+// An SOP is a service's, or a program step's of no service.
+const isSopId = (id) => UUID_RE.test(id) || STEP_ID.test(id);
+
 function validLibrarySelection({ serviceId, month, visit, grass }) {
   return [serviceId, month, visit, grass].every(value => value == null || typeof value === 'string')
     && (visit == null || /^[1-9]\d?$/.test(visit));
@@ -2429,7 +2441,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
     return true;
   }
   if (pdf === '1' || serviceId != null) {
-    if (!UUID_RE.test(serviceId)) {
+    if (!isSopId(serviceId)) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
@@ -2446,7 +2458,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(protocolCatalogForViewer(req, detail));
+    res.json(sopForViewer(req, detail));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

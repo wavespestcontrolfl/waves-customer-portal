@@ -36,17 +36,27 @@ const AGENT_CUSTOMER_HOME_CHOICE = {
   label: 'Met agent / property manager',
   writerLabel: 'Met agent or property manager',
 };
+// What a note can say without the rest (customer-home-words.js): shown as a choice only while it is the answer.
+const SAID_CUSTOMER_HOME = [
+  { value: 'customer_home', label: 'Home', writerLabel: 'Customer home' },
+  { value: 'customer_not_home', label: 'Not home', writerLabel: 'Customer not home' },
+];
 const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
 export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
-export const customerHomeWriterLabel = (value) => ALL_CUSTOMER_HOME_CHOICES.find((choice) => choice.value === value)?.writerLabel || '';
+const customerHomeOf = (value) => [...ALL_CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].find((choice) => choice.value === value);
+// An answer one sheet gives that the next sheet at the same stop opens on.
+export const isCarriedCustomerHome = (value) => [...CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].some((choice) => choice.value === value);
+export const customerHomeWriterLabel = (value) => customerHomeOf(value)?.writerLabel || '';
+export const customerHomeLineText = (value) => (customerHomeOf(value)?.label || '').replace(' — ', ', ');
 
 export function CustomerHomeSection({ value, locked, onChange, title = 'Customer', includeAgentChoice = false }) {
   const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
+  const said = SAID_CUSTOMER_HOME.filter((choice) => choice.value === value);
   return (
     <ChoiceSection title={title} columns={1} quietTitle>
-      {choices.map((choice) => (
+      {[...said, ...choices].map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
     </ChoiceSection>
@@ -919,7 +929,7 @@ export function ReportCard({
         <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
       </div>
       {draft.deterministic && (
-        <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Write again to try the writer.</p>
+        <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Tap Rewrite to try the writer.</p>
       )}
       {stale && (
         <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Tap Rewrite so it matches{edited ? "; that replaces your edits" : ""}.</p>
@@ -941,8 +951,9 @@ export function ReportCard({
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
-        <Chip disabled={locked} label={editing ? 'Done editing' : 'Edit'} onClick={editing ? onDoneEditing : onEdit} />
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
+        <Button type="button" className="tech-visit-action" disabled={locked} onClick={editing ? onDoneEditing : onEdit}>{editing ? 'Done' : 'Edit'}</Button>
+        {/* Once the visit changes, the button at the bottom is Rewrite. */}
+        {!stale && <Button type="button" className="tech-visit-action" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>}
       </div>
     </section>
   );
@@ -952,11 +963,11 @@ export function ReportCard({
 // customer, or the tidied note broke a report rule (change the note).
 const NOTE_STEP_DOWN = new Set(['timeout', 'writer_unavailable', 'screen_unavailable']);
 export function fixedNoteLine(reason) {
-  if (NOTE_STEP_DOWN.has(reason)) return 'Your note could not be read just now, so the report shows the standard sentence. Write again to try once more.';
-  if (reason === 'no_note') return 'You left no note, so the report shows the standard sentence. Say what you did on the visit and write again to use your words.';
-  if (reason === 'note_too_long') return 'Your note is too long for the report, so the report shows the standard sentence. Shorten the note and write again.';
+  if (NOTE_STEP_DOWN.has(reason)) return 'Your note could not be read just now, so the report shows the standard sentence. Tap Rewrite to try once more.';
+  if (reason === 'no_note') return 'You left no note, so the report shows the standard sentence. Say what you did on the visit and tap Rewrite to use your words.';
+  if (reason === 'note_too_long') return 'Your note is too long for the report, so the report shows the standard sentence. Shorten the note and tap Rewrite.';
   if (reason === 'nothing_for_customer') return 'Your note had nothing for the customer, so the report shows the standard sentence.';
-  return 'Your note could not go on the report as said, so the report shows the standard sentence. To try again, change the note on the visit and write again.';
+  return 'Your note could not go on the report as said, so the report shows the standard sentence. To try again, change the note on the visit and tap Rewrite.';
 }
 
 // The report card on a note visit (GATE_REPORT_OWN_NOTE): the tech's own note as the customer will read it, tidied or
@@ -976,9 +987,9 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
-      <div className="tech-visit-tile-grid">
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
-      </div>
+      {!stale && <div className="tech-visit-tile-grid">
+        <Button type="button" className="tech-visit-action" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>
+      </div>}
     </section>
   );
 }

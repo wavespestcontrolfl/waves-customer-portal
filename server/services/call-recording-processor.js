@@ -61,6 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
+const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, settleRenterCard } = require('./call-renter-booking');
 const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
@@ -305,6 +306,7 @@ const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
 const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { phoneSameDayPrice } = require('./phone-same-day-fee');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -395,9 +397,10 @@ function startParallelLeadSynopsis({
 
 function matchCatalogServiceForSanityCourt(bookableCallServices, extracted) {
   const list = Array.isArray(bookableCallServices) ? bookableCallServices : [];
-  const target = String(extracted?.specific_service_name || extracted?.matched_service || '').trim().toLowerCase();
+  const { serviceNameKey } = require('./call-one-time-job');
+  const target = serviceNameKey(extracted?.specific_service_name || extracted?.matched_service);
   if (!target || !list.length) return null;
-  return list.find((s) => String(s?.name || '').trim().toLowerCase() === target) || null;
+  return list.find((s) => serviceNameKey(s?.name) === target) || null;
 }
 
 async function resolveLinkedCustomerForSanityCourt(conn, customerId, knownCaller) {
@@ -3477,6 +3480,15 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
   };
 }
 
+// The renter ruling's facts for the audits: staff on the call, the transcript it reads, and when the call was.
+function auditRenterOptions(call, transcript = call.transcription, gates = undefined) {
+  if (!staffOnCall(call)) return {};
+  return {
+    staffOnCall: true, transcript, callStartedAt: callStartedAt(call) || call.created_at, callDirection: call.direction,
+    transcriptLabelsTrusted: (gates?.isEnabled || isEnabled)('callAgentCommitTrustedLabels') === true,
+  };
+}
+
 function isHumanAnsweredCall(call) {
   return Boolean(call && call.answered_by === 'human');
 }
@@ -3531,6 +3543,7 @@ function buildFailOpenRoutingContext({
       failOpen: !!failOpenEnabled,
       callerAni: contactPhone,
       knownCustomer: failOpenKnownCustomer(knownCaller),
+      ...auditRenterOptions(call, transcript, gates),
       ...auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }),
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT, effective only with fail-open on
       // (the live pass's own two-gate predicate). Absent when off, so the
@@ -3633,6 +3646,7 @@ function demoteFailOpenOnV1AddressConflict(routingResult, extracted, knownCaller
     ...(routingResult.gateDemotedFlags?.length ? {
       failedOpenFlags: [...routingResult.gateDemotedFlags],
       gateDemotedFlags: [...routingResult.gateDemotedFlags],
+      renterBooking: routingResult.renterBooking,
       ...(routingResult.unclearServiceDemotedFlags?.length ? { unclearServiceDemotedFlags: [...routingResult.unclearServiceDemotedFlags] } : {}),
     } : {}),
   };
@@ -8717,6 +8731,7 @@ async function demoteOpenTriageCards(conn, callLogId, flags, procToken, advisory
         .insert(item)
         .onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
         .ignore();
+      await settleRenterCard(trx, item, procToken);
     }
     const present = await trx('triage_items')
       .where({ call_log_id: callLogId })
@@ -14762,6 +14777,8 @@ const CallRecordingProcessor = {
     let v2OutOfAreaOnlyHold = false;
     let v2ApprovedExtraction = null;
     let v2CommercialRangePrice = null;
+    // A renter who agreed the time with staff: the visit carries the call-the-manager note.
+    let v2RenterBooking = false;
     // GATE_CALL_FLEX_TIME_AUTO_BOOK: deferred flex-time routing candidate + chosen dispatch slot.
     let v2FlexTimeCandidate = null;
     let flexBookedSlot = null;
@@ -15271,7 +15288,7 @@ const CallRecordingProcessor = {
             // could ground as a Waves commitment. Revisit when outbound speaker
             // identity is deterministic.
             agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-            answeredByHuman: isHumanAnsweredCall(call),
+            answeredByHuman: isHumanAnsweredCall(call), staffOnCall: staffOnCall(call),
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
@@ -15629,11 +15646,9 @@ const CallRecordingProcessor = {
             // cancellation, two reschedules and a re-treat with no owner).
             if (triageReasons.some((f) => SCHEDULING_CHANGE_REVIEW_FLAGS.includes(f))) schedulingChangeHeld = true;
             for (const flag of triageReasons.slice(0, 10)) {
-              const triageItem = buildTriageItem({
-                callLogId: call.id, flag, extraction: v2Extraction, addressValidation, onFileAddress,
-                extraPayload: addressRecoveryPayload(flag),
-              });
+              const triageItem = buildTriageItem({ callLogId: call.id, flag, extraction: v2Extraction, addressValidation, onFileAddress, extraPayload: addressRecoveryPayload(flag) });
               await db('triage_items').insert(triageItem).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+              await settleRenterCard(db, triageItem, procToken);
               }
             // Demoted flags survive a block by ANOTHER gate (codex round-4
             // P2): an agent-committed call held on e.g. address_unverified
@@ -15644,9 +15659,9 @@ const CallRecordingProcessor = {
             // dedups against any same-reason row.
             for (const f of (routingResult.failedOpenFlags || []).filter((x) => !unneededCards.has(x)).slice(0, 10)) {
               try {
-                await db('triage_items')
-                  .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress }))
-                  .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+                const card = buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress });
+                await db('triage_items').insert(card).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+                await settleRenterCard(db, card, procToken);
               } catch (fe) {
                 logger.warn(`[call-proc-v2] blocked-branch fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
               }
@@ -15675,7 +15690,7 @@ const CallRecordingProcessor = {
               for (const f of routingResult.failedOpenFlags.filter((x) => !unneededCards.has(x))) {
                 try {
                   await db('triage_items')
-                    .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) }))
+                    .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) }))
                     .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
                 } catch (fe) {
                   logger.warn(`[call-proc-v2] fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
@@ -15717,13 +15732,13 @@ const CallRecordingProcessor = {
             // booking alike; codex #5377 r4 P1).
             const demoted = await demoteOpenTriageCards(
               db, call.id, routingResult.gateDemotedFlags, procToken,
-              (routingResult.gateDemotedFlags || []).map((f) => buildTriageItem({ callLogId: call.id, flag: f, extraction: v2Extraction, severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) })),
+              (routingResult.gateDemotedFlags || []).map((f) => buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress, ...commercialRangeCardExtra(f, routingResult) })),
             );
             if (demoted === null) return abandonToPeer('the unclear-service card demotion');
             v2ForceAssessmentService = routingResult.forceAssessmentService === true;
             v2UnclearServiceGateAdmitted = routingResult.unclearServiceGateAdmitted === true;
             v2ApprovedExtraction = v2Extraction;
-            v2CommercialRangePrice = routingResult.commercialRangePrice;
+            ({ commercialRangePrice: v2CommercialRangePrice, renterBooking: v2RenterBooking } = routingResult);
             v2UsesOnFileAddress = routingResult.usesOnFileAddress === true;
             if (v2UsesOnFileAddress) {
               v2OnFileAddressProofCustomerId = knownCaller?.id || null;
@@ -22721,7 +22736,7 @@ const CallRecordingProcessor = {
                       v2Extraction: v2ApprovedExtraction || v2CanonicalExtraction,
                     },
                   });
-                  primaryRow = await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped });
+                  primaryRow = await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped });
                   if (!primaryRowSkipped && (!isFreeReServiceBookingRow(primaryRow) || callQuotePromised)) {
                     await convertCallLeadOnPhoneBooking(trx, {
                       leadId,
@@ -22810,7 +22825,7 @@ const CallRecordingProcessor = {
                   : null;
                 const bookedPriceInfo = preInsertSplit
                   ? { ...rawBookedPriceInfo, price: preInsertSplit.totalPrice }
-                  : rawBookedPriceInfo;
+                  : phoneSameDayPrice(rawBookedPriceInfo, { serviceType, scheduledDate, callAt: callStartedAt(call) || call.created_at, transcript: transcription, outbound: isOutboundCall(call) });
                 // codex P1: resolveCallBookingPropertyLinkage returns a null
                 // address with holdReason set when the on-file proof was
                 // rejected (computed against a different customer than
@@ -22976,7 +22991,7 @@ const CallRecordingProcessor = {
                   // unheld to a caller who just disclaimed their ANI. Same trx
                   // as the attach update, so it commits or rolls back with it.
                   await stampCallbackNumberHoldForCall();
-                  const primaryRow = stamped;
+                  const primaryRow = await addRenterNoteToVisit(trx, stamped, { renterBooking: v2RenterBooking, callId: call.id });
                   // The deal still closed — same idempotent, ownership-guarded
                   // conversion as the reuse path above, same re-service
                   // exception ($0 callback, not a sale — judged from the
@@ -23380,7 +23395,7 @@ const CallRecordingProcessor = {
                   window_display: windowDisplay,
                   service_type: serviceType,
                   service_id: callBookingCatalogRow?.id || null,
-                  estimated_price: bookedPriceInfo.price,
+                  estimated_price: bookedPriceInfo.price, ...bookedPriceInfo.visitFields,
                   create_invoice_on_complete: callBookingInvoiceOnComplete({
                     price: bookedPriceInfo.price,
                     catalogRow: callBookingCatalogRow,
@@ -23420,7 +23435,7 @@ const CallRecordingProcessor = {
                     // Customer-visible (GET /api/schedule returns notes verbatim):
                     // keep it customer-safe. The office review cue lives in
                     // internal_notes below.
-                    'Booked via phone call.',
+                    renterVisitNote(v2RenterBooking), 'Booked via phone call.',
                     `Call SID: ${callSid}.`,
                     bookingTechnicianName ? `Auto-assigned technician: ${bookingTechnicianName}.` : null,
                     callBookingPriceNote(bookedPriceInfo),
@@ -23446,7 +23461,7 @@ const CallRecordingProcessor = {
                       : null,
                     // A WDO inspection saved at its table price: nobody on the
                     // call said that number, so the office sees where it came from.
-                    wdoTableNote(bookedPriceInfo.wdoTable),
+                    wdoTableNote(bookedPriceInfo.wdoTable), bookedPriceInfo.officeNote,
                     // Recurring services never stamp estimated_price (the rate
                     // belongs to plan/subscription billing, not this visit) —
                     // but a rate the agent quoted on the call must not vanish:
@@ -23743,7 +23758,7 @@ const CallRecordingProcessor = {
                   }
                   await stampCallbackNumberHoldForCall();
                   await commitBillingHoldInTrx(existingByKey);
-                  return appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
+                  return addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
               }).catch(heldResult);
@@ -26297,7 +26312,7 @@ const CallRecordingProcessor = {
           knownCustomer: failOpenKnownCustomer(knownCaller),
           // Inbound-only, mirroring the enforce lane (codex #4912 r1 P1).
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-          answeredByHuman: isHumanAnsweredCall(call),
+          answeredByHuman: isHumanAnsweredCall(call), staffOnCall: staffOnCall(call),
           transcript: transcription,
           callDirection: call.direction,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),

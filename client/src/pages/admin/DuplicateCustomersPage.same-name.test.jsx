@@ -123,6 +123,30 @@ it("offers both Merge into kept and Merge + keep address, and Not a duplicate", 
   expect(within(card).getByRole("button", { name: "Not a duplicate" })).toBeInTheDocument();
 });
 
+it("Tie to home saves the picked role in one step, without merging", async () => {
+  mockApi({ list: withSameName });
+  const mocked = rawAdminFetch.getMockImplementation();
+  rawAdminFetch.mockImplementation((path, options) => (options?.method === "PUT" ? response({ people: [] }) : mocked(path, options)));
+  renderPage();
+  const card = await loserCard();
+  const picker = within(card).getByRole("combobox", { name: "Tie Robin Sampleton to the home of Robin Sampleton" });
+  expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Tie to home", "Owner", "Tenant", "Family or household", "Property manager", "Realtor", "Lender", "Past resident", "Other"]);
+  fireEvent.change(picker, { target: { value: "tenant" } });
+  expect(await screen.findByText("Robin Sampleton is tied to the home of Robin Sampleton")).toBeInTheDocument();
+  const writes = rawAdminFetch.mock.calls.filter(([, options]) => options?.method);
+  expect(writes).toEqual([["/admin/home-people/sn-winner/sn-loser", { method: "PUT", body: JSON.stringify({ role: "tenant" }) }]]);
+});
+
+it.each([[true, 1, 0], [undefined, 0, 0], ["unknown", 0, 1]])("the confirm window says when a merge clears the contacts' permission to text (%s)", async (clears, times, unknown) => {
+  const list = structuredClone(withSameName);
+  list.sameNameGroups[0].candidates[0].evidence.clears_text_permission = clears;
+  mockApi({ list });
+  renderPage();
+  const said = await tapAndAnswer(await loserCard(), "Merge into kept", false);
+  expect(said.split("The permission to text the contacts of Robin Sampleton will be cleared").length - 1).toBe(times);
+  expect(said.split("We could not check whether this clears a permission to text.").length - 1).toBe(unknown);
+});
+
 it("Merge into kept names the kind, says which address stays and which is not saved, and reports where the phone went", async () => {
   mockApi({ list: withSameName });
   renderPage();
@@ -135,6 +159,7 @@ it("Merge into kept names the kind, says which address stays and which is not sa
   expect(confirmText).toContain("keeps 1584 Sample Crest Loop, Sarasota, 34231");
   expect(confirmText).toContain("15-84 Sample Crest Loop, Sarasota, 34231 is NOT saved");
   expect(confirmText).toContain("phone number is saved as a contact");
+  expect(confirmText).toContain("This cannot be undone with one tap.");
   expect(await screen.findByText(/number \(941\) 555-0202 is saved as a contact on the kept customer/)).toBeInTheDocument();
   expect(screen.getByText(/held from automated texts — it has not agreed to receive them/)).toBeInTheDocument();
 });

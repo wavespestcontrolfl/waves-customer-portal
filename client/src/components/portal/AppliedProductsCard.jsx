@@ -2,8 +2,7 @@ import { COLORS as B, FONTS } from '../../theme-brand';
 import Icon from '../Icon';
 
 export const PRODUCTS_SAFETY_URL = 'https://www.wavespestcontrol.com/products-and-safety/';
-export const APPLIED_PRODUCTS_CHIP = 'Products & Safety';
-export const APPLIED_PRODUCTS_HEADING = 'Products applied during your visits';
+export const APPLIED_PRODUCTS_HEADING = 'Products we used';
 
 export function safeExternalHttpsUrl(rawUrl) {
   const raw = String(rawUrl || '').trim();
@@ -30,7 +29,6 @@ export default function AppliedProductsCard({
   compact = false,
   card,
   subtle,
-  sectionTitle,
   secondaryButton,
   muted = '#475569',
 }) {
@@ -40,11 +38,7 @@ export default function AppliedProductsCard({
   return (
     <section id="portal-products-safety" data-glass="card" style={{ ...card, padding: 20, fontFamily: FONTS.body }}>
       <div style={{ marginBottom: 14 }}>
-        <div data-glass="chip" style={sectionTitle}>
-          <Icon name="flask" size={14} strokeWidth={2} />
-          {APPLIED_PRODUCTS_CHIP}
-        </div>
-        <h2 style={{ margin: '8px 0 4px', fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
+        <h2 style={{ margin: '0 0 4px', fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
           {APPLIED_PRODUCTS_HEADING}
         </h2>
         <div style={{ fontSize: 14, color: muted, lineHeight: 1.45 }}>
@@ -103,7 +97,6 @@ export default function AppliedProductsCard({
                       href={labelHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      data-glass-accent=""
                       style={{
                         ...secondaryButton,
                         textDecoration: 'none',
@@ -113,7 +106,7 @@ export default function AppliedProductsCard({
                       }}
                     >
                       <Icon name="document" size={14} strokeWidth={2} />
-                      <span>EPA Label</span>
+                      <span>EPA label</span>
                     </a>
                   )}
                   {sdsHref && (
@@ -121,7 +114,6 @@ export default function AppliedProductsCard({
                       href={sdsHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      data-glass-accent=""
                       style={{
                         ...secondaryButton,
                         textDecoration: 'none',
@@ -131,7 +123,7 @@ export default function AppliedProductsCard({
                       }}
                     >
                       <Icon name="document" size={14} strokeWidth={2} />
-                      <span>SDS Sheet</span>
+                      <span>Safety sheet (SDS)</span>
                     </a>
                   )}
                   {!labelHref && !sdsHref && (
@@ -149,7 +141,6 @@ export default function AppliedProductsCard({
           href={PRODUCTS_SAFETY_URL}
           target="_blank"
           rel="noopener noreferrer"
-          data-glass-accent=""
           style={{
             ...secondaryButton,
             textDecoration: 'none',

@@ -1,9 +1,20 @@
 # Customer Document Pages — Style Guide
 
+**No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page and customer emails now. Customer documents (estimate, pay, receipt, contract, report, letters, booking) follow it once the owner approves their layouts; until then, leave them as they are.
+
+- Say each thing once. A heading, a chip and a sentence that say the same thing become one heading.
+- Show no row of zeros and no count the customer does not act on. Keep a zero that answers their question, such as $0.00 owed.
+- Put no dot, tag or box around plain words. Say the status in words.
+- Say a failure once, in one line with the way to fix it. Never show a failed or missing number as zero.
+- Use the homeowner's words, never a name from our code or systems.
+- Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
+
 ## Field document standard (owner approved 2026-10-25)
 
-The **Field** design is the layout of the PDFs: white paper, blue left rail,
-navy masthead rule, gold reference accent, ruled metadata and tables, and quiet
+The **Field** design is the layout of the PDFs: white cards on a pale blue
+page and a soft blue band behind section headings (owner 2026-12-25,
+`decisions/2026-12-25-customer-pdfs-white-cards.md`; staff documents keep white
+paper), navy masthead rule, gold reference accent, ruled metadata and tables, and quiet
 continuation/footer treatment. It applies to every generated customer PDF:
 service and project reports, proposals and estimates, invoices/receipts,
 account statements, agreements, prep guides, treatment records, annual-plan
@@ -117,6 +128,11 @@ Primary action = `BrandButton` (48px, r10, weight 600, sentence case — owner
 Gold accent actions (`data-glass-accent`) are 44px minimum; choice chips
 (`data-glass="chip"`) are also 44px minimum with a 999 radius when they are
 pills (the 2026-09-11 C3 ruling supersedes the former 40px chip minimum).
+Short answer choices never scroll sideways (owner 2026-12-26). They fill the
+row (`flex: 1 1 auto`, centered, 6px gap) and wrap when they must, so every
+answer, "None" and "Not sure" included, is in view. Leave a word out of the
+buttons when the question already says it: "days per week" takes 0, 1, 2, 3+.
+Dates, photos and cards may still swipe.
 Inputs are 48px, r10, 16px text (no iOS zoom), placeholder 14px `#64748B`.
 Every control shows the shared `:focus-visible` ring (2px accent, 2px
 offset). Under `prefers-reduced-transparency` and `forced-colors` cards

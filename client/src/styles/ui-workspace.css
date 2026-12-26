@@ -75,6 +75,8 @@
 @keyframes ui-action-spin { to { transform: rotate(360deg); } }
 /* Tag dot. The ring is the only motion and runs only on an active tag. */
 .ui-tag-dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+/* A screen whose tags are plain words: no dot. Several pages use it (admin contract, No clutter). */
+.ui-tags-plain .ui-tag-dot { display: none; }
 .ui-tag-dot--active::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor;
   animation: ui-tag-ping 1.8s ease-out infinite;
@@ -160,6 +162,8 @@
     grid-column: 2; justify-self: end; flex-direction: row-reverse;
   }
 }
+/* + Lead and + Estimate keep one order on every screen (owner 2026-12-25). */
+.admin-shell-v2 .ui-workspace-command[data-workspace="Quotes"] .ui-command-actions:not(.tech-field *):has(> :nth-child(2)) { flex-direction: row; }
 /* `safe center` falls back to the start edge when the row overflows instead of
    centering oversized contents around an unreachable negative scroll offset. */
 .ui-workspace-nav { box-sizing: border-box; display: flex; justify-content: safe center; gap: 3px; width: 100%; max-width: 100%; overflow-x: auto; padding: 4px; border: 1px solid #e4e4e7; border-radius: 7px; background: #fafafa; }
@@ -343,7 +347,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
 
 /* Waves AI: the box at the top of every admin page (GlobalCommandPalette.jsx). The Schedule search is the same box
-   (ScheduleClientSearch.jsx). At rest each shows only the Waves face. */
+   (ScheduleClientSearch.jsx). At rest Waves AI shows only the Waves face; the search also shows "Search" and its mic. */
 .ask-bar {
   box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
   border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;
@@ -384,7 +388,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 .ask-bar__quiet:hover { background-color: var(--surface-hover, #eef5fa); }
 .ask-bar__links { display: flex; gap: 4px; padding: 0 6px 4px; }
 .ask-bar__wait { display: grid; gap: 8px; padding: 10px 0 4px; }
-.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--surface-hover, #e3eef6); }
+.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--border-default, #d7e4ef); }
 .ask-bar__wait > i:nth-child(2) { width: 80%; }
 .ask-bar__wait > i:nth-child(3) { width: 55%; }
 @media (prefers-reduced-motion: no-preference) {

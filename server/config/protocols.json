@@ -114,7 +114,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nGreen Flo Phyte Plus 0-0-26 ($4.45)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nGreen Flo Phyte Plus 0-0-26 ($4.45)",
           "secondary": "Moisture Manager ($7.45)\n★ Chinch re-check ≥20/sq ft threshold\n★ If the June bifenthrin failed: Arena 50 WDG (Group 4A) ($5.20)",
           "material_cost": "10.96",
           "labor_cost": "26.96",
@@ -235,7 +235,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\nDormant Bermuda: spot treat green weeds only\n★ SDS damage assessment — document dead circles from fall infection",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -331,7 +331,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Moisture Manager ($7.45)\n★ Armyworm re-check — if Bifen failed Jun:\nrotate to chlorantraniliprole (Group 28) ($4.50)\n★ Document PGR response",
           "material_cost": "12.43",
           "labor_cost": "26.96",
@@ -363,7 +363,7 @@
         {
           "visit": 9,
           "month": "Sep",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Dismiss for sedge ($4.36)\n★ Celsius — still too hot for SpeedZone\n★ Fall armyworm check — last scout before PGR ends",
           "material_cost": "15.1",
           "labor_cost": "26.96",
@@ -379,7 +379,7 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern + NIS ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
+          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
           "secondary": "★ SDS PREVENTION #1 — apply BEFORE soil temps <70°F\n★ THATCH MEASUREMENT #2: compare to Mar\n★ SpeedZone returns — temps <85°F",
           "material_cost": "44.17",
           "labor_cost": "26.96",
@@ -395,7 +395,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
           "secondary": "★ SDS PREVENTION #2 — second fall app 4 weeks after Oct\nHigh Mn Combo ($1.33)\nNO Atrazine ever on Bermuda",
           "material_cost": "21.53",
           "labor_cost": "26.96",
@@ -445,7 +445,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ Large patch scout — orange-brown rings w/ dark smoke-ring border\n★ If active: Headway (FRAC 11+3) winter slot ($17.16)",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -541,7 +541,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Celsius replaces SpeedZone — too hot (>85°F)\nMoisture Manager if needed ($7.45)\n★ Document PGR response — critical on Zoysia",
           "material_cost": "12.43",
           "labor_cost": "26.96",
@@ -573,7 +573,7 @@
         {
           "visit": 9,
           "month": "Sep",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)",
           "secondary": "Dismiss for sedge ($4.36)\nCelsius — still too hot for SpeedZone\n★ Pre-position for Oct large patch fungicide",
           "material_cost": "8.09",
           "labor_cost": "26.96",
@@ -590,7 +590,7 @@
           "visit": 10,
           "month": "Oct",
           "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\n★ Headway G SC PREVENTIVE (FRAC 11+3) ($17.16)\nChelated Iron Plus ($1.52)",
-          "secondary": "SpeedZone + NIS ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = dethatch",
+          "secondary": "SpeedZone ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = dethatch",
           "material_cost": "91.25",
           "labor_cost": "26.96",
           "tiers": {
@@ -605,7 +605,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Medallion SC (FRAC 12) large patch #2 ($8.90)",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Medallion SC (FRAC 12) large patch #2 ($8.90)",
           "secondary": "NO Atrazine on Zoysia\n★ FRAC ROTATION: Medallion (12) follows Headway (11+3)\n★ Large patch window continues Oct-Mar",
           "material_cost": "63.49",
           "labor_cost": "26.96",
@@ -658,7 +658,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ OPTIONAL CLASSIFY: Irrigated vs. Non-irrigated → CRM tag\n★ OPTIONAL CUSTOMER EXPECTATION TALK #1:\n\"Bahia = drought survival turf, not manicured lawn.\nIt will look different than St. ",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -818,7 +818,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS broadleaf ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)",
+          "primary": "SpeedZone Southern broadleaf ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)",
           "secondary": "NO Atrazine on Bahia — SpeedZone only\n★ Irrigation winterize (if irrigated)\n★ Non-irrigated: brief visual check only",
           "material_cost": "8.88",
           "labor_cost": "26.96",
@@ -990,9 +990,9 @@
       "Customer note after every visit"
     ],
     "tiers": {
-      "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each 3 or more months after the last.",
-      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each 3 or more months after the last.",
-      "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each 3 or more months after the last."
+      "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each about 3 months after the last.",
+      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each about 3 months after the last.",
+      "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
     "visits": [
@@ -1001,11 +1001,11 @@
         "month": "Jan",
         "visit_type": "Granular bed visit + targeted drench if justified",
         "main_goal": "Clean visual start, winter palm nutrition, bed pre-emergent, and documented systemic only where needed.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Merit 2F drench only for documented scale/whitefly/borer history; log as IRAC 4A ($4.25)\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nOrganic acidifier (Espoma) only for high-pH/chlorosis properties ($17.72)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Spreader-first visit. Do not apply neonicotinoids to blooming plants or where bees are actively foraging. New accounts require plant inventory, bed sq ft, palm canopy sq ft, and photos. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
@@ -1062,11 +1062,11 @@
         "month": "Feb",
         "visit_type": "Foliar PHC visit",
         "main_goal": "Clean up scale/mites/whitefly pressure, correct micros, and avoid unnecessary systemics.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Conserve SC: target-specific label rate; no generic mix range\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nFloramite 4-8 fl oz/100 gal for confirmed mites ($6.02)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Do not use turf disease language here. For T&S, document leaf spot, anthracnose, Phytophthora/root rot, palm disease diagnosis, mites, scale, or whitefly by plant group.",
@@ -1142,11 +1142,11 @@
         "month": "Mar",
         "visit_type": "Foliar/systemic PHC visit",
         "main_goal": "Break whitefly/scale cycles before summer without back-to-back 4A pressure.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
         "secondary": "Zylam rescue only for severe documented pressure; log as 4A/neonic pressure and apply pollinator gate ($17.63)\nCytogro is premium/stressed-account support, not universal ($4.82)\nInspect ficus and spiraling whitefly undersides, honeydew, and sooty mold\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "March is intentionally the non-neonic systemic/IGR month unless severe pressure justifies rescue chemistry.",
@@ -1224,11 +1224,11 @@
         "month": "Apr",
         "visit_type": "Granular bed visit + optional targeted foliar",
         "main_goal": "Visible bed cleanup, Q2 nutrition, spring crawler check, and route-speed discipline.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nShortstop PGR add-on only on healthy established hedges ($26.56)\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Do not make oil plus pyrethroid a default combo. Broad-spectrum insecticide requires documented pest pressure and mite/beneficial risk review. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
@@ -1296,11 +1296,11 @@
         "month": "May",
         "visit_type": "Nutrition + systemic PHC",
         "main_goal": "Finish legal nutrition before June blackout in Sarasota/Manatee and use non-neonic systemic rotation.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nMainspring GNL: 4-8 fl oz/100 gal if target pest/resistance history fits ($26.98)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago and before the June 1 blackout\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nMainspring GNL: 4-8 fl oz/100 gal if target pest/resistance history fits ($26.98)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago and before the June 1 blackout\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Floramite for confirmed mites ($6.02)\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nPalm weevil and decline inspection: photo and note crown, trunk-wound, or decline symptoms and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible\nSuperThrive/root drench only for premium/stressed accounts ($2.50 est)\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Last clean nutrition window before June 1 for Sarasota/Manatee landscape accounts. North Port landscape fertility must be route-tagged and not confused with turf. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
@@ -1369,11 +1369,11 @@
         "month": "Jun",
         "visit_type": "Foliar PHC + scout",
         "main_goal": "Begin Sarasota/Manatee N/P blackout, manage summer pest/disease pressure, and avoid heat injury.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nFloramite for confirmed mites ($6.02)\nScout/photo/customer note when heat stress makes chemistry the wrong move\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "No N/P landscape fertilizer in Sarasota/Manatee June 1-Sept. 30. Do not run Merit as a standard June drench.",
@@ -1446,11 +1446,11 @@
         "month": "Jul",
         "visit_type": "Granular Snapshot + scout/spot PHC",
         "main_goal": "Keep beds clean during summer while maintaining a zero-N/P route for Sarasota/Manatee.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nScout bed weeds, whitefly, scale crawlers, palm deficiency symptoms, and heat stress\nSarasota/Manatee: zero N/P landscape fertilizer during blackout\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nScout bed weeds, whitefly, scale crawlers, palm deficiency symptoms, and heat stress\nSarasota/Manatee: zero N/P landscape fertilizer during blackout\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nMainspring GNL 4-8 fl oz/100 gal for whitefly pressure ($26.98)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nTrue 0-N/0-P corrective product only if legal and diagnosis supports it ($3.00 est)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "July palm/ornamental N/P fertilizer is blocked on Sarasota/Manatee landscape accounts. Snapshot is fine; LESCO 8-0-12 #511542 and 13-0-13 are not.",
@@ -1515,11 +1515,11 @@
         "month": "Aug",
         "visit_type": "Scout-first PHC",
         "main_goal": "Prevent summer collapse with low burn-risk pest correction and high observation.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nCytogro: label rate for premium/stressed accounts ($4.82)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nCytogro: label rate for premium/stressed accounts ($4.82)",
         "secondary": "Floramite for confirmed mites ($6.02)\nNo alfalfa meal or other N/P bed products during Sarasota/Manatee blackout\nSevere whitefly: pair adult/nymph strategy to life stage, not calendar habit\nHeat stress: document and communicate instead of adding chemistry\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "scout",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "August is low product, high observation. Customer value comes from catching decline early and explaining plant stress clearly.",
@@ -1583,11 +1583,11 @@
         "month": "Sep",
         "visit_type": "Foliar PHC + scout",
         "main_goal": "Break late-summer scale/whitefly life cycles and prepare fall nutrition without N/P until October in Sarasota/Manatee.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
         "secondary": "Shortstop PGR add-on only on healthy established hedges ($26.56)\n4A/neonic systemic only if documented and annual 4A log allows ($4.25)\nDiagnose palm K/Mg/Mn/Fe before treating\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Final blackout month for Sarasota/Manatee. Do not make Merit automatic.",
@@ -1644,11 +1644,11 @@
         "month": "Oct",
         "visit_type": "Granular bed visit + optional disease/root PHC",
         "main_goal": "Restart legal nutrition after blackout, reset beds, and protect fall disease/root-prone ornamentals.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nFall scale flush inspection\nHigh-value palms: offer injection assessment, not automatic injection\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (wax, cottony cushion), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Visible fall reset: Snapshot + legal fertility + fall inspection. Keep this as a granular-first production visit whenever possible. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
@@ -1708,11 +1708,11 @@
         "month": "Nov",
         "visit_type": "Foliar cleanup + root/add-on work",
         "main_goal": "Cool-season cleanup, micronutrient correction, root support, and diagnosed injection add-on opportunities.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nOrganic acidifier (Espoma) only where pH/chlorosis data supports it ($17.72)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nOrganic acidifier (Espoma) only where pH/chlorosis data supports it ($17.72)",
         "secondary": "Mn-Jet Fe add-on for diagnosed palm Mn/Fe deficiency pattern ($11.50)\nPalm-Jet Mg add-on for diagnosed Mg deficiency ($12.56)\nPropizol only for labeled diagnosed tree disease ($11.83)\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "standard",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Call this cool-season cleanup, not dormant spray. SWFL ornamentals are not truly dormant like northern landscapes.",
@@ -1770,11 +1770,11 @@
         "month": "Dec",
         "visit_type": "Scout/report + selective nutrition/systemic",
         "main_goal": "Retention, customer proof of value, winter palm nutrition where due, and next-year correction plan.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was 3 or more months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nCytogro: label rate for premium/stressed accounts ($4.82)\nAnnual health report with photos, IRAC/FRAC history, Snapshot history, fertility dates, pest pressure, and next-year plan",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nCytogro: label rate for premium/stressed accounts ($4.82)\nAnnual health report with photos, IRAC/FRAC history, Snapshot history, fertility dates, pest pressure, and next-year plan",
         "secondary": "Zylam only if pest history/pressure and 4A log allow ($17.63)\nDo not treat blooming plants with bee-toxic systemic/contact products while bees forage\nInspect declining palms: photo, note, and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible (see the palm diagnosis note)\nNote soil pH, irrigation water, or salt issues for chronic chlorosis\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "report",
-        "tier_4x": false,
+        "tier_4x": true,
         "tier_6x": true,
         "tier_9x": true,
         "notes": "Retention month. The annual report should read like an agronomic plant-health-care program, not random spraying. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
@@ -2355,8 +2355,8 @@
     "name": "Rodent Control Protocol",
     "notes": [
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
-      "Trapping: attic only, 8 traps at most, spread apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
-      "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). After trapping, the exclusion-only visit is the last check: every trap comes out. Exclusion-and-trapping seals first, traps after; its last check removes every trap.",
+      "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
+      "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
       "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (or JT Eaton Bait Block 2G — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
@@ -2373,8 +2373,8 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Rodent Inspection / Activity Assessment\nInspect top down: roof-wall gaps, soffit returns, tile eave gaps, vents, AC line chases, garage door corners and pipe holes\nA gap over 1/2 in lets a rat in; over 1/4 in, a mouse\nPhotograph and number every entry point: this is the exclusion quote\nLook for droppings, rub marks, gnawing, nesting, sounds and smells; note food and water sources",
-        "secondary": "Check for bats before quoting any sealing\nAsk about peanut allergies in the home before trapping\nQuote exclusion separately; refer wildlife out",
+        "primary": "Rodent Inspection / Activity Assessment\nInspect top down: roof-wall gaps, soffit returns, tile eave gaps, vents, AC line chases, garage door corners and pipe holes\nA gap over 1/2 in lets a rat in; over 1/4 in, a mouse\nPhotograph and number every entry point: these photos are the quote\nLook for droppings, rub marks, gnawing, nesting, sounds and smells; note food and water sources\nShow the customer their photos and explain the plan: seal every entry, then trap the rats left inside\nFinish the estimate on site: seal and trap as one job first, trapping alone second. Sell only what you found",
+        "secondary": "Check for bats before quoting any sealing\nAsk about peanut allergies in the home before trapping\nRefer wildlife out",
         "material_cost": "inspection",
         "labor_cost": "inspection",
         "tiers": {
@@ -2383,8 +2383,16 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Interior activity points to an open entry: do not start with bait alone. About 25 to 35 minutes.",
+        "notes": "This visit is the sales pitch: the photos sell the job (owner 2026-12-24). Interior activity points to an open entry: do not start with bait alone. About 25 to 35 minutes.",
         "lineMeta": {
+          "Show the customer their photos and explain the plan: seal every entry, then trap the rats left inside": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Finish the estimate on site: seal and trap as one job first, trapping alone second. Sell only what you found": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
           "Ask about peanut allergies in the home before trapping": {
             "scope": "interior",
             "treatmentApplied": false
@@ -2401,7 +2409,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Photograph and number every entry point: this is the exclusion quote": {
+          "Photograph and number every entry point: these photos are the quote": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2413,7 +2421,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Quote exclusion separately; refer wildlife out": {
+          "Refer wildlife out": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2422,10 +2430,10 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
+          "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2445,7 +2453,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place": {
+          "Map each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2479,8 +2487,8 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nFinal trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map",
-        "secondary": "Flag inaccessible or declined repairs in the customer note\nRecommend sanitation or trimming when pressure is recurring",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
+        "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
         "tiers": {
@@ -2489,9 +2497,21 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The exclusion visit is the last trap check (owner 2026-11-25, D15a). Exclusion is a separate scope unless on the estimate.",
+        "notes": "Traps stay in after sealing; the final check about a week later removes them (owner 2026-12-24). Exclusion is a separate scope unless on the estimate.",
         "lineMeta": {
-          "Final trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map": {
+          "Rats still active and no traps set: call the office to add trapping to this visit": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "An entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Traps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Leave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2524,8 +2544,8 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
-        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends",
+        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
+        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
         "tiers": {
@@ -2534,17 +2554,17 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23). A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
+        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23), plus one final check about a week after sealing (owner 2026-12-24). Some customers buy trapping without sealing (owner 2026-12-26): their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
         "lineMeta": {
-          "Re-bait and reset each sprung trap": {
+          "Ask about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Log which traps caught (A1 to A8)": {
+          "Log which trap numbers caught": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Last check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
+          "Last check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2560,11 +2580,15 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)": {
+          "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Trap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends": {
+          "Trapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Trap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2634,10 +2658,10 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
         "secondary": "Foam alone, chicken wire and steel wool are not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
+          "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2645,7 +2669,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap": {
+          "Map each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2686,12 +2710,12 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Seals first, then traps the rats left inside. Follow-ups: trap checks on the customer's report; the last removes every trap (owner 2026-11-25, D15a)."
+        "notes": "Seals first, then traps the rats left inside. Trap checks on the customer's report, and a final check about a week after sealing removes every trap (owner 2026-12-24)."
       },
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
+        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
         "secondary": "Fresh activity inside, every seal intact: look for a missed entry before quoting trapping",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2701,8 +2725,16 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Exclusion follow-up; traps came out at the exclusion visit (owner 2026-11-25, D15a). No traps and no bait.",
+        "notes": "Exclusion follow-up, about a week after sealing: any traps left in come out here once it is quiet (owner 2026-12-24). No new traps and no poison bait.",
         "lineMeta": {
+          "Traps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Otherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
           "Rodent Exclusion Re-inspection": {
             "scope": "interior",
             "treatmentApplied": false
@@ -2743,9 +2775,13 @@
       {
         "visit": 9,
         "month": "Any",
-        "visit_type": "Dead Rodent Removal & Odor Treatment",
+        "visit_type": "Dead Rodent Removal",
         "stepsOnly": true,
-        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
+        "onSite": [
+          { "label": "Ask first", "text": "Do not open a wall or ceiling without a written OK." },
+          { "label": "Photos", "text": "What you find, and any openings rodents can use." }
+        ],
+        "primary": "Dead Rodent Removal\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
         "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2767,11 +2803,26 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (use Provoke Pro nut-free lure or dried fruit if allergic), fasten up to 8 Victor M326 traps spread across attic (numbered A1 to A8), hang a dated hatch count tag, and photograph each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
-        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor; follow-up checks catch trapped rats and the final check removes every trap",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."
+      },
+      {
+        "visit": 12,
+        "month": "Any",
+        "visit_type": "Dead Rodent Removal & Sanitation",
+        "stepsOnly": true,
+        "onSite": [
+          { "label": "Ask first", "text": "Do not open a wall or ceiling without a written OK." },
+          { "label": "Photos", "text": "The cleaned areas, and any openings rodents can use." }
+        ],
+        "primary": "Dead Rodent Removal & Sanitation\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet carcass, droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling (never oversaturate above drywall ceilings)\nRemove carcass, wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nAfter surfaces dry, apply Biokleen Bac-Out enzyme odor treatment to the spot where the carcass sat, and to accessible soiled framing only if odor persists (never mix bleach with enzymes, vinegar, or ammonia)\nPhotograph accessible cleaned zones, document inaccessible insulation or structural limits, and inspect nearby roofline and openings for active entry points",
+        "secondary": "Sold cleanup is the light scope, up to 300 sq ft: quote Rodent Sanitation separately for a larger area\nCarcass not found after the search: apply the Biokleen Bac-Out odor treatment where the smell is strongest and still do the sold cleanup; full fee applies with one 14-day recheck\nCarcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not promise complete odor elimination; tell the customer: keep clear of treated attic zones until dry; quote trapping or exclusion separately if new activity is found",
+        "material_cost": "materials",
+        "labor_cost": "standard",
+        "notes": "Dead rodent removal plus light sanitation in one visit: the steps of both cards. Never dry-sweep droppings; full fee applies if carcass is inaccessible/unfound (includes 14-day recheck)."
       }
     ]
   },
@@ -2779,6 +2830,7 @@
     "name": "Mosquito Control Protocol",
     "notes": [
       "Dump and drain, larvicide, then one barrier tank: Suspend PolyZone + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
+      "Monthly and seasonal plans take turns (owner 2026-12-25): the first visit is PolyZone + Tekko Pro, then Crosscheck alone and PolyZone alone, 1 gallon per 1,000 sq ft. The app picks from the products logged at the home: 28 days after any bifenthrin, 21 days after PolyZone, else no spray. A callback within 28 days of bifenthrin is PolyZone alone, or no spray.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
       "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
@@ -3130,6 +3182,196 @@
         "completionDefaultProducts": [
           "In2Care In2Mix Refill Sachets"
         ]
+      },
+      {
+        "visit": 6,
+        "month": "Any",
+        "primary": "Mosquito Barrier Treatment: Bifenthrin Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Plan rotation: Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "lineMeta": {
+          "Barrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "LESCO Crosscheck Plus"
+            ],
+            "completionApplicationMethod": "foliar_spray",
+            "labelRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz",
+              "use": "mosquitoes",
+              "epa": "10404-120"
+            }
+          },
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus"
+        ],
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Plan visit after PolyZone: shaded foliage and resting sites",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "mist_blower_3_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "28 days after any bifenthrin at the home; no spray above 15 mph wind (10 mph max on mist blower)",
+            "epa": "10404-120"
+          },
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Barrier Treatment: Bifenthrin Visit"
+      },
+      {
+        "visit": 7,
+        "month": "Any",
+        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Plan rotation: PolyZone alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "lineMeta": {
+          "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Suspend Polyzone"
+            ],
+            "completionApplicationMethod": "foliar_spray",
+            "labelRatePerGallon": {
+              "amount": 0.75,
+              "unit": "fl_oz",
+              "use": "mosquitoes",
+              "epa": "101563-143"
+            }
+          },
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Suspend Polyzone"
+        ],
+        "mixRates": [
+          {
+            "product": "Suspend Polyzone",
+            "where": "Plan visit after bifenthrin: shaded foliage and resting sites",
+            "perGallon": {
+              "amount": 0.75,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "mist_blower_3_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
+            "epa": "101563-143"
+          },
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Barrier Treatment: PolyZone Visit"
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out",
+        "lineMeta": {
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Both barrier products are inside their label intervals, so nothing is sprayed. Tell the customer when the next spray can go down.",
+        "mixRates": [
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Visit: No Spray"
       }
     ]
   },
@@ -3641,7 +3883,7 @@
         "mixRates": [
           { "product": "LESCO Crosscheck Plus", "where": "Exterior perimeter, mulch edges, and harborage (keep 25 ft from water)", "perGallon": { "amount": 0.625, "unit": "fl oz" }, "sprayers": ["flowzone_4_gal"], "sprayVolume": "About 1.5 gal per 1,000 sq ft", "epa": "10404-120" },
           { "product": "Atticus Antapex WSG", "generic": "formerly Alpine WSG", "where": "Targeted interior cracks and crevices only when interior activity is present", "perGallon": { "amount": 10, "amountMax": 30, "unit": "g" }, "sprayers": ["bg_1_gal"], "sprayVolume": "1 gal per 1,000 sq ft", "epa": "91234-401" },
-          { "product": "Advion Insect Granule", "where": "Landscape beds, utility boxes, and exterior harborage", "dose": "Up to 1 lb per 1,000 sq ft (or 0.5 oz per localized harborage) per label", "epa": "100-1483" }
+          { "product": "Advion Insect Granule", "where": "Landscape beds, utility boxes, and exterior harborage", "dose": "2.3 lb per 1,000 sq ft", "limit": "4.6 lb per 1,000 sq ft per calendar year at most, lawn mole cricket use included", "epa": "100-1483" }
         ]
       },
       {

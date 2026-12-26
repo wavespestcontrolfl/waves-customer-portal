@@ -6,7 +6,7 @@
 // lines    the server's line names for this service, to find its price
 // say      other words for it; the label itself always counts
 // ask      what the server cannot price without, asked one at a time
-// change   what a tap on the row offers
+// change   what a tap on the row offers; with `spokenOnly` the row does not ask, and saying the count still sets it
 // size     'home' or 'lawn': the measurement this price needs
 // details  true when the full form holds more than the row can show
 // plan     true for a plan with no one-time version
@@ -14,7 +14,11 @@
 // commercial  what differs on a commercial property (flat plans with their own line names and visit counts)
 // flag     the availability switch that must be on for this service to be offered
 
+import { ONE_TIME_LAWN_TREATMENTS } from './oneTimeLawnTreatment';
+
 const freq = (field, options) => ({ field, label: 'How many a year?', options });
+// Pest, lawn and shrub plans at a home: the customer picks from the plans we sell on their own estimate.
+const spokenFreq = (field, options) => ({ ...freq(field, options), spokenOnly: true });
 const perYear = (...counts) => counts.map((n) => ({ value: String(n), label: String(n), count: n }));
 
 const MOSQUITO_PROGRAM = {
@@ -22,6 +26,7 @@ const MOSQUITO_PROGRAM = {
   label: 'How many a year?',
   options: [{ value: 'seasonal9', label: '9', count: 9 }, { value: 'monthly12', label: '12', count: 12 }],
 };
+const LAWN_TREATMENT = { field: 'otLawnType', label: 'Treatment', options: ONE_TIME_LAWN_TREATMENTS.map(({ value, label }) => ({ value, label })) };
 const PALMS = { field: 'palmTreatmentCount', label: 'How many palms?', number: true, unless: (form) => Number(form.palmCount) > 0 };
 const DRILL_POINTS = [['5', '1 to 5'], ['10', '6 to 10'], ['15', '11 to 15'], ['20', 'Over 15']].map(([value, label]) => ({ value, label }));
 const NEEDS_DETAILS = (label, ready) => ({ label, details: true, ready });
@@ -39,7 +44,7 @@ export const SERVICE_GROUPS = ['Pest', 'Lawn', 'Trees and palms', 'Mosquito', 'T
 export const ESTIMATE_SERVICES = [
   { key: 'svcPest', label: 'Pest control', group: 'Pest', lines: ['pest_control'], size: 'home',
     say: ['pest', 'pests', 'general pest', 'bugs', 'bug spray', 'insects', 'ants', 'ant', 'spiders', 'spider', 'silverfish', 'earwigs'],
-    change: freq('pestFreq', perYear(4, 6, 12)), once: 'svcOnetimePest',
+    change: spokenFreq('pestFreq', perYear(4, 6, 12)), once: 'svcOnetimePest',
     commercial: { lines: ['commercial_pest'], ask: [BUSINESS], change: COMMERCIAL_PEST } },
   { key: 'svcOnetimePest', label: 'One-time pest control', group: 'Pest', lines: ['one_time_pest'], size: 'home',
     say: ['one time pest', 'one time spray', 'single pest treatment', 'just once pest'] },
@@ -64,11 +69,11 @@ export const ESTIMATE_SERVICES = [
 
   { key: 'svcLawn', label: 'Lawn care', group: 'Lawn', lines: ['lawn_care'], size: 'lawn',
     say: ['lawn', 'grass', 'turf', 'fertilizer program', 'weeds', 'weed control', 'lawn program'],
-    change: freq('lawnFreq', perYear(9, 12)), once: 'svcOnetimeLawn',
+    change: spokenFreq('lawnFreq', perYear(9, 12)), once: 'svcOnetimeLawn',
     commercial: { lines: ['commercial_lawn'], change: COMMERCIAL_LAWN } },
   { key: 'svcOnetimeLawn', label: 'One-time lawn care', group: 'Lawn', lines: ['one_time_lawn'], size: 'lawn',
     say: ['one time lawn', 'one time fertilizer', 'single lawn treatment'],
-    change: { field: 'otLawnType', label: 'Which one?', options: [{ value: 'FERT', label: 'Fertilizer' }, { value: 'WEED', label: 'Weeds' }, { value: 'PEST', label: 'Insects' }, { value: 'FUNGICIDE', label: 'Fungus' }] } },
+    ask: [LAWN_TREATMENT], change: LAWN_TREATMENT, commercial: { ask: [], change: null } },
   { key: 'svcPlugging', label: 'Lawn plugging', group: 'Lawn', lines: ['plugging'], details: true,
     say: ['plugging', 'plugs', 'sod plugs', 'grass plugs'],
     ask: [{ field: 'plugArea', label: 'How many sq ft to plug?', number: true }] },
@@ -79,7 +84,7 @@ export const ESTIMATE_SERVICES = [
 
   { key: 'svcTs', plan: true, label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
-    change: { field: 'tsTier', label: 'How many a year?', options: [{ value: 'standard', label: '6', count: 6 }, { value: 'enhanced', label: '9', count: 9 }] },
+    change: spokenFreq('tsTier', [{ value: 'standard', label: '6', count: 6 }]),
     commercial: { lines: ['commercial_tree_shrub'], change: null } },
   { key: 'svcInjection', plan: true, label: 'Palm injection', group: 'Trees and palms', lines: ['palm_injection'], details: true,
     say: ['palm', 'palms', 'palm injections', 'palm tree', 'palm trees', 'inject the palms'], ask: [PALMS] },
@@ -127,7 +132,7 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcRodentSanitation', label: 'Rodent sanitation', group: 'Rodent', lines: ['rodent_sanitation'], details: true,
     say: ['sanitation', 'droppings cleanup', 'attic cleanup', 'rodent cleanup'],
     ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true }] },
-  { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal'], flag: 'deadAnimal', details: true,
+  { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal', 'rodent_dead_animal_sanitation'], flag: 'deadAnimal', details: true,
     say: ['dead animal', 'dead rat', 'dead rodent', 'dead mouse'],
     ask: [NEEDS_DETAILS('Dead rodent removal needs where it is', (form) => Boolean(form.deadAnimalAccess))] },
   { key: 'svcRodentGuarantee', label: 'Rodent guarantee', group: 'Rodent', lines: ['rodent_guarantee'], details: true,

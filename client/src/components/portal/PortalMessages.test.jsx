@@ -74,14 +74,14 @@ describe('PortalMessages thread', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
     expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
-    expect(screen.getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
+    expect(screen.getByRole('link', { name: 'Email us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
     expect(screen.getByText(/Canada/i)).toBeInTheDocument();
   });
 
   it('shows the empty state and SMS/Call/Email redirect when there are no past messages', async () => {
     api.getPortalMessages.mockResolvedValue({ messages: [], hasMore: false, unread: 0 });
     render(<PortalMessages />);
-    expect(await screen.findByText(/No past portal messages on file/)).toBeInTheDocument();
+    expect(await screen.findByText(/No messages yet/)).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
     expect(api.markPortalMessagesRead).not.toHaveBeenCalled();
@@ -179,7 +179,7 @@ describe('PortalMessages thread', () => {
     expect(await screen.findByText('Messages couldn’t be loaded.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
     expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
-    expect(screen.getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
+    expect(screen.getByRole('link', { name: 'Email us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Do you spray the pool cage?')).toBeInTheDocument();
   });
@@ -192,7 +192,7 @@ describe('PortalChat SMS redirect sheet', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
     expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
-    expect(screen.getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
+    expect(screen.getByRole('link', { name: 'Email us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
   });
 });
 

@@ -376,5 +376,4 @@ adding a context does not require another embedded bar.
 `AgentEstimatePage` has a dedicated workflow using `useIntelligenceBar`
 with `buildPageData` for its live lead and draft context. It also imports
 the named `AttachIcon` export from `IntelligenceBarShell`; keep that shared
-module and hook. The separate `TechIntelligenceBar` and `WdoIntelligenceBar`
-surfaces remain in use.
+module and hook. The separate `WdoIntelligenceBar` surface remains in use.

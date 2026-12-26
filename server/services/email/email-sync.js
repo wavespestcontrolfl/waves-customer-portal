@@ -535,8 +535,8 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     // what lets autoUnsubscribe's RFC 8058 one-click method actually fire.
     list_unsubscribe: parsed.list_unsubscribe || null,
     list_unsubscribe_post: parsed.list_unsubscribe_post || null,
-    // Message-ID threads reply drafts into the source conversation.
-    message_id: parsed.message_id || null,
+    // Message-ID threads reply drafts into the source conversation. An emoji reaction also names the email it is about.
+    message_id: parsed.message_id || null, ...parsed.reaction,
     // Validated single-mailbox Reply-To — reply drafts prefer it over a
     // relay's no-reply From address.
     reply_to: parsed.reply_to || null,
@@ -573,7 +573,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // regain unsubscribe/threading capability.
       list_unsubscribe: parsed.list_unsubscribe || existing.list_unsubscribe || null,
       list_unsubscribe_post: parsed.list_unsubscribe_post || existing.list_unsubscribe_post || null,
-      message_id: parsed.message_id || existing.message_id || null,
+      message_id: parsed.message_id || existing.message_id || null, ...parsed.reaction,
       // Backfill the recipient capture on resync, only where it never
       // happened (NULL): a captured value is never overwritten.
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,

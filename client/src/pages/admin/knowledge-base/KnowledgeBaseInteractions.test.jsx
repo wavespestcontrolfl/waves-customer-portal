@@ -493,7 +493,7 @@ describe("Unified Knowledge interactions", () => {
     expect(screen.queryByRole("button", { name: "Flag" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(/12\/22\/2026 by waves/)).toBeInTheDocument();
-    expect(detail().getByText("High confidence")).toBeInTheDocument();
+    expect(detail().queryByText(/confidence/)).toBeNull();
     expect(detail().queryByText("Flagged")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Flag" }));

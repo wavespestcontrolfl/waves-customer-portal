@@ -147,7 +147,7 @@ describe("Links, Outreach", () => {
   it("shows no search box over an empty view or over the approvals", async () => {
     answer({});
     renderPage("?view=backlinks&linksTab=prospects");
-    expect(await screen.findByText("No prospects in this view.")).toBeInTheDocument();
+    expect(await screen.findByText("No prospects here")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search prospects" })).not.toBeInTheDocument();
   });
 });
@@ -190,6 +190,87 @@ describe("Links, Mentions", () => {
     expect(count(/^Synthetic Rival \d\d$/)).toBe(25);
     expect(count(/^synthetic question \d\d/)).toBe(20);
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(2);
+  });
+
+  it("says the day of the newest answer, so numbers that have stopped do not read as today's", async () => {
+    const grid = [answers[0], { ...answers[1], check_date: "2026-12-14T00:00:00.000Z" }, answers[2]];
+    answer({ "/admin/seo/llm-mentions": { ...dash, grid } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("25 active queries observed across 1 engines · last measured Dec 14, 2026")).toBeInTheDocument();
+  });
+
+  it("says no day when there is no answer to date it by", async () => {
+    answer({ "/admin/seo/llm-mentions": { ...dash, grid: [] } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("25 active queries observed across 1 engines")).toBeInTheDocument();
+  });
+});
+
+describe("Sites", () => {
+  const rollup = {
+    totals: { calls: 40, missedCalls: 3, leads: 12, won: 4, siteCalls: 25, siteLeads: 9 },
+    sites: [
+      { domain: "hub.example.com", kind: "hub", lane: "pest", calls: 20, missedCalls: 1, formLeads: 3, callLeads: 4, leads: 7, won: 2 },
+      { domain: "spoke.example.com", kind: "spoke", lane: "lawn", calls: 5, missedCalls: 0, formLeads: 1, callLeads: 1, leads: 2, won: 0 },
+    ],
+    nonSiteLines: [{ label: "Example office line", calls: 15, missedCalls: 2 }],
+    otherSources: [{ name: "Example referral", leads: 3, won: 1 }],
+  };
+
+  it("labels its cards in sentence case, with no caption under a number", async () => {
+    answer({ "/admin/seo/site-rollup": rollup });
+    renderPage("?view=by-site");
+    expect(await screen.findByText("Calls from sites")).toBeInTheDocument();
+    expect(screen.getByText("Leads from sites")).toBeInTheDocument();
+    expect(screen.getByText("Other lines")).toBeInTheDocument();
+    expect(screen.getByText("Other lead sources")).toBeInTheDocument();
+    expect(screen.getByText("Hub")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Service" })).toBeInTheDocument();
+    expect(screen.queryByText(/fleet domain/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Analytics", () => {
+  const sources = numbered(25, (n) => ({ source: `source-${two(n)}`, medium: "referral", sessions: 100 - n }));
+  const open = async () => {
+    answer({
+      "/admin/analytics/sources": { data: sources },
+      "/admin/analytics/landing-pages": { data: [{ landingPage: "/example-page", sessions: 1234, bounceRate: 0.45, conversions: 3 }] },
+    });
+    renderPage("?view=analytics");
+    await screen.findByText("Traffic sources");
+  };
+
+  it("says a conversion upload needs setup in plain words", async () => {
+    const unset = { configured: false, missing: ["EXAMPLE_SETTING"], candidates: {} };
+    answer({
+      "/admin/analytics/local-performance": { profiles: [{ id: "office-one", name: "Example Office", gbp: {}, ga4: {}, crm: {} }], warnings: [], blended: {} },
+      "/admin/analytics/data-manager/readiness": { liveUploadsAllowed: false, warnings: [], conversions: { qualified_lead: unset, completed_job_revenue: unset } },
+    });
+    renderPage("?view=analytics");
+    expect((await screen.findAllByText(/Needs setup/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Needs config/)).not.toBeInTheDocument();
+  });
+
+  it("opens the traffic sources on twenty rows and loads the rest", async () => {
+    await open();
+    const rows = () => screen.queryAllByText(/^source-\d\d \/ referral$/);
+    expect(rows()).toHaveLength(20);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(rows()).toHaveLength(25);
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+  });
+
+  it("names each number of a landing page and has no column that is never filled", async () => {
+    await open();
+    const card = screen.getByText("Top landing pages").closest(".ui-card");
+    expect(within(card).queryByText("Avg Time")).not.toBeInTheDocument();
+
+    const row = within(card).getByText("/example-page").parentElement;
+    expect(row).toHaveTextContent("1,234 sessions");
+    expect(row).toHaveTextContent("45.0% bounce");
+    expect(row).not.toHaveTextContent("—");
   });
 });
 
@@ -244,6 +325,15 @@ describe("Monitor", () => {
     fireEvent.click(loadLosses);
     expect(shown("loss")).toBe(25);
     expect(screen.getAllByRole("button", { name: "Load" })).toHaveLength(1);
+  });
+
+  it("writes a page that left Google and a new page in sentence case", async () => {
+    const pages = [moved(1, "lost", { pos_now: null }), moved(2, "new", { pos_before: null, change: null })];
+    answer({ "/admin/seo/rankings-monitor": { ...window90, pages } });
+    renderPage("?view=rankings-monitor");
+    await screen.findByRole("searchbox", { name: "Search pages" });
+    expect(screen.getByText("Gone")).toBeInTheDocument();
+    expect(screen.getByText("New")).toBeInTheDocument();
   });
 
   it("finds a page past the first twenty by its address or by what shipped to it", async () => {
@@ -358,7 +448,8 @@ describe("Links, switch names", () => {
       "/admin/backlink-agent/policy": { gateOn: false, policy: {}, rows: [] },
     });
     renderPage("?view=backlinks&linksTab=agent");
-    expect(await screen.findByText("Automatic link work is off — nothing parks until it is on")).toBeInTheDocument();
+    expect((await screen.findAllByText("Automatic link work is off")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Link approval rules")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GATE_/);
   });
 

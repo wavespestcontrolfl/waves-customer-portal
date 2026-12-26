@@ -10,7 +10,7 @@ import { CompletionPanel } from './SchedulePage';
 
 const FULL = { high: 0, low: 4, count: 4, eligible: false, year: 2026 };
 const ROOM = { high: 0, low: 3, count: 3, eligible: true, year: 2026 };
-const UNKNOWN_LINE = "Taurus left out: this year's count is unavailable. Add it only if this home is still within the label's yearly limit.";
+const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
 
 const pestCatalog = [
   { id: 'p1', name: 'Taurus SC', category: 'Insecticide' },
@@ -106,7 +106,7 @@ it('adding Taurus back by hand when none fits warns (the left-out line gives way
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
   await waitFor(() => expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy());
-  expect(screen.queryByText(/Taurus left out/)).toBeNull();
+  expect(screen.queryByText(/Skip Taurus/)).toBeNull();
 });
 
 it('adding Taurus back by hand when the count is unknown keeps a warn-only unknown-history notice', async () => {

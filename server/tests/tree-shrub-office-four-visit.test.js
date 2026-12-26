@@ -90,10 +90,10 @@ describe('a staff 4x quote', () => {
 });
 
 describe('everything else is unchanged', () => {
-  test.each([['standard', 6], ['enhanced', 9], [undefined, 6]])('a %s quote keeps its two rows, has no 4x row and no tier key on the saved row', (tier, visits) => {
+  test.each([['standard', 6], [undefined, 6]])('a %s quote keeps its one row, has no 4x row and no tier key on the saved row', (tier, visits) => {
     const quote = staffQuote(tier);
-    expect(quote.result.results.ts.map((row) => row.tier)).toEqual(['standard', 'enhanced']);
-    expect(treeShrubFrequenciesFromResultStats(quote).map((row) => row.key)).toEqual(['standard', 'enhanced']);
+    expect(quote.result.results.ts.map((row) => row.tier)).toEqual(['standard']);
+    expect(treeShrubFrequenciesFromResultStats(quote).map((row) => row.key)).toEqual(['standard']);
     for (const key of ['tier', 'frequency', 'serviceKey']) expect(shrubRow(quote)).not.toHaveProperty(key);
     expect(shrubRow(quote).visitsPerYear).toBe(visits);
   });
@@ -138,7 +138,8 @@ describe('everything else is unchanged', () => {
     expect(retiredTreeShrubRequoteNeeded(mixed)).toBe(true);
     const { isOfficeFourVisitTreeShrubRow } = require('../routes/estimate-public');
     expect(isOfficeFourVisitTreeShrubRow({ name: 'Lawn Care', service: 'lawn_care', tier: 'four_x', visitsPerYear: 4, frequency: 'quarterly' })).toBe(false);
-    expect(() => staffQuote('light')).toThrow('Tree & Shrub program must be 6x, 9x or 4x.');
+    expect(() => staffQuote('light')).toThrow('Tree & Shrub program must be 6x or 4x.');
+    expect(() => staffQuote('enhanced')).toThrow('Tree & Shrub program must be 6x or 4x.');
   });
 
   test('a technician quote refuses four_x when it prices and when it saves', () => {
@@ -148,10 +149,10 @@ describe('everything else is unchanged', () => {
     expect(caught({ options: { treeShrubTier: 'four_x' } })).toEqual(refused);
     expect(caught({ estimateData: { engineRequest: { options: { treeShrubTier: 'four_x' } } } })).toEqual(refused);
     expect(caught({ estimateData: { engineInputs: { services: { treeShrub: { tier: 'four_x' } } } } })).toEqual(refused);
-    expect(caught({ options: { treeShrubTier: 'enhanced' } })).toBeNull();
+    expect(caught({ options: { treeShrubTier: 'standard' } })).toBeNull();
   });
 
-  test.each([['technician', 'four_x', 403], ['admin', 'four_x', 200], ['technician', 'enhanced', 200]])(
+  test.each([['technician', 'four_x', 403], ['admin', 'four_x', 200], ['technician', 'standard', 200]])(
     'posting straight to the estimate route as %s with %s answers %i', async (techRole, treeShrubTier, status) => {
       const { route } = require('../routes/property-lookup-v2').stack.find((layer) => layer.route?.path === '/calculate-estimate');
       const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
@@ -170,6 +171,6 @@ describe('everything else is unchanged', () => {
     expect(publicQuoteTreeShrubTierRejection('standard')).toBeNull();
     expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: { tier: 'four_x' } } })).toMatch(/not a currently sold program/);
     expect(generateEstimate(translateV2CallToV1Input(PROFILE, ['TREE_SHRUB'], {})).lineItems
-      .find((line) => line.service === 'tree_shrub').availableTiers).toEqual(['standard', 'enhanced']);
+      .find((line) => line.service === 'tree_shrub').availableTiers).toEqual(['standard']);
   });
 });

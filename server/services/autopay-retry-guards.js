@@ -318,12 +318,22 @@ function buildChargeCallOpts(preCharge) {
   return Object.keys(opts).length ? opts : null;
 }
 
-function isRetryPolicyDeferral(err) {
-  return err?.code === RETRY_POLICY_LOOKUP_FAILED || err?.code === RETRY_POLICY_RESCHEDULED;
+// Errors that say something about the customer's payment. A decline carries `paymentRecord` (null when the failed row could not
+// be saved), and so does a stopped ladder; the two codes are money taken but not recorded, and no card or bank to charge.
+const PAYMENT_OUTCOME_CODES = ['STRIPE_CHARGED_DB_FAILED', 'NO_AUTOPAY_METHOD'];
+const isPaymentOutcome = (err) => Object.prototype.hasOwnProperty.call(err, 'paymentRecord') || PAYMENT_OUTCOME_CODES.includes(err.code);
+
+/**
+ * The retry leaves its row exactly as it was, for the next sweep: no try spent, no notice, no pause. That is a policy lookup
+ * that failed or moved the retry, and any error of ours that is not a payment outcome (a database timeout, a Stripe customer
+ * read). Every one of those is thrown before Stripe is asked for money, so trying again tomorrow cannot charge twice.
+ */
+function leavesRetryArmed(err) {
+  return err.code === RETRY_POLICY_LOOKUP_FAILED || err.code === RETRY_POLICY_RESCHEDULED || !isPaymentOutcome(err);
 }
 
 module.exports = {
   RETRY_POLICY_LOOKUP_FAILED, RETRY_POLICY_RESCHEDULED, guardPreChargeRetryPolicy,
-  buildChargeCallOpts, isRetryPolicyDeferral,
+  buildChargeCallOpts, leavesRetryArmed,
   graceAnchorForPayment, planRetrySchedule, evaluateRetryFailure, buildFinalFailureCopy,
 };

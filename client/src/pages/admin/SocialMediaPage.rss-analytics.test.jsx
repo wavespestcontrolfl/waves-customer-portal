@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
+vi.mock("./social/SocialVideos", () => ({ default: () => null }));
 vi.mock("./ContentCalendar", () => ({ default: () => <div>Calendar fixture</div> }));
 
 import SocialMediaPage from "./SocialMediaPage";
@@ -71,7 +72,7 @@ describe("RSS tab", () => {
       },
     });
     renderTab("rss");
-    expect(await screen.findByText(/RSS feed unavailable: HTTP 503/)).toBeInTheDocument();
+    expect(await screen.findByText(/RSS feed did not load: HTTP 503/)).toBeInTheDocument();
     expect(screen.queryByText("No RSS items found")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic post")).toBeInTheDocument();

@@ -72,6 +72,7 @@ import { FIRST_INVOICE_AT_CONFIRM_COPY, captureTimingProps, resolvePaymentTiming
 import CustomerReviews from '../components/estimate/CustomerReviews';
 import AppShowcaseCard, { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcaseCard';
 import { isNativeApp } from '../native/platform';
+import { isAdminLogin } from '../lib/adminAuth';
 import { WAVES_FL_LICENSE_LINE, WAVES_OWNERSHIP_LINE, WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import useIsMobile from '../hooks/useIsMobile';
 import DocumentActionBar from '../components/DocumentActionBar';
@@ -788,12 +789,11 @@ function expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt }
   return { expired, sent: sentAt ? shortEt(sentAt) : null };
 }
 
-function ExpiredCardCopy({ dates, selfServe }) {
+function ExpiredCardCopy({ dates }) {
   return (
     <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
       Your estimate{dates.sent ? ` from ${dates.sent}` : ''} expired on {dates.expired}.
-      {selfServe ? ' Tap below to reopen it for 7 days at the same price.' : ' Tap below to ask our office for more time.'}
-      {' '}Questions? Call us at{' '}
+      {' '}Tap below to reopen it for 7 days. Questions? Call us at{' '}
       <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: COLORS.blueDark }}>{WAVES_PHONE_DISPLAY}</a>.
     </div>
   );
@@ -804,28 +804,23 @@ function notFoundHeadline({ extended, expired }) {
   return expired ? 'Your estimate expired' : 'Estimate unavailable';
 }
 
-function extensionButtonLabel({ expired, selfServe, sending }) {
+function extensionButtonLabel({ expired, sending }) {
   if (!expired) return sending ? 'Extending…' : 'Request an extension';
-  if (selfServe) return sending ? 'Reopening…' : 'Reopen my estimate';
-  return sending ? 'Sending…' : 'Ask for more time';
+  return sending ? 'Reopening…' : 'Reopen my estimate';
 }
 
 // extensionEligible comes from the /data 404 body: the server only sets it
 // when the token maps to a real, published estimate that died of expiry (and
 // the GATE_ESTIMATE_EXTENSION_REQUEST gate is on) — so garbage URLs never
-// grow a button that can only fail. First click self-serves a 7-day
-// extension (the server texts the refreshed link too); once the lifetime
-// auto-grant is used, later clicks just notify the office. onExtended lets
-// the parent re-fetch /data — the link is live again after an auto-grant.
+// grow a button that can only fail. Every click self-serves a 7-day
+// extension (the server texts the refreshed link too). onExtended lets
+// the parent re-fetch /data — the link is live again after a reopen.
 //
-// expiresAt / sentAt / extensionSelfServe also come from that eligible 404 body.
-// With an expiry date the card says plainly that the estimate expired (and
-// when it was sent) instead of the generic "link may have expired" copy, and
-// words the button for what it does: a self-serve reopen when the server says a
-// tap wins the lifetime auto-grant (extensionSelfServe), an office request
-// otherwise.
-function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt, extensionSelfServe }) {
-  // idle | sending | extended | requested | failed. Terminal states render
+// expiresAt / sentAt also come from that eligible 404 body. With an expiry
+// date the card says plainly that the estimate expired (and when it was sent)
+// instead of the generic "link may have expired" copy.
+function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt }) {
+  // idle | sending | extended | failed. Terminal states render
   // even if a parent re-fetch flips extensionEligible off (a successful
   // auto-grant makes the estimate viewable again, which does exactly that).
   const [requestState, setRequestState] = useState('idle');
@@ -843,14 +838,11 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
       const r = await fetch(`${API_BASE}/estimates/${token}/extension-request`, { method: 'POST' });
       if (!r.ok) throw new Error(`extension_request_failed_${r.status}`);
       const body = await r.json().catch(() => ({}));
-      if (body.autoExtended === true) {
-        setNewExpiresAt(body.expiresAt || null);
-        setSmsSent(body.smsSent === true);
-        setEmailSent(body.emailSent === true);
-        setRequestState('extended');
-      } else {
-        setRequestState('requested');
-      }
+      if (body.autoExtended !== true) throw new Error('extension_not_granted');
+      setNewExpiresAt(body.expiresAt || null);
+      setSmsSent(body.smsSent === true);
+      setEmailSent(body.emailSent === true);
+      setRequestState('extended');
     } catch {
       setRequestState('failed');
     }
@@ -877,8 +869,8 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
   const extendedNow = requestState === 'extended';
 
   // The expired framing shows only while the request is still open to a tap
-  // (idle / sending / failed); the extended and requested outcomes keep their
-  // own copy. Dates are ET like every other estimate-expiry surface.
+  // (idle / sending / failed); the extended outcome keeps its own copy. Dates
+  // are ET like every other estimate-expiry surface.
   const expiredDates = expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt });
   const expiredHeadline = Boolean(expiredDates);
 
@@ -892,7 +884,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
         {notFoundHeadline({ extended: extendedNow, expired: expiredHeadline })}
       </h1>
       {expiredHeadline ? (
-        <ExpiredCardCopy dates={expiredDates} selfServe={extensionSelfServe === true} />
+        <ExpiredCardCopy dates={expiredDates} />
       ) : !extendedNow ? (
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
           This link may have expired or isn't valid. Call us at{' '}
@@ -928,10 +920,6 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
               </button>
             ) : null}
           </>
-        ) : requestState === 'requested' ? (
-          <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 20, lineHeight: 1.5, fontWeight: 600 }}>
-            Request sent — we've let our office know you'd like more time on this estimate. We'll reach out shortly.
-          </div>
         ) : (
           <>
             <button
@@ -952,7 +940,7 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
                 opacity: requestState === 'sending' ? 0.8 : 1,
               }}
             >
-              {extensionButtonLabel({ expired: expiredHeadline, selfServe: extensionSelfServe === true, sending: requestState === 'sending' })}
+              {extensionButtonLabel({ expired: expiredHeadline, sending: requestState === 'sending' })}
             </button>
             {requestState === 'failed' ? (
               <div style={{ fontSize: 14, color: ESTIMATE_BODY, marginTop: 10, lineHeight: 1.5 }}>
@@ -2246,7 +2234,13 @@ function OneTimeRowCopy({ copy, item, noGuarantee = false, guaranteeScope: scope
 
 // A row priced per application (an area add-on carries priceUnit 'application')
 // reads "$X per application" wherever a customer sees its price (AGENTS.md).
+// Station setup we do not charge for (server row flag `waived`): named and priced in words, never "$0".
+const isNoChargeStationSetup = (item) => item?.service === 'termite_bait_installation' && item.waived === true;
+
+const includedAmountText = (item) => (isNoChargeStationSetup(item) ? 'No charge' : 'Included');
+
 export function oneTimeAmountText(item, amountText) {
+  if (isNoChargeStationSetup(item)) return 'No charge';
   return item?.priceUnit === 'application' ? `${amountText} per application` : amountText;
 }
 
@@ -2363,7 +2357,7 @@ export function OneTimeBreakdownCard({ breakdown, excludeServices = [], prepayWa
                   color: isQuoteRequired ? W.red : (isDiscount || isIncluded ? W.green : COLORS.navy),
                   whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums',
                 }}>
-                  {isQuoteRequired ? 'Quote Required' : (isIncluded ? 'Included' : (isDiscount ? fmtMoneySigned(-Math.abs(amount)) : oneTimeAmountText(item, fmtMoney(Math.abs(amount)))))}
+                  {isQuoteRequired ? 'Quote Required' : (isIncluded ? includedAmountText(item) : (isDiscount ? fmtMoneySigned(-Math.abs(amount)) : oneTimeAmountText(item, fmtMoney(Math.abs(amount)))))}
                   {showPrepayWaiverNote ? '*' : ''}
                 </div>
               )}
@@ -4941,7 +4935,8 @@ export function DraftPreviewBanner({ draft = true, estimateId = null }) {
       <div style={{ fontSize: 14, color: COLORS.navy, marginTop: 4 }}>
         This shows the saved customer estimate. Booking, payment, and requests are disabled in preview.
       </div>
-      {estimateId && <nav aria-label="Edit saved estimate" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
+      {/* The links open the office's estimate screen, which a technician does not have. */}
+      {estimateId && isAdminLogin() && <nav aria-label="Edit saved estimate" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
         {Object.entries({ customer: 'Customer & property', services: 'Services', pricing: 'Pricing & terms', review: 'Review & send' }).map(([key, label]) =>
           <a key={key} href={`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(estimateId)}#estimate-${key}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14, color: COLORS.navy }}>Edit {label.toLowerCase()}</a>)}
       </nav>}
@@ -5375,7 +5370,7 @@ const ONE_TIME_SPECIALTY_GUIDE_MAP = {
   rodent: 'rodent', rodent_exclusion: 'rodent', exclusion: 'rodent', exclusion_v2: 'rodent',
   rodent_trapping: 'rodent', trap_only: 'rodent', trap_only_retainer: 'rodent',
   rodent_sanitation: 'rodent', rodent_inspection: 'rodent',
-  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
+  rodent_dead_animal_removal: 'rodent', rodent_dead_animal_sanitation: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
   rodent_guarantee: 'rodent', rodent_guarantee_combo: 'rodent',
   rodent_plugging: 'rodent', rodent_wire_mesh: 'rodent', rodent_bird_box: 'rodent',
   german_roach: 'german_roach', roach_cleanout: 'german_roach', german_cockroach: 'german_roach',
@@ -5633,6 +5628,7 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
 // "Advance Installation" / "Trelona Installation" render as "Termite Bait
 // Installation" (owner 2026-07-10); the detail line keeps stations/LF.
 function customerOneTimeLabel(item = {}) {
+  if (isNoChargeStationSetup(item)) return 'Station setup';
   const label = String(item.label || '').trim();
   const isTermiteInstall = item.service === 'termite_bait_installation'
     || /\b(advance|trelona)\s+installation\b/i.test(label);
@@ -5668,7 +5664,7 @@ export function SectionOneTimeBlock({ contribution, variant = 'trailing', noGuar
           const visibleDetail = copyAllowedInScope(item.detail, rowScope)
             ? item.detail
             : withoutClaimsOutsideScope(item.detail, rowScope, preSlabSelectedWarrantyPart(item));
-          if (lead && isTermiteInstall(item)) {
+          if (lead && isTermiteInstall(item) && !isNoChargeStationSetup(item)) {
             return (
               <div key={`${item.service || item.label || 'item'}-${i}`}>
                 <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.navy }}>{customerOneTimeLabel(item)}</div>
@@ -7335,7 +7331,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       const notFoundBody = await r.json().catch(() => ({}));
       setExtensionEligible(notFoundBody?.extensionRequestEligible === true);
       setExpiredInfo(notFoundBody?.extensionRequestEligible === true && notFoundBody?.expiresAt
-        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null, extensionSelfServe: notFoundBody.extensionSelfServe === true }
+        ? { expiresAt: notFoundBody.expiresAt, sentAt: notFoundBody.sentAt || null }
         : null);
       setNotFound(true);
       setLoadError(false);
@@ -9862,7 +9858,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           extensionEligible={extensionEligible && !readOnlyPreview}
           expiresAt={expiredInfo?.expiresAt || null}
           sentAt={expiredInfo?.sentAt || null}
-          extensionSelfServe={expiredInfo?.extensionSelfServe === true}
           onExtended={() => {
             // Refresh semantics, NOT a first load: the initial 404 never
             // marked the view counted, so a bare loadEstimate() would flip
@@ -11047,7 +11042,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11643,7 +11638,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.renderedCount > 0} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so

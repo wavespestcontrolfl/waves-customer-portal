@@ -81,7 +81,7 @@ function mount(services, path = '/admin/dispatch?date=2026-09-12') {
       ? { products: [{ id: 'p1' }, { id: 'p2' }] }
       : { services, technicians: [], techSummary: [], products: [], types: [] }
   ));
-  return render(<MemoryRouter initialEntries={[path]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}><DispatchPageV2 /></MemoryRouter>);
 }
 
 beforeEach(() => {
@@ -249,7 +249,7 @@ describe('shouldOpenLawnFastComplete', () => {
     expect(shouldOpenLawnFastComplete(visit('a', { status: 'cancelled' }))).toBe(false);
     expect(isLawnFastCompleteEligible(visit('a', { completionProfile: undefined }))).toBe(false);
   });
-  it('keeps the full form for a row that carries no premise (the mobile week list)', () => {
+  it('keeps the full form for a row that carries no premise', () => {
     const { propertyId: _omit, ...weekRow } = visit('a');
     expect(shouldOpenLawnFastComplete(weekRow)).toBe(false);
   });
@@ -277,7 +277,7 @@ describe('Dispatch saved-completion scope (GitHub Codex P2 on #6001)', () => {
       <MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}>
         <Routes>
           <Route path="/admin" element={<Outlet context={{ user: { id: 'staff-verified', role: 'admin' } }} />}>
-            <Route path="dispatch" element={<DispatchPageV2 activeTab="board" />} />
+            <Route path="dispatch" element={<DispatchPageV2 />} />
           </Route>
         </Routes>
       </MemoryRouter>,

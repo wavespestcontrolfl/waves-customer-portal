@@ -8,6 +8,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Visual changes: banner uses alert-bg/alert-fg (these ARE alerts requiring
 // action); warning emoji dropped; action buttons flatten to zinc+alert pattern.
 import { useState, useEffect, useCallback } from 'react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { Button, cn, useConfirmDialog } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -24,7 +25,7 @@ function adminFetch(path, options = {}) {
     if (r.status === 401) { window.location.href = '/admin/login'; throw new Error('Session expired'); }
     if (!r.ok) {
       const text = await r.text().catch(() => '');
-      throw new Error(text || `${r.status} ${r.statusText}`);
+      throw Object.assign(new Error(text || `${r.status} ${r.statusText}`), { status: r.status });
     }
     return r.json();
   });
@@ -34,15 +35,16 @@ function useRecurringAlerts() {
   const [alerts, setAlerts] = useState([]);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [busyId, setBusyId] = useState(null);
+  const [round, failed] = useReadAgain();
 
   const load = useCallback(async () => {
     try {
       const r = await adminFetch('/admin/schedule/recurring-alerts');
       setAlerts(r.alerts || []);
-    } catch { /* non-critical */ }
-  }, []);
+    } catch (err) { failed(err); }
+  }, [failed]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, round]);
 
   const act = async (row, action) => {
     if (action === 'let_lapse') {

@@ -43,10 +43,10 @@ const data = {
 };
 
 describe('moveEstimateForm', () => {
-  it('keeps a program the office sells today (9x and 4x) on the new address', () => {
-    for (const tsTier of ['enhanced', 'four_x']) {
+  it('keeps the office 4x program on the new address, and opens a retired 9x as 6x', () => {
+    for (const [tsTier, opensAs] of [['four_x', 'four_x'], ['enhanced', 'standard']]) {
       const source = { ...data.source, inputs: { ...data.source.inputs, tsTier } };
-      expect(moveEstimateForm({ ...data, source }, { base, clearedProperty }).form.tsTier).toBe(tsTier);
+      expect(moveEstimateForm({ ...data, source }, { base, clearedProperty }).form.tsTier).toBe(opensAs);
     }
   });
 

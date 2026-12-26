@@ -65,9 +65,10 @@ import { AppointmentSearchInput } from './AppointmentSearchInput';
 import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
-import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
-import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
+import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
+import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
+import { useLinkedEstimate } from './useLinkedEstimate';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -1803,15 +1804,18 @@ const MODAL_MODE_TABS = [
   { id: 'appointment', label: 'Appointment' },
   { id: 'reminder', label: 'Reminder / Drive-By' },
 ];
+const BLOCK_TAB = { id: 'block', label: 'Block' };
 
-function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
+// Block leaves this form, so it is offered only until something is chosen.
+function ScheduleModalModeTabs({ modalMode, disabled, onSelect, onBlockTime, chosen }) {
+  const canBlock = onBlockTime && !chosen.some(Boolean);
   return (
     <div
       role="tablist"
       aria-label="New schedule item type"
       style={{
         display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
+        gridTemplateColumns: canBlock ? 'auto auto auto' : '1fr 1fr',
         gap: 6,
         padding: 4,
         marginBottom: 14,
@@ -1820,7 +1824,7 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
         background: D.bg,
       }}
     >
-      {MODAL_MODE_TABS.map((tab) => {
+      {(canBlock ? [...MODAL_MODE_TABS, BLOCK_TAB] : MODAL_MODE_TABS).map((tab) => {
         const active = modalMode === tab.id;
         return (
           <button
@@ -1829,10 +1833,10 @@ function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
             role="tab"
             aria-selected={active}
             disabled={disabled}
-            onClick={() => onSelect(tab.id)}
+            onClick={() => (tab === BLOCK_TAB ? onBlockTime() : onSelect(tab.id))}
             style={{
               minHeight: 44,
-              padding: '8px 4px',
+              padding: tab === BLOCK_TAB ? '8px 14px' : '8px 4px',
               borderRadius: 7,
               border: active ? `1px solid ${D.border}` : '1px solid transparent',
               background: active ? D.card : 'transparent',
@@ -2235,7 +2239,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimates, setScheduleEstimates] = useState([]);
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
-  const [linkedEstimate, setLinkedEstimate] = useState(null);
+  const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -2329,8 +2333,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     }
   };
 
-  // GATE_DAY_ONLY_PROMISE part E: will the chosen customer's 24-hour reminder go out? Rides the schedule-estimates reply below.
-  const [bookingReminder24h, setBookingReminder24h] = useState({});
   const prevCustomerIdForSwitchRef = useRef(selectedCustomer?.id || null);
   useEffect(() => {
     const customerId = selectedCustomer?.id;
@@ -2370,7 +2372,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       if (customerId) {
         const r = await adminFetch(`/admin/customers/${customerId}/schedule-estimates`);
         list = Array.isArray(r.estimates) ? r.estimates : [];
-        setBookingReminder24h((answers) => ({ ...answers, [customerId]: { on: r.reminder24hOn === true, byProperty: r.reminder24hByProperty } }));
       }
       // Ensure the estimate we were opened to book is present even when the
       // selected customer doesn't own it yet — a lead's quote (customer_id NULL)
@@ -2535,7 +2536,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [timeChosen, setTimeChosen] = useState(!requireTimeChoice);
   // The office can mark "Customer asked for this time".
   const [customerAskedTime, setCustomerAskedTime] = useState(false);
-  const [timePromisePicked, setTimePromisePicked] = useState(false);
   const setWindowStart = (value) => { setWindowStartValue(value); setTimeChosen(true); };
   const [techMode, setTechMode] = useState(defaultTechId ? 'choose' : 'auto');
   const [techId, setTechId] = useState(defaultTechId || '');
@@ -2975,7 +2975,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired, oneFirstBill: line.oneFirstBill,
         priceMin: line.price,
         priceMax: line.price,
-        base_price: line.price,
+        base_price: line.price, sameDayFee: line.sameDayFee,
         lineId: `estimate_${estimate.id}_${line.serviceId || line.name}_${Math.random().toString(36).slice(2, 8)}`,
         price: line.price != null ? String(line.price) : '',
         cadence: line.cadence || inferred.cadence,
@@ -5416,7 +5416,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the guard itself — not just this DOM path to it — is directly
     // testable.
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
-    if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
+    if (tierCatalogBlocksSave) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     if (dialog || discountEntry.open) return;
     // An office 4x quote leaves a price blank when it is not certain; the mark stays on its other lines if shrubs are removed.
@@ -5758,7 +5758,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // While the property list is loading a multi-property customer has no
   // resolved address yet — a submit then would omit propertyId and book the
   // primary before the operator was shown the choice.
-  const canSubmit = canSubmitWithTimePromise({ baseOk: canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }), discountSaveBlockedReason, previewConfirming, previewGroupError, tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked });
+  const canSubmit = [
+    canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }),
+    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave,
+  ].every(Boolean);
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
   // (the same quick-add the Add customer button sends), then books through
@@ -6046,7 +6049,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           <ScheduleModalModeTabs
             modalMode={modalMode}
             disabled={closeDisabled}
-            onSelect={setModalMode}
+            onSelect={setModalMode} onBlockTime={reminderConfig.onBlockTime} chosen={[selectedCustomer, showQuickAdd, ...services]}
           />
         )}
 
@@ -6385,7 +6388,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
           {!newCallerBookMode && timeChosen && (
-            <CreateTimePromiseSection checked={customerAskedTime} onChange={setCustomerAskedTime} sendSms={sendSms} picked={timePromisePicked} onPicked={() => setTimePromisePicked(true)} disabled={partialCommitLocked} colors={D} slot={{ date: apptDate, start: windowStart, timeChosen, reminder24hOn: reminderAnswerFor(bookingReminder24h, selectedCustomer, selectedPropertyId) }} customer={selectedCustomer} services={services} />
+            <AutoDispatchLockSwitch checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={partialCommitLocked} />
           )}
           {duplicateConflict && (
             <section ref={duplicateConflictRef} aria-label="Existing recurring programs" style={{ padding: 16, marginBottom: 16, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, lineHeight: 1.5 }}>

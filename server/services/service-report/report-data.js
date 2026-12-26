@@ -4831,7 +4831,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     scheduledServicePromise,
     loadApprovedVisualServiceMomentsForReport(service, knex).catch(() => []),
     knex('termite_stations').where({ customer_id: service.customer_id }).orderBy('station_number').catch(() => []),
-    knex('termite_station_checks').where({ service_record_id: joined.stationRecordId }).catch(() => []),
+    knex('termite_station_checks').where(joined.stationChecks).catch(() => []),
   ]));
   const sectionConfigsPromise = startSafe(() => Promise.all([
     preloadedServiceCoverageConfig === undefined
@@ -5695,17 +5695,13 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   ].find((snap) => require('./activity-indicators')
     .isInitialRodentTrapSetup(snap?.type, snap?.visitSequence, snap?.values)) || null;
 
-  const stationMap = buildStationMapReportContext({
+  const stationPhotos = await require('../station-map-photo').photosByProgram(stationRows);
+  const stationMapOf = (shows) => buildStationMapReportContext({
     stationRows,
-    checkRows: stationCheckRows,
-    satelliteMap,
-    imageContext: {
-      center: mapCenter,
-      zoom: Number(geometryRow?.zoom) || 20,
-      width: 640,
-      height: 340,
-    },
-    typedTypes: [typedSnapshot?.type, ...companionReports.map((companion) => companion.type)].filter(Boolean),
+    checkRows: joined.stationChecksFor(stationCheckRows, shows),
+    satelliteMap, photos: stationPhotos, installed: [typedSnapshot, ...companionSnapshots].some((snapshot) => shows(snapshot?.type) && snapshot?.installed === true),
+    imageContext: { center: mapCenter, zoom: Number(geometryRow?.zoom) || 20, width: 640, height: 340 },
+    typedTypes: [typedSnapshot?.type, ...companionReports.map((companion) => companion.type)].filter((type) => type && shows(type)),
     serviceDate: service.service_date || null,
     visitCompletedAt: completionTime || service.completed_at || service.actual_end_time || service.check_out_time || null,
     initialSetup: trapSetupSnapshot != null,
@@ -5716,6 +5712,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       return Number.isInteger(n) ? n : null;
     })(),
   });
+  const stationMap = stationMapOf((type) => !joined.extraMapTypes.includes(type));
+  const extraStationMaps = joined.extraMapTypes.map((extra) => stationMapOf((type) => type === extra));
 
   const narrativeTrapCount = (() => {
     const snap = [
@@ -6911,7 +6909,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     token,
     serviceRecordId: service.id,
     serviceType: service.service_type,
-    serviceDisplayName: [linkedServiceName, ...joined.serviceNames].join(' and '),
+    serviceDisplayName: joinedServiceNames([linkedServiceName, ...joined.serviceNames]),
     serviceLine,
     serviceLineDisplay: config.displayName,
     serviceDate: service.service_date,
@@ -7137,7 +7135,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       traced: callbackNonPerformed ? null : tracedTreatmentZone,
       footer: 'Treatment areas are technician-reported service zones, not survey boundaries.',
     },
-    stationMap,
+    stationMap, ...(extraStationMaps.length ? { extraStationMaps } : {}),
     // Rodent refresh drops the coverage card ONLY when the trap/station map
     // actually renders in its place — the zone list duplicated it (owner
     // 2026-07-27). That means stationMap.available AND a live view: the
@@ -7289,9 +7287,8 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // this flag the map-less PDF would be stored under exactly the key
     // expected after the provider recovers and the report would never
     // regain its map. Counted like an image drop: serve it, cache nothing.
-    stationMapTransientlyUnavailable: stationMap?.available === false
-      && ['satellite_unavailable', 'provider_config_unavailable', 'build_failed']
-        .includes(String(stationMap?.reason || '')),
+    stationMapTransientlyUnavailable: [stationMap, ...extraStationMaps].some((map) => map?.available === false
+      && ['satellite_unavailable', 'provider_config_unavailable', 'build_failed'].includes(String(map.reason || ''))),
     // Images this build EXPECTED but silently dropped (URL resolution
     // failed): the document folds this into its render-failure counter and
     // the store paths refuse to cache on it (codex P2 #3176 r21) — a
@@ -7334,6 +7331,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 // 2026-08-15; always on for live termite views). Non-live views (or any
 // non-termite / unavailable map) = undefined, keeping static pins.
 // Exported for the contract test.
+// "Pest Control", "Pest Control and Rodent Stations", "Pest Control, Termite Stations and Rodent Stations".
+const joinedServiceNames = (names) => [names.slice(0, -1).join(', '), ...names.slice(-1)].filter(Boolean).join(' and ');
+
 function termiteStationPinsFlag({ stationMap, mode }) {
   return (stationMap?.available === true
     && stationMap?.program === 'termite'

@@ -20,4 +20,5 @@ it('scales to the tallest bar, oldest first, and leaves the saved array alone', 
   expect(saved).toEqual(snapshots);
   expect(screen.getAllByText('Dec 21').length).toBeGreaterThan(0);
   expect(screen.getAllByText('4,881').length).toBeGreaterThan(0);
+  expect(screen.getByText('Backlink trend')).toBeInTheDocument();
 });

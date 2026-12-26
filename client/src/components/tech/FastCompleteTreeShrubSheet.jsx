@@ -55,7 +55,7 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -177,7 +177,7 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
   let seeded = { amount: '', unit: own.unit };
   if (lastDimension && lastAmount > 0) {
     dimension = lastDimension;
-    seeded = seededAmount(lastAmount, measureUnit(seedFrom.amountUnit, lastDimension));
+    seeded = { amount: lastAmount, unit: measureUnit(seedFrom.amountUnit, lastDimension) };
   }
   return {
     product,
@@ -199,12 +199,13 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
 const hasBedArea = (row) => !row.needsArea || Number(row.areaValue) > 0;
 
 // A product the server held back as this month's suggestion can still be added by hand. The sheet never refuses it; it says why it
-// was held. Only a held 13-0-13 is promised an office review (its history check at closeout rings the office); any other held
-// product, such as the palm feed, gets the reason alone.
+// was held. Only a held 13-0-13 is promised an office review (its history check at closeout rings the office). Palm feed timing is a
+// note, not a stop, and says so (owner 2026-12-25: "dont block techs"). Any other held product gets the reason alone.
 const heldLine = (row, holds) => {
   const hold = holds.find((item) => item.name === row.name);
   const reason = String(row.heldReason || hold?.reason || '').replace(/\.\s*$/, '');
   if (!reason) return null;
+  if (hold && /\bpalm\b/i.test(row.name)) return `${reason}. You can still use it.`;
   return row.needsArea ? `Held: ${reason}. It will be recorded and the office will review it.` : `Held: ${reason}.`;
 };
 
@@ -715,7 +716,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>

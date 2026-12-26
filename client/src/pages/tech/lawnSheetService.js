@@ -2,7 +2,7 @@
 //
 // The `service` prop the lawn Fast Complete sheet (FastCompleteLawnSheet) is
 // opened with, built from a schedule row. One builder for both pages that open
-// the sheet, admin Dispatch and the Today page, so the two cannot drift.
+// the sheet, so its callers cannot drift.
 import { completionBillingFacts } from '../../lib/completion-billing-facts';
 import { onSiteTimeOf } from '../../lib/on-site-time';
 import { accessSheetFields } from '../../lib/schedule-access';

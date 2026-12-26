@@ -7,9 +7,10 @@ import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { adminFetch } from '../../lib/adminFetch';
 import { dayLabel } from '../payroll/payrollFormat';
+import './scoreboard-game.css';
 
-// The game half of the scoreboard (owner 2026-12-22): level, weekly challenge and perks, shared by the technician's
-// board and the owner's preview. Points are for levels only, never pay, so no dollar figure appears here.
+// The game half of the scoreboard (owner 2026-12-22): level, weekly challenge and perks. The cards are the owner's preview;
+// the technician's own are pages/admin/scoreboard. Points are for levels only, never pay, so no dollar figure appears here.
 
 async function post(path, body) {
   const response = await adminFetch(path, { method: 'POST', body });
@@ -19,6 +20,9 @@ async function post(path, body) {
 }
 
 const target = (challenge, value) => (challenge.unit === 'percent' ? `${value}%` : `${value} ${value === 1 ? 'review' : 'reviews'}`);
+// For the technician's own board, pages/admin/scoreboard. `postScoreboard` throws in words that can be shown.
+export { post as postScoreboard, target as challengeTarget };
+
 const plural = (n, word) => `${n} ${n === 1 ? word : `${word}s`}`;
 
 // The closest prize, by how much of the way there is done. Percent challenges are held, not reached, so they never lead.
@@ -75,45 +79,19 @@ function PickedChallenge({ game }) {
   </>;
 }
 
-function ChallengePicker({ game, onPicked }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function pick(key) {
-    setBusy(true); setError('');
-    try { await post('/tech/rewards-scoreboard/challenge', { key }); onPicked(); }
-    catch (failure) { setError(failure.message); setBusy(false); }
-  }
-  return <>
-    <span>Pick one for the week. No penalty for missing it.</span>
-    {game.options.map((option) => <div key={option.key} className="game-option">
-      <div className="grid gap-1">
-        <strong>{option.label}</strong>
-        <span>Goal {target(option, option.goal)} · Stretch {target(option, option.stretch)}</span>
-        {option.key === game.suggested && <span><Badge tone="strong">Your lowest score</Badge></span>}
-      </div>
-      <Button type="button" variant="primary" disabled={busy} aria-label={`Pick ${option.label}`} onClick={() => pick(option.key)}>Pick</Button>
-    </div>)}
-    {error && <p role="alert" className="m-0 text-alert-fg">{error}</p>}
-  </>;
-}
-
-function ChallengeCard({ game, onPicked }) {
-  let body = <span>Not picked yet.</span>;
-  if (game.challenge) body = <PickedChallenge game={game} />;
-  else if (onPicked) body = <ChallengePicker game={game} onPicked={onPicked} />;
+function ChallengeCard({ game }) {
   return <Card className="grid gap-3 p-4" aria-label="Weekly challenge">
     <h3 className="m-0 text-ui-title font-semibold waves-heading">Weekly challenge</h3>
-    {body}
+    {game.challenge ? <PickedChallenge game={game} /> : <span>Not picked yet.</span>}
     {game.lastWeek && <span className="game-last">Last week · {game.lastWeek.label} · {game.lastWeek.points > 0 ? `+${game.lastWeek.points}` : 'Missed'}</span>}
   </Card>;
 }
 
-// Without onPicked the challenge is read only (the owner's preview).
-export function GameCards({ game, ladder, onPicked }) {
+export function GameCards({ game, ladder }) {
   if (!game) return null;
   return <div className="game-cards grid items-start gap-3 lg:grid-cols-2">
     <LevelCard game={game} ladder={ladder} />
-    <ChallengeCard game={game} onPicked={onPicked} />
+    <ChallengeCard game={game} />
   </div>;
 }
 

@@ -56,6 +56,7 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   CompanionSectionHeader: { how: 'declines', key: 'companionReports' },
   MarkedPhotosSection: { how: 'slot', key: 'markedPhotos' },
   StationMapCard: { how: 'declines', key: 'stationMap' },
+  ExtraStationMaps: { how: 'unreachable', note: 'only a pest report is joined by station visits (server/services/finished-together.js)' },
   LawnProgramOverviewCard: { how: 'unreachable', note: 'needs !data.reportV2' },
   'host:div#map': { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },
   ServiceCoverageCard: { how: 'unreachable', note: 'needs !isV2LeadLayout (the traced map is $tracedMapMount)' },

@@ -4,8 +4,7 @@
  */
 process.env.NODE_ENV = 'test';
 
-const { pricePreSlabTermiticide, priceTrenching, priceMosquito, pricePestControl } = require('../services/pricing-engine/service-pricing');
-const constants = require('../services/pricing-engine/constants');
+const { pricePreSlabTermiticide, priceTrenching, pricePestControl } = require('../services/pricing-engine/service-pricing');
 
 const SLABS = [3000, 3500, 4500, 6832, 10000, 13500];
 const preslab = (sqft, productKey) => pricePreSlabTermiticide({ slabSqFt: sqft }, { productKey }).price;
@@ -50,26 +49,10 @@ describe('LESCO Crosscheck Plus bifenthrin cost', () => {
     expect(trench('talstar_p', 'high', 400)).toMatchObject({ finishedGallons: 40, productOz: 80, allocatedChemicalCost: 19.31 });
   });
 
-  test('mosquito prices do not move: only cost and margin follow the bifenthrin figure', () => {
-    const lots = [6000, 12000, 25000, 50000];
-    const run = () => lots.flatMap((lot) => ['seasonal9', 'monthly12'].map((tier) => priceMosquito({ lotSqFt: lot, homeSqFt: 2000 }, { tier })));
-    const strip = (r) => JSON.stringify(
-      r,
-      (k, v) => (['costs', 'margin', 'marginFloorOk', 'diagnosticAnnualCost', 'diagnosticMargin', 'diagnosticMarginFloorOk'].includes(k) ? undefined : v),
-    );
-    const after = run();
-    const original = constants.MOSQUITO.productCosts.bifenthrinOz;
-    constants.MOSQUITO.productCosts.bifenthrinOz = 41.57 / 96;
-    let before;
-    try { before = run(); } finally { constants.MOSQUITO.productCosts.bifenthrinOz = original; }
-    expect(after.map(strip)).toEqual(before.map(strip));
-    expect(after[0].costs.materialPerVisit).toBeLessThan(before[0].costs.materialPerVisit);
-  });
-
   test('pest control prices do not move: only the per-visit chemical cost and margin follow', () => {
     const quarterly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'quarterly' });
     expect([quarterly.perApp, quarterly.annual, quarterly.monthly]).toEqual([115, 460, 38.33]);
-    expect(quarterly.costs.materialPerVisit).toBe(4.22); // Crosscheck 0.60 + Taurus 1.95 + Surfactant 0.07 + Antapex 0.28 (1 g) + sign kit 1.32
+    expect(quarterly.costs.materialPerVisit).toBe(2.26); // Crosscheck 0.30 + Taurus 0.32 + Surfactant 0.03 + Antapex 0.28 (1 g) + sign kit 1.32
     const monthly = pricePestControl({ homeSqFt: 4000, lotSqFt: 9000 }, { frequency: 'monthly' });
     expect([monthly.perApp, monthly.annual, monthly.monthly]).toEqual([95.16, 1141.92, 95.16]);
     const bimonthly = pricePestControl({ homeSqFt: 1500, lotSqFt: 9000 }, { frequency: 'bimonthly' });

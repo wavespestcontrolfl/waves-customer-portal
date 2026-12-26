@@ -25,6 +25,7 @@ vi.mock('../../hooks/useSpeechDictation', async () => {
   };
 });
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => {
@@ -117,6 +118,7 @@ describe('FastCompleteSheet voice fill, gate off', () => {
   test('no mic, no office note, no request, and the /complete body is the sheet\'s own', async () => {
     const request = makeRequest();
     await openSheet(request, {});
+    sprayBothTanks();
 
     expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull();
     expect(screen.queryByLabelText('Office note (not on the report)')).toBeNull();
@@ -215,7 +217,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
     expect(within(check).getByText('Heard “Taurus six grams” — enter the amount for Taurus SC.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — How much?' })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
@@ -236,6 +238,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
   test('a Check holds Complete until it is dismissed', async () => {
     const request = makeRequest({ fill: { ...FILL, products: [], visit: { pests: ['Ants'], otherPest: '', areas: ['Outside'], method: '', linearFt: null, activity: 'light', heard: 'ants outside light' }, unclear: [{ heard: 'the fuzzy one', reason: 'ambiguous_product' }, { heard: 'and another', reason: 'unclear_amount' }] } });
     await openSheet(request);
+    sprayBothTanks();
     say('ants outside light');
     await screen.findByRole('region', { name: 'Check' });
     expect(completeButton().disabled).toBe(true);
@@ -253,6 +256,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
   test('the existing required items still come first', async () => {
     const request = makeRequest({ fill: { ...FILL, products: [], visit: { pests: [], otherPest: '', areas: [], method: '', linearFt: null, activity: '', heard: '' }, customerNote: '', officeNote: '', unclear: [{ heard: 'mumble', reason: 'unclear_other' }] } });
     await openSheet(request);
+    sprayBothTanks();
     say('mumble');
     await screen.findByRole('region', { name: 'Check' });
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
@@ -293,6 +297,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     const err = Object.assign(new Error('Voice fill is unavailable right now. Keep typing.'), { status: 502 });
     const request = makeRequest({ fillError: err });
     await openSheet(request);
+    sprayBothTanks();
     say('anything');
     expect(await screen.findByText('Couldn\'t fill from your words — tap the answers instead')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
@@ -368,6 +373,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
   // on #6355): another tap would drop words still in flight.
   test('live browser speech holds Complete until the words are in', async () => {
     await openSheet(makeRequest());
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -386,6 +392,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
   test('a fill that pushes the office note past 800 characters holds Complete until it is shortened', async () => {
     const request = makeRequest({ fill: { ...FILL, products: [], unclear: [], officeNote: 'x'.repeat(790) } });
     await openSheet(request);
+    sprayBothTanks();
     fireEvent.change(screen.getByLabelText('Office note (not on the report)'), { target: { value: 'Gate code is 1234.' } });
     say('hello');
     await waitFor(() => expect(screen.getByText('Office note is over 800 characters. Shorten it to complete.')).toBeTruthy());
@@ -413,6 +420,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
 
   test('two mics: the note\'s mic finishing first does not release the voice mic\'s hold', async () => {
     await openSheet(makeRequest());
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -515,7 +523,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm Demand CS/ }));
     confirmAll();
     // the tech now taps Perimeter spray: the added spray row follows it
-    fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
+    fireEvent.click(within(screen.getByRole('heading', { name: 'How', level: 3 }).closest('section')).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '120' } });
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeBodies(request)).toHaveLength(1));

@@ -217,6 +217,42 @@ describe('a termite bait station visit with the station map on', () => {
   }, 20000);
 });
 
+describe('an install visit whose stations AI planned', () => {
+  const ref = { lat: 27.4, lng: -82.5, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb/27.40000,-82.50000' };
+  const shapes = [0.3, 0.6].map((cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref }));
+  const planOf = (program) => ({
+    available: true, image: IMAGE, stationsLoaded: true, stations: [], nextStationNumberByProgram: { termite: 1, rodent: 1 },
+    stationPlan: { program, shapes }, stationPhoto: { photo: ref.photo, url: 'county.jpg' },
+  });
+  const silent = (type, values = {}) => ({ available: true, status: 'read', type, heard: {}, unclearFields: [], values });
+  const CASES = [
+    ['termite', TERMITE, VISIT, { termite_activity: 'None observed', bait_consumption: 'None — bait intact' }],
+    ['rodent', RODENT, { ...VISIT, serviceType: 'Rodent Bait Stations', serviceKey: 'rodent_bait_quarterly' }, { bait_consumption: 'None' }],
+  ];
+
+  test.each(CASES)('%s: the note, the report and one button finish it with nothing else to tap, every planned station sent as new', async (program, service, visit, none) => {
+    const request = makeRequest({ visit, typedType: service.typedType, registry: planOf(program), typedFacts: silent(service.typedType) });
+    await openSheet(request, service);
+    expect(screen.getByText('2 planned. Finishing the visit records them as installed.')).toBeTruthy();
+    await generate('Put the stations in.');
+    expect(screen.queryByText(/Use the Full form/)).toBeNull();
+    const body = await send(request);
+    expect(body.visitOutcome).toBe('completed');
+    expect(body.stationRosterSeen).toEqual([]);
+    expect(body.termiteStations.map((entry) => [entry.id, entry.status, entry.shape.cx, entry.shape.ref.photo])).toEqual([[undefined, 'ok', 0.3, ref.photo], [undefined, 'ok', 0.6, ref.photo]]);
+    expect(body.structuredFindings.values).toMatchObject({ ...none, stations_checked: '2' });
+  }, 20000);
+
+  test('something the note did find is kept over the default', async () => {
+    const request = makeRequest({ registry: planOf('termite'), typedFacts: silent('termite_bait_station', { termite_activity: 'Active termites present' }) });
+    await openSheet(request);
+    await generate('Put the stations in. Live termites in the mulch.');
+    // The defaults were not sent to the reader as the technician's own answers.
+    expect(request.bodies('/typed-facts')[0].current).not.toHaveProperty('termite_activity');
+    expect((await send(request)).structuredFindings.values).toMatchObject({ termite_activity: 'Active termites present', bait_consumption: 'None — bait intact' });
+  }, 20000);
+});
+
 describe('the map edited after the report is written', () => {
   test('the sheet waits while it is open; a saved new station needs the report again and is checked in the completion', async () => {
     let stations = TERMITE_REGISTRY.stations;
@@ -234,6 +270,7 @@ describe('the map edited after the report is written', () => {
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(await screen.findByRole('button', { name: 'tap ground' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save map' }));
+    await screen.findByText(/^You changed the visit after/);
     fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);

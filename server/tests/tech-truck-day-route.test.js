@@ -6,6 +6,8 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/truck-day', () => ({ truckDay: jest.fn(async () => ({ trucks: [] })) }));
 jest.mock('../services/truck-stops', () => ({ canPlan: (date) => date !== '2020-01-01', gasFor: jest.fn(async () => []), addStop: jest.fn(async () => ({ id: 'r' })) }));
+jest.mock('../services/truck-stock', () => ({ recordTruckCount: jest.fn(async () => ({ id: 'm' })) }));
+const { recordTruckCount } = require('../services/truck-stock');
 const express = require('express');
 const { truckDay } = require('../services/truck-day');
 const { gasFor, addStop } = require('../services/truck-stops');
@@ -44,4 +46,26 @@ test('a technician adds a stop only to their own day, the office to the one it n
   expect(await post('gas', { date: '2099-01-03' })).toBe(400);
   expect(await post('gas', { technicianId: other, date: '2020-01-01' })).toBe(400);
   expect(gasFor).not.toHaveBeenCalled();
+});
+
+test('a technician counts only their own truck, the office the one it names, and a refusal keeps its reason', async () => {
+  const [own, other, productId, truckId] = [1, 2, 3, 4].map((n) => `10000000-0000-4000-8000-00000000000${n}`);
+  const count = async (body) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/tech/truck-day/count`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const body = { technicianId: other, truckId, productId, quantity: 12, unit: 'fl oz' };
+  mockLogin = { techRole: 'technician', technicianId: own };
+  expect((await count(body))[0]).toBe(200);
+  expect(recordTruckCount).toHaveBeenLastCalledWith({ ...body, technicianId: own, actor: { id: own, role: 'technician' } });
+  mockLogin = { techRole: 'admin', technicianId: own };
+  await count(body);
+  expect(recordTruckCount).toHaveBeenLastCalledWith({ ...body, actor: { id: own, role: 'admin' } });
+  recordTruckCount.mockClear();
+  expect((await count({ ...body, productId: 'x' }))[0]).toBe(400);
+  expect((await count({ ...body, truckId: undefined }))[0]).toBe(400);
+  expect((await count({ ...body, technicianId: undefined }))[0]).toBe(400);
+  expect(recordTruckCount).not.toHaveBeenCalled();
+  recordTruckCount.mockRejectedValueOnce(Object.assign(new Error('No truck'), { status: 409, isOperational: true }));
+  expect(await count(body)).toEqual([409, { error: 'No truck' }]);
 });

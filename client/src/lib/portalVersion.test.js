@@ -176,6 +176,40 @@ describe('installPortalVersionWatch', () => {
     await assetRead;
   });
 
+  describe('on a staff page', () => {
+    beforeEach(() => window.history.pushState({}, '', '/admin/dispatch'));
+    afterEach(() => window.history.pushState({}, '', '/'));
+    const failing = (err) => {
+      target = { fetch: vi.fn(async (url) => { if (String(url).endsWith('/cut')) return { headers: new Headers(), json: async () => { throw err; } }; throw err; }) };
+      uninstall = installPortalVersionWatch({ target });
+      return (url = '/api/admin/leads') => target.fetch(url).then((res) => res.json()).then(() => null, (failure) => failure);
+    };
+
+    test.each(['/api/admin/leads', '/api/admin/leads/cut'])('no answer, or one cut off half-way, fails in plain words and is still a TypeError: %s', async (url) => {
+      const err = new TypeError('Load failed');
+      const failure = await failing(err)(url);
+      expect([failure.name, failure.message, failure.cause]).toEqual(['TypeError', 'No answer from Waves.', err]);
+      expect(requestsInFlight()).toBe(0);
+    });
+
+    test.each([
+      ['a request the page stopped', new DOMException('The user aborted a request.', 'AbortError')],
+      ['a mistake in the request', new TypeError("Failed to execute 'fetch' on 'Window': Request with GET/HEAD method cannot have body.")],
+      ['an answer that is not JSON', new SyntaxError('Unexpected token <')],
+    ])('leaves %s as it is', async (_, err) => {
+      expect(await failing(err)('/api/admin/leads/cut')).toBe(err);
+    });
+
+    test("leaves the browser's words on a customer page, and on another origin", async () => {
+      const err = new TypeError('Failed to fetch');
+      const read = failing(err);
+      expect(await read('https://elsewhere.example/api/x')).toBe(err);
+      window.history.pushState({}, '', '/login');
+      expect(await read()).toBe(err);
+      expect(await read('/api/customers/cut')).toBe(err);
+    });
+  });
+
   test('a wait that belongs to a request counts as it, a write as a write, until it settles, failed or not; other requests are not counted', async () => {
     let endRetryWait;
     const retryWait = countRequestWait(new Promise((resolve) => { endRetryWait = resolve; }), '/api/admin/dispatch/1/status', { method: 'POST' });

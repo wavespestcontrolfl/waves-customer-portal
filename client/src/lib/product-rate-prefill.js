@@ -2,7 +2,7 @@
 //
 // Single source of truth for the catalog rate-prefill decision, shared by
 // the CompletionPanel product picker (SchedulePage addProduct) and
-// ServiceRecapModal (codex P1, PR #3419 r6): the same visit and product
+// the pest Fast Complete sheet (codex P1, PR #3419 r6): the same visit and product
 // must prefill the same rate whichever completion path the technician
 // takes. Precedence, in order:
 //   1. verified per-1,000 catalog rate (default_rate_per_1000)
@@ -220,7 +220,7 @@ export function isAdjuvantProduct(product = {}) {
 
 // Application-method inference with the service LINE already resolved —
 // SchedulePage wraps this with its serviceLineFromType(serviceType);
-// ServiceRecapModal calls it with "pest" directly (the recap path is
+// the pest recap calls it with "pest" directly (the recap path is
 // server-gated to the pest-control category).
 export function defaultApplicationMethodForLine(
   product = {},
@@ -271,7 +271,7 @@ export function prefillRateCeiling(resolved, product = {}) {
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
-// The pest perimeter house default's rate: a product in the house mix starts at that mix's own amount (Taurus 0.292, Crosscheck
+// The pest perimeter house default's rate: a product in the house mix starts at that mix's own amount (Taurus 0.3, Crosscheck
 // 1.25) so its rate and total agree. Termidor SC is Taurus under another label, so it starts at Taurus's amount. Navigator is too,
 // but its foundation directions name only the 0.06% mix, so it opens blank until its maker answers (owner 2026-12-24). Null for
 // every other product: outside-spray-rules.js, or blank. Nothing opens at a flat 4 fl oz any more.

@@ -1742,7 +1742,7 @@ describe('public estimate one-time breakdown', () => {
     expect(payload.askChips).not.toContain('What products do you use?');
   });
 
-  test('tree and shrub recurring estimates expose bi-monthly and every-six-weeks tiers', async () => {
+  test('tree and shrub recurring estimates expose the 6-visit tier; a quote sold at 9 visits needs a new quote (owner 2026-12-24)', async () => {
     const payload = await buildPricingBundle({
       id: 'estimate-public-tree-shrub-tier-contract-test',
       estimate_data: {
@@ -1771,13 +1771,14 @@ describe('public estimate one-time breakdown', () => {
       waveguard_tier: 'Bronze',
     });
 
-    expect(payload.frequencies.map((frequency) => frequency.key)).toEqual(['standard', 'enhanced']);
+    expect(payload.frequencies.map((frequency) => frequency.key)).toEqual(['standard']);
+    expect(payload.quoteRequired).toBe(true);
     expect(payload.services).toHaveLength(1);
     expect(payload.services[0]).toEqual(expect.objectContaining({
       key: 'tree_shrub',
       label: 'Tree & Shrub',
       isPest: false,
-      defaultFrequencyKey: 'enhanced',
+      defaultFrequencyKey: 'standard',
       setupFee: null,
     }));
     expect(payload.services[0].frequencies).toEqual([
@@ -1791,21 +1792,10 @@ describe('public estimate one-time breakdown', () => {
         billingFrequencyKey: 'monthly',
         addOns: [],
       }),
-      expect.objectContaining({
-        key: 'enhanced',
-        label: 'Every 6 weeks (9 visits)',
-        monthly: 96,
-        annual: 1152,
-        perTreatment: 128,
-        visitsPerYear: 9,
-        billingFrequencyKey: 'monthly',
-        addOns: [],
-        recommended: true,
-      }),
     ]);
     expect(payload.combinedRecurring).toEqual(expect.objectContaining({
-      monthlySubtotal: 96,
-      annualSubtotal: 1152,
+      monthlySubtotal: 72,
+      annualSubtotal: 864,
       qualifyingCount: 1,
     }));
     expect(payload.renderFlags).toEqual(expect.objectContaining({
@@ -1882,23 +1872,22 @@ describe('public estimate one-time breakdown', () => {
           },
           results: {
             ts: [
-              { name: 'Standard', v: 6, mo: 72, ann: 864, pa: 144, recommended: false },
-              { name: 'Enhanced', v: 9, mo: 96, ann: 1152, pa: 128, recommended: true },
+              { name: 'Standard', v: 6, mo: 72, ann: 864, pa: 144, recommended: true },
             ],
           },
           recurring: {
             discount: 0,
-            monthlyTotal: 86,
-            annualAfterDiscount: 1032,
+            monthlyTotal: 62,
+            annualAfterDiscount: 744,
             waveGuardTier: 'Bronze',
-            services: [{ service: 'tree_shrub', name: 'Tree & Shrub', mo: 96 }],
+            services: [{ service: 'tree_shrub', name: 'Tree & Shrub', mo: 72 }],
           },
           oneTime: { total: 0, items: [], specItems: [] },
           specItems: [],
         },
       },
-      monthly_total: 86,
-      annual_total: 1032,
+      monthly_total: 62,
+      annual_total: 744,
       waveguard_tier: 'Bronze',
     });
 
@@ -1909,13 +1898,6 @@ describe('public estimate one-time breakdown', () => {
         monthly: 62,
         annual: 744,
         perTreatment: 124,
-      }),
-      expect.objectContaining({
-        key: 'enhanced',
-        monthlyBase: 96,
-        monthly: 86,
-        annual: 1032,
-        perTreatment: 114.67,
         manualDiscount: expect.objectContaining({
           label: 'Military Discount',
           amount: 120,
@@ -1924,8 +1906,8 @@ describe('public estimate one-time breakdown', () => {
       }),
     ]);
     expect(payload.combinedRecurring).toEqual(expect.objectContaining({
-      monthlySubtotal: 86,
-      annualSubtotal: 1032,
+      monthlySubtotal: 62,
+      annualSubtotal: 744,
     }));
   });
 
@@ -4510,6 +4492,18 @@ describe('public estimate one-time breakdown', () => {
       oneTimeList: [{ service: 'one_time_pest', label: 'One-Time Pest Control', price: 264 }],
     });
     expect(single.lineItems).toHaveLength(1);
+  });
+
+  test('invoice-mode accept keeps the same-day fee on its own line, with or without a discount on the work', () => {
+    const items = [{ service: 'dead_rodent_removal', label: 'Dead Rodent Removal', price: 594 }, { service: 'dead_rodent_same_day_fee', label: 'Same-Day Service Fee', price: 75, sameDayDate: '2026-12-24' }];
+    const draft = (total) => buildEstimateInvoiceModeDraft({
+      estimate: { id: 4, estimate_data: { result: { oneTime: { items } } } }, estData: {}, treatAsOneTime: true, effectiveOneTimeTotal: total, oneTimeList: items,
+    });
+    const lines = (total) => draft(total).lineItems.map((li) => [li.description, li.unit_price]);
+    // The title keys the tax rule: the fee follows the work.
+    expect([draft(669).title, draft(609.6).title]).toEqual(['Dead Rodent Removal — one-time service', 'Dead Rodent Removal — one-time service']);
+    expect(lines(669)).toEqual([['Dead Rodent Removal', 594], ['Same-Day Service Fee', 75]]);
+    expect(lines(609.6)).toEqual([['Dead Rodent Removal', 534.6], ['Same-Day Service Fee', 75]]);
   });
 
   test('invoice-mode recurring accept bills the frozen bait-station setup beside the first application (codex #3591 r15 P1)', () => {

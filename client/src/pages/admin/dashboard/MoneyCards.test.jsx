@@ -41,7 +41,8 @@ describe("buildMoneyCards", () => {
   it("starts the year at the first month that had revenue", () => {
     const { Year } = slides(values).revenue;
     expect(Year).toMatchObject({ say: "November was your best month", sub: "Revenue by month, $14,775 in all" });
-    expect(Year.columns.map((c) => c.name)).toEqual(["October 2026", "November 2026", "December 2026 so far"]);
+    expect(Year.line.map((c) => c.name)).toEqual(["October 2026", "November 2026", "December 2026 so far"]);
+    expect(Year).toMatchObject({ unfinished: true });
   });
 
   it("ranks this month's work by service, and says how many visits have no price", () => {
@@ -50,13 +51,13 @@ describe("buildMoneyCards", () => {
     expect(Month.rows.map((r) => [r.label, r.value])).toEqual([["Pest Control", "$750"], ["Lawn Care", "$250"]]);
   });
 
-  it("splits each month into the year's largest service and the rest, from the first month with work", () => {
+  it("draws all work beside the year's largest service each month, from the first month with work", () => {
     const { Trend, Year } = slides(values).services;
     expect(Trend).toMatchObject({ say: "$750 of Pest Control so far" });
-    expect(Trend.columns.map((c) => [c.name, c.value, c.sub])).toEqual([
+    expect(Trend.line.map((c) => [c.name, c.value, c.sub])).toEqual([
       ["November 2026", "$1,575", "Lawn Care $900, Pest Control $600, Rodent $50"], ["December 2026 so far", "$1,000", "Pest Control $750, Lawn Care $250"],
     ]);
-    expect(Trend.columns[0].bars.map((b) => [b.from, b.to])).toEqual([[0, 600], [600, 1575]]);
+    expect(Trend.line.map((p) => [p.amount, p.soft])).toEqual([[1575, 600], [1000, 750]]);
     expect(Year).toMatchObject({ say: "Pest Control is 52% of the work", sub: "Completed work by service, last 2 months: $2,575" });
     expect(Year.rows.map((r) => r.label)).toEqual(["Pest Control", "Lawn Care", "Rodent", "One-time"]);
   });
@@ -74,6 +75,7 @@ describe("buildMoneyCards", () => {
     expect([start.to, added.to, lost.to]).toEqual([added.from, lost.from, now.to]);
     expect([start.to, added.to, lost.to]).toEqual([12126, 12326, 11979]);
     expect(Changes).toMatchObject({ say: "Lost plans beat added plans", tone: "bad", sub: "Plan dollars by month. 12 added, 8 lost" });
+    expect(Changes.line.at(-1)).toMatchObject({ amount: 200, bad: 347 });
     expect(Total).toMatchObject({ say: "Down $147 since November 2026", tone: "bad" });
     expect(Kept).toMatchObject({ say: "You kept 88.4%", sub: "Of $11,200 a month in plans a year ago" });
     expect(Kept.rows.map((row) => row.value)).toEqual(["$9,901", "$1,299"]);
@@ -87,7 +89,7 @@ describe("buildMoneyCards", () => {
   it("names the lowest cash week, and marks a balance below zero", () => {
     const { Weeks } = slides(values).cash;
     expect(Weeks).toMatchObject({ say: "Cash short the week of Jan 3", tone: "bad", sub: "Cash at the end of each week, next 2 weeks", note: "Booked work only." });
-    expect(Weeks.columns[0].sub).toBe("from booked work, $4,200 with expected work");
+    expect(Weeks.line[0].sub).toBe("from booked work, $4,200 with expected work");
   });
 
   it("never draws cash from zero when the bank balance is unknown, and says when accounts are missing", () => {
@@ -123,6 +125,16 @@ describe("the slider cards", () => {
     expect(screen.getByText("Dec 1 to 7, $350 last month")).toBeInTheDocument();
     fireEvent.click(week);
     expect(screen.getByText("$775 so far, $415 ahead")).toBeInTheDocument();
+  });
+
+  it("names a month's figures when its point on the line is tapped", () => {
+    render(<MemoryRouter><KeyNumbers values={values} errors={{}} /></MemoryRouter>);
+    fireEvent.click(within(screen.getByRole("tablist", { name: "Revenue charts" })).getByRole("tab", { name: "Year" }));
+    const november = screen.getByRole("button", { name: /^November 2026: \$[\d,]+ collected$/ });
+    fireEvent.click(november);
+    expect(screen.getByText("November 2026, collected")).toBeInTheDocument();
+    fireEvent.click(november);
+    expect(screen.getByText("November was your best month")).toBeInTheDocument();
   });
 
   it("labels every column of a short run, and the last, highest and first of a long one when they do not collide", () => {

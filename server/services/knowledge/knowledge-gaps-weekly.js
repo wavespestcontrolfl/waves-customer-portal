@@ -19,6 +19,10 @@
 // 'intelligence_bar', coverage 'none'). The questions go in the row's
 // `detail` redacted like every bell body, never in the headline.
 //
+// The same row lists what the Intelligence Bar could not do that week (owner
+// 2026-12-24), from agent_gap_reports: each new gap already rings once when it
+// happens, and this is where a repeat shows how often it came back.
+//
 // Cron: Monday 8:43am ET in scheduler.js, inside runExclusive, then hourly
 // at :43 through Tuesday as catch-up ticks. The row's dedupeKey names the
 // report week, so the catch-up ticks dedupe onto it (a person's Done stays
@@ -31,6 +35,9 @@ const { raiseAdminAlert, breaksAlertRules } = require('../admin-alert-compose');
 const { redactedWords, whyWithQuote, shortDateET } = require('../admin-alert-names');
 const { etWeekStart, etDateString, addETDaysAtWallClock, parseETDateTime } = require('../../utils/datetime-et');
 
+const { listRecentGaps } = require('../agent-gap-reports');
+
+const BAR_SOURCES = new Set(['intelligence-bar', 'tech-bar']);
 const DEDUPE_PREFIX = 'knowledge-gaps-weekly';
 const WINDOW_DAYS = 7;
 const TOP_N = 10;
@@ -81,7 +88,8 @@ async function loadWeek(now = new Date()) {
     .whereIn('coverage', ['none', 'partial'])
     .select('query', 'asked_by', 'coverage', 'created_at');
   const unrated = await inWeek(db('knowledge_queries')).whereNull('coverage').count('* as n').first();
-  return { rows, unrated: Number(unrated?.n || 0) };
+  const barGaps = (await listRecentGaps({ start, end })).filter((gap) => BAR_SOURCES.has(gap.source));
+  return { rows, unrated: Number(unrated?.n || 0), barGaps };
 }
 
 // Pure: the week's gap rows (+ unrated count) → the alert spec and its detail text, or null when the
@@ -152,6 +160,33 @@ function composeGapsAlert({ rows: allRows = [], unrated = 0 } = {}, now = new Da
   };
 }
 
+// The bar's own failures, added to the week's row, or a row of their own in a week with no knowledge gap.
+function withBarGaps(composed, barGaps = []) {
+  if (!barGaps.length) return composed;
+  const n = barGaps.length;
+  const times = (gap) => (gap.seen_in_window > 1 ? `, ${gap.seen_in_window} times` : '');
+  const list = [
+    `${n} thing${n === 1 ? '' : 's'} the Intelligence Bar could not do:`,
+    ...barGaps.slice(0, TOP_N).map((gap) => `#${gap.id} ${clip(redactedWords(gap.summary), QUESTION_MAX)}${times(gap)}`),
+    ...(n > TOP_N ? [`…and ${n - TOP_N} more.`] : []),
+  ].join('\n');
+  // Its own list goes first: the questions below it are what the length limit may cut.
+  if (composed) return { ...composed, detail: `${list}\n\n${composed.detail}`.slice(0, DETAIL_MAX_CHARS), barGaps: n };
+  return {
+    spec: {
+      area: 'Content',
+      action: `look at ${n} thing${n === 1 ? '' : 's'} the Intelligence Bar could not do`,
+      why: 'Each one is a question it could not finish last week.',
+      severity: 'needs-you',
+      link: '/admin/agents',
+      subject: { type: 'check', id: DEDUPE_PREFIX },
+      doneWhen: 'gaps_reviewed',
+      who: 'either',
+    },
+    detail: list, gaps: 0, barGaps: n,
+  };
+}
+
 async function runKnowledgeGapsWeekly(opts = {}) {
   const now = opts.now || new Date();
   if (killed()) return { skipped: 'disabled' };
@@ -163,7 +198,7 @@ async function runKnowledgeGapsWeekly(opts = {}) {
     logger.error(`[knowledge-gaps-weekly] query failed: ${err.message}`);
     return { skipped: 'query_failed' };
   }
-  const composed = composeGapsAlert(week, now);
+  const composed = withBarGaps(composeGapsAlert(week, now), week.barGaps);
   if (!composed) return { skipped: 'nothing_found', gaps: 0 };
 
   try {
@@ -203,5 +238,5 @@ module.exports = {
   questionKey,
   withoutSavedGaps,
   runKnowledgeGapsWeekly,
-  _private: { composeGapsAlert, reportWindow, questionKey, sourceLabel, loadWeek },
+  _private: { composeGapsAlert, withBarGaps, reportWindow, questionKey, sourceLabel, loadWeek },
 };

@@ -200,6 +200,17 @@ describe('Phase 4A Specialty Living Visuals', () => {
     expect(setupDisputed.summaryLine).not.toMatch(/8/);
     expect(setupDisputed.guaranteeBadge).toBeNull();
 
+    const install = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Rodent Bait Stations' },
+      data: {
+        serviceLine: 'rodent',
+        typedReport: { type: 'rodent_bait_station', findings: [] },
+        stationMap: { available: true, program: 'rodent', summary: { total: 2, checked: 2, installed: true } },
+      },
+    });
+    expect(install.summaryLine).toBe('2 stations installed this visit');
+
     const partialChecks = buildSpecialtyVisualV2({
       mode: 'live',
       service: { service_type: 'Rodent Monitoring' },

@@ -9,6 +9,7 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { captureTelemetryHeaders } from "../../hooks/serverDictation";
 import { formatElapsed } from "../../hooks/useMicMeter";
 import { getAdminAuthToken } from "../../lib/adminAuth";
+import { TECHNICIAN_HOME } from "../../lib/fieldView";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SESSION_STORAGE_KEY = "waves_mic_test_session_id";
@@ -525,7 +526,7 @@ export default function AdminMicTestPage() {
   });
   const mic = useSpeechDictation(null, { clipHandler: actions.handleClipRecorded, audioConstraints: pass === "filters_off" ? FILTERS_OFF_CONSTRAINTS : FILTERS_ON_CONSTRAINTS, inlineRetry: true });
 
-  if (role && role !== "admin") return <Navigate to="/admin/today" replace />;
+  if (role && role !== "admin") return <Navigate to={TECHNICIAN_HOME} replace />;
 
   const locked = isPageBusy(session.loading, mic, actions.busy);
   const switchTab = (setter, val) => { if (!locked) { setter(val); setActiveIndex(0); setFeedback(null); } };
@@ -538,7 +539,7 @@ export default function AdminMicTestPage() {
         sections={PASS_SECTIONS} activeKey={pass} onSectionChange={(v) => switchTab(setPass, v)} ariaLabel="Mic filter pass"
         secondarySections={SPEAKER_SECTIONS} secondaryActiveKey={speaker} onSecondaryChange={(v) => switchTab(setSpeaker, v)} secondaryAriaLabel="Reader"
       />
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <MicTestAlerts
           storageConfigured={session.storageConfigured} loadError={session.loadError} feedback={feedback} failedMessage={mic.failedClip?.message}
           pendingUploads={actions.pendingUploads} locked={locked}

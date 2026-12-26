@@ -428,7 +428,7 @@ async function laneFollowUps() {
       status: 'parked',
       detail: `follow-up not yet scheduled${due}${r.severity && r.severity !== 'info' ? ` · ${r.severity}` : ''}`,
       at: iso(r.created_at),
-      href: '/admin/dispatch',
+      href: '/admin/dispatch?tab=schedule&view=follow-ups',
     };
   });
   return finish(items, { truncated: capped(rows, 'parked') });

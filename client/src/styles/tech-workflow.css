@@ -125,6 +125,7 @@
 .tech-visit-light-card { padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); box-shadow: var(--tech-card-shadow); }
 .tech-visit-muted { margin: 4px 0; color: var(--tech-muted); font-size: 14px; overflow-wrap: anywhere; }
 .tech-visit-warning { color: var(--tech-error-text); }
+.tech-visit-missing { margin: 4px 0; font-size: 16px; font-weight: 500; }
 /* Scrollable middle region — header and footer stay fixed around it so the
    actions and any submit error remain visible without scrolling. */
 .tech-visit-body {
@@ -375,6 +376,7 @@
 .tech-visit-mark-badge--above { bottom: 13px; }
 .tech-visit-mark-badge--below { top: 13px; }
 .tech-visit-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tech-visit-section-head + .tech-visit-section-head { margin-top: 8px; }
 .tech-visit-amount-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 88px; align-items: center; gap: 8px; margin: 8px 0; }
 .tech-visit-amount-label { font-size: 14px; color: var(--tech-text); overflow-wrap: anywhere; }
 
@@ -488,6 +490,8 @@
 .tech-ts-slot-remove { position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; justify-content: flex-end; width: 44px; height: 44px; padding: 6px; border: 0; background: transparent; cursor: pointer; }
 .tech-ts-slot-remove span { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: #111111; color: #ffffff; font-size: 18px; line-height: 1; }
 .tech-ts-slot-image { display: block; width: 100%; height: 112px; border-radius: 6px; object-fit: cover; border: 0.5px solid var(--tech-border); }
+.tech-social-clip { width: 96px; }
+.tech-social-clip video { display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 6px; object-fit: cover; background: #111111; }
 .tech-ts-findings { margin-top: 12px; }
 .tech-ts-finding { margin-bottom: 8px; }
 .tech-ts-finding-label { margin: 0; font-weight: 500; }
@@ -1049,6 +1053,13 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-brief-warning { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--tech-warn-line); border-radius: var(--tech-card-radius); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 16px; font-weight: 600; line-height: 1.35; }
 .tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }
 .tech-product-lines { margin-top: 8px; }
+/* The talk-first pest sheet's customer, tip and blog post: the name on the left, the answer beside it (TalkVisitLines.jsx). */
+.ui-action.tech-visit-action.tech-visit-product-tile:has(> .tech-talk-line-label) { flex-flow: row nowrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 12px; font-size: 16px; }
+.tech-product-line:has(> .ui-action > .tech-talk-line-label) { margin-top: 8px; }
+.tech-failed-read { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.tech-failed-read > p { flex: 1; min-width: 0; margin: 0; }
+.tech-talk-line-label { flex: none; font-weight: 400; color: var(--tech-muted); }
+.tech-talk-line-value { min-width: 0; font-weight: 600; text-align: right; }
 .tech-product-line { display: grid; gap: 8px; min-width: 0; }
 /* The line above already names the product. */
 .tech-product-line-editor .tech-product-editor { padding: 0; border: 0; background: none; box-shadow: none; }
@@ -1062,6 +1073,18 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-line-editor { display: grid; gap: 4px; justify-items: start; padding: 0 0 6px; }
 .tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
 .tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-fg); }
+/* The gallons this home's size comes to, before a tap says they were sprayed. */
+.tech-slide-row > .ui-action.tech-visit-action.tech-gallons-planned { border: 2px dashed var(--tech-focus); }
+/* A pest product's rate and gallons, always open under it (PestProductLines.jsx). */
+.tech-pest-lines { gap: 16px; }
+.tech-pest-lines .tech-product-line, .tech-pest-lines .tech-product-line-editor { grid-template-columns: minmax(0, 1fr); }
+.tech-pest-lines .tech-product-line-editor { justify-items: stretch; padding: 0; }
+.tech-pest-lines .tech-product-line-editor > p { margin: 0; }
+.tech-home-feet { margin-top: 12px; }
+/* The end of the next button shows, so the row reads as one that slides. */
+.tech-pest-lines .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { min-width: 58px; }
+.tech-pest-lines .ui-action.tech-visit-product--off { text-decoration: none; }
+.tech-pest-lines .tech-visit-product--off .tech-visit-product-name { text-decoration: line-through; }
 /* A suggested product is waiting for a tap, not crossed off. */
 .tech-product-lines--suggested .ui-action.tech-visit-product--off { text-decoration: none; opacity: 1; }
 .tech-product-lines--suggested .tech-visit-product--off .tech-visit-product-amount { color: var(--tech-muted); font-weight: 400; }

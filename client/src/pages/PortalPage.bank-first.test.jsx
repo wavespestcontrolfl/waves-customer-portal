@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Bank first (owner 2026-11-01, option A): the Billing tab's "Add Payment
 // Method" modal lists the bank tab first. The consent state must START on that
-// first tab — bank (ACH) authorization and "Save Bank Account" at mount when
+// first tab — bank (ACH) authorization and "Save bank account" at mount when
 // the setup intent offers bank, card otherwise — and never wait for a Payment
 // Element 'change' event (Codex #2706 r3 invariant, kept the new way).
 import React from 'react';
@@ -77,7 +77,7 @@ async function openModal(paymentMethodTypes) {
   api.createSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes });
   getStripe.mockResolvedValue(fakeStripe());
   render(<BillingTab customer={customer} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }, SETTLE));
   await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
   await waitFor(() => expect(created.length).toBeGreaterThan(0), { timeout: 2000 });
 }
@@ -102,13 +102,13 @@ afterEach(() => {
 });
 
 describe('Billing tab Add Payment Method modal — bank first', { timeout: 30000 }, () => {
-  it('bank offered: bank tab first, bank authorization and "Save Bank Account" at mount', async () => {
+  it('bank offered: bank tab first, bank authorization and "Save bank account" at mount', async () => {
     await openModal(['card', 'us_bank_account']);
     const payment = created.find((c) => c.type === 'payment');
     expect(payment.opts.paymentMethodOrder).toEqual(['us_bank_account', 'card', 'apple_pay', 'google_pay']);
     const dialog = screen.getByRole('dialog', { name: 'Add payment method' });
-    expect(screen.getByRole('button', { name: 'Save Bank Account' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save Card' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save bank account' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save card' })).toBeNull();
     expect(text(dialog.textContent)).toContain(text(getConsentText('us_bank_account')));
     expect(text(dialog.textContent)).not.toContain(text(getConsentText('card')));
     expect(dialog).toHaveTextContent('We never store your bank details directly.');
@@ -118,15 +118,15 @@ describe('Billing tab Add Payment Method modal — bank first', { timeout: 30000
     await openModal(['card', 'us_bank_account']);
     await act(async () => { handlers.change({ value: { type: 'card' } }); });
     const dialog = screen.getByRole('dialog', { name: 'Add payment method' });
-    expect(screen.getByRole('button', { name: 'Save Card' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save card' })).toBeInTheDocument();
     expect(text(dialog.textContent)).toContain(text(getConsentText('card')));
   });
 
-  it('bank NOT offered: card authorization and "Save Card" at mount, as before', async () => {
+  it('bank NOT offered: card authorization and "Save card" at mount, as before', async () => {
     await openModal(['card']);
     const dialog = screen.getByRole('dialog', { name: 'Add payment method' });
-    expect(screen.getByRole('button', { name: 'Save Card' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save Bank Account' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save card' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save bank account' })).toBeNull();
     expect(text(dialog.textContent)).toContain(text(getConsentText('card')));
   });
 });
@@ -141,11 +141,11 @@ describe('Billing tab Add Payment Method modal — no close while saving', { tim
     api.createSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes: ['card'] });
     getStripe.mockResolvedValue({ ...fakeStripe(), confirmSetup });
     render(<BillingTab customer={customer} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }, SETTLE));
     const dialog = await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     await waitFor(() => expect(handlers.ready).toBeTypeOf('function'), { timeout: 2000 });
     await act(async () => { handlers.ready(); });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Card' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
     await waitFor(() => expect(confirmSetup).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
     fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -178,7 +178,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     // The standard Auto Pay authorization is replaced, never shown beside it.
     expect(dialog).not.toHaveTextContent(getConsentText('card'));
     expect(dialog).not.toHaveTextContent('By checking this box');
-    expect(screen.getByRole('button', { name: 'Save Card' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save card' })).toBeInTheDocument();
     // The link is consumed on open, so a Stripe redirect that returns to this URL cannot open a second form.
     expect(window.location.search).toBe('?tab=billing');
   });
@@ -228,7 +228,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     await waitFor(() => expect(handlers.ready).toBeTypeOf('function'), { timeout: 2000 });
     await act(async () => { handlers.ready(); });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Card' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
     await waitFor(() => expect(api.saveStripeCard).toHaveBeenCalledWith('pm_new', 'si_new'));
     expect(await screen.findByText('Card saved. Saving it did not turn Auto Pay on. You can turn it on below if you want it.', {}, SETTLE)).toBeInTheDocument();
     expect(api.updateAutopay).not.toHaveBeenCalled();
@@ -244,7 +244,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     expect(window.location.search).toBe('?tab=billing');
     await waitFor(() => expect(handlers.ready).toBeTypeOf('function'), { timeout: 2000 });
     await act(async () => { handlers.ready(); });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Card' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
     expect(await screen.findByText(/payment authorization text was updated/, {}, SETTLE)).toBeInTheDocument();
     expect(window.location.search).toContain('add_card=1');
   });
@@ -267,7 +267,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     // An immediate retry on the visible button keeps the mode: save-only mints enrollAutopay:false, the usual form never does.
     api.createSetupIntent.mockResolvedValue({ publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes: ['card'] });
     getStripe.mockResolvedValue(fakeStripe());
-    fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }, SETTLE));
     await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     expect(api.createSetupIntent).toHaveBeenLastCalledWith(...(saveOnly ? ['card', { enrollAutopay: false }] : ['card_or_bank']));
   });
@@ -282,7 +282,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     expect(await screen.findByText('Could not start the form', {}, SETTLE)).toBeInTheDocument();
     // The link is only consumed once the form is open, so a refresh would try the save-only form again.
     expect(window.location.search).toBe('?tab=billing&add_card=1');
-    fireEvent.click(screen.getByRole('button', { name: 'Add payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add payment method' }));
     await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     expect(api.createSetupIntent).toHaveBeenCalledTimes(2);
     expect(api.createSetupIntent).toHaveBeenLastCalledWith('card', { enrollAutopay: false });
@@ -296,7 +296,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog', { name: 'Add payment method' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }, SETTLE));
     await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     expect(api.createSetupIntent).toHaveBeenLastCalledWith('card_or_bank');
   });
@@ -322,7 +322,7 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
       })),
     });
     render(<BillingTab customer={customer} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add payment' }, SETTLE));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add payment method' }, SETTLE));
     const dialog = await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
     const checkbox = within(dialog).getByRole('checkbox');
     expect(checkbox).not.toBeChecked();

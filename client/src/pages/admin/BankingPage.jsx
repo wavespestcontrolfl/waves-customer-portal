@@ -25,16 +25,6 @@ import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Landmark } from "lucide-react";
 import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from "recharts";
-import {
   addETDays,
   etDateString,
   formatETDate,
@@ -47,9 +37,11 @@ import {
   MoneySectionNav,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
+import ChartsTab from "../../components/dashboard/ChartsTab";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
+import { bankingSlides } from "./banking-slides";
 import { reportError } from "../../lib/reportError";
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -146,34 +138,16 @@ function payoutStartAmount(attempts, method, limit) {
   const open = openPayoutTry(attempts, method);
   return open ? (open.split(":")[1] / 100).toFixed(2) : payoutAmountInput(limit);
 }
+const DashboardTab = () => <ChartsTab path="/admin/banking/charts" usual="6m" slides={bankingSlides} />;
+// Every ?tab= value, with its section and what it shows. Any other value, such as the retired "reconciliation", opens
+// Payouts. "cashflow" is the old name of the Dashboard. Forecast is owner only (useCashForecastAvailable).
 const BANKING_SECTIONS = [
-  { key: "payouts", label: "Payouts" },
-  { key: "cashflow", label: "Cashflow" },
-  { key: "exports", label: "Exports" },
+  { key: "payouts", label: "Payouts", View: PayoutsTab },
+  { key: "dashboard", label: "Dashboard", View: DashboardTab },
+  { key: "forecast", label: "Forecast", View: CashForecastTab },
+  { key: "exports", label: "Exports", View: ExportsTab },
 ];
-// Cash has two views. Forecast is owner only (useCashForecastAvailable).
-const CASH_VIEWS = [
-  { key: "cashflow", label: "History" },
-  { key: "forecast", label: "Forecast" },
-];
-// Every ?tab= value, with its section and the views beside it. Any other value, such as the retired
-// "reconciliation", opens Payouts.
-const BANKING_NAV = new Map([
-  ["payouts", { activeKey: "payouts", views: [], View: PayoutsTab }],
-  ["cashflow", { activeKey: "cashflow", views: CASH_VIEWS, View: CashFlowTab }],
-  ["forecast", { activeKey: "cashflow", views: CASH_VIEWS, View: CashForecastTab }],
-  ["exports", { activeKey: "exports", views: [], View: ExportsTab }],
-]);
-// Cashflow periods come as "2026-12" (a month) or "2026-12-14" (the day a week starts on).
-const periodLabel = (label, long) =>
-  /^\d{4}-\d{2}$/.test(label)
-    ? formatETDateOnly(`${label}-01`, { month: "short", year: "numeric" })
-    : (long ? "Week of " : "") + (formatETDateOnly(label, { month: "short", day: "numeric" }) || label || "");
-// "$850", "$1.5k", "$12k": a bar under $1,000 must not read "$0k" or "$1k".
-const axisDollars = (v) => {
-  const size = Math.abs(v);
-  return (v < 0 ? "-$" : "$") + (size >= 1000 ? `${+(size / 1000).toFixed(1)}k` : Math.round(size));
-};
+const sectionOf = (tab) => BANKING_SECTIONS.find(({ key }) => key === (tab === "cashflow" ? "dashboard" : tab)) || BANKING_SECTIONS[0];
 // Export ranges are ET calendar days, built from the ET date itself: a phone set to another zone gets the same days.
 const monthStart = (year, month) => `${year}-${String(month).padStart(2, "0")}-01`;
 function exportRange(preset, today = etDateString()) {
@@ -190,10 +164,6 @@ const PAYOUT_METHODS = [
   { key: "standard", label: "Standard", note: "No instant fee" },
   { key: "instant", label: "Instant", note: "~1.5% fee" },
 ];
-const CASHFLOW_PERIODS = [
-  ["weekly", "Weekly"],
-  ["monthly", "Monthly"],
-];
 const EXPORT_PRESETS = [
   ["this_month", "This month"],
   ["last_month", "Last month"],
@@ -206,7 +176,7 @@ const EXPORT_PRESETS = [
 // ═══════════════════════════════════════════════════════════════
 function usePayoutPage(page, version) {
   const [read, setRead] = useState({ payouts: [], pages: 1, total: 0, loading: true, error: null });
-  // reqId guard (same pattern as CashFlowTab): rapid Next/Previous clicks
+  // reqId guard: rapid Next/Previous clicks
   // must not let a slower OLDER request — success or failure — clobber the
   // newer page's rows or paint its error.
   const reqIdRef = useRef(0);
@@ -532,7 +502,7 @@ function PayoutReads({ list, matches, empty }) {
       )}
       {list.error && <ActionFeedback error onRetry={list.load}>Couldn&apos;t load payouts ({list.error}).</ActionFeedback>}
       {empty && !list.error && (
-        <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+        <ActionFeedback>No payouts yet</ActionFeedback>
       )}
     </div>
   );
@@ -594,138 +564,6 @@ function PayoutsTab() {
         </div>
       )}
     </MoneySectionCard>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════
-// CASH FLOW TAB
-// ═══════════════════════════════════════════════════════════════
-function CashFlowTab() {
-  const [period, setPeriod] = useState("weekly");
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState(null);
-  const reqIdRef = useRef(0);
-  const today = new Date();
-  const threeMonthsAgo = new Date(today);
-  threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-  const [startDate, setStartDate] = useState(etDateString(threeMonthsAgo));
-  const [endDate, setEndDate] = useState(etDateString(today));
-  const load = useCallback(async () => {
-    // reqId: a slower earlier range/period response must not overwrite the
-    // newer selection (#2913 pattern, previously only on the balance hero).
-    const reqId = ++reqIdRef.current;
-    setLoading(true);
-    try {
-      const d = await adminFetch(
-        `/admin/banking/cash-flow?start_date=${startDate}&end_date=${endDate}&period=${period}`,
-      );
-      if (reqId !== reqIdRef.current) return;
-      setData(d);
-      setLoadError(null);
-    } catch (e) {
-      if (reqId !== reqIdRef.current) return;
-      // Clear stale data and surface the failure — the old no-op catch left
-      // this tab rendering confident "$0.00" cards (or the PREVIOUS range's
-      // numbers mislabeled as the new range) on a failed fetch.
-      setData(null);
-      setLoadError(e.message || "Failed to load cash flow");
-    }
-    if (reqId === reqIdRef.current) setLoading(false);
-  }, [startDate, endDate, period]);
-  useEffect(() => {
-    load();
-  }, [load]);
-  const chartData = data?.periods || [];
-  // The server sends total_in, total_out and net with every answer (summarizeCashFlowForUi).
-  const summary = data?.summary || {};
-  return (
-    <div>
-      <div className="mb-4 grid gap-3 sm:flex sm:flex-wrap sm:items-end">
-        <div role="group" aria-label="Period" className="grid grid-cols-2 gap-2">
-          {CASHFLOW_PERIODS.map(([key, label]) => (
-            <Button key={key} onClick={() => setPeriod(key)} aria-pressed={period === key}>
-              {label}
-            </Button>
-          ))}
-        </div>
-        <div className="grid min-w-0 grid-cols-2 gap-2">
-          <Field label="Start date" className="min-w-0">
-            <Input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full min-w-0"
-            />
-          </Field>
-          <Field label="End date" className="min-w-0">
-            <Input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="w-full min-w-0"
-            />
-          </Field>
-        </div>
-      </div>
-      {loading && <ActionFeedback className="mb-4">Loading cash flow data…</ActionFeedback>}
-      {!loading && loadError && (
-        <ActionFeedback error onRetry={load} className="mb-4">
-          Couldn't load cash flow ({loadError}). Figures are unavailable — not zero.
-        </ActionFeedback>
-      )}
-      {!loading && data && (
-        <MoneySummaryGrid
-          items={[
-            { label: "Revenue in", value: fmtM(summary.total_in) },
-            { label: "Expenses + fees", value: fmtM(summary.total_out) },
-            { label: "Operating net", value: fmtM(summary.net), alert: summary.net < 0 },
-            { label: "Stripe fees", value: fmtM(summary.stripe_fees) },
-          ]}
-        />
-      )}
-      {!loading && chartData.length > 0 && (
-        <div className="money-card p-4">
-          <ResponsiveContainer width="100%" height={320}>
-            <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />
-              <XAxis
-                dataKey="label"
-                tickFormatter={(label) => periodLabel(label)}
-                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
-                axisLine={{ stroke: "var(--border-strong)" }}
-              />
-              <YAxis
-                className="u-nums"
-                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
-                axisLine={{ stroke: "var(--border-strong)" }}
-                tickFormatter={axisDollars}
-              />
-              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />
-              <Legend wrapperStyle={{ fontSize: 14, color: "var(--text-secondary)" }} />
-              <Bar dataKey="money_in" name="Money in" fill="var(--waves-ocean)" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="money_out" name="Money out" fill="var(--waves-ring-reports)" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-      {!loading && data && chartData.length === 0 && (
-        <ActionFeedback>No money came in or went out between these dates.</ActionFeedback>
-      )}
-    </div>
-  );
-}
-function CashFlowTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="money-card px-3.5 py-2.5">
-      <div className="mb-1 text-ink-secondary">{periodLabel(label, true)}</div>
-      {payload.map((p, i) => (
-        <div className="u-nums" key={i} style={{ color: p.color }}>
-          {fmtM(p.value)} {p.name}
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -1254,8 +1092,7 @@ export default function BankingPage() {
   // ?tab= names the open view, so links, reloads and the low-week bell land on it. A login that may
   // not see the forecast gets the forecast's own refusal.
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = BANKING_NAV.has(searchParams.get("tab")) ? searchParams.get("tab") : "payouts";
-  const { activeKey, views, View } = BANKING_NAV.get(tab);
+  const { key: tab, View } = sectionOf(searchParams.get("tab"));
   const forecastAvailable = useCashForecastAvailable();
   const [balance, setBalance] = useState(null);
   const [stats, setStats] = useState(null);
@@ -1363,13 +1200,9 @@ export default function BankingPage() {
       />
       <MoneySectionNav
         label="Banking section"
-        sections={BANKING_SECTIONS}
-        activeKey={activeKey}
+        sections={BANKING_SECTIONS.filter(({ key }) => key !== "forecast" || forecastAvailable)}
+        activeKey={tab}
         onChange={handleSectionChange}
-        secondarySections={forecastAvailable ? views : []}
-        secondaryActiveKey={tab}
-        onSecondaryChange={handleSectionChange}
-        secondaryAriaLabel="Cash view"
       />
       {/* Keep Cash today mounted across tab changes to avoid repeating bank reads. */}
       <div hidden={tab !== "payouts"}>
@@ -1380,7 +1213,7 @@ export default function BankingPage() {
               label: "Available",
               value: balanceUnavailable ? "—" : fmtM(available),
               // What the Instant payout button can send: on a phone its tooltip is never seen.
-              sub: balanceError ? "Unavailable" : balance && `Instant: ${fmtM(instantAvailable)}`,
+              sub: !balanceError && balance && `Instant: ${fmtM(instantAvailable)}`,
             },
             {
               key: "pending",
@@ -1391,15 +1224,13 @@ export default function BankingPage() {
               key: "next",
               label: "Next payout",
               value: balanceUnavailable || !balance.next_payout ? "—" : fmtM(balance.next_payout.amount),
-              sub: balanceError
-                ? "Unavailable"
-                : balance && (balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
+              sub: !balanceError && balance && (balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
             },
             {
               key: "mtd",
               label: "Deposited",
               value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-              sub: statsError ? "Unavailable" : stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
+              sub: !statsError && stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
             },
           ]}
         />

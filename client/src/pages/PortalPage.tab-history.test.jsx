@@ -96,7 +96,7 @@ describe('portal tab history sync', () => {
     expect(screen.queryByRole('button', { name: 'Refresh', exact: true })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Documents' })[0]);
-    await screen.findByRole('button', { name: /open completed visits/i });
+    await screen.findByRole('button', { name: 'See past visits' });
     expect(screen.queryByRole('button', { name: 'Refresh', exact: true })).not.toBeInTheDocument();
 
     unmount();
@@ -123,7 +123,7 @@ describe('portal tab history sync', () => {
     // Browser Back: returns to Billing (not out of the app), state follows.
     window.history.back();
     await waitFor(() => expect(window.location.search).toBe('?tab=billing'));
-    expect(await screen.findByText('Billing & Payments')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Billing' })).toBeInTheDocument();
     expect(scroll).not.toHaveBeenCalled();
 
     // Back again: dashboard.
@@ -137,7 +137,7 @@ describe('portal tab history sync', () => {
     render(<BrowserRouter><PortalPage /></BrowserRouter>);
     expect(await screen.findByText('No documents yet')).toBeInTheDocument();
     expect(screen.queryByRole('searchbox', { name: 'Search documents' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /open completed visits/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'See past visits' })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Billing' })[0]);
     expect(await screen.findByText('No payments yet')).toBeInTheDocument();
     expect(screen.queryByText('No payments match your filters')).not.toBeInTheDocument();
@@ -148,7 +148,7 @@ describe('portal tab history sync', () => {
     await screen.findByText(/hello pat/i);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Documents' })[0]);
-    fireEvent.click(await screen.findByRole('button', { name: /open completed visits/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See past visits' }));
 
     // The legacy token survives in the URL, so refresh/share restores the
     // completed sub-tab instead of defaulting to upcoming.
@@ -176,7 +176,7 @@ describe('portal tab history sync', () => {
     // Land on Completed via the Documents shortcut, leave, come back via
     // the plain Visits nav item — the URL must still say services.
     fireEvent.click(screen.getAllByRole('button', { name: 'Documents' })[0]);
-    fireEvent.click(await screen.findByRole('button', { name: /open completed visits/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See past visits' }));
     await waitFor(() => expect(window.location.search).toBe('?tab=services'));
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Billing' })[0]);
@@ -185,6 +185,32 @@ describe('portal tab history sync', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
     await waitFor(() => expect(window.location.search).toBe('?tab=services'));
     expect(await screen.findByText(/no completed visits yet/i)).toBeInTheDocument();
+  });
+
+  it.each(['Visit reminders', 'Who else gets updates'])('keeps %s open on the first tap from the Visits nav', async (title) => {
+    api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [{ customerId: 'cust-1', prefs: {}, serviceContacts: [] }] });
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    await screen.findByText(/hello pat/i);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+  });
+
+  it('keeps the way back from a settings screen when the connection drops', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    await screen.findByText(/hello pat/i);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Visit reminders/ }));
+    await screen.findByRole('heading', { level: 1, name: 'Visit reminders' });
+    online.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    await screen.findByRole('heading', { name: 'Upcoming visits' });
+    const heading = screen.getByRole('heading', { level: 1, name: 'Visit reminders' });
+    fireEvent.click(heading.parentElement.querySelector('button'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Visits' })).toBeInTheDocument();
   });
 
   it('treats legacy visits spellings as the active view on re-click', async () => {

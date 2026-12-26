@@ -1,0 +1,47 @@
+// admin-ui-standard: v1
+// How the office says a gate: its kind, why its code waits for them, and what its form holds and sends.
+import { dayLabel } from '../../../components/admin/customer360/activity';
+import { etDateString } from '../../../lib/timezone';
+
+export const KINDS = { keypad: 'Keypad', callbox: 'Call box', guard: 'Guard', pass: 'Pass or app', open: 'Open', instructions: 'Instructions' };
+
+const dayOf = (time) => dayLabel(etDateString(new Date(time)));
+
+export const NOT_CONFIRMED = 'Not confirmed';
+
+/** Why a code waits for the office, or null. A second code on file matters only while one of the two is not confirmed. */
+export function whyConfirm({ status, markedWrongAt, markedWrongBy, conflict, stale, lastConfirmedAt }) {
+  if (markedWrongAt) return `Reported wrong by ${markedWrongBy}, ${dayOf(markedWrongAt)}`;
+  if (status === 'needs_confirm') return conflict ? 'Not confirmed, and another code is on file' : NOT_CONFIRMED;
+  if (stale) return lastConfirmedAt ? `Last confirmed ${dayOf(lastConfirmedAt)}` : 'Never confirmed';
+  return null;
+}
+
+// Where the gate stands, as the office typed it.
+const pointText = (point) => (point ? `${point.lat}, ${point.lng}` : '');
+export const mapHref = (point) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${point.lat},${point.lng}`)}`;
+
+export const formOf = ({ gateLabel, accessType, code, instructions, gateLocation }) => ({
+  gateLabel, accessType, code: code || '', instructions: instructions || '', gateLocation: pointText(gateLocation),
+});
+
+/** What an add or an edit sends. A code goes only with a keypad: a pass or QR code is never stored. The map point always goes, so an
+ *  empty box takes it off. */
+export function bodyOf({ gateLabel, accessType, code, instructions, gateLocation, unconfirmed }) {
+  return {
+    gate_label: gateLabel, access_type: accessType, gate_location: gateLocation.trim() || null,
+    ...(accessType === 'keypad' ? { code } : { instructions }),
+    // An old code nobody has seen work waits for the office (owner 2026-10-26).
+    ...(unconfirmed && { unconfirmed: true }),
+  };
+}
+
+/** Whether something was typed: `form` as it is now, `had` as it opened. */
+export const isChanged = (form, had) => Boolean(form) && JSON.stringify(bodyOf(form)) !== JSON.stringify(bodyOf(had));
+
+export const reason = (error) => (error.status ? error.message : 'Check your connection and try again.');
+
+export const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
+// How many homes a neighborhood has. None yet is not said.
+export const homesOf = ({ propertyCount }) => propertyCount > 0 && plural(propertyCount, 'property', 'properties');

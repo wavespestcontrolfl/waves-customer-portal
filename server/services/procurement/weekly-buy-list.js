@@ -660,6 +660,7 @@ async function withCardUse(visits, conn) {
   const { plannedVisitUse, loadCatalog } = require('../job-card');
   const { isLaterPackageVisit } = require('../protocol-package-stage');
   const { cardKeyFor } = require('../reservice-pest-card');
+  const { bookedCardKey } = require('../mosquito-rotation');
   const services = new Map((await conn('services').whereIn('id', [...new Set(visits.map((v) => v.service_id).filter(Boolean))]).select('id', 'service_key', 'category')).map((s) => [s.id, s]));
   const addons = await addonsByVisit(visits.map((v) => v.id), conn);
   // Read without stock counts, so a product that is out is still planned and bought, not replaced by its card's backup.
@@ -675,7 +676,7 @@ async function withCardUse(visits, conn) {
     if (hostPlanned && !own.length) { out.push(v); continue; }
     out.push({ ...v, pest_card, use: plannedVisitUse({
       serviceType: v.service_type, scheduledDate: dateOnlyString(v.scheduled_date), addons: own,
-      ...identity, cardKey,
+      ...identity, cardKey: await bookedCardKey(conn, v, identity.serviceKey),
       isFollowup: v.followup_source_service_id != null || await isLaterPackageVisit(conn, v),
     }, { catalog, hostPlanned }) });
   }

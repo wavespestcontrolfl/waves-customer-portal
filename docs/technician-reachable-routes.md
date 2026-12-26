@@ -123,6 +123,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:serviceId/schedule-followup` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/series-move-preview` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/standard-wording` | admin-dispatch |
+| PUT | `/api/admin/dispatch/:serviceId/station-plan` | admin-dispatch |
 | PUT | `/api/admin/dispatch/:serviceId/stations` | admin-dispatch |
 | PUT | `/api/admin/dispatch/:serviceId/status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-rating-allowed` | admin-dispatch |
@@ -164,6 +165,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/intelligence-bar/cancel-action` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/choose-product` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/confirm-action` | admin-intelligence-bar |
+| POST | `/api/admin/intelligence-bar/customer-card` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/execute` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/knowledge-gap` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/query` | admin-intelligence-bar |
@@ -211,6 +213,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
+| POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/worked` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |
 | GET | `/api/admin/notifications` | admin-notifications |
 | PUT | `/api/admin/notifications/:id/read` | admin-notifications |
@@ -286,6 +289,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |
 | DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
+| POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
 | POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
@@ -326,6 +330,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/sms-templates` | admin-sms-templates |
 | GET | `/api/admin/sms-templates/:id` | admin-sms-templates |
 | GET | `/api/admin/sms-templates/:templateKey/variants` | admin-sms-templates |
+| GET | `/api/admin/social-videos/visits/:visitId/clip` | admin-social-videos |
+| POST | `/api/admin/social-videos/visits/:visitId/clip` | admin-social-videos |
+| DELETE | `/api/admin/social-videos/visits/:visitId/clip/:id` | admin-social-videos |
 | GET | `/api/admin/technicians` | index.js |
 | GET | `/api/admin/timetracking` | admin-timetracking |
 | GET | `/api/admin/timetracking/technicians` | admin-timetracking |
@@ -539,6 +546,8 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/email/message/:id/ai-draft` | admin-email |
 | POST | `/api/admin/email/message/:id/archive` | admin-email |
 | GET | `/api/admin/email/message/:id/attachment/:attachmentId` | admin-email |
+| POST | `/api/admin/email/message/:id/like` | admin-email |
+| GET | `/api/admin/email/message/:id/pictures` | admin-email |
 | POST | `/api/admin/email/message/:id/read` | admin-email |
 | POST | `/api/admin/email/message/:id/reclassify` | admin-email |
 | POST | `/api/admin/email/message/:id/star` | admin-email |
@@ -678,6 +687,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
-| POST | `/api/tech/sos/wrong-house` | tech-sos |
+| POST | `/api/tech/truck-day/count` | tech-truck-day |
 | GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |

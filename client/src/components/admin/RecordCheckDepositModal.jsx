@@ -100,23 +100,23 @@ function CheckDetailsFields({ orphanMode, checkAmount, onCheckAmount, checkNumbe
             <Button variant="ghost" onClick={onClearPhoto} aria-label="Remove check photo" disabled={saving}><Trash2 size={18} strokeWidth={1.8} aria-hidden /></Button>
           </div>
         )}
-        <div className="text-ink-secondary">Only the office sees this photo.</div>
       </div>
-      <Field label="Private internal note (optional)" htmlFor="check-note-input"><Textarea id="check-note-input" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} disabled={saving} /></Field>
+      <Field label="Office note (optional)" htmlFor="check-note-input"><Textarea id="check-note-input" rows={2} maxLength={400} value={note} onChange={(e) => setNote(e.target.value)} disabled={saving} /></Field>
     </>
   );
 }
 function footerHintText({ orphanId, submitCents, totalCents }) {
   if (orphanId && submitCents !== totalCents) return `Selected invoices must total ${fmtCents(submitCents)} to match this Capital One deposit.`;
-  if (!orphanId && submitCents <= 0) return "Enter the face amount written on the paper check to match the selected invoices.";
+  if (!orphanId && submitCents <= 0) return null;
   if (!orphanId && totalCents > 0 && submitCents !== totalCents) return `Check amount (${fmtCents(submitCents)}) must match selected invoices (${fmtCents(totalCents)}).`;
   return "Marks the selected invoices paid. The customer gets no message now. After the deposit clears, check for a receipt before you send one.";
 }
 function SelectedTotal({ orphanId, submitCents, totalCents }) {
+  const hint = footerHintText({ orphanId, submitCents, totalCents });
   return (
     <div className="rounded-md bg-zinc-50 border-hairline border-zinc-200 px-3 py-2.5 text-ui-body text-zinc-700">
-      <div className="font-medium text-zinc-900 u-nums">Selected total: {fmtCents(totalCents)}</div>
-      <div>{footerHintText({ orphanId, submitCents, totalCents })}</div>
+      <div className="font-medium text-zinc-900 u-nums">Selected {fmtCents(totalCents)}</div>
+      {hint && <div>{hint}</div>}
     </div>
   );
 }
@@ -207,7 +207,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   };
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} layer={400}>
-      <DialogHeader><DialogTitle>Record paper check</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>Record check</DialogTitle></DialogHeader>
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
         {banner && <div className="rounded-md bg-zinc-50 border-hairline border-zinc-200 px-3 py-2 text-ui-body text-zinc-800">{banner}</div>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}

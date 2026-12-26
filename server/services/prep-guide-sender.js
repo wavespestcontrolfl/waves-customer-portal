@@ -9,7 +9,8 @@
  *
  * Channel is the operator's choice (owner ruling 2026-09-03: text only,
  * email only, or both — replaces the 2026-07-11 smart channel):
- *   • email → the formatted prep guide email (prep.* template).
+ *   • email → the formatted prep guide email (prep.* template); for bed bugs,
+ *             cockroaches and fleas, the short checklist (prep-email.js).
  *   • sms   → when a matching upcoming visit exists, a short text carrying
  *             the tokened /prep/:token guide page (auto_prep_guide_link —
  *             the same content as the email, with a PDF download);
@@ -39,6 +40,7 @@ const { isStreetLevelHoldVisit } = require('./street-level-hold');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { resolveProjectEmailRecipientForSend, ensureServicePrepToken } = require('./project-email');
+const { shortPrepEmail } = require('./prep-email');
 const { portalUrl } = require('../utils/portal-url');
 const { formatDisplayDate } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
@@ -155,7 +157,7 @@ const PREP_CONFIG = Object.freeze({
     // is a cleanup visit and gets none of it; a combined "Rodent Trapping &
     // Sanitation" keeps the prep (GH Codex #3856 r30 P1). Inspections stay:
     // the guide covers them itself.
-    // A standalone "Dead Rodent Removal & Odor Treatment" (GATE_DEAD_ANIMAL_REMOVAL) is a one-off pickup
+    // A standalone "Dead Rodent Removal" (GATE_DEAD_ANIMAL_REMOVAL) is a one-off pickup
     // and odor visit: prep.rodent's trapping-first steps do not describe it, so it gets none of them.
     excludeKeywords: [{ keyword: 'sanitation', unless: ['trap', 'exclusion', 'bait', 'control'] }, { keyword: 'dead rodent', unless: ['trap', 'exclusion', 'bait', 'control'] }],
     emailTemplateKey: 'prep.rodent',
@@ -785,7 +787,7 @@ async function sendPrepEmail({ customer, recipient, firstName, config, visit, pr
     const serviceDate = (visit?.scheduled_date
       ? formatDisplayDate(visit.scheduled_date, { fallback: '' }) : '') || 'To be confirmed';
     const result = await EmailTemplateLibrary.sendTemplate({
-      templateKey: config.emailTemplateKey,
+      templateKey: config.emailTemplateKey, content: await shortPrepEmail(config.emailTemplateKey, { first_name: firstName, last_name: customer.last_name, email: recipient.email, prep_url: prepUrl }),
       to: recipient.email,
       recipientType: 'customer',
       recipientId: customer.id,

@@ -195,6 +195,14 @@ const LAWN_FERT_PATTERN = /(?<!\b(?:shrub|shrubs|tree|trees|palm|palms|ornamenta
 const LAWN_EXPLICIT_SERVICE_PATTERN = new RegExp(`\\blawn\\s+(?:care|service|program|treatment|plan|maintenance|pest)\\b|${LAWN_FERT_PATTERN.source}|\\bweeds?\\b`);
 const LAWN_LOCATION_ONLY_PATTERN = /\b(?:in|on|around|throughout)\s+(?:(?:the|my|our|a)\s+)?(?:(?:front|back|side|rear)\s+)?lawn\b/;
 
+// The website's one-time lawn question ("What Does Your Lawn Need?", owner 2026-12-26) names the pick in the interest label:
+// Lawn Weed Control, Lawn Fertilization, Lawn Insect Control or Lawn Fungus Control. Any other one-time lawn text stays weed work.
+function oneTimeLawnTreatment(text, wants) {
+  if (/\bfertilization\b/.test(text)) return 'fertilizer';
+  if (wants(/\blawn insects?\b/)) return 'pest';
+  return wants(/\blawn fungus\b/) ? 'fungicide' : 'weed';
+}
+
 function applyLawnServiceInterest(services, review, { text, pestWanted, oneTime, recurring, wants }) {
   const wantsExplicitLawn = wants(LAWN_EXPLICIT_SERVICE_PATTERN);
   if (!wantsExplicitLawn && !wants(/\blawn\b/)) return;
@@ -207,7 +215,7 @@ function applyLawnServiceInterest(services, review, { text, pestWanted, oneTime,
     return;
   }
   if (oneTime || (!pestWanted && !recurring && wants(/\bweeds?\b/))) {
-    services.oneTimeLawn = { treatmentType: /\bfertilization\b/.test(text) ? 'fertilizer' : 'weed' };
+    services.oneTimeLawn = { treatmentType: oneTimeLawnTreatment(text, wants) };
     return;
   }
   services.lawn = { track: 'st_augustine', tier: 'enhanced' };
@@ -237,7 +245,8 @@ function mapServiceInterestToEstimateServices(serviceInterest) {
     return { services, supported: false, unsupportedReason: manualScopeReason, review };
   }
 
-  const pestWanted = wants(/\bpest\b|\bants?\b|\bcockroach(?:es)?\b|\broach(?:es)?\b/);
+  // "One-time lawn pest control" is one lawn treatment, not a house pest visit beside it.
+  const pestWanted = wants(/(?<!\bone time lawn )\bpest\b|\bants?\b|\bcockroach(?:es)?\b|\broach(?:es)?\b/);
   if (pestWanted) {
     if (oneTime) {
       services.oneTimePest = {};

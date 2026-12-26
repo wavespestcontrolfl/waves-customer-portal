@@ -25,6 +25,7 @@ import useLockBodyScroll from "../../../hooks/useLockBodyScroll";
 import { syncAdminViewportVars } from "../../../hooks/useAdminViewport";
 import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { isBrowserOffline, offlineBlockMessage } from "../../../lib/adminOfflineCore";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
@@ -348,6 +349,12 @@ function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewA
     messageType: "manual",
     ...reviewSendFields(reviewAsk, body),
   };
+}
+
+// Why a text cannot go now. The draft stays.
+function cannotSend(photos) {
+  if (hasExpiredPhoto(photos)) return EXPIRED_PHOTO_TEXT;
+  return isBrowserOffline() ? offlineBlockMessage("sms") : "";
 }
 
 const textAudience = (onSiteVisitId, leadId) => (onSiteVisitId ? "onsite" : leadId ? "lead" : "customer");
@@ -802,10 +809,8 @@ export default function CustomerSmsPanel({
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || (!body && !box.photos.length)) return;
-    if (hasExpiredPhoto(box.photos)) {
-      setSendError(EXPIRED_PHOTO_TEXT);
-      return;
-    }
+    const refusal = cannotSend(box.photos);
+    if (refusal) { setSendError(refusal); return; }
     const forCustomerId = identity;
     const to = phone;
     let sent = false;

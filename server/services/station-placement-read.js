@@ -25,7 +25,7 @@ const PHOTO_EDGE = 5;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
-const SARASOTA_COUNTY = Object.freeze({ source: 'sarasota_county_2025_3in', resolutionM: 0.0762, exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2025/ImageServer/exportImage' });
+const SARASOTA_COUNTY = Object.freeze({ source: 'sarasota_county_2025_3in', label: 'Sarasota County 2025 (3-inch)', resolutionM: 0.0762, exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2025/ImageServer/exportImage' });
 const OUTLINES = Object.freeze({
   sarasota: ['https://ags3.scgov.net/server/rest/services/Hosted/BuildingFootprint/FeatureServer/0/query', 'objectid'],
   other: ['https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query', 'BUILD_ID'],
@@ -170,12 +170,12 @@ const sideOf = (p, house) => {
   const [dx, dy] = [p.x - middle(house.map((q) => q.x)), p.y - middle(house.map((q) => q.y))];
   return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : (dy > 0 ? 'south' : 'north');
 };
-function spotsFor(program, { house, by, door, cover, count }) {
+function spotsFor(program, { house, by, door, cover, count, quoted }) {
   const [cages, patios, paved, water] = ['cage', 'patio', 'driveway', 'water'].map(by);
   if (program === 'termite') {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
     const hard = [...paved, ...patios];
-    const spots = G.placeTermite(route, house, hard);
+    const spots = G.placeTermite(route, house, hard, quoted);
     const gap = G.longestPaved(route, hard);
     return { points: spots.map((d) => G.pointAt(route, d)), gap: gap?.feet > DRILL_FT ? { feet: gap.feet, side: sideOf(gap.mid, house) } : null };
   }
@@ -212,7 +212,7 @@ function readSpots(answer, { frame, program, quoted = null }) {
   const count = quoted || rodentBaitBracketFor(G.polygonArea(house)).stations;
   const by = (kind) => answer.areas.filter((area) => area.kind === kind).map((area) => area.points.map(feet));
   if ([house, ...by('cage')].flat().some((p) => Math.max(Math.abs(p.x), Math.abs(p.y)) > G.ROOM_FT)) return { blank: 'off_the_map' };
-  const { points, gap } = spotsFor(program, { house, by, count, door: answer.door.map(feet), cover: answer.cover.map(feet) });
+  const { points, gap } = spotsFor(program, { house, by, count, quoted, door: answer.door.map(feet), cover: answer.cover.map(feet) });
   const spots = points.map((point) => pinAt(frame, point));
   if (!spots.length || (program === 'rodent' && spots.length < count)) return { blank: 'no_room' };
   if (spots.length > MAX_ACTIVE_STATIONS) return { blank: 'too_many' };
@@ -220,4 +220,6 @@ function readSpots(answer, { frame, program, quoted = null }) {
   return { spots, gap };
 }
 
-module.exports = { buildRead, readSpots, MAX_OUTPUT_TOKENS };
+const sourceById = (id) => (id === SARASOTA_COUNTY.source ? SARASOTA_COUNTY : R.findSourceById(id));
+
+module.exports = { sourceById, buildRead, readSpots, MAX_OUTPUT_TOKENS };

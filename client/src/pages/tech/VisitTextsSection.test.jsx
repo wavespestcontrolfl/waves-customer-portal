@@ -5,7 +5,6 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitTextsSection from './VisitTextsSection';
-import VisitBriefPanel from './VisitBriefPanel';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -179,10 +178,8 @@ describe('the visit\'s customer and date', () => {
   });
 });
 
-describe('in the Visit Brief', () => {
-  const SERVICE = { id: 'svc-1', customer_id: 'cust-1', scheduled_date: '2026-11-26', status: 'confirmed', customerName: 'Pat Sample', address: '123 Palm Ave, Bradenton, FL 34205', serviceType: 'Quarterly Pest Control' };
-  const stop = { key: 'row:svc-1', isVisit: false, services: [SERVICE], primary: SERVICE, liveCount: 1 };
-  const panel = (brief, request) => render(<VisitBriefPanel stop={stop} detail={{ status: 'ready', byService: { 'svc-1': { brief } } }} request={request} />);
+describe('with the visit brief', () => {
+  const panel = (brief, request) => renderWith(request, { 'svc-1': { brief } });
   const texts = { enabled: true, hidden: 0, texts: [{ id: 't1', direction: 'inbound', at: '2026-11-20T15:00:00.000Z', body: 'Gate code changed', photos: [] }] };
 
   it('reads the texts only when the brief says the gate is on', async () => {

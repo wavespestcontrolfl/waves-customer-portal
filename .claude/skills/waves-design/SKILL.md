@@ -29,7 +29,11 @@ Never put a sentence, subtitle, caption or list of examples under or beside a ti
 
 Get the technician and the office where they need to be in as few clicks as possible. What people came for shows when the screen opens. Never make someone click to make something appear, such as a closed section, a Show or View button, or a menu that hides an action. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
 
-Both rules cover mockups and any screen you change. Customer-facing pages keep their own rules.
+## No clutter (admin and technician screens, owner 2026-12-26)
+
+Show no row of zeros: leave counts out until there is something to count. Put no dot, tag or box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
+
+All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
 
 ## The two style systems (never mix in one component)
 

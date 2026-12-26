@@ -228,8 +228,8 @@ describe("DiscountsSection", () => {
     renderScreen();
     const rows = await screen.findAllByRole("button", { name: /^Fixture/ });
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Fixture On15% · Military · Used 0 · $0.00 given",
-      "Fixture OffOff · −$5.00 · Used 2 · $10.00 given",
+      "Fixture On15%, Military",
+      "Fixture OffOff, −$5.00, Used 2, $10.00 given",
     ]);
     expect(rows[1].closest(".opacity-50")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search discounts" }), { target: { value: "fixture off" } });

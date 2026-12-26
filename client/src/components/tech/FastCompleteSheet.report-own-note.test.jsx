@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { fixedNoteLine } from './FastCompleteReport';
 
@@ -80,7 +81,9 @@ const SERVICE = {
 
 async function writeReport(request, heading) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByRole('button', { name: /^Taurus SC/ });
+  sprayBothTanks();
+  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -126,7 +129,7 @@ describe('the note step off or failing writes the report the old way', () => {
     const request = makeRequest({ reportNote: GATE_OFF() });
     await writeReport(request, 'Report the customer will see');
     expect(request.bodies('/generate-report')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/report-note')).toHaveLength(1);
     await screen.findByText('Report the customer will see');
@@ -139,7 +142,7 @@ describe('the note step off or failing writes the report the old way', () => {
   test('an outage (503) falls back to the writer, and the next write asks the note step again', async () => {
     const request = makeRequest({ reportNote: (n) => (n === 1 ? httpError(503) : { ok: true, source: 'cleaned', text: TIDIED }) });
     await writeReport(request, 'Report the customer will see');
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Your note on the customer’s report', {}, { timeout: 10000 });
     expect(request.bodies('/report-note')).toHaveLength(2);
     const body = await send(request);
@@ -162,7 +165,9 @@ describe('a visit the note step no longer gives this tech', () => {
   ])('%s: no writer call, the sheet says so, and the next write asks again', async (_label, refusal, message) => {
     const request = makeRequest({ reportNote: refusal });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -177,7 +182,7 @@ describe('a visit the note step no longer gives this tech', () => {
 test('a rewrite that finds the visit reassigned drops the earlier draft: no Send and finish', async () => {
   const request = makeRequest({ reportNote: (n) => (n === 1 ? { ok: true, source: 'cleaned', text: TIDIED } : httpError(403, { code: 'service_not_assigned' })) });
   await writeReport(request, 'Your note on the customer’s report');
-  fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
   expect(await screen.findByText(NOTE_GONE_403, {}, { timeout: 10000 })).toBeTruthy();
   expect(screen.queryByText(TIDIED)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();

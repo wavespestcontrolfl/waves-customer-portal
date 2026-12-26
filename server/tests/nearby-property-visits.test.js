@@ -168,4 +168,26 @@ describe('nearbyPropertyVisits (14-day booking heads-up)', () => {
     expect(result.visits[1]).toMatchObject({ id: 'v-member-2', windowStart: '09:00', wholeHourStart: '09:00' });
     expect(db.raw).toHaveBeenCalledWith('SELECT reservation_arrival_start(?) AS window_start', ['v-member-2']);
   });
+
+  describe('today', () => {
+    beforeEach(() => { jest.useFakeTimers({ now: new Date('2026-12-24T21:31:00Z') }); }); // 4:31 PM ET
+    afterEach(() => { jest.useRealTimers(); });
+    const visit = (id, windowStart, day = '2026-12-24') => ({
+      id, property_id: 'prop-1', service_type: 'Rodent Trapping Service', status: 'confirmed', scheduled_day: day, window_start: windowStart,
+    });
+    const lookup = (db) => nearbyPropertyVisits(db, 'cust-1', { date: '2026-12-27', propertyId: 'prop-1', premiseMatcher: () => true });
+
+    test("a visit whose arrival hour has started is not offered; a later one and another day's are", async () => {
+      const db = makeDb([visit('started', '16:00:00'), visit('later', '17:00:00'), visit('other-day', '09:00:00', '2026-12-28')]);
+      expect((await lookup(db)).visits.map((v) => v.id)).toEqual(['other-day', 'later']);
+    });
+
+    test('a visit being driven to or worked on is not offered', async () => {
+      const db = makeDb([]);
+      await lookup(db);
+      const ssCall = db._calls.find((c) => c.table === 'scheduled_services as ss');
+      const statuses = ssCall.whereNotIn.find(([column]) => column === 'ss.status')[1];
+      expect(statuses).toEqual(expect.arrayContaining(['en_route', 'on_site', 'completed']));
+    });
+  });
 });

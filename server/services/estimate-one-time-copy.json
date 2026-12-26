@@ -189,12 +189,12 @@
     "termsReentry": "Pay on service day. Renew the guarantee yearly for ${renewal}."
   },
   "rodent_trapping": {
-    "outcome": "The fastest way to drop an active interior population — we set attic snap traps along active travel routes, return when you report activity, then hand off to exclusion.",
+    "outcome": "The fastest way to drop an active interior population — we set attic snap traps along active travel routes, and return when you report activity. Sealing the entry points is what keeps new ones out.",
     "includes": [
       "Up to 8 attic snap traps placed along active travel routes and mapped — real interior trapping, not just exterior bait",
       "Setup visit plus {Checks} when you report a catch, sound, or odor — additional checks are billed separately if the job needs them",
       "Documentation of what we catch and where",
-      "Handoff to exclusion to keep the next ones out"
+      "The option to add sealing, which keeps the next ones out"
     ],
     "assurance": null,
     "terms": "Pay on service day. No contract.",
@@ -223,7 +223,7 @@
       "Setup and inspection visit — trap lines placed in the active areas",
       "Scheduled trap-check visits on the plan's cadence",
       "Documentation of what we catch and where",
-      "Handoff to exclusion to keep the next ones out"
+      "The option to add sealing, which keeps the next ones out"
     ],
     "assurance": null,
     "terms": "Setup is billed once; the monitoring plan bills on its scheduled cadence.",
@@ -356,6 +356,26 @@
       "eyebrow": "Your dead rodent removal",
       "h1": "Hello {first}, your dead rodent removal quote is ready!",
       "sub": "A technician searches for the animal, removes it and treats the area for odor. Approve online and pick a day. Licensed & insured."
+    }
+  },
+  "rodent_dead_animal_sanitation": {
+    "outcome": "We search where the smell points, remove the dead rodent, clean up the droppings and nesting around it, and treat the spot for odor.",
+    "includes": [
+      "A technician searches the spots the smell points to and removes the dead rodent",
+      "PPE-protected removal of droppings and nesting material, up to 300 square feet",
+      "The cleaned surfaces are disinfected",
+      "The spot is treated for odor at its source, and odor fades over the next few days",
+      "Sometimes a rodent dies where no one can reach it. If we can't find it, we treat the odor where it is strongest, and the smell usually fades in two to four weeks",
+      "The price covers the search, so it is the same whether or not we find it",
+      "We never open a wall or ceiling without your OK. That work is quoted separately",
+      "This visit does not seal the way in. Ask us about exclusion if more rodents may be getting inside"
+    ],
+    "assurance": "If flies or a stronger smell show where it is within 14 days, we come back once at no charge",
+    "terms": "Pay on service day. No contract.",
+    "hero": {
+      "eyebrow": "Your dead rodent removal and cleanup",
+      "h1": "Hello {first}, your dead rodent removal and cleanup quote is ready!",
+      "sub": "A technician searches for the animal, removes it, cleans and disinfects the area, and treats the odor. Approve online and our team confirms the day with you. Licensed & insured."
     }
   },
   "rodent_bait_setup": {

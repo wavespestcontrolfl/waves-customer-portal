@@ -356,7 +356,7 @@ const login = {
     { name: 'phone-step' },
     {
       name: 'code-step',
-      setup: async (page) => { await submitPhone(page); await page.getByText('Enter your code').waitFor(); },
+      setup: async (page) => { await submitPhone(page); await page.getByText('Verification code').waitFor(); },
     },
     {
       name: 'error',

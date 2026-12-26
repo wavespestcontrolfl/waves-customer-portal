@@ -279,7 +279,7 @@ const PAYLOADS = {
       conducive_conditions: 'Roof returns, A/C line penetrations',
       work_completed: 'Traps checked, Captures removed, Traps reset',
       sanitation_recommendations: 'Remove pet food overnight, Reduce garage clutter',
-      exclusion_recommendation: 'Recommended after activity stops',
+      exclusion_recommendation: 'Recommended — seal first and trap the same day',
       customer_reported: 'Heard noises in attic',
       customer_discussed: 'Informed of capture(s), Reviewed exclusion recommendation',
     },

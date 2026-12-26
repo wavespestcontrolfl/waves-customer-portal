@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
 import AdminLink from "./AdminLink";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
@@ -30,6 +31,7 @@ import {
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
+import HomePeopleSection from "./HomePeopleSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
@@ -2688,7 +2690,7 @@ function TermiteStationsPanel({ customerId }) {
         // let the office draw a second set over the ones it cannot see.
         if (res?.stationsLoaded === false) throw new Error("Saved stations could not be loaded");
         setMap(res || { available: false, reason: "empty_response" });
-        setAllStations((Array.isArray(res?.stations) ? res.stations : []).map((station) => ({
+        setAllStations(stationsOnPhotos(res).map((station) => ({
           id: String(station.id),
           number: station.number,
           program: station.program || "termite",
@@ -2794,14 +2796,14 @@ function TermiteStationsPanel({ customerId }) {
     setErr("");
     setMsg("");
     try {
-      const image = map.image || {};
+      const image = onStationPhoto(map, program).image || {};
       const ref = {
         lat: image.center?.lat,
         lng: image.center?.lng,
         zoom: image.zoom,
         width: image.width || 640,
         height: image.height || 340,
-        capturedAt: new Date().toISOString(),
+        capturedAt: new Date().toISOString(), ...photoOf(image),
       };
       const entries = [
         ...retired.map((id) => ({ id, retire: true })),
@@ -2890,7 +2892,7 @@ function TermiteStationsPanel({ customerId }) {
               </div>
               <Suspense fallback={<div className="py-4 text-14 text-ink-secondary">Loading map tools…</div>}>
                 <StationMarkingStep
-                  map={map}
+                  map={onStationPhoto(map, program)}
                   stations={display}
                   statuses={{}}
                   onAddStation={addPin}
@@ -5224,7 +5226,7 @@ function CustomerProfileOverview({
   customerId,
   accountProperties,
   onSelectCustomer,
-  addressNeighbors,
+  homePeople,
   addressReview,
 }) {
   return (
@@ -5306,65 +5308,7 @@ function CustomerProfileOverview({
           </div>{" "}
         </div>
       )}
-      {addressNeighbors.length > 0 && (
-        <div
-          className="mb-4 pb-3 border-b border-hairline border-zinc-200"
-          data-testid="address-neighbors"
-        >
-          {" "}
-          <SectionTitle>Others at this address</SectionTitle>{" "}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {addressNeighbors.map((n) => {
-              const name =
-                `${n.firstName || ""} ${n.lastName || ""}`.trim() ||
-                "(no name)";
-              const addr = [n.address?.line1, n.address?.line2]
-                .filter(Boolean)
-                .join(", ");
-              const className =
-                "text-left rounded-md border-hairline border-zinc-200 bg-surface-sunken hover:bg-surface-card u-focus-ring p-3";
-              const content = (
-                <>
-                  {" "}
-                  <div className="text-14 font-medium text-ink-primary">
-                    {name}
-                  </div>{" "}
-                  <div className="text-14 text-ink-secondary truncate">
-                    {[n.phone && phoneLabel(n.phone), STAGE_LABELS[n.pipelineStage] || n.pipelineStage]
-                      .filter(Boolean)
-                      .join(" · ") || "No contact on file"}
-                  </div>{" "}
-                  <div className="text-14 text-ink-secondary mt-1 truncate">
-                    {addr || "Address on file"}
-                    {n.matchedVia === "property" ? " · secondary property" : ""}
-                  </div>{" "}
-                </>
-              );
-              if (!onSelectCustomer) {
-                return (
-                  <AdminLink
-                    key={n.id}
-                    href={`/admin/customers?customerId=${encodeURIComponent(n.id)}`}
-                    className={cn(className, "block no-underline")}
-                  >
-                    {content}
-                  </AdminLink>
-                );
-              }
-              return (
-                <button data-ui-text-action
-                  key={n.id}
-                  type="button"
-                  onClick={() => onSelectCustomer?.(n.id)}
-                  className={className}
-                >
-                  {content}
-                </button>
-              );
-            })}
-          </div>{" "}
-        </div>
-      )}
+      {homePeople}
     </div>
   );
 }
@@ -10069,7 +10013,7 @@ export default function Customer360ProfileV2({
         customerId={customerId}
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
-        addressNeighbors={addressNeighbors}
+        homePeople={<HomePeopleSection key={`people-${customerId}-${profileVersion}`} customerId={customerId} neighbors={addressNeighbors} canEdit={isAdmin} request={adminFetch} stageLabels={STAGE_LABELS} onSelectCustomer={guardedSelectCustomer} />}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
             key={customerId}

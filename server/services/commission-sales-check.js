@@ -86,14 +86,15 @@ const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT T
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
 const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
-  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))`;
+  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
+  OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id))`;
 
 // The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
 // visits finished together, or money taken ahead that covers the whole price (complete-scheduled-service.js
 // prepaidCovered; a yearly prepay stamp is judged by its plan instead). Monthly dues come after, in addDuesPayments.
 // A day with several services is paid once every one of them is: a service left unpaid (unless discounted to $0) or an
 // invoice still open holds it back. A day with nothing to pay has no payment, and technicians are told the half comes
-// after payment for the second visit (PersonalScorecard), so it is shown as unpaid for the office to decide.
+// after payment for the second visit (Scoreboard, Sales), so it is shown as unpaid for the office to decide.
 // Offered to the admin, never saved alone. A combined first-application invoice is for the first visit, whose payment
 // is not a milestone, so it is not read.
 async function readVisitDays(conn, estimateIds) {

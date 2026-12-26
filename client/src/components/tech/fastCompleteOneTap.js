@@ -3,6 +3,7 @@
 
 import { submittedAmount } from '../../lib/measure-units';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
+import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
 import { SEND_LABEL, techTipsOf, submissionHolds } from './FastCompleteParts';
@@ -60,7 +61,8 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
   return {
     ...base,
     note: String(ctx.rawNote ?? draft.technicianNotes ?? ''),
-    customerHome: draft.customerInteraction || base.customerHome,
+    // Saved with no answer, it comes back with none.
+    customerHome: draft.customerInteraction ?? base.customerHome,
     tipId: ids[0] ? String(ids[0]) : '',
     customTip: firstString(tips.custom, tips.customTip),
     blogPost: restoredBlogStub(draft),
@@ -80,7 +82,7 @@ function patchRestoredProductRow(row, saved, meta = null) {
     // Bait saved by weight, before it was counted in blocks, stays a weight.
     dimension: row.dimension === 'block' && amountUnit !== 'each' ? 'weight' : row.dimension,
     sprayedGallons: gallons ?? '',
-    gallonsOther: gallons != null && !GALLON_CHOICES.some(([value]) => value === gallons),
+    gallonsOther: gallons != null && ![...GALLON_CHOICES, ...PEST_GALLON_CHOICES].some(([value]) => value === gallons),
     // With gallons, that rate is also the strength for any picked next.
     ...(explicitRate != null ? { rateInput: String(explicitRate), ...(gallons ? { mixRate: String(explicitRate) } : {}) } : {}),
     ...(explicitMethod ? { methodInput: explicitMethod } : {}),

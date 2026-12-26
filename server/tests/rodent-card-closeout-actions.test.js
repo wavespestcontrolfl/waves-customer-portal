@@ -22,6 +22,20 @@ describe('rodent card close-out actions', () => {
     expect(treated.sort()).toEqual([[5, 'blox', true, 'bait_placement'], [5, 'tomcat', true, 'bait_placement']]);
   });
 
+  test('every rodent step fits the 240 characters a closeout can submit', () => {
+    const long = protocols.rodent.visits.flatMap((visit) => [visit.primary, visit.secondary].flatMap((text) => String(text || '').split('\n')))
+      .filter((line) => line.length > 240);
+    expect(long).toEqual([]);
+  });
+
+  test('a customer who buys trapping without sealing still gets the traps out, and is told the entries are open (owner 2026-12-26)', () => {
+    const check = protocols.rodent.visits.find((v) => v.visit === 4);
+    const last = check.primary.split('\n').find((line) => line.startsWith('Last check'));
+    expect(last).toMatch(/if sealing was sold, every entry sealed/);
+    expect(last).not.toMatch(/and the entries are sealed/);
+    expect(check.secondary).toMatch(/Trapping only, sealing declined: note in writing that the entries are still open/);
+  });
+
   test('the pest program keeps no rodent card of its own: rodent work is the rodent program\'s', () => {
     expect(protocols.pest.visits.every((v) => !/rodent|rat|mice|bait station/i.test(String(v.visit_type || '')))).toBe(true);
     expect(protocols.pest.visits.find((v) => v.visit === 5)?.visit_type).toBe('Fire Ant Yard Treatment');

@@ -196,6 +196,13 @@ describe('EstimateViewPage staff draft preview', () => {
     expect(screen.queryByLabelText('Scheduling preview')).not.toBeInTheDocument();
   });
 
+  it('gives a technician the preview without the links to the office estimate screen', () => {
+    stubLocalStorage({ waves_admin_user: JSON.stringify({ id: 't-1', role: 'technician' }) });
+    render(<DraftPreviewBanner estimateId="estimate-fixture" />);
+    expect(screen.getByText('Draft preview — not sent to the customer yet')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Edit services' })).not.toBeInTheDocument();
+  });
+
   it('exports the banner as a standalone component', () => {
     render(<DraftPreviewBanner />);
     expect(screen.getByText('Draft preview — not sent to the customer yet')).toBeInTheDocument();
@@ -316,7 +323,7 @@ describe('EstimateViewPage staff draft preview', () => {
 
   it('keeps a sent staff preview inert across booking, service details, Ask and schedule controls', async () => {
     window.history.replaceState({}, '', '/estimate/draft-preview-token?adminPreview=1');
-    stubLocalStorage({ waves_admin_token: 'staff-jwt' });
+    stubLocalStorage({ waves_admin_token: 'staff-jwt', waves_admin_user: JSON.stringify({ id: 'a-1', role: 'admin' }) });
     const payload = draftPreviewPayload({ adminDraftPreview: false });
     payload.verifiedStaffPreview = true;
     Object.assign(payload.estimate, { id: 'estimate-fixture', status: 'sent', serviceCategory: 'pest', softExit: { enabled: true } });

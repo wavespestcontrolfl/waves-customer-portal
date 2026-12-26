@@ -6,7 +6,8 @@
 // So does a field clip whose upload failed, while it waits for Retry or
 // Discard. Used by the schedule's RecapCapture and the field page's
 // TechRecapCapture.
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { pruneRecapClipDrafts } from './completion-resume-store';
 import { registerReloadHold } from './reloadHolds';
 
 let uploads = 0;
@@ -42,4 +43,14 @@ export function useRecapRecoveryHold(store) {
       else recoveryStores.delete(store);
     };
   }, [store]);
+}
+
+// What TechRecapCapture keeps between openings of its screen: clips that failed or still upload.
+export function useRecapRecovery() {
+  const [store] = useState(() => ({ failedDrafts: new Map(), latestAttempts: new Map(), inFlightAttempts: new Map(), discardedMedia: new Set(), refreshServices: new Set(), nextAttempt: 0 }));
+  const [revision, setRevision] = useState(0);
+  const onChange = useCallback(() => setRevision((n) => n + 1), []);
+  useRecapRecoveryHold(store);
+  useEffect(() => { pruneRecapClipDrafts().catch(() => {}); }, []);
+  return { store, revision, onChange };
 }

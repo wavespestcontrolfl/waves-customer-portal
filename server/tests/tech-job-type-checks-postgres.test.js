@@ -77,7 +77,8 @@ postgres('technician job type from the catalog (real Postgres)', () => {
     expect(require('../services/auto-dispatch/service-category').classifyServiceCategory(palm.name)).toBe('general');
   });
 
-  describe('categoriesForServices against the real library', () => {
+  describe('capabilitiesForServices against the real library', () => {
+    const categoriesOf = async (conn, rows_) => (await capabilities.capabilitiesForServices(conn, rows_)).map(([category]) => category);
     const rows = () => [
       { service_type: palm.name, service_id: palm.id },
       { service_type: 'Visit', service_key: pest.service_key },
@@ -85,18 +86,18 @@ postgres('technician job type from the catalog (real Postgres)', () => {
     ];
 
     test('gate off: names only (palm reads general)', async () => {
-      expect(await capabilities.categoriesForServices(db, rows())).toEqual(['general', 'general', 'exclusion']);
+      expect(await categoriesOf(db, rows())).toEqual(['general', 'general', 'exclusion']);
     });
 
     test('gate on: palm by id reads lawn, a pest key reads general, a name-only row falls back to the regex', async () => {
       process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
-      expect(await capabilities.categoriesForServices(db, rows())).toEqual(['lawn', 'general', 'exclusion']);
+      expect(await categoriesOf(db, rows())).toEqual(['lawn', 'general', 'exclusion']);
     });
 
     test('gate on, inside a transaction: the read rides a savepoint and the transaction stays usable', async () => {
       process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
       await db.transaction(async (trx) => {
-        expect(await capabilities.categoriesForServices(trx, [{ service_type: 'x', service_id: palm.id }])).toEqual(['lawn']);
+        expect(await categoriesOf(trx, [{ service_type: 'x', service_id: palm.id }])).toEqual(['lawn']);
         expect(await trx('technicians').where({ id: hire.id }).first('id')).toMatchObject({ id: hire.id });
       });
     });

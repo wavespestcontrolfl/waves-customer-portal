@@ -23,7 +23,7 @@ const PushService = require('../services/push-notifications');
 const { noteTruckPosition, askAboutLeftStops } = require('../services/truck-left-stop');
 const { scopeRouteNotices } = require('../services/tech-notice-scope');
 const { attachCardVisits } = require('../services/tech-notice-visits');
-const { etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const STOP = { lat: 27.4, lng: -82.5 };
 const north = (meters) => ({ lat: STOP.lat + meters / 111195, lng: STOP.lng });
@@ -33,7 +33,8 @@ describeDb('the truck left a stop still marked On site', () => {
   const techIds = [];
   const customerIds = [];
   const imeis = [];
-  const now = Date.now();
+  // Never in the last ten minutes of the day: "4 minutes later" would be tomorrow, when nothing is asked about today's stop.
+  const now = Math.min(Date.now(), parseETDateTime(`${etDateString()}T23:50`).getTime());
   const ago = (minutes) => new Date(now - minutes * MIN);
 
   const makeTech = async (extra = {}) => {

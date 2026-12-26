@@ -145,6 +145,12 @@ Kinds today:
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
+- `customer_duplicate` (`server/services/duplicate-alert-buttons.js`, always on; owner 2026-12-24 "ok go ahead"):
+  **Merge**, **Tie to home** and **Not a duplicate** on an alert about two customer records. Each is the Duplicates
+  page's own step, checked again at the tap; none texts, emails or bills anyone. Merge asks first, by name, and says it
+  cannot be undone with one tap. It is left off when the page must decide something: two Stripe profiles, two addresses,
+  or two people. A tap refuses, and sends the person to the page, when the merge would clear a permission to text. Tie to
+  home saves the role "Other"; the customer page changes it.
 - `call_back` (`server/services/alert-call-button.js`, always on — gate removed 2026-12-01; owner 2026-11-02 +
   2026-12-04 `"fast path"`): **Call** on a row about one caller or single customer/lead. The owner's ruling for
   this kind under rule 3: a tap places a call, and only after the owner presses 1 on their own phone does it ring
@@ -356,6 +362,12 @@ customer's message by this rule.
    (5 minutes on hold, or the staff phone hung up during the hold). It closes by itself like a voicemail callback, judged
    by the caller's number from the bell's time: a call back, a call a person answered or a person's text after the
    bell. The held call itself counts only until its hold went to voicemail, so it never closes its own bell.
+   A linked same-day jobs bell (`doneWhen: 'linked_jobs_sent'`, area Billing, `linked-day-alerts.js`) rings once per
+   customer and day: `linked-jobs-waiting:<group id>` at 7 AM when a day ended with finished jobs still waiting for a
+   linked one, and `linked-jobs-failed:<group id>` after three failed tries to send them. It opens the visit, where the
+   Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
+   (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
+   invoice and closes within the hour once that is sent, paid or voided.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
@@ -493,12 +505,22 @@ customer's message by this rule.
 | `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
 | `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
+| `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `visit-overdue:` | the visit's day passed and it is still open | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits | restocked |
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
-| `customer-duplicate` (counted only) | possible duplicates wait | none are left |
+| `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
+| `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
+| `visit-billed-twice:` | one visit has two live bills | one bill is left |
+| `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
+| `home-saved-twice:` | one customer has the same address on two properties | one property is left |
+| `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
+| `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
+| `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
+| `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
+| `billing-alert:` | a setup fee to bill, a held invoice that will not send, or a closeout to check | the same |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
 | `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
@@ -506,6 +528,11 @@ customer's message by this rule.
 | `number-unknown` (counted only) | a number that is not set up rang today | it is set up, or the day ends |
 | `lawn-price` (counted only) | the lawn price check failed | the check passes |
 
+- The three alert bells (`dispatch-alert-bell-kinds.js`) read the open `dispatch_alerts` that Schedule > Follow-ups lists
+  under "To check". Done on the bell resolves the alert, and Done in the list closes the bell, so neither offers Undo.
+  Two kinds also resolve by themselves just before each pass (`dispatch-alert-fixes.js`): a visit status that saved after
+  all, or whose visit was cancelled, and a held invoice that was sent, paid, void or archived, or queued where the sender
+  takes it.
 - The last six (`attention-bell-checks.js`) read the item `dashboard-alerts.js` computes. A count held through an outage
   changes nothing.
 - The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
@@ -874,7 +901,7 @@ throws inside the cron's `runExclusive` callback, so job health records the run 
 The owner's open-visit banner (owner 2026-11-04, "banner"): the evening open-visit nudge
 (`server/services/tech-open-visit-nudge.js`; when it goes out: `evening-nudge-timing.js`, owner 2026-12-23) reaches the owner as a Waves Admin banner instead of a text. It is the
 `open_visits_nudge` trigger, sent `pushOnly` to his own admin user only (`onlyUserIds`): no bell row, one banner per ET day
-(the nudge's own per-technician claim), same words as the text, a tap opens `/tech`. It counts as delivered only when a phone
+(the nudge's own per-technician claim), same words as the text; both open the alert cards on Schedule. It counts as delivered only when a phone
 accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Alert settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
@@ -1020,6 +1047,12 @@ Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
+
+**A technician reported a no-show** (owner 2026-12-26; `server/services/tech-no-show.js`). One open row per visit and day, however
+many taps: category `schedule` with `bell: true`, area Schedule, headline "Schedule — decide <name>'s no-show", why "<Tech> went today
+and nobody was home.", link the visit on its day, subject the visit, done-when `admin_reviewed`, who `person`, dedupeKey
+`tech-no-show:<visit id>:<date>` with `dedupeOpenOnly` (a report after Done rings again). It changes nothing on the visit, charges
+nothing and sends the customer nothing. If the bell cannot be written, the technician is told to call the office.
 
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit

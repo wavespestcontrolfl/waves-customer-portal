@@ -34,7 +34,7 @@ const {
 } = require('../services/newsletter-draft');
 const { findHallucinatedClaims, validateNewsletterDraft } = require('../services/newsletter-validator');
 const { preflightDigest } = require('../services/newsletter-autopilot');
-const { computeSendRates, aggregateSendMetrics, ratesFromTotals } = require('../services/newsletter-analytics');
+const { computeSendRates } = require('../services/newsletter-analytics');
 const { gbpFallbackByLocation, normalizeGbpByLocation } = require('../services/content-scheduler');
 const { normalizeEventTitle, findDuplicateClusters, rewriteCalendarEventIds } = require('../services/event-duplicates');
 const { pickSurvivor, isCleanCrossSourceCluster, isAutoMergeableCluster, computeSurvivorBackfill } = require('../services/event-dedup');
@@ -2058,15 +2058,15 @@ describe('newsletter greeting personalization + render polish', () => {
     expect(html).not.toContain('width="100"');
   });
 
-  test('wrapNewsletter local-guide chrome uses the canonical portal Waves logo (glass footer, 44px)', () => {
+  test('wrapNewsletter local-guide chrome uses the canonical portal Waves logo (masthead, 72px)', () => {
     // The 88px header logo was retired with the pre-glass theme (#2428);
-    // the glass wrapper carries the CANONICAL portal logo in the footer
-    // at 44px — the 2026 AI re-render is retired (owner 2026-07-30).
+    // the glass wrapper carries the CANONICAL portal logo in the masthead
+    // at 72px — the 2026 AI re-render is retired (owner 2026-07-30).
     const { wrapNewsletter } = require('../services/email-template');
     const html = wrapNewsletter({ body: '<p>x</p>', newsletterType: 'local-weekly-fresh-events' });
     expect(html).toContain('/waves-logo.png');
     expect(html).not.toContain('waves-logo-2026.png');
-    expect(html).toContain('width="44"');
+    expect(html).toContain('width="72"');
   });
 });
 
@@ -2576,7 +2576,7 @@ describe('newsletter preflightDigest', () => {
 
 // ── Send analytics (derived engagement rates) ────────────────────────
 //
-// computeSendRates/aggregateSendMetrics derive open/click/bounce/unsub/
+// computeSendRates derives open/click/bounce/unsub/
 // complaint rates from the per-send counters the SendGrid webhook keeps.
 // Denominator conventions: delivery/bounce over recipient_count; open/
 // click/unsub/complaint over delivered; CTOR = clicked/opened. Zero
@@ -2620,67 +2620,6 @@ describe('newsletter computeSendRates', () => {
     const r = computeSendRates({ recipient_count: 10, delivered_count: 10 });
     expect(r.deliveryRate).toBe(1);
     expect(r.openRate).toBe(0);  // 0 opened / 10 delivered
-  });
-});
-
-describe('newsletter aggregateSendMetrics', () => {
-  const sent = (o) => ({ status: 'sent', ...o });
-
-  test('pools totals across sent campaigns (weights by volume, not avg of rates)', () => {
-    const agg = aggregateSendMetrics([
-      sent({ recipient_count: 1000, delivered_count: 1000, opened_count: 100 }), // 10% open
-      sent({ recipient_count: 10, delivered_count: 10, opened_count: 10 }),       // 100% open
-    ]);
-    expect(agg.campaignCount).toBe(2);
-    expect(agg.totals.delivered).toBe(1010);
-    expect(agg.totals.opened).toBe(110);
-    // pooled = 110/1010 ≈ 0.1089, NOT the (10%+100%)/2 = 55% average
-    expect(agg.rates.openRate).toBeCloseTo(110 / 1010, 5);
-  });
-
-  test('ignores drafts, scheduled, failed, and zero-recipient rows', () => {
-    const agg = aggregateSendMetrics([
-      sent({ recipient_count: 100, delivered_count: 100, opened_count: 50 }),
-      { status: 'draft', recipient_count: 0 },
-      { status: 'scheduled', recipient_count: 500 },
-      { status: 'failed', recipient_count: 200, delivered_count: 0 },
-      sent({ recipient_count: 0 }), // sent but no recipients — excluded
-    ]);
-    expect(agg.campaignCount).toBe(1);
-    expect(agg.totals.recipients).toBe(100);
-    expect(agg.rates.openRate).toBeCloseTo(0.5, 5);
-  });
-
-  test('empty input yields zero campaigns and null rates', () => {
-    const agg = aggregateSendMetrics([]);
-    expect(agg.campaignCount).toBe(0);
-    expect(agg.totals.recipients).toBe(0);
-    expect(agg.rates.openRate).toBeNull();
-    expect(agg.rates.deliveryRate).toBeNull();
-  });
-});
-
-describe('newsletter ratesFromTotals', () => {
-  // The History route sums all sent rows in the DB and feeds the totals here,
-  // so the aggregate isn't capped by the 500-row page window (Codex P2).
-  test('computes pooled rates from a DB-summed totals object', () => {
-    const r = ratesFromTotals({
-      recipients: 2000, delivered: 1900, opened: 760, clicked: 190,
-      bounced: 100, unsubscribed: 38, complained: 19,
-    });
-    expect(r.deliveryRate).toBeCloseTo(0.95, 5);
-    expect(r.openRate).toBeCloseTo(0.4, 5);
-    expect(r.clickRate).toBeCloseTo(0.1, 5);
-    expect(r.clickToOpenRate).toBeCloseTo(0.25, 5);
-    expect(r.bounceRate).toBeCloseTo(0.05, 5);
-    expect(r.unsubscribeRate).toBeCloseTo(0.02, 5);
-    expect(r.complaintRate).toBeCloseTo(0.01, 5);
-  });
-
-  test('all-zero totals yield null rates (no division by zero)', () => {
-    const r = ratesFromTotals({});
-    expect(r.deliveryRate).toBeNull();
-    expect(r.openRate).toBeNull();
   });
 });
 

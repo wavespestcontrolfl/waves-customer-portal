@@ -265,21 +265,25 @@ describe('publicQuoteTreeShrubTierRejection — Light (4x/quarterly) refused on 
     expect(publicQuoteTreeShrubTierRejection(null)).toBeNull();
   });
 
-  test('the sold tiers are accepted, case/whitespace-insensitively', () => {
+  test('the sold tier is accepted, case/whitespace-insensitively', () => {
     expect(publicQuoteTreeShrubTierRejection('standard')).toBeNull();
-    expect(publicQuoteTreeShrubTierRejection('enhanced')).toBeNull();
     expect(publicQuoteTreeShrubTierRejection(' Standard ')).toBeNull();
-    expect(publicQuoteTreeShrubTierRejection('ENHANCED')).toBeNull();
+    expect(publicQuoteTreeShrubTierRejection('STANDARD')).toBeNull();
+  });
+
+  test('enhanced (9x, retired 2026-12-24) is rejected, not silently priced', () => {
+    expect(publicQuoteTreeShrubTierRejection('enhanced')).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection('ENHANCED')).toMatch(/must be standard/i);
   });
 
   test('light (retired 2026-09-24) is rejected, not silently priced', () => {
-    expect(publicQuoteTreeShrubTierRejection('light')).toMatch(/standard or enhanced/i);
-    expect(publicQuoteTreeShrubTierRejection('LIGHT')).toMatch(/standard or enhanced/i);
+    expect(publicQuoteTreeShrubTierRejection('light')).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection('LIGHT')).toMatch(/must be standard/i);
   });
 
   test('the already-retired premium tier and any unknown value are rejected too', () => {
-    expect(publicQuoteTreeShrubTierRejection('premium')).toMatch(/standard or enhanced/i);
-    expect(publicQuoteTreeShrubTierRejection('gold')).toMatch(/standard or enhanced/i);
+    expect(publicQuoteTreeShrubTierRejection('premium')).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection('gold')).toMatch(/must be standard/i);
   });
 
   // codex P0 round 4: String(tier || '') used to coerce every non-string
@@ -289,14 +293,14 @@ describe('publicQuoteTreeShrubTierRejection — Light (4x/quarterly) refused on 
   // instead of refused. Only undefined/null/blank-after-trim are absent —
   // every other type must reach the same "not sellable" 400.
   test('a non-string tier is rejected outright, never coerced into a valid string (codex P0 r4)', () => {
-    expect(publicQuoteTreeShrubTierRejection(['standard'])).toMatch(/standard or enhanced/i);
-    expect(publicQuoteTreeShrubTierRejection(['light'])).toMatch(/standard or enhanced/i);
-    expect(publicQuoteTreeShrubTierRejection({ toString: () => 'standard' })).toMatch(/standard or enhanced/i);
+    expect(publicQuoteTreeShrubTierRejection(['standard'])).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection(['light'])).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection({ toString: () => 'standard' })).toMatch(/must be standard/i);
   });
 
   test('present-but-falsy values (false, 0) are rejected, not treated as absent (codex P0 r4)', () => {
-    expect(publicQuoteTreeShrubTierRejection(false)).toMatch(/standard or enhanced/i);
-    expect(publicQuoteTreeShrubTierRejection(0)).toMatch(/standard or enhanced/i);
+    expect(publicQuoteTreeShrubTierRejection(false)).toMatch(/must be standard/i);
+    expect(publicQuoteTreeShrubTierRejection(0)).toMatch(/must be standard/i);
   });
 
   // codex r17 P2: the rejection treats a whitespace-only tier as absent,
@@ -424,7 +428,7 @@ describe('lawnPestControl — one-time turf-pest knockdown (owner decision 2026-
     expect(line).toBeTruthy();
     // Persistence compacts lines to service + name — without the distinct
     // name a lawn-pest row renders as generic one_time_lawn downstream.
-    expect(line.name).toBe('Lawn Pest Knockdown Service');
+    expect(line.name).toBe('One-Time Lawn Pest Control Service');
     // ONE_TIME.lawn floor ($115) is the engine's owner-set minimum.
     expect(line.price).toBeGreaterThanOrEqual(115);
     expect(Number(estimate.summary?.oneTimeTotal || 0)).toBeGreaterThanOrEqual(line.price);

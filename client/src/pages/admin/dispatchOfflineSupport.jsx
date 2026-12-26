@@ -1,5 +1,8 @@
 // admin-ui-standard: v1
 import { useEffect } from 'react';
+import { WifiOff } from 'lucide-react';
+import { Card } from '../../components/ui';
+import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
 import {
   etDateString,
   getAdminAuthToken,
@@ -14,9 +17,9 @@ import {
   loadOfflineScheduleSnapshot,
   offlineBlockMessage,
   saveOfflineScheduleSnapshot,
+  useOfflineStatus,
 } from '../../lib/adminOfflineCore';
 import { adminFetch } from '../../utils/admin-fetch';
-import { enRouteQuestion } from '../../components/schedule/DispatchStagedHoldStrip';
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import {
   applyOfflineOnSite,
@@ -24,8 +27,6 @@ import {
   loadOfflineOnSiteIds,
   replayOfflineOnSite,
 } from '../tech/offlineOnSite';
-import { stopDirectionsHref } from '../../lib/directionsHref';
-import { openExternalUrl } from '../../native/nativeLinks';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -93,7 +94,7 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
       timeoutPromise,
     ]);
     if (sessionInvalid()) {
-      return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
+      return { scheduleData: null, products: null, sessionEnded: true };
     }
     if (startToken && staffId && role) {
       saveOfflineScheduleSnapshot({ staffId, role, date, scheduleData });
@@ -101,20 +102,18 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
     return {
       scheduleData: overlayQueuedOnSite(scheduleData, { staffId, date }),
       products: catalogData?.products || [],
-      offlineSnapshotAt: null,
       sessionEnded: false,
     };
   } catch (err) {
     if (sessionInvalid()) {
-      return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
+      return { scheduleData: null, products: null, sessionEnded: true };
     }
     if (startToken && err?.status === undefined && isOfflineNetworkError(err)) {
       const cached = loadOfflineScheduleSnapshot({ staffId, role, date });
       if (cached) {
         return {
-          scheduleData: overlayQueuedOnSite(cached.data, { staffId, date }),
+          scheduleData: { ...overlayQueuedOnSite(cached.data, { staffId, date }), savedAt: cached.savedAt },
           products: null,
-          offlineSnapshotAt: cached.savedAt,
           sessionEnded: false,
         };
       }
@@ -127,35 +126,24 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
 
 export function blockOfflineEnRoute(notify) {
   if (!isBrowserOffline()) return false;
-  notify(offlineBlockMessage('en_route'), { title: 'Offline', confirmLabel: 'OK', cancelLabel: null });
+  notify(offlineBlockMessage('en_route'), { title: 'No signal', confirmLabel: 'OK', cancelLabel: null });
   return true;
 }
 
 // A person's own stop goes en route through the same route as Today, which also moves their other visits in that driveway;
-// the office marks someone else's stop on the schedule. Go leaves for Maps while this saves (keepalive).
+// the office marks someone else's stop on the schedule. Map can leave the app while this saves (keepalive).
 export function sendEnRoute(service, staffId, onOthersMoved) {
   return staffId && String(service.technicianId ?? '') === staffId
     ? adminFetch(`/tech/services/${encodeURIComponent(service.id)}/en-route`, { method: 'POST', keepalive: true }).then(onOthersMoved)
     : adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'en_route' }), keepalive: true });
 }
 
-// What the current stop's main button does on the way to it.
-export function stopStepsOf({ data, markEnRoute }) {
-  return {
-    // The tap itself opens Maps, unless a question has to be answered here first: then the answer opens it.
-    onGo: async (service, event) => {
-      const asksFirst = isBrowserOffline() || enRouteQuestion(data, service);
-      if (asksFirst) event.preventDefault();
-      const marked = await markEnRoute(service);
-      if (asksFirst && marked && service.address) openExternalUrl(stopDirectionsHref(service));
-    },
-  };
-}
-
-// Replays today's queued Today "On site" arrival taps as soon as
-// signal returns and silently refreshes the displayed Schedule day. Always uses
-// today's ET date so viewing tomorrow never wipes today's queued arrivals.
+// Sends what waits on this phone as soon as signal returns: an emergency alert
+// from Messages, and today's queued Today "On site" arrival taps, which silently
+// refresh the displayed Schedule day. Always uses today's ET date so viewing
+// tomorrow never wipes today's queued arrivals.
 export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {
+  useEmergencySosOutbox({ active: false, enabled: Boolean(staffId), reporterId: staffId });
   useEffect(() => {
     if (typeof window === 'undefined' || !staffId || !date) return undefined;
     let active = true;
@@ -181,17 +169,16 @@ export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {
   }, [staffId, date, onReplayed]);
 }
 
-export function DispatchOfflineBanner({ savedAt }) {
-  if (!savedAt) return null;
-  const timeText = formatOfflineSnapshotTime(savedAt);
+// One line over the day the phone saved (`savedAt`), or, with no signal, over one it did not save (`notLoaded`). A button that
+// needs signal says so when it is tapped. A phone that has signal can still get no answer.
+export function DispatchOfflineBanner({ savedAt, notLoaded = false }) {
+  const offline = useOfflineStatus();
+  if (!savedAt && !(notLoaded && offline)) return null;
   return (
-    <div
-      role="status"
-      data-testid="dispatch-offline-banner"
-      className="mb-3 rounded-sm border border-hairline border-zinc-300 bg-zinc-50 px-3 py-2 text-14 text-zinc-900"
-    >
-      <span className="font-bold">Offline mode: </span>
-      Showing cached schedule{timeText ? ` from ${timeText} ET` : ''} (today and tomorrow stops only). On my way alerts, texts, and card charges require a live connection.
-    </div>
+    <Card role="status" data-testid="dispatch-offline-banner" className="mb-3 flex min-h-12 items-center gap-3 px-4 text-16 text-zinc-900">
+      <WifiOff size={18} aria-hidden="true" className="shrink-0" />
+      <span className="font-medium">{offline ? 'No signal' : 'No connection'}</span>
+      <span className="u-nums ml-auto text-14 text-ink-secondary">{savedAt ? `Saved ${formatOfflineSnapshotTime(savedAt)}` : 'Not loaded'}</span>
+    </Card>
   );
 }

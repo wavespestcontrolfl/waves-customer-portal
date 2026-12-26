@@ -24,13 +24,6 @@ export function recapVisitIdentity(service) {
   return Object.fromEntries(IDENTITY_KEYS.filter((key) => s[key] !== undefined).map((key) => [key, s[key]]));
 }
 
-export function recapSubmitError(err) {
-  if (err?.message === 'visit_identity_changed') {
-    return 'This visit changed since it was opened. Close and reopen to review the current property before completing.';
-  }
-  return err?.message || 'Could not complete recap';
-}
-
 function recordIdentity(record) {
   if (!record) return null;
   return [record.id, record.status, record.technician_notes, (record.products || []).map((p) => JSON.stringify([

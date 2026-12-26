@@ -1,16 +1,22 @@
 /**
  * Starter pictures for the products and the equipment we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
- * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. A photo the office takes
- * (product-photos.js) always wins. Customer pages use the in-house renders (assets/product-images), never these.
+ * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. They are the only
+ * pictures a product or a machine shows, never an uploaded photo. Customer pages use the in-house renders (assets/product-images), never these.
  *
  * A file is named for the product: `headway-g.webp` is Headway G. A catalog name gets it only when what follows is a
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.
  * Later pictures come from other shops and the makers; the pull request that added each one lists its source page.
+ *
+ * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
+ * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
+ * CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changed here: lettering, plate and background taken out, brightened. Same license.
  */
 const fs = require('fs');
 const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
+// The same pictures, large enough to read the label. Not every picture has one yet.
+const LARGE_DIR = path.join(__dirname, '..', 'assets', 'product-pictures-large');
 const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 'termiticide', 'turf', 'brand', 'plant', 'soluble', 'post',
   'halosulfuron', 'dithiopyr', 'crabgrass', 'granular', 'bait', 'sprayable', 'liquid', 'tablets', 'station', 'atbs', 'concentrate', 'igr', 'intrinsic']);
 // Catalog names that start another way than the file's own name.
@@ -18,13 +24,15 @@ const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
   in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
+  'advance-termite-inspection-cartridge': ['advance termite inspection cartridge tic'],
   'advance-station': ['advance termite bait station'],
   'gentrol-complete': ['gentrol complete ec3'],
   'bifen-it': ['bifen i t'],
   'dylox-6-2': ['dylox 6 2 g'],
   tritek: ['tritek spray oil emulsion'],
   'artavia-2-sc': ['artavia 2 sc azoxy'],
-  'talak-7-9-f': ['atticus talak 7 9 f'],
+  // The catalog's "Atticus Talak" is Talak 7.9 F (EPA 91234-145).
+  'talak-7-9-f': ['atticus talak 7 9 f', 'atticus talak'],
   gunner: ['atticus gunner'],
   'indicate-5': ['brandt indicate 5'],
   'dylox-420-sl': ['dylox 420 sl t o'],
@@ -80,21 +88,94 @@ const ALSO = {
   'kphite-7lp': ['kphite 7lp systemic fungicide'],
   // The catalog's Atrazine 4L is Drexel's (EPA 19713-11); a name with another maker or a LESCO blend stays blank.
   'drexel-atrazine-4l': ['atrazine 4l'],
+  '46-0-0-urea': ['46 0 0 urea professional fertilizer'],
+  'biokleen-bac-out': ['biokleen bac out carpet stain odor remover'],
+  'lesco-manicure-6fl': ['lesco manicure 6fl contact fungicide'],
+  'dipel-pro-df': ['dipel pro df biological insecticide'],
+  'turflon-ester-ultra': ['corteva turflon ester ultra'],
+  sertay: ['atticus sertay'],
+  'surf-ac-910': ['surf ac 910 nonionic surfactant'],
+  'southern-ag-surfactant-for-herbicides': ['southern ag surfactant for herbicides non ionic'],
+  'vulcan-blue-nitrile-gloves': ['vulcan blue nitrile gloves box'],
+  // LESCO prints one bag for a whole line, so several names share a picture. Each name here was seen in a shop in that bag; any other stays blank.
+  'lesco-professional-fertilizer-bag': ['lesco 44 0 0', 'lesco elite 0 0 28 am', 'lesco elite 0 0 50 am', 'lesco 8 0 12 palm tropical ornamental fertilizer',
+    'lesco 24 0 11 with polyplus opti', 'lesco 13 0 13 60 polyplus landscape', 'lesco 13 24 6 landscape starter', 'lesco 15 0 15 30 polyplus',
+    'lesco 16 4 8 50 polyplus opti', 'lesco 20 2 10 30 polyplus', 'lesco 7 1 7 40 polyplus',
+    'lesco 0 0 16 palm tropical ornamental fertilizer 510513', 'lesco 0 0 18 bio kmag 1 fe 1 mg 1 mn 2 17 s organic turf granular fertilizer', 'lesco 0 0 62 am mop turfgrass soluble fertilize', 'lesco 17 0 10 50 crn mini granular', 'lesco 24 0 10 75 polyplus opti45 spar tech 10 cl mop turfgrass granular fertilizer 50 lb bag', 'lesco 8 0 10 100 polyplus landscape', 'lesco 9 0 24 56 polyplus', 'lesco black out 0 0 24 am spar tech'],
+  'lesco-polyplus-opti-bag': ['lesco 10 0 22 50 polyplus opti45'],
+  'lesco-nos-plus-bag': ['lesco 24 2 11 50 nos plus bio'],
+  'lesco-nos-bag': ['lesco 24 0 11 50 nos'],
+  'lesco-fertilizer-plus-pre-emergent-bag': ['lesco dimension 0 21 18 0 10', 'lesco stonewall 0 0 7', 'lesco stonewall 0 43 0 0 7', 'lesco stonewall 0 43 0 0 8 am',
+    'lesco stonewall 0 37 18 0 10', 'lesco stonewall 0 43 15 0 15 50 polyplus opti45 pre emergent plus fertilizer'],
+  'lesco-fertilizer-plus-herbicide-bag': ['lesco atrazine 0 92 20 0 20'],
   // Equipment page: the machines we run.
+  'invatech-italia-mister-duster': ['invatech italia mister duster backpack mist sprayer'],
   'udor-kappa-55-gr5-honda-gx160': ['udor kappa 55 gr5 pump honda gx160', 'udor kappa 55 gr5 honda gx160 engine assembly'],
   'udor-kappa-18-12-hp': ['udor kappa 18 12 hp volt diaphragm pump'],
   'hannay-electric-hose-reel': ['hannay powered hose reel', 'hannay reel'],
   'quali-pro-ppz-14-3': ['quali pro ppz 14 3 propiconazole'],
+  // Shop pictures of the tools and supplies we bought (2026-12-25).
+  'apple-macbook-air-13-2020-m1': ['apple macbook air 13 in 2020 m1 8 gb 256 gb'],
+  'jt-eaton-pro-line-extension-pole-20-ft': ['jt eaton pro line aluminum extension pole 20 ft'],
+  'maboltx-hopper-cover-lesco-80-lb': ['maboltx hopper cover for lesco 80 lb spreader'],
+  'oakley-meta-hstn-clear': ['oakley meta hstn camera glasses clear transitions grey'],
+  'ray-ban-meta-wayfarer-gen-3-shiny-black': ['ray ban meta wayfarer gen 3 camera glasses shiny black transitions grey'],
+  'rhino-usa-hitch-tightener': ['rhino usa 2 inch anti rattle hitch tightener'],
+  'sandisk-128gb-high-endurance-microsd': ['sandisk 128gb high endurance microsd card dash cam'],
+  'viofo-a229-plus-2ch-dash-cam': ['viofo a229 plus 2ch dash cam front cab'],
+  'yakima-backswing': ['yakima backswing 2 inch swing away hitch adapter'],
+  'flocked-nitrile-gloves': ['chemical resistant gloves flocked nitrile pair'],
+  'evo-express': ['evo express rodent bait station'],
+  'jt-eaton-double-jeopardy': ['jt eaton double jeopardy glue board 72 pack'],
+  'lesco-20-0-0-crn-plus-micros': ['lesco 20 0 0 60 crn plus micros turfgrass liquid fertilizer'],
+  'lesco-green-flo-6-0-0': ['lesco green flo 6 0 0 10 ca'],
+  'lesco-8-0-10-opti45-palm-tropical': ['lesco 8 0 10 50 polyplus opti45 spar tech 1 fe 1 mg 1 mn 0 1 b kmag palm tropical ornamental granular fertilizer'],
+  'lesco-nutra-tech-0-0-20': ['lesco nutra tech 0 0 20 k acetate turfgrass liquid fertilizer'],
+  'lesco-nutra-tech-micronutrient-package': ['lesco nutra tech t o micronutrient package'],
+  'sod-pods-floratam-64-count': ['sod pods st augustine floratam grass plugs 64 count'],
+  'gopherhawk-gopher-mole-trap': ['gopherhawk gopher mole trap set'],
+  // The supplies and hand tools on the shelf (owner 2026-12-25: "see other gaps, pictures, prices we need to complete").
+  '3m-half-face-respirator-pink-yellow-cartridges': ['3m half face respirator with pink yellow cartridges'],
+  'aidy-pro-hardware-case': ['aidy pro hardware case screws and anchors'],
+  'channellock-tongue-and-groove-pliers': ['channellock tongue and groove pliers blue grips'],
+  'commercial-electric-8-in-mounting-cable-ties': ['commercial electric 8 in mounting cable ties natural 10 pack'],
+  'dap-alex-plus-white': ['dap alex plus acrylic latex caulk white 10 1 oz'],
+  'dap-concrete-sealant-gray': ['dap concrete sealant gray tube'],
+  'drain-cleaning-water-bladder': ['drain cleaning water bladder hose attachment'],
+  'duct-tape-gray': ['duct tape gray roll'],
+  'ge-supreme-silicone-black': ['ge supreme silicone sealant black tube'],
+  'ge-all-purpose-silicone-window-door': ['ge all purpose silicone window and door 10 1 oz'],
+  'goof-off-pro-strength-small-can': ['goof off pro strength remover small can'],
+  'goof-off-pro-strength-spray': ['goof off pro strength remover spray can'],
+  'gorilla-construction-adhesive-clear': ['gorilla construction adhesive clear squeeze tube'],
+  'great-stuff-gaps-cracks': ['great stuff gaps cracks foam can'],
+  'homax-pro-grade-orange-peel': ['homax pro grade wall texture orange peel 25 oz'],
+  'klein-1005-crimping-and-cutting-tool': ['klein 1005 crimping and cutting tool red grips'],
+  'lesco-green-flo-phyte-plus-0-0-26': ['lesco green flo phyte plus 0 0 26 micros liquid fertilizer'],
+  'lesco-hopper-cover-50-lb': ['lesco hopper cover for 50 lb spreader'],
+  'level5-paint-and-mud-mixer-13-in': ['level5 paint and mud mixer 13 in drill attachment'],
+  'lichtund-soil-probe-12-in': ['lichtund soil probe 12 in t handle stainless'],
+  'loctite-pl-marine-fast-cure': ['loctite pl marine fast cure adhesive sealant tube'],
+  'loctite-power-grab-ultimate': ['loctite power grab ultimate adhesive tube'],
+  'milwaukee-m18-high-output-battery-kit': ['milwaukee m18 high output battery kit two 6 0 ah charger'],
+  'milwaukee-magnetic-nut-driver': ['milwaukee magnetic nut driver with bit holder'],
+  'multi-tool-blade-set-milwaukee-case': ['multi tool blade set in milwaukee case'],
+  'rivet-nut-tool-kit-1-4-20': ['rivet nut tool kit 1 4 20 hand tool'],
+  'wd-40': ['wd 40 spray can'],
+  'xerographic-copy-paper': ['xerographic copy paper ream'],
+  'yeahome-4-in-1-staple-gun': ['yeahome 4 in 1 staple gun yellow'],
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 let pictures;
 function load() {
+  if (pictures) return pictures;
+  const large = new Set(fs.readdirSync(LARGE_DIR));
   // Longest first, so Ima-Jet 10 is never answered by Ima-Jet.
-  pictures ??= fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).sort((a, b) => b.length - a.length).map((file) => {
+  pictures = fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).sort((a, b) => b.length - a.length).map((file) => {
     const id = file.slice(0, -5);
-    return { names: [wordsOf(id), ...(ALSO[id] || [])], file: path.join(DIR, file), url: null };
+    return { names: [wordsOf(id), ...(ALSO[id] || [])], file: path.join(DIR, file), id, hasLarge: large.has(file), url: null };
   });
   return pictures;
 }
@@ -106,13 +187,22 @@ function fits(name, start) {
   return PLAIN_WORDS.has(next) || /^\d/.test(next);
 }
 
+const dataLink = (file) => `data:image/webp;base64,${fs.readFileSync(file).toString('base64')}`;
+
 // The picture as a data link (about 3 KB), so it needs no address a customer could open. null: no picture.
+// `#name` at its end says a large one exists; a screen asks for that one by name when someone enlarges the picture.
 function productThumb(name) {
   const words = wordsOf(name);
   const picture = load().find((entry) => entry.names.some((start) => fits(words, start)));
   if (!picture) return null;
-  picture.url ??= `data:image/webp;base64,${fs.readFileSync(picture.file).toString('base64')}`;
+  picture.url ??= `${dataLink(picture.file)}${picture.hasLarge ? `#${picture.id}` : ''}`;
   return picture.url;
 }
 
-module.exports = { productThumb };
+// The large picture by that name, or null. Only a name on our own list reaches the disk.
+function largeProductPicture(id) {
+  const picture = load().find((entry) => entry.id === id && entry.hasLarge);
+  return picture ? dataLink(path.join(LARGE_DIR, `${picture.id}.webp`)) : null;
+}
+
+module.exports = { largeProductPicture, productThumb };

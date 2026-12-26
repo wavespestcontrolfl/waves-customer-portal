@@ -3,8 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_STATION_MARKS, checkedStatuses, checkEveryStation, flagStationMark, mergeHeardStationExceptions, nextStationStatus, rodentConsumptionHold,
-  stationAutoCounts, stationCheckEntry, stationSheetProgram, stationStatusLabel, tapInspectedStation, tapStationMark,
-} from "./station-checks";
+  stationAutoCounts, stationCheckEntry, stationSheetProgram, stationStatusLabel, tapInspectedStation, tapStationMark, onStationPhoto, photoOf } from "./station-checks";
 
 describe("stationSheetProgram", () => {
   it("takes the two bait station forms and leaves the trap check on the full form", () => {
@@ -139,5 +138,24 @@ describe("rodentConsumptionHold", () => {
     expect(rodentConsumptionHold({ program: "rodent", statuses: { s1: "activity" }, values: { bait_consumption: "Light" } })).toBeNull();
     expect(rodentConsumptionHold({ program: "rodent", statuses: { s1: "serviced" }, values: { bait_consumption: "None" } })).toBeNull();
     expect(rodentConsumptionHold({ program: "termite", statuses: { s1: "activity" }, values: { bait_consumption: "None" } })).toBeNull();
+  });
+});
+
+describe('onStationPhoto', () => {
+  const pin = (cx) => ({ type: 'circle', cx, cy: 0.5 });
+  const map = {
+    available: true, image: { url: 'google', zoom: 20 },
+    stations: [{ id: 'a', program: 'rodent', geometryImage: pin(0.3) }, { id: 'b', program: 'termite', geometryImage: pin(0.6) }],
+    stationPhotos: { rodent: { photo: 'manatee_2026_rgb/27.44000,-82.46000', url: 'county', pins: { a: pin(0.35) } } },
+  };
+  it('one program is drawn on the photo it was placed on, and its moved pins name that photo', () => {
+    const shown = onStationPhoto(map, 'rodent');
+    expect([shown.image.url, shown.stations[0].geometryImage.cx, shown.stations[1].geometryImage.cx]).toEqual(['county', 0.35, 0.6]);
+    expect(photoOf(shown.image)).toEqual({ photo: 'manatee_2026_rgb/27.44000,-82.46000' });
+  });
+  it('a program with no photo, or no map, is left as it was', () => {
+    expect(onStationPhoto(map, 'termite')).toBe(map);
+    expect(onStationPhoto(null, 'termite')).toBeNull();
+    expect(photoOf(map.image)).toEqual({});
   });
 });
