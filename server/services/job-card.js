@@ -1942,7 +1942,7 @@ function declaredTankRate(meta, hints, product) {
   if (labelUse) {
     // The spray volume that rate is stated over rides with it (mixForProduct checks a named rig against it).
     const carrier = labelRateCarrier(meta, product);
-    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amount, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
+    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amountMax, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
   }
   // A weaker-mix line (the flea card's Tekko Pro at 0.66) whose row has another or no registration number, or a catalog rate that
   // cannot be compared: the catalog band may be the stronger rate, so the tank search warns (labelHold, owner 2026-11-26: warned, never blocked) and no rate

@@ -3748,9 +3748,10 @@
             ],
             "completionApplicationMethod": "spot_treatment",
             "labelRatePerGallon": {
-              "amount": 2.6,
+              "amount": 1.3,
+              "amountMax": 5.2,
               "unit": "fl_oz",
-              "use": "German cockroaches, clean-out",
+              "use": "German cockroaches, maintenance to severe",
               "epa": "89459-119",
               "carrierGalPer1000": 1
             }
@@ -3807,7 +3808,8 @@
             "product": "Gentrol Complete EC3",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
-              "amount": 2.6,
+              "amount": 1.3,
+              "amountMax": 5.2,
               "unit": "fl oz"
             },
             "sprayers": [
