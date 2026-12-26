@@ -42,30 +42,30 @@ async function sequencePrepUrl(enrollment) {
   }
 }
 
-// { subject, html, text } for a staff send of a prep.* template, or null when
+// { subject, html, text } for a staff send of a prep.* template to `customer`
+// ({ first_name, last_name, email, prep_url }), or null when
 // that guide has no short email or the office turned its automation off: the
 // library template goes out as before.
-async function shortPrepEmail({ templateKey, firstName, prepUrl }) {
+async function shortPrepEmail(templateKey, customer) {
   try {
-    return await renderShortPrep({ templateKey, firstName, prepUrl });
+    return await renderShortPrep(templateKey, customer);
   } catch (err) {
     logger.warn(`[prep-email] short email unavailable for ${templateKey}: ${err.message}`);
     return null;
   }
 }
 
-async function renderShortPrep({ templateKey, firstName, prepUrl }) {
+async function renderShortPrep(templateKey, customer) {
   const sequence = Object.keys(PREP_TEMPLATE_BY_SEQUENCE_KEY).find((key) => PREP_TEMPLATE_BY_SEQUENCE_KEY[key] === templateKey);
   if (!sequence) return null;
   const template = await db('automation_templates').where({ key: sequence, enabled: true }).first();
   const step = template && await db('automation_steps').where({ template_key: sequence, enabled: true }).orderBy('step_order', 'asc').first();
-  if (!step?.html_body || !step.text_body) return null;
-  const { renderAutomationStepContent } = require('./automation-runner');
+  if (!step?.subject || !step.html_body || !step.text_body) return null;
+  const { renderAutomationStepContent, substitute } = require('./automation-runner');
   const { html, text } = renderAutomationStepContent({
-    template, htmlBody: step.html_body, textBody: step.text_body, previewText: step.preview_text,
-    customer: { first_name: firstName, prep_url: prepUrl },
+    template, htmlBody: step.html_body, textBody: step.text_body, previewText: step.preview_text, customer,
   });
-  return { subject: step.subject, html, text };
+  return { subject: substitute(step.subject, customer), html, text };
 }
 
 module.exports = { PREP_TEMPLATE_BY_SEQUENCE_KEY, fillPrepButton, sequencePrepUrl, shortPrepEmail };

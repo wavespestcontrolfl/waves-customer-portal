@@ -29,16 +29,24 @@ const migration = require('../models/migrations/20261226100000_one_prep_email_pe
   const step = (key) => trx('automation_steps').where({ template_key: key, step_order: 0 }).first();
 
   test.each(['prep.bed_bug', 'prep.cockroach', 'prep.flea'])('%s: a staff send is the short checklist with the guide button', async (templateKey) => {
-    const mail = await shortPrepEmail({ templateKey, firstName: 'Taylor', prepUrl: PREP_URL });
+    const mail = await shortPrepEmail(templateKey, { first_name: 'Taylor', prep_url: PREP_URL });
     expect(mail.html).toContain(`href="${PREP_URL}"`);
     expect(mail.text).toContain(`Open the full guide: ${PREP_URL}`);
     expect(`${mail.html}${mail.text}`).not.toMatch(/\{\{|Reply to this email anytime/);
   });
 
   test('without a guide page the button is left out; other guides keep their own email', async () => {
-    const mail = await shortPrepEmail({ templateKey: 'prep.flea', firstName: 'Taylor', prepUrl: null });
+    const mail = await shortPrepEmail('prep.flea', { first_name: 'Taylor', prep_url: null });
     expect(`${mail.html}${mail.text}`).not.toMatch(/\{\{|Open the full guide/);
-    expect(await shortPrepEmail({ templateKey: 'prep.lawn', firstName: 'Taylor', prepUrl: PREP_URL })).toBeNull();
+    expect(await shortPrepEmail('prep.lawn', { first_name: 'Taylor', prep_url: PREP_URL })).toBeNull();
+  });
+
+  test('a name or address the office added to the subject or text is filled in on a staff send too', async () => {
+    const { id, text_body } = await step('flea');
+    await trx('automation_steps').where({ id }).update({ subject: '{{first_name}}, your flea visit', text_body: `{{last_name}} {{email}} ${text_body}` });
+    const mail = await shortPrepEmail('prep.flea', { first_name: 'Taylor', last_name: 'Test', email: 'prep-test@example.com', prep_url: PREP_URL });
+    expect(mail.subject).toBe('Taylor, your flea visit');
+    expect(mail.text).toMatch(/^Test prep-test@example\.com /);
   });
 
   test('every instruction stays word for word, down() puts the old email back, and an edited step is left alone', async () => {
@@ -72,7 +80,7 @@ const migration = require('../models/migrations/20261226100000_one_prep_email_pe
   });
 
   test('the staff send delivers the short email and keeps a record of what was sent', async () => {
-    const content = await shortPrepEmail({ templateKey: 'prep.flea', firstName: 'Taylor', prepUrl: PREP_URL });
+    const content = await shortPrepEmail('prep.flea', { first_name: 'Taylor', prep_url: PREP_URL });
     const payload = { first_name: 'Taylor', project_type: 'Flea Treatment', service_date: 'Friday, January 8', prep_url: PREP_URL };
     await sendTemplate({ templateKey: 'prep.flea', to: 'prep-test@example.com', payload, content, idempotencyKey: `prep-test:${randomUUID()}` });
     const mail = sendgrid.sendOne.mock.calls.at(-1)[0];

@@ -787,7 +787,7 @@ async function sendPrepEmail({ customer, recipient, firstName, config, visit, pr
     const serviceDate = (visit?.scheduled_date
       ? formatDisplayDate(visit.scheduled_date, { fallback: '' }) : '') || 'To be confirmed';
     const result = await EmailTemplateLibrary.sendTemplate({
-      templateKey: config.emailTemplateKey, content: await shortPrepEmail({ templateKey: config.emailTemplateKey, firstName, prepUrl }),
+      templateKey: config.emailTemplateKey, content: await shortPrepEmail(config.emailTemplateKey, { first_name: firstName, last_name: customer.last_name, email: recipient.email, prep_url: prepUrl }),
       to: recipient.email,
       recipientType: 'customer',
       recipientId: customer.id,
