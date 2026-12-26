@@ -57,14 +57,16 @@ final class SaveCardSession: ObservableObject {
         }
     }
 
-    // The server's own text when it sent one ({ error, code }), else the
-    // error's description.
+    // The server's own text when it sent one ({ error, code }), else what
+    // to do next.
     static func message(for error: Error) -> String {
         if let text = API.serverText(error) { return text }
-        if case API.APIError.unauthorized = error {
-            return "This card link timed out. Start again from the booking page."
+        switch error {
+        case API.APIError.unauthorized: return "This card link timed out. Start again from the booking page."
+        case API.APIError.network: return "Can't reach Waves. Check your signal, then start again from the booking page."
+        case is API.APIError: return "Something went wrong. Start again from the booking page."
+        default: return error.localizedDescription
         }
-        return error.localizedDescription
     }
 }
 
