@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// The sub-line under "Services YTD" words its window from the stats route's celsiusWindow, so the text and the count cannot disagree:
+// The weed treatment line on My Plan words its window from the stats route's celsiusWindow, so the text and the count cannot disagree:
 // only 'rolling365' adds "in the last 12 months"; an older response without the field, or 'calendar_year', reads as it always did.
 import { describe, expect, it } from 'vitest';
-import source from './PortalPage.jsx?raw';
-import { weedTreatmentsLine } from './PortalPage';
+import { weedTreatmentsLine } from '../components/portal/WeedTreatments';
 
 describe('weedTreatmentsLine', () => {
   it('rolling365: the count and "in the last 12 months", properly singularized for 1', () => {
@@ -22,13 +21,9 @@ describe('weedTreatmentsLine', () => {
   it('an unknown window value reads as the old text', () => {
     expect(weedTreatmentsLine({ celsiusApplicationsThisYear: 2, celsiusWindow: 'other' })).toBe('2 weed treatments');
   });
-  it('no count: nothing, so the tile falls back to "completed visits"', () => {
+  it('no count: nothing, so the line is left out', () => {
     expect(weedTreatmentsLine({})).toBeNull();
     expect(weedTreatmentsLine(null)).toBeNull();
     expect(weedTreatmentsLine(undefined)).toBeNull();
-  });
-  it('the Services YTD tile prints it, with the label unchanged', () => {
-    expect(source).toContain("label: 'Services YTD'");
-    expect(source).toContain("weedTreatmentsLine(stats) || 'completed visits'");
   });
 });
