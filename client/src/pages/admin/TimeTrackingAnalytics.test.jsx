@@ -22,8 +22,10 @@ const ANALYTICS = {
     { technician_id: 't1', tech_name: 'Sample Alpha', week_start: '2026-12-07', avg_rpmh: '50', total_revenue: '1000', total_shift_minutes: '1200' },
   ],
   overtimeTrend: [
-    { tech_name: 'Sample Alpha', week_start: '2026-12-07', utilization_pct: '60', overtime_minutes: '0' },
-    { tech_name: 'Sample Alpha', week_start: '2026-12-14', utilization_pct: '80', overtime_minutes: '420' },
+    { tech_name: 'Sample Alpha', week_start: '2026-12-07', total_job_minutes: '600', total_shift_minutes: '1000', overtime_minutes: '0' },
+    { tech_name: 'Sample Alpha', week_start: '2026-12-14', total_job_minutes: '800', total_shift_minutes: '1000', overtime_minutes: '420' },
+    // An office week: no job, so it is not in the team's share.
+    { tech_name: 'Sample Office', week_start: '2026-12-14', total_job_minutes: '0', total_shift_minutes: '2400', overtime_minutes: '0' },
   ],
 };
 const COMPARISON = [{ tech_name: 'Sample Alpha', svc_type: 'Quarterly pest', job_count: 12, avg_estimated: '30', avg_actual: '28' }];

@@ -17,9 +17,9 @@ const db = require('../models/db');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { MEMBERSHIP_TIER_SQL, resolveBillingLane } = require('./billing-lane');
-const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
+const { CUSTOMER_STAGES } = require('./customer-stages');
 const { excludeInternalTestCustomers } = require('./mrr-breakdown');
-const { PLAN_START_SQL } = require('./monthly-snapshot-buyer-columns');
+const { PLAN_START_SQL, PLAN_SOLD_SQL } = require('./monthly-snapshot-buyer-columns');
 const { CODE_LABELS } = require('./churn-pareto');
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -141,11 +141,11 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
   const normalized = rows.map((r) => {
     const live = isLivePlanMember(r);
     const rate = planRateOf(r);
-    const convDate = dateOnlyString(r.conversion_date);
-    const convYm = convDate ? convDate.slice(0, 7) : null;
+    const soldDate = dateOnlyString(r.plan_sold);
+    const soldYm = soldDate ? soldDate.slice(0, 7) : null;
     const exitYm = exitMonthOf(r);
     const lane = resolveBillingLane(r).mode || 'other';
-    return { rate, convYm, exitYm, live, lane };
+    return { rate, soldYm, exitYm, live, lane };
   }).filter((r) => r.rate > 0);
 
   const series = keys.map((key) => {
@@ -158,7 +158,7 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
     let lostCount = 0;
 
     for (const r of normalized) {
-      if (r.convYm === ym) {
+      if (r.soldYm === ym) {
         addedMonthly += r.rate;
         addedCount += 1;
       }
@@ -166,7 +166,7 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
         lostMonthly += r.rate;
         lostCount += 1;
       }
-      const startedByEnd = r.convYm != null && r.convYm <= ym;
+      const startedByEnd = r.soldYm != null && r.soldYm <= ym;
       const activeAtEnd = ym === currentYm
         ? r.live
         : startedByEnd && (r.live || (r.exitYm != null && r.exitYm > ym));
@@ -240,7 +240,7 @@ function planMemberRows(conn = db, extra = []) {
       'c.churned_at',
       'c.churn_reason_code',
       'c.deleted_at',
-      conn.raw(`${CONVERSION_DATE_SQL} as conversion_date`),
+      conn.raw(`${PLAN_SOLD_SQL} as plan_sold`),
       conn.raw(`${PLAN_START_SQL} as plan_start`),
       conn.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
       conn.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"),

@@ -4,13 +4,14 @@
  */
 const db = require('../models/db');
 const { chartWindow, inBucket } = require('./chart-window');
+const { visitRevenue, revenueOf } = require('./staff-revenue');
 
 const PAID_MINUTES = 'GREATEST(d.total_shift_minutes - COALESCE(d.unpaid_meal_minutes, 0), 0)';
 
 const daysWorked = (from, to) => db('time_entry_daily_summary as d').join('technicians as t', 't.id', 'd.technician_id')
   .whereBetween('d.work_date', [from, to])
   .select('t.id', 't.name', 'd.job_count as jobs', db.raw("to_char(d.work_date, 'YYYY-MM-DD') as day"),
-    db.raw(`${PAID_MINUTES}::float as paid`), db.raw('COALESCE(d.total_job_minutes, 0)::float as on_jobs'), db.raw('COALESCE(d.revenue_generated, 0)::float as revenue'));
+    db.raw(`${PAID_MINUTES}::float as paid`), db.raw('COALESCE(d.total_job_minutes, 0)::float as on_jobs'));
 
 const total = (rows, key) => rows.reduce((all, row) => all + row[key], 0);
 
@@ -24,12 +25,14 @@ function revenueAnHour(rows) {
 
 async function staffCharts(period, now = new Date()) {
   const { unit, unfinished, buckets } = chartWindow(period, now);
-  const rows = await daysWorked(buckets[0].start, buckets.at(-1).end);
+  const [from, to] = [buckets[0].start, buckets.at(-1).end];
+  const [days, earned] = await Promise.all([daysWorked(from, to), visitRevenue(from, to)]);
+  const rows = days.map((row) => ({ ...row, revenue: revenueOf(earned, row.id, row.day) }));
   return {
     period, unit, unfinished, techs: revenueAnHour(rows),
     buckets: buckets.map((bucket) => {
-      const days = inBucket(rows, bucket);
-      return { ...bucket, paidHours: total(days, 'paid') / 60, jobHours: total(days, 'on_jobs') / 60 };
+      const worked = inBucket(rows, bucket);
+      return { ...bucket, paidHours: total(worked, 'paid') / 60, jobHours: total(worked, 'on_jobs') / 60 };
     }),
   };
 }

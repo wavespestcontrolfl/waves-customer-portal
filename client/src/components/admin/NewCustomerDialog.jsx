@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 // The New customer form for phone and desktop. POST /admin/customers stores the customer.
+// A technician has the contact boxes and a note (owner 2026-12-26); the office's own boxes are not shown.
 import { useState } from "react";
 import { X } from "lucide-react";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
@@ -125,6 +126,27 @@ function TagFields({ form, set }) {
   );
 }
 
+// What the office alone chooses: the property's label, where the lead came from, the stage and the tags.
+function OfficeFields({ form, set, bind, stages }) {
+  return (
+    <>
+      <Field label="Property label" className={HALF}>
+        <Select {...bind("profileLabel")}>
+          {PROPERTY_LABEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select>
+      </Field>
+      {form.profileLabel === "__custom__" && <Field label="Custom property label" className={HALF}><Input {...bind("customProfileLabel")} /></Field>}
+      <Field label="Lead source" className={HALF}>
+        <Select {...bind("leadSource")}>{LEAD_SOURCE_OPTIONS.map((source) => <option key={source} value={source}>{words(source)}</option>)}</Select>
+      </Field>
+      <Field label="Pipeline stage" className={HALF}>
+        <Select {...bind("pipelineStage")}>{stages.map((stage) => <option key={stage.key} value={stage.key}>{stage.label}</option>)}</Select>
+      </Field>
+      <TagFields form={form} set={set} />
+    </>
+  );
+}
+
 // Closing a form that holds unsaved typing asks first. Mid-save it stays open: closing would
 // hide a refusal, or a customer who was just created.
 function useCloseQuestion({ form, saving, onClose }) {
@@ -140,7 +162,7 @@ function useCloseQuestion({ form, saving, onClose }) {
   return { close, closeQuestion };
 }
 
-export default function NewCustomerDialog({ onClose, onCreated, initialValues = null, stages }) {
+export default function NewCustomerDialog({ onClose, onCreated, initialValues = null, stages, technician = false }) {
   const density = useUiDensity();
   const [form, setForm] = useState(() => startingForm(initialValues));
   const [saving, setSaving] = useState(false);
@@ -181,7 +203,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
           <Field label="Last name"><Input {...bind("lastName")} autoComplete="family-name" /></Field>
           <Field label="Phone number" required className={HALF}><Input type="tel" {...bind("phone")} autoComplete="tel" /></Field>
           <Field label="Email address" className={HALF}><Input type="email" {...bind("email")} autoComplete="email" /></Field>
-          <Field label="Address" className="col-span-2">
+          <Field label="Address" required={technician} className="col-span-2">
             <AddressAutocomplete
               appearance="admin"
               className={inputStyles({ density })}
@@ -195,19 +217,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
           <Field label="City" className={HALF}><Input {...bind("city")} autoComplete="address-level2" /></Field>
           <Field label="State"><Input value={form.state} onChange={(e) => set("state", e.target.value.toUpperCase().slice(0, 2))} autoComplete="address-level1" /></Field>
           <Field label="ZIP"><Input inputMode="numeric" {...bind("zip")} autoComplete="postal-code" /></Field>
-          <Field label="Property label" className={HALF}>
-            <Select {...bind("profileLabel")}>
-              {PROPERTY_LABEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </Select>
-          </Field>
-          {form.profileLabel === "__custom__" && <Field label="Custom property label" className={HALF}><Input {...bind("customProfileLabel")} /></Field>}
-          <Field label="Lead source" className={HALF}>
-            <Select {...bind("leadSource")}>{LEAD_SOURCE_OPTIONS.map((source) => <option key={source} value={source}>{words(source)}</option>)}</Select>
-          </Field>
-          <Field label="Pipeline stage" className={HALF}>
-            <Select {...bind("pipelineStage")}>{stages.map((stage) => <option key={stage.key} value={stage.key}>{stage.label}</option>)}</Select>
-          </Field>
-          <TagFields form={form} set={set} />
+          {!technician && <OfficeFields form={form} set={set} bind={bind} stages={stages} />}
           <Field label="Notes" className="col-span-2"><Textarea rows={3} {...bind("notes")} /></Field>
         </DialogBody>
         {error && <ActionFeedback error className="mx-5 mb-3 shrink-0">{error}</ActionFeedback>}

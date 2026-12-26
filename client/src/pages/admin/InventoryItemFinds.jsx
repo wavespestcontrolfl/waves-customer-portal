@@ -122,9 +122,9 @@ export default function ItemFinds({ kind, name: typed, registration }) {
   const busy = Boolean(finds) && finds.status !== "done";
   return (
     <div className="grid gap-2">
-      {product && <Field label="Pack size" help="Stores show a price only for a known size"><Input value={size} maxLength={40} placeholder="78 oz" onChange={(e) => setSize(e.target.value)} /></Field>}
+      {product && <Field label="Pack size"><Input value={size} maxLength={40} placeholder="78 oz" onChange={(e) => setSize(e.target.value)} /></Field>}
       <Button variant="ghost" disabled={!name || busy} onClick={ask}>{busy ? "Looking…" : "Find pages and prices"}</Button>
-      {busy && <p role="status" className="m-0 text-ink-secondary">The office Mac is looking. This takes a minute or two.</p>}
+      {busy && <p role="status" className="m-0 text-ink-secondary">The office Mac is looking.</p>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       {finds?.status === "done" && <Finds kind={kind} finds={finds} />}
     </div>

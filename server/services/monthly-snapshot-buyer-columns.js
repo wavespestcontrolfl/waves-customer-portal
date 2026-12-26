@@ -150,6 +150,19 @@ const PLAN_START_SQL = `COALESCE(
     (SELECT MIN(pt.term_start) FROM annual_prepay_terms pt WHERE pt.customer_id = c.id)),
   c.member_since,
   (c.created_at AT TIME ZONE 'America/New_York')::date)`;
+// The day a customer took their plan: the day they became a customer, unless they were one already and then accepted a plan
+// estimate with no plan visit or prepaid term before it. The first visit alone is no proof of a sale: a plan older than the
+// portal has its first visit here years after it was sold.
+const PLAN_SOLD_SQL = `(SELECT CASE
+    WHEN sold.accepted > sold.joined AND (sold.first_visit IS NULL OR sold.first_visit >= sold.accepted) THEN sold.accepted
+    ELSE sold.joined END
+  FROM (SELECT COALESCE(c.member_since, (c.created_at AT TIME ZONE 'America/New_York')::date) AS joined,
+    (SELECT MIN((e.accepted_at AT TIME ZONE 'America/New_York')::date) FROM estimates e
+      WHERE e.customer_id = c.id AND e.status = 'accepted' AND e.monthly_total > 0) AS accepted,
+    LEAST(
+      (SELECT MIN(pv.scheduled_date) FROM scheduled_services pv
+        WHERE pv.customer_id = c.id AND (pv.is_recurring IS TRUE OR pv.recurring_parent_id IS NOT NULL OR pv.annual_prepay_term_id IS NOT NULL)),
+      (SELECT MIN(pt.term_start) FROM annual_prepay_terms pt WHERE pt.customer_id = c.id)) AS first_visit) sold)`;
 // The same one-time words the plan resolvers refuse (self-booking-plan-sync ONE_TIME_CATALOG_IDENTITY_RE), written without a
 // question mark because knex reads one as a binding.
 const ONE_TIME_VISIT_SQL = `COALESCE(sv.billing_type = 'one_time' OR (sv.id IS NULL
@@ -338,6 +351,7 @@ async function buyerColumns(db, { startDate, endDate, financials, pnl, officeAll
 module.exports = {
   PLAN_VISIT_SQL,
   PLAN_START_SQL,
+  PLAN_SOLD_SQL,
   timeAllowance,
   ownerForSnapshot,
   ownerFieldMinutes,

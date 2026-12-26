@@ -57,7 +57,7 @@ function normalizeJobCostSummary(summary) {
       count: toNumber(row.total_jobs) || 0,
       avgRevenue: toNumber(row.total_jobs) > 0 ? (toNumber(row.total_revenue) || 0) / toNumber(row.total_jobs) : 0,
       avgCost: toNumber(row.total_jobs) > 0 ? (toNumber(row.total_costs) || 0) / toNumber(row.total_jobs) : 0,
-      avgMargin: toNumber(row.avg_margin) || 0
+      avgMargin: toNumber(row.avg_margin)
     }
   }));
   return {
@@ -438,7 +438,7 @@ function EquipmentForm({
           {field("asset_tag", "Asset tag")}
           {field("status", "Status", "text", withCurrent(STATUSES, e.status))}
           {e.category !== "vehicle" && choice("assigned_vehicle_id", "Truck", truckOptions)}
-          {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" help="What this tool is, matching the checklist item it satisfies" className="min-w-0">
+          {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" className="min-w-0">
               <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}
@@ -804,10 +804,10 @@ function JobCostTab() {
                   Cost: {fmt(stats.avgCost)}
                 </span>{" "}
                 <span style={{
-            color: stats.avgMargin >= 50 ? EQ.strong : EQ.secondary,
+            color: stats.avgMargin == null || stats.avgMargin >= 50 ? EQ.strong : EQ.secondary,
             fontWeight: 500
           }} className="u-nums">
-                  {stats.avgMargin?.toFixed(1)}%
+                  {stats.avgMargin != null ? `${stats.avgMargin.toFixed(1)}%` : "—"}
                 </span>{" "}
               </div>{" "}
             </div>)}

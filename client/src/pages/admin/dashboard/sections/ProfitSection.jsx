@@ -44,6 +44,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       <KpiTile
         label="Revenue / Man-Hour"
         metricKey="revenue_per_man_hour"
+        historyKey="revenue_per_labor_hour"
         targets={kpiTargets}
         history={kpiHistory}
         value={f.rpmh != null ? fmtMoney(f.rpmh) : "—"}
@@ -62,6 +63,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       <KpiTile
         label="Tech Utilization"
         metricKey="tech_utilization"
+        historyKey="field_utilization"
         targets={kpiTargets}
         history={kpiHistory}
         value={f.utilization != null ? `${f.utilization}%` : "—"}
@@ -83,7 +85,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
   );
 }
 
-// financial.activeTechs counts active staff who can be sent on visits (GATE_SECOND_TECH_LOWS).
+// financial.activeTechs counts active staff who can be sent on visits.
 const LEADERBOARD_MIN_TECHS = 3;
 
 // PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after marketing and
