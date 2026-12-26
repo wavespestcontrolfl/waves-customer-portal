@@ -93,6 +93,12 @@ describe('a quote already made', () => {
       expect(savedFloorReplaySignals(estData).legacySealSpotPrice).toBe(false);
     }
     for (const estData of [after, legacy, snapshotOnly]) expect(reopened(estData)).toBe(700);
+    // Only the mapped rows kept the stamp: the estimate's own was dropped on a later save.
+    const rowsOnly = JSON.parse(JSON.stringify(legacy));
+    delete rowsOnly.result.pricingMetadata;
+    delete rowsOnly.result.lineItems;
+    expect(savedFloorReplaySignals(rowsOnly).legacySealSpotPrice).toBe(false);
+    expect(reopened(rowsOnly)).toBe(700);
   });
 
   test('a staff or technician revision keeps the price it was quoted at; sealing added to a quote takes today\'s', () => {
@@ -102,7 +108,13 @@ describe('a quote already made', () => {
     const technician = { operatorAdjustmentsAllowed: false };
     const [before, after] = [made(false), made(true)];
     const oldest = { result: { oneTime: { items: [{ name: 'Rodent Exclusion — Wire Mesh Points', price: 375 }] } } };
-    for (const kept of [before, unstamped(before), oldest]) {
+    const row = { component: 'wire_mesh_points', price: 375 };
+    const older = [
+      { result: { results: { oneTime: { items: [{ service: 'rodent_exclusion', ...row }] } } } },
+      { result: { oneTime: { specItems: [{ serviceKey: 'exclusion_v2', ...row }] } } },
+      { sendSnapshot: { pricingBundle: { oneTimeBreakdown: { items: [{ service: 'rodent_exclusion', label: 'Rodent Exclusion', amount: 375 }] } } } },
+    ];
+    for (const kept of [before, unstamped(before), oldest, ...older]) {
       expect(revised(kept, { legacySealSpotPrice: false })).toBe(375);
       expect(revised(kept, technician)).toBe(375);
     }
@@ -111,6 +123,12 @@ describe('a quote already made', () => {
     process.env.GATE_SEAL_SPOT_PRICE_175 = 'false';
     expect(revised(after)).toBe(700);
     expect(revised(after, technician)).toBe(700);
+  });
+
+  test('the staff form is told which price a saved quote is on', () => {
+    const { savedSealSpotPrice } = require('../services/pricing-engine/seal-spot-price');
+    const none = { engineInputs: { services: { flea: {} } } };
+    expect([made(false), unstamped(made(false)), made(true), none].map(savedSealSpotPrice)).toEqual([0, 0, 175, undefined]);
   });
 
   test('a quote with no sealing on it pins nothing before it is priced', () => {

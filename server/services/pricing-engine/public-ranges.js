@@ -158,7 +158,7 @@ function exclusionPricingV2PublicCopy(b, bundlePct, bundleFloor, fullFloorText) 
   const { standard: spot } = require('./seal-spot-price').sealSpotRates({ standard, advancedRoofHigh }, 1, { wholeHome: false });
   const pointText = spot === standard
     ? `standard point $${Math.round(standard)}, advanced/roof point $${Math.round(advancedRoofHigh)}, plus ${twoStoryPct}% on a two-story home`
-    : `spot repair $${spot} a point, roof point on a two-story home $${Math.round(twoStoryRoof)}`;
+    : `spot repair $${spot} a point, roof point on a two-story home $${Math.round(twoStoryRoof)}, tile roof points higher`;
   const exclusionNotes = `Scope set by inspection findings; components price per unit (${pointText}, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${fee} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or ${waiverText}. ${rodentBundleTerms}`;
   return { rodentBundleTerms, exclusionNotes };
 }

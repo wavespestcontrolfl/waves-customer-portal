@@ -2192,7 +2192,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
         } catch (_) { return false; }
       })(),
       // Live estimator feature flags (GATE_CAGE_TWO_SIZES, GATE_PALM_PRICING_V2, etc.), read LIVE (never from the stored result).
-      ...require('../config/feature-gates').lawnV2FeatureFlags(), priceRaiseAvailable: require('../services/pricing-engine/line-price-raises').isAdminPriceRaiseAvailable(req.techRole),
+      ...require('../config/feature-gates').lawnV2FeatureFlags(), priceRaiseAvailable: require('../services/pricing-engine/line-price-raises').isAdminPriceRaiseAvailable(req.techRole), sealSpotPrice: require('../services/pricing-engine/seal-spot-price').savedSealSpotPrice(estData),
       billByInvoice: !!estimate.bill_by_invoice,
       satelliteUrl: estimate.satellite_url,
       propertyId: estimate.property_id || null,

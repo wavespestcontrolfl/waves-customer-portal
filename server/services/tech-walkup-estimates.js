@@ -903,6 +903,7 @@ function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVe
     offerTiersAvailable: resolveOfferTiersAvailableForEditSource(estData),
     ...require('../config/feature-gates').lawnV2FeatureFlags(),
     priceRaiseAvailable,
+    sealSpotPrice: require('./pricing-engine/seal-spot-price').savedSealSpotPrice(estData),
     billByInvoice: false,
     satelliteUrl: estimate.satellite_url || null,
     inputs,

@@ -724,18 +724,22 @@ function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
 // Spot sealing at $175 a spot (new quotes only, owner 2026-12-25): a priced or input-only sealing quote with no stamp was made
 // before it and keeps its price.
 function savedLegacySealSpotPriceSignal(estData) {
-  const { flag } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const { flag, from } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const line = require('./estimate-result-container').storedRodentExclusionRows(estData).map((row) => row.legacySealSpotPrice).find((stamp) => typeof stamp === 'boolean');
+  if (from === 'priced' && line !== undefined) return { legacySealSpotPrice: line }; // the mapped rows are all that kept the stamp
   return { legacySealSpotPrice: flag ?? (storedRequestsExclusion(estData) ? true : undefined) };
 }
 
-const isSealingRow = (row) => /rodent.*exclusion|^exclusion$/i.test([row?.service, row?.key, row?.name, row?.label].find(Boolean) || '');
+const isSealingName = (row) => /^rodent exclusion/i.test(row?.name || row?.label || '');
 // The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
 function quotedSealRule(rawEstData) {
   const estData = normalizeStored(rawEstData);
   const { container } = readRuleStamp(estData, 'legacySealSpotPrice');
-  const rows = [].concat(container.lineItems || [], container.specItems || [], container.oneTime?.items || [], container.oneTime?.specItems || [],
-    estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items || []);
-  if (!rows.some(isSealingRow) && !storedRequestsExclusion(estData)) return {};
+  const { storedRodentExclusionRows } = require('./estimate-result-container');
+  const page = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items || [];
+  const named = [].concat(container.oneTime?.items || [], container.oneTime?.specItems || [], page).some(isSealingName);
+  const sold = named || storedRodentExclusionRows(estData).length > 0 || storedRodentExclusionRows({ lineItems: page }).length > 0;
+  if (!sold && !storedRequestsExclusion(estData)) return {};
   const { QUOTED_ON_OLD_SPOT_PRICE } = require('./pricing-engine/seal-spot-price');
   return { [QUOTED_ON_OLD_SPOT_PRICE]: savedLegacySealSpotPriceSignal(estData).legacySealSpotPrice ?? true };
 }

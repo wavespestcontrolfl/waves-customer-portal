@@ -1694,7 +1694,8 @@ export function roofStyleReset() {
 }
 
 // The flat price a spot repair charges per spot when the server sends one (owner 2026-12-25); a whole-home seal keeps the older rates.
-const spotRepairPrice = (form, sealSpotPrice) => (form.exclSealScope === "whole_home" ? null : sealSpotPrice);
+// A reopened quote shows the price it was made at.
+const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_home" ? null : saved?.sealSpotPrice ?? live);
 const exclusionStandardLabel = (spotPrice) => `Standard — $${spotPrice || 75}/pt`;
 
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
@@ -3537,7 +3538,7 @@ function EstimateToolViewV2({
           customerName: d.customerName || "",
           // The address the estimate was saved with, for the roof read's estimate link.
           address: seeded.address || "",
-          hasInputs: !!d.inputs,
+          hasInputs: !!d.inputs, sealSpotPrice: d.sealSpotPrice, // the saved quote's own spot price; 0 = the older rates
         });
         setMoveEstimate(d.moveEstimate ? { ...d.moveEstimate, estimateId: d.id } : null);
         setAddressUnverified(d.addressUnverified && d.addressUnverified.reason ? d.addressUnverified : null);
@@ -4567,7 +4568,7 @@ function EstimateToolViewV2({
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(null); const spotPrice = spotRepairPrice(form, sealSpotPrice);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(null); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
   // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
   // Only an explicit false hides the option; an older server or a failed read keeps it, and a
   // reopened estimate that already carries bahia still shows it.

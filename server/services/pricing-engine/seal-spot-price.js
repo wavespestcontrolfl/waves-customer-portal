@@ -27,4 +27,10 @@ function sealSpotRates(points, roofFactor, { wholeHome, legacy = !gateLive() }) 
   return { standard: SEAL_SPOT_PRICE, roofHigh: Math.max(SEAL_SPOT_PRICE, roofHigh) };
 }
 
-module.exports = { SEAL_SPOT_PRICE, QUOTED_ON_OLD_SPOT_PRICE, legacySealSpotPrice, sealSpotRates };
+// What the staff form shows for a saved quote's spots: the flat price it was made at, 0 for the older rates, undefined with no sealing on it.
+function savedSealSpotPrice(estimateData) {
+  const legacy = require('../estimate-floor-signal-replay').quotedSealRule(estimateData)[QUOTED_ON_OLD_SPOT_PRICE];
+  return legacy === undefined ? undefined : Number(!legacy) * SEAL_SPOT_PRICE;
+}
+
+module.exports = { SEAL_SPOT_PRICE, QUOTED_ON_OLD_SPOT_PRICE, legacySealSpotPrice, sealSpotRates, savedSealSpotPrice };
