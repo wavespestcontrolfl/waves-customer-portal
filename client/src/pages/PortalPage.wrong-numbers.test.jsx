@@ -66,7 +66,7 @@ describe('YTD totals net of partial refunds', () => {
     render(<BillingTab customer={customer} />);
 
     expect(await screen.findByText('−$40.00 refunded')).toBeInTheDocument();
-    expect(screen.getAllByText('$60.00').length).toBeGreaterThan(0);
+    expect(screen.getByText(new RegExp(`\\$60\\.00 paid in ${THIS_YEAR}`))).toBeInTheDocument();
   });
 });
 
