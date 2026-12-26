@@ -105,6 +105,8 @@ hidden internal anchor; new residential offers expose Enhanced 9x and Premium
 
 **One lawn price lane (new quotes only, owner 2026-11-26):** a `bermuda` or `zoysia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so the three grasses quote one price. `bahia` keeps its own rows. Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). The `bermuda` and `zoysia` tables stay for those quotes.
 
+**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + 20 minutes on site + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
+
 **St. Augustine shade handling (PROTOCOL ONLY — not a pricing input):** sun/shade
 affects the agronomic protocol (nitrogen rate / product selection) but NOT price —
 every lawn prices on its track's full-sun material budget. Do not re-wire shade
@@ -294,6 +296,8 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 | ACRE | $102 | $90 |
 
 **Visits/yr:** seasonal9 = 9 · monthly12 = 12
+
+**Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping) at 1,500 sq ft a gallon, rounded up to a whole gallon; a gallon is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz, about $6.59. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
 
 **Pressure factors (add % to base):** trees heavy +15%, trees moderate +5%, complexity complex +10%, complexity moderate +5%, pool +5%, nearWater +10%, irrigation +8%, lot acre +15%, lot half +5%.
 

@@ -264,8 +264,6 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
         warnings: trench[key].warnings.map((w) => w.replace('long retreatment warranty', 'long repair-and-retreat warranty')),
       });
     }
-    expect(constants.MOSQUITO.productCosts.bifenthrinOz).toBeCloseTo(30.9 / 128, 10);
-    expect(constants.MOSQUITO.productCostCatalog.bifenthrinOz.catalogProductName).toBe('LESCO Crosscheck Plus');
   });
 
   test('the Talak values it rewrites from are exactly what production held on 2026-11-18', () => {
@@ -1541,17 +1539,6 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       await migration.up(fakeKnex(db));
       expect(db.products_catalog[0]).toMatchObject({ best_price: 30.9, best_vendor_pricing_id: 'v1', needs_pricing: false, best_price_status: 'current' });
       expect(await linkedQuotes(db)).toEqual([743, 743]);
-    });
-
-    test('through the bridge: held, the stale price stays out of the mosquito bifenthrin cost too (code 30.90 / 128)', async () => {
-      const db = heldWorld();
-      expect((await syncLinked(db)).consts.MOSQUITO.productCosts.bifenthrinOz).toBeCloseTo(58.42 / 128, 4);
-      await migration.up(fakeKnex(db));
-      expect((await syncLinked(db)).consts.MOSQUITO.productCosts.bifenthrinOz).toBeCloseTo(30.9 / 128, 4);
-      // Step P's own fix reaches the mosquito cost through the catalog: 30.90 / 128 from the row itself.
-      const fixed = world();
-      await migration.up(fakeKnex(fixed));
-      expect((await syncLinked(fixed)).consts.MOSQUITO.productCosts.bifenthrinOz).toBeCloseTo(30.9 / 128, 4);
     });
 
     test('rows already on Crosscheck are left alone and get no record', async () => {
