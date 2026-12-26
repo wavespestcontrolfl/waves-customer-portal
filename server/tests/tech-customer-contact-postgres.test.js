@@ -165,6 +165,18 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual(refusal);
   });
 
+  test('two homes count when the first one carries no account id of its own', async () => {
+    const mine = await customer({ account_id: null, active: true });
+    made.accounts.push(mine.id);
+    await db('customer_accounts').insert({ id: mine.id, first_name: 'Synthetic' });
+    const second = await customer({ account_id: mine.id, active: true, address_line1: '2 Test Way' });
+    for (const home of [mine, second]) {
+      await onRoute(home);
+      expect((await put(`/${home.id}/contact`, { phone: number() })).body.error).toMatch(/more than one home/);
+      expect((await stored(home.id)).phone).toBe(home.phone);
+    }
+  });
+
   test('a phone is not saved while a second home is being added', async () => {
     const accountId = randomUUID();
     made.accounts.push(accountId);

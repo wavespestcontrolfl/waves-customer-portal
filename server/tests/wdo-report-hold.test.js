@@ -246,7 +246,7 @@ function buildApp() {
   app.use(express.json());
   app.use('/admin/projects', projectsRouter);
   app.use((err, _req, res, _next) => {
-    res.status(err.status || 500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message, code: err.code });
   });
   return app;
 }
@@ -890,6 +890,12 @@ describe('a technician sends the report for their own visit', () => {
     const res = await sendAs(project(), 'send', { expected_hold: 'held' });
     expect(res.status).toBe(status);
     expect(res.body.code).toBe(code);
+    expectNothingSent();
+  });
+
+  test('a customer who leaves the route while the report is being built gets nothing from them', async () => {
+    require('../services/pdf/wdo-report-pdf').buildWdoReportPDFBuffer.mockImplementationOnce(async () => { visits = []; return Buffer.from('%PDF-1.4'); });
+    expect(await sendAs(mine())).toMatchObject({ status: 403, body: { code: 'not_on_route' } });
     expectNothingSent();
   });
 

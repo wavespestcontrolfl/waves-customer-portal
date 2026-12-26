@@ -876,7 +876,7 @@ function assertTechVoidUnmoved(locked, judged, current) {
 // The bar (`expected`) and a technician, inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to
 // commit, so no other writer can change it), assert the card's version or the judged owner on the locked row, then run the
 // PaymentIntent triage. The Stripe cancel and the void's UPDATE therefore see the same invoice.
-async function voidLockAndTriage(trx, { current, expected, billingTech }) {
+async function voidLockAndTriage(trx, { current, expected, billingTech, session }) {
   const { id, stripe_payment_intent_id: piId } = current;
   const judged = await holdTechVoidOwner(trx, billingTech, id);
   if (!expected && !judged) return;
@@ -890,6 +890,21 @@ async function voidLockAndTriage(trx, { current, expected, billingTech }) {
   await assertVoidChargeFence(trx, id, expected || billingTech);
   await assertVoidNoPaymentPlan(trx, id, expected);
   await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx });
+  session.canceled = piId;
+}
+// The void's transaction. When voidLockAndTriage canceled the payment session and a later step rolls the void back, the
+// cancel stands, so the other invoices of a combined session are unbound again here, as the page's void leaves them.
+async function inVoidTransaction(current, run) {
+  const session = { canceled: null };
+  try {
+    await db.transaction((trx) => run(trx, session));
+  } catch (err) {
+    if (session.canceled) {
+      await require("./pay-combined").clearPaymentIntentStamps(db, session.canceled, { keepInvoiceIds: [String(current.id)] })
+        .catch((clearErr) => logger.error(`[invoice] canceled payment session of ${current.id} still stamped on its other invoices: ${clearErr.message}`));
+    }
+    throw err;
+  }
 }
 function applyVoidExpected(q, expected) {
   if (!expected) return q;
@@ -12176,7 +12191,7 @@ const InvoiceService = {
     // can never run twice for one invoice.
     let invoice = null;
     let clearedWdoHoldProjectIds = [];
-    await db.transaction(async (trx) => {
+    await inVoidTransaction(current, async (trx, session) => {
       // A stamped dues invoice's void removes the month's coverage: commit
       // under the dues-month lock (first lock of this transaction).
       const lockedDues = await lockMembershipDuesMonthOfInvoice(trx, current);
@@ -12220,7 +12235,7 @@ const InvoiceService = {
       if (requireUnsettled) {
         await assertInvoiceGenuinelyUnsettledLocked(trx, id);
       }
-      await voidLockAndTriage(trx, { current, expected, billingTech });
+      await voidLockAndTriage(trx, { current, expected, billingTech, session });
       const [updated] = await applyVoidExpected(trx("invoices").where({ id, status: current.status }), expected)
         .update({ status: "void", send_claim_token: null, updated_at: new Date() })
         .returning("*");

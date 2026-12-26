@@ -234,6 +234,17 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(session[1]).not.toHaveBeenCalled();
     expect(await bells()).toEqual([]);
 
+    // Refused after the session was canceled: the void rolls back, and the session's other invoice is freed of it.
+    const shared = paySession();
+    const backedOut = await invoiceFor(mockTech.id, shared);
+    const sibling = await invoiceFor(mockTech.id, shared);
+    const late = jest.spyOn(require('../services/project-report-hold'), 'reconcileWdoReportHoldOnInvoiceVoid').mockRejectedValueOnce(new Error('Cannot void this invoice yet'));
+    try { expect((await voidIt(backedOut.id)).status).toBe(409); } finally { late.mockRestore(); }
+    expect(await statusOf(backedOut.id)).toBe('sent');
+    expect(session[1]).toHaveBeenCalledTimes(1);
+    expect((await trx('invoices').where({ id: sibling.id }).first()).stripe_payment_intent_id).toBeNull();
+    session[1].mockClear();
+
     // The customer's own invoice still voids, and its open payment session is closed.
     const own = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
     expect((await voidIt(own.id)).status).toBe(200);

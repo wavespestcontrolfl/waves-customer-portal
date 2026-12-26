@@ -57,9 +57,10 @@ async function tellAdmins(req, { before, after }) {
   }
 }
 
-// More than one home: another active profile on the account, or two active homes on this one.
+// More than one home: another active profile on the account (a profile without an account id is its own account, as
+// customer-account-ownership.js reads it), or two active homes on this one.
 async function hasMoreThanOneHome(trx, { id, account_id: accountId }) {
-  if (accountId && await trx('customers').where({ account_id: accountId, active: true }).whereNull('deleted_at').whereNot({ id }).first('id')) return true;
+  if (await trx('customers').whereRaw('COALESCE(account_id, id) = ?', [accountId || id]).where({ active: true }).whereNull('deleted_at').whereNot({ id }).first('id')) return true;
   return (await trx('customer_properties').where({ customer_id: id, active: true }).limit(2).select('id')).length > 1;
 }
 

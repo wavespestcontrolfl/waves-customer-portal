@@ -426,6 +426,10 @@ async function requireProjectAccess(req, res, project) {
 
 // Sending the report. Releasing one that is held until its invoice is paid is a billing choice, so it stays with the office.
 // Reading and editing last; a technician sends only while the customer is on their route (a visit finished this week counts).
+async function assertCustomerOnRoute(req, project) {
+  if (isAdmin(req) || await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return;
+  throw Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
+}
 async function requireProjectSendAccess(req, res, project) {
   if (!(await requireProjectAccess(req, res, project))) return false;
   if (isAdmin(req)) return true;
@@ -433,9 +437,8 @@ async function requireProjectSendAccess(req, res, project) {
     res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
     return false;
   }
-  if (await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return true;
-  res.status(403).json({ error: 'This customer is not on your route now. Ask the office to send the report.', code: 'not_on_route' });
-  return false;
+  await assertCustomerOnRoute(req, project);
+  return true;
 }
 
 function detectedImageMime(buffer) {
@@ -4146,15 +4149,13 @@ router.post('/:id/send', async (req, res, next) => {
 
     const channels = {};
 
-    // Ownership recheck + LEASE RENEWAL immediately before the external
-    // sends: the token fences every DB write, but a stalled request that
-    // resumes after a takeover could otherwise still EMAIL — and resend keys
-    // don't collide across owners, so the provider wouldn't dedupe the pair.
-    // Re-stamping updated_at here restarts the 10-minute takeover window at
-    // the moment delivery begins, so the build phase (PDF render, archive)
-    // can no longer eat the lease out from under the provider calls.
-    const stillOwned = await db('projects')
-      .where({ id: project.id, delivery_claim_token: sendClaimToken })
+    await assertCustomerOnRoute(req, project);
+    // Ownership recheck + LEASE RENEWAL immediately before the external sends: the token fences every DB write, but a
+    // stalled request that resumes after a takeover could otherwise still EMAIL — and resend keys don't collide
+    // across owners, so the provider wouldn't dedupe the pair. Re-stamping updated_at here restarts the 10-minute
+    // takeover window at the moment delivery begins, so the build phase (PDF render, archive) can no longer eat the
+    // lease out from under the provider calls.
+    const stillOwned = await db('projects').where({ id: project.id, delivery_claim_token: sendClaimToken })
       .update({ updated_at: db.fn.now() });
     if (!stillOwned) {
       logger.error(`[projects] send superseded before delivery for ${project.id} — claim taken over; nothing emailed by this request`);
