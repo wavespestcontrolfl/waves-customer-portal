@@ -8155,8 +8155,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true.
-      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(),
+      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true. GATE_TECH_CANCEL_VISITS: the same for Cancel appointment.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(), techCancelVisits: require('../config/feature-gates').techCancelVisitsLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),

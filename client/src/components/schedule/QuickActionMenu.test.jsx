@@ -90,6 +90,14 @@ describe('QuickActionMenu rows', () => {
     expect(rowNames()).toEqual(['Close', ...CODES]);
   });
 
+  it('technician login with cancelling on: Cancel appointment too, on an open stop only', () => {
+    renderMenu({ office: false, canCancel: true });
+    expect(rowNames()).toEqual(['Close', ...CODES, 'Cancel appointment']);
+    cleanup();
+    renderMenu({ office: false, canCancel: true, service: { ...STOP, status: 'completed' } });
+    expect(rowNames()).not.toContain('Cancel appointment');
+  });
+
   it('technician login: En route from the compact card, with no reassignment', () => {
     const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onEnRoute: vi.fn(), onRefresh: vi.fn() };
     renderMenu({ office: false, dayActions });

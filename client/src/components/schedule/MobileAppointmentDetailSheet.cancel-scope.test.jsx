@@ -75,6 +75,15 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     expect(screen.queryByText('Apply changes to')).toBeNull();
   });
 
+  // Owner 2026-12-26: a technician cancels a visit or a plan on their route.
+  it('a technician who may cancel has the whole-plan choice, and it is sent', async () => {
+    render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} adminActions={false} canCancel onClose={() => {}} />);
+    fireEvent.click(screen.getByText('Cancel appointment'));
+    fireEvent.click(screen.getByLabelText('All appointments in series'));
+    fireEvent.click(screen.getByText('Confirm cancellations'));
+    await waitFor(() => expect(statusCall()).toMatchObject({ status: 'cancelled', scope: 'series', notifyCustomer: true }));
+  });
+
   // Opened over a Fast Complete sheet (which drops its own focus trap while
   // suspended) or a schedule row: the shared modal contract focuses the
   // named dialog itself before Tab advances to its first control.
