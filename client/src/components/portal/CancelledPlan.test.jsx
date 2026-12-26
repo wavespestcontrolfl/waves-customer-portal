@@ -45,7 +45,7 @@ describe('CancelledBanner', () => {
 describe('CancelledPlanPanel', () => {
   it('renders the cancelled state (no live plan cards) with one restart action', () => {
     render(<CancelledPlanPanel customer={customer} compact={false} styles={styles} navigate={vi.fn()} />);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("Jordan's plan");
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Your plan is cancelled');
     expect(screen.getByText(/ended on August 22, 2026/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restart my plan' })).toBeInTheDocument();
     expect(screen.getByText(/today.s rates/)).toBeInTheDocument();

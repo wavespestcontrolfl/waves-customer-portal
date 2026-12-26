@@ -377,14 +377,13 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     }
   });
 
-  it('shows Plan billing / Per application fallback when billing_mode is null and monthlyRate <= 0', async () => {
+  it('shows the after-each-application line when billing_mode is null and monthlyRate <= 0', async () => {
     const perAppCustomer = { ...baseCustomer, monthlyRate: 0 };
     api.getAutopay.mockResolvedValue({ state: 'disabled', billing_mode: null, non_monthly_billing: false });
 
     const dash = render(<DashboardTab customer={perAppCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Plan billing')).toBeInTheDocument();
-    expect(screen.getByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).toBeNull();
+    expect(await screen.findByText('Billed after each application')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).toBeNull();
     dash.unmount();
 
     render(<BillingTab customer={perAppCustomer} />);
@@ -469,7 +468,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     await waitFor(() => expect(api.getAutopay).toHaveBeenCalledTimes(2));
   });
 
-  it('MyPlanTab lifts Add to your plan above Included Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
+  it('MyPlanTab lifts Add to your plan above Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
     api.oneTapOffers
       .mockResolvedValueOnce({ offers: [PLAN_OFFER_RAW] })
       .mockResolvedValueOnce({ offers: [] });
@@ -477,7 +476,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
 
     render(<MyPlanTab customer={baseCustomer} refreshCustomer={refreshCustomer} />);
     const addHeading = await screen.findByText('You could add');
-    const includedHeading = await screen.findByText('Included Services');
+    const includedHeading = await screen.findByText('Services');
     expect(addHeading.compareDocumentPosition(includedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(screen.getByText('Add now, $84.00 per application'));

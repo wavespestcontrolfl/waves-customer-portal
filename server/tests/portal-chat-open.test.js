@@ -174,7 +174,7 @@ describe('gate on: the prompt and the tools', () => {
     const off = portalOpen.withOpen(live, { cancelFlow: false });
     expect(off).not.toMatch(/Away Mode|one service, when they have more|hold of up to six months/);
     expect(off).toContain('call escalate: the My Plan page cannot do that');
-    expect(off).toContain('Account Options on the My Plan page lets them cancel the whole plan');
+    expect(off).toContain('Cancel plan on the My Plan page lets them cancel the whole plan');
     expect(off).toContain('Never offer a discount, a pause, a hold or any option the page does not show.');
     expect(off.replace(/If the customer wants to cancel or pause[^\n]*\n/, '')).toBe(
       portalOpen.withOpen(live).replace(/If the customer wants to cancel or pause[^\n]*\n/, ''),
