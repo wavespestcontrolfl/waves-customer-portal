@@ -587,6 +587,17 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
 
 // What the fill could not settle. Each one holds Complete until the tech taps
 // it away or fixes the field it points at.
+// The talk-first sheet's failed read: one red line. Skip leaves the products to the technician.
+function FailedRead({ retrying, locked, onRetry, onSkip }) {
+  return (
+    <div className="tech-failed-read" role="group" aria-label="Note not read">
+      <p className="tech-visit-warning" role="alert">Couldn’t read the note</p>
+      <Button type="button" variant="primary" className="tech-visit-action" disabled={locked || retrying} onClick={onRetry}>Retry</Button>
+      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked || retrying} onClick={onSkip}>Skip</Button>
+    </div>
+  );
+}
+
 function ChecksSection({ checks, locked, onDismiss }) {
   if (!checks.length) return null;
   return (
@@ -654,10 +665,12 @@ export function VoiceFillMicBar({ voice, locked, onPendingChange }) {
 // Inside the form block: what the fill set (to confirm) and could not settle.
 export function VoiceFillReview({ voice, locked }) {
   if (!voice.enabled) return null;
+  const failed = voice.retry && voice.checks.find((check) => check.text === PRODUCT_READ_FAILED);
   return (
     <>
       <ConfirmSection confirms={voice.confirms} locked={locked} onConfirm={voice.confirm} />
-      <ChecksSection checks={voice.checks} locked={locked} onDismiss={voice.dismiss} />
+      {failed && <FailedRead retrying={voice.retrying} locked={locked} onRetry={voice.retry} onSkip={() => voice.dismiss(failed.id)} />}
+      <ChecksSection checks={failed ? voice.checks.filter((check) => check !== failed) : voice.checks} locked={locked} onDismiss={voice.dismiss} />
     </>
   );
 }

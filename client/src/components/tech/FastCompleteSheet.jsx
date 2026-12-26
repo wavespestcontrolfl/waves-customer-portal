@@ -2394,7 +2394,7 @@ function ReportFlowForm({
   const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode, false, lane), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
-  const { preReading, readNote, setReadNote, readProducts, onNoteBlur } = useNoteProductRead({
+  const { preReading, readNote, setReadNote, readProducts, noteVoice, onNoteBlur } = useNoteProductRead({
     talk, ctx, products, productVoice, note: form.note, writing, oneBreath, dictationPending, method: DEFAULT_METHOD, hasAmount,
   });
 
@@ -2660,7 +2660,7 @@ function ReportFlowForm({
       onFullForm={onFullForm}
       isMobile={isMobile}
       onAddProduct={(product, method) => { const picked = talk.pick(product); if (picked) products.applyFill(picked, {}); else addProduct(product, method); }}
-      productVoice={productVoice} talk={talk} pickCustomer={pickCustomer} onNoteBlur={onNoteBlur} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
+      productVoice={noteVoice} talk={talk} pickCustomer={pickCustomer} onNoteBlur={onNoteBlur} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}

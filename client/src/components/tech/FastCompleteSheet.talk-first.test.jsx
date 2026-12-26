@@ -258,3 +258,24 @@ test('taking the words back takes the answer back from the next sheet too', asyn
   await waitFor(() => expect(stop.answer).toBe('tech_home_no_answer'));
   expect(line('Customer').textContent).toContain("Home, didn't speak with them");
 });
+
+test('a note that could not be read is one red line: Retry reads it again, Skip leaves the products to the technician', async () => {
+  const working = makeRequest({ products: SPRAYS });
+  let down = true;
+  const request = async (path, options) => {
+    if (down && path.includes('/voice-fill/products')) throw new Error('offline');
+    return working(path, options);
+  };
+  const box = await open(request);
+  say(box, 'Sprayed Taurus and Crosscheck.');
+  expect(await screen.findByText('Couldn’t read the note')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
+  down = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  expect(screen.queryByText('Couldn’t read the note')).toBeNull();
+  down = true;
+  say(box, 'Sprayed Taurus and Crosscheck. Ants by the door.');
+  fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
+  expect(screen.queryByText('Couldn’t read the note')).toBeNull();
+});

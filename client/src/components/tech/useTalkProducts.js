@@ -73,5 +73,7 @@ export function useNoteProductRead({ talk, ctx, products, productVoice, note, wr
   };
   const enabled = talk.on && !!productVoice.read && !oneBreath.enabled && !preReading && !writing;
   const onBlur = useReadWhenSaid({ enabled, note, dictationPending, read: readProducts });
-  return { preReading, readNote, setReadNote, readProducts, onNoteBlur: talk.on ? onBlur : undefined };
+  // Talk-first shows a failed read with a Retry.
+  const noteVoice = talk.on ? { ...productVoice, retry: readProducts, retrying: preReading } : productVoice;
+  return { preReading, readNote, setReadNote, readProducts, noteVoice, onNoteBlur: talk.on ? onBlur : undefined };
 }
