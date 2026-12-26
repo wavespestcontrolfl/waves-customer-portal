@@ -12,6 +12,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
+import { ROACH_CATALOG, ROACH_VISITS } from './roach-visits';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -41,11 +42,14 @@ const LAWN_VISIT = {
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 // ?visit=reservice opens the free re-service instead.
+// ?visit=german | palmetto | followup | vehicle opens a cockroach visit.
+const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
 const RESERVICE = new URLSearchParams(window.location.search).get('visit') === 'reservice';
 const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
   serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
   ...(RESERVICE && { serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true }),
+  ...(ROACH_VISIT && { serviceType: ROACH_VISIT.serviceType, serviceKey: ROACH_VISIT.serviceKey }),
 };
 const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
 const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
@@ -127,6 +131,12 @@ async function socialClip({ method, body }) {
   if (method === 'DELETE') clip = null;
   return { clip };
 }
+if (ROACH_VISIT) {
+  Object.assign(EXACT_PREVIEW_ROUTES, {
+    [`/admin/dispatch/${PEST_ID}/default-products`]: ROACH_VISIT.defaults,
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
+  });
+}
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
@@ -175,7 +185,7 @@ function Preview() {
   }
   return (
     <FastCompleteSheet
-      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true }}
+      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false }) }}
       request={previewRequest}
       operatorId="preview-op"
       voiceFillEnabled
