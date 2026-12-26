@@ -1,9 +1,11 @@
 'use strict';
 // Turns a queued clip into a finished video (GATE_SOCIAL_VIDEOS): hear every word with its time, cut the pauses, draw
 // the headline, captions and logo. The words come from a paid listen (Gemini Transcribe, about a third of a cent a
-// minute). One video at a time on a server; `runEdits` is called when a clip arrives.
+// minute). One video at a time on a server; `runEdits` is called when a clip arrives or the office asks for a blur.
 //
-// Every finished video is `held`: nothing here says a video is fit to post.
+// Only a video whose check (check.js) came back with nothing is `ready`; any other is `held`. A blur starts over from
+// the stored cut and is checked again, so what is still in view holds it again.
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,7 +16,8 @@ const { STT_HINTS } = require('../../config/transcription-vocabulary');
 const { transcribeGeminiClip } = require('../llm/gemini-transcribe');
 const { downloadTo, uploadFrom, deleteObject } = require('../service-report/recap-transcode');
 const { planCut } = require('./cut');
-const { extractSound, joinParts, dress, coverOf } = require('./render');
+const { checkVideo } = require('./check');
+const { extractSound, joinParts, blurAreas, framesOf, dress, coverOf } = require('./render');
 
 // An edit this old died with its server (a deploy) and is taken up again, once.
 const STALE = '15 minutes';
@@ -47,23 +50,45 @@ async function hearWords(sound) {
   return heard.timedWords;
 }
 
-// Each stored file is named in `stored` before it is sent, so a failed edit can take back what it left.
-async function makeVideo(row, dir, stored) {
-  const file = (name) => path.join(dir, name);
+const customerOf = (row, knex) => knex('scheduled_services as visit').join('customers as c', 'c.id', 'visit.customer_id')
+  .where('visit.id', row.scheduled_service_id).first('c.first_name', 'c.last_name', 'c.address_line1');
+
+// The cut and its words, made from the clip once.
+async function cutClip(row, file) {
+  if (row.cut_key) {
+    await downloadTo(row.cut_key, file('cut.mp4'));
+    return { words: row.words, seconds: row.seconds };
+  }
   await downloadTo(row.clip_key, file('clip'));
   await extractSound(file('clip'), file('sound.mp3'));
   const { keep, words, seconds } = planCut(await hearWords(file('sound.mp3')));
   if (!words.length) throw new EditProblem('Nobody talks in this clip');
   await joinParts(file('clip'), keep, file('cut.mp4'));
-  await dress(file('cut.mp4'), { words, headline: row.headline }, file('video.mp4'));
+  return { words, seconds };
+}
+
+// Each stored file is named in `stored` before it is sent, so a failed edit can take back what it left.
+async function makeVideo(row, dir, stored, knex) {
+  const file = (name) => path.join(dir, name);
+  const { words, seconds } = await cutClip(row, file);
+  let shown = file('cut.mp4');
+  if (row.blurs.length) {
+    shown = file('blurred.mp4');
+    await blurAreas(file('cut.mp4'), row.blurs, shown);
+  }
+  const copy = row.said && { headline: row.headline, caption: row.caption, said: row.said };
+  const checked = await checkVideo({ frames: await framesOf(shown), words, customer: await customerOf(row, knex), copy });
+  if (!checked) throw new EditProblem('The privacy check did not run');
+  const { headline, caption, said, seen } = checked;
+  await dress(shown, { words, headline }, file('video.mp4'));
   await coverOf(file('video.mp4'), file('poster.jpg'));
-  const base = row.clip_key.replace(/\.\w+$/, `-${row.attempts}`);
-  const keys = { cut_key: `${base}-cut.mp4`, video_key: `${base}.mp4`, poster_key: `${base}.jpg` };
-  stored.push(...Object.values(keys));
-  await uploadFrom(keys.cut_key, file('cut.mp4'), 'video/mp4');
-  await uploadFrom(keys.video_key, file('video.mp4'), 'video/mp4');
-  await uploadFrom(keys.poster_key, file('poster.jpg'), 'image/jpeg');
-  return { keys, words, seconds };
+  const base = row.clip_key.replace(/\.\w+$/, `-${crypto.randomBytes(4).toString('hex')}`);
+  const made = { video_key: `${base}.mp4`, poster_key: `${base}.jpg`, ...(row.cut_key ? {} : { cut_key: `${base}-cut.mp4` }) };
+  stored.push(...Object.values(made));
+  if (made.cut_key) await uploadFrom(made.cut_key, file('cut.mp4'), 'video/mp4');
+  await uploadFrom(made.video_key, file('video.mp4'), 'video/mp4');
+  await uploadFrom(made.poster_key, file('poster.jpg'), 'image/jpeg');
+  return { made, change: { words: JSON.stringify(words), seconds, headline, caption, said: JSON.stringify(said) }, problems: [...seen, ...said] };
 }
 
 // Only this attempt may finish the row: it can have been taken off, or taken up again, meanwhile.
@@ -73,16 +98,15 @@ const finish = (knex, row, change) => knex('social_videos').where({ id: row.id, 
 async function editOne(row, knex) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'social-edit-'));
   const stored = [];
-  const takeBack = () => Promise.all(stored.map((key) => deleteObject(key).catch(() => {})));
+  const remove = (keys) => Promise.all(keys.filter(Boolean).map((key) => deleteObject(key).catch(() => {})));
   try {
-    const { keys, words, seconds } = await makeVideo(row, dir, stored);
-    const saved = await finish(knex, row, {
-      ...keys, words: JSON.stringify(words), seconds, status: 'held', problems: JSON.stringify([{ text: 'Not checked for private details' }]),
-    });
-    if (!saved) await takeBack();
+    const { made, change, problems } = await makeVideo(row, dir, stored, knex);
+    const saved = await finish(knex, row, { ...made, ...change, status: problems.length ? 'held' : 'ready', problems: JSON.stringify(problems) });
+    // The video this one replaces, or this one when the clip was taken off meanwhile.
+    await remove(saved ? [row.video_key, row.poster_key] : stored);
   } catch (err) {
     if (!(err instanceof EditProblem)) logger.error(`[social-videos] edit of ${row.id} failed: ${err.message}`);
-    await takeBack();
+    await remove(stored);
     const text = err instanceof EditProblem ? err.message : NOT_MADE;
     await finish(knex, row, { status: 'failed', problems: JSON.stringify([{ text }]) });
   } finally {
@@ -120,4 +144,19 @@ function runEdits(knex = db) {
   return running;
 }
 
-module.exports = { runEdits };
+// Blurs everything the check found in view, and has the video made and checked again.
+async function blurProblems(id, knex = db) {
+  const asked = await knex.transaction(async (trx) => {
+    const row = await trx('social_videos').where({ id, status: 'held' }).forUpdate().first('blurs', 'problems');
+    const seen = (row?.problems || []).filter((problem) => problem.box).map(({ at, until, box }) => ({ at, until, box }));
+    if (!seen.length) return false;
+    await trx('social_videos').where({ id }).update({
+      blurs: JSON.stringify([...row.blurs, ...seen]), status: 'queued', attempts: 0, problems: '[]', updated_at: trx.fn.now(),
+    });
+    return true;
+  });
+  if (asked) runEdits(knex);
+  return asked;
+}
+
+module.exports = { runEdits, blurProblems };
