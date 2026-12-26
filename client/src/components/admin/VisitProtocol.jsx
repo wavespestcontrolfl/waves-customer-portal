@@ -93,14 +93,26 @@ function SopSheet({ procedure, products, onJobTab, onClose, D }) {
   </StopSheet>;
 }
 
-// `action`: the stop's own button beside the first SOP. `reference`: what a technician may want to look up, above the buttons.
+const FERTILIZER = 'Fertilizer safety: ';
+// Every service's safety lines, each once.
+const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) => [
+  ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
+  ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
+]))];
+
+// Safety stands open on the stop; the steps are behind SOP. `action`: the stop's own button beside the first SOP. `reference`: what a technician may want to look up, above the buttons.
 export default function VisitProtocol({ card, D, action = null, reference = null }) {
   const [sheet, setSheet] = useState(null);
   const addons = card.protocol.addons;
   const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons];
   const products = Array.isArray(card.products) ? card.products : [];
   const onJobTab = (row) => isOnJobTab(card, row);
+  const safety = safetyLines(lines.map((line) => line.procedure));
   return <div style={{ fontSize: 16, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
+    {safety.length > 0 && <section aria-label="Safety">
+      <h3 style={headingStyle}>Safety</h3>
+      <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14 }}>{safety.map((rule) => <li key={rule} style={{ marginBottom: 6 }}>{rule}</li>)}</ul>
+    </section>}
     {lines.map((line, i) => <section key={i} style={{ paddingBottom: 20 }}>
       {addons.length > 0 && <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>}
       {!line.procedure && line.note && <p>{line.note}</p>}

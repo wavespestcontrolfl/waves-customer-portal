@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
 import { keepExtrasOpen } from './openExtrasInTests';
+import { keepVisitRates } from '../../lib/visit-rates';
 
 keepExtrasOpen();
 
@@ -914,6 +915,16 @@ describe('products', () => {
     const sent = completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
     // The rate it was figured from is on the record (annual-limit checks sum it), in its base unit.
     expect(sent).toMatchObject({ applicationMethod: 'broadcast_spray', totalAmount: 10, amountUnit: 'fl_oz', areaValue: 5000, areaUnit: 'sqft', rate: 2, rateUnit: 'fl_oz' });
+  });
+
+  test('a product added by hand is figured from the rate it was mixed at on this visit, before the catalog rate', async () => {
+    keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'High', amount: 3, unit: 'fl oz', per: '1000', carrier: 2 } }, true);
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
+    await addProductByName('Talak 7.9%');
+    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('15');
+    await analyze();
+    await submit();
+    expect(completeCalls()[0].body.products.find((p) => p.productId === P_TALAK)).toMatchObject({ totalAmount: 15, rate: 3, rateUnit: 'fl_oz' });
   });
 
   test('a granular product is figured in its dry unit, and a small liquid dose in fl oz', async () => {

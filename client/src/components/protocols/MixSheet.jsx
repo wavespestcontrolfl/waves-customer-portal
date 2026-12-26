@@ -140,7 +140,7 @@ function useMixRate({ product, use, chosen, sizes }) {
 }
 
 const ADD_TO = { gallons: "Add to tank", sqft: "Spread" };
-const addTitle = (use, size) => (use.sprayer ? `Add to ${SPRAYERS[use.sprayer]}` : ADD_TO[size] || "Use");
+const addTitle = (use, size) => (use.sprayer ? `Add to ${SPRAYERS.find(([gallons]) => gallons === use.sprayer)[1]}` : ADD_TO[size] || "Use");
 
 // What to add, and what it covers.
 function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whole, carrier, labelWater }) {

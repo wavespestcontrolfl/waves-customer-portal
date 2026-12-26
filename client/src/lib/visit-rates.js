@@ -65,3 +65,14 @@ export function atVisitRate(planned, visitId, productId) {
     ...(Number(planned.amount) > 0 && { amount: Math.round(planned.amount * share * 1000) / 1000 }),
   };
 }
+
+const GRAMS = { g: 1, oz: 28.3495, lb: 453.592 };
+/** The rate this visit mixed a product at, in a finish screen row's own unit ("g/gal", or "oz" per 1,000 sq ft), or null. */
+export function visitRateIn(visitId, productId, rateUnit) {
+  const [base, per] = unitKey(rateUnit).split('/');
+  const kept = per === 'gal' ? visitGallonRate(visitId, productId) : visitRate(visitId, productId);
+  if (!kept || (per !== 'gal' && kept.per !== '1000') || (per && !/^gal$|^1000/.test(per))) return null;
+  if (kept.unit === base) return Number(kept.amount);
+  const share = GRAMS[kept.unit] / GRAMS[base];
+  return share > 0 ? Math.round(kept.amount * share * 10000) / 10000 : null;
+}

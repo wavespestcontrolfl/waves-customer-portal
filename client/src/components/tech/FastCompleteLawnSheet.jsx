@@ -102,7 +102,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
-import { atVisitRate } from '../../lib/visit-rates';
+import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -875,6 +875,7 @@ function productRow(product, { planned: plan = null, added = false, weedGroup = 
   return {
     product,
     productId: product.id,
+    visitId,
     name: product.name,
     added,
     planned: !!planned,
@@ -995,7 +996,8 @@ function figuringRate(row) {
   // none falls back to the catalog's. A unit the row cannot express still figures nothing.
   const program = (row.spotRule || row.sodSwap) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
   const source = program || resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
-  const rate = Number(source?.rate);
+  // The rate it was mixed at on this visit comes before the catalog's, for a product the plan does not have too.
+  const rate = visitRateIn(row.visitId, row.productId, source?.rateUnit) || Number(source?.rate);
   const rateUnit = String(source?.rateUnit || '').trim();
   if (!(rate > 0) || !rateUnit || isPerBasisUnit(rateUnit) || isMlUnit(rateUnit)) return null;
   // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;

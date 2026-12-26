@@ -34,7 +34,7 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
-import { atVisitRate } from '../../lib/visit-rates';
+import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -107,6 +107,7 @@ function productRow(product, { last = null, added = false, ctx }) {
   return withAreaSeed(inUsageUnit({
     product,
     productId: product.id,
+    visitId: ctx.visit?.id,
     name: product.name,
     added,
     active: false,
@@ -155,8 +156,12 @@ const needsSqft = (ctx, row) => methodChoice(ctx, row.method)?.requiresSqft === 
 // /complete would refuse (or one in mL) leaves the row without a rate. An
 // added product has a rate only in its label's own unit and only what the tech
 // types. A rate is never required: it is sent when it is above zero with a unit.
+// First of all, the rate it was mixed at on this visit.
+const mixedRate = (row, resolved, mixed) => ({ rate: row.rateInput ?? String(mixed), rateUnit: resolved.rateUnit, max: prefillRateCeiling(resolved, row.product), from: '' });
 function rowRate(row) {
   const resolved = resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
+  const mixed = visitRateIn(row.visitId, row.productId, resolved.rateUnit);
+  if (mixed) return mixedRate(row, resolved, mixed);
   const labelUnit = String(row.product?.default_unit || row.product?.rate_unit || '').trim();
   const labelRate = !(row.added && !labelUnit);
   const last = row.lastRate && row.lastRate.method === row.method && isSendableRateUnit(row.lastRate.rateUnit) ? row.lastRate : null;

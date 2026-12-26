@@ -370,3 +370,11 @@ it("records the water typed on a visit with the rate, and opens with both again"
   expect(rows("Add to tank")).toContain("CoversAt 5 gal per 1,000 sq ft800 sq ft");
   expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });
+
+it("names the one sprayer a product goes in", async () => {
+  const gentrol = { id: "q", name: "Gentrol Q", useSiteRates: [rate("r", "Cracks", "pest", { sprayer: "1" })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [...PRODUCTS, gentrol] });
+  await open(["pest"]);
+  choose("Product", "Gentrol Q");
+  expect(rows("Add to 1 gallon B&G")[0]).toBe("Gentrol Q0.5 fl oz");
+});

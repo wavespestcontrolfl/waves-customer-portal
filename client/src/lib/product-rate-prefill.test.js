@@ -142,10 +142,10 @@ it('a per-1,000 rate opens in the unit it is written in, whatever the display un
 
 it('starts a row at the strength mixed on the visit, then the card\'s tank rate up to the label\'s top, then the catalog', () => {
   const gallon = { rate: 10, rateUnit: 'g/gal', labelMaxRate: 30 };
-  expect(startRateOf(gallon, { slid: { amount: 30, unit: 'g' }, cardRate: 20 })).toBe(30);
-  expect(startRateOf(gallon, { slid: { amount: 2, unit: 'fl_oz' }, cardRate: 20 })).toBe(20);
-  expect(startRateOf(gallon, { slid: null, cardRate: 40 })).toBe(10);
-  expect(startRateOf(gallon, { slid: null, cardRate: '' })).toBe('');
-  expect(startRateOf(gallon, { slid: null })).toBe(10);
-  expect(startRateOf({ ...gallon, rateUnit: 'oz' }, { slid: null, cardRate: 20 })).toBe(10);
+  expect(startRateOf(gallon, { mixed: 30, cardRate: 20 })).toBe(30);
+  expect(startRateOf(gallon, { mixed: null, cardRate: 20 })).toBe(20);
+  expect(startRateOf(gallon, { mixed: null, cardRate: 40 })).toBe(10);
+  expect(startRateOf(gallon, { mixed: null, cardRate: '' })).toBe('');
+  expect(startRateOf(gallon, { mixed: null })).toBe(10);
+  expect(startRateOf({ ...gallon, rateUnit: 'oz' }, { mixed: null, cardRate: 20 })).toBe(10);
 });

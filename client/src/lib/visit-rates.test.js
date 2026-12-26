@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it } from "vitest";
-import { atVisitRate, keepVisitRates, visitGallonRate, visitRate } from "./visit-rates";
+import { atVisitRate, keepVisitRates, visitGallonRate, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
 import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
@@ -48,4 +48,16 @@ it("puts a lawn plan item at the slider's rate, its amount and water too", () =>
   keepVisitRates("v1", { a: { label: "High", amount: 0.2938, unit: "oz", per: "1000", carrier: 4 } }, true);
   expect(atVisitRate(arena, "v1", "a")).toMatchObject({ ratePer1000: 0.2938, carrierGalPer1000: 4, amount: 0.588 });
   expect(atVisitRate({ ...arena, rateUnit: "g" }, "v1", "a").ratePer1000).toBe(0.2203);
+});
+
+it("answers in a finish row's own unit: per gallon, or per 1,000 sq ft with grams and ounces read alike", () => {
+  keepVisitRates("v1", { a: { amount: 6.2, unit: "g", per: "1000", carrier: 2 }, g: high }, true);
+  expect(visitRateIn("v1", "a", "oz")).toBe(0.2187);
+  expect(visitRateIn("v1", "a", "oz/1000sf")).toBe(0.2187);
+  expect(visitRateIn("v1", "a", "g/gal")).toBe(3.1);
+  expect(visitRateIn("v1", "a", "fl_oz")).toBeNull();
+  expect(visitRateIn("v1", "a", "oz/acre")).toBeNull();
+  expect(visitRateIn("v1", "g", "fl oz/gal")).toBe(5.2);
+  expect(visitRateIn("v1", "g", "fl_oz")).toBeNull();
+  expect(visitRateIn("v1", "z", "oz")).toBeNull();
 });

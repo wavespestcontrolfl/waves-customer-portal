@@ -119,7 +119,7 @@ import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose"
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
-import { visitGallonRate } from "../../lib/visit-rates";
+import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
@@ -17146,7 +17146,7 @@ export function CompletionPanel({
     // identically (codex P1 r6).
     const prefill = resolveRatePrefill(ratedProduct, { applicationMethod, serviceLine: serviceLineFromType(rowType), band });
     const { rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit } = prefill;
-    const prefillRate = startRateOf(prefill, { slid: visitGallonRate(service.id, product.id), cardRate: startRate });
+    const prefillRate = startRateOf(prefill, { mixed: visitRateIn(service.id, product.id, prefillRateUnit), cardRate: startRate });
     // Lawn broadcast/granular products treat the whole measured lawn: start
     // the Sq ft field at the turf profile's treatable area and derive Total =
     // rate × area / 1,000 in the rate's own unit. Both stay editable; a

@@ -216,7 +216,7 @@ it('lists a tree & shrub product by name and place, with its warning but not its
   expect(screen.getByText('Leaf-feeding caterpillars')).toBeVisible();
   expect(screen.getByText(/Label rate not yet verified/)).toBeVisible();
   expect(screen.getByText('Do not spray blooms.')).toBeVisible();
-  expect(screen.getByText('Wear gloves.')).toBeVisible();
+  expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Wear gloves.')).toBeVisible();
   expect(screen.queryByText(/fl oz|tsp/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Mix size')).not.toBeInTheDocument();
   cleanup();
@@ -233,4 +233,13 @@ it('keeps the mix size picker for a per-gallon product left on the tab', () => {
   expect(screen.getByText('1.6 fl oz')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
   expect(screen.getByText('44 fl oz')).toBeVisible();
+});
+
+it('keeps every service\'s safety lines on the stop itself, each once', () => {
+  const sign = 'Post the notice sign.';
+  const flea = { ...procedure, safety: ['Cover fish tanks.', sign] };
+  const lawn = { ...procedure, visitNotes: ['Spreader visit.', 'Fertilizer safety: Use the deflector shield. Keep a 10 ft band from water.'] };
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: flea, addons: [{ name: 'Lawn', procedure: lawn }, { name: 'Shrubs', procedure: { ...procedure, safetyRules: [sign] } }] } }} D={D} />);
+  const lines = within(screen.getByRole('region', { name: 'Safety' })).getAllByRole('listitem').map((line) => line.textContent);
+  expect(lines).toEqual(['Cover fish tanks.', sign, 'Use the deflector shield.', 'Keep a 10 ft band from water.']);
 });

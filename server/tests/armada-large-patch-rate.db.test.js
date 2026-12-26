@@ -63,4 +63,23 @@ test('it is the owner\'s medium large patch rate', () => {
       expect(log[0].before_snapshot).toMatchObject({ product_name: NAME, id: log[0].entity_id });
     } finally { await trx.rollback(); }
   });
+
+  test('the fall rows are for large patch only, once, with what they were in the audit log', async () => {
+    const optional = require('../models/migrations/20261226190300_armada_only_for_large_patch');
+    const trx = await knex.transaction();
+    try {
+      const fall = () => trx('lawn_protocol_products as p').join('lawn_protocol_windows as w', 'w.id', 'p.lawn_protocol_window_id')
+        .where({ 'p.product_name': NAME }).whereIn('w.window_key', WINDOWS).select('p.id', 'p.default_in_plan', 'p.gates');
+      const seeded = { frac: '3+11', sdsPreventive: true };
+      await trx('lawn_protocol_audit_log').where({ action: optional.ACTION }).del();
+      await trx('lawn_protocol_products').whereIn('id', (await fall()).map(({ id }) => id)).update({ default_in_plan: true, gates: JSON.stringify(seeded) });
+      await optional.up(trx);
+      await optional.up(trx);
+      const rows = await fall();
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row).toMatchObject({ default_in_plan: false, gates: { frac: '3+11', trigger: 'large_patch_active' } });
+      const log = await trx('lawn_protocol_audit_log').where({ action: optional.ACTION });
+      expect(log.map((entry) => entry.before_snapshot)).toEqual([{ default_in_plan: true, gates: seeded }, { default_in_plan: true, gates: seeded }]);
+    } finally { await trx.rollback(); }
+  });
 });
