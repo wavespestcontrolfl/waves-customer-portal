@@ -45,7 +45,7 @@ const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure per
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
   bye goodbye nice have night soon later can there here between by around tech technician with very appreciate
-  to day you'll we'll will they got text you're welcome i'll i'm set are come coming arrive calling waves pest control noon minutes hour hours`.split(/\s+/));
+  to day you'll we'll will they got text you're welcome i'll i'm agree accept set are come coming arrive calling waves pest control noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: words from here, and names, which are written with a capital. The first word of a
 // sentence always has one, so it is never taken for a name.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
@@ -93,10 +93,10 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
   if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
-  // Included in the price of its own sentence, or of the one right before it.
+  // Included in the price of its own sentence, or "that includes" the one right before it, with no other price in either.
   const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
-  return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || pricedAt(run[i - 1])))
-    && !ADDS_RE.test(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
+  return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || (pricedAt(run[i - 1]) && /^(?:(?:and|so) )?(?:that|this|it)\b/i.test(one.text))))
+    && !ADDS_RE.test(said) && amountsIn(said.replace(INCLUDES_FEE_RE, '')).join() === String(price);
 }
 
 const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
