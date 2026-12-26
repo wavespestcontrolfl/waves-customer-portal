@@ -27,15 +27,9 @@ describe('admin estimate roach UI copy', () => {
     expect(source).toContain('Service Type');
     expect(source).toContain('German Roach Cleanout is a separate specialty program');
 
-    // Severity tier selector requires an explicit choice (no silent light default).
-    expect(source).toContain('germanRoachSeverity: ""');
-    expect(source).toContain('germanRoachSeverity: form.germanRoachSeverity || ""');
-    expect(source).not.toContain('germanRoachSeverity: form.germanRoachSeverity || "light"');
-    expect(source).toContain('Select severity (required)');
-    expect(source).toContain('Infestation Severity');
-    expect(source).toContain('Light \u2014 2 Visits ($350)');
-    expect(source).toContain('Medium \u2014 3 Visits ($450)');
-    expect(source).toContain('Heavy \u2014 4 Visits ($550)');
+    // One home price (owner 2026-12-26): the form no longer asks how bad it is.
+    expect(source).not.toMatch(/germanRoachSeverity|Infestation Severity|\$450|\$550/);
+    expect(source).toContain('Two visits, $350. ');
 
     expect(source).toContain('standaloneRoachTreatment');
     expect(source).toContain('germanRoachCleanoutSelected');
@@ -50,7 +44,7 @@ describe('admin estimate roach UI copy', () => {
     expect(source).toContain("source: 'recurring_pest_roach_activity'");
     expect(source).toContain("source: 'standalone_native_cockroach_treatment'");
     expect(source).toContain("source: 'german_roach_cleanout_selected'");
-    expect(source).toContain("pricingModel: 'german_roach_severity_tier_cleanout'");
+    expect(source).toContain("pricingModel: 'german_roach_flat_cleanout'");
     expect(source).toContain("skippedService: 'standalone_native_cockroach_treatment'");
     expect(source).toContain("skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach'");
     expect(source).not.toContain("name: 'German Roach (3-visit)'");

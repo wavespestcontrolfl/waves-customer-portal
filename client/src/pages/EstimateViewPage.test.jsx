@@ -2609,9 +2609,9 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(src).toContain('const rodentSetupInvoiceRows = [');
-    expect(src).toContain("Number(pricing?.mistingInstallFee?.amount) > 0");
-    expect(src).toContain("label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount)");
+    expect(src).toContain('const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);');
+    expect(src).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
+    expect(src).toContain(".filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));");
     // the same rows feed the payment choices, the after-visit shape checks (rows beyond the WaveGuard setup)
     // and the first-visit line under the price, which shows no total when such a row exists
     expect(src.match(/extraInvoiceRows=\{rodentSetupInvoiceRows\}/g)).toHaveLength(2);

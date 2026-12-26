@@ -1134,7 +1134,9 @@ function applySavedPriceLists(v1Input, services, storedEstimateData) {
 async function keepIntakePriceLists(v1Input, estimateId) {
   if (!estimateId) return;
   const row = await require('../models/db')('estimates').where({ id: estimateId }).first('status', 'sent_at', 'pricing_authority', 'estimate_data');
-  if (row && storedRowTrustedForRevisionReuse(row)) applySavedPriceLists(v1Input, v1Input.services || {}, row.estimate_data);
+  if (!row || !storedRowTrustedForRevisionReuse(row)) return;
+  applySavedPriceLists(v1Input, v1Input.services || {}, row.estimate_data);
+  Object.assign(v1Input, require('./estimate-german-roach-replay').germanRoachReplayOverrides(row.estimate_data));
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve
@@ -1145,10 +1147,12 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
     v1Input.trenchingRenewalReplay = undefined;
+    v1Input.germanRoachReplay = undefined;
     clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
+  Object.assign(v1Input, require('./estimate-german-roach-replay').germanRoachReplayOverrides(storedEstimateData));
   const services = v1Input.services || {};
   const { storedMistingRows, storedBoraCareRows, storedPreSlabTermiticideRows } = require('./estimate-result-container');
   const mistingInput = firstDefinedProp(services, ['mosquitoMisting', 'mosquito_misting']);

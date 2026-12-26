@@ -57,13 +57,6 @@ const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
   fungicide: 'FUNGICIDE',
 });
 
-const GERMAN_SEVERITY_MAP = Object.freeze({
-  light: 'light',
-  moderate: 'moderate',
-  medium: 'moderate',
-  heavy: 'heavy',
-});
-
 function canonicalKey(raw) {
   return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -113,8 +106,6 @@ function applyServiceSubtypes(key, val, flags) {
   }
   if (key === 'germanroach' || key === 'germanroachinitial') {
     flags.roachType = 'GERMAN';
-    const sev = GERMAN_SEVERITY_MAP[canonicalKey(val.severity)];
-    if (sev) flags.germanRoachSeverity = sev;
   }
 }
 

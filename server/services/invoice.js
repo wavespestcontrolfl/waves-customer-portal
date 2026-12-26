@@ -6561,6 +6561,24 @@ async function acquireInvoiceCreateLocks(database, { linkedScheduledServiceId, s
   }
 }
 
+// The customer's one rodent series that can still bill, or null. A UNIQUE match only (codex #3591 r51 local P0): a
+// customer with multiple rodent series must never have an unrelated series' stamp/claim mutated.
+async function onlyRodentRootId(conn, invoiceRow) {
+  // Shared liveness predicate, not a status filter (codex #3591 r73 P1): a cancelled root with a live child can still
+  // consume, the same rule as the revival lookup.
+  const { seriesCanStillConsume, isRodentBaitProgramKey, authoritativeServiceKey } = require("./secure-appointment-plans");
+  const roots = await conn("scheduled_services")
+    .where({ customer_id: invoiceRow.customer_id })
+    .whereNull("recurring_parent_id")
+    .select("id", "service_type", "service_id", "status");
+  const baitRoots = [];
+  for (const root of roots || []) {
+    if (!(await seriesCanStillConsume(conn, root))) continue;
+    if (isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
+  }
+  return baitRoots.length === 1 ? baitRoots[0] : null;
+}
+
 async function claimSeriesIsRodentBait(conn, claimRecord) {
   if (!claimRecord?.scheduled_service_id) return null;
   const own = await conn("scheduled_services")
@@ -13584,25 +13602,7 @@ const InvoiceService = {
         : own;
       if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
     }
-    if (!anchorId) {
-      // Shared liveness predicate, not a status filter (codex #3591 r73
-      // P1): a cancelled root with a live child can still consume — same
-      // rule as the revival lookup above.
-      const { seriesCanStillConsume } = require("./secure-appointment-plans");
-      const roots = await conn("scheduled_services")
-        .where({ customer_id: invoiceRow.customer_id })
-        .whereNull("recurring_parent_id")
-        .select("id", "service_type", "service_id", "status");
-      const baitRoots = [];
-      for (const root of roots || []) {
-        if (!(await seriesCanStillConsume(conn, root))) continue;
-        if (require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
-      }
-      // A UNIQUE match only (codex #3591 r51 local P0): a customer with
-      // multiple rodent series must never have an unrelated series'
-      // stamp/claim mutated — ambiguity stays anchor-less/paged.
-      if (baitRoots.length === 1) anchorId = baitRoots[0];
-    }
+    if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow);
     let retired = 0;
     if (anchorId) {
       const parent = await conn("scheduled_services").where({ id: anchorId }).forUpdate().first("id", "pending_setup_fee");

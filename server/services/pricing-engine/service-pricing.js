@@ -1872,7 +1872,7 @@ function pricePestControl(property, options = {}) {
 //
 // Sliding scale by footprint and species — German is materially harder
 // than palmetto (longer visit, more product, multi-visit follow-up).
-// The dedicated `priceGermanRoach` ($450+ multi-visit cleanout) is
+// The dedicated `priceGermanRoach` (flat two-visit cleanout) is
 // still available for severe colonies; this is the auto-fire for the
 // everyday "I saw one or two" case.
 // Real house roach COGS helper (owner 2026-12-02 "all rec"):
@@ -9183,41 +9183,11 @@ function priceTickControl(property = {}, options = {}) {
   };
 }
 
+// Home cleanout: one price for every new quote. `soldTerms` is server-derived from a stored estimate only
+// (estimate-german-roach-replay.js): a saved quote keeps the price, visits and severity it was sold with.
 function priceGermanRoach(property, options = {}) {
-  const cfg = SPECIALTY.germanRoach;
-  const severityMeta = normalizeRoachSeverity(options.severity);
-  // 'severe' collapses into the top (heavy) tier. Missing/invalid severity
-  // must NOT silently underquote as 'light' (owner 2026-11-28 A4 ruling) —
-  // hold as an unpriced custom-quote line requiring manual review.
-  const requestedTier = severityMeta.severity === 'severe' ? 'heavy' : severityMeta.severity;
-  const tierKey = requestedTier && cfg.tiers[requestedTier] ? requestedTier : null;
-  if (!tierKey) {
-    return {
-      service: 'german_roach',
-      label: 'German Roach Cleanout Service — Severity Required',
-      price: null,
-      total: null,
-      visits: null,
-      setupCharge: 0,
-      source: options.source || 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      legacyPricingModel: 'german_roach_three_visit_cleanout',
-      severity: null,
-      severitySource: 'missing',
-      severityWasDefaulted: false,
-      noRecurringDiscount: true,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-      requiresManualReview: true,
-      manualReviewReasons: ['german_roach_severity_required'],
-      reason: 'Select German roach infestation severity (light, moderate, or heavy) to price this cleanout.',
-      warnings: uniqueList([...severityMeta.warnings, 'German roach infestation severity is required before quoting a price.']),
-    };
-  }
-  const tier = cfg.tiers[tierKey];
-  const price = tier.price;
-  const visits = tier.visits;
+  const sold = options.soldTerms || null;
+  const { price, visits } = sold || SPECIALTY.germanRoach;
   const { costs, margin } = germanRoachCleanoutCostModel(visits, price);
 
   return {
@@ -9225,11 +9195,8 @@ function priceGermanRoach(property, options = {}) {
     label: `German Roach Cleanout Service — ${visits} Visit Program`,
     price,
     source: options.source || 'german_roach_cleanout_selected',
-    pricingModel: 'german_roach_severity_tier_cleanout',
-    legacyPricingModel: 'german_roach_three_visit_cleanout',
-    severity: tierKey,
-    severitySource: options.severitySource || 'admin',
-    severityWasDefaulted: false,
+    pricingModel: sold?.severity ? 'german_roach_severity_tier_cleanout' : 'german_roach_flat_cleanout',
+    ...(sold?.severity ? { severity: sold.severity, severitySource: 'saved_quote' } : {}),
     noRecurringDiscount: true,
     setupCharge: 0,
     total: price,
@@ -9237,7 +9204,7 @@ function priceGermanRoach(property, options = {}) {
     costs,
     margin,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
-    warnings: uniqueList([...severityMeta.warnings]),
+    warnings: [],
   };
 }
 

@@ -973,16 +973,11 @@ describe('review fixes', () => {
     expect(validateIntent(partialStinging).valid).toBe(false);
     const fullStinging = { ...baseIntent(), services: { stinging: { species: 'PAPER_WASP', tier: 2, removal: 'SMALL' } }, service_interest_label: 'Wasp Treatment' };
     expect(validateIntent(fullStinging).valid).toBe(true);
-    // germanRoach: priceGermanRoach silently DEFAULTS a missing/invalid
-    // severity to the light (cheapest) tier — a severity-less intent must
-    // fail validation, not green-lane a guessed underquote.
-    const partialGermanRoach = { ...baseIntent(), services: { germanRoach: {} }, service_interest_label: 'German Roach Cleanout' };
-    expect(validateIntent(partialGermanRoach).valid).toBe(false);
-    // 'severe' is a pricer-side alias, not a canonical tier — out of vocab.
-    const aliasSeverity = { ...baseIntent(), services: { germanRoach: { severity: 'severe' } }, service_interest_label: 'German Roach Cleanout' };
-    expect(validateIntent(aliasSeverity).valid).toBe(false);
-    const fullGermanRoach = { ...baseIntent(), services: { germanRoach: { severity: 'light' } }, service_interest_label: 'German Roach Cleanout' };
-    expect(validateIntent(fullGermanRoach).valid).toBe(true);
+    // germanRoach: one home price (owner 2026-12-26), so a call that never says how bad it is still drafts; an older
+    // intent that carries a severity still validates.
+    for (const germanRoach of [{}, { severity: 'light' }, { severity: 'heavy' }]) {
+      expect(validateIntent({ ...baseIntent(), services: { germanRoach }, service_interest_label: 'German Roach Cleanout' }).valid).toBe(true);
+    }
     // flea: normalizeFleaComplexity silently defaults to 'light' (cheapest)
     // — a complexity-less intent must fail validation, not green-lane a
     // guessed underquote.
@@ -1034,12 +1029,12 @@ describe('review fixes', () => {
     expect(validateIntent(badTrack).valid).toBe(false);
   });
 
-  test('a germanRoach intent prices the severity-tier cleanout, not generic one-time pest', () => {
+  test('a germanRoach intent prices the two-visit cleanout, not generic one-time pest', () => {
     const { generateEstimate } = require('../services/pricing-engine');
     const { SPECIALTY } = require('../services/pricing-engine/constants');
     const intent = {
       ...baseIntent(),
-      services: { germanRoach: { severity: 'light' } },
+      services: { germanRoach: {} },
       service_interest_label: 'German Roach Cleanout',
     };
     const input = buildEngineInput({
@@ -1055,9 +1050,8 @@ describe('review fixes', () => {
     const result = generateEstimate(input);
     const line = (result.lineItems || []).find((l) => l.service === 'german_roach');
     expect(line).toBeTruthy();
-    expect(line.visits).toBe(SPECIALTY.germanRoach.tiers.light.visits);
-    expect(line.price).toBe(SPECIALTY.germanRoach.tiers.light.price);
-    expect(line.severityWasDefaulted).toBe(false);
+    expect(line.visits).toBe(SPECIALTY.germanRoach.visits);
+    expect(line.price).toBe(SPECIALTY.germanRoach.price);
     // No generic one-time pest line rides along uninvited.
     expect((result.lineItems || []).some((l) => l.service === 'one_time_pest')).toBe(false);
     // The cleanout lands in the one-time bucket of the draft totals.

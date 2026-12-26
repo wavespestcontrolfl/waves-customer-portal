@@ -593,10 +593,9 @@ function expectWdo(homeSqFt = 2000, stories = 1) {
   const b = tiers.find((x) => size <= x.maxSqFt) || tiers[tiers.length - 1];
   return { footprint: fp, price: b.block, bracketMaxSqFt: b.maxSqFt, bracketsLive: tiers.length };
 }
-function expectGermanRoach(severity = 'light') {
-  const cfg = constants.SPECIALTY.germanRoach;
-  const key = severity === 'severe' ? 'heavy' : (cfg.tiers[severity] ? severity : cfg.defaultSeverity);
-  return { price: cfg.tiers[key].price, visits: cfg.tiers[key].visits, severity: key };
+function expectGermanRoach() {
+  const { price, visits } = constants.SPECIALTY.germanRoach;
+  return { price, visits };
 }
 function expectFoamDrill(points = 5, urgency = 'ROUTINE', afterHours = false) {
   const cfg = constants.SPECIALTY.foamDrill;
@@ -1288,10 +1287,9 @@ function runSpecialtyMatrix() {
     flagIf(!!li && li.footprintUsed !== exp.footprint, 'P1', section, 'WDO footprint resolved 4,000 sf / 2 stories', `expected footprint ${exp.footprint}, engine used ${li && li.footprintUsed}`);
   }
   for (const sev of ['light', 'moderate', 'heavy', 'severe', 'bogus', undefined]) {
-    const exp = expectGermanRoach(sev);
+    const exp = expectGermanRoach();
     const li = line(runEngine({ ...BASE, services: { germanRoach: { severity: sev } } }).result, 'german_roach');
-    record(section, `german roach severity=${sev}`, { severity: sev }, exp.price, li ? li.price : null, { extra: { defaulted: li ? li.severityWasDefaulted : null, visits: li ? li.visits : null } });
-    flagIf(li && li.severityWasDefaulted && !(li.requiresManualReview || (li.warnings || []).length), 'P2', section, `german roach severity defaulted (${sev}) to cheapest tier silently`, `price ${li.price} (${li.severity})`);
+    record(section, `german roach severity=${sev}`, { severity: sev }, exp.price, li ? li.price : null, { extra: { visits: li ? li.visits : null } });
   }
   for (const points of [1, 5, 6, 10, 11, 15, 16, 20, 25]) {
     const exp = expectFoamDrill(points);
@@ -1798,7 +1796,7 @@ function hardCodedRateInventory() {
       mosquito: { basePrices: constants.MOSQUITO.basePrices, tierVisits: constants.MOSQUITO.tierVisits, priceStepSqFt: constants.MOSQUITO.priceStepSqFt, lotCategories: constants.MOSQUITO.lotCategories.map((c) => ({ ...c, maxSqFt: Number.isFinite(c.maxSqFt) ? c.maxSqFt : 'Infinity' })), grossLotGuardrailMaxDrop: constants.MOSQUITO.grossLotGuardrailMaxDrop, pressureFactors: constants.MOSQUITO.pressureFactors, pressureCap: constants.MOSQUITO.pressureCap, addOns: constants.MOSQUITO.addOns },
       // treatable-area derivation: HARDSCAPE is a per-property-type function family, recorded as source text so a slope change is visible;
       // TURF_FACTORS / BED_DENSITY derive the priced lawn and bed areas in property-calculator.js (codex r12 P2)
-      property: { hardscape: Object.fromEntries(Object.entries(constants.HARDSCAPE).map(([k, f]) => [k, typeof f === 'function' ? f.toString() : f])), hardscapeAdditions: constants.HARDSCAPE_ADDITIONS, turfFactors: constants.TURF_FACTORS, bedDensity: constants.BED_DENSITY, bedAreaReviewSqFt: constants.BED_AREA_REVIEW_SQFT }, rodent: constants.RODENT, termite: constants.TERMITE, wdo: constants.SPECIALTY.wdo.brackets, germanRoach: constants.SPECIALTY.germanRoach.tiers, palm: constants.PALM, lawnBrackets: constants.LAWN_BRACKETS, lawnTableMaxSqFt: constants.LAWN_TABLE_MAX_SQFT /* above it: cadence caps off, edge-parity floor (codex r13 P2) */, propertyTypeAdj: constants.PROPERTY_TYPE_ADJ, lawnFreqs: constants.LAWN_FREQS, lawnCadenceDiscount: constants.LAWN_CADENCE_DISCOUNT, lawnPricingV2: constants.LAWN_PRICING_V2, bedBug: constants.BED_BUG, specialty: constants.SPECIALTY, achDiscount: constants.ACH_DISCOUNT, processingAdjustment: constants.PROCESSING_ADJUSTMENT, commercial: { lawn: constants.COMMERCIAL_LAWN, treeShrub: constants.COMMERCIAL_TREE_SHRUB, pest: constants.COMMERCIAL_PEST, mosquito: constants.COMMERCIAL_MOSQUITO, termiteBait: constants.COMMERCIAL_TERMITE_BAIT, rodentBait: constants.COMMERCIAL_RODENT_BAIT }, // the whole WAVEGUARD family: tiers, the qualifying-service list and the percent-exclusion map decide which lines receive the tier % (codex r12 P2)
+      property: { hardscape: Object.fromEntries(Object.entries(constants.HARDSCAPE).map(([k, f]) => [k, typeof f === 'function' ? f.toString() : f])), hardscapeAdditions: constants.HARDSCAPE_ADDITIONS, turfFactors: constants.TURF_FACTORS, bedDensity: constants.BED_DENSITY, bedAreaReviewSqFt: constants.BED_AREA_REVIEW_SQFT }, rodent: constants.RODENT, termite: constants.TERMITE, wdo: constants.SPECIALTY.wdo.brackets, germanRoach: constants.SPECIALTY.germanRoach, palm: constants.PALM, lawnBrackets: constants.LAWN_BRACKETS, lawnTableMaxSqFt: constants.LAWN_TABLE_MAX_SQFT /* above it: cadence caps off, edge-parity floor (codex r13 P2) */, propertyTypeAdj: constants.PROPERTY_TYPE_ADJ, lawnFreqs: constants.LAWN_FREQS, lawnCadenceDiscount: constants.LAWN_CADENCE_DISCOUNT, lawnPricingV2: constants.LAWN_PRICING_V2, bedBug: constants.BED_BUG, specialty: constants.SPECIALTY, achDiscount: constants.ACH_DISCOUNT, processingAdjustment: constants.PROCESSING_ADJUSTMENT, commercial: { lawn: constants.COMMERCIAL_LAWN, treeShrub: constants.COMMERCIAL_TREE_SHRUB, pest: constants.COMMERCIAL_PEST, mosquito: constants.COMMERCIAL_MOSQUITO, termiteBait: constants.COMMERCIAL_TERMITE_BAIT, rodentBait: constants.COMMERCIAL_RODENT_BAIT }, // the whole WAVEGUARD family: tiers, the qualifying-service list and the percent-exclusion map decide which lines receive the tier % (codex r12 P2)
       waveguard: constants.WAVEGUARD, prepayDiscount: constants.ANNUAL_PREPAY_DISCOUNT_PCT, deposit: constants.DEPOSIT, cardHold: constants.CARD_HOLD, inspectionCredit: constants.INSPECTION_CREDIT, urgency: constants.URGENCY, treeShrub: constants.TREE_SHRUB, lawnTiers: constants.LAWN_TIERS },
     marginDivisors: { plugging: constants.SPECIALTY.plugging.marginDivisor, boraCare: constants.SPECIALTY.boraCare.marginDivisor, foamDrill: constants.SPECIALTY.foamDrill.marginDivisor, preSlabTermidor: constants.SPECIALTY.preSlabTermiticide.products.termidor_sc.marginDivisor, bedBugCostRatio: constants.BED_BUG.chemical.targetCostRatio, tsMarginTarget: constants.TREE_SHRUB.marginTarget, commercialTargetGrossMargin: constants.COMMERCIAL_PEST.targetGrossMargin, termiteInstallMarkup: constants.TERMITE.installMultiplier, trenchingProductPremiumMarkup: constants.SPECIALTY.trenching.productPremiumMultiplier },
   };
