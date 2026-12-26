@@ -31,7 +31,8 @@ export const mosquitoMixFor = (mix) => shortForm.mixes[mix === 'callback' ? 'non
 
 // The barrier tank's products share one tap on the gallons (PestProductLines); the dunk is counted.
 // 3.7 is a full tank of the Invatech, which sprays every mosquito visit (owner 2026-12-26).
-const TANK_GALLONS = [...GALLON_CHOICES, [3.7, '3.7']].sort((a, b) => a[0] - b[0]);
+const FULL_TANK = 3.7;
+const TANK_GALLONS = [...GALLON_CHOICES.filter(([gallons]) => gallons < FULL_TANK), [FULL_TANK, '3.7']];
 const TANK_LINE = { kind: 'tank', gallonChoices: TANK_GALLONS, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
 const DUNK_LINE = { kind: 'dunk', active: false, dimension: 'count', amountUnit: 'each', totalAmount: '1', rateNote: '1 per 100 sq ft of water' };
 

@@ -126,6 +126,9 @@ test('a plan visit whose note says nothing about water is one the server accepts
 
 test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', async () => {
   const { body } = await open();
+  // A full tank is the last button: 4 gallons does not fit.
+  const buttons = within(within(productLine('Suspend Polyzone')).getByRole('group', { name: 'Gallons sprayed' })).getAllByRole('button').map((button) => button.textContent.trim());
+  expect(buttons.slice(-3)).toEqual(['3', '3.7', 'Other']);
   tapGallons('Suspend Polyzone', '3.7');
   expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
   expect(productLine('Tekko Pro IGR').textContent).toContain('3.7 gal · 3.7 fl oz');
