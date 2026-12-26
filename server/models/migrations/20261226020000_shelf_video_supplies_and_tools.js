@@ -26,13 +26,14 @@ const TOOLS = [
   { name: 'Black+Decker 10 ft tape measure', make: 'Black+Decker', like: ['%tape measure%'] },
 ];
 
-async function addMissing(knex, table, { like, ...row }) {
+// `insert` names its table outright, so the repo's check on lead writers can read it.
+async function addMissing(knex, table, { like, ...row }, insert) {
   const same = await like.reduce((query, pattern) => query.whereILike('name', pattern), knex(table)).first('id', 'name');
   if (same) {
     console.log(`[${MIGRATION}] ${row.name}: already listed as "${same.name}"`);
     return;
   }
-  const [added] = await knex(table).insert(row).returning('id');
+  const [added] = await insert(row).returning('id');
   await require('../../services/audit-log').recordAuditEvent({
     actor_type: 'system', action: `migration:${MIGRATION}:added`, resource_type: table, resource_id: String(added.id),
     metadata: { migration: MIGRATION, name: row.name }, critical: true, trx: knex,
@@ -46,13 +47,13 @@ exports.up = async function up(knex) {
   for (const { unit = 'each', ...item } of SUPPLIES) {
     await addMissing(knex, 'products_catalog', {
       ...item, category: 'supplies', inventory_unit: unit, default_unit: unit, active: true, needs_pricing: true, customer_visibility: 'internal_only',
-    });
+    }, (row) => knex('products_catalog').insert(row));
   }
   // The seeds' defaults (0 hours, a tax method) would be facts nobody gave.
   for (const tool of TOOLS) {
     await addMissing(knex, 'equipment', {
       ...tool, category: 'tool', status: 'active', current_hours: null, depreciation_method: null, notes: `Seen in the owner's shelf video; ${MIGRATION}.`,
-    });
+    }, (row) => knex('equipment').insert(row));
   }
 };
 
