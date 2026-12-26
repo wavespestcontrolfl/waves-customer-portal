@@ -68,13 +68,19 @@ postgres('money after refunds against migrated PostgreSQL', () => {
 
   test('monthly dues lost count the price saved at cancel, for members who paid monthly dues only', async () => {
     const { computeMrrBridge } = require('../services/mrr-bridge');
-    await trx('customer_mrr_snapshots').del(); // no snapshots: every month is the approximation from the customers table
+    await trx('customer_mrr_snapshots').del(); // no snapshots near these months: each is the approximation from the customers table
     const month = etMonthStart(new Date(), -1);
     const lost = async () => (await computeMrrBridge({ months: 3, conn: trx })).months.find((row) => row.month === month).churned;
     const before = await lost();
     const left = { active: false, pipeline_stage: 'churned', churned_at: month, monthly_rate: null, waveguard_tier: null };
     await customer({ ...left, churn_mrr: 60, billing_mode: 'monthly_membership' });
-    await customer({ ...left, churn_mrr: 45, billing_mode: null });
+    const byTier = { ...left, billing_mode: null };
+    const [gold, commercial] = [await customer({ ...byTier, churn_mrr: 45 }), await customer({ ...byTier, churn_mrr: 300 })];
+    await customer({ ...byTier, churn_mrr: 200 }); // nothing says what this plan was
+    await trx('customer_mrr_snapshots').insert([
+      { customer_id: gold, period_month: '2019-01-01', monthly_rate: 45, waveguard_tier: 'Gold' },
+      { customer_id: commercial, period_month: '2019-01-01', monthly_rate: 300, waveguard_tier: 'Commercial' },
+    ]);
     await customer({ ...left, churn_mrr: 70, billing_mode: 'per_application' });
     await customer({ ...left, churn_mrr: 500, billing_mode: null, waveguard_tier: 'Commercial' });
     await customer({ ...left, churn_mrr: null, billing_mode: 'monthly_membership' });

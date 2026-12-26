@@ -197,7 +197,7 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
   const { etMonthStart, etDateString } = require('../utils/datetime-et');
   const { CONVERSION_DATE_SQL, CUSTOMER_STAGES } = require('./customer-stages');
   const { whereNotInternalTestCustomer } = require('./internal-test-customers');
-  const { MONTHLY_LANE_SQL } = require('./billing-lane');
+  const { MONTHLY_LANE_SQL, MEMBERSHIP_TIER_SQL } = require('./billing-lane');
   const { planRateOf } = require('./recurring-plans-bridge');
 
   const n = Math.max(2, Math.min(12, parseInt(months, 10) || 6));
@@ -309,18 +309,18 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
   });
   const degradedByMonth = new Map();
   if (degradedKeys.length) {
-    const rangeStart = degradedKeys[0];
     try {
       const rows = await db('customers')
         .modify(whereNotInternalTestCustomer, 'customers.id')
         .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant'])
         .where((priced) => priced
           .where((live) => live.where('monthly_rate', '>', 0).whereRaw(MONTHLY_LANE_SQL))
-          // The cancel flow clears the rate and the tier: the price is saved in churn_mrr, and a member who paid monthly
-          // dues keeps billing_mode monthly_membership, or NULL when the lane came from the tier.
+          // The cancel flow clears the rate and the tier: the price is saved in churn_mrr, and a lane that came from the
+          // tier (billing_mode NULL) is read from the tier on the customer's own monthly snapshots, never guessed.
           .orWhere((left) => left.where('churn_mrr', '>', 0).whereRaw('COALESCE(monthly_rate, 0) = 0')
             .where((lane) => lane.where('billing_mode', 'monthly_membership')
-              .orWhere((byTier) => byTier.whereNull('billing_mode').whereNull('waveguard_tier')))))
+              .orWhere((byTier) => byTier.whereNull('billing_mode').whereNull('waveguard_tier')
+                .whereExists((past) => past.select('id').from('customer_mrr_snapshots').whereRaw('customer_id = customers.id').whereRaw(MEMBERSHIP_TIER_SQL))))))
         .select(
           'monthly_rate',
           'churn_mrr',
@@ -358,7 +358,6 @@ async function computeMrrBridge({ months = 6, conn } = {}) {
           }
         }
       }
-      void rangeStart; // population is small; no date bound needed beyond the month filter
     } catch { /* customers-shape mismatch — degraded months render as zeros */ }
   }
 
