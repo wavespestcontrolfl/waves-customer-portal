@@ -476,6 +476,8 @@ function mergeOtherGrasses(baseList, extras) {
   return merged;
 }
 
+const cultivarOf = (profile) => (profile?.cultivar ? { cultivar: profile.cultivar } : {});
+
 function buildResolvedProfile(profile, legacyText) {
   const baseOther = normalizeOtherGrasses(profile?.other_grasses);
   const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
@@ -484,7 +486,7 @@ function buildResolvedProfile(profile, legacyText) {
   const legacyExtras = extraLegacyPatchGrasses(legacySource, grassKey);
   const withLegacyExtras = mergeOtherGrasses(baseOther, legacyExtras);
   if (!recordedGrassNamesBahia(profile, legacySource) || grassKey === 'bahia') {
-    return { grassType: grassKey, otherGrasses: withLegacyExtras, ...(profile?.cultivar && { cultivar: profile.cultivar }) };
+    return { grassType: grassKey, otherGrasses: withLegacyExtras, ...cultivarOf(profile) };
   }
   return {
     grassType: grassKey || 'bahia',

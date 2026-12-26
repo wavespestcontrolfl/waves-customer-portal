@@ -91,23 +91,29 @@ function RateLines({ rate, name, productId, lines, where }) {
 // "2 to 4 tsp per gal. Repeat at 14 to 21 days." reads as one instruction for each sentence.
 export const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
 
+const linesOf = (rate, inPounds) => (rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines).filter((line) => !(inPounds && /^beds\b/i.test(line.label)));
+// The one amount that goes beside the name: the slider's, or the only line when it says no place.
+function amountBeside({ steps }, lines, step, gallons) {
+  if (steps) return steps[step].text;
+  return lines.length === 1 && !lines[0].label ? lines[0].value.replace(gallons ? / in \d+ gal$/ : /$^/, "") : null;
+}
+
 function SeenProduct({ product, dose, protocol, gallons, condition }) {
+  const inPounds = dose?.lb > 0;
   const rates = visitProductRates(protocol, product, gallons);
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   const rules = sentences(rates.flatMap((rate) => rate.rules)).filter((text) => !warnings.some((warning) => warning.includes(text)));
-  const linesOf = (rate) => (rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines).filter((line) => !(dose?.lb && /^beds\b/i.test(line.label)));
   // One amount with no place of its own goes beside the name, like every other product's.
-  const only = rates.length === 1 && !(dose?.lb > 0) ? rates[0] : null;
-  const lines = only && linesOf(only);
+  const only = rates.length === 1 && !inPounds ? rates[0] : null;
   const [step, setStep] = useVisitRate({ leadId: product.id, steps: only?.steps, start: 0, ratesAt: (at) => ({ [product.id]: only.steps[at].each }) });
-  const beside = only?.steps ? only.steps[step].text : lines?.length === 1 && !lines[0].label ? lines[0].value.replace(gallons ? / in \d+ gal$/ : /$^/, "") : null;
+  const beside = only && amountBeside(only, linesOf(only), step, gallons);
   return (
     <div>
       {only?.steps && <RateSlider steps={only.steps} step={step} onStep={setStep} name={product.name} />}
       <ProductName product={product} amount={beside && (only.tank ? `Add ${beside}` : beside)} />
       {!condition && product.line && <div style={MUTED}>{product.line}</div>}
-      {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
-      {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} productId={product.id} lines={linesOf(rate)} where={rates.length > 1 ? rate.where : null} />)}
+      {inPounds && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
+      {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} productId={product.id} lines={linesOf(rate, inPounds)} where={rates.length > 1 ? rate.where : null} />)}
       {[...new Set(warnings)].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       <Instructions tech={rules} />
     </div>

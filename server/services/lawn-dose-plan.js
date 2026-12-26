@@ -47,28 +47,42 @@ function rateOf({ planMix, planSpot }) {
   return { ratePer1000, unit: rateUnit, galPer1000: carrierGallons > 0 && treatedSqft > 0 ? (carrierGallons / treatedSqft) * 1000 : null };
 }
 
+// The rate this line goes down at, with the slider's steps when its label gives a range.
+function rateWithSteps(line, dry) {
+  const rate = rateOf(line) || (dry ? granuleRate(line) : null);
+  if (!rate) return { rate: null };
+  const name = line.product?.name;
+  if (dry) {
+    const granules = line.planMix?.amount ? null : granuleSteps(name);
+    return granules
+      ? { rate: { ...rate, ratePer1000: granules[0].ratePer1000, galPer1000: null }, steps: { rateSteps: granules } }
+      : { rate: { ...rate, galPer1000: null } };
+  }
+  return line.planSpot && rate.ratePer1000 > 0 ? { rate, steps: { rateSteps: rateSteps(name, line.raw) }, words: STEP_WORDS[name] } : { rate };
+}
+function gateNotes(line) {
+  const notes = (line.gateNotes || []).filter((note) => !RATE_NOTES.has(note.key));
+  const texts = (required) => notes.filter((note) => (note.severity === 'required') === required).map((note) => note.text);
+  return { required: texts(true), notes: texts(false) };
+}
+
 /** Spread onto a lawn visit's own product card; nothing on an added service or another line. `isTankMixable`: job-card.js's own test of spray or spread. */
 function lawnDoseForCard(facts, line, isTankMixable) {
   if (!facts.isLawn || line.source) return {};
   const dry = !isTankMixable({ ...line.product, rate_unit: line.planMix?.rateUnit || line.product.rate_unit });
-  const planned = rateOf(line) || (dry ? granuleRate(line) : null);
-  const granules = dry && planned && !line.planMix?.amount ? granuleSteps(line.product?.name) : null;
-  const rate = granules ? { ...planned, ratePer1000: granules[0].ratePer1000 } : planned;
-  const slides = line.planSpot && !dry && rate?.ratePer1000 > 0;
-  const { reason, conditions } = (slides && STEP_WORDS[line.product?.name]) || clausesOf(line.raw);
-  const notes = (line.gateNotes || []).filter((note) => !RATE_NOTES.has(note.key));
+  const { rate, steps, words } = rateWithSteps(line, dry);
+  const { reason, conditions } = words || clausesOf(line.raw);
+  const { treatedSqft, carrierGallons } = line.planMix || {};
   return {
     lawnDose: {
       dry,
-      sqft: line.planMix?.treatedSqft || null,
-      waterGal: dry ? null : line.planMix?.carrierGallons || null,
-      rate: rate && { ...rate, ...(dry ? { galPer1000: null } : {}) },
-      ...(slides ? { rateSteps: rateSteps(line.product?.name, line.raw) } : {}),
-      ...(granules && { rateSteps: granules }),
+      sqft: treatedSqft || null,
+      waterGal: dry ? null : carrierGallons || null,
+      rate,
+      ...steps,
       reason,
       conditions,
-      required: notes.filter((note) => note.severity === 'required').map((note) => note.text),
-      notes: notes.filter((note) => note.severity !== 'required').map((note) => note.text),
+      ...gateNotes(line),
       skip: line.unavailable?.reason || null,
     },
   };

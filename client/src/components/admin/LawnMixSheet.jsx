@@ -258,37 +258,41 @@ const GrassGuide = ({ guide, grass, colors }) => (
   </UiSurface>
 );
 
+const SpreadList = ({ spread }) => (
+  <Section title="Spread" aside={spread[0].lawnDose.sqft && `${Math.round(spread[0].lawnDose.sqft).toLocaleString("en-US")} sq ft`}>
+    {spread.map((product) => <SpreadRow key={product.id} product={product} />)}
+  </Section>
+);
+const SkipToday = ({ skip }) => (
+  <Section title="Skip today">
+    {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
+  </Section>
+);
+const AddedServices = ({ added, sold, protocol }) => (
+  <Section title="Added services">
+    {added.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} />)}
+    {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
+  </Section>
+);
+const nothingToday = ({ planBlocks, treatmentSheet }, wholeLawn) => !wholeLawn.length && !planBlocks?.length && !treatmentSheet;
+
 export default function LawnMixSheet({ card, colors, lawn, children }) {
   if (card.lawnGrass?.guide) return <><GrassGuide guide={card.lawnGrass.guide} grass={card.lawnGrass.grassLabel} colors={colors} />{card.products.length > 0 && children}</>;
   if (!card.products.some((product) => product.lawnDose)) return children;
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
   const { mix, addOns, ifSeenSpots } = soldSpots(spots);
+  const lawnSqft = card.lawnGrass?.lawnSqft;
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (
         <>
-          <SpotSection wholeLawn title={card.treatmentSheet?.title} lawnSqft={card.lawnGrass?.lawnSqft} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} addOns={addOns} />
-          {spread.length > 0 && (
-            <Section title="Spread" aside={spread[0].lawnDose.sqft && `${Math.round(spread[0].lawnDose.sqft).toLocaleString("en-US")} sq ft`}>
-              {spread.map((product) => <SpreadRow key={product.id} product={product} />)}
-            </Section>
-          )}
+          <SpotSection wholeLawn title={card.treatmentSheet?.title} lawnSqft={lawnSqft} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} addOns={addOns} />
+          {spread.length > 0 && <SpreadList spread={spread} />}
           {sprayTanks(spray).map((tank) => <SprayTank key={`${tank.waterGal}|${tank.sqft}`} {...tank} />)}
-          {spread.length + spray.length + skip.length === 0 && !card.planBlocks?.length && !card.treatmentSheet && (
-            <Section title="Whole lawn"><Row>Nothing today. Look the lawn over and treat spots only.</Row></Section>
-          )}
-          {skip.length > 0 && (
-            <Section title="Skip today">
-              {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
-            </Section>
-          )}
-          {added.length + sold.length > 0 && (
-            <Section title="Added services">
-              {added.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} />)}
-              {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
-            </Section>
-          )}
-          <SpotSection byName wholeLawn={Boolean(card.treatmentSheet)} title="Only if you see it" lawnSqft={card.lawnGrass?.lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
+          {nothingToday(card, [...spread, ...spray, ...skip]) && <Section title="Whole lawn"><Row>Nothing today. Look the lawn over and treat spots only.</Row></Section>}
+          {skip.length > 0 && <SkipToday skip={skip} />}
+          {added.length + sold.length > 0 && <AddedServices added={added} sold={sold} protocol={card.protocol} />}
+          <SpotSection byName wholeLawn={Boolean(card.treatmentSheet)} title="Only if you see it" lawnSqft={lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}

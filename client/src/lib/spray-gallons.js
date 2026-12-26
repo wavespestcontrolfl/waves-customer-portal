@@ -49,14 +49,16 @@ export const atMixedRate = (rows, visitId) => rows.map((row) => {
 const aroundHome = (row, method) => (method === 'perimeter_spray' && !row.lane
   ? resolveRatePrefill(row.product, { serviceLine: 'pest', applicationMethod: method }) : null);
 
+// A rate the technician typed for this way of spraying is the strength that went out.
+const isTyped = (row, method) => !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
+
 /** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon or its strength is not known. */
 export function perGallonOf(row, method) {
   if (!SPRAYED.has(method)) return null;
   // Around the home a spray outside the house mix is mixed at its label's own rule, or has no strength to offer.
   const around = aroundHome(row, method);
   const catalog = around && !around.usePestSprayDefault ? around : resolveRatePrefill(row.product, { serviceLine: 'pest' });
-  // A rate the technician typed for this way of spraying is the strength that went out.
-  const typed = !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
+  const typed = isTyped(row, method);
   if (!typed && row.mixedAt) return row.mixedAt;
   const amount = Number(typed ? row.rateInput : row.mixRate ?? catalog.rate);
   const perGallon = isPerGallonUnit(catalog.rateUnit) && measureUnit(catalog.rateUnit, row.dimension);

@@ -106,50 +106,79 @@ function YearCheck({ visitId, productId, rate = 0, unit = "" }) {
   return words ? <div role={yearUse.alert ? "alert" : undefined} className={cn("text-14", yearUse.alert && "text-alert-fg")}>{words}</div> : null;
 }
 
-// Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
-function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
-  // Some go in one sprayer only: nothing to pick.
-  const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
-  // On a visit, the rate picked here is the one its finish screen records.
+const byArea = (use) => use.basis === "per_1000" && !use.perAcre;
+const recorded = (use) => PER_MIX[use.basis] && !use.perAcre;
+// The rate starts at the catalog's, and starts again when the catalog's own numbers have changed. On a visit, the one picked here is
+// the one its finish screen records.
+function useMixRate({ product, use, chosen }) {
   const visitId = useContext(VisitRatesContext);
   const kept = visitRate(visitId, product.id);
   const [rate, setRate] = useState(String((kept?.site === use.site && kept.amount) || use.defaultRate || ""));
-  const keep = (amount, gal, moved = true) => PER_MIX[use.basis] && !use.perAcre && keepVisitRates(visitId, { [product.id]: { site: use.site, amount: Number(amount), unit: use.unit, per: PER_MIX[use.basis], carrier: Number(gal) || use.carrierGalPer1000 } }, moved);
+  const keep = (amount, gal, moved = true) => recorded(use) && keepVisitRates(visitId, {
+    [product.id]: { site: use.site, amount: Number(amount), unit: use.unit, per: PER_MIX[use.basis], carrier: Number(gal) || use.carrierGalPer1000 },
+  }, moved);
   useEffect(() => { keep(rate, null, chosen); }, [visitId]);
-  const [typedWater, setCarrier] = useState(null);
-  const size = sizeOf(use);
+  return [rate, (amount, gal) => { setRate(String(amount)); keep(amount, gal); }];
+}
+
+// Where it goes and in how much water. From a backpack some labels take more water than from the rig.
+function waterOf({ use, sizes, typedWater }) {
   const either = byWater(use) && use.serviceLines?.includes("lawn");
   const way = sizes.way || use.way || "spots";
   const whole = either && way === "lawn";
-  // From a backpack some labels take more water than from the rig.
   const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || 2;
   const carrier = typedWater ?? String(labelWater);
-  const water = whole ? lawnWater(sizes.sqft, carrier) : null;
-  const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
-  const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
-  const spreader = size === "sqft" && product.spreader;
-  const step = use.steps ? nearestStep(use.steps, Number(rate)) : -1;
-  const slide = (to) => { keep(use.steps[to].rate, use.steps[to].gal); setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
-  return <>
-    {either && <WayPicker way={way} onPick={(way) => onSizes({ way })} />}
-    {!use.sprayer && <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
-    {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
-    {use.steps && <div style={PLAIN}>
-      <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
-      {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
-    </div>}
-    <YearCheck visitId={forVisit} productId={product.id} {...(use.basis === "per_1000" && !use.perAcre ? { rate, unit: use.unit } : {})} />
-    <RowCard title={(use.sprayer && `Add to ${SPRAYERS[use.sprayer]}`) || (size === "gallons" && "Add to tank") || (size === "sqft" ? "Spread" : "Use")}>
+  return { either, way, whole, labelWater, carrier, water: whole ? lawnWater(sizes.sqft, carrier) : null };
+}
+
+const ADD_TO = { gallons: "Add to tank", sqft: "Spread" };
+const addTitle = (use, size) => (use.sprayer ? `Add to ${SPRAYERS[use.sprayer]}` : ADD_TO[size] || "Use");
+
+// What to add, and what it covers.
+function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whole, carrier, labelWater }) {
+  const picture = <ProductPhotoById productId={product.id} size={44} enlarge={product.name} />;
+  return (
+    <RowCard title={addTitle(use, size)}>
       {water && <OpenRow name="Water" value={water.text} />}
-      <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
-        value={<output>{mix.formatted}</output>} />
-      {spreader && <DialRows spreader={spreader} rate={Number(rate)} />}
+      <OpenRow name={<span className="flex items-center gap-3">{picture}{product.name}</span>} value={<output>{mix.formatted}</output>} />
+      {size === "sqft" && product.spreader && <DialRows spreader={product.spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
       {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
-      {!use.rateText && hasRate(use) && <RateRow use={{ ...use, carrierGalPer1000: use.carrierGalPer1000 && labelWater }} rate={rate} carrier={carrier} onRate={(typed) => { setRate(typed); keep(typed, carrier); }} onCarrier={setCarrier} />}
+      {!use.rateText && hasRate(use) && <RateRow use={{ ...use, carrierGalPer1000: use.carrierGalPer1000 && labelWater }} rate={rate} carrier={carrier} onRate={onRate} onCarrier={onCarrier} />}
       {!whole && mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
       <OpenRow name={<ProductLinks product={product} />} />
     </RowCard>
+  );
+}
+
+function StepSlider({ use, rate, name, onPick }) {
+  const step = nearestStep(use.steps, Number(rate));
+  return (
+    <div style={PLAIN}>
+      <RateSlider steps={use.steps} step={step} onStep={(to) => onPick(use.steps[to])} name={name} />
+      {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
+    </div>
+  );
+}
+
+function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
+  // Some go in one sprayer only: nothing to pick.
+  const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
+  const [rate, pickRate] = useMixRate({ product, use, chosen });
+  const [typedWater, setCarrier] = useState(null);
+  const size = sizeOf(use);
+  const place = waterOf({ use, sizes, typedWater });
+  const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
+  const mixSizes = place.whole ? { ...sizes, gallons: place.water?.gallons } : sizes;
+  const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier: place.carrier, sizes: mixSizes });
+  const slide = (to) => { pickRate(to.rate, to.gal); if (to.gal) setCarrier(String(to.gal)); };
+  return <>
+    {place.either && <WayPicker way={place.way} onPick={(way) => onSizes({ way })} />}
+    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
+    {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
+    {use.steps && <StepSlider use={use} rate={rate} name={product.name} onPick={slide} />}
+    <YearCheck visitId={forVisit} productId={product.id} {...(byArea(use) && { rate, unit: use.unit })} />
+    <AddCard product={product} use={use} size={size} mix={mix} rate={rate} onRate={(typed) => pickRate(typed, place.carrier)} onCarrier={setCarrier} {...place} />
     <SheetRows title="Safety" lines={[
       ...cautions(product),
       product.labelVerified === false && "Label not verified. Check the rate on the container before mixing.",
@@ -190,30 +219,49 @@ function forThisLawn(siteLabel, lawnGrass) {
   return !lawnGrass || !named.length || named.includes(lawnGrass.grassType);
 }
 
+const Warn = ({ children }) => <div role="alert" className="text-14 text-alert-fg">{children}</div>;
+
+function UsePicker({ uses, use, onPick }) {
+  return (
+    <Select aria-label="Use" value={use?.site || ""} onChange={(event) => onPick(event.target.value)}>
+      {!use && <option value="">Use</option>}
+      {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
+    </Select>
+  );
+}
+
+function NoRate({ product, links, forVisit }) {
+  return <>
+    <YearCheck visitId={forVisit} productId={product.id} />
+    <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
+    <ReportRate product={product} />
+    <SheetRows title="Safety" lines={cautions(product)} />
+  </>;
+}
+
+const onlyWarned = (use) => use.warn && !(use.defaultRate > 0);
+
 function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   const visitId = useContext(VisitRatesContext);
   const [picked, setPicked] = useState(() => visitRate(visitId, product.id)?.site || "");
   const uses = usesOf(product).filter(({ siteLabel }) => forThisLawn(siteLabel, lawnGrass));
   const use = uses.find(({ site }) => site === picked) || firstUse(uses, lines);
   const links = <ProductLinks key="links" product={product} />;
+  const safety = <SheetRows title="Safety" lines={[...cautions(product), links]} />;
   // Held on this lawn: why, and no amount (owner 2026-12-26).
   const held = onStAugustine(product, lawnGrass);
-  if (held?.hold) return <><div role="alert" className="text-14 text-alert-fg">{held.note}</div><SheetRows title="Safety" lines={[...cautions(product), links]} /></>;
-  if (!uses.length) return <>
-    <YearCheck visitId={forVisit} productId={product.id} />
-    <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
-    <ReportRate product={product} />
-    <SheetRows title="Safety" lines={cautions(product)} />
-  </>;
+  if (held?.hold) return <><Warn>{held.note}</Warn>{safety}</>;
+  if (!uses.length) return <NoRate product={product} links={links} forVisit={forVisit} />;
+  const mix = () => {
+    if (!use) return <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />;
+    if (onlyWarned(use)) return safety;
+    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} forVisit={forVisit} {...sizes} />;
+  };
   return <>
-    {(uses.length > 1 || !use || picked) && <Select aria-label="Use" value={use?.site || ""} onChange={(event) => setPicked(event.target.value)}>
-      {!use && <option value="">Use</option>}
-      {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
-    </Select>}
-    {grassLines(product, lines, lawnGrass).map((text) => <div key={text} role="alert" className="text-14 text-alert-fg">{text}</div>)}
-    {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
-    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} forVisit={forVisit} {...sizes} />
-      : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
+    {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
+    {grassLines(product, lines, lawnGrass).map((text) => <Warn key={text}>{text}</Warn>)}
+    {use?.warn && <Warn>{use.warn}</Warn>}
+    {mix()}
   </>;
 }
 

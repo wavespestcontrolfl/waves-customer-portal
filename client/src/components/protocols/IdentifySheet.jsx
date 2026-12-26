@@ -130,6 +130,9 @@ function SaveExample({ file, result }) {
   </>;
 }
 
+// On a visit, what it is and what that visit has for it; off one, how to treat it too.
+const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use([result.name])}</> : <Found result={result} />);
+
 /** `line` is the service line of the view it was opened from, and starts a label check. `use(names)`: on a visit, what that visit has for it. */
 export default function IdentifySheet({ title = "Identify", mode = "auto", line = "", canSaveExample = false, use, layer, onClose }) {
   const { busy, error, retry, photo, result, read } = usePhotoReader();
@@ -153,7 +156,7 @@ export default function IdentifySheet({ title = "Identify", mode = "auto", line 
       <Button className="w-full" loading={Boolean(busy)} onClick={() => take({ mode })}>{busy ? "Reading" : "Take photo"}</Button>
       {error && <ActionFeedback error onRetry={retry}>{error}</ActionFeedback>}
       {photo && <img src={photo.part.previewUrl} alt="" className="block max-h-[200px] max-w-full rounded-[14px]" />}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Found result={use ? { ...result, protocol: null } : result} />}{result && use?.([result.name])}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Result result={result} use={use} />}</div>
       {result?.category === "label" && <SheetRows title="Check for" lines={[labelJob(() => read(photo, check))]} />}
       {result && canSaveExample && <SaveExample key={result.name} file={photo.file} result={result} />}
       {!photo && !use && <RowCard title="Reads">

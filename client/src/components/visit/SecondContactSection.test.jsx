@@ -22,7 +22,7 @@ describe('second contact on a visit', () => {
     });
     render(<SecondContactSection request={request} serviceId="svc-1" />);
     expect(await screen.findByText('Lee Sample')).toBeTruthy();
-    await click('Add');
+    await click('Add second contact');
     expect(screen.getByRole('button', { name: 'Send to the office' }).disabled).toBe(true);
     type('Name', 'Robin Sample');
     type('Phone', '941-555-0142');
@@ -46,7 +46,7 @@ describe('second contact on a visit', () => {
     let contact = base;
     const request = vi.fn(async (_path, options) => (options ? {} : { contact }));
     render(<SecondContactSection request={request} serviceId="svc-1" />);
-    await click('Add');
+    await click('Add second contact');
     type('Name', 'Robin Sample');
     type('Phone', '941-555-0142');
     type('Who are they to the customer?', 'spouse_partner');
@@ -70,14 +70,14 @@ describe('second contact on a visit', () => {
     const moved = { ...base, customerId: 'c2', contacts: [{ name: 'Other Person', relationship: 'tenant' }] };
     const request = vi.fn(async (_path, options) => ({ contact: options ? moved : base }));
     render(<SecondContactSection request={request} serviceId="svc-1" customerId="c1" onMoved={onMoved} />);
-    await click('Add');
+    await click('Add second contact');
     type('Name', 'Robin Sample');
     type('Phone', '941-555-0142');
     type('Who are they to the customer?', 'spouse_partner');
     await click('Send to the office');
     expect(await screen.findByText(/now belongs to another customer/)).toBeTruthy();
     expect(screen.queryByText('Other Person')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add second contact' })).toBeNull();
     expect(screen.queryByText('Sent. The office will check it.')).toBeNull();
     expect(onMoved).toHaveBeenCalledTimes(1);
   });
@@ -94,7 +94,7 @@ describe('second contact on a visit', () => {
     unmount();
     contact = base;
     render(<SecondContactSection request={request} serviceId="svc-1" />);
-    await click('Add');
+    await click('Add second contact');
     type('Name', 'Robin Sample');
     type('Phone', '941-555-0100');
     type('Who are they to the customer?', 'other');
@@ -191,7 +191,7 @@ describe('an admin decides', () => {
     });
     render(<SecondContactSection request={request} serviceId="svc-1" />);
     await click('Check and approve');
-    expect(await screen.findByRole('button', { name: 'Add' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Add second contact' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
     expect(screen.getByRole('status').textContent).toMatch(/already handled/);
   });

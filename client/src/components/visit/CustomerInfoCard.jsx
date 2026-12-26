@@ -285,11 +285,18 @@ function viewOf(status, info, customerId) {
   return status === 'ready' && moved ? 'moved' : status;
 }
 
+// `bare`: no box or title, under a row that already names it.
+const Frame = ({ bare, style, children }) => (
+  <div data-testid="customer-info-card" style={{ ...(!bare && frameStyle), ...style }}>
+    {!bare && <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>}
+    {children}
+  </div>
+);
+
 // Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
 // the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
-// `bare`: no box or title, under a row that already names it.
 // `customerId` is the customer that screen names: a visit since moved to another customer shows and saves nothing here.
-export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, bare = false, onChanged, style }) {
+export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, bare, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -333,8 +340,7 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
   if (!request || !serviceId || status === 'none') return null;
   const view = viewOf(status, info, customerId);
   return (
-    <div data-testid="customer-info-card" style={{ ...(!bare && frameStyle), ...style }}>
-      {!bare && <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>}
+    <Frame bare={bare} style={style}>
       {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {view === 'error' && (
         <p style={{ ...mutedStyle, color: C.amber }}>
@@ -350,6 +356,6 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
           {sections.includes('contact') && <SecondContactSection key={info.customerId} request={request} serviceId={serviceId} customerId={info.customerId} onMoved={load} />}
         </>
       )}
-    </div>
+    </Frame>
   );
 }

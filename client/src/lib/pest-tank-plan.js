@@ -12,20 +12,31 @@ function crosscheckSteps(perGal, galPer1000) {
 // Label (EPA 53883-279): 0.03% or 0.06%, nothing between. High is offered only when it still fits this home's year.
 const TAURUS_STEPS = [{ label: "Low", perGal: 0.4 }, { label: "High", perGal: 0.8, note: "High uses more of this home's Taurus for the year." }];
 
-// The outside spray for a general pest stop, in order, at the visit's own published per-gallon rates; `picked` feet replace the
-// home's own. Null unless the card is the house mix: the ant, tick and fire ant cards use these products at other rates.
-export function pestTankPlan(card, picked = null) {
+const isTaurus = (row) => houseMixKey(row.product) === "taurus";
+// The card's rows when it is the whole house mix, else null: the ant, tick and fire ant cards use these products at other rates.
+function houseMixOf(card) {
   if (card?.serviceLine !== "pest") return null;
   const mix = (card.protocol?.procedure?.mixRates || []).filter((row) => row.perGallon?.amount > 0 && houseMixKey(row.product));
-  if (new Set(mix.map((row) => houseMixKey(row.product))).size < 3) return null;
+  return new Set(mix.map((row) => houseMixKey(row.product))).size < 3 ? null : mix;
+}
+const taurusTank = (products, gallons, yearly) => ({
+  name: "Taurus", gallons, products, rinseFirst: false, lead: products[0]?.product, steps: yearly?.eligibleHigh === true ? TAURUS_STEPS : null,
+});
+function crosscheckTank(products, gallons, band, rinseFirst) {
+  const crosscheck = products.find((row) => houseMixKey(row.product) === "crosscheck");
+  return { name: "Crosscheck", gallons, products, rinseFirst, note: band?.note, lead: crosscheck?.product, steps: crosscheck && crosscheckSteps(crosscheck.perGallon.amount, band?.galPer1000 || TARGET_GAL_PER_1000) };
+}
+
+// The outside spray for a general pest stop, in order, at the visit's own published per-gallon rates; `picked` feet replace the home's own.
+export function pestTankPlan(card, picked = null) {
+  const mix = houseMixOf(card);
+  if (!mix) return null;
+  const sizing = card.pestSizing || {};
   const home = pestHomeSize(card.pestSizing);
   const feet = picked ?? home.feet;
-  const band = card.pestSizing?.pestBand;
-  const { taurusGal, crosscheckGal } = pestTanks(feet, band);
-  const skipReason = taurusLeftOutLine(card.pestSizing?.taurusYearly);
-  const isTaurus = (row) => houseMixKey(row.product) === "taurus";
+  const { taurusGal, crosscheckGal } = pestTanks(feet, sizing.pestBand);
+  const skipReason = taurusLeftOutLine(sizing.taurusYearly);
   const taurus = mix.filter(isTaurus);
-  const crosscheck = mix.find((row) => houseMixKey(row.product) === "crosscheck");
   return {
     feet,
     homeFeet: home.feet,
@@ -34,8 +45,8 @@ export function pestTankPlan(card, picked = null) {
     size: home.size,
     productIds: mix.map((row) => String(row.productId)),
     tanks: [
-      ...(skipReason ? [] : [{ name: "Taurus", gallons: taurusGal, products: taurus, rinseFirst: false, lead: taurus[0]?.product, steps: card.pestSizing?.taurusYearly?.eligibleHigh === true ? TAURUS_STEPS : null }]),
-      { name: "Crosscheck", gallons: crosscheckGal, products: mix.filter((row) => !isTaurus(row)), rinseFirst: !skipReason, note: band?.note, lead: crosscheck?.product, steps: crosscheck && crosscheckSteps(crosscheck.perGallon.amount, band?.galPer1000 || TARGET_GAL_PER_1000) },
+      ...(skipReason ? [] : [taurusTank(taurus, taurusGal, sizing.taurusYearly)]),
+      crosscheckTank(mix.filter((row) => !isTaurus(row)), crosscheckGal, sizing.pestBand, !skipReason),
     ],
     skip: skipReason ? taurus.map((row) => ({ name: row.product, reason: skipReason })) : [],
   };

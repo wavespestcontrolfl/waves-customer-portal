@@ -92,11 +92,13 @@ function Findings({ findings }) {
   </>;
 }
 
+const findingsOf = (answer) => answer?.reportContract.diagnosis?.findings || [];
+
 /** `use(names)`: on a visit, what that visit has for the findings; the report for a prospect is then left out. */
 export default function DiagnoseSheet({ use, layer, onClose }) {
   const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis();
   const input = useRef(null);
-  const found = answer?.reportContract.diagnosis?.findings || [];
+  const found = findingsOf(answer);
   const waiting = photos.length > 0 && !answer; // photos nobody has read yet
   const onFiles = (event) => {
     const files = [...event.target.files];
