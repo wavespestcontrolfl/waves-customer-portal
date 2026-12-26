@@ -187,7 +187,7 @@ async function findCustomer(fields, words, screen, find, chosenId) {
   const everyone = await find.allCustomers();
   const { exact, alike } = namedAs(everyone, fields, words);
   if (!exact.length) return bar('person_not_found');
-  const found = [...exact, ...alike];
+  const found = everyone.filter((c) => exact.includes(c) || alike.includes(c)); // one order, whichever spelling was heard: "the second one"
   // "This Smith" with a Smith on screen is that Smith.
   const open = found.find((c) => String(c.id) === String(screen.customerId));
   const street = streetKey(fields.street);

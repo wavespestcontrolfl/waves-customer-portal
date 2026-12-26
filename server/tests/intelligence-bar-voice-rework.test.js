@@ -87,4 +87,15 @@ describe('a fresh set, 2026-12-26', () => {
   test('one day said twice is one day', async () => {
     expect((await check("Do I have any jobs sitting on New Year's Eve, December 31?", { action: 'my_schedule', day: '2026-12-31' })).reply).toContain('no stops on Thursday, December 31');
   });
+  test('"heads up" before his words is his, "a heads up" is the request', async () => {
+    const heard = { action: 'text_customer', open_record: true, message: "I'm pulling into the driveway right now" };
+    expect((await check("text her heads up I'm pulling into the driveway right now", heard, { screen: 'jane' })).toolUse.input.message).toBe("Heads up I'm pulling into the driveway right now");
+    expect((await check("give her a heads up I'm pulling into the driveway right now", heard, { screen: 'jane' })).toolUse.input.message).toBe("I'm pulling into the driveway right now");
+  });
+  test('people who sound alike come in one order, whichever name was heard', async () => {
+    const heard = (person) => ({ action: 'house_note', person, message: 'meter box is behind the shed' });
+    const [a, b] = [await check('house note on Jon Carver, meter box is behind the shed', heard('Jon Carver')), await check('house note on John Carver, meter box is behind the shed', heard('John Carver'))];
+    expect(a.kind).toBe('ask');
+    expect(a.people).toEqual(b.people);
+  });
 });

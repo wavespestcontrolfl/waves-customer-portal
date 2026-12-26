@@ -123,7 +123,10 @@ function saidExactly(kind, value, words, known) {
   if (start && !POLITE.test(after.map(({ word }) => word).join(' ')) && !namesHimLast(before, after, names)) return null;
   // "Text her please unlock the gate": that "please" is for the customer. "Please text her" and "text Jane please, ..." are not.
   const please = start > 1 && said[start - 1].word === 'please' && /^\s+$/.test(words.slice(said[start - 1].end, said[start].index));
-  const exact = words.slice(said[start - Number(please)].index, end) + /^[.?!]*/.exec(words.slice(end))[0];
+  // "Text her heads up I'm pulling in": his words. "Give her a heads up" is the request.
+  const headsUp = start > 2 && said[start - 1].word === 'up' && said[start - 2].word === 'heads' && !/^(?:a|the|quick|little|this|that)$/.test(said[start - 3].word)
+    && /^[\s,]+$/.test(words.slice(said[start - 1].end, said[start].index));
+  const exact = words.slice(said[start - (headsUp ? 2 : Number(please))].index, end) + /^[.?!]*/.exec(words.slice(end))[0];
   return exact[0].toUpperCase() + exact.slice(1);
 }
 
