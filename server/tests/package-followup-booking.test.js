@@ -272,8 +272,7 @@ describe('ensurePackageFollowUpVisit', () => {
       expect(await bookFollowUpAfterEstimateLink({ transaction: async () => { throw new Error('db down'); } }, german.id)).toBeNull();
       // Every late link in the staff booking route runs this helper, which asks again.
       const src = require('fs').readFileSync(require.resolve('../routes/admin-schedule'), 'utf8');
-      const helper = src.slice(src.indexOf('const stampCreatedRowsFromEstimateProperty'), src.indexOf('// Record the win for a phone-accepted quote'));
-      expect(helper).toContain('bookFollowUpAfterEstimateLink(db, svc.id)');
+      expect(src).toMatch(/onlyServiceIds: createdAppointments\.map\(\(a\) => a\.id\),\s+\}\);\s+await require\('\.\.\/services\/package-followup-booking'\)\.bookFollowUpAfterEstimateLink\(db, svc\.id\);/);
     });
 
     test('a visit 2 that fails to book tells the office; the other packages keep their closeout reminder', async () => {
