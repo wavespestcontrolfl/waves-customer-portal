@@ -60,6 +60,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcas
 import { canSaveNative, canShareNative, saveBlobNative, saveUrlNative, shareUrlNative } from '../native/nativeFile';
 import { captureCameraPhoto } from '../native/camera';
 import { maybeAskForAppRating } from '../native/appRating';
+import ReferInviteForm, { REFER_CONTACT_ID } from '../components/portal/ReferInviteForm';
 import ProfileEditCard from '../components/portal/ProfileEditCard';
 import {
   isContactSession, isViewOnlyContact, canUseSavedCardWallet,
@@ -77,6 +78,7 @@ import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
+import { PortalHeading } from '../components/portal/PortalHeading';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
@@ -14728,7 +14730,7 @@ const PENDING_REFERRAL_STATUSES = ['pending', 'contacted', 'estimated', 'sms_fai
 // the friend's first performed recurring plan service, so every line says "first plan service" (not "paid", not any
 // one-time service).
 function referTabStep2Words({ data, rewardPerReferral, earnsCredit, money, shareLink }) {
-  if (data?.annualCap == null) return { heading: null, intro: null, limitLine: null, earnStep: null, shareText: null };
+  if (data?.annualCap == null) return { heading: null, intro: null, limitLine: null, shareText: null };
   const friendReward = Number(data.friendReward) || 0;
   const cap = Number(data.annualCap);
   // A member at the yearly limit reads how many credits the year brought, and that the note still comes. A paused
@@ -14745,11 +14747,21 @@ function referTabStep2Words({ data, rewardPerReferral, earnsCredit, money, share
     limitLine: atLimit
       ? `You earned ${Number(data.creditsThisYear)} credits this year, the most we give. Thank you! Credits start again January 1. We still send a thank-you note for every friend who books.`
       : null,
-    earnStep: `Your ${money(rewardPerReferral)} credit is applied after their first plan service.`,
     shareText: friendReward > 0
       ? `I use Waves and thought you might want their info. You get a ${money(friendReward)} credit after your first plan service with my link: ${shareLink}`
       : null,
   };
+}
+
+// A just-sent invite shows in the list right away; the refetch replaces it.
+function addInvite(data, invite) {
+  if (!data) return data;
+  const referrals = [invite, ...(data.referrals || []).filter(r => r.id !== invite.id)];
+  return { ...data, referrals, stats: {
+    ...data.stats,
+    totalReferrals: Math.max(Number(data.stats?.totalReferrals || 0), referrals.length),
+    pending: referrals.filter(r => PENDING_REFERRAL_STATUSES.includes(r.status)).length,
+  } };
 }
 
 function ReferTab({ customer, onSwitchTab }) {
@@ -14758,10 +14770,6 @@ function ReferTab({ customer, onSwitchTab }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [form, setForm] = useState({ name: '', phone: '' });
-  const [emailForm, setEmailForm] = useState({ name: '', email: '' });
-  const [submitting, setSubmitting] = useState(false);
-  const [emailSubmitting, setEmailSubmitting] = useState(false);
   const [notice, setNotice] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -14820,55 +14828,23 @@ function ReferTab({ customer, onSwitchTab }) {
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const friendName = form.name.trim();
-    const friendPhone = form.phone.trim();
-    if (!friendName || !friendPhone) return;
-    setSubmitting(true);
+  const sendTextInvite = async ({ name: friendName, phone: friendPhone }) => {
     try {
-      const result = await api.submitReferral({ name: friendName, phone: friendPhone });
-      const referral = result?.referral;
-      const smsSent = referral?.smsSent !== false;
-      const displayName = referral?.name || friendName;
-      const optimisticReferral = {
-        id: referral?.id || `pending-${Date.now()}`,
-        name: displayName,
-        phone: referral?.phone || '••• ••• ••••',
-        status: referral?.status || (smsSent ? 'contacted' : 'sms_failed'),
-        rewardStatus: 'pending',
-        createdAt: referral?.createdAt || new Date().toISOString(),
-        _optimistic: true,
+      const { referral = {} } = await api.submitReferral({ name: friendName, phone: friendPhone });
+      const sent = referral.smsSent !== false;
+      const invite = {
+        id: `pending-${Date.now()}`, name: friendName, phone: '••• ••• ••••', status: sent ? 'contacted' : 'sms_failed',
+        createdAt: new Date().toISOString(), ...referral, rewardStatus: 'pending', _optimistic: true,
       };
-      setData(prev => {
-        if (!prev) return prev;
-        const existing = prev.referrals || [];
-        const nextReferrals = [
-          optimisticReferral,
-          ...existing.filter(r => r.id !== optimisticReferral.id),
-        ];
-        return {
-          ...prev,
-          referrals: nextReferrals,
-          stats: {
-            ...(prev.stats || {}),
-            totalReferrals: Math.max(Number(prev.stats?.totalReferrals || 0), nextReferrals.length),
-            pending: nextReferrals.filter(r => PENDING_REFERRAL_STATUSES.includes(r.status)).length,
-          },
-        };
-      });
-      setForm({ name: '', phone: '' });
-      flash(
-        smsSent
-          ? `Your referral to ${displayName.split(/\s+/)[0]} is on the way!`
-          : `Your referral to ${displayName.split(/\s+/)[0]} is saved, but the text did not send automatically. We will follow up.`,
-        smsSent ? 'success' : 'error',
-      );
+      setData(prev => addInvite(prev, invite));
+      const first = invite.name.split(/\s+/)[0];
+      if (sent) flash(`Your referral to ${first} is on the way!`, 'success');
+      else flash(`Your referral to ${first} is saved, but the text did not send automatically. We will follow up.`, 'error');
       fetchData({ silent: true });
+      return true;
     } catch (err) {
       flash(whenOffline(err?.message || 'Could not submit your referral. Please try again.'), 'error');
-    } finally {
-      setSubmitting(false);
+      return false;
     }
   };
 
@@ -14881,7 +14857,6 @@ function ReferTab({ customer, onSwitchTab }) {
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const primaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: B.glassNavy,
@@ -14912,7 +14887,6 @@ function ReferTab({ customer, onSwitchTab }) {
     return (
       <PortalStatePanel
         icon="gift"
-        eyebrow="Referrals"
         titleAs="h1"
         title="Loading referrals"
         message="Checking your referral link, credits, and recent invites."
@@ -14925,7 +14899,6 @@ function ReferTab({ customer, onSwitchTab }) {
       <PortalStatePanel
         icon="warning"
         tone="danger"
-        eyebrow="Referrals"
         titleAs="h1"
         title="Could not load referrals"
         message={loadError}
@@ -14944,7 +14917,6 @@ function ReferTab({ customer, onSwitchTab }) {
     return (
       <PortalStatePanel
         icon="waves"
-        eyebrow="Referrals"
         titleAs="h1"
         title="Referral sharing isn't connected yet"
         message="This account's phone number is already linked to another referral record. Text or call us and we'll connect it, then your share link will be ready here."
@@ -14956,10 +14928,7 @@ function ReferTab({ customer, onSwitchTab }) {
   const shareLink = data?.referralLink || data?.shareLink || (referralCode ? `https://portal.wavespestcontrol.com/r/${referralCode}` : 'https://portal.wavespestcontrol.com');
   const stats = data?.stats || { totalReferrals: 0, converted: 0, totalEarned: 0 };
   const referrals = data?.referrals || [];
-  const totalReferrals = Number(stats.totalReferrals || referrals.length || 0);
   const converted = Number(stats.converted ?? stats.totalConverted ?? 0);
-  const pending = Number(stats.pending ?? referrals.filter(r => PENDING_REFERRAL_STATUSES.includes(r.status)).length);
-  const clicks = Number(stats.totalClicks || 0);
   // Server-authoritative only — 0 (paused/changed promotion) must not be
   // papered over with a default figure the program won't pay.
   const rewardPerReferral = Number(data?.rewardPerReferral) || 0;
@@ -14971,11 +14940,8 @@ function ReferTab({ customer, onSwitchTab }) {
     ? Number(data.totalEarned || 0) / 100
     : Number(stats.totalEarned || 0);
   const availableBalance = Number(data?.availableBalance || 0) / 100;
-  const pendingEarnings = Number(data?.pendingEarnings || 0) / 100;
   const step2Words = referTabStep2Words({ data, rewardPerReferral, earnsCredit, money, shareLink });
   const shareText = step2Words.shareText || `I use Waves and thought you might want their info. Here is my referral link: ${shareLink}`;
-  const customerFirstName = customer?.firstName || customer?.first_name || 'your friend';
-
   const statusConfig = {
     pending: { label: 'Pending', color: muted, bg: GLASS_SUBTLE },
     contacted: { label: 'Contacted', color: B.wavesBlue, bg: '#F8FCFE' },
@@ -14986,57 +14952,38 @@ function ReferTab({ customer, onSwitchTab }) {
     rejected: { label: 'Closed', color: B.red, bg: `${B.red}10` },
     lost: { label: 'Closed', color: B.red, bg: `${B.red}10` },
   };
-  const milestoneMeta = {
-    none: { label: 'Getting started', next: 'advocate' },
-    advocate: { label: 'Advocate', next: 'ambassador' },
-    ambassador: { label: 'Ambassador', next: 'champion' },
-    champion: { label: 'Champion', next: null },
-  };
-  const currentMilestone = data?.milestoneLevel || (converted >= 10 ? 'champion' : converted >= 5 ? 'ambassador' : converted >= 3 ? 'advocate' : 'none');
-  // The fallback keeps the level ladder for progress display but never
-  // invents bonus dollars — a "Bonus $X" line renders only when the server's
-  // nextMilestone actually carries one.
-  const fallbackMilestone = [
-    { level: 'advocate', threshold: 3 },
-    { level: 'ambassador', threshold: 5 },
-    { level: 'champion', threshold: 10 },
-  ].find(m => converted < m.threshold);
-  const nextMilestone = data?.nextMilestone || fallbackMilestone;
-  const milestoneThreshold = Number(nextMilestone?.threshold || 0);
-  const milestoneProgress = milestoneThreshold ? Math.min(100, Math.round((converted / milestoneThreshold) * 100)) : 100;
-  const milestoneRemaining = Number(nextMilestone?.remaining ?? Math.max(0, milestoneThreshold - converted));
+  // Only a bonus the server names is shown, never one worked out here.
+  const nextMilestone = data?.nextMilestone;
+  const milestoneRemaining = Number(nextMilestone?.remaining ?? Math.max(0, Number(nextMilestone?.threshold || 0) - converted));
+  const milestoneLine = nextMilestone?.bonus && milestoneRemaining > 0
+    ? `${milestoneRemaining} more friend${milestoneRemaining === 1 ? '' : 's'} who start${milestoneRemaining === 1 ? 's' : ''} service earn${milestoneRemaining === 1 ? 's' : ''} you a ${cents(nextMilestone.bonus)} bonus.`
+    : null;
   const handleSmsShare = () => {
     copyAndOpenShareUrl(`sms:?body=${encodeURIComponent(shareText)}`, shareLink, flash);
   };
-  // Email now routes through the branded-glass server send (Email a friend
-  // form below) instead of a plain mailto draft — focus that form.
+  // Email goes through the branded server send in the form below.
   const handleEmailShare = () => {
-    const el = document.getElementById('portal-referral-email');
+    const el = document.getElementById(REFER_CONTACT_ID);
     if (!el) return;
     el.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
     window.setTimeout(() => el.focus(), 350);
   };
-  const handleEmailSubmit = async (e) => {
-    e.preventDefault();
-    const friendName = emailForm.name.trim();
-    const friendEmail = emailForm.email.trim();
-    if (!friendName || !friendEmail) return;
-    setEmailSubmitting(true);
+  const sendEmailInvite = async ({ name: friendName, email }) => {
     try {
-      await api.sendReferralEmailInvite({ friendName, email: friendEmail });
-      setEmailForm({ name: '', email: '' });
+      await api.sendReferralEmailInvite({ friendName, email });
       flash(`Your referral email to ${friendName.split(/\s+/)[0]} is on the way!`);
+      return true;
     } catch (err) {
       flash(whenOffline(err?.message || 'Could not send the referral email. Please try again.'), 'error');
-    } finally {
-      setEmailSubmitting(false);
+      return false;
     }
   };
+  const sendInvite = (invite) => (invite.email ? sendEmailInvite(invite) : sendTextInvite(invite));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {notice && (
-        <div style={{
+        <div role={notice.type === 'error' ? 'alert' : 'status'} style={{
           padding: '12px 14px',
           borderRadius: 8,
           border: `1px solid ${notice.type === 'error' ? `${B.red}33` : '#E7E2D7'}`,
@@ -15052,15 +14999,8 @@ function ReferTab({ customer, onSwitchTab }) {
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0, flex: '1 1 300px' }}>
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
-              <Icon name="gift" size={14} strokeWidth={2} />
-              Referral Program
-            </div>
             <h1 style={{
-              margin: '12px 0 8px',
+              margin: '0 0 8px',
               color: B.glassNavy,
               fontSize: compact ? 28 : 34,
               lineHeight: 1.1,
@@ -15068,7 +15008,7 @@ function ReferTab({ customer, onSwitchTab }) {
             }}>
               {step2Words.heading || (earnsCredit ? 'Refer and Earn' : 'Refer a Neighbor')}
             </h1>
-            <div style={{ fontSize: 15, color: B.grayDark, lineHeight: 1.55 }}>
+            <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
               {step2Words.limitLine || step2Words.intro || (earnsCredit
                 ? `Share your Waves link with neighbors. You earn ${money(rewardPerReferral)} account credit when a referral starts service.`
                 : 'Share your Waves link with neighbors who could use a hand with pest or lawn care.')}
@@ -15082,7 +15022,7 @@ function ReferTab({ customer, onSwitchTab }) {
             border: `1px solid ${availableBalance > 0 ? '#E7E2D7' : '#E7E2D7'}`,
             boxSizing: 'border-box',
           }}>
-            <div style={{ fontSize: 14, color: B.glassNavy, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
+            <div style={{ fontSize: 14, color: B.glassNavy, fontWeight: 700}}>
               Available credit
             </div>
             <div style={{ marginTop: 3, fontSize: 24, fontWeight: 700, color: B.glassNavy, fontFamily: FONTS.ui }}>
@@ -15094,41 +15034,11 @@ function ReferTab({ customer, onSwitchTab }) {
           </div>
         </div>
 
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(4, 1fr)',
-          gap: 10,
-          marginTop: 22,
-        }}>
-          {[
-            { label: 'Sent', value: totalReferrals, sub: pending ? `${pending} in progress` : 'Ready to share' },
-            { label: 'Started', value: converted, sub: `${Math.round(totalReferrals ? (converted / totalReferrals) * 100 : 0)}% conversion` },
-            { label: 'Pending', value: money(pendingEarnings), sub: 'Awaiting first service' },
-            { label: 'Clicks', value: clicks, sub: clicks ? 'Link traffic' : 'No clicks yet' },
-          ].map((item) => (
-            <div key={item.label} style={{
-              border: '1px solid #E7E2D7',
-              borderRadius: 8,
-              background: subtle,
-              padding: 14,
-              minHeight: compact ? 0 : 74,
-              boxSizing: 'border-box',
-            }}>
-              <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{item.label}</div>
-              <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 17, fontWeight: 700, lineHeight: 1.15, fontFamily: FONTS.ui }}>{item.value}</div>
-              <div style={{ marginTop: 3, color: muted, fontSize: 14 }}>{item.sub}</div>
-            </div>
-          ))}
-        </div>
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'stretch' }}>
         <section data-glass="card" style={{ ...card, padding: 20 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="share" size={14} strokeWidth={2} />Share Link</div>
-          <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Your referral code</div>
-          <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-            Send the link directly or copy it into your own message.
-          </div>
+          <PortalHeading>Your link</PortalHeading>
           <div style={{
             marginTop: 16,
             display: 'flex',
@@ -15166,225 +15076,23 @@ function ReferTab({ customer, onSwitchTab }) {
             {shareLink}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-            <button type="button" onClick={handleSmsShare} data-glass-accent="" style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>
+            <button type="button" onClick={handleSmsShare} style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>
               Text
             </button>
-            <HolderOnlySection customer={customer}><button type="button" onClick={handleEmailShare} data-glass-accent="" style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>Email</button></HolderOnlySection>
+            <HolderOnlySection customer={customer}><button type="button" onClick={handleEmailShare} style={{ ...secondaryButton, flex: '1 1 120px', justifyContent: 'center', position: 'relative' }}>Email</button></HolderOnlySection>
           </div>
         </section>
 
-        <HolderOnlySection customer={customer}><section data-glass="card" style={{ ...card, padding: 20 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="smartphone" size={14} strokeWidth={2} />Send SMS Invite</div>
-          <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Text a friend</div>
-          <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-            We will send a short referral text from {customerFirstName}.
-          </div>
-          <form onSubmit={handleSubmit} style={{ marginTop: 16 }}>
-            <label htmlFor="portal-referral-name" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0 }}>
-              Friend's Name
-            </label>
-            <input
-              id="portal-referral-name"
-              name="referralName"
-              type="text"
-              value={form.name}
-              onChange={e => setForm(prev => ({ ...prev, name: e.target.value }))}
-              placeholder="Jane Smith"
-              autoComplete="name"
-              className="waves-focus-ring"
-              style={{
-                width: '100%',
-                padding: '10px 12px', minHeight: 44,
-                borderRadius: 8,
-                border: '1px solid #D8D0C0',
-                fontSize: 14,
-                fontFamily: FONTS.body,
-                color: B.glassNavy,
-                background: '#fff',
-                boxSizing: 'border-box',
-                marginBottom: 12,
-              }}
-            />
-            <label htmlFor="portal-referral-phone" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0 }}>
-              Phone Number
-            </label>
-            <input
-              id="portal-referral-phone"
-              name="referralPhone"
-              type="tel"
-              inputMode="tel"
-              value={form.phone}
-              onChange={e => setForm(prev => ({ ...prev, phone: e.target.value }))}
-              placeholder="(941) 555-0123"
-              autoComplete="tel"
-              className="waves-focus-ring"
-              style={{
-                width: '100%',
-                padding: '10px 12px', minHeight: 44,
-                borderRadius: 8,
-                border: '1px solid #D8D0C0',
-                fontSize: 14,
-                fontFamily: FONTS.body,
-                color: B.glassNavy,
-                background: '#fff',
-                boxSizing: 'border-box',
-                marginBottom: 14,
-              }}
-            />
-            <button type="submit" disabled={!form.name.trim() || !form.phone.trim() || submitting} data-glass-accent="" data-glass-size="primary" style={{
-              ...primaryButton,
-              width: '100%',
-              opacity: submitting || !form.name.trim() || !form.phone.trim() ? 0.65 : 1,
-              cursor: submitting || !form.name.trim() || !form.phone.trim() ? 'not-allowed' : 'pointer',
-            }}>
-              {submitting ? 'Sending...' : 'Send SMS invite'}
-            </button>
-          </form>
-        </section></HolderOnlySection>
+        <HolderOnlySection customer={customer}>
+          <ReferInviteForm onSend={sendInvite} cardStyle={card} buttonStyle={secondaryButton} />
+        </HolderOnlySection>
       </div>
 
-      <HolderOnlySection customer={customer}><section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="mail" size={14} strokeWidth={2} />Send Email Invite</div>
-        <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Email a friend</div>
-        <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-          We will send a branded referral email from Waves with your link and their new-customer offer.
-        </div>
-        <form onSubmit={handleEmailSubmit} style={{ marginTop: 16 }}>
-          <label htmlFor="portal-referral-email-name" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0 }}>
-            Friend's Name
-          </label>
-          <input
-            id="portal-referral-email-name"
-            name="referralEmailName"
-            type="text"
-            value={emailForm.name}
-            onChange={e => setEmailForm(prev => ({ ...prev, name: e.target.value }))}
-            placeholder="Jane Smith"
-            autoComplete="name"
-            className="waves-focus-ring"
-            style={{
-              width: '100%',
-              padding: '10px 12px', minHeight: 44,
-              borderRadius: 8,
-              border: '1px solid #D8D0C0',
-              fontSize: 14,
-              fontFamily: FONTS.body,
-              color: B.glassNavy,
-              background: '#fff',
-              boxSizing: 'border-box',
-              marginBottom: 12,
-            }}
-          />
-          <label htmlFor="portal-referral-email" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0 }}>
-            Email Address
-          </label>
-          <input
-            id="portal-referral-email"
-            name="referralEmail"
-            type="email"
-            inputMode="email"
-            value={emailForm.email}
-            onChange={e => setEmailForm(prev => ({ ...prev, email: e.target.value }))}
-            placeholder="jane@example.com"
-            autoComplete="email"
-            className="waves-focus-ring"
-            style={{
-              width: '100%',
-              padding: '10px 12px', minHeight: 44,
-              borderRadius: 8,
-              border: '1px solid #D8D0C0',
-              fontSize: 14,
-              fontFamily: FONTS.body,
-              color: B.glassNavy,
-              background: '#fff',
-              boxSizing: 'border-box',
-              marginBottom: 14,
-            }}
-          />
-          <button type="submit" disabled={!emailForm.name.trim() || !emailForm.email.trim() || emailSubmitting} data-glass-accent="" data-glass-size="primary" style={{
-            ...primaryButton,
-            width: '100%',
-            opacity: emailSubmitting || !emailForm.name.trim() || !emailForm.email.trim() ? 0.65 : 1,
-            cursor: emailSubmitting || !emailForm.name.trim() || !emailForm.email.trim() ? 'not-allowed' : 'pointer',
-          }}>
-            {emailSubmitting ? 'Sending...' : 'Send email invite'}
-          </button>
-        </form>
-      </section></HolderOnlySection>
-
       <section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
-          <div>
-            <div data-glass="chip" style={sectionTitle}><Icon name="trophy" size={14} strokeWidth={2} />Milestone</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
-              {milestoneMeta[currentMilestone]?.label || 'Getting started'}
-            </div>
-          </div>
-          {nextMilestone ? (
-            <div style={{ color: muted, fontSize: 14, lineHeight: 1.4, textAlign: compact ? 'left' : 'right' }}>
-              {milestoneRemaining} more converted referral{milestoneRemaining === 1 ? '' : 's'} to {milestoneMeta[nextMilestone.level]?.label || 'the next level'}
-              {nextMilestone.bonus ? <div style={{ color: B.glassNavy, fontWeight: 700 }}>Bonus {cents(nextMilestone.bonus)}</div> : null}
-            </div>
-          ) : (
-            <div style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700 }}>Top referral level reached</div>
-          )}
-        </div>
-        <div style={{ height: 8, borderRadius: 999, background: subtle, overflow: 'hidden', border: '1px solid #E7E2D7' }}>
-          <div style={{
-            width: `${milestoneProgress}%`,
-            height: '100%',
-            background: B.yellow,
-            borderRadius: 999,
-            transition: 'width 0.4s ease',
-          }} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 7, color: muted, fontSize: 14 }}>
-          <span>{converted} converted</span>
-          <span>{milestoneThreshold ? `${milestoneThreshold} target` : 'Complete'}</span>
-        </div>
-      </section>
-
-      <section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
-          <div>
-            <div data-glass="chip" style={sectionTitle}><Icon name="gift" size={14} strokeWidth={2} />Referral Activity</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
-              {referrals.length ? `${referrals.length} referral${referrals.length === 1 ? '' : 's'}` : 'No referrals yet'}
-            </div>
-            <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Where each referral stands.</div>
-          </div>
-        </div>
+        <PortalHeading style={{ marginBottom: 10 }}>Your referrals</PortalHeading>
 
         {referrals.length === 0 ? (
-          <div style={{
-            padding: 18,
-            background: subtle,
-            border: '1px solid #E7E2D7',
-            borderRadius: 8,
-            display: 'flex',
-            gap: 12,
-            alignItems: 'flex-start',
-          }}>
-            <span style={{
-              width: 36,
-              height: 36,
-              borderRadius: 8,
-              background: '#F8FCFE',
-              color: B.glassNavy,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <Icon name="gift" size={18} strokeWidth={2} />
-            </span>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Start with one neighbor</div>
-              <div style={{ marginTop: 3, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-                Copy your link or send an invite above. New referrals will appear here as they move through the signup process.
-              </div>
-            </div>
-          </div>
+          <div style={{ fontSize: 16, color: muted }}>No referrals yet</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {referrals.map((r, idx) => {
@@ -15429,44 +15137,9 @@ function ReferTab({ customer, onSwitchTab }) {
             })}
           </div>
         )}
+        {milestoneLine && <div style={{ marginTop: 12, fontSize: 16, color: B.grayDark, lineHeight: 1.5 }}>{milestoneLine}</div>}
       </section>
 
-      <section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="bulb" size={14} strokeWidth={2} />How It Works</div>
-        <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Share, they start, you earn</div>
-        <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Three steps from share to credit.</div>
-        <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: compact ? '1fr' : `repeat(${earnsCredit ? 3 : 2}, 1fr)`, gap: 10 }}>
-          {[
-            { icon: 'share', title: 'Share', text: 'Send your code or referral link to a neighbor.' },
-            { icon: 'checkCircle', title: 'They start', text: 'We track the referral when they become a Waves customer.' },
-            earnsCredit && { icon: 'coins', title: 'You earn', text: step2Words.earnStep || `${money(rewardPerReferral)} credit is applied after their qualifying first service.` },
-          ].filter(Boolean).map(item => (
-            <div key={item.title} style={{
-              padding: 14,
-              background: subtle,
-              border: '1px solid #E7E2D7',
-              borderRadius: 8,
-              minHeight: compact ? 0 : 108,
-              boxSizing: 'border-box',
-            }}>
-              <span style={{
-                width: 34,
-                height: 34,
-                borderRadius: 8,
-                background: '#F8FCFE',
-                color: B.glassNavy,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}>
-                <Icon name={item.icon} size={17} strokeWidth={2} />
-              </span>
-              <div style={{ marginTop: 10, fontSize: 14, fontWeight: 700, color: B.glassNavy }}>{item.title}</div>
-              <div style={{ marginTop: 3, fontSize: 14, color: muted, lineHeight: 1.45 }}>{item.text}</div>
-            </div>
-          ))}
-        </div>
-      </section>
     </div>
   );
 }
@@ -18975,7 +18648,7 @@ export default function PortalPage() {
           claim — when the gate returns, the next refresh must re-read the
           list or reads would honor a house the UI no longer names. */}
       <PropertySelectionRevalidator active refresh={refreshProperties} />
-    <div className="portal-root" style={{
+    <div className="portal-root" style={{ '--gt-h2-size': '20px', // one heading size for every portal card
       minHeight: '100vh',
       // Under glass the fixed scene on <html> provides the backdrop; an
       // opaque page wash here would occlude it.
