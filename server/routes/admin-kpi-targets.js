@@ -18,9 +18,9 @@ const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../midd
 const { cacheRoute, clearRouteCacheForRequest } = require('../utils/route-cache');
 const { SNAPSHOT_METRICS } = require('../services/kpi-snapshot');
 
-// Net plan revenue: the history restarted under a new key, but the owner's target keeps its stored one
-// (Settings and the tile read `net_mrr`).
-const VALID_METRICS = new Set(SNAPSHOT_METRICS.map(([key]) => (key === 'net_plan_revenue' ? 'net_mrr' : key)));
+// The history of these restarted under a new key, but the owner's target keeps its stored one, which Settings and the tile read.
+const TARGET_KEY = { net_plan_revenue: 'net_mrr', field_utilization: 'tech_utilization', revenue_per_labor_hour: 'revenue_per_man_hour' };
+const VALID_METRICS = new Set(SNAPSHOT_METRICS.map(([key]) => TARGET_KEY[key] || key));
 
 // Staff-role guard at router level (adminAuthenticate alone verifies the
 // token/active row, not req.techRole); writes additionally requireAdmin.

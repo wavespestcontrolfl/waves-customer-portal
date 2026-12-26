@@ -187,7 +187,7 @@ it("control: an admin viewer still sees every number (revenue, jobs and utilizat
   stubFetch({
     ...BASE_RESPONSE,
     viewerRole: "admin",
-    todaySummaries: [{ ...BASE_RESPONSE.todaySummaries[0], job_count: 3, revenue_generated: 450, total_job_minutes: 240, utilization_pct: 62 }],
+    todaySummaries: [{ ...BASE_RESPONSE.todaySummaries[0], job_count: 3, revenue_generated: 450, total_job_minutes: 240 }],
   });
   renderTab();
 
@@ -199,7 +199,7 @@ it("control: an admin viewer still sees every number (revenue, jobs and utilizat
   expect(within(today).getByText("50.0%")).toHaveClass("text-warn-fg");
   const card = await region("Field Tech");
   expect(stat(card, "Jobs")).toBe("3");
-  expect(stat(card, "Utilization")).toBe("62.0%");
+  expect(stat(card, "Utilization")).toBe("50.0%");
   expect(within(card).getByText("Off")).toBeInTheDocument();
 });
 
