@@ -1,4 +1,5 @@
 const knex = require('knex');
+const { priceOneTimeLawn } = require('../services/pricing-engine/service-pricing');
 const { oneTimeLawnVisits, oneTimeLawnNamer, oneTimeLawnVisit } = require('../services/one-time-lawn-visit');
 
 // The real read against real rows: visit -> source estimate -> the treatment that estimate sold.
@@ -25,8 +26,14 @@ run('what a one-time lawn visit treats', () => {
   }
   const read = async (id) => (await oneTimeLawnVisits([id], trx)).get(String(id));
 
-  test.each([['weed', 'Weeds'], ['fertilizer', 'Fertilizer'], ['pest', 'Insects'], ['fungicide', 'Fungus']])('%s sold reads One-Time Lawn: %s', async (treatment, name) => {
-    expect(await read(await visit({ sold: [row(treatment)] }))).toEqual({ treatment, name: `One-Time Lawn: ${name}` });
+  test.each([['weed', 'Weeds'], ['fert', 'Fertilizer'], ['fertilizer', 'Fertilizer'], ['pest', 'Insects'], ['fungicide', 'Fungus']])('%s sold reads One-Time Lawn: %s', async (treatment, name) => {
+    expect(await read(await visit({ sold: [row(treatment)] }))).toEqual({ treatment: treatment === 'fert' ? 'fertilizer' : treatment, name: `One-Time Lawn: ${name}` });
+  });
+
+  // The spelling comes from the price engine itself, so a renamed key there fails here.
+  test.each([['weed', 'Weeds'], ['fertilizer', 'Fertilizer'], ['pest', 'Insects'], ['fungicide', 'Fungus']])('what the price engine saves for %s reads %s', async (treatmentType, name) => {
+    const line = priceOneTimeLawn({ lawnSqFt: 4800, turfSf: 4800 }, { treatmentType });
+    expect((await read(await visit({ sold: [line] }))).name).toBe(`One-Time Lawn: ${name}`);
   });
 
   test('a quote saved by the estimate form is read from its own pick', async () => {

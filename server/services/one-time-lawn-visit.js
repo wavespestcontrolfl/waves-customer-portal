@@ -10,12 +10,15 @@ const KNOCKDOWN_KEY = 'lawn_pest_knockdown';
 const VISIT_KEYS = ['lawn_care_one_time', KNOCKDOWN_KEY];
 const NAMES = { weed: 'Weeds', fertilizer: 'Fertilizer', pest: 'Insects', fungicide: 'Fungus' };
 
+// How stored estimates spell them: the price engine writes `fert`, a lead's draft `fertilizer`.
+const STORED = { weed: 'weed', fert: 'fertilizer', fertilizer: 'fertilizer', fertilization: 'fertilizer', pest: 'pest', fungicide: 'fungicide' };
+
 const visitName = (treatment) => (treatment ? `One-Time Lawn: ${NAMES[treatment]}` : 'One-Time Lawn');
 
 // An estimate can sell a weed visit and an insect visit together: the insect one is the knockdown visit's own.
 function treatmentSold(estimateData) {
   const sold = require('../routes/estimate-public').normalizeOneTimeBreakdown(estimateData).items
-    .filter((item) => item.service === 'one_time_lawn').map((item) => item.treatmentType).filter((treatment) => NAMES[treatment]);
+    .filter((item) => item.service === 'one_time_lawn').map((item) => STORED[item.treatmentType]).filter(Boolean);
   return sold.find((treatment) => treatment !== 'pest') || sold[0] || null;
 }
 
