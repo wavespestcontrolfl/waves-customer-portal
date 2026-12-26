@@ -1,4 +1,4 @@
-import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, cn, useConfirmDialog } from "../../components/ui";
+import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, useConfirmDialog } from "../../components/ui";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
@@ -353,16 +353,20 @@ export default function EquipmentMaintenancePage({
 // The job an alert is about: its stored title without the state in front, which AlertNote says.
 const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(" — ", ", ");
 
+// Why it is overdue: the days since a date that has passed, and any mileage or hours limit. Otherwise the stored text.
+function overdueNote(description) {
+  const due = /Due date: (\d+)\/(\d+)\/(\d+)/.exec(description);
+  const days = due ? Math.round((Date.parse(etDateString()) - Date.UTC(due[3], due[1] - 1, due[2])) / 86400000) : 0;
+  const limits = description.match(/Due at [\d,.]+ (?:miles|hours)/g) || [];
+  return [days > 0 && `${days} day${days === 1 ? "" : "s"} overdue`, ...limits].filter(Boolean).join(". ") || description;
+}
+
 function AlertNote({ alert }) {
-  if (alert.alert_type === "follow_up_due") return <span className="block text-ink-secondary">Follow-up due</span>;
-  const late = alert.alert_type === "maintenance_overdue";
-  const days = late && /Due date: (\d+)\/(\d+)\/(\d+)/.exec(alert.description || "");
-  const written = late && /\d+ days? overdue/.exec(alert.description || "");
-  if (written) return <span className="block text-alert-fg">{written[0]}</span>;
-  if (!days) return <span className={cn("block", late ? "text-alert-fg" : "text-ink-secondary")}>{alert.description}</span>;
-  const due = `${days[3]}-${days[1].padStart(2, "0")}-${days[2].padStart(2, "0")}`;
-  const count = Math.round((Date.parse(etDateString()) - Date.parse(due)) / 86400000);
-  return <span className="block text-alert-fg">{count} day{count === 1 ? "" : "s"} overdue</span>;
+  const text = alert.description || "";
+  if (alert.alert_type === "maintenance_overdue") return <span className="block text-alert-fg">{overdueNote(text)}</span>;
+  // The server writes this line itself when nobody left follow-up notes.
+  const notes = text.startsWith("Follow-up inspection due for ") ? "" : text;
+  return <span className="block text-ink-secondary">{[alert.alert_type === "follow_up_due" && "Follow-up due", notes].filter(Boolean).join(": ")}</span>;
 }
 
 function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {

@@ -31,6 +31,19 @@ it('lists each open alert by its job, in red with the days when overdue, and no 
  expect(screen.getByText('Brake wear')).toBeInTheDocument();
  expect(screen.queryByText('critical')).not.toBeInTheDocument();
 });
+it.each([
+ ['a passed date', 'maintenance_overdue', 'Due date: 1/2/2020. Est. cost: $40.', /^\d+ days overdue$/],
+ ['a mileage limit reached before its date', 'maintenance_overdue', 'Due date: 1/2/2099. Due at 45,000 miles.', 'Due at 45,000 miles'],
+ ['an hours limit with no date', 'maintenance_overdue', 'Due at 250 hours.', 'Due at 250 hours'],
+ ['a passed date and a mileage limit', 'maintenance_overdue', 'Due date: 1/2/2020. Due at 45,000 miles.', /^\d+ days overdue\. Due at 45,000 miles$/],
+ ['follow-up notes', 'follow_up_due', 'Check the pump seal for leaks', 'Follow-up due: Check the pump seal for leaks'],
+ ['a follow-up without notes', 'follow_up_due', 'Follow-up inspection due for Pump seal', 'Follow-up due'],
+])('says why an alert is open: %s', async (_name, alert_type, description, note) => {
+ vi.stubGlobal('fetch', vi.fn(async url => ok(String(url).includes('/alerts')
+  ? { alerts: [{ id: 'a1', alert_type, title: 'OVERDUE: Oil Change — Service truck', description }] } : { equipment: [] })));
+ render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
+ expect(await screen.findByText(note)).toBeInTheDocument();
+});
 it('keeps filter selects accessible without adding visible label copy', async () => {
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
  await screen.findByText('4 need work');
