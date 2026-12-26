@@ -105,10 +105,10 @@ const setQuery = (query) => window.history.pushState({}, '', query ? `/?${query}
 const findSlots = () => screen.findAllByRole('button', { name: /^Choose / }, { timeout: 5000 });
 const scrolledIds = [];
 // The website flow starts on the quote; its Book button opens the times,
-// which lead with the Top 3 best-time cards ("<day> · <2-hour window>").
+// which lead with the Top 3 best-time cards ("<day>, <time>").
 async function openWebsiteSchedule() {
   fireEvent.click(await screen.findByRole('button', { name: /^Book My Service/ }, { timeout: 5000 }));
-  return screen.findAllByRole('button', { name: / · \d{1,2}:\d{2} [AP]M–/ }, { timeout: 5000 });
+  return screen.findAllByRole('button', { name: /, \d{1,2}:\d{2} [AP]M/ }, { timeout: 5000 });
 }
 const TEST_TIMEOUT_MS = 15000;
 

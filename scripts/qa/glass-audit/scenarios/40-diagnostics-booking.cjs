@@ -244,7 +244,7 @@ const bookingInteractions = [
       const input = page.getByPlaceholder('Start typing your address');
       await input.fill(BOOKING_ADDRESS);
       await page.getByRole('button', { name: /Find my best times/ }).click();
-      await page.getByText(/Tap a time/).first().waitFor();
+      await page.getByText(/Look for another time/).first().waitFor();
     },
   },
   {

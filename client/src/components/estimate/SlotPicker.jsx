@@ -386,6 +386,7 @@ export default function SlotPicker({
   const [retryCount, setRetryCount] = useState(0);
   const [moreTimesToggled, setMoreTimesToggled] = useState(null);
   const latestPickedRequestRef = useRef(0);
+  const timesRef = useRef(null);
   const pickedDateInputId = useId();
   // Glass copy pack (PR B) — availability-first phrasing.
   const glass = !website && glassCopyActive();
@@ -759,7 +760,6 @@ export default function SlotPicker({
         onSelectDay={(date) => { setPickedDay(date); selectSlot(null); }}
         selectedSlot={pickerSelected}
         onSelectSlot={(slot) => selectSlot(slot)}
-        intro="Tap a time — each shows the two-hour arrival window from its start."
         {...view.stripProps}
         slotDetail={(slot) => `Arrival window: ${formatSlotDate(slot.date, slot.windowStart).window}`}
         empty={(
@@ -781,15 +781,13 @@ export default function SlotPicker({
         slots={rankedSlots}
         days={availability.days}
         selectedSlot={pickerSelected}
-        formatWhen={(slot, day) => `${day.fullDate} · ${formatSlotDate(slot.date, slot.windowStart).window}`}
+        formatWhen={(slot, day) => `${day.fullDate}, ${formatSlotDate(slot.date, slot.windowStart).window}`}
         onPick={(slot, day) => {
           setPickedDay(day.date);
           selectSlot({ ...slot, date: day.date, fullDate: day.fullDate });
         }}
-        // Look-ahead picks are the soonest openings, not route fits: map the
-        // strip's bestTitle/bestIntro (null = hide) onto this component's props.
+        // Look-ahead picks are the soonest openings, not route fits: no heading.
         title={view.stripProps.bestTitle}
-        intro={view.stripProps.bestIntro}
       />
       <button
         type="button"
@@ -802,33 +800,33 @@ export default function SlotPicker({
     </>
   ) : null;
 
-  // Waves AI search sits above the picker; the 90-day date input below it
+  // The search sits under the open times; the 90-day date input below it
   // reaches past the two-week window (same order as /book).
   const search = (
-    <div className={website ? undefined : 'gc-slot-search'} style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+    <div className={website ? undefined : 'gc-slot-search'} style={{ marginBottom: 16 }}>
       <WavesAIScheduleSearch
         key={searchResetKey}
-        theme={website ? { accent: '#ffd700', accentText: '#1b2c5b', text: '#1b2c5b', muted: '#475569', border: '#cbd5e1', surface: '#ffffff', inputBg: '#ffffff' } : { accent: W.blueDeeper, accentText: W.white, text: W.blueDeeper, muted: W.textCaption, border: W.borderCool, surface: W.white, inputBg: W.offWhite }}
-        showEyebrow={false}
-        subtitle={null}
+        theme={website ? { text: '#1b2c5b', muted: '#475569', border: '#cbd5e1', surface: '#ffffff', inputBg: '#ffffff' } : { text: W.blueDeeper, muted: W.textCaption, border: W.borderCool, surface: W.white, inputBg: W.offWhite }}
         onSearch={runAiSearch}
+        resultsRef={timesRef}
       />
-      {searchData || pickedDate ? (
-        <button
-          type="button"
-          onClick={clearFinder}
-          style={{
-            justifySelf: 'start', background: 'transparent', border: 'none',
-            color: W.blueDeeper, fontSize: 14, fontWeight: 700, cursor: 'pointer',
-            textDecoration: 'underline', textUnderlineOffset: 3,
-            padding: '12px 8px', minHeight: 44, // touch audit 2026-07-06
-          }}
-        >
-          Clear search — show the soonest openings
-        </button>
-      ) : null}
     </div>
   );
+
+  const clearSearch = searchData || pickedDate ? (
+    <button
+      type="button"
+      onClick={clearFinder}
+      style={{
+        justifySelf: 'start', background: 'transparent', border: 'none',
+        color: W.blueDeeper, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+        textDecoration: 'underline', textUnderlineOffset: 3,
+        padding: '12px 8px', minHeight: 44, // touch audit 2026-07-06
+      }}
+    >
+      Show all open times
+    </button>
+  ) : null;
 
   const dateFinder = (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -953,13 +951,15 @@ export default function SlotPicker({
       {websiteTopPicker}
       {showMoreTimes ? (
         <>
-          {search}
+          <div ref={timesRef} />
+          {clearSearch}
           {glass && !activePayload && !pickedDate && !pickedLoading ? (
             <GlassScarcityBadge info={glassScarcityInfo(allSlots, activeData?.metadata?.firstDayAvailability)} />
           ) : null}
           {pickedLoading ? <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 12 }}>Loading times…</div> : pickedError ? (
             <PickedDateError error={pickedError} onRetry={() => onPickDate(pickedDate)} />
           ) : picker}
+          {search}
           {dateFinder}
         </>
       ) : null}
