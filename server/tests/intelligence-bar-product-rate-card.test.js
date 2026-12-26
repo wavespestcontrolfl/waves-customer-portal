@@ -56,7 +56,7 @@ test('a misheard name comes back as names to ask about, with no rate', async () 
 
 test('a label nobody checked: the office is warned, a technician gets no rate', async () => {
   mockCatalog = [{ ...ARENA, label_verified_at: null }];
-  expect((await ask({})).label_warning).toMatch(/Check the container/);
+  expect((await ask({})).warnings.join()).toMatch(/on the container label/);
   const forTech = await ask({}, TECH);
   expect(forTech.uses).toBeUndefined();
   expect(forTech.rate_note).toMatch(/No rate available/);
@@ -99,5 +99,46 @@ test('Strobe Pro in a backpack takes the label\'s 5 gal per 1,000 sq ft, so it s
   for (const use of sprayed) {
     expect(use.water).toBe('5 gal per 1,000 sq ft');
     for (const { amount } of use.rates) expect(parseFloat(amount) / 4).toBeLessThanOrEqual(0.62);
+  }
+});
+
+test('the product\'s own warning comes with the amount, for both, and without a vendor price', async () => {
+  const burn_or_site_warning = 'Never on Bermuda or Zoysia. St. Augustine on sod farms only.';
+  mockCatalog = [{ name: 'Torocity Herbicide', active: true, label_verified_at: VERIFIED, burn_or_site_warning }];
+  for (const context of [{}, TECH]) {
+    const result = await ask({ product_name: 'torocity', water_gal: 1 }, context);
+    expect(result.uses[0].rates[0].amount).toBeTruthy();
+    expect(result.warnings).toEqual([burn_or_site_warning]);
+  }
+  mockCatalog = [{ ...ARENA, label_verified_at: null, burn_or_site_warning }];
+  expect((await ask({}, TECH)).warnings).toContain(burn_or_site_warning);
+});
+
+test('Bora-Care is mixed by parts: 1 to 1, never half a gallon to a gallon of water', async () => {
+  mockCatalog = [{ name: 'Bora-Care', active: true, label_verified_at: VERIFIED }];
+  const { uses } = await ask({ product_name: 'bora-care', water_gal: 1 });
+  expect(uses[0].rates[0].rate).toBe('1 part to 1 of water');
+  expect(uses[0].rates[0].amount).toMatch(/0\.5 gal.* in 1 gal of finished mix$/);
+  expect(uses[0].rates[0].water_gal).toBeUndefined();
+  expect(JSON.stringify(uses)).not.toContain('per gallon of water');
+});
+
+// Every named product and step, against the calculator's own numbers: nothing it shows may be dropped here.
+test('each step keeps the water, words and sprayer the calculator gives it', async () => {
+  const { calculatorUses } = require('../config/label-rate-steps');
+  const names = [...Object.keys(require('../config/target-rates')), 'Armada 50 WDG', 'Arena 50 WDG', 'Headway Fungicide', 'Celsius WG'];
+  for (const name of names) {
+    mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }];
+    const { uses = [] } = await ask({ product_name: name, area_sqft: 1000 });
+    for (const use of calculatorUses(name, []).filter((one) => one.defaultRate > 0 && !/ml/i.test(one.unit))) {
+      const card = uses.find((one) => one.use === use.siteLabel);
+      expect(card).toBeTruthy();
+      if (use.sprayer) expect(card.sprayer).toContain(use.sprayer);
+      (use.steps || [{ rate: use.defaultRate }]).forEach((step, i) => {
+        if (use.rateText) expect(card.rates[i].rate).toContain(use.rateText);
+        else expect(card.rates[i].rate).toContain(String(step.rate));
+        if (step.gal) expect(card.rates[i].water || card.water).toBe(`${step.gal} gal per 1,000 sq ft`);
+      });
+    }
   }
 });

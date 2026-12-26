@@ -6,9 +6,10 @@
  * one out itself. Owner 2026-12-26: asked for Arena in half a gallon, the bar answered for two other products.
  */
 const { calculatorUses, notUsed, STEP_WORDS } = require('../../config/label-rate-steps');
-const { resolveProductUseSites, calculateProductMix } = require('../product-use-rates');
+const { resolveProductUseSites, calculateProductMix, collectWarnings } = require('../product-use-rates');
 const { v13CountCapFor, capOf } = require('../../config/lawn-v13-count-caps');
 const { lawnV13Live } = require('../../config/feature-gates');
+const { technicianText } = require('../knowledge/technician-categories');
 const { tokenize, wordSimilarity, phoneticKey } = require('./name-match');
 
 const BASIS = {
@@ -34,24 +35,34 @@ function amountFor(product, use, rate, { water, ...asked }) {
   if (!(asked.gallons > 0 || asked.sqft > 0) || (sprayed && !water && asked.gallons > 0)) return {};
   const mix = calculateProductMix({ product: { ...product, use_site_rates: [use] }, siteKey: use.site, customRate: rate, carrierGalPer1000: water, ...asked });
   if (mix.error || mix.direct || !mix.formattedAmount) return {};
+  // Bora-Care's rate is its share of the finished mix, not an amount to add to that much water.
+  if (use.basis === 'per_gallon' && use.rateText) return { amount: `${mix.formattedAmount} in ${mix.tankGallons} gal of finished mix` };
   return { amount: mix.formattedAmount, water_gal: sprayed && !water ? undefined : mix.tankGallons, covers_sqft: mix.coverageSqft ?? mix.areaSqft };
+}
+
+// The label's own words where it has them ("1 part to 1 of water", "1.5 lb an acre"), as the calculator shows.
+function rateOf(use, rate) {
+  const said = `${rate} ${use.basis === 'pct_tank_volume' ? '%' : use.unit} ${BASIS[use.basis]}`.trim();
+  if (!use.rateText) return said;
+  return use.basis === 'direct' ? `${said} (${use.rateText})` : use.rateText;
 }
 
 function useCard(product, use, asked) {
   if (use.warn && !(use.defaultRate > 0)) return { use: use.siteLabel, warning: use.warn };
   const water = waterOf(use, asked.gallons);
   const steps = use.steps || [{ rate: use.defaultRate }];
-  const unit = use.basis === 'pct_tank_volume' ? '%' : use.unit;
   return {
     use: use.siteLabel,
     water: water ? `${water} gal per 1,000 sq ft` : undefined,
     water_note: use.carrierGalPer1000 && !water ? NO_WATER : undefined,
     warning: use.warn,
-    rates: steps.map(({ label, rate, note }) => ({
+    sprayer: use.sprayer ? `Mix it only in the ${use.sprayer} gal sprayer.` : undefined,
+    rates: steps.map(({ label, rate, note, gal }) => ({
       step: label,
       start_here: steps.length > 1 && rate === use.defaultRate ? true : undefined,
-      rate: `${rate} ${unit} ${BASIS[use.basis]}`.trim(),
-      ...amountFor(product, use, rate, { ...asked, water }),
+      rate: rateOf(use, rate),
+      water: gal && gal !== water ? `${gal} gal per 1,000 sq ft` : undefined, // this step's own
+      ...amountFor(product, use, rate, { ...asked, water: gal || water }),
       note,
     })),
     note: use.note || undefined,
@@ -73,18 +84,20 @@ function yearlyLimit(name) {
  */
 function productRateCard(product, { gallons, sqft, forTech = false } = {}) {
   if (notUsed(product.name)) return { not_used: 'We no longer use this product. Give no rate.' };
-  if (forTech && (!product.label_verified_at || product.tech_selectable === false)) return {};
+  const said = collectWarnings(product, null, {}).map(technicianText);
+  const warnings = said.length ? said : undefined;
+  if (forTech && (!product.label_verified_at || product.tech_selectable === false)) return { warnings };
   const asked = { gallons: Number(gallons) || 0, sqft: Number(sqft) || 0 };
   // The catalog's bare per-1,000 figure is a planning rate on some products, whatever its stamp, so it is never given.
   const onFile = resolveProductUseSites(product).sites.filter((site) => site.site !== 'catalog_default' || site.basis !== 'per_1000');
   const uses = calculatorUses(product.name, onFile).filter((use) => use.basis in BASIS && (use.defaultRate > 0 || use.warn) && !/ml/i.test(use.unit));
-  if (!uses.length) return {};
+  if (!uses.length) return { warnings };
   return {
     rate_note: undefined, // the catalog's own rate may be blank; these are the rates
     uses: uses.map((use) => useCard(product, use, asked)),
     yearly_limit: yearlyLimit(product.name),
     conditions: STEP_WORDS[product.name]?.conditions,
-    label_warning: product.label_verified_at ? undefined : 'This label has not been checked. Check the container before mixing.',
+    warnings,
   };
 }
 
