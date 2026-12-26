@@ -106,7 +106,7 @@ function SpotMix({ mix, gallons, when }) {
     <div>
       {when && <div style={MUTED}>{when}</div>}
       <div style={MUTED}>{mixLine(dosed, gallons)}</div>
-      {steps && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
+      {steps?.length > 1 && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
       {dosed.map((product) => (
         <div key={product.id} style={{ marginTop: 6 }}>
           <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />

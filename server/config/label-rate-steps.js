@@ -29,10 +29,19 @@ const LABEL_RATE_STEPS = {
   'Tetrino Insecticide': between(0.367, 0.735),
   // Artavia 2 SC (EPA 91234-74), turf table: 0.38 to 0.77 fl oz for the patch diseases, gray leaf spot and Pythium.
   'Artavia 2 SC (Azoxy)': between(0.38, 0.77),
-  // Blindside (EPA 279-3411): the rates on file, 0.149 to 0.23 oz. 0.23 oz is a whole year's amount.
-  'Blindside Herbicide': between(0.149, 0.23),
+  // Blindside (EPA 279-3411, 2024-07-18), St. Augustine: 0.115 to 0.23 oz; 0.23 oz is a whole year's amount.
+  'Blindside Herbicide': between(0.115, 0.23).map((step, i) => (i ? { ...step, note: 'This is the last Blindside this year.' } : step)),
+  // Gravex 20 EW (EPA 91234-283), home lawns: 1.2 fl oz only, in about 1 gal per 1,000 sq ft for leaf diseases. One rate, no slider.
+  'Gravex 20 EW': [{ label: 'Low', ratePer1000: 1.2, galPer1000: 1 }],
+  // Dispatch Sprayable goes by how often it is put down: 16, 24 or 32 fl oz an acre (owner 2026-12-26).
+  'Dispatch Sprayable Wetting Agent': [
+    { label: 'Every 2 weeks', ratePer1000: 0.367 }, { label: 'Every 3 weeks', ratePer1000: 0.55 }, { label: 'Every 4 weeks', ratePer1000: 0.735 },
+  ],
 };
-// Not here on purpose: Gravex on a home lawn is 1.2 fl oz only, and Headway for take-all is 3.0 fl oz only.
+// Headway (EPA 100-1216): a backpack mix may hold 0.615 fl oz a gallon at most, and the label's own spot mix is 1.5 fl oz in 2.5 gal or
+// 3 fl oz in 5 gal per 1,000 sq ft. So the tank is always the same strength, and a higher rate covers less lawn. Take-all is 3 fl oz only.
+const HEADWAY = 'Headway Fungicide';
+const HEADWAY_STEPS = between(1.5, 3).map((step) => ({ ...step, galPer1000: step.ratePer1000 / 0.6 }));
 // What the technician is told in place of the program's long line (owner 2026-12-26: "too much information").
 const STEP_WORDS = {
   'Tetrino Insecticide': {
@@ -49,6 +58,11 @@ const STEP_WORDS = {
       'Florida split instead, St. Augustine only and with the 2(ee) sheet: 4.2 g per 1,000 sq ft now, the same again in 8 weeks', 'Water it in through the thatch',
     ],
   },
+  'Blindside Herbicide': {
+    reason: 'Weed spots, once the Celsius for the year is used up',
+    conditions: ['Not on stressed grass', 'No surfactant and no Dispatch with it', 'Not on coarse sand with little organic matter', 'No watering for 24 hours'],
+  },
+  [HEADWAY]: { reason: 'Mapped take-all areas', conditions: ['30 days after the first take-all spray', 'Soil at 80 to 86 F, 2 inches down'] },
   'Suprado Insecticide': {
     reason: 'Young chinch bugs that other products did not stop',
     conditions: ['Backpack spots only, into the thatch', 'Wait 30 days before spraying it again', 'Water it in within 4 hours, 1/4 to 1/2 inch', 'No mowing until it is watered in'],
@@ -58,6 +72,7 @@ const RANGE = /([\d.]+) to ([\d.]+) (?:fl oz|oz) per 1,000 sq ft/;
 
 // Else the range the program's own line gives for its first use ("0.18 to 0.275 fl oz per 1,000 sq ft"); medium is halfway.
 function rateSteps(name, raw) {
+  if (name === HEADWAY) return /take-all/i.test(raw) ? HEADWAY_STEPS.slice(-1) : HEADWAY_STEPS;
   if (LABEL_RATE_STEPS[name]) return LABEL_RATE_STEPS[name];
   const range = String(raw || '').split(';')[0].match(RANGE);
   if (!range) return null;
