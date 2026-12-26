@@ -187,6 +187,17 @@ describe('portal tab history sync', () => {
     expect(await screen.findByText(/no completed visits yet/i)).toBeInTheDocument();
   });
 
+  it.each(['Visit reminders', 'Who else gets updates'])('keeps %s open on the first tap from the Visits nav', async (title) => {
+    api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [{ customerId: 'cust-1', prefs: {}, serviceContacts: [] }] });
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    await screen.findByText(/hello pat/i);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+  });
+
   it('treats legacy visits spellings as the active view on re-click', async () => {
     window.history.replaceState({}, '', '/?tab=schedule');
     render(<BrowserRouter><PortalPage /></BrowserRouter>);

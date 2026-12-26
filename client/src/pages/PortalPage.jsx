@@ -18461,10 +18461,10 @@ export default function PortalPage() {
   // urlId is the deep-link token, which may be a LEGACY value ('schedule',
   // 'services') the initial parser understands — writing it verbatim keeps
   // a refreshed or shared URL restoring the exact Visits sub-tab.
-  const syncTabUrl = (urlId) => {
+  const syncTabUrl = (urlId, options) => {
     const target = urlId === 'dashboard' ? '/' : `/?tab=${urlId}`;
     if (searchView(window.location.search) === searchView(urlId === 'dashboard' ? '' : `?tab=${urlId}`)) return;
-    if (window.location.pathname + window.location.search !== target) navigate(target);
+    if (window.location.pathname + window.location.search !== target) navigate(target, options);
   };
   // Back/forward: adopt what the URL names — tab, legacy Visits sub-tab,
   // and plan service focus — using the same rules as the initial deep-link
@@ -19368,8 +19368,8 @@ export default function PortalPage() {
           setVisitsSubTab(sub);
           // Keep the URL's legacy token in step so refresh/share restores the
           // same sub-tab; replace (not push) so pill toggles don't stack
-          // history entries.
-          navigate(sub === 'completed' ? '/?tab=services' : '/?tab=schedule', { replace: true });
+          // history entries. A settings screen is still visits:upcoming: no URL change.
+          syncTabUrl(sub === 'completed' ? 'services' : 'schedule', { replace: true });
         }} onRequestVisit={cancelledAccount || viewOnlyContact ? null : () => setShowReportIssue(true)} onSelectProperty={(id) => selectProperty(id, { tab: 'visits' })} switchingPropertyId={switchingPropertyId} />}
         {activeTab === 'billing' && <BillingTab key={`billing-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} focusPaymentMethods={new URLSearchParams(location.search).get('focus') === 'payment-methods'} openAddCard={new URLSearchParams(location.search).get('add_card') === '1'} />}
         {activeTab === 'refer' && <ReferTab key={`refer-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
