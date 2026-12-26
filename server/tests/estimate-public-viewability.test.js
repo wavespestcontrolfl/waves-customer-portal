@@ -234,6 +234,14 @@ describe('isEstimateExtensionRequestEligible (expired-page "Request an extension
     }
   });
 
+  it.each(['top_dressing', 'dethatching'])('never extends a quote that priced %s: Waves does not do it (owner 2026-12-26)', (service) => {
+    const quote = (key) => ({ result: { oneTime: { items: [{ service: key, name: key, price: 250 }] } } });
+    const row = { status: 'expired', sent_at: PAST, expires_at: PAST };
+    expect(isEstimateExtensionRequestEligible({ ...row, estimate_data: quote(service) })).toBe(false);
+    expect(isEstimateExtensionRequestEligible({ ...row, estimate_data: JSON.stringify(quote(service)) })).toBe(false);
+    expect(isEstimateExtensionRequestEligible({ ...row, estimate_data: quote('plugging') })).toBe(true);
+  });
+
   it('qualifies published (sent_at/viewed_at) estimates that died of expiry — by date or by the sweep', () => {
     expect(isEstimateExtensionRequestEligible({ status: 'sent', sent_at: PAST, expires_at: PAST })).toBe(true);
     expect(isEstimateExtensionRequestEligible({ status: 'viewed', sent_at: PAST, viewed_at: PAST, expires_at: PAST })).toBe(true);

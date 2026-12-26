@@ -54,7 +54,7 @@ describe('service-specific main report writer selection', () => {
     ['cockroach_control', 'COCKROACH'],
     ['termite_liquid', 'TERMITE LIQUID'],
     ['palm_injection', 'PALM-SPECIFIC'],
-    ['dethatching', 'PHYSICAL'],
+    ['plugging', 'PHYSICAL'],
   ])('canonical %s overrides a stale general-pest display label', (serviceKey, module) => {
     const prompt = selectReportCopyPrompt(shared, 'Quarterly Pest Control Service', { serviceKey });
     expect(prompt).toContain(`SERVICE MODULE — ${module}`);

@@ -3,7 +3,7 @@ import { detectServiceCategory } from '../../lib/service-colors';
 // What the treatment-zone screen needs to know about a visit.
 export function zoneModalProps(service) {
   // Shared category detection (mirrors server service-normalizer): a bare lawn|turf regex missed lawn jobs like Weed Control
-  // and Dethatching (codex P1 #3038 r3).
+  // (codex P1 #3038 r3).
   const category = detectServiceCategory(service.service_type || service.serviceType);
   return {
     serviceId: service.id,

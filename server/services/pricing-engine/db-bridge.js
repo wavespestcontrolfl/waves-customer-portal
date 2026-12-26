@@ -59,16 +59,6 @@ const DEFAULT_PLUGGING = Object.freeze({
   marginDivisor: constants.SPECIALTY.plugging.marginDivisor,
   floor: constants.SPECIALTY.plugging.floor,
 });
-const DEFAULT_TOP_DRESSING = Object.freeze({
-  eighth: Object.freeze({ ...constants.SPECIALTY.topDressing.eighth }),
-  quarter: Object.freeze({ ...constants.SPECIALTY.topDressing.quarter }),
-});
-const DEFAULT_DETHATCHING = Object.freeze({
-  floor: constants.SPECIALTY.dethatching.floor,
-  marginDivisor: constants.SPECIALTY.dethatching.marginDivisor,
-  materialPer1K: constants.SPECIALTY.dethatching.materialPer1K,
-  equipCost: constants.SPECIALTY.dethatching.equipCost,
-});
 const r = (val) => Math.round(val * constants.PROCESSING_ADJUSTMENT);
 const money = (val) => Math.round(Number(val) * constants.PROCESSING_ADJUSTMENT * 100) / 100;
 
@@ -1265,7 +1255,7 @@ function syncFoamConfig(fm) {
   }
 }
 
-function syncPluggingAndDethatchConfig(pl, dt) {
+function syncPluggingConfig(pl) {
   Object.assign(constants.SPECIALTY.plugging, DEFAULT_PLUGGING);
   if (pl) {
     setPosIfValid(constants.SPECIALTY.plugging, 'costPerPlug', pl.cost_per_plug ?? pl.costPerPlug);
@@ -1274,27 +1264,6 @@ function syncPluggingAndDethatchConfig(pl, dt) {
     setPosIfValid(constants.SPECIALTY.plugging, 'marginDivisor', pl.margin_divisor ?? pl.marginDivisor, 1);
     setNonNegIfValid(constants.SPECIALTY.plugging, 'floor', pl.floor);
   }
-  Object.assign(constants.SPECIALTY.dethatching, DEFAULT_DETHATCHING);
-  if (dt) {
-    setNonNegIfValid(constants.SPECIALTY.dethatching, 'floor', dt.floor);
-    setPosIfValid(constants.SPECIALTY.dethatching, 'marginDivisor', dt.margin_divisor ?? dt.marginDivisor, 1);
-    setNonNegIfValid(constants.SPECIALTY.dethatching, 'materialPer1K', dt.material_per_1k ?? dt.materialPer1K);
-    setNonNegIfValid(constants.SPECIALTY.dethatching, 'equipCost', dt.equip_cost ?? dt.equipCost);
-  }
-}
-
-function syncTopDressingConfig(td) {
-  constants.SPECIALTY.topDressing.eighth = { ...DEFAULT_TOP_DRESSING.eighth };
-  constants.SPECIALTY.topDressing.quarter = { ...DEFAULT_TOP_DRESSING.quarter };
-  if (!td) return;
-  setPosIfValid(constants.SPECIALTY.topDressing.eighth, 'sandRate', td.eighth_sand_rate ?? td.eighthSandRate);
-  setNonNegIfValid(constants.SPECIALTY.topDressing.eighth, 'deliveryRate', td.eighth_delivery_rate ?? td.eighthDeliveryRate);
-  setPosIfValid(constants.SPECIALTY.topDressing.eighth, 'marginDivisor', td.eighth_margin_divisor ?? td.eighthMarginDivisor, 1);
-  setNonNegIfValid(constants.SPECIALTY.topDressing.eighth, 'floor', td.eighth_floor ?? td.eighthFloor);
-  setPosIfValid(constants.SPECIALTY.topDressing.quarter, 'sandRate', td.quarter_sand_rate ?? td.quarterSandRate);
-  setNonNegIfValid(constants.SPECIALTY.topDressing.quarter, 'deliveryRate', td.quarter_delivery_rate ?? td.quarterDeliveryRate);
-  setPosIfValid(constants.SPECIALTY.topDressing.quarter, 'marginDivisor', td.quarter_margin_divisor ?? td.quarterMarginDivisor, 1);
-  setNonNegIfValid(constants.SPECIALTY.topDressing.quarter, 'floor', td.quarter_floor ?? td.quarterFloor);
 }
 
 function syncSpecialtyOneTimeConfigs(config) {
@@ -1304,8 +1273,7 @@ function syncSpecialtyOneTimeConfigs(config) {
     setBoolean(constants.SPECIALTY.boraCare, 'linkContainerCostsToCatalog', bc.link_container_costs_to_catalog ?? bc.linkContainerCostsToCatalog);
   }
   syncFoamConfig(config.onetime_foam);
-  syncPluggingAndDethatchConfig(config.onetime_plugging, config.onetime_dethatch);
-  syncTopDressingConfig(config.onetime_topdress);
+  syncPluggingConfig(config.onetime_plugging);
 }
 
 const lastSyncedBoraFoamRatchet = new Map();

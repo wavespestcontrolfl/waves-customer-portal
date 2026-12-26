@@ -1303,30 +1303,6 @@ const TIPS = Object.freeze([
     copy: "A plug has rooted when it does not lift with a gentle tug, usually in about three weeks. Until then, keep the mower, the dog, and foot traffic off those spots so the roots are not torn loose.",
   },
   {
-    id: 'td_water_in', group: 'lawn', label: "Water the top dressing in",
-    aftercare: true, keywords: ["top dressing", "sand", "compost", "water in", "mow"], lines: ["lawn"], season: 'all',
-    services: ["top_dressing"],
-    copy: "The top dressing works once it settles down between the grass blades. Water it in well today, and wait to mow until the grass tips show through, so the mower does not pick the material back up.",
-  },
-  {
-    id: 'td_rake_level', group: 'lawn', label: "Rake the piles level",
-    aftercare: true, keywords: ["top dressing", "piles", "rake", "smother", "level"], lines: ["lawn"], season: 'all',
-    services: ["top_dressing"],
-    copy: "If the top dressing sits in small piles after it dries, pull a leaf rake over them so the grass tips show. A pile left thick smothers the grass under it.",
-  },
-  {
-    id: 'dt_thin_is_normal', group: 'lawn', label: "Thin for a few weeks is normal",
-    aftercare: true, keywords: ["dethatch", "thin", "rough", "recovery", "verticut"], lines: ["lawn"], season: 'all',
-    services: ["dethatching"],
-    copy: "The lawn looks thin and a little rough after dethatching because the dead layer is out and the soil shows. Keep it watered on your normal schedule and, while the grass is growing in warm weather, it fills back in over the next few weeks. Hold off on mowing short until it does.",
-  },
-  {
-    id: 'dt_thatch_source', group: 'lawn', label: "Thatch comes from too much food and water",
-    keywords: ["thatch", "fertilizer", "overwatering", "spongy", "comes back"], lines: ["lawn"], season: 'all',
-    services: ["dethatching"],
-    copy: "Thatch builds when a lawn gets more fertilizer and water than it can use. Keep to the watering days and the feeding plan we set, and the layer comes back much slower.",
-  },
-  {
     id: 'lk_fills_from_edges', group: 'lawn', label: "Brown spots fill in from the edges",
     aftercare: true, keywords: ["brown spots", "dead grass", "runners", "chinch", "recovery"], lines: ["lawn"], season: 'all',
     services: ["lawn_pest_knockdown"],

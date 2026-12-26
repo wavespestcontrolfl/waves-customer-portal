@@ -1,11 +1,9 @@
 'use strict';
 
 const { generateEstimate } = require('../services/pricing-engine');
-const { priceDethatching } = require('../services/pricing-engine/service-pricing');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
-const { deriveTotalsFromEstimateData } = require('../services/admin-estimate-persistence');
 const { _test: copilotTest } = require('../services/live-call-copilot');
 const cleanupMigration = require('../models/migrations/20261203043000_turf_specialties_catalog_cleanup');
 const quikproMigration = require('../models/migrations/20261203044500_deactivate_discontinued_quikpro_vendor_quote');
@@ -36,44 +34,7 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     else process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = prevNewV1Gate;
   });
 
-  test('Top Dressing quote-only lines never leak formula totals into summary.oneTimeTotal or year1Total', () => {
-    const estimate = generateEstimate({
-      ...MEASURED,
-      services: { topDressing: { depth: 'eighth' } },
-    });
-    const td = estimate.lineItems.find((line) => line.service === 'top_dressing');
-    expect(td.requiresCustomQuote).toBe(true);
-    expect(td.customQuoteReason).toBe('top_dressing_quote_only');
-    expect(estimate.summary.oneTimeTotal).toBe(0);
-    expect(estimate.summary.year1Total).toBe(0);
-
-    const mapped = mapV1ToLegacyShape(estimate);
-    expect(mapped.oneTime.total).toBe(0);
-
-    // Persistence (deriveTotalsFromEstimateData) must not add Top Dressing's formula back
-    // when paired with manager-approved St. Augustine dethatching (even if baseEstimatePrice is present).
-    const combined = generateEstimate({
-      ...MEASURED,
-      services: {
-        topDressing: { depth: 'eighth' },
-        dethatching: {
-          lawnSqFt: 5000,
-          grassType: 'st_augustine',
-          managerApproved: true,
-          managerApprovalReason: 'manager_override',
-        },
-      },
-    });
-    const combinedMapped = mapV1ToLegacyShape(combined);
-    const dethatchRow = combinedMapped.oneTime.items.find((row) => row.service === 'dethatching');
-    expect(dethatchRow.price).toBeGreaterThan(0);
-    const tdMappedRow = combinedMapped.oneTime.specItems.find((row) => row.service === 'top_dressing');
-    expect(tdMappedRow.price).toBeNull();
-    expect(tdMappedRow.quoteRequired).toBe(true);
-    tdMappedRow.baseEstimatePrice = 420;
-    const derived = deriveTotalsFromEstimateData({ result: combinedMapped, engineResult: combined });
-    expect(derived.onetimeTotal).toBe(dethatchRow.price);
-
+  test('priced low-confidence turf services still count in the one-time total', () => {
     // Priced low-confidence turf services (requiresCustomQuote without quoteRequired) still sum into oneTimeTotal.
     const lowConfidenceLawnPest = generateEstimate({
       homeSqFt: 2000,
@@ -84,33 +45,6 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     const lawnPestLine = lowConfidenceLawnPest.lineItems.find((line) => line.service === 'one_time_lawn');
     expect(lawnPestLine.price).toBeGreaterThanOrEqual(115);
     expect(lowConfidenceLawnPest.summary.oneTimeTotal).toBeGreaterThanOrEqual(lawnPestLine.price);
-  });
-
-  test('Dethatching with 0 sq ft fails closed with missing_dethatching_area_sqft measurement hold', () => {
-    const line = priceDethatching(0, { grassType: 'bermuda' });
-    expect(line).toMatchObject({
-      service: 'dethatching',
-      lawnSqFt: 0,
-      price: null,
-      estimatedPrice: null,
-      quoteRequired: true,
-      requiresMeasurement: true,
-      requiresManualReview: true,
-      requiresCustomQuote: true,
-      manualReviewReasons: ['missing_dethatching_area_sqft'],
-      customQuoteReason: 'missing_dethatching_area_sqft',
-    });
-
-    const est = generateEstimate({
-      homeSqFt: 2000,
-      lotSqFt: 0,
-      lawnSqFt: 0,
-      services: { dethatching: { lawnSqFt: 0, grassType: 'bermuda' } },
-    });
-    const estLine = est.lineItems.find((item) => item.service === 'dethatching');
-    expect(estLine.price).toBeNull();
-    expect(estLine.quoteRequired).toBe(true);
-    expect(est.summary.oneTimeTotal).toBe(0);
   });
 
   test('Standalone Fire Ant + Area Add-On shares one drive and one $8 admin charge (no double-charge)', () => {

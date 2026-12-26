@@ -8,7 +8,7 @@ const {
 const {
   estimateDataHasQuoteRequirement,
   estimateDataHasUnresolvedManagerApproval,
-  normalizeEstimateDethatchingManagerApproval,
+  reconcileSavedQuoteState,
   validateEstimateDeliveryOptions,
   isCommercialEstimateData,
 } = require('./estimate-delivery-options');
@@ -966,22 +966,11 @@ function sumSignedAmounts(rows = [], fields = ['price']) {
 
 function isQuoteOnlyAuditRow(row) {
   if (!row || typeof row !== 'object') return false;
-  return row.quoteRequired === true || (row.service === 'top_dressing' && row.requiresCustomQuote === true);
+  return row.quoteRequired === true;
 }
 
 function isStandaloneSpecRow(row) {
   return Boolean(row && row.onProg !== true && row.includedOnProgram !== true && !isQuoteOnlyAuditRow(row));
-}
-
-function isApprovedDethatchingManagerRow(row = {}) {
-  if (!row || typeof row !== 'object') return false;
-  const service = String(row.service || row.key || '').toLowerCase();
-  const label = String(row.name || row.label || row.displayName || '').toLowerCase();
-  return (service.includes('dethatch') || label.includes('dethatch')) &&
-    row.managerApproved === true &&
-    row.managerApprovalSatisfied === true &&
-    !!row.managerApprovalOverrideReason &&
-    moneyValue(row.price) !== null;
 }
 
 function deriveTotalsFromEstimateData(estimateData) {
@@ -1032,14 +1021,7 @@ function deriveTotalsFromEstimateData(estimateData) {
       ? nonNegativeMoney(topLevelSpecRowsTotal)
       : null
   );
-  const hasApprovedDethatchingManagerRow = oneTimeRows.some((row) => isApprovedDethatchingManagerRow(row));
-  const oneTimeTotal = explicitOneTimeTotal !== null
-    ? (
-        hasApprovedDethatchingManagerRow && derivedOneTimeTotal !== null && derivedOneTimeTotal > explicitOneTimeTotal
-          ? derivedOneTimeTotal
-          : explicitOneTimeTotal
-      )
-    : derivedOneTimeTotal;
+  const oneTimeTotal = explicitOneTimeTotal ?? derivedOneTimeTotal;
 
   const annualTotal = positiveMoney(result.totals?.year2) ??
     positiveMoney(recurring.annualTotal) ??
@@ -1829,7 +1811,7 @@ function v2FormMarkedResidential(estimateData) {
 }
 
 function buildEstimatePersistenceFields(body, context = {}) {
-  const estimateData = normalizeEstimateDethatchingManagerApproval(body.estimateData, context);
+  const estimateData = reconcileSavedQuoteState(body.estimateData);
   if (estimateData) {
     delete estimateData.manualSendAttempts;
     delete estimateData.deliveryState;
@@ -2532,6 +2514,7 @@ const holdsPrice = (row, fieldPattern) => Object.entries(row).some(([field, valu
 // (plugging, top_dressing, dethatching; an area add-on: area_addon, with its catalogServiceKey); the browser's and the mapper's
 // carry the fixed names; an area add-on's name and key are its catalog entry (AREA_ADDONS.items, which the Service Library sync
 // rebases).
+// top_dressing, dethatching: no longer sold, still on four expired quotes.
 const LAWN_OTHER_TURF_IDENTITIES = new Set(['plugging', 'top_dressing', 'dethatching', 'area_addon',
   'lawn plugging service', 'lawn top dressing service', 'lawn dethatching service']);
 function isOtherTurfIdentity(value) {
@@ -2926,7 +2909,7 @@ async function resolveEstimateWritePayload({
     }
   }
   const { showOneTimeOption, billByInvoice, estimateData } = body;
-  const trustedEstimateData = normalizeEstimateDethatchingManagerApproval(estimateData, { technician, technicianId, now });
+  const trustedEstimateData = reconcileSavedQuoteState(estimateData);
   enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed }, body, trustedEstimateData);
   // Delivery receipts are authored only under the send claim. A browser
   // cannot forge a completed attempt or clear the retry guard on revision.

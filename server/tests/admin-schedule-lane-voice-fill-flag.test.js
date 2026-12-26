@@ -18,7 +18,7 @@ const PROFILES = {
   fire_ant: { serviceKey: 'fire_ant' },
   pest: { serviceKey: 'pest_general_quarterly' },
   mosquito_event: { serviceKey: 'mosquito_one_time', findingsType: 'mosquito_event' },
-  dethatching: { serviceKey: 'dethatching' },
+  plugging: { serviceKey: 'plugging' },
   no_profile: null,
 };
 jest.mock('../services/service-completion-profiles', () => ({
@@ -35,7 +35,7 @@ const services = [
   { id: 'fire_ant', service_type: 'Fire Ant Treatment' },
   { id: 'pest', service_type: 'Quarterly Pest Control' },
   { id: 'mosquito_event', service_type: 'One-Time Mosquito Treatment' },
-  { id: 'dethatching', service_type: 'Dethatching' },
+  { id: 'plugging', service_type: 'Plugging' },
   { id: 'no_profile', service_type: 'Quarterly Pest Control' },
 ];
 const flags = async () => {
@@ -52,7 +52,7 @@ describe('laneVoiceFillEnabled', () => {
   test('gate exactly "true": on only for a lane the reader reads', async () => {
     process.env.GATE_LANE_VOICE_FILL = 'true';
     expect(await flags()).toEqual({
-      bed_bug: true, fire_ant: true, pest: false, mosquito_event: false, dethatching: true, no_profile: false,
+      bed_bug: true, fire_ant: true, pest: false, mosquito_event: false, plugging: true, no_profile: false,
     });
   });
 

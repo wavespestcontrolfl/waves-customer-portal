@@ -149,11 +149,9 @@ Required: offer key (single vs 2-visit package), `fleaComplexity` (light/moderat
 
 Required: species, tier (1–4), removal option; optional aggressiveness/height/confined. **Fixed:** UI-A now collects species, scope tier and removal (`EstimateToolViewV2.jsx` `stingSpecies` / `stingTier` / `stingRemoval`; `property-lookup-v2.js` `translateV2CallToV1Input`); the paper-wasp/tier-2/no-removal defaults apply only when a field is left blank.
 
-## 15. Lawn specialty (`plugging`, `top_dressing`, `dethatching`)
+## 15. Lawn specialty (`plugging`)
 
 - Plugging: plug area and spacing. **Fixed (owner 2026-10-31):** UI-A and the website forms require the area, and a blank area no longer prices the whole lawn (it did: 4,500 sf → $10,995). The engine returns a no-price `missing_plugging_area_sqft` line instead (`pluggingAreaRequiredLine` in `service-pricing.js`), so UI-P answers `quote_required`.
-- Top dressing: area (blank → 65% of lawn when no recurring lawn; show the assumption), depth.
-- Dethatching: lawn sq ft, grass type (St. Augustine needs manager approval), cleanup level, access, thatch probes (raw strings pass through by design).
 
 ## 15a. Area add-ons (`options.areaAddOns`, dark behind `GATE_AREA_ADDONS`)
 

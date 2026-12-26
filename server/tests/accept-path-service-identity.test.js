@@ -597,6 +597,8 @@ describe('migration rollback touches nothing', () => {
 });
 
 describeOrSkip('seeded engine_keys mapping against the migrated catalog', () => {
+  // Top dressing and dethatching (owner 2026-12-26): the rows stay for history, switched off.
+  const NOT_SOLD = new Set(['top_dressing', 'dethatching']);
   let knex;
   beforeAll(() => {
     knex = require('knex')(knexConfig[process.env.NODE_ENV || 'development'] || knexConfig.development);
@@ -607,13 +609,13 @@ describeOrSkip('seeded engine_keys mapping against the migrated catalog', () => 
     expect(await knex.schema.hasColumn('services', 'engine_keys')).toBe(true);
   });
 
-  test('every seeded engine key resolves to exactly one ACTIVE catalog row', async () => {
+  test('every seeded engine key resolves to exactly one catalog row, active unless Waves no longer sells it', async () => {
     for (const key of ALL_SEEDED_KEYS) {
       const rows = await knex('services')
         .whereRaw('engine_keys @> ?::jsonb', [JSON.stringify([key])])
         .select('service_key', 'is_active');
       expect({ key, count: rows.length }).toEqual({ key, count: 1 });
-      expect(rows[0].is_active).toBe(true);
+      expect({ key, active: rows[0].is_active }).toEqual({ key, active: !NOT_SOLD.has(key) });
     }
   });
 
@@ -636,7 +638,7 @@ describeOrSkip('seeded engine_keys mapping against the migrated catalog', () => 
   test('the accept-path resolver returns a real id for each mapped key', async () => {
     for (const key of ALL_SEEDED_KEYS) {
       const id = await catalogServiceIdForProfile(knex, { services: [{ service: key }] });
-      expect(id).toBeTruthy();
+      expect({ key, resolves: !!id }).toEqual({ key, resolves: !NOT_SOLD.has(key) });
     }
   });
 

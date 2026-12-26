@@ -953,8 +953,9 @@ function seriesOperationKey(serviceId, newDate, newWindow, options = {}) {
 // locked rows, before any write. No pin (every admin/customer caller) = inert.
 // Refusal is the same 409 SLOT_TAKEN the anchor pin throws, so the caller's
 // single-visit fallback moves the technician's own anchor alone.
-function assertSeriesWriteSetOwnedBy(expectAnchor, writeRows) {
-  if (!expectAnchor || !Object.prototype.hasOwnProperty.call(expectAnchor, 'technician_id')) return;
+// `movesWholePlan` (admin portal, services/tech-move-series.js) moves the later visits whoever has them.
+function assertSeriesWriteSetOwnedBy(expectAnchor, writeRows, movesWholePlan) {
+  if (movesWholePlan || !expectAnchor || !Object.prototype.hasOwnProperty.call(expectAnchor, 'technician_id')) return;
   const owner = String(expectAnchor.technician_id || '');
   if (writeRows.every((row) => String(row.technician_id || '') === owner)) return;
   throw Object.assign(new Error('Cannot reschedule — appointment changed concurrently'), {
@@ -4201,7 +4202,7 @@ class SmartRebooker {
           assertSeriesWriteSetOwnedBy(options.expectAnchor, [
             ...siblings.filter((x) => sweptIds.some((id) => String(id) === String(x.id))),
             ...[...carry.byVisit.values()].flatMap((entry) => entry.partners || []),
-          ]);
+          ], options.movesWholePlan);
           // The acknowledged set: a surface confirmed exactly the previewed
           // occurrences — the locked sweep must be that same set (ids, not a
           // count: a cancel plus an auto-extend keeps the count while moving

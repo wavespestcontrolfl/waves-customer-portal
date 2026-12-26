@@ -118,7 +118,7 @@ const DEFAULT_VISION_MIN_REMAINING_MS = 10000;
 const TURF_REVIEW_THRESHOLD_SQFT = 15000;
 const TURF_MANUAL_CONFIRMATION_SQFT = 20000;
 const TURF_HIGH_LOT_RATIO = 0.55;
-const TURF_PRICED_SERVICES = new Set(['LAWN', 'OT_LAWN', 'TOPDRESS', 'DETHATCH', 'PLUGGING']);
+const TURF_PRICED_SERVICES = new Set(['LAWN', 'OT_LAWN', 'PLUGGING']);
 // County-facts turf prior (2026-07-09 shadow-delta judgment, 95 paired prod
 // lookups): the vision estimate sits at ~half the deterministic county-facts
 // ceiling (lot − building footprint − assessed impervious) — vision/ceiling
@@ -4007,23 +4007,14 @@ function needsTurfManualConfirmation(profile = {}, selectedServices = [], option
     // (Codex r4 P1 #4639). Beds count — a no-lawn yard can still have them.
     if (!(unobservable && mosquitoSelected) || confirmedOutdoorAreaSf(profile) > 0) return null;
   }
-  // Services whose treated area is entered directly (front/back-yard scope)
-  // don't need whole-lawn turf confirmation when an explicit area is given.
-  // Exempt only when EVERY selected turf service is such a bounded add-on, so a
-  // Top Dressing + Plugging combo (each with its own area) clears together,
-  // while any whole-lawn service (LAWN/OT_LAWN/DETHATCH) still requires it.
-  // Plugging is always exempt: it never prices from turf (no plug area = no
-  // price, owner 2026-10-31).
-  const topDressArea = firstNonNegativeNumber(options.topDressArea);
-  const areaBoundedExempt = {
-    PLUGGING: true,
-    TOPDRESS: topDressArea > 0,
-  };
+  // Plugging never prices from turf (no plug area = no price, owner
+  // 2026-10-31), so a selection with no other turf service needs no whole-lawn
+  // confirmation. Any whole-lawn service (LAWN/OT_LAWN) still does.
   // (An empty turf list here means the unobservable mosquito case — never
   // vacuously exempt; and a bounded add-on's own area says nothing about the
   // mosquito yard, so the exemption never clears an unobservable mosquito
   // selection either.)
-  if (allTurfServices.length > 0 && allTurfServices.every((service) => areaBoundedExempt[service])
+  if (allTurfServices.length > 0 && allTurfServices.every((service) => service === 'PLUGGING')
       && !(unobservable && mosquitoSelected)) return null;
 
   // Stale-imagery conflict profiles (turfObservation 'unobservable') have
@@ -4057,8 +4048,6 @@ function needsTurfManualConfirmation(profile = {}, selectedServices = [], option
     turfServices = turfServices.filter((service) => ![
       'LAWN',
       'OT_LAWN',
-      'TOPDRESS',
-      'DETHATCH',
       'PLUGGING',
     ].includes(service));
   }
@@ -6216,29 +6205,6 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
         exclusionCompleted: !!o.rgExclusionCompleted,
         noActivityAfterFinalTrapCheck: !!o.rgNoActivityAfterFinalCheck,
       },
-    };
-  }
-  if (sel.has('TOPDRESS')) {
-    const topDressArea = Math.max(0, Number(o.topDressArea) || 0);
-    services.topDressing = topDressArea > 0
-      ? { depth: 'eighth', lawnSqFt: topDressArea }
-      : { depth: 'eighth' };
-  }
-  if (sel.has('DETHATCH')) {
-    services.dethatching = {
-      cleanupLevel: o.dethatchingCleanupLevel || o.cleanupLevel || 'none',
-      access: o.dethatchingAccess || o.dethatchingAccessDifficulty || o.access || 'easy',
-      grassType: track,
-      track,
-      debrisRemovalIncluded: o.dethatchingDebrisRemovalIncluded ?? o.debrisRemovalIncluded,
-      managerApproved: o.dethatchingManagerApproved ?? o.managerApproved,
-      managerApprovalReason: o.dethatchingManagerApprovalReason || o.managerApprovalReason || null,
-      thatchProbe1Inches: measurementValue(o.thatchProbe1Inches, o.dethatchingThatchProbe1Inches),
-      thatchProbe2Inches: measurementValue(o.thatchProbe2Inches, o.dethatchingThatchProbe2Inches),
-      thatchProbe3Inches: measurementValue(o.thatchProbe3Inches, o.dethatchingThatchProbe3Inches),
-      thatchDepthInches: measurementValue(o.thatchDepthInches, o.dethatchingThatchDepthInches),
-      thatchMeasurementSource: o.thatchMeasurementSource || o.dethatchingThatchMeasurementSource || 'manual',
-      manuallyEnteredLawnSqFt: measurementValue(p.measuredTurfSf, p.lawnSqFt),
     };
   }
   if (sel.has('PLUGGING')) {

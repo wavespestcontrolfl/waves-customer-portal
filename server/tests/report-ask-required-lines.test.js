@@ -1050,8 +1050,8 @@ describe('answer screen, Codex round 17', () => {
     expect(plan).not.toContain('one full cycle');
   });
 
-  test.each(['Fire Ant Treatment', 'Bee/Wasp Removal', 'Dethatching'])('a specialty service keeps the rule answer: %s', (serviceType) => {
-    expect(ruleAnswerReason({ serviceLine: serviceType === 'Dethatching' ? 'lawn' : 'pest', serviceType })).toBe('specialty_service');
+  test.each(['Fire Ant Treatment', 'Bee/Wasp Removal', 'Lawn Plugging'])('a specialty service keeps the rule answer: %s', (serviceType) => {
+    expect(ruleAnswerReason({ serviceLine: serviceType === 'Lawn Plugging' ? 'lawn' : 'pest', serviceType })).toBe('specialty_service');
   });
 });
 

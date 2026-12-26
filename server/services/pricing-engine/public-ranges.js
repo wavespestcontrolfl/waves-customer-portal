@@ -618,23 +618,6 @@ function buildRows() {
     notes: 'Standalone turf-pest treatment (chinch bugs, sod webworms, armyworms, grubs); can be combined with a weed treatment.',
   }));
 
-  add('dethatching', () => rangeRow({
-    key: 'dethatching',
-    name: 'Lawn Dethatching Service',
-    unit: 'per job',
-    // Bermuda/Zoysia lawns with easy access and none/light cleanup — the
-    // typical auto-priced job; St. Augustine, heavier cleanup, and harder
-    // access price higher or are review-gated.
-    values: sweepValues(
-      TYPICAL_TURF.flatMap((sq) =>
-        ['bermuda', 'zoysia'].flatMap((grassType) =>
-          ['none', 'light'].map((cleanupLevel) => ({ sq, grassType, cleanupLevel })))),
-      ({ sq, grassType, cleanupLevel }) =>
-        sp.priceDethatching(sq, { grassType, cleanupLevel, thatchDepthInches: 1, access: 'easy' }),
-      (r) => (r.quoteRequired || r.requiresManualReview ? NaN : (r.price ?? r.estimatedPrice))),
-    notes: 'Bermuda and Zoysia lawns with easy access; moderate/heavy cleanup and harder access price higher. St. Augustine and large heavy-debris jobs are quoted after inspection.',
-  }));
-
   add('one_time_mosquito', () => rangeRow({
     key: 'one_time_mosquito',
     name: 'One-Time Mosquito Treatment',
@@ -671,11 +654,6 @@ function buildRows() {
         : 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
     });
   });
-
-  // top_dressing is deliberately NOT published (owner 2026-10-29): the engine
-  // formula is a floor that loses money on larger lawns, so every top dressing
-  // job is quote-only and the office prices it by hand. A published low/high
-  // would read as a price list. Same omission rule as rodent_plugging below.
 
   // Auto-priced residential shapes: a bare lot and a planted/treed property
   // (bed area + tree count + access) at a typical scope.

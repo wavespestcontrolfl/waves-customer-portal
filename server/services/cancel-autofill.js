@@ -151,6 +151,7 @@ function loadDayRouteContext(conn, slotDate, techId, now = new Date()) {
   return dayStopsQuery(conn, { dateStr: slotDate, excludeStatuses: QUALITY_EXCLUDED_STATUSES, select }).where(bookedVisitOrLiveHold)
     .then(async (rows) => {
       await annotateRowRamps(conn, rows);
+      await require('./property-sizing-sync').attachAddOnVisits(conn, rows);
       const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
       const allBlocks = await loadDayBlocks(conn, { date: slotDate, includeScheduleBlocks: true, includeReminders: true });
       const scheduleBlocks = allBlocks.filter((b) => b.technician_id == null || String(b.technician_id) === String(techId));

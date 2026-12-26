@@ -336,12 +336,6 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
     expect(li.manualReviewReasons).toContain('foam_points_out_of_range');
     expect(li.price).toBeNull();
   });
-  test.each([[2000, 'eighth'], [4500, 'quarter'], [8000, 'eighth']])('top dressing %s sf %s uses the full 1.0x area without a 65%% reduction', (sqft, depth) => {
-    const exp = audit.expectTopDressing(sqft, depth, false);
-    const li = line(generateEstimate({ ...BASE, lawnSqFt: sqft, services: { topDressing: { depth, area: sqft } } }), 'top_dressing');
-    expect(li.price).toBe(exp.price);
-    expect(li.lawnSqFt).toBe(exp.lawnEst);
-  });
   test.each([[1000, 12], [4500, 9], [10000, 6]])('plugging %s sf at %s in spacing', (sqft, spacing) => {
     expect(line(generateEstimate({ ...BASE, lawnSqFt: sqft, services: { plugging: { area: sqft, spacing } } }), 'plugging').price).toBe(audit.expectPlugging(sqft, spacing).price);
   });

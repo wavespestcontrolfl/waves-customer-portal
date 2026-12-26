@@ -811,7 +811,7 @@ describe('Phase 4A Specialty Living Visuals', () => {
       service: { service_type: 'Core Aeration & Topdressing' },
       data: { serviceLine: 'lawn' },
     });
-    expect(aerationAddon).toMatchObject({ family: 'lawn_specialty_addons', subtype: 'aeration_topdress' });
+    expect(aerationAddon).toMatchObject({ family: 'lawn_specialty_addons', subtype: 'aeration' });
 
     const blockedByLawnV2 = buildSpecialtyVisualV2({
       mode: 'live',

@@ -195,17 +195,14 @@ describe('waveguard approval engine', () => {
     ]));
   });
 
-  test('requires approval for PGR on stressed turf and St. Augustine dethatching', async () => {
+  test('requires approval for PGR on stressed turf', async () => {
     const result = await evaluateWaveGuardManagerApprovals(fakeKnex({
       productsCatalog: [
         { id: 'base', name: 'Primo Maxx', category: 'plant growth regulator' },
       ],
-      turfProfiles: [
-        { customer_id: 'customer-1', active: true, grass_type: 'St. Augustine', cultivar: 'Floratam' },
-      ],
     }), {
       customerId: 'customer-1',
-      service: { service_type: 'Lawn Care - dethatching' },
+      service: { service_type: 'Lawn Care' },
       plan: basePlan({
         propertyGate: {
           latestAssessment: { stressFlags: { drought_stress: true } },
@@ -217,7 +214,6 @@ describe('waveguard approval engine', () => {
 
     expect(result.blocks.map((block) => block.code)).toEqual(expect.arrayContaining([
       'pgr_on_stressed_turf',
-      'st_augustine_dethatching',
     ]));
   });
 

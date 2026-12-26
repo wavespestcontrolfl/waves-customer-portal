@@ -445,28 +445,6 @@ function applySplitBookingPrimaryIfActive(insertData, splitDecision, cols, prici
   return splitDecision;
 }
 
-async function hasSameSlotSplitSibling(db, svc) {
-  if (require('../config/feature-gates').multiServiceSeparateVisitsMode?.() !== 'true') return false;
-  if (!svc?.id || !svc.customer_id || !svc.property_id || !svc.technician_id || !svc.scheduled_date || !svc.window_start) return false;
-  try {
-    const row = await db('scheduled_services')
-      .where({
-        customer_id: svc.customer_id,
-        property_id: svc.property_id,
-        technician_id: svc.technician_id,
-        scheduled_date: svc.scheduled_date,
-        window_start: svc.window_start,
-      })
-      .whereNot({ id: svc.id })
-      .whereIn('status', ['pending', 'confirmed', 'rescheduled'])
-      .first('id');
-    return Boolean(row);
-  } catch (err) {
-    logger.warn(`[multi-service-split] same-slot sibling reschedule check failed for ${svc.id} (suppressing link): ${err?.message || err}`);
-    return true;
-  }
-}
-
 async function writeAddonsOrSplitSiblingsInTx({
   trx, svc, splitDecision, pricing, addonCols, cols, insertData, reqAdminUserId, scheduledDate,
   splitAppointments, insertScheduledServiceAddons, createScheduledService,
@@ -495,6 +473,24 @@ async function registerSplitReminders(AppointmentReminders, { splitAppointments,
   }
 }
 
+/**
+ * The confirmation texts of one save. New Appointment saves the services of one stop one after another and only the first
+ * asks for the text, which names them all: so the first waits (`moreServicesComing`) and the last save sends it
+ * (`confirmVisitId`, the first one's visit). A last save that never comes leaves it to the stranded-confirmation sweep.
+ */
+async function sendBookingConfirmations(AppointmentReminders, conn, createdAppointments, { customerId, moreServicesComing, confirmVisitId }) {
+  const ids = moreServicesComing === true ? [] : createdAppointments.filter((appt) => appt.confirmation).map((appt) => appt.id);
+  try {
+    const first = confirmVisitId ? await conn('scheduled_services').where({ id: confirmVisitId, customer_id: customerId }).first('id') : null;
+    if (first) ids.push(first.id);
+  } catch (e) { logger.error(`Appointment confirmation lookup failed: ${e.message}`); }
+  for (const id of ids) {
+    try {
+      await AppointmentReminders.sendConfirmation(id);
+    } catch (e) { logger.error(`Appointment confirmation SMS failed for ${id}: ${e.message}`); }
+  }
+}
+
 const splitAppointmentsResponseField = (splitAppointments) => (
   Array.isArray(splitAppointments) && splitAppointments.length ? { splitAppointments } : {}
 );
@@ -503,5 +499,5 @@ module.exports = {
   isLiveTreatmentCatalogRow, isSplittableTreatmentAddon, allocateLargestRemainder, allocateSplitBookingCents,
   planMultiServiceBookingSplit, applySplitBookingPrimary, insertSplitBookingSiblingsInTx,
   resolveMultiServiceSplitDecision, guardSplitAgainstInspectionCreditInTx, applySplitBookingPrimaryIfActive,
-  writeAddonsOrSplitSiblingsInTx, registerSplitReminders, splitAppointmentsResponseField, hasSameSlotSplitSibling,
+  writeAddonsOrSplitSiblingsInTx, registerSplitReminders, sendBookingConfirmations, splitAppointmentsResponseField,
 };

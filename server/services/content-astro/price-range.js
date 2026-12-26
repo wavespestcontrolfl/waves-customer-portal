@@ -85,8 +85,6 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'one time lawn treatment': ['one_time_lawn'],
   'lawn pest control': ['lawn_pest_knockdown'],
   'chinch bug treatment': ['lawn_pest_knockdown'],
-  'dethatching': ['dethatching'],
-  'lawn dethatching': ['dethatching'],
   'lawn plugging': ['lawn_plugging'],
   'bed bug treatment': ['bed_bug_treatment'],
   'bed bug exterminator': ['bed_bug_treatment'],

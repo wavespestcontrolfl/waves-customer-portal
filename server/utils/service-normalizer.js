@@ -53,8 +53,6 @@ const SERVICE_TYPE_MAP = [
   { match: /lawn\s*care/i,                                  type: 'Lawn Care' },
   { match: /fertil/i,                                       type: 'Lawn Fertilization' },
   { match: /weed\s*control/i,                               type: 'Weed Control' },
-  { match: /dethatch/i,                                     type: 'Lawn Dethatching Service' },
-  { match: /top\s*dress/i,                                  type: 'Lawn Top Dressing Service' },
   { match: /aerat/i,                                        type: 'Lawn Aeration' },
   { match: /sod/i,                                          type: 'Sod Installation' },
 

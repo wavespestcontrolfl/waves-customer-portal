@@ -129,7 +129,7 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { acceptedScheduledSms, markScheduledSmsSent, dispatchScheduledSms } = require('./scheduled-sms-delivery');
 const { isEnabled, gateEnvValue, aioGapSweepMonthlyLive } = require('../config/feature-gates');
 const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd } = require('../utils/cron-lock');
-const { registerDeployKillRetry, retryDeployKilledJobs } = require('../utils/deploy-kill-retry');
+const { registerDeployKillRetry, retryDeployKilledJobs, deployKillRetryPending } = require('../utils/deploy-kill-retry');
 const { REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 // Required HERE, at scheduler init (= process boot), not lazily inside the
 // cron tick below (codex r3 P1): the module's own MODULE_LOAD_AT — the
@@ -872,6 +872,8 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
         // so neither 4:40 nor 5:15 catch-up can race a late day-replan or night writer (zero deadlock cycle).
         const afterReplan = await runExclusive('day-replan-nightly', async () => {
           const afterDispatch = await runExclusive('auto-dispatch-recurring', async () => {
+            // The retry sends the email itself once its moves are saved.
+            if (isCatchUpTick && await deployKillRetryPending('day-replan-nightly', { lockHeld: true })) throw new Error('audit deferred - a cut-off day-replan is waiting for its retry');
             const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
             if (res && (res.skipped === 'query_failed' || res.error === true)) {
               throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
@@ -907,7 +909,20 @@ async function runMultidayShadowSafely() {
   }
 }
 
-async function runDayReplanNightlyWithAudit(runReplan) {
+const AUDIT_CATCH_UP_MINUTE = 5 * 60 + 15;
+const REPLAN_RETRY_LAST_MINUTE = 6 * 60 + 45;
+function etMinuteOfDay(now = new Date()) {
+  const { hour, minute } = etParts(now);
+  return hour * 60 + minute;
+}
+
+// Not when switched off since (every pass would send the audit email again), and never into the working morning,
+// however many restarts there were: each retry restarts the helper's own two-hour clock.
+function shouldRetryDayReplan() {
+  return require('../config/feature-gates').dayReplanMode() !== 'off' && etMinuteOfDay() <= REPLAN_RETRY_LAST_MINUTE;
+}
+
+async function runDayReplanNightlyWithAudit(runReplan, resume = false) {
   // Call-time read so a Railway var flip takes effect on the next tick.
   if (require('../config/feature-gates').dayReplanMode() === 'off') {
     await triggerNightlyAuditEmail(false);
@@ -927,13 +942,49 @@ async function runDayReplanNightlyWithAudit(runReplan) {
   const losingWorker = outerOutcome && outerOutcome.skipped === true && outerOutcome.reason === 'lease_held';
   if (!losingWorker) {
     try {
-      await triggerNightlyAuditEmail(false);
+      // A retry that ends after the 5:15 catch-up is the night's last chance to send, so it sends as the catch-up does.
+      await triggerNightlyAuditEmail(resume && etMinuteOfDay() >= AUDIT_CATCH_UP_MINUTE);
     } catch (emailErr) {
       logger.error(`[auto-dispatch-audit] cron failed: ${emailErr.message}`);
     }
     void runMultidayShadowSafely();
   }
   if (replanErr) throw replanErr;
+}
+
+// The 4:40 AM tick, and the retry after a restart cut it off.
+async function runDayReplanTick(opts) {
+  const resume = opts?.resume === true;
+  try {
+    await runDayReplanNightlyWithAudit(() => runExclusive('day-replan-nightly', async () => {
+      const { runDayReplanIfEnabled } = require('./day-replan');
+      // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
+      // 'day-replan-nightly' job records the health.
+      const inner = await runExclusive('auto-dispatch-recurring', async () => runDayReplanIfEnabled({ now: new Date(), resume }), nightPassLockOptions());
+      if (inner && inner.skipped === true) {
+        logger.warn(`[day-replan] tick skipped (${inner.reason}) - another night writer holds the lock`);
+        throw new Error(`day-replan tick skipped (${inner.reason}) - the run lock was held`);
+      }
+      const result = inner || {};
+      // Anything short of a clean run fails job health, so a night with no plans is never read as healthy.
+      if (result.status !== 'off' && result.status !== 'completed') {
+        throw new Error(`day-replan run unhealthy: status=${result.status ?? 'unknown'} failed=${(result.failed || []).length}`);
+      }
+    }), resume);
+  } catch (err) {
+    logger.error(`Day re-plan run failed: ${err.message}`);
+  }
+}
+
+// 5:15 AM. A re-plan a restart cut off is finished first, so the night's one email never goes out before its moves.
+async function runAuditCatchUpTick() {
+  try {
+    await require('../utils/cron-lock').settleDeadRunningJobs();
+    await retryDeployKilledJobs({ only: 'day-replan-nightly' });
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] cut-off re-plan not checked: ${err.message}`);
+  }
+  await triggerNightlyAuditEmail(true);
 }
 
 async function runMorningEstimateSweeps() {
@@ -2649,27 +2700,10 @@ function initScheduledJobs() {
   // (services/day-replan/apply.js). Nested inside the 4:10 writer lock
   // so it never overlaps a night writer. Gate off: returns before any read.
   // =========================================================================
-  cron.schedule('40 4 * * *', async () => {
-    try {
-      await runDayReplanNightlyWithAudit(() => runExclusive('day-replan-nightly', async () => {
-        const { runDayReplanIfEnabled } = require('./day-replan');
-        // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
-        // 'day-replan-nightly' job records the health.
-        const inner = await runExclusive('auto-dispatch-recurring', async () => runDayReplanIfEnabled({ now: new Date() }), nightPassLockOptions());
-        if (inner && inner.skipped === true) {
-          logger.warn(`[day-replan] tick skipped (${inner.reason}) - another night writer holds the lock`);
-          throw new Error(`day-replan tick skipped (${inner.reason}) - the run lock was held`);
-        }
-        const result = inner || {};
-        // Anything short of a clean run fails job health, so a night with no plans is never read as healthy.
-        if (result.status !== 'off' && result.status !== 'completed') {
-          throw new Error(`day-replan run unhealthy: status=${result.status ?? 'unknown'} failed=${(result.failed || []).length}`);
-        }
-      }));
-    } catch (err) {
-      logger.error(`Day re-plan run failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('40 4 * * *', runDayReplanTick, { timezone: 'America/New_York' });
+  // A restart that cuts the 4:40 run off: the retry finishes that run (owner 2026-12-26; that morning a 4:40:07 restart
+  // left the last days unplanned).
+  registerDeployKillRetry('day-replan-nightly', () => runDayReplanTick({ resume: true }), { shouldRetry: shouldRetryDayReplan });
 
   // DAILY 07:05 — open blocks to sell (owner 2026-11-18, "shadow, but i want admin notifications"). One admin
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could
@@ -2719,9 +2753,7 @@ function initScheduledJobs() {
   // so it sends after the 5:00 AM catch-up or a late day-replan without ever
   // producing a stale final email for the day).
   // =========================================================================
-  cron.schedule('15 5 * * *', async () => {
-    await triggerNightlyAuditEmail(true);
-  }, { timezone: 'America/New_York' });
+  cron.schedule('15 5 * * *', runAuditCatchUpTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).

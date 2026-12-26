@@ -808,6 +808,14 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(areaField().value).toBe('1500');
   });
 
+  test('a size no one reviewed says it is an estimate until the tech types one', async () => {
+    await ready({ ...withOrn(1200), bedSqftEstimated: true });
+    const estimate = within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByLabelText('Treated square feet (estimate)');
+    expect(estimate.value).toBe('1200');
+    fireEvent.change(estimate, { target: { value: '1500' } });
+    expect(areaField().value).toBe('1500');
+  });
+
   test('numeric areaValue and areaUnit sqft ride the 13-0-13 row, and only that row', async () => {
     const request = await ready(withOrn(1200));
     enterAmount('LESCO 13-0-13 60% PolyPlus Landscape', 9);

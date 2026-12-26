@@ -8,7 +8,6 @@ const CASES = {
   mud_dauber_removal: { name: 'Mud Dauber Removal', area: 'Lanai / pool cage', finding: 'Active mud nests', action: 'Active nests treated and removed', line: 'pest' },
   bed_bug_treatment: { name: 'Bed Bug Hybrid Treatment', area: 'Primary bedroom', finding: 'Live adults', action: 'Hybrid heat and chemical treatment', line: 'pest' },
   mosquito: { name: 'Seasonal Mosquito Service', area: 'Planters / bromeliads', finding: 'Removable standing water found', action: 'Standing water removed where practical', line: 'pest' },
-  dethatching: { name: 'Lawn Dethatching', area: 'Heavy-thatch areas', finding: 'Heavy debris removed', action: 'Double-pass dethatching completed', line: 'lawn' },
   plugging: { name: 'Lawn Plugging', area: 'Thin turf areas', finding: '9-inch spacing', action: 'Sod plugs installed at quoted spacing', line: 'lawn' },
 };
 

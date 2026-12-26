@@ -29,7 +29,7 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   lawnRound: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
   lawnSpot: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
-  treeShrub: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  treeShrub: Object.freeze({ planMinutes: 30, workMinutes: 28 }), // owner 2026-12-26: his 30-minute allowance; costed below it, see sizedTreeShrubMinutes
   palm: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
   mosquito: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   mistingServicePlan: Object.freeze({ planMinutes: 30, workMinutes: 25 }),
@@ -53,7 +53,8 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   stingingInsect: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   honeyBee: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   assessment: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
-  wdoInspection: Object.freeze({ planMinutes: 60, workMinutes: 55 }),
+  // Owner 2026-12-26: 45 for every WDO, whatever the home's size, attic or construction.
+  wdoInspection: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   deadAnimal: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   smallPestJob: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
 });
@@ -179,20 +180,14 @@ const BAIT_STATIONS_DEFAULT = 5;
 
 /** Rodent bait stations (owner 2026-12-25): the first visit installs them; a check added to a same-day pest visit skips the setup. */
 function rodentBaitMinutes(sizing, { install = false, day = null } = {}) {
-  const { baitStations, baitWithPest, baitInstall, baitDay } = sizing || {};
+  const { baitStations, baitWithPest, baitInstall, baitDay, baitPestInside } = sizing || {};
   const n = positiveMeasure(baitStations) ?? BAIT_STATIONS_DEFAULT;
   if (install || baitInstall) return 10 + 4 * n;
-  // Tried on another day, the visit leaves its pest visit behind.
-  return (baitWithPest && (!day || day === baitDay) ? 2 : 6) + 2 * n;
+  // Tried on another day, the visit leaves its pest visit behind, unless the pest service is inside the same visit.
+  return (baitPestInside || (baitWithPest && (!day || day === baitDay)) ? 2 : 6) + 2 * n;
 }
 
 function sizedAtticMinutes(kind, measurements) {
-  if (kind === 'wdoInspection') {
-    const homeSqFt = positiveMeasure(measurements.homeSqFt);
-    if (homeSqFt) return homeSqFt < 1500 ? 45 : (homeSqFt <= 2500 ? 60 : 90);
-    const atticSqFt = positiveMeasure(measurements.atticSqFt);
-    return atticSqFt ? Math.max(45, Math.round(35 + (atticSqFt / 1000) * 12)) : null;
-  }
   const atticSqFt = positiveMeasure(measurements.atticSqFt);
   if (!atticSqFt) return null;
   const walk = 20 + (atticSqFt / 1000) * 5;
@@ -200,10 +195,17 @@ function sizedAtticMinutes(kind, measurements) {
   return Math.round(walk);
 }
 
-function sizedTreeShrubMinutes(measurements) {
-  const bedSqFt = positiveMeasure(measurements.bedSqFt) || 0;
-  const treeCount = positiveMeasure(measurements.treeCount) || 0;
-  return bedSqFt > 0 || treeCount > 0 ? Math.max(15, Math.round(15 + bedSqFt / 500 + treeCount * 1.5)) : null;
+// Tree and shrub (owner 2026-12-26, his Tree & Shrub Times): 20 minutes, a minute for every 500 sq ft of beds, 1.5 for each tree and
+// routine palm, and the quote's access time, never under 25. A second application adds 2 minutes and walks the beds again. A visit is
+// planned with it, since nobody knows ahead which ones need a spray, and costed with half of it (about every other visit). `treeCount`
+// leaves palms out, as in priceTreeShrub. Palm trunk injections are their own job.
+function sizedTreeShrubMinutes(measurements, { plan = true } = {}) {
+  const [bedSqFt, trees, palms, access] = ['bedSqFt', 'treeCount', 'palmCount', 'shrubAccessMinutes'].map((key) => positiveMeasure(measurements[key]) ?? 0);
+  if (!bedSqFt && !trees && !palms) return null;
+  const firstPass = Math.max(25, 20 + bedSqFt / 500 + 1.5 * (trees + palms) + access);
+  const minutes = Math.round(firstPass + (2 + bedSqFt / 500) * (plan ? 1 : 0.5));
+  // With no bed size on file the count alone never plans under the standard visit.
+  return bedSqFt ? minutes : Math.max(minutes, SERVICE_TIME_STANDARDS.treeShrub[plan ? 'planMinutes' : 'workMinutes']);
 }
 
 function sizedPalmMinutes(measurements) {
@@ -224,7 +226,7 @@ const SIZED_HANDLERS = Object.freeze({
 
 const PEST_KINDS = new Set([...Object.keys(PEST_FIELD_MINUTES), ...FIRST_OR_ONE_TIME_PEST, 'pest']);
 const LAWN_KINDS = new Set(['recurringLawn', 'monthlyLawn', 'lawnRound', 'lawn']);
-const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'wdoInspection', 'attic']);
+const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'attic']);
 
 /**
  * Property-sized route planning minutes for routine services when property
@@ -246,7 +248,7 @@ function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false
   } else if (ATTIC_KINDS.has(kind)) {
     minutes = sizedAtticMinutes(kind, measurements);
   } else if (Object.hasOwn(SIZED_HANDLERS, kind)) {
-    minutes = SIZED_HANDLERS[kind](measurements);
+    minutes = SIZED_HANDLERS[kind](measurements, { plan });
   }
   return minutes == null ? null : Math.max(15, Math.min(180, minutes));
 }

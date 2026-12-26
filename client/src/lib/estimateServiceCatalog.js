@@ -75,11 +75,6 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcPlugging', label: 'Lawn plugging', group: 'Lawn', lines: ['plugging'], details: true,
     say: ['plugging', 'plugs', 'sod plugs', 'grass plugs'],
     ask: [{ field: 'plugArea', label: 'How many sq ft to plug?', number: true }] },
-  { key: 'svcTopdress', label: 'Lawn top dressing', group: 'Lawn', lines: ['top_dressing'], size: 'lawn', details: true,
-    say: ['top dressing', 'top dress', 'topdressing'] },
-  { key: 'svcDethatch', label: 'Lawn dethatching', group: 'Lawn', lines: ['dethatching'], size: 'lawn', details: true,
-    say: ['dethatching', 'dethatch', 'thatch'] },
-
   { key: 'svcTs', plan: true, label: 'Tree and shrub care', group: 'Trees and palms', lines: ['tree_shrub'], details: true,
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
     change: spokenFreq('tsTier', [{ value: 'standard', label: '6', count: 6 }]),

@@ -303,6 +303,26 @@ maybeDescribe('day re-plan apply (real PostgreSQL, real rebooker and reminders)'
     expect(sentAnything()).toEqual([]);
   });
 
+  test('the retry after a restart leaves a saved day alone, and finishes one caught mid-write in its own row', async () => {
+    const first = await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+    const planned = () => mockConn('day_replan_plans').where({ run_id: first.runId });
+    // The database stamps the real clock; the run's morning is NOW's.
+    await planned().update({ created_at: NOW });
+    const saved = await snapshot();
+    const again = await runDayReplanIfEnabled({ now: NOW, conn: mockConn, resume: true });
+    expect(again).toMatchObject({ status: 'completed', runId: first.runId, days: 0, apply: [] });
+    expect(await snapshot()).toEqual(saved);
+
+    // Put the day back as it was before the save: its plan is written, its hours are not.
+    for (const v of visits) await mockConn('scheduled_services').where({ id: v.id }).update({ window_start: `${hhmm(v.hour * 60)}`, window_end: `${hhmm(v.hour * 60 + 60)}` });
+    const [{ id }] = await planned().select('id');
+    await planned().update({ apply_status: null, apply_reason: null, applied_at: null });
+    const finished = await runDayReplanIfEnabled({ now: NOW, conn: mockConn, resume: true });
+    expect(finished.apply).toEqual([expect.objectContaining({ date: DAY, technician_id: techId, status: 'applied' })]);
+    expect(await planned().select('id', 'apply_status')).toEqual([{ id, apply_status: 'applied' }]);
+    expect((await snapshot()).rows).toEqual(saved.rows);
+  });
+
   test('the columns changed on a moved visit are the rebooker\'s for the same move (the route number aside)', async () => {
     const [a] = visits;
     // The writer.

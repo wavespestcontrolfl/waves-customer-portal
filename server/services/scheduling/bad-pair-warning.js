@@ -244,6 +244,7 @@ async function checkBadPairWarning(conn, target) {
       }).where(bookedVisitOrLiveHold),
       loadInterviewRowsForBadPair(conn, target.date, target.windowStart, rawCandidate, startMin),
     ]);
+    await require('../property-sizing-sync').attachAddOnVisits(conn, [rawCandidate].concat(stops));
     const rampMap = await loadRampMapForStops(conn, rawCandidate, stops);
     const candidate = attachRampFromMap(rawCandidate, rampMap);
     const activeStops = [
