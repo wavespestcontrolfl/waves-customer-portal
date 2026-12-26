@@ -159,13 +159,14 @@ function OkToPostChip({ moment }) {
   );
 }
 
-export default function VisualNotesPanel({ service }) {
+export default function VisualNotesPanel({ service, onBusyChange }) {
   const [selectedTag, setSelectedTag] = useState(null);
   const [locationArea, setLocationArea] = useState('');
   const [note, setNote] = useState('');
   const [media, setMedia] = useState(null);
   const [saving, setSaving] = useState(false);
   const cursor = saving ? 'wait' : 'pointer';
+  useEffect(() => { onBusyChange?.(saving); }, [saving, onBusyChange]);
   const [deletingId, setDeletingId] = useState(null);
   const [moments, setMoments] = useState([]);
   const [loadingMoments, setLoadingMoments] = useState(false);
@@ -313,9 +314,6 @@ export default function VisualNotesPanel({ service }) {
             fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)",
           }}>
             Visual Notes
-          </div>
-          <div style={{ fontSize: 11, color: DARK.muted, marginTop: 2 }}>
-            Optional proof moments for this service.
           </div>
         </div>
         {moments.length > 0 && (

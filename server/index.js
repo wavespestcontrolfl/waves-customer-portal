@@ -1374,16 +1374,6 @@ if (config.nodeEnv === 'production') {
   //
   // Add new sections here if a future surface needs its own PWA.
   const SECTIONS = [
-    // The technician field workspace inside the admin shell keeps the field
-    // PWA identity (first, so it wins over the /admin prefix below).
-    {
-      prefix: '/admin/today',
-      manifest: '/tech-manifest.json',
-      title: 'Waves Admin',
-      appleTitle: 'Waves Admin',
-      themeColor: '#18181B',
-      htmlClass: 'admin-app',
-    },
     {
       prefix: '/admin',
       manifest: '/admin-manifest.json',

@@ -1,4 +1,4 @@
-// Arrival-first pre-spray lawn photo AI check inside VisitBriefPanel.
+// Arrival-first pre-spray lawn photo AI check, in the stop's Photo check.
 // Tech portal style rule: inline styles with --tfx-* tokens, no Tailwind,
 // no components/ui, and all visible text >= 14px.
 import { useEffect, useRef, useState } from 'react';

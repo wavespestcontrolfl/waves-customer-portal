@@ -23,7 +23,7 @@ const CHECKED_DAY_KEY = 'waves_app_rating_checked_day';
 // including the ones a tab opens on its own (the visit photo sheet, the
 // purchase and document overlays, the confirm dialog). One page-wide look
 // covers them all; a mounted but hidden one does not count.
-function pageBusy() {
+export function pageBusy() {
   if (document.visibilityState !== 'visible') return true;
   const dialogs = document.querySelectorAll('[aria-modal="true"], [role="dialog"], [role="alertdialog"]');
   return Array.from(dialogs).some((el) => el.getClientRects().length > 0

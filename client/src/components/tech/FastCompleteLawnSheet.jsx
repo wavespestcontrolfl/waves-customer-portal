@@ -1585,7 +1585,7 @@ function FieldCustomerContact({ svc, visit, customerId, email }) {
   );
 }
 
-// `catalog` null: the parent is still reading it (the Today page reads it at the
+// `catalog` null: the parent is still reading it (Schedule reads it at the
 // tap); the form waits for it, and `catalogError` says why it never came. Admin
 // Dispatch passes the array it read with the route.
 // `collectOnSheet`: the saved view offers Take payment now (CollectPayment) for a bill

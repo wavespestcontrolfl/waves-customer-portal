@@ -160,6 +160,12 @@ function moneyRow(services) {
   return text ? { key: 'money', label: 'Collect', text } : null;
 }
 
+// A plan to offer that this home does not have. Flag, under More, sends it to the office.
+function addonRow(memberBits) {
+  const prompt = memberBits.map((m) => m.facts?.addon_prompt).find(Boolean);
+  return prompt ? { key: 'addon', label: 'Offer', text: prompt.headline } : null;
+}
+
 function prepaidYearRow(services) {
   const ending = services.find((s) => s.prepaidYearEnds);
   if (!ending) return null;
@@ -181,6 +187,7 @@ function briefRows(services, memberBits, byService) {
     lastVisitRow(primary, memberBits),
     moneyRow(services),
     prepaidYearRow(services),
+    addonRow(memberBits),
   ].filter(Boolean);
 }
 

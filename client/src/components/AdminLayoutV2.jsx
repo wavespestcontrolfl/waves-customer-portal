@@ -58,6 +58,7 @@ import { AdminPortalShellContext } from "./tech/fieldPortal";
 import useStaffSession from "../hooks/useStaffSession";
 import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
 import { usesOfficeMessages } from "../hooks/useStaffRole";
+import { isGlassesBridgeAvailable } from "../native/wavesAdminGlasses";
 
 
 // Alert red (owner ruling 2026-09-07, DECISIONS.md): an unread inbound text is
@@ -99,7 +100,7 @@ function UnreadSrText({ count }) {
 }
 
 // Main-area padding: desktop, then phone (below the fixed top bar, above the
-// fixed tab bar). /admin/today uses the same chrome as every other page.
+// fixed tab bar).
 const MAIN_PADDING = [
   { top: 24, bottom: 24, x: 28 },
   { top: "calc(52px + env(safe-area-inset-top) + 16px)", bottom: "calc(56px + env(safe-area-inset-bottom) + 16px)", x: 16 },
@@ -224,8 +225,8 @@ function MobilePageTitle({ title }) {
   </>;
 }
 
-// A technician's Office button. Extra to the page, so a part that cannot load leaves the page as it is.
-const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
+// A technician's Office button and the spoken commands. Extra to the page, so a part that cannot load leaves the page as it is.
+const FieldCommands = lazyPanel(() => import("./tech/FieldCommands").catch(() => ({ default: () => null })));
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
 const MyWorkId = lazyPanel(() => import("../pages/admin/staff/WorkIdDialog"), { dialog: "Work ID" });
@@ -267,17 +268,18 @@ function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadCo
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <OfficeButtonSlot user={user} pathname={location.pathname} />
+      <FieldCommandsSlot user={user} pathname={location.pathname} />
       <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
 }
 
-// Today has its own (TechFieldShell), which knows the open stop.
-function OfficeButtonSlot({ user, pathname }) {
-  if (user?.role !== "technician" || pathname.toLowerCase().startsWith("/admin/today")) return null;
-  return <Suspense fallback={null}><MessageOffice pathname={pathname} /></Suspense>;
+// Only the iPhone app hears commands, so an admin has nothing here anywhere else.
+function FieldCommandsSlot({ user, pathname }) {
+  if (!user) return null;
+  if (user.role !== "technician" && !isGlassesBridgeAvailable()) return null;
+  return <Suspense fallback={null}><FieldCommands user={user} pathname={pathname} /></Suspense>;
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
@@ -296,19 +298,6 @@ function staffSmsSession(sessionReady, user) {
 
 function isDictationRecordingActive() {
   return typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="dictation-recording-status"]'));
-}
-
-// Keep any active `?visit=` stop mounted underneath when an arrival alert opens its pop-over sheet on /admin/today.
-function mergeAlertTapPath(currentLoc, tappedPath) {
-  try {
-    const target = new URL(tappedPath, window.location.origin);
-    if (currentLoc.pathname === "/admin/today" && target.pathname === "/admin/today" && target.searchParams.has("alertVisit")) {
-      const merged = new URLSearchParams(currentLoc.search);
-      merged.set("alertVisit", target.searchParams.get("alertVisit"));
-      return `/admin/today?${merged.toString()}`;
-    }
-  } catch {}
-  return tappedPath;
 }
 
 function PendingAlertBanner({ path, onOpen, onDismiss }) {
@@ -342,13 +331,12 @@ function usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate }) 
     }
     if (!confirmLeaveIfGuarded()) return;
     setPendingAlertPath(null);
-    navigate(mergeAlertTapPath(location, path));
-  }), [navigate, fieldBusy, dictationPending, location]);
+    navigate(path);
+  }), [navigate, fieldBusy, dictationPending]);
   const open = () => {
     if (fieldBusy || dictationPending || isDictationRecordingActive() || !confirmLeaveIfGuarded()) return;
-    const next = mergeAlertTapPath(location, pendingAlertPath);
     setPendingAlertPath(null);
-    navigate(next);
+    navigate(pendingAlertPath);
   };
   return { path: pendingAlertPath, open, dismiss: () => setPendingAlertPath(null) };
 }
@@ -360,10 +348,8 @@ export default function AdminLayoutV2({ pageBoundary }) {
   const navigationType = useNavigationType();
   const { isMobile, phoneTitle } = useWorkspaceViewport(location);
   // Field navigation lock (TechNavigationLock, mounted in App outside the
-  // router): while a visit action is in flight on /admin/today, the field
-  // shell disables its own links; the admin shell's sidebar, tab bar, palette
-  // and sign-out must hold too, or they navigate away mid-action (pre-push
-  // Codex P1 on the Today page).
+  // router): while a visit action is in flight, the sidebar, tab bar, palette
+  // and sign-out hold, or they navigate away mid-action.
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const holdWhileFieldBusy = (event) => {
     if (!fieldBusy) return;
@@ -486,8 +472,6 @@ export default function AdminLayoutV2({ pageBoundary }) {
 
   const openPageFinder = useCallback(() => { if (fieldBusy) return; paletteRef.current?.openNavigation(); }, [fieldBusy]);
 
-  // /admin/today keeps the admin top bar and tab bar on a phone, like every
-  // other page (owner 2026-10-05); the navigation hold below covers them.
   const mainPadding = mainPaddingFor(isMobile, user);
   // Enter is held too: in the Ask Waves box it sends the question, like the button.
   const fieldHold = { onClickCapture: holdWhileFieldBusy, onKeyDownCapture: (event) => { if (event.key === "Enter") holdWhileFieldBusy(event); }, "aria-busy": fieldBusy || undefined };

@@ -110,9 +110,7 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     expect(root.querySelector('[role="dialog"].tech-field-portal.tech-treatment-zone')).not.toBeNull();
   });
 
-  test('TodayShell resets AdminPortalShellContext to empty string so /admin/today stays isolated', () => {
-    const todayShellSrc = readFileSync(resolve(process.cwd(), 'src/pages/admin/TodayShell.jsx'), 'utf8');
-    expect(todayShellSrc).toMatch(/<AdminPortalShellContext\.Provider value="">/);
+  test('the admin layout provides the admin portal shell class', () => {
     const layoutSrc = readFileSync(resolve(process.cwd(), 'src/components/AdminLayoutV2.jsx'), 'utf8');
     expect(layoutSrc).toMatch(/<AdminPortalShellContext\.Provider value="admin-shell-v2">/);
   });

@@ -3688,7 +3688,7 @@
         "mixRates": [
           { "product": "LESCO Crosscheck Plus", "where": "Exterior perimeter, mulch edges, and harborage (keep 25 ft from water)", "perGallon": { "amount": 0.625, "unit": "fl oz" }, "sprayers": ["flowzone_4_gal"], "sprayVolume": "About 1.5 gal per 1,000 sq ft", "epa": "10404-120" },
           { "product": "Atticus Antapex WSG", "generic": "formerly Alpine WSG", "where": "Targeted interior cracks and crevices only when interior activity is present", "perGallon": { "amount": 10, "amountMax": 30, "unit": "g" }, "sprayers": ["bg_1_gal"], "sprayVolume": "1 gal per 1,000 sq ft", "epa": "91234-401" },
-          { "product": "Advion Insect Granule", "where": "Landscape beds, utility boxes, and exterior harborage", "dose": "Up to 1 lb per 1,000 sq ft (or 0.5 oz per localized harborage) per label", "epa": "100-1483" }
+          { "product": "Advion Insect Granule", "where": "Landscape beds, utility boxes, and exterior harborage", "dose": "2.3 lb per 1,000 sq ft", "limit": "4.6 lb per 1,000 sq ft per calendar year at most, lawn mole cricket use included", "epa": "100-1483" }
         ]
       },
       {

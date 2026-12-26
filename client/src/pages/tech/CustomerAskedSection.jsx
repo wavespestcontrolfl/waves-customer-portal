@@ -4,8 +4,7 @@
 //
 // A grouped stop merges every member's list: portal requests and the customer's words are shared (shown once), while
 // each member's own return reason and booking note stay with its service. The panel passes memberBits; the merge
-// lives here. Style tokens match VisitBriefPanel's own
-// (they are not exported there, and importing the panel from here would be circular).
+// lives here.
 import { formatETDateTime } from '../../lib/timezone';
 
 const sectionLabelStyle = {

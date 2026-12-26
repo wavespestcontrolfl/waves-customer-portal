@@ -48,7 +48,7 @@ describe('Quotes tab row', () => {
     vi.stubGlobal('innerWidth', width);
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Estimates']);
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Estimates', 'Dashboard']);
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: /Work queue|Tools|Filters/ })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();

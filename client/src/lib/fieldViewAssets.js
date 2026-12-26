@@ -68,7 +68,7 @@ export function readFieldViewAssets(doc = typeof document === 'undefined' ? null
   }
 }
 
-// Core Offline Mode route chunks for /admin/* (Today, Schedule, Quotes, Menu).
+// Core Offline Mode route chunks for /admin/* (Schedule, Quotes, Menu).
 // Emits admin-core-build-assets.json beside build-assets.json so the service
 // worker can cache and verify core admin route chunks before promoting
 // /__waves/admin-shell on a deploy, preventing offline reopens from missing
@@ -77,8 +77,6 @@ export const ADMIN_CORE_BUILD_ASSETS_FILE = 'admin-core-build-assets.json';
 
 export const ADMIN_CORE_MODULES = Object.freeze([
   '/src/components/AdminLayoutV2.jsx',
-  '/src/pages/admin/TodayShell.jsx',
-  '/src/pages/tech/TechHomePage.jsx',
   '/src/pages/admin/AdminDispatchPage.jsx',
   '/src/pages/admin/DispatchPageV2.jsx',
   '/src/pages/admin/FieldNotices.jsx',

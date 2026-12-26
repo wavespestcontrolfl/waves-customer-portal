@@ -6,7 +6,7 @@ import { lastCheckedLabel } from './useTruckKit';
 export const TRUCK_CHECK_LINK = '/admin/dispatch?tab=truck&check=1';
 
 // Today column card: shown only while a truck check is due,
-// so a checked truck costs the technician nothing on the Today page.
+// so a checked truck costs the technician nothing on the page.
 export default function TechTruckCheckCard({ kit }) {
   if (!kit?.truck || !kit.due) return null;
   const count = kit.kit?.length || 0;

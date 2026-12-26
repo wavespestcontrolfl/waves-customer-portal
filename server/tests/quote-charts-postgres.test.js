@@ -1,5 +1,5 @@
 // Real migrated PostgreSQL, synthetic records, rolled back after every test.
-// The Quotes cards: medians by month, booked share by speed, and each decided estimate once in the month it was decided.
+// The Dashboard tab in Quotes: every chart follows the period, on Eastern days, and nobody is counted twice.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../models/db', () => {
@@ -35,41 +35,86 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
   afterEach(async () => { if (trx) await trx.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
+  let phones = 1000;
   const lead = (first_contact_at, response_time_minutes, status = 'contacted', fields = {}) => ({
-    id: randomUUID(), first_name: 'Synthetic', last_name: 'Fixture', phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`, first_contact_at, response_time_minutes, status, ...fields,
+    id: randomUUID(), first_name: 'Synthetic', last_name: 'Fixture', phone: `+1202555${phones++}`, first_contact_at, response_time_minutes, status, ...fields,
   });
+  const estimate = (status, fields) => ({
+    id: randomUUID(), token: randomUUID(), customer_name: 'Synthetic Fixture', status, monthly_total: 10, onetime_total: 30, service_interest: 'Lawn Care',
+    created_at: '2003-05-01T15:00:00Z', updated_at: '2003-05-01T15:00:00Z', sent_at: '2003-05-02T15:00:00Z', ...fields,
+  });
+  const [testFirst, ...testLast] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
+  const testPerson = { first_name: testFirst, last_name: testLast.join(' ') };
 
-  test('speed: the median of each month, and the booked share of each speed', async () => {
-    const [first, ...rest] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
+  test('first contact: the median of each month, on Eastern days, without spam or test records', async () => {
     await trx('leads').insert([
-      lead('2003-06-02T15:00:00Z', 10, 'won'), lead('2003-06-03T15:00:00Z', 15), lead('2003-06-04T15:00:00Z', 200, 'won'), lead('2003-06-05T15:00:00Z', null),
+      lead('2003-06-02T15:00:00Z', 10, 'won'), lead('2003-06-03T15:00:00Z', 15), lead('2003-06-04T15:00:00Z', 200, 'won'), lead('2003-06-05T15:00:00Z', null, 'new'),
       // 11 PM ET on May 31 is June in UTC and must stay in May.
       lead('2003-06-01T03:00:00Z', 5000),
-      lead('2003-06-06T15:00:00Z', 1, 'spam'), lead('2003-06-06T15:00:00Z', 1, 'won', { first_name: first, last_name: rest.join(' ') }), lead('2002-06-30T15:00:00Z', 1, 'won'),
+      lead('2003-06-06T15:00:00Z', 1, 'spam'), lead('2003-06-06T15:00:00Z', 1, 'won', testPerson), lead('2002-12-31T15:00:00Z', 1, 'won'),
     ]);
-    const { months, booked, reach } = await charts.speedToLead(NOW);
-    expect(months).toHaveLength(12);
-    expect(months.slice(-2)).toEqual([{ month: '2003-05-01', minutes: 5000, leads: 1 }, { month: '2003-06-01', minutes: 15, leads: 3 }]);
-    expect(booked).toEqual([{ key: 'min15', leads: 2, won: 1 }, { key: 'hour', leads: 0, won: 0 }, { key: 'day', leads: 1, won: 1 }, { key: 'later', leads: 1, won: 0 }]);
-    expect(reach.cohort + reach.notJudged).toBe(5);
-    expect(reach.withinMinutes).toBe(15);
+    const { buckets, unit, unfinished, steps } = await charts.quoteCharts('6m', NOW);
+    expect([unit, unfinished, buckets.length, buckets[0].start]).toEqual(['month', true, 6, '2003-01-01']);
+    expect(buckets.slice(-2).map((b) => b.speed)).toEqual([{ minutes: 5000, leads: 1 }, { minutes: 15, leads: 3 }]);
+    expect(steps).toEqual({ asked: 5, contacted: 4, sent: 2, opened: 2, won: 2 });
   });
 
-  test('results: each decided estimate once, a booked-another-way one as accepted without dollars', async () => {
-    const estimate = (status, fields) => ({ id: randomUUID(), token: randomUUID(), customer_name: 'Synthetic Fixture', status, monthly_total: 10, onetime_total: 30, created_at: '2003-05-01T15:00:00Z', updated_at: '2003-05-01T15:00:00Z', ...fields });
+  test('won and lost: each decided estimate once, one booked another way as won without dollars', async () => {
     await trx('estimates').insert([
-      estimate('accepted', { sent_at: '2003-06-01T15:00:00Z', viewed_at: '2003-06-02T15:00:00Z', accepted_at: '2003-06-03T15:00:00Z' }),
+      estimate('accepted', { accepted_at: '2003-06-03T15:00:00Z' }), estimate('accepted', { accepted_at: '2003-06-04T15:00:00Z', archived_at: '2003-06-05T15:00:00Z' }),
       estimate('expired', { expires_at: '2003-06-05T15:00:00Z' }), estimate('expired', { expires_at: '2003-06-06T15:00:00Z', disposition: 'converted_other_path' }),
-      estimate('declined', { sent_at: '2003-05-28T15:00:00Z', declined_at: '2003-05-31T15:00:00Z' }),
-      estimate('expired', { expires_at: '2003-06-30T15:00:00Z' }), estimate('accepted', { accepted_at: '2003-06-04T15:00:00Z', archived_at: '2003-06-05T15:00:00Z' }),
+      estimate('declined', { declined_at: '2003-05-31T15:00:00Z' }), estimate('expired', { expires_at: '2003-06-30T15:00:00Z' }),
       estimate('accepted', { accepted_at: '2003-06-04T15:00:00Z', customer_name: INTERNAL_TEST_CUSTOMERS[0] }), estimate('draft', {}),
     ]);
-    const { months, steps } = await charts.estimateResults(NOW);
-    const none = { count: 0, value: 0 };
-    expect(months.slice(-2)).toEqual([
-      { month: '2003-05-01', accepted: none, expired: none, declined: { count: 1, value: 150 } },
-      { month: '2003-06-01', accepted: { count: 2, value: 150 }, expired: { count: 1, value: 150 }, declined: none },
+    const { buckets, services } = await charts.quoteCharts('6m', NOW);
+    expect(buckets.slice(-2).map(({ won, lost }) => [won, lost])).toEqual([
+      [{ count: 0, value: 0 }, { count: 1, value: 150 }], [{ count: 2, value: 150 }, { count: 1, value: 150 }],
     ]);
-    expect(steps).toEqual({ sent: 2, viewed: 1, accepted: 1 });
+    expect(services).toEqual([{ key: 'lawn', label: expect.any(String), won: 2, total: 4, winRatePct: 50 }]);
+    const month = await charts.quoteCharts('month', NOW);
+    expect(month.buckets.map((b) => b.won.count + b.lost.count)).toEqual([3, 0, 0]);
+    expect(month.services).toMatchObject([{ won: 2, total: 3 }]);
+  });
+
+  test('steps: a step never holds more people than the one above it', async () => {
+    const [sent, opened, self] = [estimate('sent'), estimate('viewed', { viewed_at: '2003-06-05T15:00:00Z' }), estimate('expired', { expires_at: '2003-06-10T15:00:00Z', disposition: 'converted_other_path', sent_at: null })];
+    await trx('estimates').insert([sent, opened, self]);
+    await trx('leads').insert([
+      lead('2003-06-02T15:00:00Z', null, 'new'), lead('2003-06-02T15:00:00Z', 5), lead('2003-06-02T15:00:00Z', null, 'contacted', { estimate_id: sent.id }),
+      // Nobody recorded a response, yet they opened it, and one booked by phone.
+      lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: opened.id }), lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: self.id }),
+    ]);
+    expect((await charts.quoteCharts('30d', NOW)).steps).toEqual({ asked: 5, contacted: 4, sent: 3, opened: 2, won: 1 });
+  });
+
+  test('steps and lost reasons: someone who asks twice is one person, on the day they first asked', async () => {
+    const [ann, bea, cal, dee] = ['+12025550001', '+12025550002', '+12025550003', '+12025550004'].map((phone) => ({ phone }));
+    await trx('leads').insert([
+      lead('2003-06-02T15:00:00Z', 5, 'won', ann), lead('2003-06-03T15:00:00Z', 5, 'contacted', ann),
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { ...bea, lost_reason: 'price' }), lead('2003-06-04T15:00:00Z', 5, 'lost', { ...bea, lost_reason: 'diy' }),
+      // Asked again and still talking, so not lost.
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { ...cal, lost_reason: 'price' }), lead('2003-06-05T15:00:00Z', 5, 'contacted', cal),
+      // First asked in April.
+      lead('2003-04-02T15:00:00Z', 5, 'contacted', dee), lead('2003-06-05T15:00:00Z', 5, 'won', dee),
+    ]);
+    const month = await charts.quoteCharts('month', NOW);
+    expect(month.steps).toEqual({ asked: 3, contacted: 3, sent: 1, opened: 1, won: 1 });
+    expect(month.lostReasons).toEqual([{ reason: 'diy', count: 1 }]);
+    expect(month.buckets.reduce((all, b) => all + b.speed.leads, 0)).toBe(7);
+    expect((await charts.quoteCharts('6m', NOW)).steps).toMatchObject({ asked: 4, won: 2 });
+  });
+
+  test('lost reasons: a lost lead counts only when it has no estimate, and one reason is one row', async () => {
+    const lost = estimate('declined', { declined_at: '2003-06-10T15:00:00Z', disposition: 'declined_price' });
+    await trx('estimates').insert([lost, estimate('expired', { expires_at: '2003-06-11T15:00:00Z', disposition: 'invalid_lead' })]);
+    await trx('leads').insert([
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { lost_reason: 'price', estimate_id: lost.id }), lead('2003-06-02T15:00:00Z', 5, 'lost', { lost_reason: 'price' }),
+      lead('2003-06-02T15:00:00Z', 5, 'unresponsive', { lost_reason: 'no_response' }), lead('2003-06-02T15:00:00Z', 5, 'lost'),
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { lost_reason: 'price', ...testPerson }),
+    ]);
+    const { lostReasons } = await charts.quoteCharts('month', NOW);
+    expect(lostReasons[0]).toEqual({ reason: 'price', count: 2 });
+    expect(lostReasons).toHaveLength(3);
+    expect(lostReasons).toEqual(expect.arrayContaining([{ reason: 'no_response', count: 1 }, { reason: 'none', count: 1 }]));
   });
 });

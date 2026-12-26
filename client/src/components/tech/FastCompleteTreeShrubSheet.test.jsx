@@ -881,15 +881,19 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(within(editorFor(orn)).queryByText(/^Held:/)).toBeNull();
   });
 
-  test('another held product (the palm feed) shows the reason alone, with no office promise', async () => {
+  test('a palm feed added early tells the technician they can still use it, and the visit completes with it', async () => {
     const palm = 'LESCO 8-0-12 Palm & Tropical';
     const context = { ...CONTEXT, monthProductHolds: [{ name: palm, reason: 'The last palm feeding was less than three months ago.' }] };
-    await openSheet(makeRequest({ context }));
+    const request = makeRequest({ context });
+    await readyVisit(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: '8-0-12' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /LESCO 8-0-12/ }));
-    const line = within(editorFor(palm)).getByText(/^Held:/);
-    expect(line.textContent).toBe('Held: The last palm feeding was less than three months ago.');
-    expect(line.textContent).not.toMatch(/office/);
+    expect(within(editorFor(palm)).getByText('The last palm feeding was less than three months ago. You can still use it.')).toBeTruthy();
+    expect(within(editorFor(palm)).queryByText(/^Held:|office/)).toBeNull();
+    enterAmount(palm, 3);
+    expect(completeButton().disabled).toBe(false);
+    const body = await completeBody(request);
+    expect(body.products.find((p) => p.totalAmount === 3)).toMatchObject({ amountUnit: 'lb' });
   });
 
   test('a held 13-0-13 still completes: the hold line never blocks the send', async () => {

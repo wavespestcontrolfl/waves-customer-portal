@@ -18,7 +18,7 @@
  *
  * Two CLEARANCES sit beside the categories (owner 2026-12-25): 'wdo' and
  * 'arborjet' (service-category.js clearanceFor). They are 'qualified' or 'off',
- * nothing between, and a new hire starts at 'off'. A visit that needs one is
+ * nothing between, and a new hire starts at 'qualified' (owner 2026-12-26). A visit that needs one is
  * checked for its category AND its clearance (capabilitiesForServices).
  */
 const {
@@ -190,15 +190,15 @@ async function summarizeCapabilities(conn, technicianIds) {
  * level. Runs on the creator's transaction; existing rows are left alone.
  * Categories in `offCategories` (or derived from `jobTitle` for pest-only hires)
  * are seeded with `active: false` (`off`) so auto-dispatch skips them until
- * explicitly enabled. Both clearances always start `off`.
+ * explicitly enabled. Both clearances start `qualified`, shown as Cleared.
  */
 async function seedNewHireCapabilities(conn, technicianId, { offCategories = null, jobTitle = null } = {}) {
   const resolvedOff = Array.isArray(offCategories) ? offCategories : defaultOffCategoriesForJobTitle(jobTitle);
-  const offSet = new Set([...resolvedOff, ...CLEARANCE_CATEGORIES]);
+  const offSet = new Set(resolvedOff);
   const rows = EDITOR_CATEGORIES.map((category) => ({
     technician_id: technicianId,
     service_category: category,
-    capability_level: NEW_HIRE_LEVEL,
+    capability_level: CLEARANCE_CATEGORIES.includes(category) ? 'qualified' : NEW_HIRE_LEVEL,
     source: 'system_default',
     active: !offSet.has(category),
     notes: null,

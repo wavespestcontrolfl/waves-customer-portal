@@ -99,12 +99,10 @@ describe("getAdminMobileTabs", () => {
     expect(getAdminMobileTabs("technician").map(({ id }) => id)).toEqual(["schedule", "communications", "customers", "inventory", "more"]);
   });
 
-  it("Menu owns Dashboard and Today, and owns Quotes only where it is not a tab", () => {
+  it("Menu owns Dashboard, and owns Quotes only where it is not a tab", () => {
     const more = ADMIN_MOBILE_TABS.find(({ id }) => id === "more");
     expect(isAdminNavItemActive(more, "/admin/dashboard")).toBe(true);
-    expect(isAdminNavItemActive(more, "/admin/today")).toBe(true);
     expect(isAdminNavItemActive(more, "/admin/pipeline")).toBe(false);
-    expect(isAdminNavItemActive(more, "/admin/today", "", { role: "technician" })).toBe(true);
     expect(isAdminNavItemActive(more, "/admin/inventory", "", { role: "technician" })).toBe(false);
   });
 });
@@ -291,7 +289,6 @@ describe("isAdminNavItemActive", () => {
 
 describe("role scoping (adminOnly)", () => {
   const TECH_VISIBLE_IDS = [
-    "today",
     "schedule",
     "truck",
     "staff",

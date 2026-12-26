@@ -8,7 +8,6 @@ import CalendarRemindersStrip from './CalendarRemindersStrip';
 import RouteListDay from './RouteListDay';
 import MobileDispatchList from './MobileDispatchList';
 import TimeGridDay from './TimeGridDay';
-import TechFieldHome from '../../pages/tech/TechFieldHome';
 
 const TECH_1 = { id: 'tech-1', name: 'Alex Field', rostered: true };
 
@@ -214,57 +213,7 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
-  it('renders timed drive-by inline in TechFieldHome Your route list', () => {
-    const onStatus = vi.fn();
-    const stops = [
-      { key: 's1', primary: { id: 'svc-1', customerName: 'Stop One', address: '101 Oak St, Bradenton, FL 34211', windowStart: '08:00', windowEnd: '09:00', status: 'confirmed' }, services: [{ id: 'svc-1', status: 'confirmed' }] },
-      { key: 's2', primary: { id: 'svc-2', customerName: 'Stop Two', address: '405 Maple Rd, Sarasota, FL 34240', windowStart: '09:00', windowEnd: '10:00', status: 'confirmed' }, services: [{ id: 'svc-2', status: 'confirmed' }] },
-    ];
-    render(
-      <TechFieldHome
-        section="today"
-        stops={stops}
-        inlineReminders={[{ ...REMINDER_TIMED, sortMinutes: 510, placement: 'time' }]}
-        onReminderStatusChange={onStatus}
-        nextStop={stops[0]}
-        loading={false}
-        error={null}
-        onRetry={() => {}}
-        onOpen={() => {}}
-        busy={false}
-        tools={[]}
-      />,
-    );
-    expect(screen.getByTestId('tech-inline-reminder')).toBeInTheDocument();
-    expect(screen.getByText('Pick up check - Sample Home')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Done/i }));
-    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'completed');
-    fireEvent.click(screen.getByRole('button', { name: /Dismiss Pick up check - Sample Home/i }));
-    expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
-  });
-
-  it('orders TechFieldHome inline reminders by plannedArrivalMin and keeps reminders in strip when route cannot render', () => {
-    const rem0930 = { ...REMINDER_TIMED, id: 'rem-930', reminderTime: '09:30', title: '930 Drive-by', sortMinutes: 570, placement: 'time' };
-    const stops = [
-      { key: 's1', primary: { id: 'svc-1', customerName: 'Booked Nine Planned Late', address: '101 Oak St, Bradenton, FL 34211', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }, services: [{ id: 'svc-1', windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: 590, status: 'confirmed' }] },
-    ];
-    const { container } = render(
-      <TechFieldHome
-        section="today"
-        stops={stops}
-        inlineReminders={[rem0930]}
-        nextStop={stops[0]}
-        loading={false}
-        error={null}
-        onRetry={() => {}}
-        onOpen={() => {}}
-        busy={false}
-        tools={[]}
-      />,
-    );
-    const routeText = container.querySelector('.tf-route')?.textContent || '';
-    expect(routeText.indexOf('930 Drive-by')).toBeLessThan(routeText.indexOf('Booked Nine Planned Late'));
-
+  it('keeps reminders in the strip when the route cannot render', () => {
     const fallback = computeTechInlineReminders({
       active: [REMINDER_TIMED],
       date: '2026-12-09',

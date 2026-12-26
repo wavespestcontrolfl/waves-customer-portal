@@ -189,15 +189,4 @@ describe('TechNoticeFeed — visit cards', () => {
     expect(screen.queryByTestId('visit-notice')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-visit_assigned/dismiss'))).toBe(true);
   });
-
-  it('on the admin Today page (inlineScheduleChanges) schedule changes stay in the page, never float; storm warnings still show', async () => {
-    const storm = notification('storm_watch_alert', { job_id: 'j-storm', city: 'Venice' }, 'n-storm');
-    stubFeed([ASSIGNED, MOVED, OFF, GONE, storm].map((n) => ({ ...n, created_at: new Date().toISOString() })));
-    render(<TechNoticeFeed inlineScheduleChanges />, { wrapper: MemoryRouter });
-    await act(async () => { await Promise.resolve(); });
-
-    expect(await screen.findByText(/Storm watch/)).toBeInTheDocument();
-    expect(screen.queryByTestId('visit-notice')).not.toBeInTheDocument();
-    expect(screen.queryByText(/more notice/)).not.toBeInTheDocument();
-  });
 });

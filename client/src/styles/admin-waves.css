@@ -559,11 +559,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     font-weight: 500;
     text-transform: capitalize;
   }
-  .admin-shell-v2 .phone-lead-line select.phone-lead-open {
-    background-color: var(--waves-ice);
-    border-color: var(--waves-ice-border);
-    color: var(--waves-navy);
-  }
   .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
   .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
   .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
@@ -616,6 +611,18 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   border-color: var(--border-strong);
   color: var(--text-primary);
   border-radius: 10px;
+}
+/* The light-blue dropdown: a list's stage, a Dashboard's time (owner 2026-12-25). <Select className="waves-ice-select"> */
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) select.ui-control.waves-ice-select:not(:disabled, .tech-field, .tech-field *) {
+  background-color: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-navy);
+  font-weight: 500;
+}
+@media not print {
+  html.admin-app[data-admin-theme="dark"] :is(.admin-shell-v2, .ui-dialog) select.ui-control.waves-ice-select:not(.tech-field, .tech-field *) {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2010%206'%3E%3Cpath%20d='M1%201l4%204%204-4'%20stroke='%23e2ecf8'%20stroke-width='1'%20fill='none'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
 }
 :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(input, select, textarea).ui-control[aria-invalid="true"]:not(.tech-field, .tech-field *) {
   border-color: var(--waves-ring-alert);
@@ -714,7 +721,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 
 /* Complete Service overlays opened inside Waves Admin V2 (Fast Complete lanes,
    photos, photo marks, and treatment zone). Strictly scoped to .admin-shell-v2
-   so the separate /admin/today technician workspace keeps its own look. */
+   so other surfaces keep their own look. */
 .admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
   --tech-page: var(--surface-page);
   --tech-bg: var(--surface-primary);

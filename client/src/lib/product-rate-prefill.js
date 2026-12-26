@@ -2,7 +2,7 @@
 //
 // Single source of truth for the catalog rate-prefill decision, shared by
 // the CompletionPanel product picker (SchedulePage addProduct) and
-// ServiceRecapModal (codex P1, PR #3419 r6): the same visit and product
+// the pest Fast Complete sheet (codex P1, PR #3419 r6): the same visit and product
 // must prefill the same rate whichever completion path the technician
 // takes. Precedence, in order:
 //   1. verified per-1,000 catalog rate (default_rate_per_1000)
@@ -220,7 +220,7 @@ export function isAdjuvantProduct(product = {}) {
 
 // Application-method inference with the service LINE already resolved —
 // SchedulePage wraps this with its serviceLineFromType(serviceType);
-// ServiceRecapModal calls it with "pest" directly (the recap path is
+// the pest recap calls it with "pest" directly (the recap path is
 // server-gated to the pest-control category).
 export function defaultApplicationMethodForLine(
   product = {},
