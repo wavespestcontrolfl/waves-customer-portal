@@ -1239,8 +1239,8 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
 
-// The yearly termite plan's station setup bills with the termite first year. When the customer books another service's
-// first visit, that bill leaves it to the termite visit, so it is not in the first bill.
+// The yearly termite plan's station setup bills with the termite first year. When another service's visit is
+// booked first (the time picker starts on pest), that bill leaves it to the termite visit, so it is not in the first bill.
 export function pricingForFirstBill(pricing, firstVisitService) {
   if (!pricing?.termiteStationSetupFee || !firstVisitService || firstVisitService === 'termite_bait') return pricing;
   return { ...pricing, termiteStationSetupFee: null };
@@ -6274,6 +6274,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
   const [firstVisitService, setFirstVisitService] = useState(null);
+  const [firstServiceBooked, setFirstServiceBooked] = useState(null);
   const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
@@ -9606,7 +9607,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const firstBillPricing = pricingForFirstBill(pricing, firstVisitService);
+  const firstBillPricing = pricingForFirstBill(pricing, firstVisitService || firstServiceBooked);
   const rodentSetupInvoiceRows = [
     ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
       ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
@@ -10919,6 +10920,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                     setSelectedSlotId(null);
                     setSelectedSlotMeta(null);
                   }}
+                  onFirstServiceBooked={setFirstServiceBooked}
                   onMultiHourStatus={setSlotMultiHourOverride}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.

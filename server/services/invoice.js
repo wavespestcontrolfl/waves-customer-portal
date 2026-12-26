@@ -6536,6 +6536,8 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
     return null;
   }
   const anchorId = claimRecord.scheduled_service_id;
+  // A termite station setup is never left stamped: its install works out that it is owed, or the office gets it now.
+  if (claimRecord.termite && !(await require("./termite-station-setup").voidedSetupNeedsOffice(conn, claimRecord))) return null;
   const restamped = await conn("scheduled_services").where({ id: anchorId }).whereNull("pending_setup_fee")
     .update({ pending_setup_fee: amount, updated_at: new Date() });
   if (restamped !== 1) return null;
@@ -6543,12 +6545,11 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
   // restored stamp: hand it to the office now, tagged with this invoice so
   // un-voiding it reconciles the handoff.
   const anchorRow = await conn("scheduled_services").where({ id: anchorId }).first("id", "status");
-  if (!(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))
-    || await require("./termite-station-setup").installAlreadyPerformed(conn, anchorId)) {
+  if (claimRecord.termite || !(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
     await require("./setup-fee-obligation").parkSetupFeeStampForOffice(conn, {
       parentId: anchorId, rawAmount: amount, customerId: invoiceRow.customer_id,
       estimateId: claimRecord.estimate_id || null,
-      origin: `voided invoice ${invoiceRow.id}; no visit left to bill it`,
+      origin: `voided invoice ${invoiceRow.id}; no visit will bill it`,
       alertContext: { sourceInvoiceId: String(invoiceRow.id) },
     });
   }
@@ -6557,6 +6558,7 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
 }
 
 async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine) {
+  if (claimRecord.termite) return { waveguard: true, isRodent: false, label: "termite station" };
   let billedSeries = null;
   if (invoiceRow.scheduled_service_id) {
     const billed = await conn("scheduled_services").where({ id: invoiceRow.scheduled_service_id }).first("id", "recurring_parent_id");
@@ -6568,7 +6570,6 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
     [claimRecord.estimate_id],
   );
   if (deferredByPaf) return { waveguard: true, isRodent: false, label: "pay-after-first-visit" };
-  if (claimRecord.termite) return { waveguard: true, isRodent: false, label: "termite station" };
   const isRodent = await claimSeriesIsRodentBait(conn, claimRecord);
   if (isRodent === false) return { waveguard: true, isRodent: false, label: "WaveGuard" };
   if (!setupLine && require("./setup-fee-obligation").carriesWaveguardFeeLine(invoiceRow)) {
@@ -12962,8 +12963,8 @@ const InvoiceService = {
     // from its own reversal. The editable description only decides for
     // claim-less invoices (unsent accept drafts).
     let completionClaimToConsume = null;
-    const { anchoredTermiteClaim } = require("./termite-station-setup");
-    const claimRecord = await anchoredTermiteClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
+    const { termiteSetupClaim } = require("./termite-station-setup");
+    const claimRecord = await termiteSetupClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13422,9 +13423,9 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    const { anchoredTermiteClaim } = require("./termite-station-setup");
+    const { termiteSetupClaim } = require("./termite-station-setup");
     for (const row of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at", "amount", "estimate_id")) || []) {
-      const claim = await anchoredTermiteClaim(conn, row);
+      const claim = await termiteSetupClaim(conn, row);
       if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
@@ -13488,7 +13489,7 @@ const InvoiceService = {
     // restored, or the restored stamp / replacement invoice stays
     // collectible as a second charge once the webhook re-flips this one to
     // paid. The editable line decides only for claim-less invoices.
-    const claimRecord = await anchoredTermiteClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
+    const claimRecord = await termiteSetupClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13626,6 +13627,11 @@ const InvoiceService = {
       } else if (stamp != null && stamp !== 0) {
         logger.error(`[invoice] FIX: invoice ${invoiceRow.id} left 'refunded' but series ${anchorId} carries a $${stamp} stamp that is not its $${amount.toFixed(2)} setup — reconcile so the setup is not collected twice`);
       }
+    }
+    if (claimRecord?.termite && await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceRow.id)) {
+      const message = `Cannot restore invoice ${invoiceRow.id}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
+      if (strict) throw new Error(message);
+      logger.error(`[invoice] FIX: ${message}`);
     }
     const voidedRebills = await InvoiceService._voidUntouchedRodentSetupRebills(conn, invoiceRow.id);
     if (retired || voidedRebills) {

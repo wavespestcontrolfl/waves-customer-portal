@@ -343,6 +343,8 @@ export default function SlotPicker({
   serviceCadences = null,
   firstVisitService,
   onFirstVisitServiceChange,
+  // Which service these times book, also before the customer picks one (null = one visit does everything).
+  onFirstServiceBooked,
   onMultiHourStatus,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
@@ -507,6 +509,7 @@ export default function SlotPicker({
         if (body === PAGE_TOOK_REFUSAL) { setLoading(false); return; }
         if (isContactReview(body)) { setLoading(false); reportContactReview(body); return; }
         onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
+        onFirstServiceBooked?.(body?.metadata?.serviceProfile?.selectedFirstService || null);
         setData(body);
         setLoading(false);
       })

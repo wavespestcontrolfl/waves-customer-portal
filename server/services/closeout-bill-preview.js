@@ -165,7 +165,7 @@ async function loadQueuedSetupClaim(database, visit) {
   if (boosterUnderPlan || visit.is_callback) return null;
   if (!rawFee) {
     const owed = await require('./termite-station-setup').setupOwedAtVisit(database, visit);
-    return owed ? { amount: owed.amount, state: 'queued' } : null;
+    return owed && !owed.forOffice ? { amount: owed.amount, state: 'queued' } : null;
   }
   const amount = money(Math.abs(rawFee));
   if (rawFee < 0) return { amount, state: 'orphaned' };

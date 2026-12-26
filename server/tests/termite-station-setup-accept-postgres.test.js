@@ -183,7 +183,9 @@ suite('public accept — the yearly termite plan bills its station setup with th
     let request = body;
     const { pricing } = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
     if (slot) {
-      const date = '2027-01-12';
+      let day = addETDays(new Date(), 7);
+      while (['Sat', 'Sun'].includes(day.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' }))) day = addETDays(day, 1);
+      const date = etDateString(day);
       await mockTransaction('scheduled_services').insert({
         customer_id: null, scheduled_date: date, window_start: '09:00:00', window_end: '10:30:00', service_type: slot,
         status: 'pending', source_estimate_id: estimateId, estimated_duration_minutes: 75,
@@ -202,6 +204,7 @@ suite('public accept — the yearly termite plan bills its station setup with th
       termiteRoot: visits.find((v) => !v.recurring_parent_id && /termite/i.test(v.service_type)),
     };
   }
+  const { etDateString, addETDays } = require('../utils/datetime-et');
   const { setupOwedAtVisit, withoutBilledSetupLine } = require('../services/termite-station-setup');
 
   test('a bill sent at acceptance carries the first year and the setup, worded as a yearly plan', async () => {
@@ -241,7 +244,7 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(out.invoices).toHaveLength(1);
     expect(setupLines(out.invoices)).toHaveLength(0);
     expect(out.claims).toHaveLength(0);
-    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toEqual({ rootId: out.termiteRoot.id, amount: out.setup });
+    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toEqual({ rootId: out.termiteRoot.id, amount: out.setup, forOffice: false });
     const pestRoot = out.visits.find((v) => !v.recurring_parent_id && /pest/i.test(v.service_type));
     expect(await setupOwedAtVisit(mockTransaction, pestRoot)).toBeNull();
   });
