@@ -39,7 +39,6 @@ const INSIDE_ITS_OWN_WAY = [
 ];
 // Still beside the box. Take a screen off this list when its mic moves inside; never add one.
 const STILL_BESIDE = [
-  "components/dashboard/AiChartsPanel.jsx",
   "components/tech/FastCompleteParts.jsx",
 ];
 
