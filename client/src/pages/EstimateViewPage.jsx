@@ -1268,8 +1268,8 @@ export function frequencyForFirstBill(frequency, firstVisitService) {
 }
 
 // What the quote's first bill holds: the service booked already, else the one picked (or offered) first.
-function firstBillParts(pricing, frequency, pickedService) {
-  const service = pricing.bookedFirstService || pickedService;
+function firstBillParts(pricing, frequency, picked, offered) {
+  const service = pricing.bookedFirstService || picked || offered;
   const firstBillPricing = pricingForFirstBill(pricing, service);
   return { firstBillPricing, firstBillFrequency: frequencyForFirstBill(frequency, service), rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing) };
 }
@@ -9634,7 +9634,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const { firstBillPricing, firstBillFrequency, rodentSetupInvoiceRows } = firstBillParts(pricing, combinedFrequency, firstVisitService || firstServiceBooked);
+  const { firstBillPricing, firstBillFrequency, rodentSetupInvoiceRows } = firstBillParts(pricing, combinedFrequency, firstVisitService, firstServiceBooked);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only

@@ -237,8 +237,7 @@ async function rootWithQueuedSetup(conn, visit) {
   return toCents(disclosedSetup(estimate?.estimate_data)) === Math.abs(toCents(root.pending_setup_fee)) ? root : null;
 }
 
-// The fee stamped on the visit's series, as the completion reads it to bill it, once this visit's setup is queued:
-// `fee` is signed (negative = a closeout holds it), `identity` what its bill and claim record say of it.
+// The fee stamped on the visit's series once its setup is queued: `fee` is signed (negative = a closeout holds it).
 async function setupFeeToClaim(database, visit) {
   await queueSetupForVisit(database, visit);
   const row = await database('scheduled_services').where({ id: visit.recurring_parent_id || visit.id }).first('pending_setup_fee', 'updated_at');
@@ -246,8 +245,7 @@ async function setupFeeToClaim(database, visit) {
   return { ...row, fee, identity: fee ? await claimedFeeIdentity(database, visit) : null };
 }
 
-// What the completion bill and its claim record say of the fee it claimed. Under its own name the setup never settles
-// another fee, such as the WaveGuard one, and its claim names the estimate even when only the series root does.
+// What the bill and claim record say of a claimed fee. Named apart, the setup never settles another fee (WaveGuard's).
 async function claimedFeeIdentity(conn, visit) {
   const root = await rootWithQueuedSetup(conn, visit);
   return root
@@ -339,7 +337,7 @@ async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
     { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
 }
 
-// The booking window's lines without the Station Setup, once it is already billed or booked.
+// The booking window's lines, without a Station Setup already billed or booked.
 async function withoutBilledSetupLine(conn, estimate, lines) {
   if (!(await setupAlreadyTaken(conn, estimate))) return lines;
   return lines.filter((line) => !(line.source === 'one_time' && line.serviceKey === TERMITE_KEY));

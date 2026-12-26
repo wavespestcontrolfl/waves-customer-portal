@@ -13464,8 +13464,8 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    for (const claim of [await setupClaimOfInvoice(conn, invoiceId)]) {
-      if (!claim?.scheduled_service_id) continue;
+    for (const claim of [await setupClaimOfInvoice(conn, invoiceId)].filter(Boolean)) {
+      if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
     }
