@@ -16,10 +16,10 @@
 // an internal bucket used as the lawn-family service default.
 const TIME_WINDOWS = {
   early_morning: { key: 'early_morning', startMin: 8 * 60, endMin: 10 * 60, label: '8:00–10:00 AM' },
-  morning:       { key: 'morning',       startMin: 9 * 60, endMin: 11 * 60, label: '9:00–11:00 AM' },
+  morning:       { key: 'morning',       startMin: 8 * 60, endMin: 12 * 60, label: '8:00 AM–12:00 PM' },
   late_morning:  { key: 'late_morning',  startMin: 10 * 60, endMin: 12 * 60, label: '10:00 AM–12:00 PM' },
-  midday:        { key: 'midday',        startMin: 11 * 60, endMin: 13 * 60, label: '11:00 AM–1:00 PM' },
-  afternoon:     { key: 'afternoon',     startMin: 13 * 60, endMin: 17 * 60, label: '1:00–5:00 PM' },
+  midday:        { key: 'midday',        startMin: 11 * 60, endMin: 17 * 60, label: '11:00 AM–5:00 PM' },
+  afternoon:     { key: 'afternoon',     startMin: 12 * 60, endMin: 17 * 60, label: '12:00–5:00 PM' },
   no_preference: { key: 'no_preference', startMin: 8 * 60, endMin: 17 * 60, label: 'Anytime 8–5' },
 };
 
@@ -298,14 +298,16 @@ function defaultTimeWindow(serviceType) {
   return LAWN_FAMILY.has(category) ? TIME_WINDOWS.late_morning : TIME_WINDOWS.early_morning;
 }
 
-// Map the property_preferences.preferred_time enum → a TIME_WINDOWS bucket.
+// Map the property_preferences.preferred_time enum → a TIME_WINDOWS bucket. The portal asks for morning or afternoon
+// (owner 2026-12-26). The two values it no longer writes keep every start they allowed before and gain the rest of
+// their half day, so no booked visit falls outside its customer's saved time because of the change.
 function timeWindowForPreferenceKey(key) {
   if (!key || key === 'no_preference') return null;
   if (key === 'afternoon' && require('../scheduling/policy').capacityEnabled()) {
     // Half-open anchor range: the final 16:00 start promises arrival by 18:00.
-    return { ...TIME_WINDOWS.afternoon, endMin: 17 * 60, label: '1:00–6:00 PM' };
+    return { ...TIME_WINDOWS.afternoon, endMin: 17 * 60, label: '12:00–6:00 PM' };
   }
-  return TIME_WINDOWS[key] || null;
+  return TIME_WINDOWS[key === 'early_morning' ? 'morning' : key] || null;
 }
 
 module.exports = {

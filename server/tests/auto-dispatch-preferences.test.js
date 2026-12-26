@@ -126,6 +126,16 @@ describe('normalizePreferences', () => {
     expect(p.strict).toBe(false);
   });
 
+  test.each([
+    ['early_morning', 480, 720], ['morning', 480, 720], ['midday', 660, 1020], ['afternoon', 720, 1020],
+  ])('a saved %s covers its half day and every start it allowed before', (preferredTime, startMin, endMin) => {
+    const before = { early_morning: [480, 600], morning: [540, 660], midday: [660, 780], afternoon: [780, 1020] }[preferredTime];
+    const { preferred_time_window: window } = normalizePreferences({ preferred_time: preferredTime }, 'Pest Control');
+    expect(window).toMatchObject({ startMin, endMin });
+    expect(window.startMin).toBeLessThanOrEqual(before[0]);
+    expect(window.endMin).toBeGreaterThanOrEqual(before[1]);
+  });
+
   test('no_preference values are ignored (fall back to default)', () => {
     const p = normalizePreferences({ preferred_day: 'no_preference', preferred_time: 'no_preference' }, 'Lawn Care');
     expect(p.preferred_days).toEqual([]);
