@@ -107,8 +107,8 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
             <span className="block text-14 text-zinc-500">{meta.hint}</span>
           </span>
         </label>
-        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving} aria-label={editing ? "Close" : undefined}>
-          {editing ? <X size={20} aria-hidden /> : entry.note || entry.initials ? "Edit" : "Add note"}
+        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving}>
+          {editing ? <X size={20} role="img" aria-label="Close" /> : entry.note || entry.initials ? "Edit" : "Add note"}
         </Button>
       </div>
       {(entry.done || entry.note) && !editing && (

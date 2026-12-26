@@ -1796,8 +1796,8 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
         {CITATION_STATUS_LABEL[c.status] || c.status}
       </span>
       {canEdit && (
-        <Button variant={editing ? "ghost" : "primary"} onClick={onToggle} aria-label={editing ? "Close" : undefined}>
-          {editing ? <X size={20} aria-hidden /> : "Edit"}
+        <Button variant={editing ? "ghost" : "primary"} onClick={onToggle}>
+          {editing ? <X size={20} role="img" aria-label="Close" /> : "Edit"}
         </Button>
       )}
     </div>

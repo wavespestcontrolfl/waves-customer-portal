@@ -270,8 +270,8 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
   return (
     <div className={`mt-2 border-0 border-t border-solid border-zinc-200 pt-2 ${ACTION_PAIR}`}>
       {onToggleReport && (
-        <Button density="touch" variant={showReport ? 'ghost' : 'primary'} aria-label={showReport ? 'Close' : undefined} onClick={onToggleReport}>
-          {showReport ? <X size={20} aria-hidden /> : 'Report gate issue'}
+        <Button density="touch" variant={showReport ? 'ghost' : 'primary'} onClick={onToggleReport}>
+          {showReport ? <X size={20} role="img" aria-label="Close" /> : 'Report gate issue'}
         </Button>
       )}
       {showRecorder && (

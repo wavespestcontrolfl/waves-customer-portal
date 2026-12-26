@@ -604,9 +604,7 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
         )}
       </DialogBody>
       {!loading && template && (
-        <DialogFooter>
-          <Button onClick={addStep} disabled={adding}>Add step</Button>
-        </DialogFooter>
+        <DialogFooter><Button onClick={addStep} disabled={adding}>Add step</Button></DialogFooter>
       )}
     </Dialog>
   );

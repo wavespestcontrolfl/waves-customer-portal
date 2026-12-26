@@ -114,8 +114,8 @@ export function SmsListControls({ view, filter, onPile, search, onRetry, loadErr
 export function NewTextButton({ slot, forced, open, onToggle, beside }) {
   if (forced) return null;
   const buttons = <>
-    <Button variant={open ? "ghost" : "primary"} className="md:hidden staff-inbox-new-text" aria-expanded={open} aria-controls="sms-compose-v2" aria-label={open ? "Close" : undefined} onClick={onToggle}>
-      {open ? <X size={20} aria-hidden /> : "Text"}
+    <Button variant={open ? "ghost" : "primary"} className="md:hidden staff-inbox-new-text" aria-expanded={open} aria-controls="sms-compose-v2" onClick={onToggle}>
+      {open ? <X size={20} role="img" aria-label="Close" /> : "Text"}
     </Button>
     {beside}
   </>;

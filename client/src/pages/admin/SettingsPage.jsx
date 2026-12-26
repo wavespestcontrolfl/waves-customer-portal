@@ -611,9 +611,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           {ready && (
-            <Button onClick={commit} disabled={submitDisabled}>
-              {busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}
-            </Button>
+            <Button onClick={commit} disabled={submitDisabled}>{busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}</Button>
           )}
         </DialogFooter>
       )}

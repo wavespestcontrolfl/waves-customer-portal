@@ -44,10 +44,9 @@ export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, childr
           className="md:hidden w-full"
           aria-expanded={open}
           aria-controls={panelId}
-          aria-label={open ? "Close" : undefined}
           onClick={() => setOpen((prev) => !prev)}
         >
-          {open ? <X size={20} aria-hidden /> : title}
+          {open ? <X size={20} role="img" aria-label="Close" /> : title}
         </Button>,
         mobileActionTarget,
       )}

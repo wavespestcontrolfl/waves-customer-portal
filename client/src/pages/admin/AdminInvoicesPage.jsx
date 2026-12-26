@@ -4358,14 +4358,7 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
       </DialogBody>
       {check?.eligible && (
         <DialogFooter>
-          <Button
-            onClick={onClose}
-            disabled={saving}
-            variant="ghost"
-            className="min-w-11"
-          >
-            Cancel
-          </Button>
+          <Button variant="ghost" className="min-w-11" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button
             onClick={handleUndo}
             disabled={saving || !reason.trim()}
