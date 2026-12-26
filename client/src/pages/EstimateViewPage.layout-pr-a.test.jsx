@@ -209,14 +209,9 @@ function renderEstimatePage() {
 }
 
 describe('PR A: estimate page layout improvements', () => {
-  it('DocumentActionBar compact prop renders one neutral icon row with >=44px targets and aria-labels, leaving default unchanged', () => {
-    const { container: defContainer } = render(<DocumentActionBar pdfUrl="/api/estimates/tok/pdf" />);
-    expect(defContainer.querySelector('.doc-action-bar--compact')).toBeNull();
-    expect(defContainer.querySelector('[data-glass-accent]')).not.toBeNull();
-    cleanup();
-
-    const { container } = render(<DocumentActionBar compact pdfUrl="/api/estimates/tok/pdf" />);
-    const bar = container.querySelector('.doc-action-bar--compact');
+  it('DocumentActionBar renders one neutral icon row with >=44px targets and aria-labels', () => {
+    const { container } = render(<DocumentActionBar pdfUrl="/api/estimates/tok/pdf" />);
+    const bar = container.querySelector('.doc-action-bar');
     expect(bar).not.toBeNull();
     // Neutral style: no gold primary accent on Download PDF.
     expect(bar.querySelector('[data-glass-accent]')).toBeNull();

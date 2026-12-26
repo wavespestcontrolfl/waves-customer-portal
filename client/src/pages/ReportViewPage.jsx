@@ -3,7 +3,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import PublicLoadError from '../components/PublicLoadError';
 import { showCustomerAlert } from '../components/brand/CustomerDialogHost';
 import { canSaveNative, isNativeApp, saveUrlNative } from '../native/nativeFile';
-import { AccountHomeLink, signedInSafe } from '../components/brand/BackToAccount';
+import DocumentActionBar from '../components/DocumentActionBar';
 import MarkedPhotoCard from '../components/report/MarkedPhotoCard';
 import LiveServicePhotosCard, { BottomFieldPhotosCard } from '../components/report/LiveServicePhotosCard';
 import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
@@ -31,13 +31,9 @@ import {
   CloudRain,
   CloudSun,
   Eye,
-  Home,
   FileCheck2,
-  Lock,
   MapPin,
-  Printer,
   Route,
-  Share2,
   Sun,
   Wind,
   Download,
@@ -2808,19 +2804,6 @@ function InternalReviewBar() {
   );
 }
 
-// Phones show the tools as one row of short labels (owner pick B,
-// 2026-10-03) so the greeting and Today's result fit the first screen.
-// The full label stays the accessible name everywhere: on phones it is
-// visually hidden, not removed, and the short label is aria-hidden.
-function ToolLabel({ full, short }) {
-  return (
-    <>
-      <span className="report-action-label-full">{full}</span>
-      <span className="report-action-label-short" aria-hidden="true">{short}</span>
-    </>
-  );
-}
-
 // Download PDF on the report pages. In the app the file goes to the share
 // sheet: an <a download> dead-ends the webview (F-046). An app built before
 // the Filesystem/Share plugins (2026-07-07) cannot save it, and the bare link
@@ -2844,54 +2827,16 @@ function ReportPdfLink({ pdfUrl, fileName, onTap, children, ...anchorProps }) {
   );
 }
 
-function ReportActionBar({ pdfUrl, token, onShare, fileName = 'Waves-Service-Report.pdf', compactToolbar = false }) {
-  const [copied, setCopied] = useState(false);
-  const copiedTimerRef = useRef(null);
-  // Clear the copied-feedback timer on unmount so it can't fire setState on
-  // an unmounted component.
-  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
-  const handleShare = async () => {
-    const result = await onShare();
-    if (result === 'copied') {
-      setCopied(true);
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
-    }
-  };
-  const primaryProps = compactToolbar
-    ? { className: 'report-tool-btn report-tool-primary' }
-    : { 'data-glass-accent': '', style: actionButtonStyle('primary') };
-  const secondaryProps = compactToolbar
-    ? { className: 'report-tool-btn report-tool-secondary' }
-    : { 'data-glass-accent': '', style: actionButtonStyle('primary') };
-  const disabledPdfProps = compactToolbar
-    ? { className: 'report-tool-btn report-tool-primary', style: { opacity: 0.45, cursor: 'not-allowed' } }
-    : { 'data-glass-accent': '', style: { ...actionButtonStyle('primary'), opacity: 0.45, cursor: 'not-allowed' } };
+function ReportActionBar({ pdfUrl, token, onShare, fileName = 'Waves-Service-Report.pdf' }) {
   return (
-    <section
-      data-glass="card"
-      className={`report-action-bar${compactToolbar ? ' report-action-bar-compact' : ''}`}
-      aria-label="Report tools"
-    >
-      <div className="section-eyebrow">Report Tools</div>
-      <div className="report-action-buttons">
-        {pdfUrl
-          ? <ReportPdfLink
-              {...primaryProps}
-              pdfUrl={pdfUrl}
-              fileName={fileName}
-              onTap={() => trackReportEvent(token, 'pdf_downloaded')}
-            ><Download size={16} /> <ToolLabel full="Download PDF" short="PDF" /></ReportPdfLink>
-          : <button {...disabledPdfProps} type="button" disabled><Download size={16} /> <ToolLabel full="Download PDF" short="PDF" /></button>}
-        <button {...secondaryProps} type="button" onClick={handleShare}><Share2 size={16} /> {copied ? <ToolLabel full="Link copied" short="Copied" /> : 'Share'}</button>
-        {/* window.print() is a no-op in the Capacitor webview — hide the
-            button there; the Download PDF share sheet carries Print on iOS. */}
-        {isNativeApp() ? null : <button {...secondaryProps} type="button" onClick={() => window.print()}><Printer size={16} /> Print</button>}
-        {signedInSafe()
-          ? <AccountHomeLink {...secondaryProps}><Home size={16} /> <ToolLabel full="My account" short="Account" /></AccountHomeLink>
-          : <a {...secondaryProps} href="/login"><Lock size={16} /> <ToolLabel full="Portal Login" short="Login" /></a>}
-      </div>
-    </section>
+    <DocumentActionBar
+      pdfUrl={pdfUrl}
+      pdfPending={!pdfUrl}
+      printFallbackDownload={false}
+      pdfFileName={fileName}
+      onPdf={() => trackReportEvent(token, 'pdf_downloaded')}
+      onShare={onShare}
+    />
   );
 }
 
@@ -4538,7 +4483,7 @@ function ReserviceLeadReport({ data, mode, token, tools, children }) {
 function ReportTools({ data, mode, token, pdfUrl, onShare, lawnLayoutOn }) {
   return (
     <>
-      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} />}
       {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
     </>
   );
