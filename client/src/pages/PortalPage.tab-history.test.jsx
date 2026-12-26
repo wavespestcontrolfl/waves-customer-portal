@@ -207,7 +207,7 @@ describe('portal tab history sync', () => {
     await screen.findByRole('heading', { level: 1, name: 'Visit reminders' });
     online.mockReturnValue(false);
     fireEvent(window, new Event('offline'));
-    await screen.findByText('Saved upcoming visits');
+    await screen.findByRole('heading', { name: 'Upcoming visits' });
     const heading = screen.getByRole('heading', { level: 1, name: 'Visit reminders' });
     fireEvent.click(heading.parentElement.querySelector('button'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Visits' })).toBeInTheDocument();

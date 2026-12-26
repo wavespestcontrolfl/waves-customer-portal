@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { usePortalRefresh } from '../../hooks/usePortalRead';
 import { COLORS } from '../../theme-brand';
 
@@ -9,40 +9,49 @@ const noticeBox = { 'data-glass': 'soft', style: noticeStyle };
 const PRESENTATIONS = {
   quiet: { container: {}, status: { className: 'sr-only' }, button: hiddenButton },
   notice: { container: noticeBox, status: { style: { fontSize: 14 } }, button: { 'data-glass-accent': '' } },
-  // Home with no signal. Refresh is hidden, not unmounted: a keyboard user on it keeps their place.
-  home: { container: noticeBox, status: { style: { fontSize: 16, lineHeight: 1.5 } }, button: hiddenButton },
+  // No signal. Refresh is hidden, not unmounted: a keyboard user on it keeps their place.
+  offline: { container: noticeBox, status: { style: { fontSize: 16, lineHeight: 1.5 } }, button: hiddenButton },
 };
 
 const savedTime = (updatedAt) => new Date(updatedAt).toLocaleString('en-US', {
   timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
-// Home with no signal says it once, for every card. The oldest saved time, so no card reads as newer than it is.
-function savedNotice(portal, savedKeys) {
-  const times = savedKeys.map((key) => portal.cache.get(key)?.updatedAt).filter(Boolean);
-  const saved = times.length ? ` Showing what we saved ${savedTime(Math.min(...times))}.` : '';
+// The offline cards on screen, so the one notice above them can say when they were saved.
+const SavedCardsContext = createContext(null);
+
+// No signal is said once, for every card. The oldest saved time, so no card reads as newer than it is.
+// A tab with no saved card (Billing, Plan) keeps what it last drew, with no time to give.
+function offlineNotice(cards) {
+  const times = cards.map((card) => card.updatedAt).filter(Boolean);
+  let saved = cards.length ? '' : ' This page may be out of date.';
+  if (times.length) saved = ` Showing what we saved ${savedTime(Math.min(...times))}.`;
   return `No signal.${saved} You can change things once you’re back online.`;
 }
 
-function refreshMessage(portal, pullRefreshing, pull, savedKeys) {
-  if (!portal.online) return savedKeys ? savedNotice(portal, savedKeys) : 'You’re offline. Showing saved information.';
+function refreshMessage(portal, pullRefreshing, pull, cards) {
+  if (!portal.online) return offlineNotice(cards);
   if (pullRefreshing || portal.refreshing) return 'Refreshing…';
   if (pull >= 80) return 'Release to refresh';
   if (pull > 0) return 'Pull down to refresh';
   return '';
 }
 
-// savedKeys: the reads this screen shows with no signal. The notice then carries their time and no dead Refresh.
-export function PortalRefreshArea({ children, available = true, onlineContent, savedKeys }) {
+export function PortalRefreshArea({ children, available = true, onlineContent }) {
   const portal = usePortalRefresh();
   const start = useRef(null);
   const [pull, setPull] = useState(0);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [savedCards, setSavedCards] = useState([]);
+  const addCard = useCallback((card) => {
+    setSavedCards((cards) => [...cards, card]);
+    return () => setSavedCards((cards) => cards.filter((other) => other !== card));
+  }, []);
   const active = portal?.enabled && available;
   const offline = !portal?.online;
-  const showNotice = offline || pull > 0 || pullRefreshing;
+  const pulling = pull > 0 || pullRefreshing;
   const refreshUnavailable = offline || portal.refreshing;
-  const presentation = PRESENTATIONS[showNotice ? (offline && savedKeys ? 'home' : 'notice') : 'quiet'];
+  const presentation = offline ? PRESENTATIONS.offline : PRESENTATIONS[pulling ? 'notice' : 'quiet'];
   const reset = () => { start.current = null; setPull(0); };
   const onTouchStart = (event) => {
     if (!active || portal.refreshing || !portal.online || event.touches.length !== 1) return;
@@ -75,7 +84,7 @@ export function PortalRefreshArea({ children, available = true, onlineContent, s
   return <div onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={reset}>
     {active && <div {...presentation.container}>
       <span role="status" {...presentation.status}>
-        {refreshMessage(portal, pullRefreshing, pull, savedKeys)}
+        {refreshMessage(portal, pullRefreshing, pull, savedCards)}
       </span>
       <button
         type="button"
@@ -88,28 +97,35 @@ export function PortalRefreshArea({ children, available = true, onlineContent, s
       </button>
     </div>}
     {(!portal?.enabled || portal.online) && onlineContent}
-    {children}
+    <SavedCardsContext.Provider value={addCard}>{children}</SavedCardsContext.Provider>
   </div>;
 }
 
-export function SavedPortalRead({ title, read, children, titleAs: Heading = 'h2' }) {
+// A saved card with no signal. The notice above it says when it was saved, so the card does not.
+// pageTitle: the card's title is the page's own, so it keeps the page title size.
+export function OfflineCard({ title, read, children, pageTitle = false, titleAs: Heading = 'h2' }) {
+  const addCard = useContext(SavedCardsContext);
+  const { updatedAt } = read;
+  // Before paint, so the notice is never read out without its time first.
+  useLayoutEffect(() => addCard?.({ updatedAt }), [addCard, updatedAt]);
+  return <section data-glass="card" style={{ padding: 20, marginBottom: 16, borderRadius: 14, color: COLORS.glassNavy }}>
+    <Heading style={{ ...(!pageTitle && { '--gt-h1-size': '20px', '--gt-h2-size': '20px', fontSize: 20 }), margin: '0 0 12px' }}>{title}</Heading>
+    {children}
+  </section>;
+}
+
+// offlineTitle: the plain title it takes with no signal.
+export function SavedPortalRead({ title, offlineTitle = title, read, children, titleAs: Heading = 'h2' }) {
+  if (read.offline) return <OfflineCard title={offlineTitle} titleAs={Heading} pageTitle={Heading === 'h1'} read={read}>{children}</OfflineCard>;
   const updated = read.updatedAt ? savedTime(read.updatedAt) : null;
   return <section data-glass="card" style={{ padding: 20, marginBottom: 16, borderRadius: 14, color: COLORS.glassNavy }}>
     <Heading style={{ fontSize: 20, margin: '0 0 12px' }}>{title}</Heading>
-    {read.error && !read.offline && <p role="status" style={{ fontSize: 16, lineHeight: 1.5 }}>Couldn’t refresh these details. Showing the last loaded information.</p>}
+    {read.error && <p role="status" style={{ fontSize: 16, lineHeight: 1.5 }}>Couldn’t refresh these details. Showing the last loaded information.</p>}
     <p role="status" style={{ fontSize: 16, lineHeight: 1.5, margin: '0 0 12px' }}>
       {updated ? `Saved ${updated} ET. These details may have changed.` : 'These details have not been loaded in this session.'}
     </p>
     {children}
     <p style={{ fontSize: 14, lineHeight: 1.5 }}>Reconnect to update details, make changes, or open full report files.</p>
-    <button type="button" data-glass-accent="" style={buttonStyle} disabled={read.offline || read.pending} onClick={() => { void read.refresh(); }}>{read.pending ? 'Updating…' : 'Try again'}</button>
-  </section>;
-}
-
-// A Home card with no signal. The notice above it (savedKeys) already says when it was saved.
-export function OfflineHomeCard({ title, children, titleAs: Heading = 'h2' }) {
-  return <section data-glass="card" style={{ padding: 20, marginBottom: 16, borderRadius: 14, color: COLORS.glassNavy }}>
-    <Heading style={{ '--gt-h1-size': '20px', '--gt-h2-size': '20px', fontSize: 20, margin: '0 0 12px' }}>{title}</Heading>
-    {children}
+    <button type="button" data-glass-accent="" style={buttonStyle} disabled={read.pending} onClick={() => { void read.refresh(); }}>{read.pending ? 'Updating…' : 'Try again'}</button>
   </section>;
 }
