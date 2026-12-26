@@ -420,14 +420,14 @@ function renderBlocks(blocks, payload) {
   let renderedCtaCount = 0;
 
   for (const block of normalizeBlocks(blocks)) {
+    const content = renderInline(block.content, payload);
     if (block.type === 'heading') {
-      const content = renderInline(block.content, payload);
       if (content) {
-        htmlParts.push(`<h2 class="dm-ink" style="margin:${htmlParts.length ? '22px' : '0'} 0 ${htmlParts.length ? '8px' : '12px'} 0;font-family:${B.font};font-size:${htmlParts.length ? 16 : 20}px;line-height:1.3;color:${B.heading};font-weight:700;">${content}</h2>`);
+        const [above, below, size] = htmlParts.length ? [22, 8, 16] : [0, 12, 20];
+        htmlParts.push(`<h2 class="dm-ink" style="margin:${above}px 0 ${below}px 0;font-family:${B.font};font-size:${size}px;line-height:1.3;color:${B.heading};font-weight:700;">${content}</h2>`);
         textParts.push(renderInline(block.content, payload, { html: false }).toUpperCase());
       }
     } else if (block.type === 'callout') {
-      const content = renderInline(block.content, payload);
       if (content) {
         htmlParts.push(`<div class="dm-box" style="margin:18px 0;padding:14px 16px;border-left:4px solid ${B.calloutBorder};background:${B.calloutBg};color:${B.calloutText};font-family:${B.font};font-size:16px;line-height:1.5;">${content}</div>`);
         textParts.push(renderInline(block.content, payload, { html: false }));
@@ -535,15 +535,13 @@ function renderBlocks(blocks, payload) {
     } else if (block.type === 'signature') {
       // Default sign-off (owner 2026-12-25; it replaced "— The Waves Team").
       const signOff = block.content || 'Thank you,\nThe Waves Team';
-      const content = renderInline(signOff, payload);
       // white-space:pre-line keeps the two lines without HTML in block content.
-      htmlParts.push(`<p class="dm-text" style="margin:18px 0 0 0;font-family:${B.font};font-size:16px;line-height:1.58;color:${B.text};white-space:pre-line;">${content}</p>`);
+      htmlParts.push(`<p class="dm-text" style="margin:18px 0 0 0;font-family:${B.font};font-size:16px;line-height:1.58;color:${B.text};white-space:pre-line;">${renderInline(signOff, payload)}</p>`);
       textParts.push(renderInline(signOff, payload, { html: false }));
     } else {
-      const content = renderInline(block.content, payload);
       if (content) {
         const small = block.type === 'small_note';
-        htmlParts.push(`<p class="${small ? 'dm-muted' : 'dm-text'}" style="margin:0 0 ${small ? '10' : '16'}px 0;font-family:${B.font};font-size:${small ? '14' : '16'}px;line-height:1.58;color:${small ? B.mutedText : B.text};${small ? '' : 'white-space:pre-line;'}">${content}</p>`);
+        htmlParts.push(`<p class="${small ? 'dm-muted' : 'dm-text'}" style="margin:0 0 ${small ? '10' : '16'}px 0;font-family:${B.font};font-size:${small ? '14' : '16'}px;line-height:1.58;color:${small ? B.mutedText : B.text};white-space:pre-line;">${content}</p>`);
         textParts.push(renderInline(block.content, payload, { html: false }));
       }
     }
