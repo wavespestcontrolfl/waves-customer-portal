@@ -99,7 +99,7 @@ const EXACT_PREVIEW_ROUTES = {
 // A stand-in for the server's note reader: a listed name in the note, with the grams or ounces said just before it.
 const HEARD = [['taurus', /taurus/i], ['crosscheck', /cross-?\s?check/i], ['surfactant', /surfactant/i], ['advion', /advion/i]];
 function readNote(note) {
-  const products = HEARD.filter(([, name]) => name.test(note)).map(([productId, name]) => {
+  const products = HEARD.filter(([, name]) => name.test(note) && !new RegExp(`\\b(?:no|not) (?:the )?${name.source}`, 'i').test(note)).map(([productId, name]) => {
     const amount = note.slice(0, note.search(name)).match(/(\d+(?:\.\d+)?)\s*(grams?|fl oz|ounces)\s+(?:of\s+)?(?:the\s+)?$/i);
     return { productId, heard: note.match(name)[0], amount: amount ? Number(amount[1]) : null, unit: amount ? (/gram/i.test(amount[2]) ? 'g' : 'fl_oz') : null, method: productId === 'advion' ? 'bait_placement' : '', sameAsLast: false };
   });

@@ -24,6 +24,24 @@ describe('the usual', () => {
     ['Did the usual, skipped the surfactant.', ['t', 'c']], ['Did the usual. No Taurus this time.', ['c', 's']],
     ['Did the usual except the back yard.', ['t', 'c', 's']], ['The usual minus the pink stuff.', []],
   ])('"%s" leaves out what it says to', (note, want) => { expect(ids(rules(note))).toEqual(want); });
+  // The server's reader can still answer with a product that was only named as left out, or ask about it.
+  test.each([
+    'The usual except Taurus.', 'Did the usual minus the Taurus.', 'Did the usual, left out the Taurus.', 'Did the usual, but no Taurus today.',
+    'Did the usual. Taurus was not needed.', 'Did the usual, ran out of Taurus.', "Did the usual, Taurus wasn't used.",
+  ])('"%s" drops Taurus and asks nothing', (note) => {
+    const out = rules(note, { products: [{ productId: 't', amount: null }], unclear: [{ heard: 'Taurus', reason: 'negated_product' }, { heard: note.split('.')[0], reason: 'product_not_heard' }] });
+    expect(ids(out)).toEqual(['c', 's']);
+    expect(out.unclear.filter((item) => item.heard === 'Taurus')).toEqual([]);
+  });
+  test.each([
+    'Used Taurus outside, no Taurus inside.', 'Did not see ants so used Taurus.', 'No ants today sprayed Taurus.', 'Did the usual. No Taurus inside.',
+  ])('"%s" keeps Taurus', (note) => {
+    expect(ids(rules(note, { products: [{ productId: 't', amount: null }] }))).toContain('t');
+  });
+  test('a product left out that the note does not make clear is still asked about', () => {
+    const unclear = [{ heard: 'the pink stuff', reason: 'unknown_product' }];
+    expect(rules('Did the usual, no Taurus, and the pink stuff.', { unclear }).unclear).toEqual(unclear);
+  });
   test('Crosscheck named with "no surfactant" comes alone', () => {
     expect(ids(rules('Sprayed Crosscheck, no surfactant.', { products: [{ productId: 'c' }] }))).toEqual(['c']);
   });
