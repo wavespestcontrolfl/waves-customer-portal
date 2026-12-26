@@ -9506,7 +9506,9 @@ function throwIfBookingConflict(approvedBooking, rejectOnConflict) {
   }
 }
 
-async function assertNoDuplicateAttemptMarker(trx, customerId, marker) {
+// Under the create transaction's customer lock, so of two attempts at once the second sees the first.
+async function assertNoDuplicateAttempt(trx, customerId, { attemptIdempotencyMarker: marker, assertNotBooked }) {
+  if (assertNotBooked) await assertNotBooked(trx);
   if (!marker) return;
   const existing = await trx('scheduled_services')
     .where({ customer_id: customerId })
@@ -10470,7 +10472,7 @@ async function scheduleCreateHandler(req, res, next) {
     let lockedLinkedEstimate = linkedEstimate;
     // Road times for the booked hour (save road buy): bought BEFORE the transaction, so the save's route check and
     // route number below read the same Google road times the Edit dialog's
-    // check does. This is an admin route (requireAdmin): the staff user pays.
+    // check does. The office user pays; a technician's own booking (tech-book-visit) buys none.
     // A parent with a time, a technician and a location only; any refusal,
     // error or slow answer leaves the save on the cache and the model.
     // An approved (Intelligence Bar card) booking never buys one: the card showed no road-time spend.
@@ -10484,7 +10486,7 @@ async function scheduleCreateHandler(req, res, next) {
       const stopLng = stopPin.lng ?? null;
       if (stopLat != null && stopLng != null) {
         await require('../services/scheduling/save-road-buy').buyRoadsBeforeSave({
-          spender: req.technicianId, date: dateOnly(scheduledDate), technicianId: resolvedTechId,
+          ...adminOnlyFields(req, { spender: req.technicianId }), date: dateOnly(scheduledDate), technicianId: resolvedTechId,
           windowStart, windowEnd: computedEnd,
           prospective: { lat: stopLat, lng: stopLng, estimated_duration_minutes: duration, service_type: serviceType,
             is_recurring: !!isRecurring },
@@ -10510,7 +10512,7 @@ async function scheduleCreateHandler(req, res, next) {
       // the same lock in the same position, so the #3011 customer-row →
       // series-advisory order below is unchanged relative to it.
       await lockCustomerComms(trx, customerId);
-      await assertNoDuplicateAttemptMarker(trx, customerId, req.attemptIdempotencyMarker);
+      await assertNoDuplicateAttempt(trx, customerId, req);
       // An approved booking carries no inspection credit: the credit lock is taken here (comms -> credit -> customer row, as
       // create_appointment takes it), and an open offer, paused ones included, is a change since the card.
       if (approvedBooking) {

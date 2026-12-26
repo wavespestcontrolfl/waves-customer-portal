@@ -117,6 +117,42 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     expect(await made()).toHaveLength(1);
   });
 
+  test('two taps at the same moment book it once', async () => {
+    const statuses = (await Promise.all([call('POST', ask()), call('POST', ask())])).map(({ status }) => status);
+    expect(statuses.sort()).toEqual([201, 409]);
+    expect(await made()).toHaveLength(1);
+  });
+
+  const home = async (line1, primary) => (await trx('customer_properties').insert({ customer_id: customerId, is_primary: primary, active: true, address_line1: line1, city: 'Bradenton', state: 'FL', zip: '34205' }).returning('*'))[0];
+
+  test("books at the stop's own home, by its address or its estimate, never at the main one instead", async () => {
+    await home('1 Main St', true);
+    const rental = await home('22 Rental Ave', false);
+    const stamped = await visit({ service_address_line1: '22 Rental Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    expect((await call('POST', ask(), { id: stamped.id })).status).toBe(201);
+    const [estimate] = await trx('estimates').insert({ customer_id: customerId, status: 'accepted', address: '22 Rental Ave, Bradenton, FL 34205' }).returning('id');
+    const quoted = await visit({ source_estimate_id: estimate.id });
+    expect((await call('POST', { ...ask(), date: etDateString(addETDays(new Date(), 10)) }, { id: quoted.id })).status).toBe(201);
+    const rows = (await made()).filter(({ status }) => status !== 'completed');
+    expect(rows.map((row) => [row.property_id, row.service_address_line1])).toEqual([[rental.id, '22 Rental Ave'], [rental.id, '22 Rental Ave']]);
+  });
+
+  test('refuses a stop at an address that is not a saved home', async () => {
+    await home('1 Main St', true);
+    const elsewhere = await visit({ service_address_line1: '22 Rental Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    expect((await call('POST', ask(), { id: elsewhere.id })).status).toBe(409);
+    expect((await made()).filter(({ id }) => id !== elsewhere.id)).toEqual([]);
+  });
+
+  test('buys no road times', async () => {
+    const buy = jest.spyOn(require('../services/scheduling/save-road-buy'), 'buyRoadsBeforeSave').mockResolvedValue(null);
+    await trx('customers').where({ id: customerId }).update({ latitude: 27.49, longitude: -82.57 });
+    expect((await call('POST', ask())).status).toBe(201);
+    expect(buy.mock.calls.filter(([args]) => args.spender)).toEqual([]);
+    expect(buy).toHaveBeenCalled();
+    buy.mockRestore();
+  });
+
   test.each([
     ['a changed price', () => ({ price: 99 }), 409],
     ['a past day', () => ({ date: etDateString(addETDays(new Date(), -1)) }), 400],
