@@ -28,6 +28,8 @@ const mockLockStopForRow = jest.fn(async (trx, id) => id);
 const mockOpenMembers = jest.fn(async () => []);
 const mockBuildServiceLabel = jest.fn(async (id, name) => name || 'service');
 
+// This visit is the only one at its time (same-slot-visits-postgres.test.js covers several).
+jest.mock('../services/same-slot-visits', () => ({ ...jest.requireActual('../services/same-slot-visits'), sameSlotVisits: jest.fn(async () => []) }));
 jest.mock('../services/heic-to-jpeg', () => ({
   convertHeicToJpeg: (...args) => mockConvertHeicToJpeg(...args),
   MAX_HEIC_BYTES: 5 * 1024 * 1024,

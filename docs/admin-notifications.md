@@ -1068,6 +1068,12 @@ plan" (or visit), why "<Tech> booked a plan from Jan 8, every 3 months.", `detai
 the customer's record, subject the visit it was booked from, done-when `admin_reviewed`, who `person`, dedupeKey
 `tech-book:<new visit id>`. One visit at the usual price rings nothing.
 
+**A technician changed a plan** (owner 2026-12-26; `server/services/tech-change-plan.js`, `GATE_TECH_CHANGE_PLAN`). One row per change, `bell: true`,
+who `person`, link the customer's record. The price: category `billing`, headline "Billing — check <name>'s new plan price", why
+"<Tech> changed the plan from $117.00 to $99.50 a visit.", subject the plan's next visit, dedupeKey `tech-plan-price:<visit id>:<its row version>`. How often:
+category `schedule`, headline "Schedule — <name>'s pest plan changed" (an FYI kept as a row), from `pest-frequency-change.js` with the old and new price, the dates replaced and the
+dates booked, dedupeKey `pest-frequency-change:<version>`.
+
 **A technician corrected a customer's name, phone, email or address** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
 category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or name, email, address, or several), why "<Tech>
 changed the phone on the record.", `detail` the old and the new value, link and subject the customer, done-when `admin_reviewed`, who

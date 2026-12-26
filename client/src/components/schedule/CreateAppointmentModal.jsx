@@ -1150,10 +1150,14 @@ export function appointmentGroupRequestBody({
 // text and carries the card-on-file link — a split seasonal/year-round save
 // posts multiple series for the same picked slot, and each would otherwise
 // send its own confirmation (codex r20 P2) or text two secure links. Same
-// first-group rule for both flags.
-export function firstGroupSendFlags({ resultsCount, createdCount, sendSms, cardLinkAvailable, sendCardLink }) {
-  const firstGroupOfBooking = resultsCount === 0 && createdCount === 0;
+// first-group rule for both flags. The one text names every service, so it
+// waits for the last save, which says which visit to confirm.
+export function firstGroupSendFlags({ resultsCount, saved, last, sendSms, cardLinkAvailable, sendCardLink }) {
+  const firstGroupOfBooking = resultsCount === 0 && saved.size === 0;
+  const firstVisitId = [...saved.values()][0]?.id;
   return {
+    ...(sendSms && firstGroupOfBooking && !last ? { moreServicesComing: true } : {}),
+    ...(sendSms && !firstGroupOfBooking && last && firstVisitId ? { confirmVisitId: firstVisitId } : {}),
     sendConfirmationSms: firstGroupOfBooking ? sendSms : false,
     sendConfirmation: firstGroupOfBooking ? sendSms : false,
     sendCardOnFileLink: (cardLinkAvailable && sendCardLink && firstGroupOfBooking) ? true : undefined,
@@ -5048,7 +5052,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             // (codex r20 P2) or text two secure links.
             ...firstGroupSendFlags({
               resultsCount: results.length,
-              createdCount: createdGroupKeysRef.current.size,
+              saved: createdGroupKeysRef.current, last: group === groups.at(-1),
               sendSms,
               cardLinkAvailable,
               sendCardLink,
