@@ -113,7 +113,7 @@ describe("ServiceLibraryPage hub", () => {
     expect(await screen.findByText("Pest control keeps the most of each dollar")).toBeInTheDocument();
     expect(screen.getByText("34% of customers have 2 or more services")).toBeInTheDocument();
     expect(screen.getByText("How the second service came in")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Pest-only customers (66)"));
+    expect(screen.getByText("Pest-only customers (66)")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Sample Customer/ })).toHaveAttribute("href", "/admin/customers?customerId=c1");
   });
 

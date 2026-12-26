@@ -36,7 +36,7 @@ async function serviceCharts(period, now = new Date()) {
   const { unit, unfinished, buckets } = chartWindow(period, now);
   const [from, to] = [buckets[0].start, buckets.at(-1).end];
   const [lines, more, areas] = await Promise.all([
-    moneyByLine(from, to), moreThanOne(period, from, to, now), computeProfitByZip({ now, window: { from, to } }),
+    moneyByLine(from, to), moreThanOne(period, from, to, now), computeProfitByZip({ now, window: { from, to }, by: 'profit' }),
   ]);
   return { period, unit, unfinished, buckets, lines, more, zips: areas.zips };
 }

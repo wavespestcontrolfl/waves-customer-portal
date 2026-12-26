@@ -60,7 +60,7 @@ postgres('operations charts against migrated PostgreSQL', () => {
     expect(feed.buckets.slice(-2)).toEqual([expect.objectContaining({ start: '2031-06-01', paidHours: 8, jobHours: 4 }), expect.objectContaining({ start: '2031-07-01', paidHours: 16, jobHours: 6 })]);
   });
 
-  test('equipment: a repair counts in its Eastern month, fuel is in the item cost, and an open down time runs until now', async () => {
+  test('equipment: a repair counts in its Eastern month, fuel is in the item cost, and down time is the hours inside the period', async () => {
     const { equipmentCharts } = require('../services/equipment-charts');
     const [truck, rig] = [await add('equipment', { name: 'Sample truck' }), await add('equipment', { name: 'Sample rig' })];
     const repair = (id, at, cost) => ({ equipment_id: id, task_name: 'Synthetic', performed_at: at, total_cost: cost });
@@ -69,11 +69,13 @@ postgres('operations charts against migrated PostgreSQL', () => {
     await trx('equipment_downtime_log').insert([
       { equipment_id: rig, started_at: '2031-07-20T15:00:00Z' },
       { equipment_id: truck, started_at: '2031-07-01T15:00:00Z', ended_at: '2031-07-01T18:00:00Z' },
+      { equipment_id: truck, started_at: '2030-12-31T05:00:00Z', ended_at: '2031-02-01T07:00:00Z' }, // 2 hours of it in the period
     ]);
     const feed = await equipmentCharts('6m', NOW);
     expect(feed.items).toEqual([{ id: truck, name: 'Sample truck', cost: 120 }, { id: rig, name: 'Sample rig', cost: 50 }]);
     expect(feed.buckets.slice(-2).map((b) => b.repairs)).toEqual([80, 50]);
-    expect(feed.down).toEqual([{ id: rig, name: 'Sample rig', hours: 24, still_down: true }, { id: truck, name: 'Sample truck', hours: 3, still_down: false }]);
+    expect(feed.down).toEqual([{ id: rig, name: 'Sample rig', hours: 24, still_down: true }, { id: truck, name: 'Sample truck', hours: 5, still_down: false }]);
+    expect((await equipmentCharts('last_year', NOW)).down).toEqual([{ id: truck, name: 'Sample truck', hours: 24, still_down: false }]);
   });
 
   test('taxes: the parts add up to the profit, and a month that lost money is below zero', async () => {
@@ -97,6 +99,13 @@ postgres('operations charts against migrated PostgreSQL', () => {
     expect(feed.lines).toEqual([expect.objectContaining({ revenue: 400, visits: 2, costed: 1, margin: 60 })]);
     expect(feed.more.months).toEqual([{ month: '2031-06-01', customers: 20, withMore: 5 }, { month: '2031-07-01', today: true, customers: expect.any(Number), withMore: expect.any(Number) }]);
     expect(feed.zips.find(({ zip }) => zip === '00001')).toMatchObject({ revenue: 400, profit: 60 });
+  });
+
+  test('services: the ZIP with the most profit has its own row, however little it brings in', async () => {
+    const { serviceCharts } = require('../services/service-charts');
+    for (let n = 1; n <= 9; n += 1) await visit(await customer({ zip: `0010${n}` }), '2031-07-03', { revenue: 900, gross_profit: 10 });
+    await visit(await customer(), '2031-07-03', { revenue: 100, gross_profit: 80 });
+    expect((await serviceCharts('6m', NOW)).zips[0]).toMatchObject({ zip: '00001', profit: 80 });
   });
 
   test('business: office cost comes from the months saved, stops an hour from the visits with hours', async () => {

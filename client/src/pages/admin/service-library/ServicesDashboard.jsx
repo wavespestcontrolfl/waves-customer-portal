@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 // The Dashboard tab in Services: the charts, how the second service came in, and who has pest control alone.
 import ChartsTab from "../../../components/dashboard/ChartsTab";
-import { fmtInt } from "../../../components/dashboard/chartPrimitives";
-import FoldCard from "../dashboard/FoldCard";
+import { ChartCard, fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { RowLink } from "../dashboard/RowLink";
 import { serviceSlides } from "../service-slides";
 
@@ -21,7 +20,7 @@ function SourceList({ sources }) {
   const rows = Object.entries(sources).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
   if (!rows.length) return null;
   return (
-    <FoldCard folded title="How the second service came in">
+    <ChartCard title="How the second service came in" className="mb-3">
       <ul className="m-0 list-none space-y-2 p-0 text-14">
         {rows.map(([key, count]) => (
           <li key={key} className="flex items-baseline justify-between gap-3">
@@ -30,7 +29,7 @@ function SourceList({ sources }) {
           </li>
         ))}
       </ul>
-    </FoldCard>
+    </ChartCard>
   );
 }
 
@@ -38,7 +37,7 @@ function SourceList({ sources }) {
 function PestOnlyList({ rows, total }) {
   if (!rows.length) return null;
   return (
-    <FoldCard folded title={`Pest-only customers (${fmtInt(total)})`} sub={total > rows.length ? `The first ${fmtInt(rows.length)} by last name` : undefined}>
+    <ChartCard className="mb-3" title={`Pest-only customers (${fmtInt(total)})`} sub={total > rows.length ? `The first ${fmtInt(rows.length)} by last name` : undefined}>
       <ul className="m-0 list-none p-0 text-14">
         {rows.map((r) => (
           <li key={r.id} className="border-0 border-b border-solid border-[var(--border-default)] last:border-b-0">
@@ -49,7 +48,7 @@ function PestOnlyList({ rows, total }) {
           </li>
         ))}
       </ul>
-    </FoldCard>
+    </ChartCard>
   );
 }
 
