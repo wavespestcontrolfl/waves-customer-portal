@@ -162,19 +162,19 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     await expect(bookNextVisit(req, { on: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
   });
 
-  test('a first flea, roach or bed bug visit sends no prep text or email', async () => {
+  test.each([
+    ['Flea Treatment', 'flea'], ['WDO Inspection', 'wdo_inspection'], ['Waves Assessment', 'general'],
+  ])('labels a %s and sets off no prep message, paid research or draft estimate', async (name, tag) => {
     const tagger = require('../services/appointment-tagger');
-    const prep = jest.spyOn(tagger, 'triggerPestPrep').mockResolvedValue();
-    const scheduled = jest.spyOn(tagger, 'onServiceScheduled');
-    await trx('services').where({ id: service.id }).update({ name: 'Flea Treatment' });
+    const drafts = require('../services/estimator-engine/booking-predraft');
+    const off = [jest.spyOn(tagger, 'triggerPestPrep'), jest.spyOn(tagger, 'triggerWDOPrep'), jest.spyOn(drafts, 'bookingPreDraftsEnabled')];
+    off.forEach((spy) => spy.mockReturnValue(undefined));
+    await trx('services').where({ id: service.id }).update({ name });
     expect((await call('POST', ask())).status).toBe(201);
     await new Promise((resolve) => { setTimeout(resolve, 400); });
     const [row] = await made();
-    expect(scheduled).toHaveBeenCalledWith(row.id, expect.anything());
-    expect((await trx('scheduled_services').where({ id: row.id }).first()).appointment_type).toBe('flea');
-    expect(prep).not.toHaveBeenCalled();
-    prep.mockRestore();
-    scheduled.mockRestore();
+    expect(row.appointment_type).toBe(tag);
+    off.forEach((spy) => { expect(spy).not.toHaveBeenCalled(); spy.mockRestore(); });
   });
 
   test('refuses a stop at an address that is not a saved home', async () => {

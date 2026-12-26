@@ -97,7 +97,7 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
     await assertStillTheirs(trx, req, stop);
     await assertNotBooked(trx, req, { stop, service, home, day });
   };
-  req.taggerOptions = { suppressWelcome: true, suppressPrep: true };
+  req.taggerOptions = { tagOnly: true };
   req.body = {
     customerId: stop.customer_id, technicianId: req.technicianId, propertyId: home?.id,
     serviceId: service.id, serviceType: service.name, scheduledDate: day, windowStart: start,

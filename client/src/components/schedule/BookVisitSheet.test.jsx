@@ -13,7 +13,7 @@ import BookVisitSheet from './BookVisitSheet';
 
 const STOP = { id: 'v1', customerId: 'c1', customerName: 'Dana Sample', technicianId: 't1', serviceType: 'Quarterly Pest' };
 const SERVICES = { groups: [{ items: [
-  { id: 's1', name: 'Quarterly Pest', default_duration_minutes: 30 }, { id: 's2', name: 'Bee Removal', default_duration_minutes: 90 },
+  { id: 's1', name: 'Quarterly Pest', serviceKey: 'pest_quarterly', duration: 30 }, { id: 's2', name: 'Bee Removal', duration: 90 },
   { id: 's3', name: 'Old Plan', retiredForSale: true },
 ] }] };
 let post;
@@ -68,5 +68,5 @@ it.each([
   render(<BookVisitSheet service={STOP} onClose={() => {}} />);
   expect(useBestTimes.mock.lastCall[0].enabled).toBe(false);
   await screen.findByText('$0');
-  expect(useBestTimes.mock.lastCall[0]).toMatchObject({ customerId: 'c1', ...place, enabled });
+  expect(useBestTimes.mock.lastCall[0]).toMatchObject({ customerId: 'c1', durationMinutes: 30, serviceTypes: ['Quarterly Pest'], serviceKeys: ['pest_quarterly'], ...place, enabled });
 });

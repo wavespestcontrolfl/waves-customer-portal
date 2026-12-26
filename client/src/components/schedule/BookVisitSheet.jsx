@@ -46,14 +46,14 @@ function usePrice(path, serviceId, asked) {
   return answer.serviceId === serviceId ? answer : { place: answer.place };
 }
 
-function useWhen(stop, place, durationMinutes) {
+function useWhen(stop, place, service, durationMinutes) {
   const [date, setDate] = useState(() => etDateString(addETDays(new Date(), 1)));
   const [time, setTime] = useState('08:00');
   const shared = { date, customerId: stop.customerId, technicianId: stop.technicianId, durationMinutes, propertyId: place?.propertyId };
   // A home with no map point has no open times: the customer's own address would be the wrong place.
   const located = Boolean(place) && (!place.propertyId || place.lat != null);
   const { conflicts, shiftWarning } = useSlotConflicts({ ...shared, windowStart: time, enabled: Boolean(date) });
-  const { availability } = useBestTimes({ ...shared, lat: place?.lat, lng: place?.lng, arrivalWindows: true, enabled: Boolean(date) && located });
+  const { availability } = useBestTimes({ ...shared, lat: place?.lat, lng: place?.lng, serviceTypes: [service?.name], serviceKeys: [service?.serviceKey], arrivalWindows: true, enabled: Boolean(date) && located });
   return { date, setDate, time, setTime, conflicts, shiftWarning, availability };
 }
 
@@ -62,8 +62,8 @@ export default function BookVisitSheet({ service: stop, onChanged, onClose }) {
   const { services, serviceId, setServiceId, service, error: servicesError } = useServices(stop);
   const [asked, setAsked] = useState(0);
   const { price, place, error: priceError } = usePrice(path, serviceId, asked);
-  const durationMinutes = service?.default_duration_minutes || DEFAULT_MINUTES;
-  const when = useWhen(stop, place, durationMinutes);
+  const durationMinutes = service?.duration || DEFAULT_MINUTES;
+  const when = useWhen(stop, place, service, durationMinutes);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [booked, setBooked] = useState('');
