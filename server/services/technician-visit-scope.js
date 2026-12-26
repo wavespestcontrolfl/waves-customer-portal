@@ -448,7 +448,7 @@ async function technicianServicesCustomer(req, customerId) {
   const assigned = await technicianCurrentVisitFilter(
     req,
     db('scheduled_services').where({ customer_id: customerId }),
-  ).first('id') || await addedByTechnicianFilter(req, db('customers').where({ 'customers.id': customerId })).first('customers.id');
+  ).first('id') || await addedByTechnicianFilter(req, db('customers').where({ 'customers.id': customerId }).select('customers.id')).first();
   return !!assigned;
 }
 
@@ -473,7 +473,7 @@ function technicianCustomerIdsSubquery(req, db) {
   return technicianCurrentVisitFilter(req, db('scheduled_services'))
     .whereNotNull('scheduled_services.customer_id')
     .select('scheduled_services.customer_id')
-    .union([addedByTechnicianFilter(req, db('customers')).select('customers.id')]);
+    .union([addedByTechnicianFilter(req, db('customers').select('customers.id'))]);
 }
 
 // MUTATION access (prepaid, invoice mint, status): a LIVE visit only — a
