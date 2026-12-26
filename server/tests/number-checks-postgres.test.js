@@ -68,6 +68,9 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await trx('bank_transactions').del();
     await trx('stripe_sync_state').del();
     await trx('stripe_sync_state').insert({ sync_type: 'balance_transactions', last_sync_at: '2003-06-30T00:00:00Z' }); // 8 PM on June 29
+    await trx('plaid_accounts').del();
+    await trx('plaid_items').del();
+    for (const label of ['main', 'quiet']) await add('plaid_accounts', { plaid_item_id: await add('plaid_items', { item_id: label, status: 'active', last_synced_at: '2003-06-30T08:00:00Z' }), account_id: label, account_label: label, account_type: 'bank', sync_from: '2003-01-01', enabled: true });
   };
 
   test('money in: a bank payment that cleared 9 days after Stripe took it agrees; a payment only one side has does not', async () => {
@@ -92,10 +95,8 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
     await bank('2003-06-28', 1);
     expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank/);
-    await ownFeed();
-    await bank('2003-06-20', 500);
-    await bank('2003-06-29', 1, { account_label: 'other' });
-    await expect(check('number_money_in')).rejects.toMatchObject({ code: 'bank feed ends 2003-06-20' });
+    await trx('plaid_items').where({ item_id: 'quiet' }).update({ last_synced_at: '2003-06-20T15:00:00Z' });
+    await expect(check('number_money_in')).rejects.toMatchObject({ code: 'the bank feed ends 2003-06-20' });
   });
 
   test('money in: one charge for two bills agrees; one Stripe line vouches for one payment, and for its own amount only', async () => {
@@ -138,12 +139,15 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_money_in')).off).toBe(false);
     const payout = await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
     await bank('2003-06-20', 400, { matched_payout_id: payout, status: 'matched_payout' });
+    await bank('2003-06-21', 500); // someone else's: the payout has its own deposit
+    await bank('2003-06-14', 67, { status: 'refund_applied' });
+    await pay(sam, '2003-06-12', 67, { processor: null });
     await bank('2003-06-13', 65, { suggestion: JSON.stringify({ personal: true }) });
     await pay(sam, '2003-06-12', 65, { processor: null });
     const used = await bank('2003-06-13', 66);
     await add('check_deposits', { customer_id: pat, amount_cents: 6600, received_date: '2003-05-20', status: 'deposited', bank_transaction_id: used });
     await pay(sam, '2003-06-12', 66, { processor: null });
-    expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank; 2 check, Zelle or cash payments with no deposit of that amount \(Sam Fixture, Sam Fixture\)/);
+    expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank; 3 check, Zelle or cash payments with no deposit of that amount \(Sam Fixture, Sam Fixture, Sam Fixture\)/);
   });
 
   test('money in: a check for two bills is one deposit; a deposit already used or taken back proves nothing', async () => {
@@ -246,6 +250,8 @@ postgres('The numbers against migrated PostgreSQL', () => {
     const { phone } = await trx('customers').where({ id: pat }).first('phone');
     const call = (from_phone, fields = {}) => add('call_log', { direction: 'inbound', from_phone, to_phone: '+12025550999', status: 'completed', answered_by: 'human', duration_seconds: 90, created_at: '2003-06-28T15:00:00Z', ...fields });
     await call(phone);
+    await customer('Spouse', { service_contact_phone: '+12025559005' });
+    await call('+12025559005');
     await call('+12025559001', { answered_by: 'voicemail' });
     await call('+12025559002', { source: 'voice_relay_sandbox' });
     await call('+12025559003', { duration_seconds: 20 });
@@ -271,6 +277,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await visit(pat, '2003-01-10', 'completed');
     await pay(pat, '2003-01-11', 40);
     for (const fields of [{ customer_id: pat }, { last_name: 'Nobody' }]) await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z', ...fields });
+    await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-31T15:00:00Z', converted_at: '2003-05-31T06:00:00Z' }); // 2 AM: a day too young
     expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 not tied to a customer (Synthetic Nobody); 1 had no visit since (Pat Fixture).');
   });
 

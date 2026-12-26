@@ -8,6 +8,7 @@
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { scopeToProspects } = require('./lead-statuses');
 const { excludeInternalTestLeads } = require('./lead-waiting-queue');
 const { whereRecurringPlanCustomer } = require('./mrr-breakdown');
@@ -17,7 +18,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
 const NAME = "TRIM(CONCAT(c.first_name, ' ', c.last_name))";
 const DEAD_BILL = ['void', 'cancelled', 'canceled'];
-const FEED_MAX_DAYS = 5; // a long weekend; older than this, the bank feed proves nothing
+const BANK_MAX_DAYS = 2; // the bank feed is read every day
 const STRIPE_MAX_DAYS = 2; // its list is read at 8 AM and 8 PM
 
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -25,6 +26,7 @@ const some = (names) => (names.length ? ` (${names.slice(0, 3).join(', ')}${name
 const usd = (value) => `$${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
 const rowsOf = async (conn, sql, bindings) => (await conn.raw(sql, bindings)).rows;
 const daysBefore = (now, days) => etDateString(addETDays(now, -days));
+const midnight = (now, days) => parseETDateTime(`${daysBefore(now, days)}T00:00:00`);
 
 const ET_DAY = (column) => `(${column} AT TIME ZONE 'America/New_York')::date`;
 const cents = (value) => Math.round(Number(value || 0) * 100);
@@ -67,21 +69,27 @@ function againstStripe(payments, listed) {
 // Stripe's payouts, then the checks staff recorded, then other payments typed in: each takes its own deposit out of the bank feed.
 function againstBank(payouts, checks, typed, deposits) {
   const pool = [...deposits];
-  const linked = (row, link) => take(pool, (d) => (link ? d.id === link : d.payout_id === row.id) && cents(d.amount) === cents(row.amount));
-  const alike = (row, before, after) => take(pool, (d) => !d.payout_id && !d.of_check && cents(d.amount) === cents(row.amount) && within(d.day, row.day, before, after));
-  const noPayout = payouts.filter((row) => !linked(row)).filter((row) => !alike(row, 3, 4));
-  const noCheck = checks.filter((row) => !(row.bank_transaction_id && linked(row, row.bank_transaction_id))).filter((row) => !alike(row, 5, 21));
-  return { noPayout, noDeposit: [...noCheck, ...typed.filter((row) => !alike(row, 5, 21))] };
+  // A deposit linked to the row is its only witness, right amount or not.
+  const arrived = (row, isLinked, before, after) => {
+    const own = take(pool, isLinked);
+    if (own) return cents(own.amount) === cents(row.amount);
+    return !!take(pool, (d) => !d.payout_id && !d.of_check && cents(d.amount) === cents(row.amount) && within(d.day, row.day, before, after));
+  };
+  return {
+    noPayout: payouts.filter((row) => !arrived(row, (d) => d.payout_id === row.id, 3, 4)),
+    noDeposit: [...checks.filter((row) => !arrived(row, (d) => !!row.bank_transaction_id && d.id === row.bank_transaction_id, 5, 21)), ...typed.filter((row) => !arrived(row, () => false, 5, 21))],
+  };
 }
 
-// The last day each outside list is complete to, for the bank that of the account furthest behind. A list that stopped proves nothing, so an old one breaks the check.
+// The last day each outside list is complete to. A list that stopped proves nothing, so an old one breaks the check: the bank feed
+// by when the account furthest behind was last read, for a quiet account is not an old one.
 async function lastDays(conn, now) {
-  const [row] = await rowsOf(conn, `SELECT (SELECT MIN(last)::text FROM (SELECT MAX(txn_date) AS last FROM bank_transactions
-      WHERE source = 'plaid' AND account_type = 'bank' AND txn_date >= ? GROUP BY account_label) a) AS bank,
-    (SELECT (${ET_DAY('last_sync_at')} - 1)::text FROM stripe_sync_state WHERE sync_type = 'balance_transactions') AS stripe`, [daysBefore(now, 60)]);
-  const old = (day, days) => !day || day < daysBefore(now, days);
-  if (old(row.bank, FEED_MAX_DAYS)) throw Object.assign(new Error('bank feed is old'), { code: `bank feed ends ${row.bank || 'nowhere'}` });
-  if (old(row.stripe, STRIPE_MAX_DAYS + 1)) throw Object.assign(new Error('Stripe list is old'), { code: `Stripe's list ends ${row.stripe || 'nowhere'}` });
+  const [row] = await rowsOf(conn, `SELECT (SELECT MIN(${ET_DAY('i.last_synced_at')})::text FROM plaid_accounts a JOIN plaid_items i ON i.id = a.plaid_item_id WHERE a.enabled AND a.account_type = 'bank') AS bank_read,
+    (SELECT MAX(txn_date)::text FROM bank_transactions WHERE source = 'plaid' AND account_type = 'bank') AS bank,
+    (SELECT (${ET_DAY('last_sync_at')} - 1)::text FROM stripe_sync_state WHERE sync_type = 'balance_transactions') AS stripe`);
+  for (const [day, days, name] of [[row.bank_read, BANK_MAX_DAYS, 'the bank feed'], [row.stripe, STRIPE_MAX_DAYS + 1, "Stripe's list"]]) {
+    if (!day || day < daysBefore(now, days)) throw Object.assign(new Error('old list'), { code: `${name} ends ${day || 'nowhere'}` });
+  }
   return row;
 }
 
@@ -108,7 +116,7 @@ async function moneyIn(conn, now) {
     rowsOf(conn, `SELECT p.amount, p.payment_date::text AS day, ${NAME} AS name FROM payments p LEFT JOIN customers c ON c.id = p.customer_id
       WHERE COALESCE(p.processor, '') <> 'stripe' AND p.status = 'paid' AND p.amount > 0 AND p.metadata::jsonb ->> 'check_deposit_id' IS NULL AND p.payment_date BETWEEN ? AND ? ORDER BY p.payment_date, p.id`, [from, daysBefore(now, 10)]),
     rowsOf(conn, `SELECT b.id, ABS(b.amount) AS amount, b.txn_date::text AS day, b.matched_payout_id AS payout_id, EXISTS (SELECT 1 FROM check_deposits d WHERE d.bank_transaction_id = b.id) AS of_check
-      FROM bank_transactions b WHERE b.account_type = 'bank' AND b.direction = 'credit' AND b.txn_date >= ?
+      FROM bank_transactions b WHERE b.account_type = 'bank' AND b.direction = 'credit' AND b.status <> 'refund_applied' AND b.txn_date >= ?
         AND ${['plaidRemoved', 'plaidModified', 'plaidDismissed', 'personal'].map((key) => `b.suggestion -> '${key}' IS NULL`).join(' AND ')} ORDER BY b.txn_date, b.id`, [daysBefore(now, 40)]),
   ]);
   const judged = ({ day }) => day >= from && day <= to && day <= feeds.stripe;
@@ -186,12 +194,12 @@ async function planNotBilled(conn, now) {
 
 // New leads against the phone company's record: people who called, talked to someone for a minute or more, and are neither a lead nor a customer.
 async function leadsIn(conn, now) {
-  const from = addETDays(now, -7);
+  const from = midnight(now, 7);
   const [[leads], calls] = await Promise.all([
     excludeInternalTestLeads(conn('leads').whereNull('deleted_at').modify(scopeToProspects), conn).where('first_contact_at', '>=', from).count('* as n'),
     whereNotSandboxCall(conn('call_log as cl'), 'cl.source').where('cl.direction', 'inbound').where('cl.created_at', '>=', from).where('cl.duration_seconds', '>=', 60).where('cl.answered_by', 'human')
       .whereRaw(`LENGTH(${TEN('cl.from_phone')}) = 10`)
-      .whereRaw(`NOT EXISTS (SELECT 1 FROM customers c WHERE c.deleted_at IS NULL AND ${TEN('c.phone')} = ${TEN('cl.from_phone')})`)
+      .whereRaw(`NOT EXISTS (SELECT 1 FROM customers c WHERE c.deleted_at IS NULL AND ${TEN('cl.from_phone')} IN (${KNOWN_CALLER_PHONE_COLS.map((column) => TEN(`c.${column}`)).join(', ')}))`)
       .whereRaw(`NOT EXISTS (SELECT 1 FROM leads l WHERE l.deleted_at IS NULL AND ${TEN('l.phone')} = ${TEN('cl.from_phone')})`)
       .distinct('cl.from_phone'),
   ]);
@@ -202,9 +210,8 @@ async function leadsIn(conn, now) {
 // Leads staff marked as reached, against the texts, calls and emails themselves (speed-to-lead.js).
 async function leadsAnswered(conn, now) {
   const { answersBetween } = require('./speed-to-lead');
-  const midnight = (day) => parseETDateTime(`${day}T00:00:00`);
-  const from = midnight(daysBefore(now, 30));
-  const people = await answersBetween(from, midnight(etDateString(now)), { conn });
+  const from = midnight(now, 30);
+  const people = await answersBetween(from, midnight(now, 0), { conn });
   // The count may have been started again since.
   const period = SPEED_TO_LEAD_FRESH_START > from ? `since ${etDateString(SPEED_TO_LEAD_FRESH_START)}` : '30 days';
   const none = people.filter((p) => p.at == null && !p.booked && !p.unclear);
@@ -215,11 +222,13 @@ async function leadsAnswered(conn, now) {
 
 // Leads marked won, each against a finished visit and a payment since that person asked.
 async function wonNotPaid(conn, now) {
+  const leads = excludeInternalTestLeads(conn('leads').where('status', 'won').whereNull('deleted_at').modify(scopeToProspects), conn)
+    .whereBetween('converted_at', [midnight(now, 90), midnight(now, 30)]).select('id');
   const rows = await rowsOf(conn, `SELECT l.customer_id, COALESCE(NULLIF(${NAME}, ''), NULLIF(TRIM(CONCAT(l.first_name, ' ', l.last_name)), ''), 'no name') AS name,
       EXISTS (SELECT 1 FROM scheduled_services s WHERE s.customer_id = l.customer_id AND s.status = 'completed' AND s.scheduled_date >= ${ET_DAY('l.first_contact_at')}) AS visited,
       EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = l.customer_id AND p.status = 'paid' AND p.payment_date >= ${ET_DAY('l.first_contact_at')}) AS paid
-    FROM leads l LEFT JOIN customers c ON c.id = l.customer_id WHERE l.status = 'won' AND l.deleted_at IS NULL AND l.converted_at BETWEEN ? AND ? ORDER BY l.converted_at`,
-  [addETDays(now, -90), addETDays(now, -30)]);
+    FROM leads l LEFT JOIN customers c ON c.id = l.customer_id WHERE l.id IN (?) ORDER BY l.converted_at`,
+  [leads]);
   const kinds = [
     ['not tied to a customer', rows.filter((row) => !row.customer_id)],
     ['had no visit since', rows.filter((row) => row.customer_id && !row.visited)],
@@ -232,7 +241,7 @@ async function wonNotPaid(conn, now) {
 async function customersLost(conn, now) {
   const today = etDateString(now);
   const [[lost], quiet] = await Promise.all([
-    conn('customers').where('churned_at', '>=', addETDays(now, -30)).count('* as n'),
+    conn('customers').where('churned_at', '>=', midnight(now, 30)).count('* as n'),
     onPlan(conn).whereRaw('COALESCE(c.member_since, c.created_at::date) < ?', [daysBefore(now, 120)])
       .whereNotExists(conn('scheduled_services as s').whereRaw('s.customer_id = c.id').where((q) => q
         .where((done) => done.where('s.status', 'completed').where('s.scheduled_date', '>=', daysBefore(now, 120)))
