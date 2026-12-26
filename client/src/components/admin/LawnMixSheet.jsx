@@ -20,7 +20,7 @@ function Notes({ products }) {
   const shown = (pick) => [...new Set(products.flatMap(pick).filter(Boolean))];
   return (
     <>
-      {shown((product) => [product.amountNote, ...product.lawnDose.required]).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      {shown((product) => [product.grassNote, product.amountNote, ...product.lawnDose.required]).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text} style={MUTED}>{text}</div>)}
     </>
   );
@@ -127,7 +127,7 @@ function SpreadMix({ product, lawnSqft, when }) {
       <ProductName product={product} amount={`Spread ${Math.floor((rate.ratePer1000 * area) / 10 + 1e-6) / 100} lb`} />
       {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
       <Used product={product} />
-      {[rateSteps?.[step]?.note, product.amountNote, ...required].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      {[product.grassNote, rateSteps?.[step]?.note, product.amountNote, ...required].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       <Instructions {...instructionsOf([product])} />
     </div>
   );
@@ -153,7 +153,7 @@ function AddOn({ product, amount, full, note }) {
       <ProductName product={product} amount={amount} />
       {full && <div style={MUTED}>In a full {RIG_GAL} gal tank: {full}</div>}
       <Used product={product} />
-      {[note, product.amountNote].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      {[product.grassNote, note, product.amountNote].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
     </details>
   );
 }
@@ -177,6 +177,7 @@ function TankMix({ mix, addOns = [], gallons: tank, when, lawnSqft }) {
         <div key={product.id} style={{ marginTop: 6 }}>
           <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
           {rig?.once && <div style={MUTED}>In a full {RIG_GAL} gal tank: {fullTank(product.lawnDose, gallons)}</div>}
+          {product.grassNote && <div role="alert" style={RED}>{product.grassNote}</div>}
           <Used product={product} />
         </div>
       ))}
@@ -241,7 +242,18 @@ export function LawnFor({ card, names }) {
 const soldSpots = (spots) => ({ mix: spots.filter((product) => product.visitMix), addOns: spots.filter((product) => product.visitAddOn), ifSeenSpots: spots.filter((product) => !product.visitMix && !product.visitAddOn) });
 const lawnText = (lawnGrass) => [lawnGrass?.grassLabel, lawnGrass?.lawnSqft && `${lawnGrass.lawnSqft.toLocaleString("en-US")} sq ft`].filter(Boolean).join(" · ");
 
+// A grass with no lawn program: what to use on it by problem, and what stays off it.
+const GrassGuide = ({ guide, grass, colors }) => (
+  <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
+    <Section title={`Weeds on ${grass}`}>
+      {guide.use.map(({ problem, name }) => <Row key={problem}><div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}><span>{problem}</span><strong style={{ fontWeight: 500 }}>{name}</strong></div></Row>)}
+      <Row><div role="alert" style={RED}>Not on {grass}: {guide.avoid.join(", ")}.</div></Row>
+    </Section>
+  </UiSurface>
+);
+
 export default function LawnMixSheet({ card, colors, lawn, children }) {
+  if (card.lawnGrass?.guide) return <><GrassGuide guide={card.lawnGrass.guide} grass={card.lawnGrass.grassLabel} colors={colors} />{card.products.length > 0 && children}</>;
   if (!card.products.some((product) => product.lawnDose)) return children;
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
   const { mix, addOns, ifSeenSpots } = soldSpots(spots);

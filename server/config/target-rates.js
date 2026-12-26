@@ -60,7 +60,7 @@ const STONEWALL = { ...HOME_LAWN, way: 'lawn', note: 'Before the weeds come up o
 const stonewall = [...inFlowZone(['Crabgrass', 'Annual bluegrass (Poa annua)'], [0.74, 1.1, 1.46], STONEWALL), ...inFlowZone(['Goosegrass'], [0.97, 1.1, 1.46], STONEWALL)];
 const DISMISS = { ...HOME_LAWN, warn: 'Not on coarse sand with little organic matter.' };
 const MEDALLION = { ...HOME_LAWN, note: 'At most 6 fl oz per 1,000 sq ft a year.' };
-const SOUTHERN = { ...HOME_LAWN, warn: 'Not on Floratam or Bitterblue St. Augustine. Do not use it if you do not know the variety.' };
+const SOUTHERN = HOME_LAWN;
 
 // mL per 1,000 sq ft; the label's year is 20 fl oz an acre, which is one high spray.
 const XTRA = { ...LAWN, unit: 'mL', carrierGalPer1000: 2, highNote: 'This is the whole year\'s Acelepryn Xtra for this lawn.' };
@@ -91,11 +91,10 @@ module.exports = {
   'Halo 75WDG Select': halosulfuron('Kyllinga spots, slows it only'),
   'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide': each(['Nutsedge'], [null, null, 13.5], { ...LAWN, unit: 'g', carrierGalPer1000: 1, note: 'The surfactant is already in it.' }),
   'Torocity Herbicide': [
-    ...never(['St. Augustine'], ['lawn'], 'Not on St. Augustine lawns.'),
-    ...each(['Weed spots on grass the label lists'], [null, null, 0.083], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 1, way: 'spots', warn: 'Spots only. Not on St. Augustine, Bermuda or Zoysia.' }),
+    ...each(['Weed spots on grass the label lists'], [null, null, 0.083], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 1, way: 'spots', warn: 'Spots only.' }),
   ],
-  'Drive XLR8 Herbicide Crabgrass Killer': inFlowZone(['Crabgrass'], [null, null, 2.9], { ...HOME_LAWN, warn: 'Bermuda and Zoysia only. Not on St. Augustine or Bahia.', note: 'Add methylated seed oil, 0.55 fl oz per 1,000 sq ft.' }),
-  'LESCO Three-Way Selective Herbicide': inFlowZone(['Broadleaf weeds'], [2.2, 2.6, 3], { ...HOME_LAWN, warn: 'Bermuda, Zoysia and Bahia only. Not on St. Augustine. Stop at 90°F.' }),
+  'Drive XLR8 Herbicide Crabgrass Killer': inFlowZone(['Crabgrass'], [null, null, 2.9], { ...HOME_LAWN, note: 'Add methylated seed oil, 0.55 fl oz per 1,000 sq ft.' }),
+  'LESCO Three-Way Selective Herbicide': inFlowZone(['Broadleaf weeds'], [2.2, 2.6, 3], { ...HOME_LAWN, warn: 'Stop at 90°F.' }),
   'LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide': stonewall,
   'LESCO Stonewall 4L Herbicide': stonewall,
   'SpeedZone Southern': inFlowZone(['Broadleaf weeds'], [1.4, 2.2, 3], SOUTHERN),

@@ -471,31 +471,31 @@ describe('the Dispatch weather chip', () => {
   const chip = (products, pops, isToday = true) => weatherIssue(check(products, pops), isToday);
 
   test('the chip names the caution, its level and the product, and is never a hold', () => {
-    expect(chip([talak], [85, 0])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 2 PM' });
-    expect(chip([talak], [65, 0])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 2 PM' });
-    expect(chip([alpine], [0, 85])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning' });
-    expect(chip([alpine], [0, 65])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain caution' });
-    expect(chip([sedgehammer], [0, 0, 95])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning' });
-    expect(chip([sedgehammer], [0, 0, 70])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain caution' });
-    expect(chip([celsius], [0, 85, 0])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning' });
+    expect(chip([talak], [85, 0])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain very likely 2 PM', words: '85% chance of rain at 2 PM. No spraying during rain.' });
+    expect(chip([talak], [65, 0])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain likely 2 PM' });
+    expect(chip([alpine], [0, 85])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain warning' });
+    expect(chip([alpine], [0, 65])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain caution' });
+    expect(chip([sedgehammer], [0, 0, 95])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain warning' });
+    expect(chip([sedgehammer], [0, 0, 70])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain caution' });
+    expect(chip([celsius], [0, 85, 0])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain warning' });
     // The product goes on the chip, and a Warning beats an earlier product's caution.
     const names = new Map([['t', 'Atticus Talak 7.9 F'], ['s', 'Sedgehammer Plus']]);
     // Talak: 65% at the start (a caution); Sedgehammer: 85% at 5 pm, inside its 4 h (a Warning).
-    expect(weatherIssue(check([talak, sedgehammer], [65, 0, 0, 85]), true, names)).toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Sedgehammer Plus' });
+    expect(weatherIssue(check([talak, sedgehammer], [65, 0, 0, 85]), true, names)).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain warning · Sedgehammer Plus' });
     const windy = { ...catalogOnly, max_wind_mph: 10 };
     const hot = { ...celsius, max_temp_f: 95 };
     expect(weatherIssue(buildSprayCheck({ products: [windy], hourly: hours([0, 0, 0], { windMph: 14 }), now: NOW, rainRules: rulesOn([windy], PEST) }), true))
-      .toEqual({ kind: 'weather', status: 'caution', label: 'Wind caution' });
+      .toMatchObject({ kind: 'weather', status: 'caution', label: 'Wind caution' });
     expect(weatherIssue(buildSprayCheck({ products: [windy], hourly: hours([0, 0, 0], { windMph: 14 }), now: NOW, rainRules: rulesOn([windy], PEST) }), true, new Map([['c', 'Celsius WG']])))
-      .toEqual({ kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG' });
+      .toMatchObject({ kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG' });
     expect(weatherIssue(buildSprayCheck({ products: [hot], hourly: hours([0, 0, 0], { temperatureF: 97 }), now: NOW, rainRules: rulesOn([hot], PEST) }), true))
-      .toEqual({ kind: 'weather', status: 'caution', label: 'Temperature caution' });
+      .toMatchObject({ kind: 'weather', status: 'caution', label: 'Temperature caution' });
     expect(chip([talak, alpine], [10, 10])).toBeNull();
   });
 
   test('a caution comes before "Weather unknown" (a missing forecast), and other days say nothing', () => {
     // Talak has no start-hour reading (unknown); Sedgehammer's rain is still said.
-    expect(chip([talak, sedgehammer], [null, 0, 70])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain caution' });
+    expect(chip([talak, sedgehammer], [null, 0, 70])).toMatchObject({ kind: 'weather', status: 'caution', label: 'Rain caution' });
     expect(chip([talak], [null])).toEqual({ kind: 'weather', status: 'unknown', label: 'Weather unknown' });
     expect(chip([talak], [null], false)).toBeNull();
   });

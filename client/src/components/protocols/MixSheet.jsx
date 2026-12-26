@@ -140,9 +140,25 @@ function ReportRate({ product }) {
   return <Button className="w-full" loading={state === "sending"} onClick={send}>Report</Button>;
 }
 
-function ProductMix({ product, lines, ...sizes }) {
+// On a visit, this lawn's grass; off one, every grass the product stays off and what to mind on the others.
+const GRASS_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia", carpetgrass: "carpetgrass" };
+function grassLines({ grassNotes }, lines, lawnGrass) {
+  if (!grassNotes || (lines.length && !lines.includes("lawn"))) return [];
+  if (lawnGrass) return [grassNotes[lawnGrass]?.text].filter(Boolean);
+  const all = Object.entries(grassNotes);
+  const off = all.filter(([, note]) => note.stop).map(([grass]) => GRASS_NAMES[grass]);
+  return [off.length > 0 && `Not on ${off.join(", ").replace(/, ([^,]+)$/, " or $1")}.`, ...all.map(([, note]) => !note.stop && note.text)].filter(Boolean);
+}
+
+// "Zoysia patch" is not for a Bermuda lawn.
+function forThisLawn(siteLabel, lawnGrass) {
+  const named = Object.keys(GRASS_NAMES).filter((grass) => (siteLabel || "").includes(GRASS_NAMES[grass]));
+  return !lawnGrass || !named.length || named.includes(lawnGrass);
+}
+
+function ProductMix({ product, lines, lawnGrass, ...sizes }) {
   const [picked, setPicked] = useState("");
-  const uses = usesOf(product);
+  const uses = usesOf(product).filter(({ siteLabel }) => forThisLawn(siteLabel, lawnGrass));
   const use = uses.find(({ site }) => site === picked) || firstUse(uses, lines);
   const links = <ProductLinks key="links" product={product} />;
   if (!uses.length) return <>
@@ -155,6 +171,7 @@ function ProductMix({ product, lines, ...sizes }) {
       {!use && <option value="">Use</option>}
       {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
     </Select>}
+    {grassLines(product, lines, lawnGrass).map((text) => <div key={text} role="alert" className="text-14 text-alert-fg">{text}</div>)}
     {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} lines={lines} {...sizes} />
       : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
@@ -190,8 +207,8 @@ function useMix(asked, visit) {
   return { products: products.data?.filter(({ notUsed }) => !notUsed), rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
-/** `lawnSqft`: the visit's own lawn. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, onClose }) {
+/** `lawnSqft` and `lawnGrass`: the visit's own lawn. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, lawnGrass, onClose }) {
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
   const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
@@ -202,7 +219,7 @@ export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, on
       {!products && !failed && <ActionFeedback>Loading</ActionFeedback>}
       {products && <ProductSearch products={products} lines={lines} value={productId} onPick={setProductId} />}
       {product && <React.Fragment key={product.id}>
-        <ProductMix product={product} lines={lines} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
+        <ProductMix product={product} lines={lines} lawnGrass={lawnGrass} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
         <MixWith product={product} products={products} lines={lines} rules={rules} />
       </React.Fragment>}
       {guides && <MixGuides guides={guides} plants={!lines.length || lines.includes("tree_shrub")} />}

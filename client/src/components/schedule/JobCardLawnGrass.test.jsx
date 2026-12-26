@@ -85,7 +85,7 @@ describe("job card grass type and lawn size", () => {
   it("Bahia says why the plan is empty, and Change is the way out", async () => {
     const { sent } = setup(BAHIA);
     expect(screen.getByText("No lawn program for Bahia")).toBeInTheDocument();
-    expect(screen.getByText("Celsius and Blindside aren't labeled for Bahia. Enter the actual work.")).toBeInTheDocument();
+    expect(screen.getByText("Enter the actual work.")).toBeInTheDocument();
     tap("Change");
     tap("Bermuda");
     tap("Save");

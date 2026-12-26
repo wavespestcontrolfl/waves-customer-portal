@@ -66,7 +66,7 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
 }
 
 function boxText({ state, title, grassLabel, lawnSqft }, officeSize) {
-  if (state === "no_program") return [title, "Celsius and Blindside aren't labeled for Bahia. Enter the actual work."];
+  if (state === "no_program") return [title, "Enter the actual work."];
   if (state === "saved") return [`${grassLabel} · ${lawnSqft.toLocaleString("en-US")} sq ft`, null];
   return [title, `The lawn plan needs it for the mix amounts.${officeSize ? " The office adds the lawn size." : ""}`];
 }

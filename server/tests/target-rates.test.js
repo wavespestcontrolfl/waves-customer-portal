@@ -64,7 +64,7 @@ test('the 25 answers give the amounts on the owner\'s sheet, starting on medium'
 });
 
 test('a target the label leaves out says so and has no rate; Bora-Care is its share of the finished tank', () => {
-  for (const [name, site] of [['Torque SC', 'Home lawns'], ['Torocity Herbicide', 'St. Augustine'], ['Medallion SC', 'Large patch'], ['Vendetta Plus', 'American roaches']]) {
+  for (const [name, site] of [['Torque SC', 'Home lawns'], ['Medallion SC', 'Large patch'], ['Vendetta Plus', 'American roaches']]) {
     expect(usesOf(name)[site].warn).toBeTruthy();
     expect(usesOf(name)[site].defaultRate).toBeUndefined();
   }

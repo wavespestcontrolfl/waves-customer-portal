@@ -238,6 +238,28 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
     unknownGrassMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
   }),
+  // EPA 10404-43: only dormant St. Augustine in Texas, Louisiana and Mississippi.
+  Object.freeze({
+    key: 'three_way',
+    shortName: 'Three-Way',
+    pattern: 'three[^a-z0-9]*way\\b',
+    restrictOn: Object.freeze(['st_augustine']),
+    cautionOn: Object.freeze([]),
+    restrictedMessage: 'Three-Way: NOT labeled for St. Augustine in Florida. Do not spray on a St. Augustine lawn.',
+    cautionMessage: '',
+    unknownGrassMessage: 'Check grass first: Three-Way is NOT for St. Augustine lawns in Florida.',
+  }),
+  // EPA 91234-309: Fusilade II's active ingredient, with no turf use beside the grasses Waves treats.
+  Object.freeze({
+    key: 'vendra_ii',
+    shortName: 'Vendra II',
+    pattern: '\\bvendra\\b',
+    restrictOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
+    cautionOn: Object.freeze([]),
+    restrictedMessage: 'Vendra II (fluazifop): kills or injures St. Augustine, Bermuda, Zoysia, and Bahia. Keep it off lawns.',
+    cautionMessage: '',
+    unknownGrassMessage: 'Vendra II (fluazifop): kills or injures St. Augustine, Bermuda, Zoysia, and Bahia. Keep it off lawns.',
+  }),
   // EPA 91234-75 pages 36-41: St. Augustine on sod farms only; bermuda and zoysia are injured.
   Object.freeze({
     key: 'torocity',
