@@ -2,6 +2,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'equipment-authorization-test
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/equipment-charts', () => ({ equipmentCharts: jest.fn(async () => ({ buckets: [] })) }));
 jest.mock('../services/equipment-maintenance', () => ({
   getFleetOverview: jest.fn(),
   costOfOwnership: jest.fn(),
@@ -27,6 +28,7 @@ const financialRoutes = [
   ['POST', '/equipment/job-costs', 201],
   ['POST', '/equipment/job-costs/auto-calculate/service-example', 201],
   ['GET', '/equipment/dashboard', 200],
+  ['GET', '/equipment-maintenance/charts', 200],
   ['GET', '/equipment-maintenance/analytics/costs', 200],
   ['GET', '/equipment-maintenance/analytics/reliability', 200],
   ['GET', '/equipment-maintenance/mileage/summary', 200],

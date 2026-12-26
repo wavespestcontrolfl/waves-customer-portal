@@ -1,20 +1,14 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  AgingBar,
-  ChartCard,
   fmtInt,
   fmtMoneyCompact,
   fmtMonth,
 } from "../../../../components/dashboard/charts";
-import { formatETDateOnly } from "../../../../lib/timezone";
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import BillingHealthPanel from "../BillingHealthPanel";
-import CashRunwayCard from "../CashRunwayCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
-import Verdict from "../Verdict";
-import { agingVerdict } from "../scorecard-metrics";
 
 // Two separate facts: work customers already paid for, and invoices nobody sent.
 function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
@@ -34,6 +28,14 @@ function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
       />
     </>
   );
+}
+
+// Owner only: another admin gets a 403 and no tile. The forecast itself is in Banking.
+function MonthsOfCashTile({ forecast }) {
+  if (!forecast) return null;
+  const { months_of_cash: cash } = forecast;
+  const months = (value) => (value == null ? "—" : value.toFixed(1));
+  return <KpiTile label="Months of Cash" value={months(cash?.months)} sub={cash ? cash.with_hire != null && `${months(cash.with_hire)} with the planned hire` : "balances not fully known"} />;
 }
 
 const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
@@ -86,22 +88,20 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
   );
 }
 
-// CASH: are we collecting what we earned? Collections, AR aging, and the autopay machinery that turns MRR into money.
+// CASH: are we collecting what we earned? Collections, and the autopay machinery that turns MRR into money. Late money is in
+// Invoices, and the cash forecast is in Banking.
 export default function CashSection({
   kpis,
   kpisLoading,
   kpisError,
   kpiTargets,
   kpiHistory,
-  aging,
   billing,
   buyerView,
   cashForecast,
-  cashForecastForbidden = false,
   pending = {},
   onRetry,
 }) {
-  const through = cashForecast?.window_end;
   return (
     <DashboardSection id="cash" title="Cash">
       <div className="mb-4 md:mb-5">
@@ -110,34 +110,11 @@ export default function CashSection({
             <>
               <CollectionTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
               <PrepaidAndDraftTiles staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
+              <MonthsOfCashTile forecast={cashForecast} />
             </>
           )}
         </KpiStrip>
       </div>
-
-      {/* Owner only: another admin gets a 403 and no card. */}
-      {!cashForecastForbidden && (
-        <ChartCard
-          title="Cash forecast & runway"
-          sub={through && `13 weeks, through ${formatETDateOnly(through, { month: "short", day: "numeric" })}`}
-          className="mb-4 md:mb-5"
-        >
-          <DashboardFeed value={cashForecast} pending={pending.cashForecast} label="cash forecast" onRetry={onRetry}>
-            <CashRunwayCard data={cashForecast} />
-          </DashboardFeed>
-        </ChartCard>
-      )}
-
-      <ChartCard
-        title="Accounts receivable aging"
-        sub={aging?.invoice_count != null && `${aging.invoice_count} open invoices`}
-        className="mb-4 md:mb-5"
-      >
-        <DashboardFeed value={aging} pending={pending.aging} label="accounts receivable" onRetry={onRetry}>
-          <AgingBar aging={aging?.aging} totalOutstanding={aging?.total_outstanding} totalOverdue={aging?.total_overdue} />
-        </DashboardFeed>
-        <Verdict verdict={agingVerdict(aging)} />
-      </ChartCard>
 
       <FoldCard
         title="Billing health"

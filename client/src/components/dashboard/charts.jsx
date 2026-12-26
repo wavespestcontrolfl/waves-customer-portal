@@ -23,7 +23,6 @@ import {
   CHART_ALERT,
   CHART_PRIMARY,
   CHART_SUCCESS,
-  CHART_WARN,
   CHART_TICK_STYLE,
   CHART_TOOLTIP_STYLE,
   fmtMoney,
@@ -36,7 +35,6 @@ import {
   Sparkline,
 } from './chartPrimitives';
 import useIsMobile from '../../hooks/useIsMobile';
-import { AGING_LABELS } from '../../lib/aging-buckets';
 
 export {
   CHART_INK,
@@ -198,130 +196,6 @@ export function TrendLine({ data, dataKey, label, format, tickFormat = format, c
           />
         </LineChart>
       </ResponsiveContainer>
-    </div>
-  );
-}
-
-// ─── Review trend area (monthly Google-review count) ──────────────
-
-// `trend` is an array of { month:'YYYY-MM', label:'Jul 2025', count, avgRating }.
-// Reviews are a positive metric, so the area is filled with CHART_SUCCESS like
-// the revenue trend. X-axis = the short month (e.g. 'Jul'), Y = monthly count.
-export function ReviewTrendChart({ trend = [], height = 240 }) {
-  if (!trend.length) return <EmptyState>No reviews yet</EmptyState>;
-  const data = trend.map((t) => ({
-    // Strip 'Jul 2025' → 'Jul'; fall back to the label or month key as-is.
-    month: (t.label || t.month || '').split(' ')[0] || t.month,
-    count: Number(t.count) || 0,
-    avgRating: t.avgRating ?? null,
-  }));
-  return (
-    <div role="img" aria-label="Reviews by month" style={{ height }}>
-      <ResponsiveContainer
-        width="100%"
-        height="100%"
-        minWidth={0}
-        initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-      >
-        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
-          <defs>
-            <linearGradient id="review-count" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={CHART_SUCCESS} stopOpacity={0.28} />
-              <stop offset="100%" stopColor={CHART_SUCCESS} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
-          <XAxis
-            dataKey="month"
-            tick={CHART_TICK_STYLE}
-            tickLine={false}
-            tickMargin={8}
-            axisLine={{ stroke: CHART_GRID }}
-          />
-          <YAxis
-            tick={CHART_TICK_STYLE}
-            allowDecimals={false}
-            tickLine={false}
-            axisLine={false}
-            width={32}
-          />
-          <Tooltip
-            contentStyle={CHART_TOOLTIP_STYLE}
-            formatter={(v, _name, p) => {
-              const r = p?.payload?.avgRating;
-              return [r != null ? `${v} reviews · ${r}★` : `${v} reviews`, 'Reviews'];
-            }}
-          />
-          <Area
-            type="monotone"
-            dataKey="count"
-            stroke={CHART_SUCCESS}
-            strokeWidth={1.75}
-            fill="url(#review-count)"
-            isAnimationActive={false}
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-// ─── Service mix ──────────────────────────────────────────────────
-
-// `mix` is an array of { category, service_count, pct_of_total }.
-export function ServiceMixBars({ mix = [] }) {
-  if (!mix.length) return <EmptyState>No completed services this period</EmptyState>;
-  return (
-    <ul className="m-0 list-none space-y-3 p-0">
-      {mix.map((m) => (
-        <BarRow as="li" key={m.category} label={m.category} value={`${fmtInt(m.service_count)} · ${m.pct_of_total}%`} share={m.pct_of_total} />
-      ))}
-    </ul>
-  );
-}
-
-// ─── AR aging stacked bar ─────────────────────────────────────────
-
-// Open invoices by age, green for current to red for the oldest, which are the hardest to collect.
-const agingTone = (redPct) => `color-mix(in srgb, ${CHART_ALERT} ${redPct}%, ${CHART_WARN})`;
-const AGING_FILLS = { current: CHART_SUCCESS, days_30: CHART_PRIMARY, days_60: CHART_WARN, days_90: agingTone(50), over_90: CHART_ALERT };
-
-export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
-  const buckets = AGING_LABELS.map(([key, label]) => ({ key, label, fill: AGING_FILLS[key], amount: aging[key] || 0 }));
-  const total = buckets.reduce((sum, b) => sum + b.amount, 0);
-  if (total === 0) return <EmptyState>No outstanding invoices</EmptyState>;
-  return (
-    <div className="text-14 text-ink-secondary">
-      <div className="mb-3 flex items-baseline justify-between gap-3">
-        <div>
-          <div className="u-nums text-22 font-medium text-zinc-900">{fmtMoney(totalOutstanding ?? total)}</div>
-          <div className="mt-1">Outstanding</div>
-        </div>
-        {totalOverdue > 0 && (
-          <div className="text-right">
-            <div className="u-nums text-22 font-medium text-alert-fg">{fmtMoney(totalOverdue)}</div>
-            <div className="mt-1">Overdue</div>
-          </div>
-        )}
-      </div>
-      <div className="waves-progress-track flex h-3 overflow-hidden">
-        {buckets.map((b) => b.amount > 0 && (
-          <div key={b.key} style={{ width: `${(b.amount / total) * 100}%`, background: b.fill }} />
-        ))}
-      </div>
-      <ul className="m-0 mt-4 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-5">
-        {buckets.map((b) => (
-          <li key={b.key} className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.fill }} />
-              <span className="whitespace-nowrap">{b.label}</span>
-            </div>
-            <div className={cn('u-nums mt-1 font-medium', b.key === 'over_90' && b.amount > 0 ? 'text-alert-fg' : 'text-zinc-900')}>
-              {fmtMoneyCompact(b.amount)}
-            </div>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

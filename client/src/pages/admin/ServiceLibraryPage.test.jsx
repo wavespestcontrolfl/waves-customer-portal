@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
@@ -72,10 +72,11 @@ function LocationProbe() {
   return <output data-testid="location-search">{location.search}</output>;
 }
 
-function renderServices(entry = "/admin/service-library") {
+function renderServices(entry = "/admin/service-library", role) {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
+        <Route element={<Outlet context={{ user: { role } }} />}>
         <Route
           path="/admin/service-library"
           element={(
@@ -85,6 +86,7 @@ function renderServices(entry = "/admin/service-library") {
             </>
           )}
         />
+        </Route>
       </Routes>
     </MemoryRouter>,
   );
@@ -101,6 +103,25 @@ describe("ServiceLibraryPage hub", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("shows the office the charts, how the second service came in and who has pest control alone", async () => {
+    const lines = [{ line: "Pest Control", revenue: 5000, visits: 40, costed: 40, margin: 52 }];
+    const more = { months: [{ month: "2026-12-01", today: true, customers: 100, withMore: 34 }], sources: { app: 2, office: 31 }, pestOnly: [{ id: "c1", firstName: "Sample", lastName: "Customer", city: "Parrish" }], pestOnlyTotal: 66 };
+    fetch.mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => (String(url).includes("/charts") ? { unit: "month", buckets: [], lines, more, zips: [] } : { services: [] }) }));
+    renderServices("/admin/service-library?tab=dashboard", "admin");
+    expect(await screen.findByText("Pest control keeps the most of each dollar")).toBeInTheDocument();
+    expect(screen.getByText("34% of customers have 2 or more services")).toBeInTheDocument();
+    expect(screen.getByText("How the second service came in")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Pest-only customers (66)"));
+    expect(screen.getByRole("link", { name: /Sample Customer/ })).toHaveAttribute("href", "/admin/customers?customerId=c1");
+  });
+
+  it("never offers or opens the money charts to a technician", async () => {
+    renderServices("/admin/service-library?tab=dashboard", "technician");
+    expect(await screen.findByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Dashboard" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/charts"))).toBe(false);
   });
 
   it.each([false, true])("saves only intentionally changed durations (edited: %s)", async (editDuration) => {

@@ -146,7 +146,7 @@ describe('equipment direct sections and hidden views', () => {
     await screen.findByText('1 needs work');
     const nav = screen.getByRole('navigation', { name: 'Equipment section' });
     const buttons = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent.trim());
-    expect(buttons).toEqual(['Assets', 'Maintenance', 'Calibrations']);
+    expect(buttons).toEqual(['Assets', 'Maintenance', 'Calibrations', 'Dashboard']);
     expect(screen.getByRole('button', { name: 'Maintenance' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('tablist', { name: /Maintenance views/ })).not.toBeInTheDocument();
   });

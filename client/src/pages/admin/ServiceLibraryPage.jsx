@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
@@ -24,6 +24,7 @@ import { changedFields, keepEdits } from "../../lib/formChanges";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { DiscountsSection } from "./DiscountsTabs";
 import CatalogTab from "./service-library/CatalogTab";
+import ServicesDashboard from "./service-library/ServicesDashboard";
 import {
   billingLabel,
   categoryLabel,
@@ -48,6 +49,7 @@ const TABS = [
   { key: "mixing", label: "Mixing" },
   { key: "discounts", label: "Discounts" },
 ];
+const OFFICE_TABS = [...TABS, { key: "dashboard", label: "Dashboard" }]; // money, so never a technician's
 // The second row under Mixing. Each screen keeps its own ?tab= value.
 const MIXING_VIEWS = [
   { key: "mixing", label: "Calculator" },
@@ -455,8 +457,9 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
 }
 
 // Old links read ?tab=protocols&protocolTab=<screen>. A screen that is gone opens Mixing.
-function tabFromUrl(params) {
+function tabFromUrl(params, office) {
   const tab = params.get("tab");
+  if (tab === "dashboard") return office ? tab : "catalog";
   if (tab === "protocols") {
     const screen = params.get("protocolTab");
     return Object.hasOwn(TREATMENT_SCREENS, screen) ? screen : "mixing";
@@ -466,7 +469,7 @@ function tabFromUrl(params) {
 
 // A move that stays on the Catalog tab keeps the open form: useOpenService asks about it, and
 // holds the service on screen until the answer.
-const staysOnCatalog = (url) => tabFromUrl(url.searchParams) === "catalog";
+const staysOnCatalog = (url) => tabFromUrl(url.searchParams, true) === "catalog";
 
 function ownValue(record, key) {
   return Object.hasOwn(record, key) ? record[key] : null;
@@ -764,7 +767,8 @@ export default function ServiceLibraryPage() {
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = tabFromUrl(searchParams);
+  const office = useOutletContext()?.user?.role === "admin";
+  const tab = tabFromUrl(searchParams, office);
   const isMixing = Object.hasOwn(TREATMENT_SCREENS, tab);
   const opened = useOpenService();
   const openedDiscount = useOpenService("discount");
@@ -808,7 +812,8 @@ export default function ServiceLibraryPage() {
         variant="workspace"
         title="Services"
         icon={Library}
-        sections={TABS}
+        sections={office ? OFFICE_TABS : TABS}
+        navGridClassName={office ? "grid-cols-4" : undefined}
         activeKey={isMixing ? "mixing" : tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
@@ -827,6 +832,7 @@ export default function ServiceLibraryPage() {
 
       <ServiceSecondaryPanes tab={tab} opened={openedRule} saving={saving} setSaving={setSaving} onNotice={showToast} />
       {tab === "catalog" && <CatalogTab opened={opened} saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
+      {tab === "dashboard" && <ServicesDashboard />}
       {tab === "discounts" && <DiscountsSection opened={openedDiscount} saving={saving} setSaving={setSaving} onNotice={showToast} />}
     </UiSurface>
   );

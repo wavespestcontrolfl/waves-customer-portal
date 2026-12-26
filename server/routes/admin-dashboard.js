@@ -6,6 +6,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, formatETDateWithYear, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
+const { sendCharts } = require('../services/chart-window');
 const featureGates = require('../config/feature-gates');
 const { applyAssignable, normalizeWorkDays } = require('../services/technician-eligibility');
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
@@ -1110,6 +1111,9 @@ router.get('/kpi-history', dashboardCache, async (req, res, next) => {
     res.json(await getKpiHistory(req.query.days));
   } catch (err) { next(err); }
 });
+
+// GET /api/admin/dashboard/charts?period=6m: the first three charts of the Business tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/business-charts').businessCharts(period)));
 
 // GET /api/admin/dashboard/office-cost-per-stop?months=12
 // Office cost per stop from the stored monthly snapshots (services/monthly-financial-snapshot.js,

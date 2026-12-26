@@ -24,8 +24,8 @@ function topZips(rows) {
   return [...sorted.slice(0, TOP_ZIPS), other];
 }
 
-async function computeProfitByZip({ conn = db, now = new Date() } = {}) {
-  const window = { from: etDateString(addETDays(now, -364)), to: etDateString(now) };
+/** The last 12 months, or the ET days of `window` ({ from, to }). */
+async function computeProfitByZip({ conn = db, now = new Date(), window = { from: etDateString(addETDays(now, -364)), to: etDateString(now) } } = {}) {
   const [money, visits, members] = await Promise.all([
     conn('service_records as sr').join('customers as c', 'c.id', 'sr.customer_id')
       .where('sr.status', 'completed').whereBetween('sr.service_date', [window.from, window.to])

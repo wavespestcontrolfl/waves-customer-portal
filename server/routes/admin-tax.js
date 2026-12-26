@@ -1435,6 +1435,9 @@ router.get('/revenue/quarterly-estimate', async (req, res, next) => {
 // P&L REPORTING
 // ═══════════════════════════════════════════════════════════════
 
+// The two charts of the overview
+router.get('/charts', sendCharts('6m', (period) => require('../services/tax-charts').taxCharts(period)));
+
 router.get('/pnl', async (req, res, next) => {
   try {
     const { period = 'mtd', start_date, end_date } = req.query;

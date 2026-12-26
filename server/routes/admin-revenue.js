@@ -35,7 +35,7 @@ function getPeriodDates(period, dateStr) {
 // Canonical classifier now lives in services/service-line.js (shared with the
 // revenue IB tools + the dashboard margin-by-line card); still re-exported at
 // the bottom of this module for the existing turf regression tests.
-const { classifyServiceLine } = require('../services/service-line');
+const { classifyServiceLine, serviceLineTotals } = require('../services/service-line');
 const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
 
 // GET /api/admin/revenue/overview
@@ -81,15 +81,7 @@ router.get('/overview', async (req, res, next) => {
     const custCount = await db('customers').where({ active: true }).whereNull('deleted_at').count('* as count').first();
 
     // By service line
-    const byLine = {};
-    services.forEach(s => {
-      const line = classifyServiceLine(s.service_type);
-      if (!byLine[line]) byLine[line] = { revenue: 0, cost: 0, services: 0, hours: 0 };
-      byLine[line].revenue += parseFloat(s.revenue || 0);
-      byLine[line].cost += parseFloat(s.total_job_cost || 0);
-      byLine[line].services++;
-      byLine[line].hours += parseFloat(s.labor_hours || 0);
-    });
+    const byLine = serviceLineTotals(services);
 
     // By tier
     const byTier = {};

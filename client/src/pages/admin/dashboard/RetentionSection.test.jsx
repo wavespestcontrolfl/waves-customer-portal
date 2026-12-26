@@ -11,13 +11,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const mount = (quality) => render(
   <MemoryRouter>
-    <RetentionSection kpis={{ retention: { pct: 97, lost: 2 }, momentum: null, quality }} reviewTrend={{ trend: [], total: 4, avgRating: 4.9 }} />
+    <RetentionSection kpis={{ retention: { pct: 97, lost: 2 }, momentum: null, quality }} />
   </MemoryRouter>,
 );
 
 it("names the rating share for what it counts, never NPS, and shows nothing without a rating", () => {
   mount({ ratedHighPct: 92, csatResponses: 150 });
-  expect(screen.getByText("Rated 8 to 10: 92% of 150")).toBeInTheDocument();
+  expect(screen.getByText("Rated 8 to 10").parentElement).toHaveTextContent("92%of 150 ratings after a visit");
   expect(screen.queryByText(/NPS/)).not.toBeInTheDocument();
   cleanup();
   mount({ ratedHighPct: null, csatResponses: 0 });
