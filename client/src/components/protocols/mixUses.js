@@ -45,13 +45,14 @@ export const hasRate = (use) => !use.chart && (sizeOf(use) !== "" || use.default
 export const counted = (number, unit) => `${number} ${Number(number) === 1 ? unit.replace(/s$/, "") : unit}`;
 
 const ACRE = 43560;
-/** A pest's rate per gallon, moved to stay inside the label's amount per acre once the area it covers is known. In mL. */
+/** A pest's rate per gallon, moved to stay inside the label's amount per acre for the area it covers. In mL. */
 export function acreMix({ defaultRate, perAcre }, gallons, covers) {
-  if (!(Number(gallons) > 0)) return {};
+  if (!(Number(gallons) > 0) || !(Number(covers) > 0)) return {};
   const label = defaultRate * Number(gallons);
   const acres = Number(covers) / ACRE;
-  const amount = acres > 0 ? Math.min(Math.max(label, perAcre.min * acres), perAcre.max * acres) : label;
-  return { formatted: `${Math.round(amount * 100) / 100} mL` };
+  const amount = Math.min(Math.max(label, perAcre.min * acres), perAcre.max * acres);
+  const limit = (amount < label && "Most the label allows per acre") || (amount > label && "Least the label allows per acre");
+  return { formatted: `${Math.round(amount * 100) / 100} mL`, ...(limit && { limit }) };
 }
 
 /** The amount, once every number it needs is there. */

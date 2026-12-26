@@ -112,7 +112,7 @@ const RECOGNITION = between(0.03, 0.045).map(({ label, ratePer1000 }) => ({ labe
 // Abamectin 0.15 EC, ornamentals only: 4 or 8 fl oz per 100 gallons by pest, and always 8 to 16 fl oz per acre, so the area covered sets the amount (no slider).
 const ML = 29.5735;
 const abamectin = (site, siteLabel, per100) => ({ site, siteLabel, serviceLines: ['tree_shrub'], basis: 'per_gallon', unit: 'mL', defaultRate: (per100 / 100) * ML, rateText: `${per100} fl oz per 100 gal`,
-  perAcre: { min: 8 * ML, max: 16 * ML }, note: 'Not for lawns.' });
+  perAcre: { min: 8 * ML, max: 16 * ML }, coversPerGallon: 150, note: 'Not for lawns. Test the coverage with water first.' }); // 600 sq ft in 4 gal, to be checked (owner 2026-12-26)
 // Armada 50 WDG (EPA 101563-142), weighed in grams, by disease, in 2 gal per 1,000 sq ft (owner 2026-12-26: grams in 4 gal over 2,000 sq ft).
 const armada = (site, siteLabel, ...inFourGallons) => {
   const steps = ['Low', 'Medium', 'High'].map((label, i) => ({ label, rate: Number((inFourGallons[i] / 2).toFixed(2)) }));

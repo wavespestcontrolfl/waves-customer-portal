@@ -46,6 +46,7 @@ test('Recognition is 1.70, 2.13 and 2.55 g in 4 gallons, high only for Group B w
   expect(groupB.defaultRate).toBe(weeds.steps[2].rate);
   const abamectin = calculatorUses('Quali-Pro Abamectin 0.15 EC', []);
   expect(abamectin.map((one) => [one.site, Number((one.defaultRate * 4).toFixed(2)), one.steps])).toEqual([['mites', 4.73, undefined], ['leafminers', 9.46, undefined], ['sucking', 9.46, undefined]]);
+  expect(abamectin.map((one) => one.coversPerGallon * 4)).toEqual([600, 600, 600]);
   expect(rates(calculatorUses('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', []))).toEqual([0.37, 0.55, 0.73]);
   expect(calculatorUses('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', [])[0]).toMatchObject({ unit: 'fl oz', way: 'lawn' });
 });

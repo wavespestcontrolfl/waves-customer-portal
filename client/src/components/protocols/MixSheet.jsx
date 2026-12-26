@@ -91,14 +91,15 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
   const way = sizes.way || use.way || "spots";
   const whole = either && way === "lawn";
   const water = whole ? lawnWater(sizes.sqft, carrier) : null;
-  const mix = use.perAcre ? acreMix(use, sizes.gallons, sizes.covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
+  const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
+  const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
   const spreader = size === "sqft" && product.spreader;
   const step = use.steps ? nearestStep(use.steps, Number(rate)) : -1;
   const slide = (to) => { setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
   return <>
     {either && <WayPicker way={way} onPick={(way) => onSizes({ way })} />}
     <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />
-    {use.perAcre && <NumberField label="Area covered (sq ft)" value={sizes.covers} onChange={(covers) => onSizes({ covers })} />}
+    {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
       {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
@@ -109,7 +110,7 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
         value={<output>{mix.formatted}</output>} />
       {spreader && <DialRows spreader={spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
-      {use.rateText && <OpenRow name="Rate" value={use.rateText} />}
+      {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
       {!use.rateText && hasRate(use) && <RateRow use={use} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
       {!whole && mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
       <OpenRow name={<ProductLinks product={product} />} />
@@ -189,7 +190,7 @@ function useMix(asked, visit) {
 export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, onClose }) {
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
-  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", covers: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
+  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
   const product = products?.find(({ id }) => id === productId);
   return (
     <InfoSheet title="Mix" layer={layer} onClose={onClose}>

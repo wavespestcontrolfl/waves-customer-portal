@@ -86,8 +86,8 @@ it("reads the dial within 3 percent of a rate on the chart, and says why there i
 
 it("keeps a per-acre product inside its label for the area covered", () => {
   const mites = { defaultRate: 1.18294, perAcre: { min: 236.588, max: 473.176 } };
-  expect(acreMix(mites, "4", "").formatted).toBe("4.73 mL");
+  expect(acreMix(mites, "4", "")).toEqual({});
   expect(acreMix(mites, "4", "600").formatted).toBe("4.73 mL");
   expect(acreMix(mites, "4", "2000").formatted).toBe("10.86 mL"); // 8 fl oz per acre
-  expect(acreMix(mites, "4", "300").formatted).toBe("3.26 mL"); // 16 fl oz per acre
+  expect(acreMix(mites, "4", "300")).toEqual({ formatted: "3.26 mL", limit: "Most the label allows per acre" }); // 16 fl oz
 });
