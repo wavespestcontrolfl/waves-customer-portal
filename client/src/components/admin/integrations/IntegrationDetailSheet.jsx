@@ -3,7 +3,7 @@ import React from "react";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   buttonStyles,
   Sheet,
   SheetBody,
@@ -232,7 +232,7 @@ export default function IntegrationDetailSheet({
                 <p className="truncate text-ui-caption text-ink-tertiary">{item.categoryLabel}</p>
               </div>
             </div>
-            <Button variant="ghost" onClick={onClose}>Close</Button>
+            <CloseButton onClick={onClose} />
           </SheetHeader>
 
           <SheetBody className="space-y-5">

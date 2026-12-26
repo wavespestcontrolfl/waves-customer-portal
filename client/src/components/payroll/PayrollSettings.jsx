@@ -203,7 +203,7 @@ export function W4HistoryDialog({ technician, onClose }) {
   }, [technician.id]);
 
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>W-4 history for {technician.name}</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>W-4 history for {technician.name}</DialogTitle></DialogHeader>
     <DialogBody>
       {error && <p role="alert" className="text-ui-caption text-alert-fg">{error}</p>}
       {!rows && !error && <p role="status">Loading…</p>}
@@ -221,7 +221,6 @@ export function W4HistoryDialog({ technician, onClose }) {
         </li>)}
       </ol>}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -483,7 +482,7 @@ const settingsFor = (settings, tech) => settings.filter(setting => !(setting.w2O
 function SettingsDialog({ technician, settings, onClose, onSaved }) {
   const [done, setDone] = useState(null);
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>Pay settings for {technician.name}</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>Pay settings for {technician.name}</DialogTitle></DialogHeader>
     <DialogBody>
       <div className="grid gap-4">
         {settingsFor(settings, technician).map(({ label, words, Editor }) => <div key={label} className="grid gap-1">
@@ -494,7 +493,6 @@ function SettingsDialog({ technician, settings, onClose, onSaved }) {
         </div>)}
       </div>
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 

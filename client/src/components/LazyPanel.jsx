@@ -4,7 +4,7 @@ import {
   isChunkError, isStaleChunkReloadPending, missingCodeIsNewVersion, staffTab, trackStaffImport,
 } from '../lib/staleChunkReload';
 import { PortalReloadPrompt, useBrowserOffline, useNewerBuild } from './PortalUpdate';
-import { Button, Dialog, DialogBody, DialogFooter } from './ui';
+import { DialogTitle, DialogHeader, Dialog, DialogBody } from './ui';
 
 // React.lazy for a part of a staff page: a tab, a panel, a sheet. A route's
 // page uses App.jsx's lazyWithRetry. When the live build no longer serves the
@@ -17,7 +17,7 @@ import { Button, Dialog, DialogBody, DialogFooter } from './ui';
 // `dialog`: the name of the dialog that a part draws itself, such as Today's
 // job card. Its prompt then shows in a dialog of that name. In the part's
 // place, the prompt would sit where the part is in the page, out of view and
-// with no way to close it. The dialog's Close calls the part's own `onClose`
+// with no way to close it. The dialog's X calls the part's own `onClose`
 // and never reloads.
 export function lazyPanel(factory, { dialog } = {}) {
   const Missing = dialog ? missingPanelDialog(dialog) : MissingPanelCode;
@@ -45,12 +45,10 @@ function missingPanelDialog(name) {
   return function MissingPanelDialog({ onClose }) {
     return (
       <Dialog open onClose={onClose} size="sm" aria-label={name}>
+        <DialogHeader onClose={onClose}><DialogTitle>{name}</DialogTitle></DialogHeader>
         <DialogBody>
           <MissingPanelCode />
         </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button>
-        </DialogFooter>
       </Dialog>
     );
   };

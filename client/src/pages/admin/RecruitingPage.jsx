@@ -554,7 +554,7 @@ function StageChangeDialog({
 }) {
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose} layer={130} size="lg">
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={busy}>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
       <DialogBody>
@@ -599,26 +599,14 @@ function StageChangeDialog({
           )
         )}
       </DialogBody>
-      <DialogFooter>
-        {sendResult ? (
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            Close
+      {!sendResult && (
+        <DialogFooter>
+          <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button size="sm" onClick={onConfirm} disabled={busy || previewLoading || !preview || stale}>
+            {busy ? "Sending…" : "Confirm"}
           </Button>
-        ) : (
-          <>
-            <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={onConfirm}
-              disabled={busy || previewLoading || !preview || stale}
-            >
-              {busy ? "Sending…" : "Confirm"}
-            </Button>
-          </>
-        )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -1095,7 +1083,7 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
 
 // Every other stage in one row that slides sideways when it would wrap (the owner's button rule), the usual next
 // stage first. Rejected and Withdrawn are quiet; each stage opens its own confirm step.
-function StageActionFooter({ status, refreshError, offerPending, onStageButton, onClose }) {
+function StageActionFooter({ status, refreshError, offerPending, onStageButton }) {
   const isNext = ({ key }) => Number(key === NEXT_STAGE[status]);
   const moves = STATUS_TABS.filter(({ key }) => key !== status).sort((a, b) => isNext(b) - isNext(a));
   return (
@@ -1111,12 +1099,6 @@ function StageActionFooter({ status, refreshError, offerPending, onStageButton, 
           disabled: Boolean(refreshError) || (key === "offer" && offerPending),
         }))}
       />
-      {/* Wrapped: a phone gives each button directly in a dialog footer half the row, which would squeeze the slider. */}
-      <div className="shrink-0">
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </div>
     </DialogFooter>
   );
 }
@@ -1169,7 +1151,7 @@ function ApplicationDetailContent({
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>
           {contact.name || "Applicant"}, {roleLabel(detail.role)}
         </DialogTitle>
@@ -1235,7 +1217,7 @@ function ApplicationDetailContent({
         <StatusHistoryList history={detail.status_history} />
         <MessagesList history={detail.comms_history} replyMedia={replyMedia} />
       </DialogBody>
-      <StageActionFooter status={detail.status} refreshError={refreshError} offerPending={offerPending} onStageButton={onStageButton} onClose={onClose} />
+      <StageActionFooter status={detail.status} refreshError={refreshError} offerPending={offerPending} onStageButton={onStageButton} />
     </>
   );
 }

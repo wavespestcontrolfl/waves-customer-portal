@@ -4,7 +4,7 @@
 // total and Buy buys at exactly that (SentOrders.jsx shows how that went). Open goes to the store's own site and Bought marks its lines.
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
+import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
 import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
@@ -148,7 +148,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>{titled('Cart', totalText(lines))}</DialogTitle>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}

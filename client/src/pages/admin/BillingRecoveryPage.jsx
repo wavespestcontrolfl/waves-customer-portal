@@ -30,7 +30,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { MoneyHeader, MoneySectionCard, MoneySectionNav } from "../../components/admin/MoneyLayout";
 import { etDateString } from "../../lib/timezone";
 import {
-  ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
+  ActionFeedback, Badge, Button, CloseButton, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
@@ -406,7 +406,7 @@ function ActionNotice({ notice, onClose }) {
     <div className="money-notice">
       <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
       <div className={cn("mt-2", notice.invoiceId && "grid grid-cols-2 gap-2")}>
-        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
+        <CloseButton className="w-full" onClick={onClose} />
         {notice.invoiceId && (
           <Link
             to={`/admin/invoices?invoice=${encodeURIComponent(notice.invoiceId)}`}

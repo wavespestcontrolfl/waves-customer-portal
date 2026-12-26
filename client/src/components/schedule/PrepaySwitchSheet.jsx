@@ -33,7 +33,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../tech/fieldPortal';
-import { Button, useConfirmDialog } from '../ui';
+import { Button, CloseButton, useConfirmDialog } from '../ui';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { holdReloadWhileSending, registerReloadHold } from '../../lib/reloadHolds';
@@ -433,11 +433,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
               {busy === 'restore' ? 'Restoring\u2026' : 'Restore invoice'}
             </Button>
           )}
-          <Button density="touch" className="w-full !min-h-12" variant="ghost"
-            onClick={() => { onSaved?.(); onClose?.(); }}
-          >
-            Close
-          </Button>
+          <CloseButton density="touch" className="w-full !min-h-12" onClick={() => { onSaved?.(); onClose?.(); }} />
         </div>
       </Shell>
     );
@@ -470,7 +466,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
     return (
       <Shell>
         <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 12 }}>{loadError}</div>
-        <Button density="touch" className="w-full !min-h-12" variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton density="touch" className="w-full !min-h-12" onClick={onClose} />
       </Shell>
     );
   }
@@ -492,7 +488,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
           This visit {preview.blockReason || 'can’t be sold as an annual prepay'}.
         </div>
-        <Button density="touch" className="w-full !min-h-12" variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton density="touch" className="w-full !min-h-12" onClick={onClose} />
       </Shell>
     );
   }

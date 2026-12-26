@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
-import { Button, Sheet, SheetBody, SheetHeader } from "../../../components/ui";
+import { Button, CloseButton, Sheet, SheetBody, SheetHeader } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { LaneFigures, ModelName } from "./AgentFigures";
 import { shortWhen } from "./Metric";
@@ -98,7 +98,7 @@ export default function LaneDetailSheet({ lane, usage, costed, areaOf, changes, 
     <Sheet swipeToClose open onClose={onClose} width="sm" ariaLabel={`${lane.name} details`}>
       <SheetHeader className="gap-3">
         <h2 className="m-0 min-w-0 break-words text-18 font-semibold text-zinc-900">{lane.name}</h2>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
       <SheetBody className="flex flex-col gap-5">
         {lane.describe && <p className="m-0 text-14 text-ink-secondary">{lane.describe}</p>}

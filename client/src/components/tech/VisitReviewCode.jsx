@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Sheet, SheetBody, SheetHeader } from '../ui';
+import { Button, CloseButton, Sheet, SheetBody, SheetHeader } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import LinkCode from '../admin/LinkCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
@@ -57,7 +57,7 @@ export function TapPaidReviewCode({ visit, onClose }) {
   if (!url) return null;
   return (
     <Sheet open onClose={onClose} ariaLabel="Review code">
-      <SheetHeader><Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button></SheetHeader>
+      <SheetHeader><CloseButton className="ml-auto" onClick={onClose} /></SheetHeader>
       <SheetBody><ReviewCode visitId={visit.id} url={url} texting={texting} setTexting={setTexting} /></SheetBody>
     </Sheet>
   );

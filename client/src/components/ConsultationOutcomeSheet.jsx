@@ -12,6 +12,7 @@
 // loss is set only by the visit's no-show status. Both render read-only.
 // Everything here is internal — quote notes never reach the customer.
 
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useFieldPortalClass } from './tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -370,7 +371,7 @@ export default function ConsultationOutcomeSheet({
             <p {...st.title}>Consultation outcome</p>
             {customerName && <p {...st.name}>{customerName}</p>}
           </div>
-          <button type="button" onClick={onClose} disabled={saving} {...st.close}>Close</button>
+          <button type="button" onClick={onClose} disabled={saving} {...st.close} aria-label="Close"><X size={20} aria-hidden /></button>
         </div>
 
         <div {...st.body}>

@@ -344,9 +344,6 @@ export default function ScheduleBlockModal({
             </div>
 
             <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Close
-              </Button>
               <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !technicianId}>
                 {saving ? "Saving..." : "Block"}
               </Button>

@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, DialogBody, DialogFooter, DialogTitle } from './Dialog';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from './Dialog';
 
 afterEach(() => {
   cleanup();
@@ -219,5 +219,19 @@ describe('Dialog phone bottom space', () => {
   it('adds nothing to a footer used outside a dialog', () => {
     render(<DialogFooter><button type="button">Apply</button></DialogFooter>);
     expect(screen.getByRole('button', { name: 'Apply' }).closest('.ui-dialog-footer')).not.toHaveClass(PHONE_SAFE_BOTTOM);
+  });
+});
+
+describe('Dialog header X', () => {
+  it('closes the dialog, shows no word, and is off while the caller is busy', () => {
+    const onClose = vi.fn();
+    const view = (busy) => <Dialog open onClose={onClose}><DialogHeader onClose={onClose} closeDisabled={busy}><DialogTitle>Cart</DialogTitle></DialogHeader></Dialog>;
+    const { rerender } = render(view(false));
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(close).toHaveTextContent(/^$/);
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(view(true));
+    expect(close).toBeDisabled();
   });
 });

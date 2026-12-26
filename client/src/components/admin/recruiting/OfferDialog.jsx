@@ -621,22 +621,14 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
     const view = sentView(result, data);
     const sent = describeSend(result.comms, firstName, view.offer.status, view.byClock);
     return (
-      <>
-        <DialogBody>
-          <p className="text-14 text-zinc-800 mb-1">{sent.headline}</p>
-          {sent.lines.map((line) => (
-            <p key={line} className="text-14 text-zinc-600">
-              {line}
-            </p>
-          ))}
-        </DialogBody>
-        <DialogFooter>
-          {/* Off until the read after the send lands, so the card behind never shows the sent draft as open. */}
-          <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
-            Close
-          </Button>
-        </DialogFooter>
-      </>
+      <DialogBody>
+        <p className="text-14 text-zinc-800 mb-1">{sent.headline}</p>
+        {sent.lines.map((line) => (
+          <p key={line} className="text-14 text-zinc-600">
+            {line}
+          </p>
+        ))}
+      </DialogBody>
     );
   }
 
@@ -680,10 +672,6 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
             ownerActions && !locked && { key: "send", label: "Send", onClick: () => setConfirming(true), disabled: !canSend },
           ]}
         />
-        {/* Wrapped: a phone gives each button directly in a dialog footer half the row. */}
-        <div className="shrink-0">
-          <Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
-        </div>
       </DialogFooter>
       <ConfirmSend
         open={confirming}
@@ -708,7 +696,7 @@ export default function OfferDialog({ open, applicationId, contact, data, draft,
   const status = (draft || data?.current)?.status;
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose} layer={130} size="lg">
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={busy}>
         <DialogTitle>
           Offer: {name} {status === "draft" || !status ? <Badge>Draft</Badge> : null}
         </DialogTitle>

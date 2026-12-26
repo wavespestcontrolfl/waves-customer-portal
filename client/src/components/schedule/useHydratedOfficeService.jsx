@@ -8,7 +8,7 @@
 // itself, no request.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
-import { Button, Dialog, DialogBody, DialogFooter } from '../ui';
+import { Button, DialogHeader, Dialog, DialogBody, DialogFooter } from '../ui';
 
 /** True when this row needs the read: enabled and no office fields on it (`customerAskedTime` is set on every stamped row). */
 export function needsOfficeFields(service, enabled) {
@@ -70,13 +70,13 @@ export function useHydratedOfficeService(service, { enabled, block }) {
 function OfficeFieldsFailed({ onRetry, onClose }) {
   return (
     <Dialog open onClose={onClose} layer={1000} aria-label="Appointment could not be loaded">
+      <DialogHeader onClose={onClose} />
       <DialogBody>
         <div role="alert" className="space-y-2">
           <p className="text-ui-body">Could not load this appointment. You can try again.</p>
         </div>
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
         <Button onClick={onRetry}>Retry</Button>
       </DialogFooter>
     </Dialog>
