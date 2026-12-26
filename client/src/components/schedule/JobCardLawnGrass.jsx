@@ -91,7 +91,7 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
 
 function boxText({ state, title, grassType, grassLabel, cultivar, lawnSqft }, officeSize) {
   if (state === "no_program") return [title, "Enter the actual work."];
-  if (state === "saved") return [`${[grassLabel, grassType === "st_augustine" && cultivar].filter(Boolean).join(", ")} · ${lawnSqft.toLocaleString("en-US")} sq ft`, null];
+  if (state === "saved") return [`${[grassLabel, grassType === "st_augustine" && cultivar].filter(Boolean).join(", ")} · ${lawnSqft.toLocaleString("en-US")}\u00a0sq\u00a0ft`, null];
   return [title, `The lawn plan needs it for the mix amounts.${officeSize ? " The office adds the lawn size." : ""}`];
 }
 
@@ -153,8 +153,8 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
           ) : (
             <>
               {problem}
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" disabled={busy} onClick={() => setChanging(true)} style={action}>Change</button>
+              <div style={{ display: "flex", flexShrink: 0, gap: 8 }}>
+                <button type="button" disabled={busy} onClick={() => setChanging(true)} style={{ ...action, whiteSpace: "nowrap" }}>Change</button>
               </div>
             </>
           )}
