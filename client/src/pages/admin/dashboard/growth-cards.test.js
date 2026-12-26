@@ -18,19 +18,19 @@ const rows = (slide) => slide.rows.map((row) => [row.label, row.value]);
 describe("customers won", () => {
   it("ranks channels by profit, and says how many are too small to judge", () => {
     const { Profit, LTV } = customers(capAlloc);
-    expect(Profit).toMatchObject({ say: "Google Business leads", note: "1 channel under 5 customers left out" });
+    expect(Profit).toMatchObject({ say: "Google Business makes the most profit, $2,500", note: "1 channel under 5 customers left out" });
     expect(rows(Profit)).toEqual([["Google Business (25)", "$2,500"], ["Google Ads (9)", "$900"]]);
-    expect(LTV.say).toBe("$540 a paid customer, 8.6x the cost");
+    expect(LTV.say).toBe("A paid customer is worth $540, 8.6x the cost");
   });
 
   it("leads the costs with money that won nobody, and marks a cost that is not all recorded", () => {
     const { Cost } = customers(capAlloc);
-    expect(Cost.say).toBe("$63 to win a customer");
+    expect(Cost.say).toBe("It costs $63 to win a customer");
     expect(rows(Cost)).toEqual([["Facebook ads (0)", "$300 spent, none won"], ["Google Ads (9)", "$112"], ["Google Business (25)", "At least $4"]]);
   });
 
   it("counts every new customer, small channels included", () => {
-    expect(customers(capAlloc).New).toMatchObject({ say: "36 plan customers won" });
+    expect(customers(capAlloc).New).toMatchObject({ say: "Google Business won the most plan customers, 25 of 36" });
     expect(customers(capAlloc).New.rows).toHaveLength(3);
   });
 

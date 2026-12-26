@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import MonthlyDuesCards from "./MonthlyDuesCards";
 import BillingHealthPanel from "./BillingHealthPanel";
@@ -20,22 +20,31 @@ beforeEach(() => {
 afterEach(cleanup);
 const rowsText = () => screen.getAllByRole("listitem").map((row) => row.textContent);
 
+const none = { mrr: 0, count: 0 };
+const month = { month: "2026-11-01", label: "Nov ’26", startMrr: 1000, endMrr: 1030, net: 30, new: { mrr: 50, count: 1 }, reactivated: none, expansion: { mrr: 10, count: 2 }, contraction: { mrr: 5, count: 1 }, churned: { mrr: 25, count: 1 } };
+
 describe("MonthlyDuesCards", () => {
   it("shows the dues trend with its growth, and what moved them", () => {
     render(<MonthlyDuesCards mrrTrend={{ trend: [{ month: "2026-11", mrr: 1100, customers: 14 }], avg_growth_pct: 4 }} mrrBridge={{ months: [] }} />);
-    expect(screen.getByText("Monthly dues trend")).toBeInTheDocument();
-    expect(screen.getByText("↑ 4% avg monthly growth · last 12 months")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues grow 4% a month on average")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues trend · last 12 months")).toBeInTheDocument();
     expect(screen.getByText("Monthly dues movement")).toBeInTheDocument();
     expect(screen.getByText("No recurring-plan movement yet")).toBeInTheDocument();
+  });
+
+  it("opens on the newest month, and its headline follows the month picked", () => {
+    const newest = { ...month, month: "2026-12-01", label: "Dec ’26", net: -12 };
+    render(<MonthlyDuesCards mrrBridge={{ months: [month, newest] }} />);
+    expect(screen.getByText("Dues are down $12 a month in Dec ’26")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Nov ’26", hidden: true }));
+    expect(screen.getByText("Dues are up $30 a month in Nov ’26")).toBeInTheDocument();
+    expect(screen.queryByText(/in Dec ’26/)).not.toBeInTheDocument();
   });
 });
 
 describe("MrrBridgeCard", () => {
-  const none = { mrr: 0, count: 0 };
-  const month = { month: "2026-11-01", label: "Nov ’26", startMrr: 1000, endMrr: 1030, net: 30, new: { mrr: 50, count: 1 }, reactivated: none, expansion: { mrr: 10, count: 2 }, contraction: { mrr: 5, count: 1 }, churned: { mrr: 25, count: 1 } };
-
   it("walks from start to end with a sign on every movement", () => {
-    render(<MrrBridgeCard bridge={{ months: [month], snapshotStart: "2026-06-01" }} />);
+    render(<MrrBridgeCard bridge={{ months: [month] }} month={month} />);
     expect(rowsText()).toEqual([
       "Start$1,000", "New customers (1)+$50", "Reactivated$0", "Expansion (2)+$10", "Contraction (1)−$5", "Churned (1)−$25", "End$1,030",
     ]);
@@ -43,7 +52,8 @@ describe("MrrBridgeCard", () => {
   });
 
   it("says a month without customer snapshots is approximate, and shows only what was added and lost", () => {
-    render(<MrrBridgeCard bridge={{ months: [{ ...month, degraded: true }], snapshotStart: "2026-06-01" }} />);
+    const rebuilt = { ...month, degraded: true };
+    render(<MrrBridgeCard bridge={{ months: [rebuilt] }} month={rebuilt} />);
     expect(rowsText()).toEqual(["Added (approx.) (1)+$50", "Lost (approx.) (1)−$25"]);
     expect(screen.getByText(/Approximate: rebuilt from customer records .* no\s+customer snapshots to compare\./)).toBeInTheDocument();
   });

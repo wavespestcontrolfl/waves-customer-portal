@@ -7,8 +7,9 @@ import { duration, quoteSlides, slideMatches } from "./quote-slides";
 
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 import { adminFetch } from "../../../utils/admin-fetch";
-let saved;
-vi.mock("../../../lib/portalVersion", () => ({ subscribeApiWrites: (listen) => { saved = listen; return () => {}; }, writesInFlight: () => 0 }));
+const seen = vi.hoisted(() => ({}));
+vi.mock("../../../lib/portalVersion", () => ({ subscribeApiWrites: (listen) => { seen.saved = listen; return () => {}; }, writesInFlight: () => 0 }));
+import { clearAdminReadCache } from "../../../lib/adminReadCache";
 import QuotesDashboard from "./QuotesDashboard";
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -31,12 +32,38 @@ describe("quoteSlides", () => {
   it("opens each card with what it shows, with no gray line, and a note only where the count needs one", () => {
     const slides = slidesOf();
     expect(Object.values(slides).map((s) => s.say)).toEqual([
-      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "2 people are waiting now", "10 of 50 people got no answer", "70% answered within 1 hour, counting open hours only", "Missed calls and messages: 22 min to first answer", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
+      "You won more quotes than you lost, 40 to 18", "You won more dollars than you lost, $25,600 to $9,000", "Half the people who ask say yes", "2 people are waiting now", "10 of 50 people got no answer", "70% answered within 1 hour, counting open hours only", "Missed calls and messages wait 22 min for a first answer", "2 open quotes are worth $100 a month", "Price loses the most, 50% of losses", "Pest Control wins the most often, 68% of the time",
     ]);
     for (const slide of Object.values(slides)) expect(slide.sub).toBeUndefined();
     expect(Object.values(slides).filter((s) => s.note).map((s) => [s.name, s.note])).toEqual([
       ["Speed", "Counting from Dec 27, 2026. Personal phone calls are not counted"],
     ]);
+  });
+
+  it("says which side is ahead, and that they are level when they are", () => {
+    const say = (won, lost) => slidesOf({ buckets: [bucket("2026-12-01", "2026-12-25", won, lost, 22)] })["Won and lost"].say;
+    expect(say(147, 202)).toBe("You lost more quotes than you won, 202 to 147");
+    expect(say(5, 5)).toBe("You won as many quotes as you lost, 5 each");
+  });
+
+  it("says a wait went down only when enough people waited at both ends", () => {
+    const people = (n) => slidesOf({ buckets: FEED.buckets.map((b) => ({ ...b, speed: { ...b.speed, people: n } })) })["Usual wait"].say;
+    expect(people(10)).toBe("Missed calls and messages wait 22 min for a first answer, down from 48 min");
+    expect(people(9)).toBe("Missed calls and messages wait 22 min for a first answer");
+  });
+
+  it("names the top reason with its share, never one of two that tie", () => {
+    const say = (...reasons) => slidesOf({ lostReasons: reasons.map(([reason, count]) => ({ reason, count })) })["Lost reasons"].say;
+    expect(say(["none", 6], ["price", 4])).toBe("60% of losses have no reason given");
+    expect(say(["diy", 3], ["price", 1])).toBe("Doing it themselves is the top reason you lose, 75% of losses");
+    expect(say(["price", 4], ["diy", 4])).toBe("No one reason loses the most");
+  });
+
+  it("says what is open now in words that fit one, none and no monthly price", () => {
+    const say = (...estimates) => slidesOf({}, { ...OPEN, estimates }).Open.say;
+    expect(say(sent({ id: "a" }))).toBe("1 open quote is worth $60 a month");
+    expect(say(sent({ id: "a", monthlyTotal: 0 }))).toBe("1 quote is open");
+    expect(say()).toBe("No quotes are open");
   });
 
   it("says won and lost for a tapped month, never accepted", () => {
@@ -49,7 +76,7 @@ describe("quoteSlides", () => {
     const buckets = [bucket("2026-11-26", "2026-12-04", 2, 1, 30), bucket("2026-12-05", "2026-12-11", 2, 1, 30), bucket("2026-12-12", "2026-12-12", 1, 0, null)];
     const { "Won and lost": counts, "Usual wait": wait } = slidesOf({ unit: "week", unfinished: false, buckets });
     expect(counts.line.map((p) => p.name)).toEqual(["Nov 26 to Dec 4", "Dec 5 to 11", "Dec 12"]);
-    expect(wait.say).toBe("Missed calls and messages: 30 min to first answer");
+    expect(wait.say).toBe("Missed calls and messages wait 30 min for a first answer");
     expect(wait.line).toHaveLength(2); // no first contact is no point, not an instant answer
   });
 
@@ -122,8 +149,8 @@ describe("QuotesDashboard", () => {
   it("shows ten cards for six months, and reads and keeps another time", async () => {
     answer();
     const { container } = show();
-    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
-    expect(await screen.findByText("2 open now, $100 a month")).toBeInTheDocument();
+    expect(await screen.findByText("You won more quotes than you lost, 40 to 18")).toBeInTheDocument();
+    expect(await screen.findByText("2 open quotes are worth $100 a month")).toBeInTheDocument();
     expect(container.querySelectorAll(".waves-slides > [role=group]")).toHaveLength(10);
     expect(screen.queryByText(/Dots:/)).toBeNull();
     const time = screen.getByRole("combobox", { name: "Time" });
@@ -141,17 +168,17 @@ describe("QuotesDashboard", () => {
     cleanup();
     show({}, "/admin/pipeline?tab=dashboard&period=never");
     expect(screen.getByRole("combobox", { name: "Time" })).toHaveValue("6m");
-    await screen.findByText("40 won, 18 lost");
+    await screen.findByText("You won more quotes than you lost, 40 to 18");
   });
 
   it("narrows to what is typed, and says when nothing matches", async () => {
     answer();
     show();
-    await screen.findByText("40 won, 18 lost");
+    await screen.findByText("You won more quotes than you lost, 40 to 18");
     const box = screen.getByRole("searchbox", { name: "Search charts" });
     fireEvent.change(box, { target: { value: "speed" } });
-    expect(screen.getByText("Missed calls and messages: 22 min to first answer")).toBeInTheDocument();
-    expect(screen.queryByText("40 won, 18 lost")).toBeNull();
+    expect(screen.getByText("Missed calls and messages wait 22 min for a first answer")).toBeInTheDocument();
+    expect(screen.queryByText("You won more quotes than you lost, 40 to 18")).toBeNull();
     fireEvent.change(box, { target: { value: "xyz" } });
     expect(screen.getByText("No charts match.")).toBeInTheDocument();
   });
@@ -174,10 +201,10 @@ describe("QuotesDashboard", () => {
     answer(new Error("down"));
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent("Some charts could not be loaded.");
-    expect(await screen.findByText("2 open now, $100 a month")).toBeInTheDocument();
+    expect(await screen.findByText("2 open quotes are worth $100 a month")).toBeInTheDocument();
     answer();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    expect(await screen.findByText("You won more quotes than you lost, 40 to 18")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -185,15 +212,32 @@ describe("QuotesDashboard", () => {
     answer();
     const readEstimates = vi.fn(async () => ({ rows: OPEN.estimates, truncated: false }));
     show({ readEstimates });
-    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    expect(await screen.findByText("You won more quotes than you lost, 40 to 18")).toBeInTheDocument();
     answer({ ...FEED, buckets: [bucket("2026-12-01", "2026-12-25", 41, 18, 22)] });
-    act(saved);
-    expect(await screen.findByText("41 won, 18 lost")).toBeInTheDocument();
+    act(seen.saved);
+    expect(await screen.findByText("You won more quotes than you lost, 41 to 18")).toBeInTheDocument();
     expect(readEstimates).toHaveBeenCalledTimes(2);
     answer(new Error("down"));
-    act(saved);
+    act(seen.saved);
     await waitFor(() => expect(readEstimates).toHaveBeenCalledTimes(3));
-    expect(screen.getByText("41 won, 18 lost")).toBeInTheDocument();
+    expect(screen.getByText("You won more quotes than you lost, 41 to 18")).toBeInTheDocument();
     expect(screen.queryByText("Some charts could not be loaded.")).toBeNull();
+  });
+
+  it("shows the last charts at once to someone coming back, faded until they are read again, and not after a save", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => "token" });
+    answer();
+    show();
+    await screen.findByText("You won more quotes than you lost, 40 to 18");
+    cleanup();
+    adminFetch.mockImplementation(() => new Promise(() => {}));
+    const { container } = show();
+    expect(screen.getByText("You won more quotes than you lost, 40 to 18")).toBeInTheDocument();
+    expect(container.querySelector("[aria-busy=true]")).toBeInTheDocument();
+    cleanup();
+    clearAdminReadCache(); // what any save does
+    show();
+    expect(screen.queryByText("You won more quotes than you lost, 40 to 18")).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

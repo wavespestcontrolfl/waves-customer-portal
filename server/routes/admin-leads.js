@@ -587,23 +587,16 @@ router.get('/sources', async (req, res, next) => {
         db.raw("COUNT(*) FILTER (WHERE leads.status = 'won') AS total_conversions"),
       )
       .as('source_counts');
-    // The planner prices this read in the tens of millions (the scope's
-    // recursive walks), so Postgres would JIT-compile it on every call, yet
-    // it reads Waves' leads in tens of milliseconds: JIT only adds compile
-    // time. SET LOCAL lasts until the transaction ends.
-    const sources = await db.transaction(async (trx) => {
-      await trx.raw('SET LOCAL jit = off');
-      return trx('lead_sources')
-        .leftJoin(sourceCounts, 'source_counts.lead_source_id', 'lead_sources.id')
-        .select(
-          'lead_sources.*',
-          trx.raw('COALESCE(source_counts.month_leads, 0) AS month_leads'),
-          trx.raw('COALESCE(source_counts.month_conversions, 0) AS month_conversions'),
-          trx.raw('COALESCE(source_counts.total_leads, 0) AS total_leads'),
-          trx.raw('COALESCE(source_counts.total_conversions, 0) AS total_conversions'),
-        )
-        .orderBy('lead_sources.name');
-    });
+    const sources = await db('lead_sources')
+      .leftJoin(sourceCounts, 'source_counts.lead_source_id', 'lead_sources.id')
+      .select(
+        'lead_sources.*',
+        db.raw('COALESCE(source_counts.month_leads, 0) AS month_leads'),
+        db.raw('COALESCE(source_counts.month_conversions, 0) AS month_conversions'),
+        db.raw('COALESCE(source_counts.total_leads, 0) AS total_leads'),
+        db.raw('COALESCE(source_counts.total_conversions, 0) AS total_conversions'),
+      )
+      .orderBy('lead_sources.name');
 
     res.json({ sources });
   } catch (err) { next(err); }

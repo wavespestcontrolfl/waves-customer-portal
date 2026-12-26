@@ -145,7 +145,7 @@ describe("the Requests page", () => {
     render(<ReviewVelocityEngine />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Scans could not be loaded: Synthetic outage");
-    expect(await screen.findByText("4 new reviews in December, the most of these 2 months")).toBeInTheDocument();
+    expect(await screen.findByText("December brought the most new reviews, 4 of 6")).toBeInTheDocument();
     expect(screen.getByText("25% of asks go to Google")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("To ask").parentElement).toHaveTextContent("1"));
     scansDown = false;

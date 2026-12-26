@@ -78,11 +78,11 @@ it('shows recurring revenue from every plan customer, and a dash rather than $0 
 it('shows this month\'s revenue once, on the revenue card, and leaves monthly dues to the Retention tab', () => {
   const compare = { deltas: { revenue: -12.5 }, against: { label: 'Last month to date', series: [] }, period: { series: [] } };
   mount({ data, compare });
-  expect(screen.getByText('$123 · ↓ 12.5% vs last month to date')).toBeInTheDocument();
+  expect(screen.getByText('Revenue is down 12.5% on last month to date')).toBeInTheDocument();
   expect(screen.queryByText('Monthly dues')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
-  expect(screen.getByText('$123 · vs same days last month')).toBeInTheDocument();
+  expect(screen.getByText(/^\w+ \d{4} · \$123$/)).toBeInTheDocument();
 });
 
 it('puts Log cost with the report that counts logged costs', () => {
