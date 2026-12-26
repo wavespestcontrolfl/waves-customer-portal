@@ -1490,25 +1490,6 @@ function resolveTwoVisitSplitInstallment({
   };
 }
 
-// A German roach cleanout was also sold as 3 and 4 visits, so two payments alone do not prove two treatments: the total is the
-// two-visit home price, or the accepted agent quotes say two. Another count in them rules it out.
-const OTHER_VISIT_COUNT_RE = /\b(?:one|1|single|three|3|four|4|five|5|six|6)[-\s]+(?:treatments?|visits?|applications?)\b/i;
-function agreedToTwoTreatments(v2Extraction, totalPrice) {
-  const said = v2StructuredPriceEntries(v2Extraction.service_request).filter(isUsableAgentQuoteEntry)
-    .map((entry) => String(entry.evidence_quote || '')).join(' ');
-  const homePrice = require('./pricing-engine/constants').SPECIALTY.germanRoach.price;
-  return !OTHER_VISIT_COUNT_RE.test(said) && (totalPrice === homePrice || SPLIT_TWO_TREATMENT_TOTAL_RE.test(said));
-}
-
-// The same split, only when the visit it is for was sold as two treatments (a restaurant or an older 3 or 4 visit German roach
-// cleanout is not). The booking code asks here before it writes visit 1 and again before visit 2, so both get one answer.
-async function resolveSoldSplitInstallment(conn, visit, args) {
-  const split = resolveTwoVisitSplitInstallment(args);
-  if (!split || (args.catalogRow.service_key === 'german_roach' && !agreedToTwoTreatments(args.v2Extraction, split.totalPrice))) return null;
-  const { soldAsTwoTreatments } = require('./package-followup-booking');
-  return await soldAsTwoTreatments(conn, visit, args.catalogRow.service_key, { twoAgreed: true }) ? split : null;
-}
-
 // Visit-2 billing shape, mirroring callBookingInvoiceOnComplete's rule for
 // the primary. A priced booking means a one-time package total that covers
 // both treatments (resolveCallBookingPrice only prices one_time matches), so
@@ -2101,7 +2082,6 @@ module.exports = {
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
   resolveTwoVisitSplitInstallment,
-  resolveSoldSplitInstallment,
   buildSplitVisit1Patch,
   SPLIT_INSTALLMENT_VISIT2_MARKER,
   resolveCallFollowUpPlan,

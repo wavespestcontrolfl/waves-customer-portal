@@ -12,28 +12,26 @@
  * The key is set on every replay (undefined when empty), so a copy inside the browser-controlled inputs never prices.
  */
 const { storedRows } = require('./estimate-flea-size-replay');
+const { rowVisits } = require('./estimate-one-time-copy');
 const { SPECIALTY } = require('./pricing-engine/constants');
 
 const LEGACY_LEVELS = { light: 'light', low: 'light', moderate: 'moderate', medium: 'moderate', heavy: 'heavy', high: 'heavy', severe: 'heavy' };
 const legacyLevelOf = (value) => LEGACY_LEVELS[String(value || '').trim().toLowerCase()] || null;
 const positive = (value) => (Number(value) > 0 ? Number(value) : null);
-const isCleanoutRow = (row) => !!row && row.service === 'german_roach';
-
-// The visit count the row was sold with: its own field, else the "3 Visit Program" in its name.
-function soldVisitsOf(row) {
-  const named = /(\d+)[\s-]*visit/i.exec(`${row.name || ''} ${row.label || ''}`);
-  return positive(row.visits) || (named ? positive(named[1]) : null);
-}
+// A row saved with no service key is known by its name, as the estimate page knows it.
+const rowName = (row) => [row.name, row.label, row.displayName].filter(Boolean).join(' ');
+const isCleanoutRow = (row) => !!row && (row.service ? row.service === 'german_roach' : /\broach.*cleanout/i.test(rowName(row)));
+const isCommercialRow = (row) => row.isCommercial === true || /\bcommercial\b/i.test(rowName(row));
 
 // The visits a stored row was sold with, or null when nothing on it says: its own count, else its level's, else its list price's.
 function provenVisitsOf(row) {
   const tiers = SPECIALTY.germanRoach.legacyTiers;
   const tier = tiers[legacyLevelOf(row.severity)] || Object.values(tiers).find((one) => one.price === soldPriceOf(row));
-  return soldVisitsOf(row) || tier?.visits || null;
+  return rowVisits(row) || tier?.visits || null;
 }
 
 // A staff price raise is stored apart (linePriceOverrides) and applied again after pricing, so read the price under it.
-const soldPriceOf = (row) => positive(row.engineTotal) || positive(row.enginePrice) || positive(row.total) || positive(row.price);
+const soldPriceOf = (row) => positive(row.engineTotal) || positive(row.enginePrice) || positive(row.total) || positive(row.price) || positive(row.amount);
 
 const parsed = (value) => { try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; } };
 
@@ -67,7 +65,7 @@ function legacyTermsFromInputs(estData) {
 function germanRoachSoldTerms(estData) {
   const rows = storedRows(estData, isCleanoutRow);
   if (!rows.length) return legacyTermsFromInputs(estData);
-  const row = rows.find((one) => one.isCommercial !== true && !one.quoteRequired && !one.requiresCustomQuote);
+  const row = rows.find((one) => !isCommercialRow(one) && !one.quoteRequired && !one.requiresCustomQuote);
   const price = row && soldPriceOf(row);
   if (!price || price < SPECIALTY.germanRoach.legacyTiers.light.price) return null;
   return { price, visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) };
@@ -75,8 +73,7 @@ function germanRoachSoldTerms(estData) {
 
 const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
 
-// The visit count a linked estimate proves, or null: its cleanout row's, else the level its inputs name, else (inputs only, no
-// level) today's home price. No cleanout on the estimate proves nothing.
+// The visit count an estimate proves, or null: its cleanout row's, else what its saved inputs ask for. No cleanout, no proof.
 function quotedVisits(estData, rows) {
   if (rows.length) return provenVisitsOf(rows[0]);
   if (!cleanoutRequest(estData)) return null;
@@ -93,19 +90,15 @@ async function atCommercialProperty(conn, visit) {
   return normalizePropertyType(property?.property_type || customer?.property_type) === 'commercial';
 }
 
-// Whether a german_roach visit 1 was sold as the two-visit home cleanout, the one that owes a single second visit. The retired
-// 3 and 4 visit programs and the restaurant program have their own visit counts, which the office books. A linked estimate must
-// prove two visits. With no estimate, the home price does, or `twoAgreed` (the caller already has proof of two); any other price,
-// or none, proves nothing: a single treatment, an older program or a restaurant's.
-async function soldAsTwoVisitCleanout(conn, visit, { twoAgreed = false } = {}) {
-  if (visit.source_estimate_id) {
-    const estimate = await conn('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
-    const rows = storedRows(estimate?.estimate_data, isCleanoutRow);
-    if (rows.some((row) => row.isCommercial === true)) return false;
-    if (quotedVisits(estimate?.estimate_data, rows) !== 2) return false;
-    if (rows.length) return true;
-  } else if (!twoAgreed && Number(visit.estimated_price) !== SPECIALTY.germanRoach.price) return false;
-  return !(await atCommercialProperty(conn, visit));
+// Whether a german_roach visit 1 was sold as the two-visit home cleanout, which owes one free visit 2. Only the visit's own
+// estimate proves it: the retired programs, a restaurant's, and a cleanout booked with no quote (one treatment or two, at any
+// price) look the same on the visit, and the office books their other visits.
+async function soldAsTwoVisitCleanout(conn, visit) {
+  if (!visit.source_estimate_id) return false;
+  const estimate = await conn('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
+  const rows = storedRows(estimate?.estimate_data, isCleanoutRow);
+  if (rows.some(isCommercialRow) || quotedVisits(estimate?.estimate_data, rows) !== 2) return false;
+  return rows.length > 0 || !(await atCommercialProperty(conn, visit));
 }
 
 module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };

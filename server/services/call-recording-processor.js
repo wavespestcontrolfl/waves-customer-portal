@@ -305,7 +305,7 @@ const { stampInvalidReason } = require('./call-invalid-reason');
 const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
-const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveSoldSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
 const { phoneSameDayPrice, noteFeeOnStaffVisit } = require('./phone-same-day-fee');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
@@ -22187,14 +22187,7 @@ const CallRecordingProcessor = {
                   if (!primaryServiceKey && primaryRow.service_id) {
                     primaryServiceKey = (await trx('services').where({ id: primaryRow.service_id }).first('service_key'))?.service_key || null;
                   }
-                  const splitInstallment = await resolveSoldSplitInstallment(trx, primaryRow, {
-                    totalPrice: priceInfo.price,
-                    priceSource: priceInfo.source,
-                    catalogRow: callBookingCatalogRow,
-                    v2Extraction: v2ApprovedExtraction,
-                    hasFollowUpPlan: fresh && require('../config/feature-gates').callSplitInstallmentLive() === true,
-                  });
-                  const primaryIsPackage = await require('./package-followup-booking').soldAsTwoTreatments(trx, primaryRow, primaryServiceKey, { twoAgreed: Boolean(splitInstallment) });
+                  const primaryIsPackage = require('./package-followup-booking').isPackageFollowUpServiceKey(primaryServiceKey);
                   if (callFollowUpPlan.packageOnly && !primaryIsPackage) return null;
                   // A pending office-review primary is not a booking yet: it
                   // gets no package child here (office-confirm booking is a
@@ -22246,6 +22239,13 @@ const CallRecordingProcessor = {
                     const endMin = Math.min(fuH * 60 + fuM + blockMin, 23 * 60 + 59);
                     fuWindowEnd = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
                   }
+                  const splitInstallment = resolveTwoVisitSplitInstallment({
+                    totalPrice: priceInfo.price,
+                    priceSource: priceInfo.source,
+                    catalogRow: callBookingCatalogRow,
+                    v2Extraction: v2ApprovedExtraction,
+                    hasFollowUpPlan: fresh && primaryIsPackage && require('../config/feature-gates').callSplitInstallmentLive() === true,
+                  });
                   try {
                     return await trx.transaction(async (sp) => {
                       // The follow-up inherits the primary's tech; if that tech
@@ -22815,7 +22815,7 @@ const CallRecordingProcessor = {
                   && Boolean(callFollowUpPlan)
                   && (!callFollowUpPlan.packageOnly || gates.packageFollowupAutobookLive() === true)
                   && gates.callSplitInstallmentLive() === true)
-                  ? await resolveSoldSplitInstallment(trx, { customer_id: customerId, property_id: propertyLinkage.propertyId || null }, {
+                  ? resolveTwoVisitSplitInstallment({
                     totalPrice: rawBookedPriceInfo.price,
                     priceSource: rawBookedPriceInfo.source,
                     catalogRow: callBookingCatalogRow,

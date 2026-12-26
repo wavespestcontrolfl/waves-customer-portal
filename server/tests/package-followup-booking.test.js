@@ -56,7 +56,7 @@ const PRIMARY = {
 // Table-routed fake transaction: services (catalog lookups by id / key),
 // scheduled_services (live-child lookup + columnInfo). trx.transaction runs
 // the savepoint body on the same fake.
-function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS } = {}) {
+function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS, estimateData = null } = {}) {
   const log = { lookups: [] };
   const trx = (table) => {
     let whereArg = null; let notIn = null; let keyIn = null; let nameEq = null;
@@ -69,6 +69,7 @@ function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, 
         log.lookups.push({ table, where: whereArg, notIn });
         if (table === 'services') return catalog.find((r) => r.id === whereArg.id) || null;
         if (table === 'scheduled_services') return existingChild;
+        if (table === 'estimates') return { estimate_data: estimateData };
         return null;
       },
       select: async () => {
@@ -101,9 +102,9 @@ afterAll(() => {
 });
 
 describe('scope + date math', () => {
-  test('owner scope is the two-treatment package set plus the German roach cleanout', () => {
-    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS]).toEqual(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach', 'german_roach']);
-    expect(PACKAGE_FOLLOWUP_SERVICE_KEYS.filter((key) => key !== 'german_roach').sort()).toEqual([...require('../services/typed-followup-obligation').TWO_TREATMENT_PACKAGE_KEYS].sort());
+  test('owner scope is exactly the two-treatment package set; a German roach cleanout is never one by its key alone', () => {
+    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS].sort()).toEqual([...require('../services/typed-followup-obligation').TWO_TREATMENT_PACKAGE_KEYS].sort());
+    expect(isPackageFollowUpServiceKey('german_roach')).toBe(false);
     expect(isPackageFollowUpServiceKey('pest_general_quarterly')).toBe(false);
     expect(isPackageFollowUpServiceKey(undefined)).toBe(false);
   });
@@ -234,21 +235,39 @@ describe('ensurePackageFollowUpVisit', () => {
     expect(raiseAdminAlert).not.toHaveBeenCalled();
   });
 
-  test('a two-visit German roach cleanout books one $0 visit 2; an older quote above the home price books none', async () => {
+  describe('a German roach cleanout', () => {
     const GERMAN = { id: 'svc-german', service_key: 'german_roach', name: 'German Roach Cleanout Service', category: 'pest_control', follow_up_interval_days: null, default_duration_minutes: 45 };
-    const german = { ...PRIMARY, service_id: 'svc-german', service_type: GERMAN.name, estimated_price: 350 };
-    const { trx } = fakeTrx({ catalog: [GERMAN] });
-    await ensurePackageFollowUpVisit({ trx, primary: german, cols: COLS });
-    expect(createScheduledService).toHaveBeenCalledTimes(1);
-    expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
-      scheduled_date: '2026-10-19', service_key_snapshot: 'german_roach', estimated_price: 0, followup_included: true,
-      followup_source_service_id: 'visit-1', create_invoice_on_complete: false,
+    const german = { ...PRIMARY, service_id: 'svc-german', service_type: GERMAN.name, estimated_price: 350, source_estimate_id: 'est-1' };
+    const quoted = (visits, opts) => fakeTrx({ catalog: [GERMAN], estimateData: { result: { oneTime: { specItems: [{ service: 'german_roach', price: 350, visits }] } } }, ...opts }).trx;
+
+    test('sold as two visits on its estimate books one $0 visit 2, once', async () => {
+      await ensurePackageFollowUpVisit({ trx: quoted(2), primary: german, cols: COLS });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
+        scheduled_date: '2026-10-19', service_key_snapshot: 'german_roach', estimated_price: 0, followup_included: true,
+        followup_source_service_id: 'visit-1', create_invoice_on_complete: false,
+      });
+      await ensurePackageFollowUpVisit({ trx: quoted(2, { existingChild: { id: 'child-1', status: 'confirmed' } }), primary: german, cols: COLS });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
     });
-    expect(await ensurePackageFollowUpVisit({ trx, primary: { ...german, estimated_price: 450 }, cols: COLS })).toBeNull();
-    expect(createScheduledService).toHaveBeenCalledTimes(1);
-    const booked = fakeTrx({ catalog: [GERMAN], existingChild: { id: 'child-1', status: 'confirmed' } });
-    await ensurePackageFollowUpVisit({ trx: booked.trx, primary: german, cols: COLS });
-    expect(createScheduledService).toHaveBeenCalledTimes(1);
+
+    test('an older 3-visit quote, or a visit with no quote, books none', async () => {
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(3), primary: german, cols: COLS })).toBeNull();
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
+      expect(createScheduledService).not.toHaveBeenCalled();
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
+    });
+
+    test('a visit 2 that fails to book tells the office; the other packages keep their closeout reminder', async () => {
+      createScheduledService.mockRejectedValue(new Error('insert failed'));
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: german, cols: COLS })).toBeNull();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+      expect(raiseAdminAlert).toHaveBeenCalledWith('schedule_conflict', expect.objectContaining({
+        severity: 'needs-you', subject: { type: 'visit', id: 'visit-1' }, doneWhen: 'visit_booked',
+      }), expect.objectContaining({ dedupeKey: 'package_followup_unbooked:visit-1' }));
+      expect(await ensurePackageFollowUpVisit({ trx: fakeTrx().trx, primary: PRIMARY, cols: COLS })).toBeNull();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    });
   });
 
   // The block is the calibrated follow-up duration on visit 2 (30m for cockroach/flea/bed bug, 20m for vehicle roach).

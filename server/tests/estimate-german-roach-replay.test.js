@@ -90,6 +90,22 @@ describe('a saved German roach quote keeps what it was sold with', () => {
     expect(cleanout(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 521, total: 521, visits: 3 });
   });
 
+  test.each([
+    ['no service key', { name: 'German Roach Cleanout Service — 3 Visit Program', price: 450 }, 450, 3],
+    ['its price under amount', { name: 'German Roach Cleanout Service — 4 Visit Program', amount: 550 }, 550, 4],
+    ['its visits in the detail', { service: 'german_roach', price: 500, detail: '3 visit program' }, 500, 3],
+    ['its visits in the short detail', { service: 'german_roach', price: 500, det: 'Three visits, two weeks apart' }, 500, 3],
+    ['its visits in the display name', { service: 'german_roach', price: 500, displayName: 'German Roach 4-Visit Cleanout' }, 500, 4],
+  ])('an older row with %s keeps its price and visits', (_shape, row, price, visits) => {
+    const stored = { engineInputs: inputs(), result: { oneTime: { items: [row] } } };
+    expect(cleanout(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price, visits });
+  });
+  test('a first-visit knockdown or a restaurant row by name is not a home cleanout', () => {
+    for (const row of [{ service: 'pest_initial_roach', name: 'Initial German Roach Knockdown', price: 450 }, { name: 'Commercial German Roach Cleanout', price: 650 }]) {
+      expect(germanRoachSoldTerms({ result: { oneTime: { items: [row] } } })).toBeNull();
+    }
+  });
+
   test('a staff price raise is read under, so it is not added twice', () => {
     const raised = { ...soldRow('moderate', 500, 3), enginePrice: 450, engineTotal: 450 };
     expect(germanRoachSoldTerms({ result: { oneTime: { specItems: [raised] } } })).toMatchObject({ price: 450, visits: 3 });
@@ -153,21 +169,12 @@ describe('which booked cleanout owes one free visit 2', () => {
     expect(await soldAsTwoVisitCleanout(conn({ estimates: { estimate_data: { result: { oneTime: { items: [] } } } } }), visit)).toBe(false);
     expect(await soldAsTwoVisitCleanout(conn({}), visit)).toBe(false);
   });
-  test('two agreed payments prove two visits above the home price, but never for a restaurant or an older quote', async () => {
-    const agreed = { twoAgreed: true };
-    const unquoted = { customer_id: 'c1', estimated_price: '400.00' };
-    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'single_family' } }), unquoted, agreed)).toBe(true);
-    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'commercial' } }), unquoted, agreed)).toBe(false);
-    expect(await soldAsTwoVisitCleanout(conn(estimate(soldRow('heavy', 550, 4))), visit, agreed)).toBe(false);
-  });
-  test('a restaurant quote, or a commercial property with no quote on file, owes none', async () => {
-    expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: 650, visits: 4, isCommercial: true })), visit)).toBe(false);
-    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'commercial' } }), { customer_id: 'c1', estimated_price: 350 })).toBe(false);
-    expect(await soldAsTwoVisitCleanout(conn({ customer_properties: { property_type: 'commercial' }, customers: { property_type: 'residential' } }), { customer_id: 'c1', property_id: 'p1', estimated_price: 350 })).toBe(false);
-  });
-  test('a home booked with no quote owes one at the home price only', async () => {
-    const home = conn({ customers: { property_type: 'single_family' } });
-    expect(await soldAsTwoVisitCleanout(home, { customer_id: 'c1', estimated_price: '350.00' })).toBe(true);
-    for (const price of [null, undefined, 0, '0.00', '200.00', '175.00', '450.00', '650.00']) expect(await soldAsTwoVisitCleanout(home, { customer_id: 'c1', estimated_price: price })).toBe(false);
+  test('a restaurant quote owes none, and neither does a cleanout with no quote, whatever its price', async () => {
+    for (const row of [{ isCommercial: true }, { name: 'Commercial German Roach Cleanout — 2 Visit Program' }]) {
+      expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: 650, visits: 2, ...row })), visit)).toBe(false);
+    }
+    for (const price of [null, 0, 200, 350, 450]) {
+      expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'single_family' } }), { customer_id: 'c1', estimated_price: price })).toBe(false);
+    }
   });
 });

@@ -62,7 +62,6 @@ const { completionInvoiceAmount, hasAuthoritativeZeroPrice, ANNUAL_PREPAY_PREPAI
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { TWO_TREATMENT_PACKAGE_KEYS } = require('./typed-followup-obligation');
 const { soldAsTwoVisitCleanout } = require('./estimate-german-roach-replay');
-const { SPECIALTY } = require('./pricing-engine/constants');
 const { isReService } = require('./re-service');
 const refunds = require('./production-share-refunds');
 const {
@@ -501,20 +500,12 @@ function requireWeek(weekStart) {
   return weekStart;
 }
 
-// The visits a job was sold with: two for a two-treatment package and for a home German roach cleanout sold as two visits (read
-// from what was sold, never from the visits booked so far). null = not established: a restaurant or older cleanout, or one paid in
-// two parts, where each visit carries its own price.
+// The visits a job was sold with: two for a two-treatment package and for a German roach cleanout whose estimate sold two (never
+// the visits booked so far). null = not established. A root that still names a source visit is a follow-up billed on its own.
 async function visitsSold(conn, root) {
   if (TWO_TREATMENT_PACKAGE_KEYS.has(root.service_key)) return 2;
-  // A root that still names a source visit is a follow-up billed on its own.
   if (root.service_key !== 'german_roach' || root.followup_source_service_id) return null;
-  // Only an included visit 2 (whatever became of it) is part of this sale. A follow-up billed on its own is not: it may be the
-  // second of two payments, so each visit keeps its own price.
-  const followUps = await conn('scheduled_services').where({ followup_source_service_id: root.id }).pluck('followup_included');
-  const included = followUps.includes(true);
-  if (followUps.length && !included) return null;
-  const twoAgreed = included && Number(root.estimated_price) <= SPECIALTY.germanRoach.price;
-  return await soldAsTwoVisitCleanout(conn, root, { twoAgreed }) ? 2 : null;
+  return await soldAsTwoVisitCleanout(conn, root) ? 2 : null;
 }
 
 // The planned visits of the multi-visit job a stop belongs to, or null when it belongs to none. A job is a chain: the
