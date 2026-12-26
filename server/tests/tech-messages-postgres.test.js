@@ -166,25 +166,36 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
   });
 
   test('a search reads on past a full batch of hidden texts, none skipped or repeated at one moment', async () => {
-    const customer = await add('customers', { first_name: 'Many', last_name: 'Texts', phone: phone() });
-    const { rows: [first] } = await thread(customer.id, customer.phone, [['inbound', 'Moles by the fence 0']]);
+    const many = await add('customers', { first_name: 'Many', last_name: 'Texts', phone: phone() });
+    const { rows: [first] } = await thread(many.id, many.phone, [['inbound', 'Moles by the fence']]);
+    // Another customer's older text, also waiting for a reply: that list puts it ahead of newer ones.
+    const older = await add('customers', { first_name: 'Older', last_name: 'Text', phone: phone() });
+    const { rows: [waiting] } = await thread(older.id, older.phone, [['inbound', 'Moles near the shed']]);
+    await db('messages').whereIn('id', [first.id, waiting.id]).update({ created_at: new Date(Date.now() - 86400000) });
     const { conversation_id, channel, direction, message_type, author_type } = first;
-    const at_ = (body, created_at, i) => ({ conversation_id, channel, direction, message_type, author_type, body, created_at, twilio_sid: `SM-${RUN}-many-${i}` });
-    const early = new Date(Date.now() - 86400000);
-    await db('messages').where({ id: first.id }).update({ created_at: early });
     try {
-      // 300 readable and 600 hidden texts, all at one moment.
+      // 600 readable and 300 hidden texts, all at one moment.
       const moment = new Date(Date.now() - 3600000);
-      await db('messages').insert(Array.from({ length: 900 }, (_x, i) => at_(i % 3 ? `Moles, card 4242 4242 4242 4242 (${i})` : `Moles again ${i}`, moment, i)));
-      const seen = [];
-      for (let page = 1; page; ) {
-        const { body } = await hit('on', 'GET', `/comms/log?customerId=${customer.id}&search=moles&limit=200&page=${page}`);
-        seen.push(...body.messages.map((m) => m.id));
-        page = body.hasMore ? body.nextPage : 0;
-      }
-      expect(seen).toHaveLength(301);
-      expect(new Set(seen).size).toBe(301);
-      expect(seen.at(-1)).toBe(first.id);
+      const ours = await db('messages').insert(Array.from({ length: 900 }, (_x, i) => ({ conversation_id, channel, direction, message_type, author_type, created_at: moment,
+        body: i % 3 ? `Moles again ${RUN} ${i}` : `Moles, card 4242 4242 4242 4242 (${i})`, twilio_sid: `SM-${RUN}-many-${i}` }))).returning(['id', 'body']);
+      const readable = [first.id, ...ours.filter((row) => row.body.includes('again')).map((row) => row.id)];
+      const all = async (query) => {
+        const seen = [];
+        for (let page = 1; page;) {
+          const { body } = await hit('on', 'GET', `/comms/log?${query}&search=moles&limit=200&page=${page}`);
+          seen.push(...body.messages.map((m) => m.id));
+          page = body.hasMore ? body.nextPage : 0;
+        }
+        return seen;
+      };
+      const plain = await all(`customerId=${many.id}`);
+      expect(plain).toHaveLength(601);
+      expect([...plain].sort()).toEqual([...readable].sort());
+      expect(plain.at(-1)).toBe(first.id);
+      const needsReply = await all('needsResponse=true');
+      expect(needsReply).toHaveLength(602);
+      expect([...needsReply].sort()).toEqual([...readable, waiting.id].sort());
+      expect(needsReply.indexOf(waiting.id)).toBeLessThan(2);
     } finally { await db('messages').where({ conversation_id }).whereNot({ id: first.id }).del(); }
   });
 

@@ -128,6 +128,10 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual(refusal);
     // Digits in front of the number they have are not the same number.
     expect(await put(`/${mine.id}/contact`, { phone: `44${mine.phone.slice(2)}` })).toEqual(refusal);
+    // The number as it will be saved is what counts: this one, sent back as stored, would be saved as another.
+    await db('customers').where({ id: mine.id }).update({ phone: '+4740000000' });
+    expect(await put(`/${mine.id}/contact`, { phone: '+4740000000' })).toEqual(refusal);
+    await db('customers').where({ id: mine.id }).update({ phone: mine.phone });
     // Nothing of a refused save is kept, the email in it included.
     expect(await put(`/${mine.id}/contact`, { phone: number(), email: `both-${mine.id}@example.invalid` })).toEqual(refusal);
     expect(await stored(mine.id)).toMatchObject({ phone: mine.phone, email: mine.email });

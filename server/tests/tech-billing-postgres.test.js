@@ -221,6 +221,11 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     const colleague = await technician(true);
     const move = jest.spyOn(require('../services/annual-prepay-renewals'), 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('scheduled_services').where({ customer_id: moved.customer_id }).update({ technician_id: colleague.id }); });
     try { expect(await voidIt(moved.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } }); } finally { move.mockRestore(); }
+    // Moved to another customer while the rows that say who pays were being held.
+    const merged = await invoiceFor(mockTech.id, paySession());
+    const winner = await invoiceFor(mockTech.id);
+    const holding = jest.spyOn(require('../services/visit-linked-invoice-withdrawal'), 'lockLinkedOwnershipRows').mockImplementationOnce(async (conn) => { await conn('invoices').where({ id: merged.id }).update({ customer_id: winner.customer_id }); });
+    try { expect(await voidIt(merged.id)).toEqual({ status: 409, body: { error: 'Invoice changed while voiding — re-check and retry' } }); } finally { holding.mockRestore(); }
     const charging = await invoiceFor(mockTech.id, paySession());
     await trx('stripe_invoice_charge_attempts').insert({ invoice_id: charging.id, stripe_payment_method_id: 'pm_fixture', idempotency_key: randomUUID(), status: 'ambiguous' });
     const unsettled = await voidIt(charging.id);

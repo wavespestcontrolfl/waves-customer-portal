@@ -846,13 +846,21 @@ async function assertVoidCallerMay(current, { expected, billingTech }) {
   assertVoidExpected(current, expected);
   await require("./tech-billing").refusePayerInvoice(db, billingTech, current);
 }
+const TECH_VOID_LINK_KEYS = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id"];
+const TECH_VOID_OWNER_KEYS = [...TECH_VOID_LINK_KEYS, "payer_id", "payer_statement_id", "scheduled_send_error"];
+const TECH_VOID_MONEY_KEYS = ["status", "stripe_payment_intent_id", "payment_recorded_at"];
+function assertVoidRowUnmoved(row, before, keys) {
+  if (keys.some((key) => String(row[key] ?? "") !== String(before[key] ?? ""))) throw new Error("Invoice changed while voiding — re-check and retry");
+}
 // A technician's void: hold everything that says who pays (customer, visits, payers, the order every Bill-To writer takes)
-// and the technician's own visit before the invoice row; refuse a payer's bill or a customer who left the route. Returns the
-// invoice as judged; null for anyone else's void.
+// and the technician's own visit before the invoice row; refuse a payer's bill or a customer who left the route. The rows held
+// must be this invoice's own: one moved to another customer or visit meanwhile is refused. Returns the invoice as judged; null
+// for anyone else's void.
 async function holdTechVoidOwner(trx, billingTech, id) {
   if (!billingTech) return null;
-  await lockUnvoidOwnershipRows(trx, id);
+  const held = await lockUnvoidOwnershipRows(trx, id);
   const judged = await trx("invoices").where({ id }).first();
+  assertVoidRowUnmoved(judged, held, TECH_VOID_LINK_KEYS);
   const { refusePayerInvoice, fenceTechRoute } = require("./tech-billing");
   await refusePayerInvoice(trx, billingTech, judged);
   await fenceTechRoute(trx, billingTech, judged.customer_id);
@@ -860,14 +868,10 @@ async function holdTechVoidOwner(trx, billingTech, id) {
 }
 // The locked row must still be the one judged above and the one the void read first (`current`): nothing later in the void may
 // refuse for a change that was already there when the payment session is canceled.
-const TECH_VOID_OWNER_KEYS = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id", "payer_id", "payer_statement_id", "scheduled_send_error"];
-const TECH_VOID_MONEY_KEYS = ["status", "stripe_payment_intent_id", "payment_recorded_at"];
 function assertTechVoidUnmoved(locked, judged, current) {
   if (!judged) return;
-  const moved = (from) => (key) => String(locked[key] ?? "") !== String(from[key] ?? "");
-  if (TECH_VOID_OWNER_KEYS.some(moved(judged)) || TECH_VOID_MONEY_KEYS.some(moved(current))) {
-    throw new Error("Invoice changed while voiding — re-check and retry");
-  }
+  assertVoidRowUnmoved(locked, judged, TECH_VOID_OWNER_KEYS);
+  assertVoidRowUnmoved(locked, current, TECH_VOID_MONEY_KEYS);
 }
 // The bar (`expected`) and a technician, inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to
 // commit, so no other writer can change it), assert the card's version or the judged owner on the locked row, then run the

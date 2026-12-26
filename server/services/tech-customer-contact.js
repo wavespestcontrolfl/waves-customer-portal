@@ -71,7 +71,7 @@ async function refusePhoneOfManyHomes(trx, customerId, phone) {
   const customer = await trx('customers').where({ id: customerId }).first('id', 'account_id', 'phone');
   if (!sameNumber(customer.phone, phone) && await hasMoreThanOneHome(trx, customer)) throw refusal(MANY_HOMES);
 }
-// The save keeps a number that is not a full US one exactly as typed, so only the same US number, or the same text, is no change.
+// `phone` is the number as the save will store it. No change = the same text, or the same full US number.
 const sameNumber = (a, b) => a === b || (nanpNationalDigits(a) !== null && nanpNationalDigits(a) === nanpNationalDigits(b));
 const refusal = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 
@@ -83,7 +83,7 @@ async function saveContact(req, res, next, { save, isEmailLike }) {
   const { sent, problem } = contactIn(req.body, isEmailLike);
   if (problem) return res.status(400).json({ error: problem });
   req.body = sent;
-  if (sent.phone && isTechnicianRequest(req)) req.ibVerifyPlan = (trx) => refusePhoneOfManyHomes(trx, customer.id, sent.phone);
+  if (sent.phone && isTechnicianRequest(req)) req.ibVerifyPlan = (trx, updates) => refusePhoneOfManyHomes(trx, customer.id, updates.phone);
   const answer = res.json.bind(res);
   res.json = (body) => {
     // The office is told whose number it is; a technician may not see that customer.
