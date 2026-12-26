@@ -70,21 +70,21 @@ export function duesHead(trend) {
   return headed("Monthly dues trend", growth != null && say, "last 12 months");
 }
 
-// The month the card opens on: the newest.
-export function duesMovementHead(bridge) {
-  const month = bridge?.months?.at(-1);
+// The month picked in the card.
+export function duesMovementHead(month) {
   const net = Math.round(month?.net);
   const about = month?.degraded ? "about " : "";
   const say = net === 0 ? `Dues are level in ${month?.label}` : `Dues are ${net > 0 ? "up" : "down"} ${about}${money(Math.abs(net))} a month in ${month?.label}`;
   return headed("Monthly dues movement", Number.isFinite(net) && say, "last 6 months");
 }
 
-// Of everyone who joined in these months, who is still here. A month's last share is today's.
+// Of everyone who joined in these months, who is still here. A month's last share is today's, except this month's own,
+// which is 100% whoever has left (server/services/retention-cohort.js), so it is not counted.
 export function cohortHead(feed) {
-  const cohorts = (feed?.cohorts || []).filter((c) => c.size > 0 && c.retention?.length);
+  const cohorts = (feed?.cohorts || []).filter((c) => c.size > 0 && c.retention?.length > 1);
   const joined = sum(cohorts, (c) => c.size);
   const kept = sum(cohorts, (c) => (c.size * c.retention.at(-1)) / 100);
-  return headed("Retention by cohort", joined >= ENOUGH && `${pct(kept, joined)}% of the customers who joined are still active`, "% of each signup month still active", "last 12 months");
+  return headed("Retention by cohort", joined >= ENOUGH && `${pct(kept, joined)}% of the customers who joined before this month are still active`, "% of each signup month still active", "last 12 months");
 }
 
 export function billingHead(billing) {

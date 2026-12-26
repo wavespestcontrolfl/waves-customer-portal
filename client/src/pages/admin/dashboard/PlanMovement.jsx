@@ -1,24 +1,21 @@
 // admin-ui-standard: v1
-import { useState } from "react";
 import { Badge, Tab, TabList, Tabs, UiSurface, cn } from "../../../components/ui";
 import { BarRow, EmptyState, fmtInt, fmtMoney } from "../../../components/dashboard/chartPrimitives";
 
 // What moved recurring revenue in one month: a row of tabs picks the month (newest first), one bar per movement, then the
-// net. `rowsOf(month)` returns [{ label, amount, count, color, total }]; `footerOf(month)` goes under the net.
+// net. The card holds the picked `month`, for its headline. `rowsOf(month)` returns [{ label, amount, count, color, total }]; `footerOf(month)` goes under the net.
 function signed(amount) {
   if (!amount) return fmtMoney(0);
   return `${amount < 0 ? "−" : "+"}${fmtMoney(Math.abs(amount))}`;
 }
 
-export default function PlanMovement({ months = [], rowsOf, footerOf }) {
-  const [picked, setPicked] = useState(null);
-  const month = months.find((m) => m.month === picked) || months[months.length - 1];
+export default function PlanMovement({ months = [], month, onMonth, rowsOf, footerOf }) {
   if (!month) return <EmptyState>No recurring-plan movement yet</EmptyState>;
   const rows = rowsOf(month);
   const largest = Math.max(...rows.map((row) => Math.abs(row.amount)), 1);
   return (
     <UiSurface>
-      <Tabs value={month.month} onValueChange={setPicked} variant="section" className="mb-3">
+      <Tabs value={month.month} onValueChange={onMonth} variant="section" className="mb-3">
         <TabList scrollable aria-label="Month">
           {[...months].reverse().map((m) => <Tab key={m.month} value={m.month}>{m.label}</Tab>)}
         </TabList>

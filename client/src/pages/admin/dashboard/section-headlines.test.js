@@ -5,7 +5,7 @@ import {
 
 describe("section headlines", () => {
   it("keeps the report's name as the title until it is read", () => {
-    const heads = [revenueHead(5, null), cityHead(), serviceLineHead(null), leadSourceHead(null), attributionHead(null), funnelHead(null), ebitdaHead(null), techHead(null), duesHead(null), duesMovementHead({ months: [] }), cohortHead(null), billingHead(null), opsHead(null), secondServiceHead([])];
+    const heads = [revenueHead(5, null), cityHead(), serviceLineHead(null), leadSourceHead(null), attributionHead(null), funnelHead(null), ebitdaHead(null), techHead(null), duesHead(null), duesMovementHead(), cohortHead(null), billingHead(null), opsHead(null), secondServiceHead([])];
     expect(heads.map((h) => h.title)).toEqual([
       "Revenue", "Revenue by city", "By service line", "Lead sources", "Marketing attribution", "Lead funnel", "Adjusted EBITDA bridge", "Tech leaderboard", "Monthly dues trend", "Monthly dues movement", "Retention by cohort", "Billing health", "Weekly ops scoreboard", "How the second service came in",
     ]);
@@ -25,7 +25,7 @@ describe("section headlines", () => {
     const line = (label, close_rate, resolved) => ({ label, close_rate, resolved });
     expect(serviceLineHead({ lines: [line("WDO", 100, 2), line("Pest Control", 62, 40), line("Lawn Care", 50, 20)] }).title).toBe("Pest Control closes the most often, 62% of the time");
     expect(funnelHead({ totals: { leads: 9, completed: 3 } }).title).toBe("Lead funnel");
-    expect(cohortHead({ cohorts: [{ size: 9, retention: [100] }] }).title).toBe("Retention by cohort");
+    expect(cohortHead({ cohorts: [{ size: 9, retention: [100, 90] }, { size: 30, retention: [100] }] }).title).toBe("Retention by cohort");
     expect(opsHead({ aiCallShare: { voicemail: 3, humanAnswered: 6 } }).title).toBe("Weekly ops scoreboard");
   });
 
@@ -41,11 +41,11 @@ describe("section headlines", () => {
     expect(revenueHead(5, { deltas: { revenue: 4 }, against }).title).toBe("Revenue is up 4% on last month to date");
     expect(revenueHead(5, { deltas: { revenue: 0 }, against }).title).toBe("Revenue is level with last month to date");
     expect(duesHead({ avg_growth_pct: -2 }).title).toBe("Monthly dues shrink 2% a month on average");
-    expect(duesMovementHead({ months: [{ label: "Jun ’26", net: 75.4, degraded: true }] }).title).toBe("Dues are up about $75 a month in Jun ’26");
+    expect(duesMovementHead({ label: "Jun ’26", net: 75.4, degraded: true }).title).toBe("Dues are up about $75 a month in Jun ’26");
   });
 
   it("counts everyone who joined, by who is here today", () => {
-    expect(cohortHead({ cohorts: [{ size: 10, retention: [100, 80] }, { size: 30, retention: [100] }] }).title).toBe("95% of the customers who joined are still active");
+    expect(cohortHead({ cohorts: [{ size: 10, retention: [100, 80] }, { size: 30, retention: [100, 90, 60] }, { size: 30, retention: [100] }] }).title).toBe("65% of the customers who joined before this month are still active");
     expect(billingHead({ total_billable: 7, charged_this_month: 0, recurring_plans: { total: 50, autopay_chargeable: 44 } })).toEqual({ title: "88% of plans are on autopay, 44 of 50", sub: "Billing health · 7 billable · 0 charged this month" });
   });
 });
