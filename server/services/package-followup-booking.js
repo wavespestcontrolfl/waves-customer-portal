@@ -147,8 +147,7 @@ function packageFollowUpDate(primaryDate, intervalDays) {
 
 // The catalog row the primary was sold as: service_id first (completion
 // resolution trusts it before any label), then the durable key snapshot.
-// Never the display name. Null when neither names a live package row, or
-// when it was not sold as two treatments.
+// Never the display name. Null when neither names a live row sold as two treatments.
 async function resolvePackageCatalogRow(trx, primary) {
   const cols = ['id', 'service_key', 'name', 'category', 'follow_up_interval_days', 'default_duration_minutes'];
   const row = primary.service_id

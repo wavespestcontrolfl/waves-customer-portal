@@ -1,11 +1,9 @@
 'use strict';
 
 /**
- * German roach cleanout sold terms for estimate replay (owner 2026-12-26: a NEW home quote is one price, $350, 2 visits;
- * "Restaurants and saved quotes stay as they are").
- *
- * Every view, accept and re-save re-prices a stored estimate under the code as it is NOW, so a home quote sold as the retired
- * 3-visit ($450) or 4-visit ($550) program would drop to today's price without its own stored terms:
+ * What a stored German roach cleanout was sold at (owner 2026-12-26: a NEW home quote is $350, 2 visits; saved quotes stay).
+ * Every view, accept and re-save re-prices a stored estimate under today's code, so a home quote sold as the retired 3-visit
+ * ($450) or 4-visit ($550) program needs its own stored terms:
  *  - a stored, priced home cleanout row replays its own price, visits and severity;
  *  - an estimate that kept only its inputs replays the retired severity level those inputs name;
  *  - a restaurant / commercial row, an unpriced row or no cleanout at all injects nothing.
@@ -76,25 +74,20 @@ function germanRoachSoldTerms(estData) {
   const rows = storedRows(estData, isCleanoutRow);
   if (!rows.length) return legacyTermsFromInputs(estData);
   const row = rows.find(isSoldHomeRow);
-  if (!row) return null;
-  return { price: soldPriceOf(row), visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) };
+  return row ? { price: soldPriceOf(row), visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) } : null;
 }
 
 const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
 
 async function atCommercialProperty(conn, visit) {
   const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
-  const property = visit.property_id
-    ? await conn('customer_properties').where({ id: visit.property_id }).first('property_type')
-    : null;
-  const customer = property?.property_type ? null
-    : await conn('customers').where({ id: visit.customer_id }).first('property_type');
-  return normalizePropertyType(property?.property_type || customer?.property_type) === 'commercial';
+  const property = visit.property_id && await conn('customer_properties').where({ id: visit.property_id }).first('property_type');
+  const typed = property?.property_type ? property : await conn('customers').where({ id: visit.customer_id }).first('property_type');
+  return normalizePropertyType(typed?.property_type) === 'commercial';
 }
 
-// Whether a german_roach visit 1 was sold as the two-visit home cleanout, which owes one free visit 2. Only the visit's own
-// estimate proves it: the retired programs, a restaurant's, and a cleanout booked with no quote (one treatment or two, at any
-// price) look the same on the visit, and the office books their other visits.
+// Whether a german_roach visit 1 was sold as the two-visit home cleanout, which owes one free visit 2. Only its own estimate
+// proves it: a retired program, a restaurant's or a cleanout with no quote looks the same, and the office books those visits.
 async function soldAsTwoVisitCleanout(conn, visit) {
   if (!visit.source_estimate_id) return false;
   const estimate = await conn('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
