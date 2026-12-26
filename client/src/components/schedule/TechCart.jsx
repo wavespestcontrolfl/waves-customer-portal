@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, CloseCart, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
 
 const STATE_WORD = { asked: 'Asked', check: 'Check with the store', approved: 'Ordering', ordered: 'Ordered' };
 
@@ -47,7 +47,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>Cart</DialogTitle>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseCart onClose={onClose} />
       </DialogHeader>
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}

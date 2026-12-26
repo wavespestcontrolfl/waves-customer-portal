@@ -255,6 +255,29 @@ describe('the order cart', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('leaves Bought and Open out while Order can do it, and brings them back when it cannot', async () => {
+    const byHand = async (rest, own = [line('a', 'Synthetic spray')]) => {
+      cleanup();
+      lines = own;
+      orders = { orderStores: ['s1'], sent: [], mac: null, ...rest };
+      mount({ at: '/admin/schedule?cart=1' });
+      await screen.findByRole('region', { name: 'North Supply' });
+      const shown = [screen.queryByRole('button', { name: 'Bought from North Supply' }), screen.queryByRole('link', { name: 'Open North Supply' })].map(Boolean);
+      expect(shown[0]).toBe(shown[1]);
+      return shown[0];
+    };
+    const quote = (state, more) => ({ quotes: { s1: { id: 'q1', state, count: 1, ...more } } });
+    expect(await byHand({})).toBe(false);
+    expect(await byHand(quote('asked'))).toBe(false);
+    expect(await byHand(quote('ready', { inStock: 1, totalCents: 10058 }))).toBe(false);
+    expect(await byHand({ orderStores: [] })).toBe(true);
+    expect(await byHand({ mac: 'offline' })).toBe(true);
+    expect(await byHand({ mac: 'failing' })).toBe(true);
+    expect(await byHand(quote('stopped', { why: 'Not in stock' }))).toBe(true);
+    expect(await byHand(quote('blocked', { totalCents: 40000, why: 'Over the limit for one order' }))).toBe(true);
+    expect(await byHand({}, [line('a', 'Synthetic spray'), line('b', 'Synthetic gel', { costCents: null })])).toBe(true);
+  });
+
   it('says the total once with one store, and never "Nothing to buy" under what was ordered', async () => {
     lines = [line('a', 'Synthetic spray')];
     mount({ at: '/admin/schedule?cart=1' });

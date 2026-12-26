@@ -75,7 +75,7 @@ describe('the technician cart', () => {
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Ordered')).toBeTruthy();
     expect(within(dialog).getByText('Asked')).toBeTruthy();
-    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
+    expect(within(dialog).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
   });
 
   it('shows what the office decided meanwhile, on opening the cart and on coming back to the page', async () => {

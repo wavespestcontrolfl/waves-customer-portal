@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, CloseCart, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
 import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
@@ -39,7 +39,7 @@ function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, o
 }
 
 // `only`: one store, so the cart's title already says the total.
-function StoreGroup({ group, only, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
+function StoreGroup({ group, only, mac, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
   const { store, lines } = group;
   const density = useUiDensity();
   const name = store?.name || 'No store set';
@@ -48,12 +48,15 @@ function StoreGroup({ group, only, readAt, stockOrders, onBought, onOrder, onBuy
   // The portal buys only what has a full price; the rest stays in the cart for the store.
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const byPortal = Boolean(onOrder) && priced.length > 0;
+  // Where Order can do it, Bought and Open are left out (owner 2026-12-26). They come back when it cannot: the Mac is in
+  // trouble, the store said no, or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
+  const needHand = !byPortal || Boolean(mac) || priced.length < lines.length || ['stopped', 'blocked'].includes(answer?.state);
   // Buying by hand steps back while the store's price is being read or waits for Buy: one button stands out.
   const byHand = byPortal && ['asked', 'ready'].includes(answer?.state) ? 'ghost' : 'primary';
   const total = totalText(lines);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   // Open is right of Bought: a second tap that lands late opens the store and never marks anything bought.
-  const hand = <>
+  const hand = needHand && <>
     <Button variant={byHand} className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
     {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: byHand, density, className: 'flex-1 no-underline' })}>Open</a>}
   </>;
@@ -152,14 +155,14 @@ function CartDialog({ cart, stockOrders, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>{['Cart', totalText(lines)].filter(Boolean).join(' ')}</DialogTitle>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseCart onClose={onClose} />
       </DialogHeader>
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || macWorks(cart.data)) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
-        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
+        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} mac={cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
         {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
         {cart.data && <LowGroup alone={!lines.length && !cart.data.sent?.length} stockOrders={stockOrders} />}
       </DialogBody>

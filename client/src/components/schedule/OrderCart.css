@@ -29,3 +29,5 @@
 .product-row-action:empty { display: none; }
 .product-row-action > * { width: 100%; }
 .product-row-action > div { justify-content: space-between; }
+/* A notice above the first store keeps its distance. */
+.ui-action-feedback + .order-cart-store { margin-top: 12px; }
