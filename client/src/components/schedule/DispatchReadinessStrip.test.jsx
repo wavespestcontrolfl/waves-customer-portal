@@ -50,6 +50,20 @@ describe('dispatch readiness', () => {
     expect(button.querySelector('svg').getAttribute('class')).toContain('cloud-rain');
   });
 
+  it('scrolls every product with a caution, words they share still and differing words beside each name', () => {
+    const issue = (own) => ({ kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG, Blindside Herbicide', product: 'Celsius WG', words: 'Over 10.',
+      several: [{ product: 'Celsius WG', words: 'Over 10.' }, { product: 'Blindside Herbicide', words: own }] });
+    const open = vi.fn();
+    const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} />);
+    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGBlindside'.repeat(2));
+    fireEvent.click(screen.getByRole('button', { name: /Celsius WG.*Blindside.*Over 10\./ }));
+    expect(open).toHaveBeenCalledOnce();
+    rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 15.')] }} onOpen={open} />);
+    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGOver 10.BlindsideOver 15.'.repeat(2));
+    rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} compact />);
+    expect(screen.queryByTestId('caution-products')).toBeNull();
+  });
+
   // Low is a reminder to order (owner 2026-12-21), not something to check before the visit.
   it('renders low stock neutral, with a package icon, and red as soon as another issue is a hold', () => {
     const low = { kind: 'stock', status: 'low', label: 'Low stock: LESCO Crosscheck Plus, 128 fl oz left' };
