@@ -107,6 +107,10 @@ describe("the lawn mix sheet", () => {
     expect(section("Weed mix").getByText("Add 6.3 g")).toBeInTheDocument();
     expect(section("Weed mix").getByText("In a full 110 gal tank: 58.1 g")).toBeInTheDocument();
     cleanup();
+    show([celsius], card);
+    expect(section("Weed mix").getByRole("alert")).toHaveTextContent("No lawn size on file.");
+    expect(section("Weed mix").getByText("For a full 110 gal tank.")).toBeInTheDocument();
+    cleanup();
     show([suprado]);
     expect(screen.queryByRole("button", { name: "110 gal" })).toBeNull(); // a regular visit's spots
   });

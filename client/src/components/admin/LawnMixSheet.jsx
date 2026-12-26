@@ -131,7 +131,7 @@ const SpotMix = (spot) => (spot.mix.length === 1 && inPounds(spot.mix[0].lawnDos
 // The rig on a whole lawn (a one-time visit): this lawn's water in equal fills, or a full tank when its size is not known.
 function rigFill(mix, lawnSqft) {
   const water = Math.max(...mix.map(({ lawnDose }) => (Number(lawnSqft) / 1000) * (lawnDose.rate?.galPer1000 || 0)));
-  if (!(water > 0)) return { gallons: RIG_GAL, text: `Fill ${RIG_GAL} gal.` };
+  if (!(water > 0)) return { gallons: RIG_GAL, noSize: true, text: `For a full ${RIG_GAL} gal tank.` };
   const fills = Math.ceil(water / RIG_GAL);
   const gallons = Math.max(0.1, Math.round((water / fills) * 10) / 10);
   return { gallons, once: fills === 1 && gallons < RIG_GAL, text: fills > 1 ? `Fill ${gallons} gal, ${fills} times. Same amounts each time.` : `This lawn takes ${gallons} gal of water.` };
@@ -150,6 +150,7 @@ function TankMix({ mix, gallons: tank, when, lawnSqft }) {
   return (
     <div>
       {when && <div style={MUTED}>{when}</div>}
+      {rig?.noSize && <div role="alert" style={RED}>No lawn size on file. Add it to get this lawn's amounts.</div>}
       <div style={MUTED}>{rig ? rig.text : mixLine(dosed, gallons)}</div>
       {steps?.length > 1 && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
       {dosed.map((product) => (
