@@ -62,6 +62,14 @@ describe('lawn-tank-warnings', () => {
     expect(tankWarningsForRow(inMix, [inMix, mixNis])).toHaveLength(1);
   });
 
+  it('does not read a product beside the weed mix into it', () => {
+    const certainty = { name: 'Certainty Turf Herbicide', weedGroup: 'w' };
+    const missing = ['Certainty needs surfactant: 2 tsp per gallon.'];
+    expect(tankWarningsForRow(certainty, [certainty, { name: 'Blindside Herbicide' }])).toEqual(missing);
+    expect(tankWarningsForRow(certainty, [certainty, nis])).toEqual(missing);
+    expect(tankWarningsForRow(certainty, [certainty, { ...nis, weedGroup: 'w' }])).toEqual([]);
+  });
+
   it('judges no product its list does not name', () => {
     for (const name of ['Taurus SC', 'LESCO Crosscheck Plus', 'Celsius WG', 'Acelepryn Insecticide', 'Medallion SC']) {
       expect(tankWarningsForRow({ name }, [{ name }, nis])).toEqual([]);

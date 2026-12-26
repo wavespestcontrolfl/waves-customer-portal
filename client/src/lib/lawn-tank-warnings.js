@@ -11,7 +11,7 @@ const isSurfactantRow = (row) => isSurfactant({ name: row?.name, category: row?.
 
 // The rows that share this row's tank. A weed mix is its own tank: its surfactant is not in the one next to it.
 function tankOf(row, rows) {
-  return rows.filter((other) => other === row || !other?.weedGroup || other.weedGroup === row.weedGroup)
+  return rows.filter((other) => other === row || (other?.weedGroup || null) === (row.weedGroup || null))
     .map((other) => ({ name: other?.name, category: other?.product?.category }));
 }
 
