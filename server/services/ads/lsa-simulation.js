@@ -279,9 +279,9 @@ function realAdLine({ status, ad, date, callsIn }) {
   const { spend } = ad.days.find((d) => d.date === date);
   const calls = ad.calls.filter((c) => c.date === date);
   const name = `Local Services ad, ${weekday(date)} ${monthDay(date)}`;
-  if (status !== 'active' && !calls.length && !spend) return date <= RUN_END ? `${name}: the ad is paused at Google and ${spend == null ? 'got no paid call' : 'spent nothing'}.` : null;
   const cost = `${name}: ${spend == null ? 'cost not in from Google yet' : `${usd(spend)} spent`}`;
   if (!callsIn) return `${cost}. Its calls are not all in from Google yet.`;
+  if (status !== 'active' && !calls.length && !spend) return date <= RUN_END ? `${name}: the ad is paused at Google and ${spend == null ? 'got no paid call' : 'spent nothing'}.` : null;
   const unmatched = calls.filter((c) => c.answered == null).length;
   return `${cost}, ${count(calls.length, 'paid call')}, ${calls.filter((c) => c.answered === false).length} missed`
     + `${unmatched ? ` (${unmatched} not matched to our phone log yet)` : ''}, ${count(calls.filter((c) => c.won).length, 'new customer')}.`;

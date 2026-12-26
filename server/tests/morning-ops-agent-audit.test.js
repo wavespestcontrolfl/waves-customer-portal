@@ -81,7 +81,7 @@ describe('the section', () => {
   test('a quiet day still shows, first after the subject', () => {
     const out = email(all());
     expect(out.isQuiet).toBe(true);
-    expect(out.text).toContain('AGENTS:\n- No agent sent or changed anything on its own yesterday.\n- Every daily agent ran on time.');
+    expect(out.text).toContain('AGENTS:\n- The agents this email watches sent and changed nothing on their own yesterday.\n- Every daily agent ran.');
     expect(out.html).toContain('AGENTS');
   });
 
@@ -97,7 +97,7 @@ describe('the section', () => {
     const out = email(all({ missed: broken('agents_missed'), acted: broken('agents_acted') }));
     expect(out.subject).toContain('CHECK BROKE');
     expect(out.text).toContain('Label agents_missed (57014)');
-    expect(out.text).not.toMatch(/ran on time|No agent sent/);
+    expect(out.text).not.toMatch(/agent ran|changed nothing/);
   });
 
   test('a full day keeps the lines at the limit, warnings first, and names what it left out', () => {
@@ -133,6 +133,7 @@ describe('the real ad, yesterday', () => {
 
   test('calls that are not in are never zero calls', () => {
     expect(line(60, [], 'active', date, false)).toBe('Local Services ad, Mon Dec 28: $60 spent. Its calls are not all in from Google yet.');
+    expect(line(null, [], 'paused', date, false)).toBe('Local Services ad, Mon Dec 28: cost not in from Google yet. Its calls are not all in from Google yet.');
   });
 
   test('an ad that did not start says so; paused after the test weeks it says nothing', () => {

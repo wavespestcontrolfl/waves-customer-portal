@@ -249,8 +249,8 @@ function agentAuditLines(checks) {
   const did = acted?.lines || [];
   const room = MAX_LINES - 1 - first.length;
   const shown = did.length > room + 1 ? [...did.slice(0, room), `Also: ${did.slice(room).map((l) => l.split(':')[0].toLowerCase()).join('; ')}.`] : did;
-  const quiet = acted && !did.length ? ['No agent sent or changed anything on its own yesterday.'] : [];
-  const ran = missed?.missed === 0 && first.length + shown.length + quiet.length < MAX_LINES ? ['Every daily agent ran on time.'] : [];
+  const quiet = acted && !did.length ? ['The agents this email watches sent and changed nothing on their own yesterday.'] : [];
+  const ran = missed?.missed === 0 && first.length + shown.length + quiet.length < MAX_LINES ? ['Every daily agent ran.'] : [];
   return [...first, ...shown, ...quiet, ...ran];
 }
 
