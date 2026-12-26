@@ -40,6 +40,11 @@ describe('a change Google refused', () => {
     expect(on([refused('2026-12-05', 40, 50), change('2026-12-10', 40, 60)], 60, ['2026-12-06', '2026-12-11'])).toEqual([40, 60]);
   });
 
+  test('leaves the budget not known since the last change when it was saved as the budget now', () => {
+    expect(on([refused('2026-12-05', 40, 0.4)], 0.4, ['2026-12-04', '2026-12-06'])).toEqual([null, null]);
+    expect(on([change('2026-12-01', 30, 40), refused('2026-12-05', 40, 0.4)], 0.4, ['2026-11-30', '2026-12-04'])).toEqual([30, null]);
+  });
+
   test('leaves the budget before the next change not known when that change logged it as the one it replaced', () => {
     expect(on([refused('2026-12-05', 40, 50), change('2026-12-10', 50, 60)], 60, ['2026-12-04', '2026-12-06', '2026-12-11'])).toEqual([null, null, 60]);
   });

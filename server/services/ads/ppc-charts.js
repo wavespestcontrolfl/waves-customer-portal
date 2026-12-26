@@ -27,11 +27,13 @@ function wholeDays(period, now) {
   };
 }
 
-// The changes that were in force, with null for an amount the log cannot vouch for.
+// The changes that were in force and the budget now, with null for an amount the log cannot vouch for.
 // - A change made while the campaign stayed throttled or frozen can log the full budget, not the one Google ran.
-// - A change Google refused was never in force, yet the next change can log it as the budget it replaced.
-function changesInForce(log) {
+// - A change Google refused was never in force, yet it can be saved as today's budget, or logged by the next change as
+//   the budget it replaced.
+function changesInForce(log, current) {
   let refused = [];
+  const known = (amount) => (refused.includes(dollars(amount)) ? null : dollars(amount));
   const changes = [];
   for (const l of log) {
     const before = dollars(l.previous_budget);
@@ -41,10 +43,10 @@ function changesInForce(log) {
       continue;
     }
     const throttled = l.new_mode === l.previous_mode && ['stop', 'spent'].includes(l.new_mode);
-    changes.push({ from: etDateString(new Date(l.created_at)), before: throttled || refused.includes(before) ? null : before, after: throttled ? null : after });
+    changes.push({ from: etDateString(new Date(l.created_at)), before: throttled ? null : known(before), after: throttled ? null : after });
     refused = [];
   }
-  return changes;
+  return { changes, now: known(current) };
 }
 
 /**
@@ -53,10 +55,10 @@ function changesInForce(log) {
  * someone changed it in Google Ads in between. With no change logged, it is today's budget.
  */
 function budgetOn(log, current) {
-  const changes = changesInForce(log);
-  const spans = [{ from: '', amount: changes.length ? changes[0].before : dollars(current) }];
+  const { changes, now } = changesInForce(log, current);
+  const spans = [{ from: '', amount: changes.length ? changes[0].before : now }];
   changes.forEach(({ from, after }, i) => {
-    const next = changes[i + 1] ? changes[i + 1].before : dollars(current);
+    const next = changes[i + 1] ? changes[i + 1].before : now;
     spans.push({ from, amount: after === next ? after : null });
   });
   return (day) => {
