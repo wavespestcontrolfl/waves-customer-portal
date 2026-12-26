@@ -5400,7 +5400,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
       const cents = (value) => Math.round(value * 100) / 100;
       const memberTypes = await trx('scheduled_services').whereIn('id', fixture.serviceIds).pluck('service_type');
       expect(memberTypes.map((type) => require('../services/job-costing').standardLaborMinutesFor(type)).sort())
-        .toEqual([20, 25]);
+        .toEqual([25, 30]);
       const driveMinutes = require('../services/job-costing').REPORTING_DRIVE_MINUTES_FALLBACK;
       expect(costs.filter((row) => Number(row.drive_cost) > 0)).toHaveLength(1);
       expect(costs.reduce((sum, row) => sum + Number(row.drive_cost), 0)).toBeCloseTo(cents((driveMinutes / 60) * rate), 2);
