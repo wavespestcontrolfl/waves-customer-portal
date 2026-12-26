@@ -137,7 +137,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(topInput.value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Use 10 lb · 2 lb/1k · 5,000 sq ft' }));
     expect(amountBox('Topchoice Granular Insecticide').value).toBe('10');
-    expect(unitBox('Topchoice Granular Insecticide').value).toBe('lb');
+    expect(within(screen.getByRole('group', { name: 'Topchoice Granular Insecticide' })).getByText('lb')).toBeTruthy();
   });
 
   test('Bee/Wasp lists the products on its card, off until they are tapped', async () => {
