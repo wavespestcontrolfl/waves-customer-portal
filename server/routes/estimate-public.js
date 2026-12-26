@@ -201,6 +201,7 @@ const firstVisitRequestService = require('../services/estimate-first-visit-reque
 const { buildEstimateConsultationOffer } = require('../services/estimate-consultation-offer');
 const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
 const estimateMapImage = require('../services/estimate-map-image');
+const { pricingBesideAppointment } = require('../services/termite-station-setup');
 const { ipFallbackKey } = require('../middleware/rate-limit-key');
 const {
   parcelOverlayEnabled,
@@ -29831,8 +29832,6 @@ function withMultiServicePrepayClosed(payload, estData, estimate) {
     ...(combos.length ? { serviceCadenceCombos: combos.map(closed) } : {}),
   };
 }
-
-const { pricingBesideAppointment } = require('../services/termite-station-setup');
 
 function closeAnnualPrepayOnBundle(payload) {
   if (!payload || typeof payload !== 'object') return payload;
