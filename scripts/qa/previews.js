@@ -21,7 +21,7 @@ const scenarios = [
   { name: 'track', url: '/preview-track.html', ready: 'Alex arrives in', verify: verifyTracker },
   { name: 'track-scheduled', url: '/preview-track.html?state=scheduled', ready: 'stops before yours' },
   { name: 'appointment-day', url: '/preview-appointment.html?day=1', ready: 'Your visits tomorrow' },
-  { name: 'reschedule', url: '/preview-schedule-flow.html', ready: 'Our best times for you', verify: verifyScheduleFlow },
+  { name: 'reschedule', url: '/preview-schedule-flow.html', ready: 'Best times for you', verify: verifyScheduleFlow },
   { name: 'reservice', url: '/preview-schedule-flow.html?flow=reservice', ready: 'pests back between visits', verify: verifyScheduleFlow },
 ];
 const viewports = { desktop: { width: 1440, height: 1000 }, mobile: { width: 390, height: 844 } };

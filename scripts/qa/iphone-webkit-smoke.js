@@ -148,7 +148,7 @@ async function runBookingFunnel(browser, baseUrl) {
     // Step 2: enter address and touch-tap to load times
     await page.getByPlaceholder('Start typing your address').fill('1200 Sample Lane, Venice, FL 34285');
     await findTimesBtn.tap();
-    await page.getByText(/Tap a time/).first().waitFor({ timeout: 15000 });
+    await page.getByText(/We arrive within 2 hours/).first().waitFor({ timeout: 15000 });
     steps.push({ step: 'step-2', overflow: await assertNoHorizontalOverflow(page, 'book-step-2') });
     await page.screenshot({ path: path.join(artifactDir, 'book-step-2.png') });
 
