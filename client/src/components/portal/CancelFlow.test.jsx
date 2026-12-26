@@ -5,7 +5,7 @@
 // gate-off fallback to the H0 form.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../utils/api', () => {
@@ -152,7 +152,7 @@ describe('Screen 2 — reason and resolution', () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     expectEqualPair(screen.getByRole('button', { name: 'Keep my plan' }), screen.getByRole('button', { name: 'Continue' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -165,7 +165,7 @@ describe('Screen 2 — reason and resolution', () => {
     const { unmount } = renderFlow({ movingEntryEnabled: true });
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     expect(screen.queryByTestId('moving-entry-link')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Moving' }));
     expect(screen.getByRole('button', { name: 'Take WaveGuard with you instead' })).toBeInTheDocument();
@@ -175,18 +175,45 @@ describe('Screen 2 — reason and resolution', () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     fireEvent.click(screen.getByRole('button', { name: 'Moving' }));
     expect(screen.getByLabelText('New address')).toBeInTheDocument();
     expect(screen.queryByTestId('moving-entry-link')).not.toBeInTheDocument();
+  });
+
+  it('asks about results only for a service still being cancelled, with no hidden reasons', async () => {
+    renderFlow();
+    await openReview();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const names = async () => within(await screen.findByRole('group', { name: 'Reason' })).getAllByRole('button').map((b) => b.textContent);
+    expect(await names()).toEqual(['Price', 'Pest results', 'Lawn results', 'Service', 'Billing', 'Moving', 'Away', 'Not needed', 'Other']);
+    expect(screen.queryByRole('button', { name: 'More reasons' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn results' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /lawn care/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await names()).toEqual(['Price', 'Pest results', 'Service', 'Billing', 'Moving', 'Away', 'Not needed', 'Other']);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await screen.findByRole('heading', { name: /confirm/i });
+    for (const [sent] of api.cancelResolutionPreview.mock.calls) expect(sent).not.toHaveProperty('reason');
+  });
+
+  it('a safety, health or damage complaint still goes to the office for review', async () => {
+    renderFlow();
+    await openReview();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Service' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'This was about safety, health or damage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(api.cancelResolutionPreview).toHaveBeenLastCalledWith({ reason: 'service_experience', safety_complaint: true }));
   });
 
   it('hard_stop skips the card and shows one neutral line on the confirm screen', async () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'More reasons' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Billing problem' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Billing' }));
     api.cancelResolutionPreview.mockResolvedValue({ kind: 'hard_stop', reasonCode: 'billing_issue', reviewType: 'billing', scope: [], impact: impact() });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
@@ -209,8 +236,7 @@ describe('Screen 2 — reason and resolution', () => {
     const submitWholeAccount = async () => {
       await openReview();
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'More reasons' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Billing problem' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Billing' }));
       api.cancelResolutionPreview.mockResolvedValue({ kind: 'hard_stop', reasonCode: 'billing_issue', reviewType: 'billing', scope: [], impact: impact() });
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
       await screen.findByRole('heading', { name: 'Confirm cancelling my plan' });
@@ -287,9 +313,9 @@ describe('Screen 2 — reason and resolution', () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Scheduling or communication' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Service' }));
     api.cancelResolutionPreview.mockResolvedValue({
-      kind: 'card', reasonCode: 'scheduling_access_communication', scope: [], impact: impact(),
+      kind: 'card', reasonCode: 'service_experience', scope: [], impact: impact(),
       card: { templateId: 'sched_prefs', headline: 'Pick days that work', body: 'Tell us what works.', action: { type: 'set_preferences' } },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -308,7 +334,7 @@ describe('Screen 2 — reason and resolution', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update my service days' }));
     await screen.findByRole('heading', { name: 'All set' });
     expect(api.cancelResolutionAccept).toHaveBeenCalledWith({
-      reasonCode: 'scheduling_access_communication', families: [], templateId: 'sched_prefs',
+      reasonCode: 'service_experience', families: [], templateId: 'sched_prefs',
       params: { preferredDay: 'friday', preferredTime: 'afternoon' },
     });
   });
@@ -317,7 +343,7 @@ describe('Screen 2 — reason and resolution', () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Results (pest)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Pest results' }));
     api.cancelResolutionPreview.mockResolvedValue({
       kind: 'card', reasonCode: 'results_pest', scope: [], impact: impact(),
       card: { templateId: 'results_pest_fix_finding', headline: 'Let us fix it at no charge', body: 'Body.', action: { type: 'book_reservice', lane: 'pest' } },
@@ -342,7 +368,7 @@ describe('Screen 2 — reason and resolution', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
     await screen.findByRole('heading', { name: 'Review cancelling Pest Control' });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     api.createRequest.mockResolvedValue({ success: true, cancellation: { processed: true, confirmation: null, confirmationChannels: [], effectiveDate: '2026-08-31', scope: ['pest_control'], remaining: ['lawn_care'], tierBefore: 'Silver', tierAfter: 'Bronze' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel Pest Control' }));
@@ -360,7 +386,7 @@ describe('Screen 2 — reason and resolution', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /lawn care/i }));
     await screen.findByRole('heading', { name: 'Review cancelling Pest Control' });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     api.createRequest.mockResolvedValue({ success: true, deduped: true, cancellation: reply });
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel Pest Control' }));
@@ -391,7 +417,7 @@ describe('Screen 2 — reason and resolution', () => {
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Away part of the year' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Away' }));
     api.cancelResolutionPreview.mockResolvedValue({
       kind: 'card', reasonCode: 'away', scope: [], impact: impact(),
       card: { templateId: 'away_hold', headline: 'Hold your plan', body: 'Pick a date.', action: { type: 'hold', holdMaxDays: 180 } },
@@ -435,7 +461,7 @@ describe('scheduled-visit fee (a pulled visit already inside its late-cancellati
     renderFlow();
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByRole('heading', { name: /what's driving this change/i });
+    await screen.findByRole('heading', { name: /why are you cancelling/i });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     return screen.findByRole('heading', { name: 'Confirm cancelling my plan' });
   };
