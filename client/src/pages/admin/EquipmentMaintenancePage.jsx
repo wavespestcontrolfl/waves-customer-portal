@@ -1252,6 +1252,7 @@ export function MaintenanceForm({
     maintenanceType: "scheduled",
     taskName: "",
     description: "",
+    performedAt: etDateString(),
     performedBy: "",
     vendorName: "",
     milesAtService: "",
@@ -1296,6 +1297,7 @@ export function MaintenanceForm({
             maintenanceType: form.maintenanceType,
             taskName: form.taskName,
             description: form.description || null,
+            performedAt: form.performedAt,
             performedBy: form.performedBy || null,
             vendorName: form.vendorName || null,
             milesAtService: form.milesAtService ? parseInt(form.milesAtService) : null,
@@ -1372,18 +1374,15 @@ export function MaintenanceForm({
             <Input value={form.taskName} onChange={e => set("taskName", e.target.value)} placeholder="e.g. Oil Change" disabled={saving} />
           </Field>{" "}
         </div>{" "}
-        <div>
-          {" "}
-          <Field label="Performed By" className="min-w-0">
-            <Input value={form.performedBy} onChange={e => set("performedBy", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Vendor" className="min-w-0">
-            <Input value={form.vendorName} onChange={e => set("vendorName", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
+        <Field label="Date Done" className="min-w-0">
+          <Input type="date" max={etDateString()} value={form.performedAt} onChange={e => set("performedAt", e.target.value)} disabled={saving} />
+        </Field>
+        <Field label="Performed By" className="min-w-0">
+          <Input value={form.performedBy} onChange={e => set("performedBy", e.target.value)} disabled={saving} />
+        </Field>
+        <Field label="Vendor" className="min-w-0">
+          <Input value={form.vendorName} onChange={e => set("vendorName", e.target.value)} disabled={saving} />
+        </Field>
         <div>
           {" "}
           <Field label="Miles at Service" className="min-w-0">

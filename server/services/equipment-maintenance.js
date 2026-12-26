@@ -8,7 +8,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { v4: uuidv4 } = require('uuid');
 const { etDateString, etYearStart, etCalendarDaysUntil, etCalendarDayOf, addETDays, parseETDateTime } = require('../utils/datetime-et');
-const { addMonthsSameDay } = require('../utils/date-only');
+const { addDateOnlyDays, addMonthsSameDay, validDateOnly } = require('../utils/date-only');
 
 // ─── Nightly Maintenance Check ───────────────────────────────────
 /**
@@ -121,6 +121,33 @@ async function checkMaintenanceDue() {
 }
 
 // ─── Record Maintenance ──────────────────────────────────────────
+// The day the work was done, and the moment to store. Work logged for today keeps the clock time;
+// a past day is stored at noon ET, so no time zone moves it to the day before.
+function serviceDay(performedAt) {
+  const today = etDateString();
+  if (!performedAt) return { day: today, at: db.fn.now() };
+  const parsed = Number.isNaN(new Date(performedAt).getTime()) ? null : etCalendarDayOf(performedAt);
+  const problem = !validDateOnly(parsed) ? 'The service date is not a real date' : parsed > today ? 'The service date is in the future' : null;
+  if (problem) throw Object.assign(new Error(problem), { isOperational: true, statusCode: 400 });
+  return { day: parsed, at: parsed === today ? db.fn.now() : parseETDateTime(`${parsed}T12:00`) };
+}
+
+// When a task is due again, counted from the day it was done. Work logged for today with no reading
+// uses the one on file; past work with no reading has no mile or hour point, only its date.
+function nextDueAfter(schedule, day, equipment, { miles, hours }) {
+  const reading = (given, onFile) => Number(given || (day === etDateString() && onFile) || 0);
+  const milesDone = reading(miles, equipment?.current_miles);
+  const hoursDone = reading(hours, equipment?.current_hours);
+  const due = {};
+  if (milesDone) due.last_performed_miles = Math.trunc(milesDone);
+  if (hoursDone) due.last_performed_hours = hoursDone;
+  if (schedule.interval_days) due.next_due_at = addDateOnlyDays(day, schedule.interval_days);
+  else if (schedule.interval_months) due.next_due_at = addMonthsSameDay(day, schedule.interval_months);
+  if (schedule.interval_miles) due.next_due_miles = milesDone ? Math.trunc(milesDone) + schedule.interval_miles : null;
+  if (schedule.interval_hours) due.next_due_hours = hoursDone ? hoursDone + schedule.interval_hours : null;
+  return due;
+}
+
 /**
  * Record a completed maintenance event, update schedule, update equipment condition.
  */
@@ -133,6 +160,7 @@ async function recordMaintenance({
 }) {
   const tag = '[equipment-maintenance] recordMaintenance';
   try {
+    const { day, at } = serviceDay(performedAt);
     const totalCost = parseFloat(partsCost || 0) + parseFloat(laborCost || 0) + parseFloat(vendorCost || 0);
 
     const recordId = uuidv4();
@@ -143,7 +171,7 @@ async function recordMaintenance({
       maintenance_type: maintenanceType || 'scheduled',
       task_name: taskName,
       description: description || null,
-      performed_at: performedAt || db.fn.now(),
+      performed_at: at,
       performed_by: performedBy || null,
       vendor_name: vendorName || null,
       miles_at_service: milesAtService || null,
@@ -172,39 +200,24 @@ async function recordMaintenance({
     // Update equipment condition
     const equipmentUpdates = { updated_at: db.fn.now() };
     if (conditionAfter) equipmentUpdates.condition_rating = conditionAfter;
-    if (milesAtService) equipmentUpdates.current_miles = milesAtService;
-    if (hoursAtService) equipmentUpdates.current_hours = hoursAtService;
+    // Work logged late carries an older reading: the truck's miles never go down for it.
+    if (milesAtService) equipmentUpdates.current_miles = db.raw('GREATEST(COALESCE(current_miles, 0), ?::int)', [parseInt(milesAtService, 10)]);
+    if (hoursAtService && day === etDateString()) equipmentUpdates.current_hours = hoursAtService;
     await db('equipment').where('id', equipmentId).update(equipmentUpdates);
 
     // Update schedule if linked
     if (scheduleId) {
       const schedule = await db('maintenance_schedules').where('id', scheduleId).first();
-      if (schedule) {
+      // An older job logged after a newer one is history: it never moves the due point back.
+      if (schedule && !(schedule.last_performed_at && etCalendarDayOf(schedule.last_performed_at) > day)) {
+        const equipment = await db('equipment').where('id', equipmentId).first();
         const scheduleUpdates = {
-          last_performed_at: db.fn.now(),
+          last_performed_at: at,
           last_performed_by: performedBy || null,
           is_overdue: false,
           updated_at: db.fn.now(),
+          ...nextDueAfter(schedule, day, equipment, { miles: milesAtService, hours: hoursAtService }),
         };
-
-        if (milesAtService) scheduleUpdates.last_performed_miles = milesAtService;
-        if (hoursAtService) scheduleUpdates.last_performed_hours = hoursAtService;
-
-        // Calculate next due from today's ET date (the UTC clock is a day
-        // ahead from 8 PM ET). Months use the shared same-day rule, clamped
-        // to the month's last day (Jan 31 + 1 → Feb 28/29).
-        if (schedule.interval_days) {
-          scheduleUpdates.next_due_at = etDateString(addETDays(new Date(), schedule.interval_days));
-        } else if (schedule.interval_months) {
-          scheduleUpdates.next_due_at = addMonthsSameDay(etDateString(), schedule.interval_months);
-        }
-
-        if (schedule.interval_miles && milesAtService) {
-          scheduleUpdates.next_due_miles = parseInt(milesAtService) + schedule.interval_miles;
-        }
-        if (schedule.interval_hours && hoursAtService) {
-          scheduleUpdates.next_due_hours = parseFloat(hoursAtService) + schedule.interval_hours;
-        }
 
         await db('maintenance_schedules').where('id', scheduleId).update(scheduleUpdates);
 
