@@ -16,7 +16,7 @@ import { OfflineCard, PortalRefreshArea, SavedPortalRead } from '../components/p
 import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
-import { COLORS as B, TIER, FONTS, BUTTON_BASE, CUSTOMER_SECTION_LABEL } from '../theme-brand';
+import { COLORS as B, TIER, FONTS, BUTTON_BASE } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import NotificationBell from '../components/NotificationBell';
 import { showCustomerAlert, showCustomerConfirm } from '../components/brand/CustomerDialogHost';

@@ -56,7 +56,7 @@ describe('ReportViewPage Download PDF in the report tools', () => {
     shell.native = native;
     shell.plugins = plugins;
     renderReport({ ...structuredClone(pestReportV2), pdfUrl: '/api/reports/test-old-app-pdf/pdf' });
-    const tools = await screen.findByRole('region', { name: 'Report tools' });
+    const tools = await screen.findByRole('navigation', { name: 'Document tools' });
     const download = within(tools).queryByRole('link', { name: 'Download PDF' });
     if (shown) expect(download).toBeInTheDocument();
     else {
