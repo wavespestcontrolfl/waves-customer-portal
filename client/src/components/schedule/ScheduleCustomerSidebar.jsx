@@ -179,9 +179,7 @@ export default function ScheduleCustomerSidebar({
   onOpenCustomer360,
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
   // dates). Button renders only when the host page wires it.
-  onReschedule, onMessageOnSite,
-  // A technician while GATE_TECH_CANCEL_VISITS is on. The office always has Cancel.
-  canCancel = false,
+  onReschedule, onMessageOnSite, canCancel,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -194,8 +192,7 @@ export default function ScheduleCustomerSidebar({
   const [notificationType, setNotificationType] = useState('text');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  // Book next, Edit, Take payment and Payment on file
-  // are office-only: their routes refuse a technician, and /admin/invoices
+  // Book next, Edit, Take payment and Payment on file are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
 
@@ -393,7 +390,7 @@ export default function ScheduleCustomerSidebar({
             {canCancelAppointment && canRescheduleAppointment && typeof onReschedule === 'function' && (
               <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule appointment</Button>
             )}
-            {canCancelAppointment && (officeActions || canCancel) && (
+            {canCancelAppointment && [officeActions, canCancel].includes(true) && (
               <Button density="comfortable" variant="ghost" onClick={() => setShowCancelModal(true)}>Cancel appointment</Button>
             )}
           </div>

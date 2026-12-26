@@ -1626,7 +1626,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const safeData = data || {};
   const live = !error && !offlineSnapshotAt;
   const canBook = isAdminRole && live;
-  const mayCancel = isAdminRole || safeData.techCancelVisits === true;
   // The key keeps these controls, and a search being typed in them, when the day under them loads or does not.
   const dates = (
     <DispatchDateControls key="dates" date={date} setDate={setDate}
@@ -2420,7 +2419,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           service={detailService} onAddressChanged={() => onAddressChanged(detailService)} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} offlineSnapshotAt={offlineSnapshotAt} onEnRoute={handleEnRoute}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
-          adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges} canCancel={mayCancel}
+          adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges} canCancel={safeData.techCancelVisits}
           openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
@@ -2742,7 +2741,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         />
       )}
       {selectedScheduleService && (
-        <ScheduleCustomerSidebar service={selectedScheduleService} canCancel={mayCancel} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
+        <ScheduleCustomerSidebar service={selectedScheduleService} canCancel={safeData.techCancelVisits} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
           onEdit={(svc) => {
             setSelectedScheduleService(null);
             openVisitEditor(svc);
@@ -2789,7 +2788,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay: compactDay && !offlineSnapshotAt, services, date, stopMenuService, technicians, office: isAdminRole,
           onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
-        office={isAdminRole} canBook={safeData.techBookVisit === true} canCancel={mayCancel}
+        office={isAdminRole} canBook={safeData.techBookVisit === true} canCancel={safeData.techCancelVisits}
         onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
         linkPending={linkPending}
         linkError={linkError}

@@ -2926,10 +2926,7 @@ async function serviceStatusHandler(req, res, next) {
 
     if (!svc) return res.status(404).json({ error: 'Service not found' });
 
-    // A technician token is scoped to visits currently assigned to it — this
-    // route found the row by bare id with no ownership predicate, so a tech-1
-    // token could stamp/cancel/no-show tech-2's visit (ADMIN-BUG-R35). Admin
-    // requests stay unscoped.
+    // A technician token is scoped to visits currently assigned to it (ADMIN-BUG-R35). Admin requests stay unscoped.
     {
       const ownershipError = completionOwnershipError({
         role: req.techRole,
@@ -3085,10 +3082,7 @@ async function serviceStatusHandler(req, res, next) {
           scope,
           fromDate: svc.scheduled_date,
           anchorId: svc.id,
-          notifyCustomer,
-          notes,
-          lat,
-          lng,
+          notifyCustomer, notes, lat, lng,
           actorId: req.technicianId,
           waiveFee: techCancel.waivesFee(req),
           source: 'admin-dispatch',

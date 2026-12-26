@@ -137,7 +137,7 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
 // day actions carry no technician list, so the page offers them no reassignment.
 // Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
 // Pulling the menu down closes it; the bar is also the way out for a tap, a keyboard or a screen reader.
-export default function QuickActionMenu({ service, office, canCancel = office, dayActions, onQuickLink, linkPending, linkError, linkNotice, onCancel, onClose }) {
+export default function QuickActionMenu({ service, office, canCancel, dayActions, onQuickLink, linkPending, linkError, linkNotice, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
@@ -152,7 +152,7 @@ export default function QuickActionMenu({ service, office, canCancel = office, d
   const name = String(service.customerName || '').trim();
   const subtitle = stopSubtitle(service);
   const allLinksHref = customerMessageHref(service, { requireCustomerId: true });
-  const { canCancelVisit } = cancelPermissionsFor(service, canCancel);
+  const { canCancelVisit } = cancelPermissionsFor(service, office, canCancel);
 
   const settledSince = (event, since) => event.detail === 0 || pressStartedAt.current - since >= MENU_SETTLE_MS;
   const settled = (event) => settledSince(event, openedAt.current);
