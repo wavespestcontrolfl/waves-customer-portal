@@ -11,8 +11,8 @@
  * so contact never opens the night to them.
  *
  * It opens the night only for the person who was in touch: the number that
- * texted or called, or the account's own number when the contact is on the
- * account (an email, a portal message). An unreadable record reads as "no
+ * texted or called, the added contact who wrote in the portal, or the
+ * account's own number when the holder emailed or wrote in the portal. An unreadable record reads as "no
  * contact", so the text waits for morning. Logs carry no phone or address.
  */
 const db = require('../../models/db');
@@ -21,6 +21,7 @@ const { personCallBackSql } = require('../staff-contact');
 const { personSentFilter } = require('../email/email-customer-link');
 const { whereNotSandboxCall } = require('../voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../../utils/phone');
+const { phoneFingerprint } = require('../service-contact-events');
 
 // A working day: a change made in the evening still answers that morning's call.
 const ENGAGED_HOURS = 12;
@@ -64,17 +65,29 @@ function phoneContact(conn, last10, since) {
   ];
 }
 
-// The account wrote to us: an email from its own address, a portal message or a portal request.
-function accountContact(conn, customer, since) {
+// Portal requests the customer makes outside the request form: the reschedule button, the moving page, the portal chat.
+const PORTAL_REQUEST_SOURCES = ['customer_portal_reschedule', 'moving_page', 'portal_chat'];
+
+// An email from the account's own address.
+function emailContact(conn, customer, since) {
+  return conn('emails as em').where('em.customer_id', customer.id).where('em.received_at', '>=', since)
+    .whereRaw('LOWER(em.from_address) = LOWER(TRIM(?))', [customer.email || ''])
+    .whereRaw(`NOT COALESCE((${personSentFilter('em')}), FALSE)`)
+    .whereRaw("NOT COALESCE(jsonb_exists(em.label_ids::jsonb, 'SPAM'), FALSE)").whereNull('em.quarantined_at');
+}
+
+// A portal message or a portal request from the person at this number: an added contact's carries their number's
+// fingerprint (contactSenderOf), the account holder's carries none.
+function portalContact(conn, { customerId, last10, isHolder, since }) {
+  const wroteIt = (column) => (q) => (isHolder
+    ? q.whereRaw(`${column}->'contactSender' IS NULL`)
+    : q.whereRaw(`${column}->'contactSender'->>'phoneFingerprint' = ?`, [phoneFingerprint(last10)]));
   return [
-    conn('emails as em').where('em.customer_id', customer.id).where('em.received_at', '>=', since)
-      .whereRaw('LOWER(em.from_address) = LOWER(TRIM(?))', [customer.email || ''])
-      .whereRaw(`NOT COALESCE((${personSentFilter('em')}), FALSE)`)
-      .whereRaw("NOT COALESCE(jsonb_exists(em.label_ids::jsonb, 'SPAM'), FALSE)").whereNull('em.quarantined_at'),
-    conn('messages as m').join('conversations as cv', 'cv.id', 'm.conversation_id')
-      .where({ 'cv.customer_id': customer.id, 'm.channel': 'portal', 'm.direction': 'inbound' }).where('m.created_at', '>=', since),
-    conn('service_requests').where({ customer_id: customer.id }).where('created_at', '>=', since)
-      .whereRaw("(metadata->>'writer' IN ('portal_form', 'portal_flow') OR jsonb_exists(metadata, 'cancelSubmission'))"),
+    conn('messages as m').join('conversations as cv', 'cv.id', 'm.conversation_id').modify(wroteIt('m.metadata'))
+      .where({ 'cv.customer_id': customerId, 'm.channel': 'portal', 'm.direction': 'inbound' }).where('m.created_at', '>=', since),
+    conn('service_requests').where({ customer_id: customerId }).where('created_at', '>=', since).modify(wroteIt('metadata'))
+      .where((q) => q.whereIn('source', PORTAL_REQUEST_SOURCES)
+        .orWhereRaw("(metadata->>'writer' IN ('portal_form', 'portal_flow') OR jsonb_exists(metadata, 'cancelSubmission'))")),
   ];
 }
 
@@ -84,7 +97,9 @@ async function anyContact(conn, { customerId, phone, now }) {
   const since = new Date(now.getTime() - ENGAGED_HOURS * 60 * 60 * 1000);
   const queries = phoneContact(conn, last10, since);
   const customer = customerId ? await conn('customers').where({ id: customerId }).first('id', 'phone', 'email') : null;
-  if (customer && phoneIdentityKey(customer.phone) === last10) queries.push(...accountContact(conn, customer, since));
+  const isHolder = phoneIdentityKey(customer?.phone) === last10;
+  if (customer) queries.push(...portalContact(conn, { customerId, last10, isHolder, since }));
+  if (isHolder) queries.push(emailContact(conn, customer, since));
   const { rows } = await conn.raw(
     `SELECT (${queries.map(() => 'EXISTS (?)').join(' OR ')}) AS engaged`,
     queries.map((q) => q.select(conn.raw('1'))),

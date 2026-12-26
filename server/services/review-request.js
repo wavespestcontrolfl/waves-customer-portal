@@ -7519,6 +7519,17 @@ const ReviewService = {
         .update({ next_run_at: nextEvalAt, decision: sequenceDecision({ reason, nextEvalAt }), updated_at: new Date() });
       return { ran: false, deferred: true, reason, retryAt: nextEvalAt };
     }
+    // Two asks of ONE series keep 3 days between them even with a private check-in in the middle, which
+    // nextTouchRunAt cannot see past. An ask from anywhere else never spaces this one (owner 2026-12-26).
+    const ownAskAt = stepIsAsk
+      ? ASK_HISTORY.latestDeliveredAt(recentAskRows.filter((r) => r.sequence_id === seq.id), { includeReservations: false }) : null;
+    if (ownAskAt && Date.now() - ownAskAt.getTime() < ASK_SPACING_MS) {
+      const spacedAt = new Date(ownAskAt.getTime() + ASK_SPACING_MS);
+      const next_run_at = step.weekdaysOnly ? shiftToWeekdayMorning(spacedAt) : spacedAt;
+      await db("review_sequences").where({ id: seq.id, status: "active" })
+        .update({ next_run_at, decision: sequenceDecision({ reason: "spacing", plannedAt: next_run_at, nextEvalAt: next_run_at }), updated_at: new Date() });
+      return { ran: false, deferred: true, reason: "spacing", retryAt: next_run_at };
+    }
     const stepHold = await applyPreSendStepHolds(this, { seq, plan, step, stepIsAsk, skipStep });
     if (stepHold) return stepHold;
 

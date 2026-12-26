@@ -11,11 +11,13 @@ jest.mock('../services/messaging/send-window', () => ({
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn() }));
 
 const { randomInt, randomUUID } = require('crypto');
+process.env.JWT_SECRET ||= 'test-only-secret';
 const db = require('../models/db');
 const gates = require('../config/feature-gates').gates;
 const TwilioService = require('../services/twilio');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { customerJustEngaged } = require('../services/messaging/recent-engagement');
+const { contactSenderOf } = require('../services/service-contact-events');
 
 jest.setTimeout(60000);
 // A number per run: the lookup is by number, and other suites share this database.
@@ -36,6 +38,7 @@ postgres('a customer who was just in touch', () => {
       const cv = open?.id || await add('conversations', { customer_id: customerId, channel: 'portal', our_endpoint_id: 'portal' });
       return add('messages', { conversation_id: cv, channel: 'portal', direction: 'inbound', author_type: 'customer', body: 'Please cancel my plan', created_at: at });
     },
+    'the portal reschedule button': (at) => add('service_requests', { customer_id: customerId, category: 'schedule_change', source: 'customer_portal_reschedule', subject: 'Reschedule request', created_at: at }),
     'a portal request': (at) => add('service_requests', { customer_id: customerId, category: 'other', subject: 'Move my visit', metadata: JSON.stringify({ writer: 'portal_form' }), created_at: at }),
   };
   const engaged = (phone = PHONE) => customerJustEngaged({ customerId, phone });
@@ -84,6 +87,14 @@ postgres('a customer who was just in touch', () => {
   test('another person on the account who was not in touch is not texted at night', async () => {
     await contact['a text'](hoursAgo(1));
     expect(await engaged(SPOUSE)).toBe(false);
+  });
+
+  test.each(['messages', 'service_requests'])('%s: what an added contact wrote in the portal counts for that contact, not the account holder', async (table) => {
+    const metadata = JSON.stringify({ writer: 'portal_form', contactSender: contactSenderOf({ slot: 1, name: 'Sample Spouse', phoneKey: SPOUSE.slice(2) }) });
+    const id = await contact[table === 'messages' ? 'a portal message' : 'a portal request'](hoursAgo(1));
+    await db(table).where({ id }).update({ metadata });
+    expect(await engaged()).toBe(false);
+    expect(await engaged(SPOUSE)).toBe(true);
   });
 
   test.each(['appointment_rescheduled', 'appointment_cancelled', 'confirmation'])('at night the %s notice goes after contact, and waits without it', async (type) => {

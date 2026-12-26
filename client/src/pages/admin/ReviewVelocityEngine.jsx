@@ -327,6 +327,7 @@ const DECISION_LABELS = {
   immediate: "First touch sending now",
   opener_in_flight: "Series final parked until the opener's send settles",
   follow_up_scheduled: "Follow-up scheduled",
+  spacing: "Held: asks in one series go at least 3 days apart",
   ask_unresolved: "Waiting to confirm an earlier review text",
   ask_lookup_unavailable: "Re-checking earlier review texts",
   send_window: "Held for the 8 AM–8 PM send window",

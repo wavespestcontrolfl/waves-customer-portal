@@ -1047,8 +1047,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       }
     });
 
-    test('a due follow-up sends 40h after the last delivered ask', async () => {
-      const lastAskAgoMs = 40 * 3600000;
+    test('a due follow-up sends once its own series\' last ask is 3 days old', async () => {
+      const lastAskAgoMs = 73 * 3600000;
       const mock = makeMock(fixture('seq-3d1', { lastAskAgoMs }));
       db.mockImplementation(mock);
 
@@ -1108,6 +1108,28 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
         expect(parse(seq.decision).reason).toBe('send_window');
       } finally {
         Date.now = realNow;
+      }
+    });
+
+    test('[ask, check-in, ask]: the last ask waits 3 days after the first, then goes', async () => {
+      const askedAt = Date.now() - 48 * 3600000;
+      const rows = fixture('seq-own', { lastAskAgoMs: 48 * 3600000 });
+      Object.assign(rows.review_sequences[0], { current_step: 2, touches_sent: 2, plan: JSON.stringify([
+        { day: 0, channel: 'sms', templateKey: 'day0_ask' }, { day: 1, channel: 'sms', templateKey: 'resolution_check' }, { day: 2, channel: 'sms', templateKey: 'soft_reminder' }]) });
+      const mock = makeMock(rows);
+      db.mockImplementation(mock);
+
+      expect(await ReviewService.processReviewSequences()).toMatchObject({ sent: 0, deferred: 1 });
+      const seq = mock.__state.rows.review_sequences[0];
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+      expect(Math.abs(seq.next_run_at.getTime() - (askedAt + 72 * 3600000))).toBeLessThan(5000);
+      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing', ownerAction: 'none' });
+
+      jest.useFakeTimers().setSystemTime(new Date(seq.next_run_at.getTime() + 1000));
+      try {
+        expect((await ReviewService.processReviewSequences()).sent).toBe(1);
+      } finally {
+        jest.useRealTimers();
       }
     });
 
