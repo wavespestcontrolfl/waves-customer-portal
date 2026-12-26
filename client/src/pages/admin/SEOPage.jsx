@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -140,26 +139,13 @@ function KpiCard({ label, value, sub, color }) {
   );
 }
 // ── Stub tabs that fetch from existing endpoints ──
-function SyncHealthCard() {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-      <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
-      <AdminLink
-        href="/admin/settings?tab=integrations&category=data"
-        className="font-medium text-[var(--waves-ocean)] underline"
-      >
-        Open Integrations
-      </AdminLink>
-    </div>
-  );
-}
 function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
   const lastRunDate = lastRun && formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" });
   return (
     <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="text-ui-body text-ink-secondary">
-        {lastRunDate && <div className="text-ink-primary">Last run {lastRunDate}.</div>}
-        <div>Runs only when you press the button.</div>
+        <div className="font-medium text-ink-primary">AI advisor</div>
+        {lastRunDate && <div>Last run {lastRunDate}</div>}
       </div>
       {onRun && (
         <Button onClick={onRun} disabled={generating}>
@@ -244,7 +230,6 @@ function AdvisorTab() {
     return (
       <div className="flex flex-col [gap:20px]">
         {" "}
-        <SyncHealthCard />{" "}
         {generateFeedback}
         {runBar}
       </div>
@@ -263,7 +248,6 @@ function AdvisorTab() {
   return (
     <div className="flex flex-col [gap:20px]">
       {" "}
-      <SyncHealthCard />{" "}
       {generateFeedback}
       {runBar}
       <UiCard className="p-6">
@@ -1101,7 +1085,13 @@ export function BacklinkTrend({ snapshots }) {
   );
 }
 
-function BacklinkOverviewPanel({ data, sevColor }) {
+const SEV_COLOR = {
+  critical: "var(--waves-ring-alert)",
+  warning: "var(--waves-ring-gold)",
+  watch: "var(--text-secondary)",
+  clean: "var(--waves-ring-quality)",
+};
+function BacklinkOverviewPanel({ data }) {
   return (
     <>
       {data.anchorDistribution && (
@@ -1151,7 +1141,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
             <div
               key={i}
               style={{
-                borderLeft: `3px solid ${sevColor[l.severity]}`,
+                borderLeft: `3px solid ${SEV_COLOR[l.severity]}`,
               }}
               className="[padding:8px_12px] bg-zinc-100 rounded-sm [margin-bottom:4px]"
             >
@@ -1953,12 +1943,6 @@ function BacklinksTab({ subTab }) {
         {`Backlinks unavailable: ${loadError || "nothing came back."}`}
       </ActionFeedback>
     );
-  const sevColor = {
-    critical: "var(--waves-ring-alert)",
-    warning: "var(--waves-ring-gold)",
-    watch: "var(--text-secondary)",
-    clean: "var(--waves-ring-quality)",
-  };
   return (
     <div className="flex flex-col [gap:16px]">
       {subTab === "overview" && canRunSeoActions && (
@@ -1967,10 +1951,15 @@ function BacklinksTab({ subTab }) {
         </Button>
       )}
       {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
-      {subTab === "overview" && <BacklinkStatsRow data={data} />}
-      {subTab === "overview" && (
-        <BacklinkOverviewPanel data={data} sevColor={sevColor} />
-      )}
+      {/* A scan that found nothing still leaves a snapshot. */}
+      {subTab === "overview" && ([data.total, data.snapshots].flat().some(Boolean) ? (
+        <>
+          <BacklinkStatsRow data={data} />
+          <BacklinkOverviewPanel data={data} />
+        </>
+      ) : (
+        <UiCard className="p-8 text-center text-ink-secondary">No links scanned yet</UiCard>
+      ))}
       {subTab === "citations" && (
         <CitationsPanel
           data={data}
@@ -2201,7 +2190,8 @@ function LinkBuildingBoard({ canRun }) {
     const statuses = PROSPECT_VIEWS.find((v) => v.key === view)?.statuses || [""];
     const stages = view === "approvals" ? [] : statuses.map((status) => status && `?status=${status}`);
     const [stats, ...answers] = await Promise.all([
-      adminFetch("/admin/backlink-agent/prospects/stats").catch(() => null),
+      // Counts of nothing are not worth a row of zeros.
+      adminFetch("/admin/backlink-agent/prospects/stats").then((s) => s.total > 0 && s).catch(() => null),
       ...stages.map((qs) => adminFetch(`/admin/backlink-agent/prospects${qs}`)),
     ]);
     const seen = new Set();
@@ -2382,7 +2372,7 @@ function LinkBuildingBoard({ canRun }) {
           <SeoReadState read={board} what="Link prospects" />
         ) : all.length === 0 ? (
           <UiCard className="[padding:30px] text-center">
-            <div className="text-ink-secondary">No prospects in this view.</div>
+            <div className="text-ink-secondary">No prospects here</div>
           </UiCard>
         ) : (
           <>
@@ -3198,10 +3188,6 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
           </Button>
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-        Investigation spends up to two model calls per domain. It never contacts
-        or pays anyone.
-      </div>
       {runResult && (
         <div
           style={{
@@ -3841,14 +3827,6 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
           </div>
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:12px]">
-        Placements the nightly bridge parked for your decision. Approve freezes
-        exactly the terms shown here; a changed price, agreement or policy
-        invalidates it and the card comes back. Reject and Watch apply to the
-        whole domain. Send the pitch mails the draft shown on the card from
-        contact@ — that click is its approval. Nothing else here signs or pays —
-        the runner does that later, against the approval.
-      </div>
       {actionError && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
           {actionError}
@@ -4484,14 +4462,9 @@ function LinkPolicyPanel() {
           {data
             ? data.gateOn
               ? "Automatic link work is on"
-              : "Automatic link work is off — every row routes to you"
+              : "Automatic link work is off"
             : "…"}
         </div>
-      </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:14px]">
-        The only place thresholds change. Shipped defaults grant nothing
-        automatically; every save is logged. Environment limits can only tighten
-        a value.
       </div>
       {error && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
@@ -4725,30 +4698,30 @@ function BacklinkAgentPanel() {
   return (
     <div className="flex flex-col [gap:16px]">
       {/* Stats */}
-      <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
+      {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
         {" "}
-        <KpiCard label="Total queued" value={stats?.total || 0} />{" "}
+        <KpiCard label="Total queued" value={stats.total} />{" "}
         <KpiCard
           label="Pending"
-          value={stats?.pending || 0}
+          value={stats.pending}
           color={"var(--text-secondary)"}
         />{" "}
         <KpiCard
           label="Completed"
-          value={stats?.completed || 0}
+          value={stats.completed}
           color={"var(--waves-ring-gold)"}
         />{" "}
         <KpiCard
           label="Verified"
-          value={stats?.verified || 0}
+          value={stats.verified}
           color={"var(--waves-ring-quality)"}
         />{" "}
         <KpiCard
           label="Success rate"
-          value={`${stats?.successRate || 0}%`}
-          color={stats?.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
+          value={`${stats.successRate}%`}
+          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
         />{" "}
-      </div>
+      </div>}
       {/* Controls */}
       <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
         {" "}
@@ -4809,10 +4782,7 @@ function BacklinkAgentPanel() {
                       }}
                       className="text-ui-body"
                     >
-                      {target.is_active ? "active" : "inactive"}
-                      {target.last_polled_at
-                        ? ` · ${String(target.last_polled_at).slice(0, 10)}`
-                        : ""}
+                      {[!target.is_active && "Off", target.last_polled_at && String(target.last_polled_at).slice(0, 10)].filter(Boolean).join(", ")}
                     </div>{" "}
                   </div>{" "}
                   <Button
@@ -4832,9 +4802,6 @@ function BacklinkAgentPanel() {
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
             Add opportunities to the registry
-          </div>{" "}
-          <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-            Nothing is contacted or paid.
           </div>{" "}
           <Textarea
             value={intakeText}
@@ -5177,7 +5144,7 @@ function RefreshAuditTab() {
       {qa.error && <ActionFeedback error>{qa.error}</ActionFeedback>}
       <SeoRefreshFailed read={read} what="Refresh audit" />
 
-      <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
+      {s.totalPublished > 0 ? <><div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
         <KpiCard label="Published" value={fmt(s.totalPublished)} />
         <KpiCard
           label="High priority"
@@ -5288,7 +5255,7 @@ function RefreshAuditTab() {
           </div>
         )}
         <SeoLoad pages={search.pages} className="[margin-top:12px]" />
-      </UiCard>
+      </UiCard></> : <UiCard className="p-8 text-center text-ink-secondary">No published pages yet</UiCard>}
     </div>
   );
 }

@@ -123,8 +123,10 @@ const countText = (count) => Number(count || 0).toLocaleString("en-US");
 
 // The line under the counts: the newest deed the list holds and when the run last checked a row, or that no run has
 // stored anything yet.
+const hasRun = (data) => Boolean(data.newestRecordedDate || data.lastCheckedAt);
+
 export function runText(data) {
-  if (!data.newestRecordedDate && !data.lastCheckedAt) return "No run yet.";
+  if (!hasRun(data)) return "Not run yet";
   return `Newest deed: ${data.newestRecordedDate ? dayText(data.newestRecordedDate) : "none"} · Last checked: ${data.lastCheckedAt ? timeText(data.lastCheckedAt) : "never"}`;
 }
 
@@ -243,26 +245,22 @@ export default function MailProspectsPage({ embedded = false }) {
   const reasons = data ? data.reasons.filter((entry) => entry.status === view) : [];
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       {!embedded && <AdminCommandHeader variant="workspace" title="Mail" icon={Mail} />}
-
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        New-home buyers from the county deed list. The prices are shadow prices until a home is marked as mailed; a mailed home's price is frozen.
-      </div>
 
       {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading the mail list…</div>}
       {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
 
       {data && (
         <>
-          <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {hasRun(data) && <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
             <CountCard label="Get a card" value={data.counts.eligible} />
             <CountCard label="Held back" value={data.counts.heldBack} note="No card: the comparison group" />
             <CountCard label="Ineligible" value={data.counts.notEligible} />
             <CountCard label="Unmatched" value={data.counts.unmatched} />
-          </div>
+          </div>}
           <p className="mb-1 text-ui-body text-zinc-900">{runText(data)}</p>
-          {data.priceCounts && <p className="mb-3 text-ui-body text-zinc-900">{priceCountsText(data.priceCounts)}</p>}
+          {hasRun(data) && data.priceCounts && <p className="mb-3 text-ui-body text-zinc-900">{priceCountsText(data.priceCounts)}</p>}
         </>
       )}
 
@@ -281,10 +279,11 @@ export default function MailProspectsPage({ embedded = false }) {
               {reasons.map((entry) => <li key={`${entry.status}-${entry.reason}`}>{reasonLabel(entry.reason)}: {countText(entry.count)}</li>)}
             </ul>
           )}
-          {data.rows.length > 0 && view === "live" && <HomesTable rows={data.rows} />}
-          {data.rows.length > 0 && view !== "live" && <MissedTable rows={data.rows} label={VIEWS.find((entry) => entry.key === view).label} />}
-          {data.truncated && <p className="mt-3 text-ui-body text-ink-secondary">Showing the newest 300.</p>}
           {data.rows.length === 0 && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Nothing here yet.</div>}
+          {data.rows.length > 0 && (view === "live"
+            ? <HomesTable rows={data.rows} />
+            : <MissedTable rows={data.rows} label={VIEWS.find((entry) => entry.key === view).label} />)}
+          {data.truncated && <p className="mt-3 text-ui-body text-ink-secondary">Showing the newest 300.</p>}
         </>
       )}
     </UiSurface>

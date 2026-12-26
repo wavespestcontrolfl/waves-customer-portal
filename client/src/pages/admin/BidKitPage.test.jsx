@@ -202,7 +202,7 @@ it("a 409 when adding a new item (it already exists) also closes the editor and 
   route({ "GET /admin/bid-kit/": () => reply(payload()), "POST /admin/bid-kit/": create });
   renderPage();
   await screen.findByText("FDACS business license copy");
-  fireEvent.click(within(rowFor("Notarized statement: the certified operator in charge works full-time for us")).getByRole("button", { name: "Add details" }));
+  fireEvent.click(within(rowFor("Notarized statement: the certified operator in charge works full-time for us")).getByRole("button", { name: "Details" }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
   expect(screen.queryAllByRole("button", { name: "Save" })).toHaveLength(0);
