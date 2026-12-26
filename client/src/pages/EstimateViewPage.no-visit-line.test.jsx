@@ -5,7 +5,7 @@
 // whose photo did not load, and a card whose photo a staff-made picture replaced (roof points), never show them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateViewPage from './EstimateViewPage';
 
@@ -128,11 +128,17 @@ describe('estimate page: the facts on the "How we priced it" card', () => {
     expect(screen.getByText('210 linear ft')).toBeInTheDocument();
   });
 
-  it.each([['Yes (Medium cage)', true], ['Yes (screened lanai)', true], ['Yes (pool)', false]])('beside a sourced pool fact, "%s" prints: %s', async (value, printed) => {
-    const data = payload({ extra: { showYourWork: { facts: [{ label: 'Pool', value: 'Possible', source: 'County records' }] } } });
-    data.estimate.intelligence.metrics = [{ label: 'Pool/Lanai', value }];
+  it.each([
+    ['Home size', '2,150 sq ft', 'Home', '2,150 sq ft', '2,150 sq ft', true],
+    ['Home size', '2,150 sq ft', 'Home', '2,400 sq ft', '2,400 sq ft', false],
+    ['Treatable turf', '4,000 sq ft (bounded by your county parcel area)', 'Treatable lawn', '4,000 sq ft', '4,000 sq ft (bounded by your county parcel area)', true],
+    ['Pool', 'Yes', 'Pool/Lanai', 'Yes (Medium cage)', 'Yes (Medium cage)', false],
+  ])('%s looked up as "%s", priced as %s "%s": prints only "%s"', async (label, value, metricLabel, metricValue, printed, sourced) => {
+    const data = payload({ extra: { showYourWork: { facts: [{ label, value, source: 'County records' }] } } });
+    data.estimate.intelligence.metrics = [{ label: metricLabel, value: metricValue }];
     await renderPage(data);
-    expect(screen.getByText('Possible')).toBeInTheDocument();
-    expect(screen.queryAllByText(value)).toHaveLength(printed ? 1 : 0);
+    const facts = screen.getByText(printed).closest('dl');
+    expect(facts.querySelectorAll('dd')).toHaveLength(1);
+    expect(within(facts).queryAllByText('County records')).toHaveLength(sourced ? 1 : 0);
   });
 });

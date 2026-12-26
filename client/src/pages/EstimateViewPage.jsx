@@ -1072,16 +1072,20 @@ function FactRows({ facts }) {
 const intelligenceNoteStyle = { margin: '8px 0 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 };
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
-// The plain facts that a sourced fact restates under its own label.
-const RESTATED_AS = { Home: 'Home size', Lot: 'Lot size', 'Pool/Lanai': 'Pool', 'Treatable lawn': 'Treatable turf' };
+// The label a looked-up fact uses for the same thing as a priced one.
+const LOOKED_UP_AS = { Home: 'Home size', Lot: 'Lot size', 'Pool/Lanai': 'Pool', 'Treatable lawn': 'Treatable turf' };
 
-// The sourced facts, then the plain ones they do not restate (termite perimeter, misting system).
-// A pool line that names the cage stays too: the sourced pool fact never does, and the cage affects the price.
-function propertyFacts(sourcedFacts, metrics) {
-  const sourced = listOf(sourcedFacts);
-  const labels = new Set(sourced.map((fact) => fact.label));
-  const restated = (metric) => labels.has(RESTATED_AS[metric.label]) && !/cage|lanai/.test(metric.value);
-  return [...sourced, ...listOf(metrics).filter((metric) => !restated(metric))];
+// Each fact once. Where the lookup and the estimate agree, the looked-up fact prints, with its source.
+// Where they differ, the one the price was built on prints. The rest of both lists follows.
+function propertyFacts(lookedUpFacts, pricedFacts) {
+  const lookedUp = listOf(lookedUpFacts);
+  const priced = listOf(pricedFacts);
+  const same = (fact, metric) => fact.label === LOOKED_UP_AS[metric.label];
+  const agree = (fact, metric) => same(fact, metric) && (fact.value === metric.value || fact.value.startsWith(`${metric.value} (`));
+  return [
+    ...lookedUp.filter((fact) => !priced.some((metric) => same(fact, metric) && !agree(fact, metric))),
+    ...priced.filter((metric) => !lookedUp.some((fact) => agree(fact, metric))),
+  ];
 }
 
 function IntelligenceNotes({ showYourWork, signals }) {
