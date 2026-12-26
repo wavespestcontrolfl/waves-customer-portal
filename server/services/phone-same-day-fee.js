@@ -34,7 +34,7 @@ const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:
 // Staff said the fee is charged when the sentence is made of these words only. One that says anything more ("won't",
 // "without", another job) may be about not charging it.
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
-  will would the a an our your total price comes makes altogether bringing to with including includes included for removal
+  will the a an our your total price comes makes altogether bringing to with including includes included for removal
   sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding of
   same day same-day emergency service today dollar dollars bucks if you want need us get come coming out since because
   this also`.split(/\s+/));
@@ -58,8 +58,8 @@ const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
 const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => cents(n.replace(/,/g, '')));
 
 // "at 5:30 pm", "between three and five": a time of day, which is not an amount. A number word anywhere else is not plain talk.
-const HOUR = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
-const CLOCK_RE = new RegExp(String.raw`\b(?:at|by|around|between|from|and|to) (?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:${HOUR})\b(?![ -](?:${HOUR}|\d|\w+teen|\w+ty|hundred|dollar|buck)))`, 'gi');
+const HOUR = String.raw`(?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b(?![ -](?:one|two|three|four|five|six|seven|eight|nine|\d|\w+teen|\w+ty|hundred|dollar|buck)))`;
+const CLOCK_RE = new RegExp(String.raw`\b(?:(?:between|from) ${HOUR} (?:and|to) ${HOUR}|(?:at|by|around) ${HOUR})`, 'gi');
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much").
 const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
@@ -130,8 +130,10 @@ function feeInPrice(price, serviceKey, sentences) {
   const run = staff.flatMap((_, end) => [0, 1, 2].map((more) => staff.slice(Math.max(0, end - more), end + 1)))
     .find((some) => some.every(states) && saysTotalHoldsFee(some, amounts));
   if (!run) return false;
-  const rest = sentences.slice(sentences.indexOf(run[0]));
-  return rest.every((one, i) => run.includes(one) || leavesItIn(one, rest.slice(0, i), amounts));
+  // From the first time staff named the fee: what they gave up before the quote, they may still have given up.
+  const quoted = sentences.indexOf(run[0]);
+  const from = Math.min(quoted, sentences.findIndex((one) => one.staff && namesFee(one.text)));
+  return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && one.staff && states(one)) || leavesItIn(one, rest.slice(0, i), amounts));
 }
 
 const savedAt = (price) => (price == null ? 'This visit has no price yet' : `This visit is saved at ${dollars(price)}`);
