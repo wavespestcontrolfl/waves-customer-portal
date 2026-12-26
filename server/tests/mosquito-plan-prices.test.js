@@ -142,13 +142,16 @@ describe('a quote already made', () => {
     const { recurring, results } = unstamped(before).result;
     const named = (name) => ({ result: { recurring: { ...recurring, services: [{ name, mo: 69 }] } } });
     const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }, named('Monthly Mosquito Program (12 visits)'), named('Seasonal Mosquito Program (9 visits)'),
-      ...[{ services: [{ key: 'mosquito' }], frequencies: [{ monthly: 69 }] }, { frequencies: [{ monthly: 69, included: [{ label: 'Monthly Mosquito Program (12 visits)' }] }] }]
+      { result: { results: { recurring: { services: [{ name: 'Mosquito', mo: 69 }] } } } },
+      ...[{ services: [{ key: 'mosquito' }], frequencies: [{ monthly: 69 }] }, { services: [{ key: 'bundle', isRecurring: true, memberKeys: ['pest_control', 'mosquito'] }], frequencies: [{ monthly: 120 }] }, { frequencies: [{ monthly: 69, included: [{ label: 'Monthly Mosquito Program (12 visits)' }] }] }]
         .map((pricingBundle) => ({ sendSnapshot: { pricingBundle } }))];
     for (const kept of [before, unstamped(before), ...oldest]) {
       expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
       expect(revised(kept, technician)).toEqual(OLD_10000);
     }
     expect(visits(quote(10000, { ...technician, legacyMosquitoPlanPrices: true }))).toEqual(NEW_10000);
+    // One-time mosquito work on the saved page is not a plan.
+    expect(revised({ sendSnapshot: { pricingBundle: { services: [{ key: 'mosquito', isRecurring: false }], oneTimeTotal: 150 } } })).toEqual(NEW_10000);
     expect(revised({ engineInputs: pest, engineResult: generateEstimate(pest) })).toEqual(NEW_10000);
     process.env.GATE_MOSQUITO_PLAN_PRICES = 'false';
     expect(revised(after)).toEqual(NEW_10000);

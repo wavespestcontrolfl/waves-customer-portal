@@ -696,14 +696,16 @@ const storedMosquitoLine = (container) => [].concat(container.lineItems || []).f
 function frozenPageServices(estData, container) {
   if (container.result || container.lineItems || container.recurring || container.results) return [];
   const { services = [], frequencies = [] } = estData?.sendSnapshot?.pricingBundle || {};
-  return [].concat(services || [], ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
+  const plans = [].concat(services || []).filter((section) => section?.isRecurring !== false)
+    .flatMap((section) => [section, ...[].concat(section?.memberKeys || []).map((key) => ({ key }))]);
+  return [].concat(plans, ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
 }
 const storedHasMosquito = (rawEstData) => {
   const { recurringServiceKey } = require('./estimates/recurring-service-key');
   const estData = normalizeStored(rawEstData);
   const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
   // The oldest saved results hold only the plan's summary row or its price tiers.
-  const summary = [].concat(container.recurring?.services || [], frozenPageServices(estData, container));
+  const summary = [].concat(container.recurring?.services || [], container.results?.recurring?.services || [], frozenPageServices(estData, container));
   return summary.some((row) => row && recurringServiceKey(row) === 'mosquito')
     || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
 };
