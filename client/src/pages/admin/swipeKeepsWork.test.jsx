@@ -91,6 +91,17 @@ it("Social keeps a written post until it is published, and again when publishing
   expect(screen.queryByDisplayValue("Written for you")).toBeNull();
 });
 
+it("Social lets go of a title typed and then deleted", async () => {
+  render(<MemoryRouter initialEntries={["/admin/social-media?tab=compose"]}><SocialMediaPage /></MemoryRouter>);
+  const title = await screen.findByPlaceholderText("Blog post title or topic...");
+  fireEvent.change(title, { target: { value: "Example" } });
+  await swipe();
+  expect(title).toBeInTheDocument();
+  fireEvent.change(title, { target: { value: "" } });
+  await swipe();
+  expect(title).not.toBeInTheDocument();
+});
+
 it("a price notice holds the page until it is sent", async () => {
   answers["POST /price-change/preview"] = [200, { count: 1, invalidCount: 0, overCap: false, digest: "d", rows: [{ customerId: "k1", name: "Avery Example", current: "$39.00", next: "$42.00", hasEmail: true, hasPhone: true }] }];
   answers["POST /price-change/send"] = [200, { ok: true, message: "1 notice created." }];
@@ -131,7 +142,17 @@ it("a half-filled cost card holds Settings, beside operating costs that ask for 
   type(loss, "6000");
   await swipe();
   expect(loss).toBeInTheDocument();
-  type(loss, "");
+  // Saving starts the boxes over, so nothing can be typed that the save does not hold.
+  let finish;
+  const answer = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options = {}) => {
+    if (options.method === "POST") await new Promise((done) => { finish = done; });
+    return answer(url, options);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Add/ }));
+  await waitFor(() => expect(loss).toBeDisabled());
+  finish();
+  await screen.findByText("Card added.");
   await swipe();
-  expect(loss).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Loss of value per year")).toBeNull();
 });

@@ -1060,7 +1060,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   });
   const [preview, setPreview] = useState(null);
   const [drafts, setDrafts] = useState({});
-  const [kept, setKept] = useState(drafts); // the captions last saved: a swipe would drop any others
+  const work = JSON.stringify([{ ...form, channels: [...form.channels].sort() }, drafts]);
+  const [kept, setKept] = useState([work]); // untouched or saved: a swipe would drop anything else
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const previewGen = useRef(0);
@@ -1110,7 +1111,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       // A source edit while the save was in flight already dropped this
       // preview; the saved copy must not come back as the current one.
       if (result.preview && gen === previewGen.current) setPreview(result.preview);
-      setKept(drafts);
+      setKept((all) => [...all, work]);
       showToast("Campaign saved as social draft");
       onSaved();
     } catch (e) {
@@ -1122,7 +1123,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   return (
     <>
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
-      <div data-swipe-free {...swipeHold(drafts !== kept || saving)}
+      <div data-swipe-free {...swipeHold(!kept.includes(work) || saving)}
         style={{
           gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}
@@ -1860,7 +1861,8 @@ function ComposeTab({ showToast, onPublished }) {
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [customContent, setCustomContent] = useState({});
-  const [kept, setKept] = useState(customContent); // the words last published: a swipe would drop any others
+  const work = JSON.stringify([title, description, link, customContent]);
+  const [kept, setKept] = useState([work]); // empty or published: a swipe would drop anything else
   const previewGen = useRef(0);
   // The preview is generated from title, description and link, so editing any
   // of them drops the preview (and a request still in flight); Publish All
@@ -1906,7 +1908,7 @@ function ComposeTab({ showToast, onPublished }) {
       showToast(
         `Published: ${successes} success, ${skipped} skipped, ${failed} failed`,
       );
-      if (successes && !failed) setKept(customContent);
+      if (successes && !failed) setKept((all) => [...all, work]);
       onPublished();
     } catch (e) {
       showToast(`Publish failed: ${e.message}`);
@@ -1915,7 +1917,7 @@ function ComposeTab({ showToast, onPublished }) {
     }
   };
   return (
-    <div data-swipe-free {...swipeHold(customContent !== kept || generating || publishing)}
+    <div data-swipe-free {...swipeHold(!kept.includes(work) || generating || publishing)}
       style={{
         gridTemplateColumns: isMobile || !preview ? "1fr" : "1fr 1fr",
       }}

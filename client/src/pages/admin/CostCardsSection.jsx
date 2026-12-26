@@ -181,7 +181,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
       <p className="text-ui-body font-medium text-ink-primary">Add card for {tech.name}</p>
-      <div key={added} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <fieldset key={added} disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
@@ -214,7 +214,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
         <Field label="Note" id={`${id}-note`}>
           <Input value={form.note} maxLength={500} onChange={set("note")} />
         </Field>
-      </div>
+      </fieldset>
       <div className="flex items-center gap-3">
         <Button onClick={save} loading={saving}>{saving ? "Saving..." : "Add card"}</Button>
         {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
@@ -257,7 +257,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
       <p className="text-ui-body font-medium text-ink-primary">Add card for {vehicle.name}</p>
-      <div key={added} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <fieldset key={added} disabled={saving} className="m-0 grid min-w-0 gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
@@ -269,7 +269,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
         <Field label="Note" id={`${id}-note`}>
           <Input value={form.note} maxLength={500} onChange={set("note")} />
         </Field>
-      </div>
+      </fieldset>
       <div className="flex items-center gap-3">
         <Button onClick={save} loading={saving}>{saving ? "Saving..." : "Add card"}</Button>
         {message && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
