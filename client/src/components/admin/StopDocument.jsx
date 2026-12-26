@@ -123,6 +123,23 @@ function PageTurner({ page, total, onPage, D }) {
   </div>;
 }
 
+// Saves the copy already open here, so it needs no second read and no other site.
+function Download({ pdf, name, D }) {
+  const [failed, setFailed] = useState(false);
+  const save = async () => {
+    setFailed(false);
+    try {
+      const url = URL.createObjectURL(new Blob([await pdf.getData()], { type: 'application/pdf' }));
+      Object.assign(document.createElement('a'), { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch { setFailed(true); }
+  };
+  return <>
+    <button type="button" onClick={save} style={D.action}>Download</button>
+    {failed && <p role="alert" style={{ margin: 0 }}>The download did not start. Try again.</p>}
+  </>;
+}
+
 function OwnSite({ url, D }) {
   return <a href={url} target="_blank" rel="noreferrer" style={asLink(D)}>Open on its own site</a>;
 }
@@ -150,6 +167,7 @@ function DocumentSheet({ product, type, title, url, onClose, D }) {
           <Step label="Smaller" blocked={zoom === 0} onClick={() => setZoom(zoom - 1)} D={D} />
         </div>
       </>}
+      {pdf && <Download pdf={pdf} name={`${title.replace(/[\\/:*?"<>|]+/g, '')}.pdf`} D={D} />}
       <OwnSite url={url} D={D} />
     </div>
   </StopSheet>;

@@ -5,7 +5,7 @@ import React from "react";
 export default function YearUse({ yearUse, red, muted }) {
   if (!yearUse?.text && !yearUse?.alert) return null;
   return (
-    <div role={yearUse.alert ? "alert" : undefined} style={{ fontSize: 14, color: yearUse.alert ? red : muted }}>
+    <div role={yearUse.alert ? "alert" : undefined} style={{ fontSize: 16, color: yearUse.alert ? red : muted }}>
       {[yearUse.text && `${yearUse.text}${yearUse.alert ? "." : ""}`, yearUse.alert].filter(Boolean).join(" ")}
     </div>
   );

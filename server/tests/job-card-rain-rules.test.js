@@ -155,7 +155,7 @@ describe('buildSprayCheck with rain rules', () => {
   });
 
   test('a label dry-before-rain advice is a caution, the Warning level above 80%, and a gap in it is not "unknown"', () => {
-    expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'label advice', reason: '65% chance of rain at 5 PM. Needs 4 hours to dry.', action: 'Spray it first.' });
+    expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'label advice', reason: '65% chance of rain at 5 PM. Needs 4 hours to dry.', action: 'Spray after the rain, or skip it today and note why.' });
     expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).not.toHaveProperty('level');
     // Label audit 2026-10-30: the label's own dry time warns like the Waves rule does.
     expect(verdict(sedgehammer, [0, 0, 0, 95, 0])).toMatchObject({ verdict: 'caution', level: 'warning', reason: '95% chance of rain at 5 PM. Needs 4 hours to dry.', action: 'Skip it today and note why, or plan a re-treat.' });

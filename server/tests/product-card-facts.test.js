@@ -56,6 +56,9 @@ describe('labelFactsOf', () => {
   test('a verified label gives its limits; an unverified one only its number', () => {
     expect(labelFactsOf({ ...product, label_verified_at: '2026-07-12' }, undefined, limitsOf)).toEqual(['No rain for 1 hour', 'Wind up to 10 mph', '50 to 90°F', 'EPA 1-2']);
     expect(labelFactsOf(product, undefined, limitsOf)).toEqual(['EPA 1-2']);
+    // The wind limit the card's warning already gives is not said twice (owner 2026-12-26).
+    expect(labelFactsOf({ ...product, label_verified_at: '2026-07-12' }, undefined, limitsOf, '12 mph wind at 1 PM. No spraying above 10 mph.')).toEqual(['No rain for 1 hour', '50 to 90°F', 'EPA 1-2']);
+    expect(labelFactsOf({ ...product, label_verified_at: '2026-07-12' }, undefined, limitsOf, '110 mph wind at 1 PM. No spraying above 15 mph.')).toContain('Wind up to 10 mph');
   });
   test('no limit on file is not a limit of zero', () => {
     expect(labelFactsOf({ id: 'p', label_verified_at: '2026-07-12' }, undefined, () => ({ minTempF: null, maxTempF: null, maxWindMph: null, rainFreeHours: null }))).toEqual([]);

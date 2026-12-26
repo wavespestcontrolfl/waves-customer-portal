@@ -1034,7 +1034,8 @@ function cautionAction(check, level) {
   if (check.kind === 'wind') return 'Check the wind at the nozzle. Do not spray if it drifts onto beds.';
   if (check.kind === 'temperature') return 'Check the temperature on site before you spray.';
   if (check.source === 'label') return 'Spray before the rain starts, or after it stops.';
-  return level === 'warning' ? 'Skip it today and note why, or plan a re-treat.' : 'Spray it first.';
+  // Rain inside the dry time: spraying sooner does not dry it either.
+  return level === 'warning' ? 'Skip it today and note why, or plan a re-treat.' : 'Spray after the rain, or skip it today and note why.';
 }
 
 function buildSprayCheck({ products = [], hourly = null, now = new Date(), labelSources = {}, rainRules = { waves: {}, services: {} } } = {}) {

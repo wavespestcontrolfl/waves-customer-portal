@@ -113,7 +113,7 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
-import { OpenProductContext, stockWord } from "../../components/admin/ProductName";
+import { OpenProductContext } from "../../components/admin/ProductName";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -7009,42 +7009,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // header is the one imported component. Server shape: GET
 // /admin/protocols/job-card/:serviceId (services/job-card.js).
 
-const JOB_CARD_CHIP = {
-  ok: { label: "OK", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
-  // Rain warnings still show a dose. Reserve red for an actual hold.
-  caution: { label: "Caution", bg: "var(--waves-tint-warn-bg, #fff7df)", fg: "var(--waves-tint-warn-ink, #754500)" },
-  warning: { label: "Warning", bg: "var(--waves-navy, #1b2c5b)", fg: "var(--surface-primary, #fff)" },
-  hold: { label: "Hold", bg: "#C8312F", fg: "#FFFFFF" },
-  unknown: { label: "Unknown", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
-};
-
-function JobCardChip({ tone = "unknown", label, D }) {
-  const c = JOB_CARD_CHIP[tone] || JOB_CARD_CHIP.unknown;
-  return (
-    <span
-      style={{
-        display: "inline-block",
-        padding: "2px 8px",
-        borderRadius: 6,
-        background: c.bg,
-        color: c.fg,
-        fontSize: 14,
-        fontWeight: 500,
-        textTransform: "uppercase",
-        letterSpacing: "0.06em",
-        border: `1px solid ${tone === "hold" ? "#C8312F" : D.border}`,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {label || c.label}
-    </span>
-  );
-}
-
 // `aside` sits beside the header button, not inside it (a control cannot nest in a button).
 // `summary` stays on screen under the header, open or closed.
-function JobCardCollapsible({ title, right = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
+function CardCorner({ right, children }) {
+  return <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0, maxWidth: "60%", boxSizing: "border-box", padding: "12px 14px 12px 0", fontSize: 16, textAlign: "right" }}>{right}{children}</div>;
+}
+
+// `corner`: a control for the open card's top right corner, under `right`.
+function JobCardCollapsible({ title, right = null, corner = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
   const [open, setOpen] = useState(defaultOpen);
+  const cornered = open && corner;
   const header = (
       <button
         type="button"
@@ -7055,7 +7029,6 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           width: "100%",
           minWidth: 0,
           display: "flex",
-          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
@@ -7066,7 +7039,7 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           cursor: "pointer",
           textAlign: "left",
           color: D.heading,
-          fontSize: 14,
+          fontSize: 16,
           fontWeight: 500,
         }}
       >
@@ -7074,12 +7047,12 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
           <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
           <span style={{ overflowWrap: "anywhere" }}>{title}</span>
         </span>
-        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>{right}</span>}
+        {right && !cornered && <span style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "wrap", flexShrink: 0, maxWidth: "50%", textAlign: "right" }}>{right}</span>}
       </button>
   );
   return (
     <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
-      {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
+      {aside || corner ? <div style={{ display: "flex", alignItems: "center" }}>{header}{cornered && <CardCorner right={right}>{corner}</CardCorner>}{aside}</div> : header}
       {summary}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
@@ -7170,9 +7143,21 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
 // (owner rule 2026-09-27); dry weights stay oz, or g under 1 oz.
 const fmtAmount = formatMeasuredAmount;
 
+// The stock beside a product's name: "24 oz in stock", "Low stock, 3 oz", "Out of stock"; nothing when it is not counted.
+function stockLine(p) {
+  if (p.onHand == null) return p.lowStock ? { text: "Low stock", alert: true } : null;
+  if (Number(p.onHand) <= 0) return { text: "Out of stock", alert: true };
+  const left = fmtAmount(p.onHand, p.onHandUnit);
+  if (p.lowStock && !p.short) return { text: `Low stock, ${left}`, alert: true };
+  return { text: `${left} in stock`, alert: Boolean(p.short) };
+}
+
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
+const ORDER_WORDS = { idle: "Add to order list", confirm: "Tap again to add", sending: "Adding…", done: "On the order list" };
+
+// `corner`: in a card's top right corner, so the pack and price wait for the first tap.
+export function JobCardOrderButton({ productId, name, order, serviceId, corner = false, D }) {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const submit = async () => {
@@ -7198,17 +7183,17 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
   // the fallback of 1 unit would under-order a multi-unit pack.
   const ready = order?.quantity > 0;
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: corner ? "flex-end" : undefined, gap: 8, flexWrap: "wrap" }}>
       <button
         type="button"
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
         style={{ ...D.action, opacity: !ready || state === "done" ? 0.6 : 1 }}
       >
-        {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
+        {ORDER_WORDS[state]}
       </button>
-      {detail && <span style={{ fontSize: 14, color: D.muted }}>{detail}</span>}
-      {msg && <span style={{ fontSize: 14, color: D.muted }}>{msg}</span>}
+      {detail && (!corner || state === "confirm") && <span style={{ fontSize: 16, color: D.muted }}>{detail}</span>}
+      {msg && <span style={{ fontSize: 16, color: D.muted }}>{msg}</span>}
     </div>
   );
 }
@@ -7344,10 +7329,10 @@ function JobCardRateDetails({ rates, pending }) {
   return rates.map((rate, i) => rate.detail && <div key={i}>{rates.length > 1 ? `${rate.where}: ` : ""}{rate.detail}</div>);
 }
 
-function ProductSheetBody({ right, aside, summary, children }) {
+function ProductSheetBody({ right, corner, aside, summary, children }) {
   return (
     <>
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>{aside}{right}</div>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, fontSize: 16 }}>{aside}{right}{corner}</div>
       {summary}
       {children}
     </>
@@ -7359,21 +7344,25 @@ function ProductSheetBody({ right, aside, summary, children }) {
 function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
   const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
-  const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
-  const stock = pending ? null : stockWord(p);
+  // What a short row needs: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
+  const need = p.tankNeed ? `One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
+  // The stock is said once, beside the name (owner 2026-12-26), in red when it is out, short or low.
+  const stock = pending ? null : stockLine(p);
   const right = (
     <>
-      {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
-      {stock && <JobCardChip tone={stock.tone} label={stock.label} D={D} />}
-      {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
+      {p.conditional && <span style={{ color: D.muted }}>If needed</span>}
+      {stock && <span style={{ color: stock.alert ? D.red : D.muted }}>{stock.text}</span>}
+      {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
-      {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
+      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
+  // While a tick is re-read the order is sized for the old selection, so there is no order button; it comes back idle (any
+  // open confirmation gone) with the new quantity.
+  const order = !pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} corner D={D} />;
   return (
-    <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <Frame corner={order} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
@@ -7382,19 +7371,14 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         {weatherIssue && p.verdictReason && (
           <div style={{ color: D.red }}>{p.verdictReason}</div>
         )}
-        {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
+        {p.verdictAction && <div>{p.verdictAction}</div>}
         <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
-        {!pending && p.onHand != null && (
-          <div style={{ color: p.short ? D.red : D.muted }}>On hand {fmtAmount(p.onHand, p.onHandUnit)}{p.short && shortOf}</div>
-        )}
+        {!pending && p.short && <div style={{ color: D.red }}>{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
         <StopDocuments product={p} D={D} />
-        {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
-            back idle (any open confirmation gone) with the new quantity. */}
-        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
     </Frame>
   );

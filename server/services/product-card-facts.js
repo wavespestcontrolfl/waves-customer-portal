@@ -63,13 +63,14 @@ function windLimitOf(product, { maxWindMph }) {
   return known.length ? Math.min(...known) : null;
 }
 
-function labelFactsOf(product, source, limitsOf) {
+// `said`: the spray check's own words on the card. A wind limit it already gives is not printed again.
+function labelFactsOf(product, source, limitsOf, said = '') {
   const limits = trustedLimits(product, source, limitsOf);
   const windMph = windLimitOf(product, limits);
   const hours = Math.round(limits.rainFreeHours * 10) / 10;
   return [
     hours > 0 && `No rain for ${hours} ${hours === 1 ? 'hour' : 'hours'}`,
-    windMph != null && `Wind up to ${windMph} mph`,
+    windMph != null && !new RegExp(`(above|at) ${windMph} mph( or more)?\\.`).test(said) && `Wind up to ${windMph} mph`,
     temperatureText(limits),
     product.epa_reg_number && `EPA ${product.epa_reg_number}`,
   ].filter(Boolean);
@@ -102,7 +103,7 @@ async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serv
   }) : new Map();
   return cards.map((card) => ({
     ...card,
-    labelFacts: labelFactsOf(products.get(card.id), labelSources[card.id], limitsOf),
+    labelFacts: labelFactsOf(products.get(card.id), labelSources[card.id], limitsOf, card.verdictReason || ''),
     ...(yearUse.get(card) ? { yearUse: yearUse.get(card) } : {}),
   }));
 }

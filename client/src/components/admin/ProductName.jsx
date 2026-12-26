@@ -6,10 +6,10 @@ import { fieldName } from "../../lib/field-names";
 export const OpenProductContext = createContext(null);
 
 // The schedule bar's words for company stock. Never an amount: an amount on a row is the dose.
-export function stockWord(product) {
-  if (product.onHand != null && Number(product.onHand) <= 0) return { tone: "hold", label: "Out" };
-  if (product.short) return { tone: "hold", label: "Short" };
-  return product.lowStock ? { tone: "caution", label: "Low stock" } : null;
+function stockWord(product) {
+  if (product.onHand != null && Number(product.onHand) <= 0) return "Out of stock";
+  if (product.short) return "Short";
+  return product.lowStock ? "Low stock" : null;
 }
 
 const LINK = { minHeight: 44, padding: 0, border: "none", background: "transparent", font: "inherit", fontWeight: 500, textAlign: "left", color: "var(--waves-ocean)", cursor: "pointer" };
@@ -24,7 +24,7 @@ export default function ProductName({ product }) {
       <ProductPhotoById productId={product.id} size={40} />
       <span>
         {open ? <button type="button" className="u-focus-ring" style={LINK} onClick={() => open(product)}>{name}</button> : name}
-        {stock && <span style={{ marginLeft: 8, fontSize: 14, fontWeight: 500, whiteSpace: "nowrap", color: stock.tone === "hold" ? "var(--mix-red)" : "var(--mix-muted)" }}>{stock.label}</span>}
+        {stock && <span style={{ marginLeft: 8, fontSize: 14, fontWeight: 500, whiteSpace: "nowrap", color: "var(--mix-red)" }}>{stock}</span>}
       </span>
     </span>
   );
