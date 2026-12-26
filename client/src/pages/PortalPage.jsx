@@ -18772,8 +18772,8 @@ export default function PortalPage() {
       // property's session — Back must not restore a stale tab context
       // against the newly selected property.
       const wateringCustomerId = (targetEntry && targetEntry.customerId) || propertyId;
-      const target = tab === 'visits' ? '/?tab=schedule' : (tab === 'property' ? `/?tab=property&wateringPlanCustomer=${encodeURIComponent(wateringCustomerId)}` : '/');
-      if (visitsView === 'upcoming' && window.location.pathname + window.location.search !== target) navigate(target, { replace: true });
+      const targets = { visits: '/?tab=schedule', property: `/?tab=property&wateringPlanCustomer=${encodeURIComponent(wateringCustomerId)}` };
+      if (visitsView === 'upcoming') navigate(targets[tab] || '/', { replace: true });
       setVisitsSubTab(visitsView);
       setShowMenu(false);
       setShowMoreSheet(false);
