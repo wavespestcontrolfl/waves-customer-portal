@@ -15,6 +15,7 @@ const { spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
+const { calculatorUses } = require('../config/label-rate-steps');
 const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
@@ -76,7 +77,7 @@ function productRateFields(p) {
     defaultRate: rateAllowed ? p.default_rate : null,
     defaultUnit: rateAllowed ? p.default_unit : null,
     rateNote: rateAllowed ? null : (resolved.rateNote || 'Check product label for current application rate.'),
-    useSiteRates: resolved.sites,
+    useSiteRates: calculatorUses(p.name, resolved.sites),
     defaultSite: resolved.defaultSite,
   };
 }

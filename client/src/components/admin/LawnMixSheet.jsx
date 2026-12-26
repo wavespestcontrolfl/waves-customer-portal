@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
-import { byProblem, instructionsOf, needsWettingAgent } from "../../lib/lawn-problems";
+import { byProblem, forFindings, instructionsOf, needsWettingAgent } from "../../lib/lawn-problems";
 import { Instructions, ProblemRow, RateSlider } from "./MixParts";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
@@ -157,6 +157,12 @@ function sortProducts({ products, lawnGrass }) {
     added: others.filter((product) => !product.governed && !product.conditional),
     ifSeen: others.filter((product) => !product.governed && product.conditional),
   };
+}
+
+/** The lawn's own mixes for what a photo showed, or null. */
+export function LawnFor({ card, names }) {
+  const found = forFindings(byProblem(spotMixes(sortProducts(card).spots)), names);
+  return found.length ? found.map(({ problem, mixes }) => <SpotSection key={problem} title={`Use for ${problem.toLowerCase()}`} mixes={mixes} />) : null;
 }
 
 // A one-time weed visit's own spray leads the sheet (owner 2026-12-26); the rest stay "only if you see it".

@@ -596,7 +596,10 @@ postgres('closeout: the place of a spot treatment', () => {
         expect(out.status).toBe(200);
         expect(await ledgerOf(f, (await recordOf(f)).id)).toMatchObject({ treated_place: 'front' });
         // 30 days from the other application, inside Arena's 56: the closeout audit reads both sides of the date and flags it.
-        expect(out.body.completionAdvisories).toEqual([expect.stringMatching(/^Recorded\. The office will review: Arena 50 WDG is over its minimum days between applications\.$/)]);
+        expect(out.body.completionAdvisories).toEqual(expect.arrayContaining([
+          'Recorded. The office will review: Arena 50 WDG is over its yearly application limit.',
+          'Recorded. The office will review: Arena 50 WDG is over its minimum days between applications.',
+        ]));
       } finally { await cleanup(f); }
     });
 
@@ -638,7 +641,10 @@ postgres('closeout: the place of a spot treatment', () => {
         expect([one.status, two.status]).toEqual([200, 200]);
         expect(await mockPg('property_application_history').where({ customer_id: a.customerId, product_id: arena.id, treated_place: 'front' }).whereNull('retracted_at')).toHaveLength(2);
         expect(one.body.completionAdvisories).toEqual([]);
-        expect(two.body.completionAdvisories).toEqual([expect.stringMatching(/^Recorded\. The office will review: Arena 50 WDG is over its minimum days between applications\.$/)]);
+        expect(two.body.completionAdvisories).toEqual(expect.arrayContaining([
+          'Recorded. The office will review: Arena 50 WDG is over its yearly application limit.',
+          'Recorded. The office will review: Arena 50 WDG is over its minimum days between applications.',
+        ]));
         // The earlier-committing visit, audited now that the other row exists, flags it as well: the audit reads both sides of the date.
         const limits = require('../services/application-limits');
         for (const f of [a, b]) {

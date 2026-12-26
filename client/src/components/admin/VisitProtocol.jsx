@@ -103,8 +103,8 @@ export default function VisitProtocol({ card, D, action = null, reference = null
     {lines.map((line, i) => <section key={i} style={{ paddingBottom: 20 }}>
       {addons.length > 0 && <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>}
       {!line.procedure && line.note && <p>{line.note}</p>}
-      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: 1 }}>SOP</button>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+        {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: '1 1 40%' }}>SOP</button>}
         {i === 0 && action}
       </div>
       {i === 0 && reference}

@@ -63,9 +63,8 @@ describe('the rule table: each add-on at its limit and one under it', () => {
     ['bed_pre_emergent', [daysBefore(300), daysBefore(220), daysBefore(140), daysBefore(70)], [daysBefore(300), daysBefore(220), daysBefore(140)]],
     // Snapshot: 60 days since the last one, whatever the count.
     ['bed_pre_emergent', [daysBefore(59)], [daysBefore(60)]],
-    // Arena: 2 in 12 months, 56 days (8 weeks) apart.
-    ['lawn_insect_spot', [daysBefore(200), daysBefore(100)], [daysBefore(100)]],
-    ['lawn_insect_spot', [daysBefore(55)], [daysBefore(56)]],
+    // Arena: once in 12 months (owner 2026-12-26).
+    ['lawn_insect_spot', [daysBefore(364)], [daysBefore(365)]],
     ['fire_ant_yard', [daysBefore(364)], [daysBefore(365)]],
     ['lawn_insect_preventive', [daysBefore(30)], [daysBefore(400)]],
     // Roundup QuikPro SC: 2 in 12 months, no spacing.
@@ -124,8 +123,8 @@ describe('the rule table: each add-on at its limit and one under it', () => {
   });
 
   test('the job card line counts this application as the next one', () => {
-    expect(limits.limitUseText(AREA_ADDONS.items.lawn_insect_spot, [daysBefore(90)], TODAY)).toBe(`Application 2 of 2 in 12 months; last applied ${daysBefore(90)}.`);
-    expect(limits.limitUseText(AREA_ADDONS.items.lawn_insect_spot, [], TODAY)).toBe('Application 1 of 2 in 12 months.');
+    expect(limits.limitUseText(AREA_ADDONS.items.hardscape_weed, [daysBefore(90)], TODAY)).toBe(`Application 2 of 2 in 12 months; last applied ${daysBefore(90)}.`);
+    expect(limits.limitUseText(AREA_ADDONS.items.lawn_insect_spot, [], TODAY)).toBe('Application 1 of 1 in 12 months.');
     expect(limits.limitUseText(AREA_ADDONS.items.web_sweep, [], TODAY)).toBeNull();
   });
 });
@@ -150,8 +149,9 @@ describe('one source: the catalog payload, the protocol text and the history pro
   });
 
   test('the Arena add-on limit matches the v13 lawn program own Arena cap', () => {
-    const arena = require('../config/lawn-v13-count-caps').V13_COUNT_CAPS.find((entry) => entry.name === 'Arena 50 WDG');
-    expect(arena).toMatchObject({ cap: AREA_ADDONS.items.lawn_insect_spot.maxPerYear, minIntervalDays: AREA_ADDONS.items.lawn_insect_spot.minDaysApart });
+    const caps = require('../config/lawn-v13-count-caps');
+    const arena = caps.V13_COUNT_CAPS.find((entry) => entry.name === 'Arena 50 WDG');
+    expect(caps.withEntryCaps(arena, [], 'p1')[0].limit_value).toBe(AREA_ADDONS.items.lawn_insect_spot.maxPerYear);
   });
 });
 
@@ -812,7 +812,7 @@ describe('the job card shows the count beside the governed limit text', () => {
     const host = { id: 'p-arena', rowId: 'p-arena', addOnKey: null, name: 'host' };
     const cards = await service.attachLimitUse([host, card('p-arena'), { id: 'p-other', name: 'y' }, card('p-round')], { serviceId: 'visit-1', visitDay: TODAY, dbh: db });
     expect(cards[0]).toEqual(host);
-    expect(cards[1].governed).toEqual({ limit: 'Label limit text.', use: `Application 2 of 2 in 12 months; last applied ${daysBefore(90)}.` });
+    expect(cards[1].governed).toEqual({ limit: 'Label limit text.', use: `Application 2 of 1 in 12 months; last applied ${daysBefore(90)}.` });
     expect(cards[2].governed).toBeUndefined();
     expect(cards[3].governed.use).toBe('Application 1 of 2 in 12 months.');
   });
@@ -1387,7 +1387,7 @@ describe('the history is the place\'s, whoever the customer record is (Codex rou
         property_application_history: [ledger('p-arena', 90, { customer_id: CUSTOMER_B, property_id: PROPERTY_B })],
       }));
       const cards = await service.attachLimitUse([{ id: 'p-arena', rowId: 'p-arena::x', addOnKey: 'area_addon_lawn_insect_spot', name: 'x', governed: { limit: 'Label limit text.' } }], { serviceId: 'visit-1', visitDay: TODAY, dbh: db });
-      expect(cards[0].governed.use).toBe(`Application 2 of 2 in 12 months; last applied ${daysBefore(90)}.`);
+      expect(cards[0].governed.use).toBe(`Application 2 of 1 in 12 months; last applied ${daysBefore(90)}.`);
     });
   });
 });

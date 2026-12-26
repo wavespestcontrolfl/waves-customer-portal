@@ -92,9 +92,11 @@ function Findings({ findings }) {
   </>;
 }
 
-export default function DiagnoseSheet({ onClose }) {
+/** `use(names)`: on a visit, what that visit has for the findings; the report for a prospect is then left out. */
+export default function DiagnoseSheet({ use, layer, onClose }) {
   const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis();
   const input = useRef(null);
+  const found = answer?.reportContract.diagnosis?.findings || [];
   const waiting = photos.length > 0 && !answer; // photos nobody has read yet
   const onFiles = (event) => {
     const files = [...event.target.files];
@@ -102,15 +104,15 @@ export default function DiagnoseSheet({ onClose }) {
     if (files.length) add(files);
   };
   return (
-    <InfoSheet title="Diagnose" onClose={onClose}>
+    <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
       {/* No capture on the input, so a phone offers its camera and its photos. */}
       <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
       {photos.length < MAX && <Button className="w-full" loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
       {photos.length > 0 && <Photos photos={photos} onRemove={!busy && remove} />}
       {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={diagnose}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={answer.reportContract.diagnosis?.findings || []} />}</div>
-      {answer && <DiagnosisReport answer={answer} photos={photos} />}
+      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={found} />}{found.length > 0 && use?.(found.map(({ name }) => name))}</div>
+      {answer && !use && <DiagnosisReport answer={answer} photos={photos} />}
     </InfoSheet>
   );
 }

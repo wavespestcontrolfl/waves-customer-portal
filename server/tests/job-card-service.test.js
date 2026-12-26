@@ -2012,8 +2012,8 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
 
     test('above 60% at the start is a caution, above 80% the Warning level, 60% or less no chip', async () => {
         const recordSprayRainShadow = jest.fn(async () => null);
-      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 AM · Talstar P' });
-      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P' });
+      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 AM · Talstar P', product: 'Talstar P', words: '65% chance of rain at 10 AM. No spraying during rain.' });
+      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P', product: 'Talstar P', words: '85% chance of rain at 10 AM. No spraying during rain.' });
       expect(weather(await poll(60, { recordSprayRainShadow }))).toBeNull();
     });
 
@@ -2023,7 +2023,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       await new Promise((resolve) => setImmediate(resolve));
       expect(recordSprayRainShadow).toHaveBeenCalledTimes(1);
       const [arg] = recordSprayRainShadow.mock.calls[0];
-      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P' };
+      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P', product: 'Talstar P', words: '85% chance of rain at 10 AM. No spraying during rain.' };
       expect(arg.live).toEqual({ hold: false, issue });
       expect(arg.shadow.issue).toEqual(issue);
       expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: '85% chance of rain at 10 AM. No spraying during rain.' })]);
@@ -2047,7 +2047,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(weather(await card({}, onHost))).toBeNull();
       const viaAddon = { ...protocols, tree_shrub: { visits: [{ visit: 9, month: 'Sep', primary: 'Talus IGR 0.5 fl oz/gal for whitefly/scale nymphs' }] } };
       expect(weather(await card({ 'scheduled_service_addons as a': [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }] }, viaAddon)))
-        .toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Talus IGR' });
+        .toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Talus IGR', product: 'Talus IGR', words: '95% chance of rain at 12 PM. Needs 3 hours to dry.' });
     });
   });
 
@@ -2341,10 +2341,10 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       return jobCard.mixForProduct('ar', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-09-03T14:00:00Z') });
     };
     const bermuda = await run({ tierSqFt: 1000, grassType: 'bermuda' });
-    expect(bermuda).toMatchObject({ amount: null, ratePer1000: 0.147, unit: 'oz', rateSource: 'governed' });
+    expect(bermuda).toMatchObject({ amount: null, ratePer1000: 0.2203, unit: 'oz', rateSource: 'governed' });
     expect(bermuda.governedRates[0].text).toContain('4 gal of water per 1,000 sq ft');
     // The label's own area basis, limit and safety line ride beside the rate, as on the card.
-    expect(bermuda.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('2(ee)') })]);
+    expect(bermuda.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('blooming plants') })]);
     expect(bermuda.warnings).toContain('Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)');
     expect((await run(null)).warnings).toContain('Grass on the estimate is not on this visit (the rate is St. Augustine only)');
     const ok = await run({ tierSqFt: 1000, grassType: 'st_augustine' });
@@ -2756,7 +2756,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const protocols = { area_addon: require('../config/protocols.json').area_addon };
     const out = await jobCard.mixForProduct('ar', 110, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols, evaluateApprovals: jest.fn().mockResolvedValue({ blocks: [], warnings: [] }) }, now: new Date('2026-09-03T14:00:00Z') });
     expect(out).toMatchObject({ amount: 11, rateSource: 'plan' });
-    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', ratePer1000: 0.147 })]);
+    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', ratePer1000: 0.2203 })]);
     expect(out.warnings).toContain('Lawn Insect Spot Treatment: Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)');
   });
 
@@ -3198,7 +3198,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       }
       expect(text).toEqual({
         area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
-        area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Repeat no sooner than 8 weeks. Season limit 12.8 oz per acre (0.29 oz per 1,000 sq ft): 2 applications.', 'Technician instruction: carry the Florida FIFRA 2(ee) sheet when you apply (it expires 2028-12-31 and is on file in Staff documents).'],
+        area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Once a year on each lawn. The label\'s yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).', 'Keep it off blooming plants. Children and pets off until the spray has dried.'],
         area_addon_fire_ant_yard: ['Topchoice Granular Insecticide', 'Broadcast the granules over the lawn.', '2 lb per 1,000 sq ft (87 lb per acre), broadcast.', 'Lawn square feet treated.', 'Once per 12 months.', 'Restricted-use product: only a certified applicator applies it. Closeout checks the technician\'s license after the visit.'],
         area_addon_lawn_insect_preventive: ['Acelepryn Insecticide', 'Yearly preventive spray over the lawn.', '0.184 fl oz per 1,000 sq ft (8 fl oz per acre).', 'Lawn square feet treated.', 'Once in 12 months.', null],
         area_addon_hardscape_weed: ['Roundup QuikPro SC', 'Spray weeds on hard surfaces and bare ground.', '16 fl oz in 1 gal of water per 1,000 sq ft.', 'Hard-surface and bare-ground square feet treated.', 'Label limit 32 fl oz per 1,000 sq ft in 12 months: 2 applications.', 'Carries indaziflam, up to 6 months of soil residual. Technician instruction: apply to hard surfaces and bare ground only, and keep it off lawn, planted beds and the root zones of trees and shrubs. Do not walk on it until dry.'],
@@ -3296,7 +3296,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     });
 
     // What the estimate sold rides on the visit (area_addon_scope) and shows on the card; the
-    // 2(ee) rate never shows without the grass evidence (Codex round 6 P1).
+    // rate never shows without the grass evidence (Codex round 6 P1).
     describe('the sold scope on the card', () => {
       const spot = 'area_addon_lawn_insect_spot';
       const cardFor = async (key, scope) => {
@@ -3308,7 +3308,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         const bed = await cardFor('area_addon_bed_pre_emergent', { areaSqFt: 1450, tierSqFt: 2000, grassType: null });
         expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.45/) });
         const stAug = await cardFor(spot, { areaSqFt: 800, tierSqFt: 1000, grassType: 'st_augustine' });
-        expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/0\.147/), rateNote: null });
+        expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/), rateNote: null });
       });
 
       test.each([
@@ -3316,9 +3316,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         ['no scope at all', null, 'Grass on the estimate is not on this visit (the rate is St. Augustine only)'],
         ['another grass', { tierSqFt: 1000, grassType: 'bermuda' }, 'Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)'],
         ['an unknown grass', { tierSqFt: 1000, grassType: 'unknown' }, 'Grass on the estimate is unknown, not St. Augustine (this rate is St. Augustine only)'],
-      ])('the insect spot warns beside the 2(ee) rate (owner 2026-11-26): %s', async (_name, scope, reason) => {
+      ])('the insect spot warns beside the rate (owner 2026-11-26): %s', async (_name, scope, reason) => {
         const card = await cardFor(spot, scope);
-        expect(card.governed).toMatchObject({ rate: expect.stringMatching(/0\.147/), rateNote: reason, grass: null, area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('2(ee)') });
+        expect(card.governed).toMatchObject({ rate: expect.stringMatching(/^6\.2 g/), rateNote: reason, grass: null, area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('blooming plants') });
       });
 
       test('an add-on row carries its own scope onto the same card path', async () => {
@@ -3378,7 +3378,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         expect(arena[0]).toMatchObject({ planned: { amount: 4, unit: 'oz' } });
         expect(arena[0].governed).toBeUndefined();
         expect(arena[1].planned).toBeNull();
-        expect(arena[1].governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/0\.147/) });
+        expect(arena[1].governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/) });
       });
 
       test('an add-on whose product the host does not use is one card, still apart from any host card', async () => {

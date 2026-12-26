@@ -40,3 +40,10 @@ export function instructionsOf(mix) {
 
 /** Dispatch is the program's wetting agent. */
 export const needsWettingAgent = (mix) => mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => WETTING_AGENT.test(text)));
+
+const NAMED = { "Weed spots": /weed|crabgrass|dollarweed|spurge|clover|chamberbitter|broadleaf/i, "Large patch": /large patch|brown patch/i, Caterpillars: /caterpillar|armyworm|webworm/i, "Dry spots": /dry spot|drought|localized dry/i };
+/** The problems a photo's findings name ("Southern chinch bug activity"). */
+export const forFindings = (groups, names) => groups.filter(({ problem }) => {
+  const test = NAMED[problem] || PROBLEMS.find(([name]) => name === problem)?.[1];
+  return test && names.some((name) => test.test(name));
+});

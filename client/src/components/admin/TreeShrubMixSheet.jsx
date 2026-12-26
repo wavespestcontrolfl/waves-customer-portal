@@ -124,6 +124,16 @@ export function IfSeenRow({ product, protocol, ...rest }) {
   return <Row>{condition && <div style={{ fontWeight: 500 }}>{condition}</div>}<SeenProduct product={product} protocol={protocol} condition={condition} {...rest} /></Row>;
 }
 
+const COMMON = /^(with|from|only|when|plant|shrub|tree|lea|leaf|insect|pest|visit|activ|heav|treat|this|that|seen|optional)/;
+const wordsIn = (text) => (text || "").toLowerCase().match(/[a-z]{4,}/g)?.map((word) => word.replace(/(?:ies|y|s)$/, "")).filter((word) => !COMMON.test(word)) || [];
+/** The visit's own products for what a photo showed, or null. */
+export function SeenFor({ card, names }) {
+  const seen = new Set(names.flatMap(wordsIn));
+  const rows = card.products.filter((product) => !product.addOnKey && wordsIn(conditionOf(card.protocol, product)).some((word) => seen.has(word)));
+  if (!rows.length) return null;
+  return <Section title="Use">{rows.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={1} />)}</Section>;
+}
+
 /** What to use only if it is seen: the problems by name, each with every product for it. */
 export function SeenList({ rows, protocol, gallons }) {
   const groups = new Map();

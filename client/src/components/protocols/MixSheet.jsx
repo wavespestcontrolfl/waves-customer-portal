@@ -5,12 +5,14 @@ import React, { useState } from "react";
 import useSavedAnswer from "../../hooks/useSavedAnswer";
 import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
-import { ActionFeedback, Button, Select } from "../ui";
+import { RateSlider } from "../admin/MixParts";
+import { ActionFeedback, Button, Input, Select } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
-import MixWith, { ProductSelect } from "./MixWith";
+import MixWith from "./MixWith";
 import { ProductLinks } from "./ServiceSopSheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 import { byWater, counted, dialFor, firstUse, fits, hasRate, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
 const SPRAYERS = { 1: "1 gallon B&G", 3: "3 gallon mist blower", 4: "4 gallon backpack", 100: "100 gallon rig", 110: "110 gallon rig", other: "Other amount" };
@@ -34,7 +36,8 @@ function Size({ size, sizes, onSizes }) {
 // It opens to change the rate or the water, and cannot be folded while one of them is missing or outside the label.
 function RateRow({ use, rate, carrier, onRate, onCarrier }) {
   const [open, setOpen] = useState(false);
-  const { help, error } = rateLimits(use, Number(rate));
+  const { help: limits, error } = rateLimits(use, Number(rate));
+  const help = !use.steps && limits; // the slider shows the range
   const least = byWater(use) && Number(carrier) < use.carrierGalPer1000 && `Label at least ${use.carrierGalPer1000}`;
   const typed = (change) => (value) => { setOpen(true); change(value); };
   return (
@@ -60,6 +63,9 @@ function Dial({ spreader, rate }) {
   );
 }
 
+const PLAIN = { "--mix-text": "inherit", "--mix-muted": "inherit" };
+const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(step.rate - rate) < Math.abs(steps[best].rate - rate) ? i : best), 0);
+
 // Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
 function UseMix({ product, use, lines, sizes, onSizes }) {
   const [rate, setRate] = useState(String(use.defaultRate ?? ""));
@@ -68,8 +74,14 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
   const mix = mixOf({ product, use, rate, carrier, sizes });
   const spreader = size === "sqft" && product.spreader;
   const rules = spreader && !spreader.noNumber ? spreader : {};
+  const step = use.steps ? nearestStep(use.steps, Number(rate)) : -1;
+  const slide = (to) => { setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
   return <>
     <Size size={size} sizes={sizes} onSizes={onSizes} />
+    {use.steps && <div style={PLAIN}>
+      <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
+      {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
+    </div>}
     <RowCard title={size === "gallons" ? "Add to tank" : "Use"}>
       <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
         value={<output>{mix.formatted}</output>} />
@@ -125,6 +137,22 @@ function ProductMix({ product, lines, ...sizes }) {
 
 const pickRules = ({ rules }) => rules;
 
+const MOST = 8;
+// A product by part of its name or of what is in it; this service's first.
+function ProductSearch({ products, lines, value, onPick }) {
+  const [typed, setTyped] = useState("");
+  const picked = products.find(({ id }) => id === value);
+  const mine = (product) => usesOf(product).some((use) => fits(use, lines));
+  const found = picked ? [] : productSearch(products.map((product) => ({ ...product, product: product.name, searchAlias: product.activeIngredient })), typed)
+    .filter(({ name, activeIngredient }) => [name, activeIngredient].some((text) => ` ${text || ""}`.toLowerCase().match(/[^a-z0-9]+[a-z0-9]+/g)?.some((word) => word.replace(/[^a-z0-9]/g, "").startsWith(typed.trim().toLowerCase().split(/\s+/)[0]))))
+    .sort((a, b) => mine(b) - mine(a)).slice(0, MOST);
+  return <>
+    <Input type="search" aria-label="Product" placeholder="Search products" autoComplete="off" value={picked ? picked.name : typed} onChange={({ target }) => { onPick(""); setTyped(target.value); }} />
+    {found.length > 0 && <RowCard>{found.map(({ id, name }) => <OpenRow key={id} picture={<ProductPhotoById productId={id} size={44} />} name={name} onOpen={() => { setTyped(name); onPick(id); }} />)}</RowCard>}
+    {!picked && typed.trim().length > 1 && !found.length && <ActionFeedback>No product by that name.</ActionFeedback>}
+  </>;
+}
+
 /** What it reads, whether all of it came, and the service lines it is for: from a visit that visit's own, else the ones it was opened for. */
 function useMix(asked, visit) {
   const products = useProducts();
@@ -137,16 +165,16 @@ function useMix(asked, visit) {
 }
 
 /** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines: asked = [], visit, onClose }) {
+export default function MixSheet({ lines: asked = [], visit, layer, onClose }) {
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
   const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", sqft: "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
   const product = products?.find(({ id }) => id === productId);
   return (
-    <InfoSheet title="Mix" onClose={onClose}>
+    <InfoSheet title="Mix" layer={layer} onClose={onClose}>
       {failed && <ActionFeedback error onRetry={retry}>{failed}</ActionFeedback>}
       {!products && !failed && <ActionFeedback>Loading</ActionFeedback>}
-      {products && <ProductSelect label="Product" products={products} lines={lines} value={productId} onChange={setProductId} />}
+      {products && <ProductSearch products={products} lines={lines} value={productId} onPick={setProductId} />}
       {product && <React.Fragment key={product.id}>
         <ProductMix product={product} lines={lines} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
         <MixWith product={product} products={products} lines={lines} rules={rules} />

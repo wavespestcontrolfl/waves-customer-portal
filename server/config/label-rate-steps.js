@@ -28,7 +28,7 @@ const LABEL_RATE_STEPS = {
   // Tetrino (EPA 432-1591), turf table: 0.367 to 0.735 fl oz; 64 fl oz an acre a year, which is two high sprays.
   'Tetrino Insecticide': between(0.367, 0.735),
   // Artavia 2 SC (EPA 91234-74), turf table: 0.38 to 0.77 fl oz for the patch diseases, gray leaf spot and Pythium.
-  'Artavia 2 SC (Azoxy)': between(0.38, 0.77),
+  'Artavia 2 SC (Azoxy)': between(0.38, 0.77).map((step, i) => (i === 2 ? { ...step, start: true } : step)), // the program's own rate
   // Blindside (EPA 279-3411, 2024-07-18), St. Augustine: 0.115 to 0.23 oz; 0.23 oz is a whole year's amount.
   'Blindside Herbicide': between(0.115, 0.23).map((step, i) => (i ? { ...step, note: 'This is the last Blindside this year.' } : step)),
   // Gravex 20 EW (EPA 91234-283), home lawns: 1.2 fl oz only, in about 1 gal per 1,000 sq ft for leaf diseases. One rate, no slider.
@@ -37,7 +37,7 @@ const LABEL_RATE_STEPS = {
   // 2.4 fl oz: under the label's backpack limit of 0.615 fl oz a gallon. The label's own take-all rate is 3 fl oz, where it starts.
   'Headway Fungicide': between(1.5, 3).map((step) => ({ ...step, galPer1000: 5 })),
   // Dispatch Sprayable: 16, 24 or 32 fl oz an acre (owner 2026-12-26). Medium is the program's own 0.55 fl oz, where the slider starts.
-  'Dispatch Sprayable Wetting Agent': [{ label: 'Low', ratePer1000: 0.367 }, { label: 'Medium', ratePer1000: 0.55 }, { label: 'High', ratePer1000: 0.735 }],
+  'Dispatch Sprayable Wetting Agent': [{ label: 'Low', ratePer1000: 0.367 }, { label: 'Medium', ratePer1000: 0.55, start: true }, { label: 'High', ratePer1000: 0.735 }],
 };
 // What the technician is told in place of the program's long line (owner 2026-12-26: "too much information").
 const STEP_WORDS = {
@@ -75,4 +75,51 @@ function rateSteps(name, raw) {
   return between(Number(range[1]), Number(range[2]));
 }
 
-module.exports = { rateSteps, STEP_WORDS };
+// Antapex's label rates by target, in grams per gallon (owner 2026-12-26). It comes with a cup marked at 10, 20 and 30 g, so a target
+// shows only the marks its rate allows: ants are locked at 10 g, and bed bugs at the program's 20 g.
+const CUP_MARKS = [{ label: 'Low', rate: 10 }, { label: 'Medium', rate: 20 }, { label: 'High', rate: 30 }];
+const target = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['pest'], basis: 'per_gallon', unit: 'g', rateMin: low, defaultRate: low, rateMax: high,
+  ...(high > low && { steps: CUP_MARKS.filter(({ rate }) => rate >= low && rate <= high) }) });
+const TARGET_USES = {
+  'Atticus Antapex WSG': [
+    target('ants', 'Ants (not Pharaoh ants)', 10), target('carpenter_ants', 'Carpenter ants', 10, 20), target('roaches', 'German and American roaches, inside', 10, 30),
+    target('fleas', 'Fleas', 10), target('spiders', 'Spiders (not brown recluse)', 30), target('wasps', 'Paper wasps and yellowjackets', 30), target('bed_bugs', 'Bed bugs', 20),
+  ],
+};
+const near = (a, b) => Math.abs(a - b) < 1e-4;
+const GRAMS = 28.3495;
+const inGrams = (ounces) => (ounces * GRAMS >= 1 ? Math.round(ounces * GRAMS * 10) / 10 : Math.round(ounces * GRAMS * 100) / 100);
+
+// In the program with a range in its own line, and no rate of its own in the catalog.
+const PROGRAM_ONLY = { 'Dismiss 64 oz': between(0.18, 0.275), 'Acelepryn Insecticide': between(0.046, 0.092), Velista: between(0.3, 0.7) };
+const DRY = /WDG|WG|Herbicide$|^Velista$/;
+function programUse(name) {
+  const steps = LABEL_RATE_STEPS[name] || PROGRAM_ONLY[name];
+  if (!steps) return [];
+  const high = steps[steps.length - 1].ratePer1000;
+  return [{ site: 'lawn_program', siteLabel: 'Lawn', serviceLines: ['lawn'], basis: 'per_1000', unit: DRY.test(name) ? 'oz' : 'fl oz', rateMin: steps[0].ratePer1000, defaultRate: (steps.find((step) => step.start) || steps[0]).ratePer1000, rateMax: high, carrierGalPer1000: 2 }];
+}
+
+// The rate steps of one of the calculator's uses: the label's named ones above, else its own range with the house rate as medium.
+function stepsOfUse(name, use, only) {
+  const [low, house, high] = [use.rateMin, use.defaultRate, use.rateMax].map(Number);
+  const named = use.basis === 'per_1000' && use.serviceLines?.includes('lawn') ? LABEL_RATE_STEPS[name] : null;
+  if (named && (only || named.some(({ ratePer1000 }) => near(ratePer1000, house)))) return named.map(({ ratePer1000, galPer1000, ...step }) => ({ ...step, rate: ratePer1000, gal: galPer1000 }));
+  if (!(low > 0) || !(high > low)) return null;
+  const medium = house > low && house < high ? house : Number(((low + high) / 2).toFixed(4));
+  return [{ label: 'Low', rate: low }, { label: 'Medium', rate: medium }, { label: 'High', rate: high }];
+}
+
+/** A product's uses for the mix calculator: with their steps, and a dry lawn product in grams, as on the visit (only Celsius has an ounce cup). */
+function calculatorUses(name, uses) {
+  if (TARGET_USES[name]) return TARGET_USES[name];
+  return (uses.length ? uses : programUse(name)).map((use) => {
+    const steps = stepsOfUse(name, use, uses.length === 1);
+    const start = steps && (steps.find(({ rate }) => near(rate, Number(use.defaultRate))) || steps.find((step) => step.start) || steps[0]);
+    const sized = steps ? { ...use, rateMin: steps[0].rate, defaultRate: start.rate, rateMax: steps[steps.length - 1].rate, carrierGalPer1000: start.gal || use.carrierGalPer1000, ...(steps.length > 1 && { steps }) } : use;
+    if (use.basis !== 'per_1000' || use.unit !== 'oz' || steps?.[0].cup) return sized;
+    return { ...sized, unit: 'g', rateMin: inGrams(sized.rateMin), defaultRate: inGrams(sized.defaultRate), rateMax: inGrams(sized.rateMax), ...(sized.steps && { steps: sized.steps.map((step) => ({ ...step, rate: inGrams(step.rate) })) }) };
+  });
+}
+
+module.exports = { rateSteps, calculatorUses, STEP_WORDS };

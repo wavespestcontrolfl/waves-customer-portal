@@ -114,6 +114,8 @@ import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import MixSheet from "../../components/protocols/MixSheet";
+import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { ProductFacts } from "../../components/admin/YearUse";
@@ -7778,7 +7780,10 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
   const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
-  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  // Roach, flea and bed bug visits are pest work.
+  const mixLine = ["lawn", "tree_shrub", "mosquito", "termite", "rodent"].includes(card.serviceLine) ? card.serviceLine : "pest";
+  const actionButton = (label, sheet) => <button key={sheet} type="button" onClick={() => setOpenSheet(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>;
+  const tankButton = <>{!card.hideTank && actionButton("Tank", "tank")}{actionButton("Other products", "mix")}{["lawn", "tree_shrub", "pest"].includes(mixLine) && actionButton("Diagnose", "photo")}</>;
   const productCard = (p, Frame = JobCardCollapsible) => (
     <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
@@ -7814,8 +7819,10 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
+      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lines={[mixLine]} onClose={closeSheet} />}
+      {openSheet === "photo" && <VisitDiagnose card={card} colors={D} onOther={() => setOpenSheet("mix")} onClose={closeSheet} />}
       {openSheet === "tank" && (
         <StopSheet title="Tank" onClose={closeSheet} D={D}>
           <JobCardMixSection card={card} lawn={lawn} D={D} />
