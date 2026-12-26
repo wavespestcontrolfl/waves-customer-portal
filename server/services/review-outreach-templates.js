@@ -135,7 +135,7 @@ const OUTREACH_TEMPLATES = [
     // Sent after the FIRST visit of a multi-treatment series (roach clean-out,
     // bed bug, or any visit with a booked follow-up child) — the full cadence
     // waits for the FINAL visit. No "today": the smart send window can defer
-    // past midnight. Cap/cooldown-exempt (CAP_EXEMPT_TEMPLATE_KEYS) so the
+    // past midnight. Listed in CAP_EXEMPT_TEMPLATE_KEYS so the
     // owner-spec'd 1-after-first + 3-after-final flow fits inside one series.
     body: "Hi {first}! {tech} with Waves. First visit done - see you at the follow-up. Drop a note here:\n\n{review_url}",
   },
@@ -177,8 +177,8 @@ const OUTREACH_TEMPLATES = [
 const TEMPLATES_BY_ID = Object.fromEntries(OUTREACH_TEMPLATES.map((t) => [t.id, t]));
 
 // Templates that carry NO review link — private check-ins (issue resolution /
-// satisfaction confirm), not review asks. They must not count toward the review
-// 3-cap / 30-day cooldown, and they must not trigger the legacy Day-3 follow-up.
+// satisfaction confirm), not review asks. They must not count as review
+// asks, and they must not trigger the legacy Day-3 follow-up.
 const NO_LINK_TEMPLATE_KEYS = OUTREACH_TEMPLATES
   .filter((t) => !t.body.includes("{review_url}"))
   .map((t) => t.id);
@@ -204,7 +204,7 @@ function isEmailAskStep(step) {
 }
 
 // SQL predicate (on review_requests.template_key): a touch is an "ask" — counts
-// toward the cap/cooldown AND the outreach funnel — unless it used a no-link
+// as a delivered ask AND in the outreach funnel — unless it used a no-link
 // check-in template. null template_key = canonical ask. The keys are internal
 // constants ([a-z_]), so the interpolation is injection-safe. Shared by the
 // cap stats, the funnel, and the queued-ask reuse guard so they stay in lockstep.
@@ -213,18 +213,19 @@ const ASK_TOUCH_SQL =
     ? `(template_key IS NULL OR template_key NOT IN (${NO_LINK_TEMPLATE_KEYS.map((k) => `'${k}'`).join(",")}))`
     : "(1=1)";
 
-// Touches EXEMPT from the 3-ask/180d cap and the 30-day cooldown: the no-link
+// The 3-ask cap and 30-day cooldown these were exempt from are gone (owner
+// 2026-12-26). The list still keeps a series' FIRST-visit ask from superseding
+// that series' own final cadence. It holds the no-link
 // private check-ins, plus the multi-treatment FIRST-visit ask (owner spec
 // 2026-08-05: one ask after the first treatment, the full cadence after the
-// final one — counting the first ask would cooldown-block the final-visit
-// cadence a week or two later and burn the cap to 4). The `_personalized`
+// final one). The `_personalized`
 // and `_tech_voice` variant keys must be listed too — sendOutreachTouch
 // records drafted touches under those suffixes for funnel attribution.
 // ASK_TOUCH_SQL (funnel + queued-ask supersede) intentionally still counts
-// first_treatment_ask — it IS a review ask; it's only the cap that ignores it.
+// first_treatment_ask — it IS a review ask.
 // The *_email variants cover the channel fallback: an email-only customer's
 // first-treatment step resolves to email, and losing the exemption there
-// would cooldown-block the final-visit cadence (codex #3235 r1 P1).
+// would stop the final-visit cadence (codex #3235 r1 P1).
 const CAP_EXEMPT_TEMPLATE_KEYS = [
   ...NO_LINK_TEMPLATE_KEYS,
   'first_treatment_ask',
@@ -238,7 +239,8 @@ const CAP_TOUCH_SQL = `(template_key IS NULL OR template_key NOT IN (${CAP_EXEMP
 /**
  * Cadence plans (owner spec 2026-08-05, revising 2026-07-30; Day-6 email →
  * Day 7 under the 3-day rule of 2026-09-07 — 72 h after the Day-4 SMS on
- * an unshifted week). The 3-day rule is the ONLY spacing rule and it wins
+ * an unshifted week). The 3-day gap is between texts of ONE cadence (there is no
+ * waiting period between separate asks, owner 2026-12-26) and it wins
  * over the spec's day windows: when the weekdays-only Day-4 SMS shifts
  * across a weekend (a Tue/Wed treatment → Monday), the email follows 72 h
  * after THAT send — Day 9 at the latest — rather than crowding the SMS.

@@ -327,16 +327,13 @@ const DECISION_LABELS = {
   immediate: "First touch sending now",
   opener_in_flight: "Series final parked until the opener's send settles",
   follow_up_scheduled: "Follow-up scheduled",
-  // The runner's 3-day-rule hold and its fail-closed re-check (owner ruling
-  // 2026-09-07); a private check-in that kept its day never carries these.
-  spacing: "Held for the 3-day rule: next ask at last ask + 72 h",
-  spacing_lookup_unavailable: "Re-checking the last ask (3-day rule)",
+  ask_unresolved: "Waiting to confirm an earlier review text",
+  ask_lookup_unavailable: "Re-checking earlier review texts",
   send_window: "Held for the 8 AM–8 PM send window",
   provider_retry: "Provider retry",
   customer_lock_held: "Waiting for another review send to finish",
   send_error_retry: "Send error: retrying",
   plan_reresolution_unavailable: "Re-checking the visit's cadence plan",
-  cap_stats_unavailable: "Re-checking the ask cap",
   // Review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, owner rulings 2026-10-01).
   payment_hold: "Held: the customer has an overdue bill or a recent payment reminder",
   ask_dropped_payment_hold: "Ask dropped: payment hold outlasted its 3-day window",
@@ -570,8 +567,6 @@ const ELIGIBILITY_LABELS = {
   email_review_requests_disabled: "Email review requests are turned off",
   opted_out: "Opted out of review texts",
   suppressed: "On the do-not-contact list",
-  at_cap: "Already asked 3 times in the last 6 months",
-  cooldown: "Asked within the last 30 days",
   in_sequence: "Already in an active cadence",
   already_active: "Already in an active cadence",
   already_reviewed: "Already left a review",
@@ -609,12 +604,7 @@ const SENTIMENT_TAGS = {
   neutral: "org",
 };
 
-function buildSentCustomerPatch(customer, opts = {}) {
-  const isNoLinkCheckIn =
-    Boolean(opts.templateId) &&
-    TEMPLATES.some(
-      (t) => t.id === opts.templateId && !t.body.includes("{review_url}"),
-    );
+function buildSentCustomerPatch(customer) {
   const newAsk = (customer.askCount || 0) + 1;
   const newStage = newAsk >= 2 ? "reminded" : "sms_sent";
   return {
@@ -622,14 +612,6 @@ function buildSentCustomerPatch(customer, opts = {}) {
     lastAsked: fmtDate(new Date()),
     stage: newStage,
     seqStep: Math.min((customer.seqStep || 0) + 1, 3),
-    ...(isNoLinkCheckIn
-      ? {}
-      : {
-          sendable: false,
-          eligibilityReasons: Array.from(
-            new Set([...(customer.eligibilityReasons || []), "cooldown"]),
-          ),
-        }),
   };
 }
 
@@ -838,7 +820,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
         // deliver a new ask, so don't optimistically inflate askCount/stage —
         // the row reflects reality on the next candidate reload.
         if (res?.success) {
-          updateCustomer(customer.id, buildSentCustomerPatch(customer, opts));
+          updateCustomer(customer.id, buildSentCustomerPatch(customer));
         }
         // Re-pull the authoritative funnel + feed (suppressed inside batch loops
         // so N sends reload once at the end instead of N×2 requests).
@@ -1442,8 +1424,7 @@ function Pipeline({
                         </Button>
                       )}
                       {/* Send review now — disabled with the reason when the
-                          customer isn't eligible (opted out, at cap, cooldown,
-                          suppressed, already in a cadence). */}
+                          customer isn't eligible (opted out, suppressed, already in a cadence). */}
                       <Button
                         type="button"
                         disabled={!c.sendable || isSending}
@@ -1569,7 +1550,7 @@ function CustomerDrawer({
   };
 
   // A no-link private check-in (resolution_check / satisfaction_confirm) bypasses
-  // the review ask cap/cooldown on the server, so the client must allow it even
+  // the review ask checks on the server, so the client must allow it even
   // when c.sendable is false (those are review-ask-only blockers) — it just needs
   // an SMS-reachable phone.
   const selectedTplObj = TEMPLATES.find((t) => t.id === selectedTpl);

@@ -133,17 +133,17 @@ postgres('review text from the app', () => {
     expect((await staffText.prepare(asTech(matt), { visitId: open })).cannotSend).toBeNull();
   });
 
-  test('a review text the office typed by hand counts: the technician waits 30 days, the office sees when', async () => {
+  test('a review text the office typed since the visit counts for the technician; the office sees when', async () => {
     const id = await customer();
     const visitId = await visit(id, matt, { scheduled_date: day(-3) });
     const typed = (daysAgo) => trx('sms_log').where({ customer_id: id }).del().then(() => add('sms_log', {
       customer_id: id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550142', status: 'delivered',
       message_body: 'Would you leave us a Google review?', created_at: addETDays(new Date(), -daysAgo), updated_at: addETDays(new Date(), -daysAgo),
     }));
-    await typed(20);
+    await typed(1);
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toMatch(/already went out/);
     expect(await staffText.prepare(office, { visitId })).toMatchObject({ cannotSend: null, lastAsked: expect.any(String) });
-    await typed(35);
+    await typed(5); // before this visit
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toBeNull();
   });
 
@@ -344,12 +344,12 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(2);
   });
 
-  test('the 30-day limit holds for a technician on a new visit', async () => {
+  test('a text for an earlier visit, even yesterday, does not hold a technician on a new visit (owner 2026-12-26)', async () => {
     const id = await customer();
-    await add('review_requests', { customer_id: id, token: randomUUID(), status: 'sent', sms_sent_at: addETDays(new Date(), -10), sent_at: addETDays(new Date(), -10) });
+    await add('review_requests', { customer_id: id, token: randomUUID(), status: 'sent', sms_sent_at: addETDays(new Date(), -1), sent_at: addETDays(new Date(), -1) });
     const visitId = await visit(id, matt);
-    expect((await refusal(sendIt(asTech(matt), { visitId }))).message).toMatch(/already went out/);
-    expect(texts()).toBe(0);
+    await sendIt(asTech(matt), { visitId });
+    expect(texts()).toBe(1);
   });
 
   test('a second tap after a slow answer does not text twice, for the office either', async () => {
@@ -385,13 +385,27 @@ postgres('review text from the app', () => {
     const visitId = await visit(id, matt, { status: 'on_site' });
     await sendIt(asTech(matt), { visitId });
     const started = await Review.enrollPostService({ customerId: id, scheduledServiceId: visitId, serviceType: 'Pest Control', techName: 'Sample Alpha', technicianId: matt });
-    expect(started).toMatchObject({ started: false, reason: 'cooldown' });
+    expect(started).toMatchObject({ started: false, reason: 'staff_texted_this_visit' });
     expect(await trx('review_sequences').where({ customer_id: id })).toEqual([]);
     expect(texts()).toBe(1);
   });
 
+  test('a staff text for an earlier visit does not stop the next visit\'s automatic text', async () => {
+    const id = await customer();
+    await sendIt(asTech(matt), { visitId: await visit(id, matt, { scheduled_date: day(-1) }) });
+    const visitId = await visit(id, matt);
+    const started = await Review.enrollPostService({ customerId: id, scheduledServiceId: visitId, serviceType: 'Pest Control', techName: 'Sample Alpha', technicianId: matt });
+    expect(started).toMatchObject({ started: true });
+  });
+
+  test.each([['a technician', () => asTech(matt)], ['the office', () => office]])(
+    'a customer marked as already reviewed can still be texted by %s (owner 2026-12-26)', async (_label, who) => {
+      const visitId = await visit(await customer({ has_left_google_review: true }), matt);
+      await sendIt(who(), { visitId });
+      expect(texts()).toBe(1);
+    });
+
   test.each([
-    ['already reviewed', { has_left_google_review: true }, null, /already left a review/],
     ['no number', { phone: '' }, null, /no mobile number/],
     ['review texts off', {}, { review_request: false }, /turned off review texts/],
   ])('nobody is texted: %s', async (_label, patch, prefs, reason) => {

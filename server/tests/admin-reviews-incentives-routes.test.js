@@ -95,7 +95,7 @@ describe('POST /admin/reviews/send-request — review hold response', () => {
 
   test.each([
     [503, 'REVIEW_HISTORY_UNAVAILABLE', 'Could not verify recent review requests.'],
-    [409, 'REVIEW_ASK_SPACING', 'The next ask is still inside the 72-hour window.'],
+    [409, 'REVIEW_SEND_UNRESOLVED', 'A review text to this customer is still being confirmed.'],
   ])('preserves HTTP %s and the review refusal reason', async (httpStatus, code, reason) => {
     review.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', code, reason, httpStatus });
     const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };

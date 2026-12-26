@@ -125,6 +125,7 @@ function makeMock(initial = {}, opts = {}) {
         return value ? new Date(value).getTime() : 0;
       })) > since);
     }
+    if (q.deliveredBefore) rows = rows.filter(r => Math.max(...[r.sms_sent_at, r.sent_at].filter(Boolean).map(v => new Date(v).getTime())) < new Date(q.deliveredBefore).getTime());
     if (q.followupRetryAt) rows = rows.filter(r => !r.followup_next_attempt_at || new Date(r.followup_next_attempt_at) <= q.followupRetryAt);
     if (q.order) { const [k, d] = q.order; rows.sort((a, b) => { const av = valueFor(a, k), bv = valueFor(b, k); if (av === bv) return 0; const x = av > bv ? 1 : -1; return d === 'desc' ? -x : x; }); }
     return q.limitValue ? rows.slice(0, q.limitValue) : rows;
@@ -146,6 +147,8 @@ function makeMock(initial = {}, opts = {}) {
         this.raws.push(sql);
         if (sql.includes('is_callback IS DISTINCT FROM true')) this.notEquals.push(['is_callback', true]);
         if (sql.includes("followup_next_attempt_at")) this.followupRetryAt = bindings[0];
+        // The Day-3 follow-up's own schedule: aged from the later delivered channel.
+        if (sql.startsWith('GREATEST(sms_sent_at, COALESCE(sent_at, sms_sent_at)) <')) this.deliveredBefore = bindings[0];
         const greatest = sql.match(/GREATEST\(([^)]+)\) > \?/);
         if (greatest && bindings?.length) {
           this.greatest = { columns: greatest[1].split(',').map(column => column.trim()), since: bindings[0] };
@@ -295,7 +298,7 @@ describe('review sequences — cadence engine', () => {
     expect(seq.stop_reason).toBe('responded');
   });
 
-  test('a cadence stops once the lifetime 3-ask cap is reached', async () => {
+  test('earlier asks do not stop a cadence: there is no limit on how many a customer gets (owner 2026-12-26)', async () => {
     const mock = makeMock({
       customers: [{ id: 'cap1', first_name: 'Max', last_name: 'A', phone: '+19410000030', nearest_location_id: 'venice' }],
       review_sequences: [{
@@ -303,9 +306,7 @@ describe('review sequences — cadence engine', () => {
         plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }, { day: 3, channel: 'sms', templateKey: 'soft_reminder' }]),
         started_at: new Date(Date.now() - 4 * 86400000), next_run_at: new Date(Date.now() - 60000),
       }],
-      // 3 delivered review asks already exist inside the 180-day cap window
-      // (e.g. 2 prior + the cadence Day-0). Use dates relative to now so the
-      // oldest ask does not age past the rolling 180-day cap window.
+      // 2 prior asks + the cadence Day-0.
       review_requests: [
         { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date(Date.now() - 30 * 86400000) },
         { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date(Date.now() - 20 * 86400000) },
@@ -316,9 +317,8 @@ describe('review sequences — cadence engine', () => {
 
     const out = await ReviewService.processReviewSequences();
 
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(out.stopped).toBe(1);
-    expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('capped');
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ sent: 1, stopped: 0 });
   });
 
   test('stopReviewSequence reaches a parked (deferred) series final, leaves a redeeming lease alone (codex #4140 r18 P2)', async () => {
@@ -449,25 +449,20 @@ describe('review sequences — cadence engine', () => {
     expect(mock.__state.rows.review_requests).toHaveLength(0);
   });
 
-  test('start is blocked when the customer is at the 3-ask cap (counts both channels)', async () => {
+  test('three earlier asks, the last an hour ago, do not block a start (owner 2026-12-26)', async () => {
     const mock = makeMock({
       customers: [{ id: 'm3', first_name: 'Cap', last_name: 'T', phone: '+19410000003', nearest_location_id: 'parrish' }],
-      // 2 SMS asks + 1 email ask, all delivered INSIDE the rolling 180-day
-      // window (the count is window-scoped in JS now, so the fixture must be
-      // recent) — the cap counts review_requests across channels, not just
-      // sms_log.
       review_requests: [
         { customer_id: 'm3', channel: 'sms', sms_sent_at: new Date(Date.now() - 90 * 86400000) },
         { customer_id: 'm3', channel: 'sms', sms_sent_at: new Date(Date.now() - 60 * 86400000) },
-        { customer_id: 'm3', channel: 'email', sent_at: new Date(Date.now() - 45 * 86400000) },
+        { customer_id: 'm3', channel: 'email', sent_at: new Date(Date.now() - 3600000) },
       ],
     });
     db.mockImplementation(mock);
 
     const out = await ReviewService.startReviewSequence({ customerId: 'm3', serviceType: 'pest control', techName: 'Adam' });
-    expect(out.started).toBe(false);
-    expect(out.reason).toBe('at_cap');
-    expect(mock.__state.rows.review_sequences).toHaveLength(0);
+    expect(out.started).toBe(true);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
   test('an explicit "email" channel preference does NOT fall back to SMS and sends no email', async () => {
@@ -971,7 +966,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
   });
 
-  describe('3-day rule at dispatch (owner ruling 2026-09-07)', () => {
+  describe('unresolved-ask hold at dispatch (no waiting period, owner 2026-12-26)', () => {
     const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
     function fixture(id, { lastAskAgoMs, step = { day: 4, channel: 'sms', templateKey: 'soft_reminder' } }) {
       return {
@@ -987,7 +982,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       };
     }
 
-    test('an uncertain reservation spaces the cadence without permanently stopping it', async () => {
+    test('an uncertain reservation holds the cadence 30 minutes at a time without stopping it', async () => {
       const rows = fixture('seq-reservation', { lastAskAgoMs: 73 * 3600000 });
       rows.sms_log = [{ id: 'reserved-attempt', customer_id: 'seq-reservation-c', direction: 'outbound',
         status: 'sending', message_body: 'Please leave a Google review.',
@@ -1001,7 +996,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(seq.status).toBe('active');
       expect(seq.current_step).toBe(1);
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(seq.next_run_at.getTime()).toBeGreaterThanOrEqual(Date.now() + 71 * 3600000 - 1000);
+      expect(parse(seq.decision)).toMatchObject({ reason: 'ask_unresolved', ownerAction: 'none' });
+      expect(Math.abs(seq.next_run_at.getTime() - (Date.now() + 30 * 60000))).toBeLessThan(5000);
+      mock.__state.rows.sms_log.length = 0; // the outcome settled as never sent
       jest.useFakeTimers().setSystemTime(new Date(seq.next_run_at.getTime() + 1000));
       try {
         expect((await ReviewService.processReviewSequences()).sent).toBe(1);
@@ -1011,7 +1008,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       }
     });
 
-    test('an uncertain legacy follow-up holds 72h without permanently superseding the cadence', async () => {
+    test('an uncertain legacy follow-up holds the cadence without superseding it', async () => {
       const rows = fixture('seq-legacy-reservation', { lastAskAgoMs: 73 * 3600000 });
       const reservedAt = new Date(Date.now() - 3600000);
       rows.review_requests.push({
@@ -1034,10 +1031,11 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(seq.status).toBe('active');
       expect(seq.stop_reason).toBeUndefined();
       expect(seq.current_step).toBe(1);
-      expect(seq.next_run_at.getTime()).toBe(reservedAt.getTime() + 72 * 3600000);
-      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing', ownerAction: 'none' });
+      expect(Math.abs(seq.next_run_at.getTime() - (Date.now() + 30 * 60000))).toBeLessThan(5000);
+      expect(parse(seq.decision)).toMatchObject({ reason: 'ask_unresolved', ownerAction: 'none' });
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
 
+      rows.review_requests.at(-1).followup_reserved_at = null; // settled
       jest.useFakeTimers().setSystemTime(new Date(seq.next_run_at.getTime() + 1000));
       try {
         expect((await ReviewService.processReviewSequences()).sent).toBe(1);
@@ -1049,26 +1047,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       }
     });
 
-    test('a follow-up due by the plan but under 72h after the last delivered ask is held to lastSent + 72h, nothing dropped', async () => {
+    test('a due follow-up sends 40h after the last delivered ask', async () => {
       const lastAskAgoMs = 40 * 3600000;
       const mock = makeMock(fixture('seq-3d1', { lastAskAgoMs }));
-      db.mockImplementation(mock);
-
-      const out = await ReviewService.processReviewSequences();
-
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(out.sent).toBe(0);
-      const seq = mock.__state.rows.review_sequences[0];
-      expect(seq.status).toBe('active');
-      expect(seq.current_step).toBe(1);
-      const expected = Date.now() - lastAskAgoMs + 72 * 3600000;
-      expect(Math.abs(seq.next_run_at.getTime() - expected)).toBeLessThan(5000);
-      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing', ownerAction: 'none' });
-      expect(new Date(parse(seq.decision).plannedAt).getTime()).toBe(seq.next_run_at.getTime());
-    });
-
-    test('a follow-up 72h or more after the last delivered ask sends', async () => {
-      const mock = makeMock(fixture('seq-3d2', { lastAskAgoMs: 73 * 3600000 }));
       db.mockImplementation(mock);
 
       const out = await ReviewService.processReviewSequences();
@@ -1130,27 +1111,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       }
     });
 
-    test('a weekdays-only follow-up held by the rule lands on a weekday morning', async () => {
-      // Force lastSent + 72h onto a Saturday: pick lastSent = Wednesday 09:00 ET.
-      const wed = new Date('2026-08-05T09:00:00-04:00');
-      const realNow = Date.now;
-      Date.now = () => wed.getTime() + 60 * 3600000; // Friday 21:00 ET
-      try {
-        const mock = makeMock(fixture('seq-3d3', { lastAskAgoMs: 60 * 3600000, step: { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true } }));
-        db.mockImplementation(mock);
-
-        await ReviewService.processReviewSequences();
-
-        const seq = mock.__state.rows.review_sequences[0];
-        expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-        // Saturday 09:00 → Monday 10:00–10:30 ET
-        const { etParts } = require('../utils/datetime-et');
-        expect(etParts(seq.next_run_at)).toMatchObject({ dayOfWeek: 1, hour: 10 });
-      } finally {
-        Date.now = realNow;
-      }
-    });
-
     test('a private no-link check-in at the next step is not held behind the 3-day rule (codex #4141 r1)', async () => {
       const mock = makeMock(fixture('seq-3d4', { lastAskAgoMs: 20 * 3600000, step: { day: 1, channel: 'sms', templateKey: 'resolution_check' } }));
       db.mockImplementation(mock);
@@ -1161,11 +1121,9 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockSendCustomerMessage.mock.calls[0][0].body).not.toContain('/rate/');
     });
 
-    test('an unavailable last-ask lookup defers the ask instead of sending inside 72h (codex #4141 r1 P1)', async () => {
+    test('an unavailable unresolved-ask lookup defers the ask instead of sending (codex #4141 r1 P1)', async () => {
       const mock = makeMock(fixture('seq-3d5', { lastAskAgoMs: 20 * 3600000 }), {
-        // The runner's own last-ask lookup: review_requests, delivered asks,
-        // bounded by delivery time (the cap-stats read has no such bound).
-        throwSelectWhen: (q) => q.table === 'review_requests' && (q.raws || []).some((r) => /GREATEST\(review_requests\.sms_sent_at, review_requests\.sent_at/.test(String(r))) && (q.selected || []).includes('review_requests.sequence_id'),
+        throwSelectWhen: (q) => q.table === 'sms_log',
       });
       db.mockImplementation(mock);
 
@@ -1175,19 +1133,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(out.sent).toBe(0);
       const seq = mock.__state.rows.review_sequences[0];
       expect(seq.status).toBe('active');
-      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing_lookup_unavailable', ownerAction: 'none' });
+      expect(parse(seq.decision)).toMatchObject({ reason: 'ask_lookup_unavailable', ownerAction: 'none' });
       expect(seq.next_run_at.getTime()).toBeGreaterThan(Date.now() + 25 * 60000);
-    });
-
-    test('the spacing anchor is the DELIVERY time — a row created 40 days ago and texted an hour ago is an hour-old ask (codex #4141 r3 P2)', async () => {
-      const sentAt = new Date(Date.now() - 3600000);
-      const mock = makeMock({
-        review_requests: [{ id: 'rr-old', customer_id: 'la-1', channel: 'sms', status: 'sent', template_key: 'day0_ask', created_at: new Date(Date.now() - 40 * 86400000), sms_sent_at: sentAt }],
-      });
-      db.mockImplementation(mock);
-
-      const at = await ReviewService.__private.lastDeliveredAskAt('la-1');
-      expect(at.getTime()).toBe(sentAt.getTime());
     });
 
     test('an email-labelled private check-in in an admin plan is not held behind the 3-day rule either (codex #4141 r3 P2)', async () => {
@@ -1270,7 +1217,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       }
     });
 
-    test.each([2, 72])('an operator-started cadence spaces from a staff ask sent %s hours BEFORE enrollment', async (hoursAgo) => {
+    test.each([2, 72])('an operator-started cadence sends right away after a staff ask sent %s hours BEFORE enrollment', async (hoursAgo) => {
       jest.useFakeTimers().setSystemTime(new Date('2030-01-01T16:00:00Z'));
       try {
         const manualAt = new Date(Date.now() - hoursAgo * 3600000);
@@ -1281,14 +1228,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
         db.mockImplementation(mock);
         const result = await ReviewService.startReviewSequence({ customerId: 'prior-staff-ask', serviceType: 'pest control', techName: 'Bea' });
         expect(result.started).toBe(true);
-        if (hoursAgo < 72) {
-          expect(result.firstTouch).toMatchObject({ deferred: true, reason: 'spacing' });
-          expect(result.sequence.next_run_at.getTime()).toBe(manualAt.getTime() + 72 * 3600000);
-          expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-        } else {
-          expect(result.firstTouch.sent).toBe(true);
-          expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-        }
+        expect(result.firstTouch.sent).toBe(true);
+        expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
       } finally {
         jest.useRealTimers();
       }
@@ -1305,37 +1246,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
     });
 
-    test('a failed 72-hour staff-ask lookup defers even when the since-enrollment lookup succeeds', async () => {
-      const mock = makeMock({ customers: [{ id: 'staff-spacing-error', nearest_location_id: 'sarasota' }] });
-      db.mockImplementation(mock);
-      const lookup = jest.spyOn(ReviewService, 'manualReviewAskSentRecently').mockImplementation(async (_id, opts) => {
-        if (opts.returnAt) throw new Error('staff lookup unavailable');
-        return false;
-      });
-      try {
-        const result = await ReviewService.startReviewSequence({ customerId: 'staff-spacing-error', serviceType: 'pest control', techName: 'Bea' });
-        expect(result.firstTouch).toMatchObject({ deferred: true, reason: 'spacing_lookup_unavailable' });
-        expect(result.sequence.next_run_at.getTime()).toBeGreaterThan(Date.now() + 25 * 60000);
-        expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      } finally {
-        lookup.mockRestore();
-      }
-    });
-
-    test('a failed staff-sent-ask lookup defers an ask step instead of sending inside 72h (codex #4141 r4 P1)', async () => {
-      const mock = makeMock(fixture('seq-sl', { lastAskAgoMs: 100 * 3600000 }), { throwSelectWhen: (q) => q.table === 'sms_log' });
-      db.mockImplementation(mock);
-
-      const out = await ReviewService.processReviewSequences();
-
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(out).toMatchObject({ sent: 0, deferred: 1 });
-      const seq = mock.__state.rows.review_sequences[0];
-      expect(seq.status).toBe('active');
-      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing_lookup_unavailable' });
-    });
-
-    test('the shared sender holds a legacy queued ask inside 72h of another delivered ask, and behind a staff-sent link (codex #4141 r2 P1)', async () => {
+    test('the shared sender sends after a delivered ask, and holds only behind one with an unknown outcome', async () => {
       const mock = makeMock({
         customers: [
           { id: 'lq-1', first_name: 'Bo', last_name: 'Q', phone: '+19410000152', nearest_location_id: 'bradenton' },
@@ -1343,38 +1254,36 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
           { id: 'lq-3', first_name: 'Di', last_name: 'Q', phone: '+19410000154', nearest_location_id: 'bradenton' },
         ],
         review_requests: [
-          // Two completions for one customer: the first ask went 10 h ago, the second is queued now.
+          // Two completions for one customer: the first ask is delivered, the second is queued now.
           { id: 'rr-lq1a', customer_id: 'lq-1', channel: 'sms', status: 'sent', template_key: 'day0_ask', sms_sent_at: new Date(Date.now() - 10 * 3600000), created_at: new Date(Date.now() - 10 * 3600000), token: 't1a' },
           { id: 'rr-lq1b', customer_id: 'lq-1', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 't1b', location_id: 'bradenton', scheduled_for: new Date(Date.now() - 60000), created_at: new Date() },
-          // Staff texted a review link 3 h ago; the queued ask has no sibling row.
+          // A review text from 3 h ago has no known outcome.
           { id: 'rr-lq2', customer_id: 'lq-2', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 't2', location_id: 'bradenton', scheduled_for: new Date(Date.now() - 60000), created_at: new Date() },
           // No prior ask at all: sends.
           { id: 'rr-lq3', customer_id: 'lq-3', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 't3', location_id: 'bradenton', scheduled_for: new Date(Date.now() - 60000), created_at: new Date() },
           // A private check-in retrying for lq-1 is a support message, not an ask: sends.
           { id: 'rr-lq1c', customer_id: 'lq-1', channel: 'sms', status: 'pending', template_key: 'resolution_check', token: 't1c', location_id: 'bradenton', scheduled_for: new Date(Date.now() - 60000), created_at: new Date() },
         ],
-        sms_log: [{ id: 'sms-lq2', customer_id: 'lq-2', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        sms_log: [{ id: 'sms-lq2', customer_id: 'lq-2', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
-      const held = await ReviewService.sendSMS('rr-lq1b');
-      const heldManual = await ReviewService.sendSMS('rr-lq2');
+      const afterDelivered = await ReviewService.sendSMS('rr-lq1b');
+      const held = await ReviewService.sendSMS('rr-lq2');
       const sent = await ReviewService.sendSMS('rr-lq3');
       const checkIn = await ReviewService.sendSMS('rr-lq1c');
 
-      expect(held).toMatchObject({ deferred: 'spacing' });
-      expect(Math.abs(new Date(held.nextAllowedAt).getTime() - (Date.now() + 62 * 3600000))).toBeLessThan(5000);
-      const row = mock.__state.rows.review_requests.find((r) => r.id === 'rr-lq1b');
+      expect(afterDelivered?.deferred).toBeUndefined();
+      expect(held).toMatchObject({ deferred: 'ask_unresolved' });
+      expect(Math.abs(new Date(held.nextAllowedAt).getTime() - (Date.now() + 30 * 60000))).toBeLessThan(5000);
+      const row = mock.__state.rows.review_requests.find((r) => r.id === 'rr-lq2');
       expect(row.status).toBe('pending');
       expect(row.scheduled_for.getTime()).toBe(new Date(held.nextAllowedAt).getTime());
-      expect(heldManual).toMatchObject({ deferred: 'spacing' });
-      // Anchored to the staff text's actual send (3 h ago), not to now.
-      expect(Math.abs(new Date(heldManual.nextAllowedAt).getTime() - (Date.now() + 69 * 3600000))).toBeLessThan(5000);
       expect(sent === undefined || sent.deferred === undefined).toBe(true);
       expect(checkIn === undefined || checkIn.deferred === undefined).toBe(true);
-      expect(mockSendCustomerMessage).toHaveBeenCalledTimes(2);
-      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('Hi Di!');
-      expect(mockSendCustomerMessage.mock.calls[1][0].body).not.toContain('/rate/');
+      expect(mockSendCustomerMessage).toHaveBeenCalledTimes(3);
+      expect(mockSendCustomerMessage.mock.calls[1][0].body).toContain('Hi Di!');
+      expect(mockSendCustomerMessage.mock.calls[2][0].body).not.toContain('/rate/');
     });
 
     test('an unavailable staff-sent-ask lookup holds a queued ask 30 min instead of sending (codex #4141 r2, local P1)', async () => {
@@ -1386,7 +1295,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
       const out = await ReviewService.sendSMS('rr-lq4');
 
-      expect(out).toMatchObject({ deferred: 'spacing_lookup_unavailable' });
+      expect(out).toMatchObject({ deferred: 'ask_lookup_unavailable' });
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
       const row = mock.__state.rows.review_requests[0];
       expect(row.status).toBe('pending');
@@ -1397,7 +1306,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const mock = makeMock({
         customers: [{ id: 'pd-1', first_name: 'Ida', last_name: 'V', phone: '+19410000159', nearest_location_id: 'venice' }],
         review_requests: [{ id: 'rr-pd1', customer_id: 'pd-1', status: 'pending', channel: 'sms', token: 'tpd1', created_at: new Date() }],
-        sms_log: [{ id: 'sms-pd1', customer_id: 'pd-1', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        sms_log: [{ id: 'sms-pd1', customer_id: 'pd-1', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
@@ -1410,36 +1319,36 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(row.status).toBe('pending');
     });
 
-    test('a tech-triggered immediate ask held by the 3-day rule reports itself as NOT sent (codex #4141 r3 P2)', async () => {
+    test('a tech-triggered immediate ask held by an unresolved ask reports itself as NOT sent (codex #4141 r3 P2)', async () => {
       const mock = makeMock({
         customers: [{ id: 'ct-1', first_name: 'Sam', last_name: 'R', phone: '+19410000158', nearest_location_id: 'venice' }],
-        // A staff-sent link with no request row — the gate stack does not see it; the shared sender does.
-        sms_log: [{ id: 'sms-ct1', customer_id: 'ct-1', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        // An unresolved review text with no request row — the gate stack does not see it; the shared sender does.
+        sms_log: [{ id: 'sms-ct1', customer_id: 'ct-1', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
       const request = await ReviewService.create({ customerId: 'ct-1', triggeredBy: 'tech' });
 
-      expect(request.sendOutcome).toMatchObject({ sent: false, deferred: 'spacing' });
-      expect(Math.abs(new Date(request.sendOutcome.nextAllowedAt).getTime() - (Date.now() + 69 * 3600000))).toBeLessThan(5000);
+      expect(request.sendOutcome).toMatchObject({ sent: false, deferred: 'ask_unresolved' });
+      expect(Math.abs(new Date(request.sendOutcome.nextAllowedAt).getTime() - (Date.now() + 30 * 60000))).toBeLessThan(5000);
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
       const row = mock.__state.rows.review_requests[0];
       expect(row.status).toBe('pending');
       expect(new Date(row.scheduled_for).getTime()).toBe(new Date(request.sendOutcome.nextAllowedAt).getTime());
     });
 
-    test('a tech-triggered RESEND of a pending row held by the 3-day rule also reports itself as NOT sent (codex #4141 r4 P2)', async () => {
+    test('a tech-triggered RESEND of a pending row held by an unresolved ask also reports itself as NOT sent (codex #4141 r4 P2)', async () => {
       const mock = makeMock({
         customers: [{ id: 'ct-2', first_name: 'Sam', last_name: 'R', phone: '+19410000161', nearest_location_id: 'venice' }],
         review_requests: [{ id: 'rr-ex', customer_id: 'ct-2', service_record_id: 'sr-2', status: 'pending', channel: 'sms', token: 'tex', triggered_by: 'tech', created_at: new Date(Date.now() - 600000) }],
-        sms_log: [{ id: 'sms-ct2', customer_id: 'ct-2', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        sms_log: [{ id: 'sms-ct2', customer_id: 'ct-2', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
       const request = await ReviewService.create({ customerId: 'ct-2', serviceRecordId: 'sr-2', triggeredBy: 'tech' });
 
       expect(request.id).toBe('rr-ex');
-      expect(request.sendOutcome).toMatchObject({ sent: false, deferred: 'spacing' });
+      expect(request.sendOutcome).toMatchObject({ sent: false, deferred: 'ask_unresolved' });
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     });
 
@@ -1451,7 +1360,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       db.mockImplementation(mock);
 
       // The mock throws on the write; a write that returns 0 rows throws the explicit message. Either way nothing is reported queued.
-      await expect(ReviewService.sendSMS('rr-lf1')).rejects.toThrow(/pg blip on update|retry could not be stored/);
+      await expect(ReviewService.sendSMS('rr-lf1')).rejects.toThrow(/pg blip on update|hold could not be stored/);
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     });
 
@@ -1460,7 +1369,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
         // No phone at all now; a staff ask 3 h ago would otherwise hold the row pending.
         customers: [{ id: 'np-1', first_name: 'Ida', last_name: 'V', phone: null, nearest_location_id: 'venice' }],
         review_requests: [{ id: 'rr-np1', customer_id: 'np-1', status: 'pending', channel: 'sms', template_key: 'day0_ask', token: 'tnp1', created_at: new Date() }],
-        sms_log: [{ id: 'sms-np1', customer_id: 'np-1', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        sms_log: [{ id: 'sms-np1', customer_id: 'np-1', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
@@ -1997,7 +1906,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
         // recent ask for the next 72h.
         expect(mock.__state.rows.sms_log).toHaveLength(0);
 
-        // The requeued retry must not be held by _askSpacingHold reading the
+        // The requeued retry must not be held by _unresolvedAskHold reading the
         // (now-gone) reservation as a prior ask inside the last 72h.
         const resent = await ReviewService.sendSMS('rr-strand-1');
         expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
@@ -2057,8 +1966,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
           { id: 'rr-ps1', customer_id: 'ps-1', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 'tps1', location_id: 'venice', scheduled_for: due, created_at: new Date() },
           { id: 'rr-ps2', customer_id: 'ps-2', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 'tps2', location_id: 'venice', scheduled_for: due, created_at: new Date() },
         ],
-        // ps-2 was hand-asked 3 h ago: the shared sender holds its row.
-        sms_log: [{ id: 'sms-ps2', customer_id: 'ps-2', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        // ps-2 has a review text with no known outcome: the shared sender holds its row.
+        sms_log: [{ id: 'sms-ps2', customer_id: 'ps-2', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
@@ -2066,30 +1975,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
       expect(out).toEqual({ sent: 1, held: 1, refused: 0 });
       expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
-    });
-
-    test('the 3-day anchor is the staff text itself when it followed an automated ask by minutes (codex #4156 r1 P2)', async () => {
-      const autoAt = new Date(Date.now() - 3 * 3600000);
-      const manualAt = new Date(autoAt.getTime() + 5 * 60000); // hand-sent 5 min after the cadence text
-      const mock = makeMock({
-        customers: [{ id: 'mm-1', first_name: 'Cy', last_name: 'N', phone: '+19410000167', nearest_location_id: 'venice' }],
-        review_requests: [
-          { id: 'rr-mm-auto', customer_id: 'mm-1', channel: 'sms', status: 'sent', template_key: 'day0_ask', sms_sent_at: autoAt, created_at: autoAt, token: 'tmma' },
-          { id: 'rr-mm-q', customer_id: 'mm-1', channel: 'sms', status: 'pending', template_key: 'day0_ask', token: 'tmmq', location_id: 'venice', scheduled_for: new Date(Date.now() - 60000), created_at: new Date() },
-        ],
-        sms_log: [
-          { id: 'sms-mm-auto', customer_id: 'mm-1', direction: 'outbound', status: 'delivered', message_body: 'Hi Cy! Would you leave us a review? https://g.page/r/waves/review', created_at: autoAt },
-          { id: 'sms-mm-manual', customer_id: 'mm-1', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: manualAt },
-        ],
-      });
-      db.mockImplementation(mock);
-
-      const at = await ReviewService.manualReviewAskSentRecently('mm-1', { since: new Date(Date.now() - 72 * 3600000), failClosed: true, returnAt: true });
-      expect(at.getTime()).toBe(manualAt.getTime());
-
-      const held = await ReviewService.sendSMS('rr-mm-q');
-      expect(held).toMatchObject({ deferred: 'spacing' });
-      expect(new Date(held.nextAllowedAt).getTime()).toBe(manualAt.getTime() + 72 * 3600000);
     });
 
     test('a policy-blocked immediate ask (opt-out) is reported unsent and blocked, never sent (codex #4156 r2 P2)', async () => {
@@ -2245,7 +2130,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
 
     test('one row that THROWS does not abort the rest of the scheduled batch', async () => {
-      // sendSMS has throw paths of its own now (_askSpacingHold's
+      // sendSMS has throw paths of its own now (_unresolvedAskHold's
       // REVIEW_RETRY_PERSISTENCE_FAILED, the pin-persistence write). Before
       // the per-row guard, the first such row ended the tick and every later
       // due request went unprocessed (pre-push P1 on the main merge).
@@ -2289,16 +2174,16 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     });
 
-    test('a pinned send held by the 3-day rule keeps its pin: the scheduler retry refuses a recipient changed during the hold (codex #4156 r3 P1)', async () => {
+    test('a pinned send held by an unresolved ask keeps its pin: the scheduler retry refuses a recipient changed during the hold (codex #4156 r3 P1)', async () => {
       const mock = makeMock({
         customers: [{ id: 'pp-1', first_name: 'Ida', last_name: 'V', phone: '+19410000169', nearest_location_id: 'venice' }],
         review_requests: [{ id: 'rr-pp1', customer_id: 'pp-1', status: 'pending', channel: 'sms', template_key: 'day0_ask', token: 'tpp1', location_id: 'venice', created_at: new Date() }],
-        sms_log: [{ id: 'sms-pp1', customer_id: 'pp-1', direction: 'outbound', status: 'delivered', message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
+        sms_log: [{ id: 'sms-pp1', customer_id: 'pp-1', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Here is our Google review link https://g.page/r/waves/review', created_at: new Date(Date.now() - 3 * 3600000) }],
       });
       db.mockImplementation(mock);
 
       const held = await ReviewService.sendSMS('rr-pp1', { expectedPhone: '+19410000169' });
-      expect(held).toMatchObject({ deferred: 'spacing' });
+      expect(held).toMatchObject({ deferred: 'ask_unresolved' });
       const row = mock.__state.rows.review_requests[0];
       expect(row.approved_phone).toBe('+19410000169');
 
@@ -2446,24 +2331,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(JSON.parse(reservation.metadata).review_ask_reservation).toBe(true);
     });
 
-    test('the runner anchors to the LATER delivered channel — a Both ask whose email retried after the text (codex #4154 r2 P1)', async () => {
-      const smsAt = new Date(Date.now() - 80 * 3600000); // 80 h ago: alone, the reminder would send
-      const emailAt = new Date(Date.now() - 20 * 3600000); // the email leg went out 20 h ago
-      const fx = fixture('seq-lt', { lastAskAgoMs: 80 * 3600000 });
-      fx.review_requests[0] = { ...fx.review_requests[0], channel: 'both', sms_sent_at: smsAt, sent_at: emailAt, created_at: smsAt };
-      const mock = makeMock(fx);
-      db.mockImplementation(mock);
-
-      const out = await ReviewService.processReviewSequences();
-
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      expect(out).toMatchObject({ sent: 0, deferred: 1 });
-      const seq = mock.__state.rows.review_sequences[0];
-      expect(parse(seq.decision)).toMatchObject({ reason: 'spacing' });
-      // weekdaysOnly is not set on the default fixture step, so the hold is exactly email + 72 h
-      expect(new Date(seq.next_run_at).getTime()).toBe(emailAt.getTime() + 72 * 3600000);
-    });
-
     test('the first ask has no timing gate: a Day-0 step with no prior ask sends at its scheduled time', async () => {
       const mock = makeMock({
         customers: [{ id: 'fa-c', first_name: 'Ana', last_name: 'M', phone: '+19410000151', nearest_location_id: 'sarasota' }],
@@ -2573,7 +2440,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test.each([false, true])('a vanished unique-index winner retries with the delivery cap rechecked (delivered: %s)', async (delivered) => {
+  test.each([false, true])('a vanished unique-index winner retries and starts (winner had asked: %s)', async (delivered) => {
     const requested = { by: 'tech-1', at: new Date().toISOString(), source: 'completion_panel' };
     let collided = false;
     const mock = makeMock({ customers: [{ id: 'vanished-winner' }] }, {
@@ -2588,13 +2455,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     const result = await ReviewService.startReviewSequence({ customerId: 'vanished-winner', serviceType: 'pest control', techName: 'Bea', customerRequested: requested, firstTouchAt: new Date(Date.now() + 3600000) });
 
-    if (delivered) {
-      expect(result).toMatchObject({ started: false, reason: 'cooldown' });
-      expect(mock.__state.rows.review_sequences).toHaveLength(0);
-    } else {
-      expect(result.started).toBe(true);
-      expect(JSON.parse(result.sequence.customer_requested)).toEqual(requested);
-    }
+    expect(result.started).toBe(true);
+    expect(JSON.parse(result.sequence.customer_requested)).toEqual(requested);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
@@ -4257,20 +4119,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
-  test('a forwarded short-template ask (review wording + /l/ short link) triggers the standdown', async () => {
-    mockGates.reviewSequences = true;
-    const mock = makeMock({
-      customers: [{ id: 'ma-5', first_name: 'Ivy', last_name: 'P', phone: '+19410000055', nearest_location_id: 'bradenton' }],
-      sms_log: [{ id: 'sms-5', customer_id: 'ma-5', direction: 'outbound', status: 'sent', message_body: 'Hi Ivy! Just a quick nudge from Waves - that review link one more time: https://portal.wavespestcontrol.com/l/ab12c', created_at: new Date(Date.now() - 2 * 86400000) }],
-    });
-    db.mockImplementation(mock);
-
-    const result = await ReviewService.enrollPostService({ customerId: 'ma-5', completedAt: new Date() });
-
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
-  });
-
   test('a second enrollment for the SAME service record is rejected even after the first sequence completed (cap-exempt dedupe)', async () => {
     mockGates.reviewSequences = true;
     const mock = makeMock({
@@ -4306,37 +4154,18 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(mock.__state.rows.review_sequences).toHaveLength(1);
   });
 
-  test('a hand-sent review ask in the last 30 days stands the cadence down (manual_ask_recent)', async () => {
+  test('a hand-sent review ask an hour before the visit closes does not block enrollment (owner 2026-12-26)', async () => {
     mockGates.reviewSequences = true;
     const mock = makeMock({
       customers: [{ id: 'ma-1', first_name: 'Cat', last_name: 'F', phone: '+19410000046', nearest_location_id: 'bradenton' }],
-      sms_log: [{ id: 'sms-1', customer_id: 'ma-1', direction: 'outbound', message_body: 'Loved seeing you today! A quick review here would mean a lot: https://g.page/r/waves-brdn/review', created_at: new Date(Date.now() - 2 * 86400000) }],
+      sms_log: [{ id: 'sms-1', customer_id: 'ma-1', direction: 'outbound', message_body: 'Loved seeing you today! A quick review here would mean a lot: https://g.page/r/waves-brdn/review', created_at: new Date(Date.now() - 3600000) }],
     });
     db.mockImplementation(mock);
 
     const result = await ReviewService.enrollPostService({ customerId: 'ma-1', completedAt: new Date() });
 
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
-    expect(mock.__state.rows.review_sequences).toHaveLength(0);
-  });
-
-  test('the pipeline\'s own review SMS does not trigger the manual-ask standdown (time-correlated to a review_requests send)', async () => {
-    mockGates.reviewSequences = true;
-    const sentAt = new Date(Date.now() - 5 * 86400000); // 5 days ago
-    const mock = makeMock({
-      customers: [{ id: 'ma-2', first_name: 'Ben', last_name: 'G', phone: '+19410000047', nearest_location_id: 'bradenton' }],
-      sms_log: [{ id: 'sms-2', customer_id: 'ma-2', direction: 'outbound', message_body: 'Hi Ben! A quick Google review would help us: https://portal.test/l/abc', created_at: sentAt }],
-      review_requests: [{ id: 'rr-corr', customer_id: 'ma-2', template_key: 'friendly_ask', status: 'sent', sms_sent_at: new Date(sentAt.getTime() + 60000), sent_at: new Date(sentAt.getTime() + 60000) }],
-    });
-    db.mockImplementation(mock);
-
-    const result = await ReviewService.enrollPostService({ customerId: 'ma-2', completedAt: new Date() });
-
-    // The correlated pipeline send must NOT read as a hand-sent ask — it falls
-    // through to the normal 30-day cooldown instead of manual_ask_recent.
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('cooldown');
+    expect(result.started).toBe(true);
+    expect(mock.__state.rows.review_sequences).toHaveLength(1);
   });
 
   test('an explicit operator delay wins over the smart send window in cadence mode', async () => {
@@ -5723,36 +5552,6 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 });
 
 describe('codex #3235 r6 — series correlation + personalization gating', () => {
-  test('another series\' first-treatment ask still counts: cross-series final enrollment inside 30d is cooldown-blocked', async () => {
-    mockGates.reviewSequences = true;
-    const tenDaysAgo = new Date(Date.now() - 10 * 86400000);
-    const recent = new Date(Date.now() - 12 * 86400000).toISOString().slice(0, 10);
-    const mock = makeMock({
-      customers: [{ id: 'xs-1', first_name: 'Amy', last_name: 'T', phone: '+19410000060', nearest_location_id: 'bradenton' }],
-      // Series A (bed bug) delivered its cap-exempt first ask 10 days ago.
-      review_sequences: [{ id: 'seq-A', customer_id: 'xs-1', service_record_id: 'sr-A1', status: 'completed', stop_reason: 'completed', plan: '[]', started_at: tenDaysAgo }],
-      review_requests: [{ id: 'rr-A', customer_id: 'xs-1', sequence_id: 'seq-A', template_key: 'first_treatment_ask', channel: 'sms', status: 'sent', sms_sent_at: tenDaysAgo, sent_at: tenDaysAgo }],
-      // Series B (roach) is now completing its FINAL visit.
-      service_records: [
-        { id: 'sr-A1', customer_id: 'xs-1', scheduled_service_id: 'ss-A1' },
-        { id: 'sr-B2', customer_id: 'xs-1', scheduled_service_id: 'ss-B2' },
-      ],
-      scheduled_services: [
-        { id: 'ss-A1', customer_id: 'xs-1', service_id: 'svc-bedbug', status: 'completed', scheduled_date: recent, service_key: 'bed_bug_treatment' },
-        { id: 'ss-B1', customer_id: 'xs-1', service_id: 'svc-roach', status: 'completed', scheduled_date: recent, service_key: 'cockroach_control' },
-        { id: 'ss-B2', customer_id: 'xs-1', service_id: 'svc-roach', status: 'completed', scheduled_date: new Date().toISOString().slice(0, 10), service_key: 'cockroach_control', parent_service_id: 'ss-B1' },
-      ],
-    });
-    db.mockImplementation(mock);
-
-    const result = await ReviewService.enrollPostService({ customerId: 'xs-1', serviceRecordId: 'sr-B2', completedAt: new Date() });
-
-    // Series B's final-visit exemption covers only series B's own sequences —
-    // series A's ask 10 days ago keeps the cooldown in force.
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('cooldown');
-  });
-
   test('the SAME series\' first-treatment ask is exempt: final-visit enrollment proceeds', async () => {
     mockGates.reviewSequences = true;
     const tenDaysAgo = new Date(Date.now() - 10 * 86400000);
@@ -6116,7 +5915,6 @@ describe('codex #3235 r12 — ET dates, 1:1 correlation, manual cap-exempt sends
   });
 
   test('a hand-sent ask minutes after an automated one is still detected (1:1 correlation)', async () => {
-    mockGates.reviewSequences = true;
     const base = Date.now() - 2 * 86400000;
     const mock = makeMock({
       customers: [{ id: 'oo-1', first_name: 'Pia', last_name: 'E', phone: '+19410000076', nearest_location_id: 'bradenton' }],
@@ -6130,10 +5928,9 @@ describe('codex #3235 r12 — ET dates, 1:1 correlation, manual cap-exempt sends
     });
     db.mockImplementation(mock);
 
-    const result = await ReviewService.enrollPostService({ customerId: 'oo-1', completedAt: new Date() });
+    const recent = await ReviewService.manualReviewAskSentRecently('oo-1', { since: new Date(base - 86400000) });
 
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
+    expect(recent).toBe(true);
   });
 
   test('a manual (sequence-less) send of a cap-exempt template never triggers the legacy follow-up', async () => {
@@ -6150,7 +5947,6 @@ describe('codex #3235 r12 — ET dates, 1:1 correlation, manual cap-exempt sends
 
 describe('codex #3235 r13 — orphaned pipeline sends', () => {
   test('a pipeline send with no sms_log row of its own cannot excuse a manual ask', async () => {
-    mockGates.reviewSequences = true;
     const base = Date.now() - 2 * 86400000;
     const mock = makeMock({
       customers: [{ id: 'or-1', first_name: 'Lil', last_name: 'G', phone: '+19410000078', nearest_location_id: 'bradenton' }],
@@ -6164,16 +5960,14 @@ describe('codex #3235 r13 — orphaned pipeline sends', () => {
     });
     db.mockImplementation(mock);
 
-    const result = await ReviewService.enrollPostService({ customerId: 'or-1', completedAt: new Date() });
+    const recent = await ReviewService.manualReviewAskSentRecently('or-1', { since: new Date(base - 86400000) });
 
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
+    expect(recent).toBe(true);
   });
 });
 
 describe('codex #3235 r15 — review-scoped orphan correspondence', () => {
   test('an unrelated outbound text near an orphaned review send does not legitimize it', async () => {
-    mockGates.reviewSequences = true;
     const base = Date.now() - 2 * 86400000;
     const mock = makeMock({
       customers: [{ id: 'ur-1', first_name: 'Bea', last_name: 'H', phone: '+19410000079', nearest_location_id: 'bradenton' }],
@@ -6187,26 +5981,23 @@ describe('codex #3235 r15 — review-scoped orphan correspondence', () => {
     });
     db.mockImplementation(mock);
 
-    const result = await ReviewService.enrollPostService({ customerId: 'ur-1', completedAt: new Date() });
+    const recent = await ReviewService.manualReviewAskSentRecently('ur-1', { since: new Date(base - 86400000) });
 
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
+    expect(recent).toBe(true);
   });
 });
 
 describe('codex #3235 r18 — Maps links count as manual asks', () => {
-  test('a hand-sent maps.app.goo.gl review link triggers the standdown', async () => {
-    mockGates.reviewSequences = true;
+  test('a hand-sent maps.app.goo.gl review link reads as a staff ask', async () => {
     const mock = makeMock({
       customers: [{ id: 'mp-1', first_name: 'Dot', last_name: 'I', phone: '+19410000080', nearest_location_id: 'bradenton' }],
       sms_log: [{ id: 'sms-mp', customer_id: 'mp-1', direction: 'outbound', status: 'sent', message_body: 'Please share your feedback: https://maps.app.goo.gl/AbC123', created_at: new Date(Date.now() - 86400000) }],
     });
     db.mockImplementation(mock);
 
-    const result = await ReviewService.enrollPostService({ customerId: 'mp-1', completedAt: new Date() });
+    const recent = await ReviewService.manualReviewAskSentRecently('mp-1', { since: new Date(Date.now() - 2 * 86400000) });
 
-    expect(result.started).toBe(false);
-    expect(result.reason).toBe('manual_ask_recent');
+    expect(recent).toBe(true);
   });
 });
 
@@ -6652,11 +6443,11 @@ test('the real cadence runner waits for a manual dispatch and then observes its 
 });
 
 
-test.each(['spacing', 'pin'])('a %s write that loses the pending row cannot revive or send it', async (kind) => {
+test.each(['hold', 'pin'])('a %s write that loses the pending row cannot revive or send it', async (kind) => {
   const mock = makeMock({
     customers: [{ id: 'lost-pending', first_name: 'Synthetic', phone: '+12025550101', nearest_location_id: 'bradenton' }],
     review_requests: [{ id: 'pending-row', customer_id: 'lost-pending', token: 'pending-token', status: 'pending', template_key: 'day0_ask' }],
-    sms_log: kind === 'spacing' ? [{ customer_id: 'lost-pending', direction: 'outbound', status: 'sent',
+    sms_log: kind === 'hold' ? [{ customer_id: 'lost-pending', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, 
       message_body: 'Please leave a Google review.', created_at: new Date() }] : [],
   }, {
     onUpdate: (table, patch, state) => {
@@ -6667,14 +6458,14 @@ test.each(['spacing', 'pin'])('a %s write that loses the pending row cannot revi
   });
   db.mockImplementation(mock);
   await expect(ReviewService.sendSMS('pending-row', kind === 'pin' ? { expectedPhone: '+12025550101' } : {}))
-    .rejects.toThrow(kind === 'pin' ? /recipient could not be stored/ : /retry could not be stored/);
+    .rejects.toThrow(kind === 'pin' ? /recipient could not be stored/ : /hold could not be stored/);
   expect(mock.__state.rows.review_requests[0].status).toBe('suppressed');
   expect(mock.__state.rows.review_requests[0].scheduled_for).toBeUndefined();
   expect(mockSendCustomerMessage).not.toHaveBeenCalled();
 });
 
 describe('direct outreach serialization', () => {
-  test('a transient accepted stamp failure records the send before allowing another outreach attempt', async () => {
+  test('a transient accepted stamp failure still records the send and leaves nothing holding the next one', async () => {
     const customer = { id: 'direct-stamp-retry', first_name: 'Synthetic', phone: '+12025550101' };
     let failStamp = true;
     const mock = makeMock({ customers: [customer] }, { onUpdate: (table, patch) => {
@@ -6688,20 +6479,18 @@ describe('direct outreach serialization', () => {
     expect(await ReviewService.sendOutreachTouch({ customer, channel: 'sms' })).toMatchObject({ ok: true, sent: true });
     expect(mock.__state.rows.review_requests[0]).toMatchObject({ status: 'sent', sms_sent_at: expect.any(Date) });
     expect(mock.__state.rows.sms_log).toHaveLength(0);
-    expect(await ReviewService.sendOutreachTouch({ customer, channel: 'sms' })).toMatchObject({ ok: false, deferred: true });
-    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(await ReviewService.sendOutreachTouch({ customer, channel: 'sms' })).toMatchObject({ ok: true, sent: true });
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(2);
   });
 
-  test('sms respects a delivered staff ask and retains truthful retry ownership', async () => {
+  test('sms holds behind an ask with an unknown outcome and retains truthful retry ownership', async () => {
     const customer = { id: 'direct-spacing', first_name: 'Synthetic', phone: '+12025550101', email: 'synthetic@example.test' };
-    const deliveredAt = new Date();
     const mock = makeMock({ customers: [customer], notification_prefs: [{ customer_id: customer.id, email_enabled: true, review_request: true }], sms_log: [{ customer_id: customer.id,
-      direction: 'outbound', status: 'sent', message_body: 'Please leave a Google review.', created_at: deliveredAt }] });
+      direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Please leave a Google review.', created_at: new Date() }] });
     db.mockImplementation(mock);
     const result = await ReviewService.sendOutreachTouch({ customer, channel: 'sms' });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    expect(new Date(result.nextAllowedAt).getTime()).toBe(deliveredAt.getTime() + 72 * 3600000);
     const request = mock.__state.rows.review_requests[0];
     expect(result).toMatchObject({ ok: false, deferred: true });
     expect(request.status).toBe('pending');
@@ -6944,7 +6733,7 @@ describe('direct outreach serialization', () => {
 
     expect(first).toMatchObject({ ok: false, deferred: true, reason: 'provider_uncertain' });
     expect(new Date(first.nextAllowedAt).getTime()).toBeGreaterThanOrEqual(Date.now() + 72 * 3600000 - 1000);
-    expect(second).toMatchObject({ ok: false, deferred: true, code: 'REVIEW_ASK_SPACING' });
+    expect(second).toMatchObject({ ok: false, deferred: true, code: 'REVIEW_SEND_UNRESOLVED' });
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
     const firstRequest = mock.__state.rows.review_requests[0];
     expect(firstRequest.sms_sent_at).toBeUndefined();
@@ -6957,13 +6746,13 @@ describe('direct outreach serialization', () => {
 
 
 describe('legacy follow-up delivery spacing', () => {
-  function setup({ ageHours = 80, manualAt = null, onUpdate, throwSelectWhen } = {}) {
+  function setup({ ageHours = 80, manualAt = null, unresolvedAt = null, onUpdate, throwSelectWhen } = {}) {
     const customer = { id: 'legacy-lock', first_name: 'Synthetic', phone: '+12025550101' };
     const request = { id: 'legacy-row', customer_id: customer.id, status: 'sent', followup_sent: false,
       sms_sent_at: new Date(Date.now() - ageHours * 3600000), score: null, rated_at: null };
     const mock = makeMock({ customers: [customer], review_requests: [request], sms_log: manualAt ? [{
       customer_id: customer.id, direction: 'outbound', status: 'sent', message_body: 'Please leave a review.', created_at: manualAt,
-    }] : [] }, { onUpdate, throwSelectWhen });
+    }] : unresolvedAt ? [{ customer_id: customer.id, direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, message_body: 'Please leave a review.', created_at: unresolvedAt }] : [] }, { onUpdate, throwSelectWhen });
     db.mockImplementation(mock);
     mockSendCustomerMessage.mockResolvedValue({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM-legacy' });
     mockRenderSmsTemplate.mockResolvedValue('Please leave a Google review: https://g.page/r/example/review');
@@ -6976,14 +6765,14 @@ describe('legacy follow-up delivery spacing', () => {
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('a recent staff ask holds an otherwise due follow-up', async () => {
+  test('a recent staff ask does not hold a due follow-up', async () => {
     setup({ manualAt: new Date(Date.now() - 3600000) });
-    expect(await ReviewService.processFollowups()).toMatchObject({ sent: 0 });
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(await ReviewService.processFollowups()).toMatchObject({ sent: 1 });
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
-  test('twenty spacing-held customers leave room for later customers on the next tick', async () => {
-    const { mock, request } = setup({ manualAt: new Date(Date.now() - 3600000) });
+  test('twenty held customers leave room for later customers on the next tick', async () => {
+    const { mock, request } = setup({ unresolvedAt: new Date(Date.now() - 3600000) });
     const rows = mock.__state.rows;
     for (let i = 1; i < 21; i++) {
       const customerId = `batch-${i}`;
@@ -6996,7 +6785,7 @@ describe('legacy follow-up delivery spacing', () => {
     expect(await ReviewService.processFollowups()).toMatchObject({ sent: 1 });
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
     expect(mockSendCustomerMessage.mock.calls[0][0].customerId).toBe('batch-20');
-    // The held row becomes eligible again when the retry and spacing floor expire.
+    // The held row becomes eligible again when the retry time passes and the evidence ages out.
     rows.review_requests[0].followup_next_attempt_at = new Date(Date.now() - 1);
     rows.sms_log[0].created_at = new Date(Date.now() - 73 * 3600000);
     expect(await ReviewService.processFollowups()).toMatchObject({ sent: 1 });
@@ -7019,10 +6808,11 @@ describe('legacy follow-up delivery spacing', () => {
     expect(stampedUnderLock).toBe(true);
     expect(request.followup_delivered_at).toBeInstanceOf(Date);
     expect(request.sent_at).toBeUndefined(); // Do not clear an owed Both email leg.
-    const dispatch = jest.fn();
+    // A known delivery leaves nothing holding the next ask.
+    const dispatch = jest.fn(async () => ({ sent: true }));
     expect(await require('../services/review-ask-dispatch').dispatchReviewAsk(request.customer_id, dispatch))
-      .toMatchObject({ code: 'REVIEW_ASK_SPACING' });
-    expect(dispatch).not.toHaveBeenCalled();
+      .toMatchObject({ sent: true });
+    expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
   test('a lost accepted-delivery stamp stays durably handled and reports reconciliation needed', async () => {
@@ -7034,7 +6824,7 @@ describe('legacy follow-up delivery spacing', () => {
     expect(request.followup_delivered_at).toBeUndefined();
     expect(request.followup_reserved_at).toBeInstanceOf(Date);
     const other = jest.fn();
-    expect(await require('../services/review-ask-dispatch').dispatchReviewAsk(request.customer_id, other)).toMatchObject({ code: 'REVIEW_ASK_SPACING' });
+    expect(await require('../services/review-ask-dispatch').dispatchReviewAsk(request.customer_id, other)).toMatchObject({ code: 'REVIEW_SEND_UNRESOLVED' });
     expect(other).not.toHaveBeenCalled();
     expect(await ReviewService.processFollowups()).toMatchObject({ sent: 0 });
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
@@ -7201,11 +6991,11 @@ test.each(['scheduled', 'failed', 'blocked', 'canceled', 'cancelled', 'undeliver
 });
 
 
-test('failed spacing-retry persistence removes only the newly created unsent request', async () => {
+test('failed hold persistence removes only the newly created unsent request', async () => {
   let failRetryWrite = true;
   const mock = makeMock({
     customers: [{ id: 'fresh-spacing', first_name: 'Synthetic', phone: '+12025550101', nearest_location_id: 'bradenton' }],
-    sms_log: [{ id: 'manual-ask', customer_id: 'fresh-spacing', direction: 'outbound', status: 'sent',
+    sms_log: [{ id: 'manual-ask', customer_id: 'fresh-spacing', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, 
       message_body: 'Please leave a Google review.', created_at: new Date() }],
   }, { onUpdate: (table, patch) => {
     if (table === 'review_requests' && patch.scheduled_for && failRetryWrite) throw new Error('retry write unavailable');
@@ -7220,7 +7010,7 @@ test('failed spacing-retry persistence removes only the newly created unsent req
 
     failRetryWrite = false;
     const retried = await ReviewService.create(args);
-    expect(retried.sendOutcome).toMatchObject({ sent: false, deferred: 'spacing' });
+    expect(retried.sendOutcome).toMatchObject({ sent: false, deferred: 'ask_unresolved' });
     expect(mock.__state.rows.review_requests).toHaveLength(1);
     expect(mock.__state.rows.review_requests[0].scheduled_for).toBeInstanceOf(Date);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
@@ -7228,13 +7018,13 @@ test('failed spacing-retry persistence removes only the newly created unsent req
 });
 
 
-test('failed spacing-retry persistence never deletes an existing queued request', async () => {
+test('failed hold persistence never deletes an existing queued request', async () => {
   const queued = { id: 'existing-spacing', customer_id: 'existing-spacing-customer', service_record_id: 'existing-service',
     status: 'pending', scheduled_for: new Date(Date.now() - 60000), token: 'existing-token', created_at: new Date() };
   const mock = makeMock({
     customers: [{ id: 'existing-spacing-customer', first_name: 'Synthetic', phone: '+12025550101', nearest_location_id: 'bradenton' }],
     review_requests: [queued],
-    sms_log: [{ id: 'manual-ask', customer_id: 'existing-spacing-customer', direction: 'outbound', status: 'sent',
+    sms_log: [{ id: 'manual-ask', customer_id: 'existing-spacing-customer', direction: 'outbound', status: 'sending', metadata: { review_ask_reservation: true }, 
       message_body: 'Please leave a Google review.', created_at: new Date() }],
   }, { onUpdate: (table, patch) => {
     if (table === 'review_requests' && patch.scheduled_for) throw new Error('retry write unavailable');

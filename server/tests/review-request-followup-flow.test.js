@@ -116,8 +116,7 @@ describe('review request follow-up flow', () => {
 
   test('renders customer follow-up template with the current request id', async () => {
     const history = require('../services/review-ask-history');
-    jest.spyOn(history, 'lastDeliveredAskAt').mockResolvedValue(null);
-    jest.spyOn(history, 'lastManualAskAt').mockResolvedValue(null);
+    jest.spyOn(history, 'lastUnresolvedAskAt').mockResolvedValue(null);
     const updateQuery = chain();
     const reviewRequestQueries = [
       chain(), // deleted-customer follow-up close-out pre-pass
@@ -192,8 +191,7 @@ describe('review request follow-up flow', () => {
   // re-check applies to it; the holder's leg (above) stays phone-matched.
   test('a follow-up resolved to the slot-1 contact carries the service-contact trust level', async () => {
     const history = require('../services/review-ask-history');
-    jest.spyOn(history, 'lastDeliveredAskAt').mockResolvedValue(null);
-    jest.spyOn(history, 'lastManualAskAt').mockResolvedValue(null);
+    jest.spyOn(history, 'lastUnresolvedAskAt').mockResolvedValue(null);
     const reviewRequestQueries = [
       chain(),
       collection([]),
@@ -226,8 +224,7 @@ describe('review request follow-up flow', () => {
 
   test('marks terminal follow-up policy blocks as handled', async () => {
     const history = require('../services/review-ask-history');
-    jest.spyOn(history, 'lastDeliveredAskAt').mockResolvedValue(null);
-    jest.spyOn(history, 'lastManualAskAt').mockResolvedValue(null);
+    jest.spyOn(history, 'lastUnresolvedAskAt').mockResolvedValue(null);
     const updateQuery = chain();
     const reviewRequestQueries = [
       chain(), // deleted-customer follow-up close-out pre-pass
@@ -289,8 +286,7 @@ describe('review request follow-up flow', () => {
 
   test('leaves transient follow-up consent lookup failures retryable', async () => {
     const history = require('../services/review-ask-history');
-    jest.spyOn(history, 'lastDeliveredAskAt').mockResolvedValue(null);
-    jest.spyOn(history, 'lastManualAskAt').mockResolvedValue(null);
+    jest.spyOn(history, 'lastUnresolvedAskAt').mockResolvedValue(null);
     const updateQuery = chain();
     const reviewRequestQueries = [
       chain(), // deleted-customer follow-up close-out pre-pass
@@ -850,9 +846,8 @@ describe('review request follow-up flow', () => {
       }
       if (table === 'review_requests') {
         // create() with a manual trigger now runs the shared unscheduled-ask
-        // gate stack first (codex #3285 r1 P1): getDeliveredAskStats reads
-        // this table (…select → rows) and the queued-ask check (…first). Both
-        // must come back empty so the gates pass and the insert proceeds.
+        // gate stack first (codex #3285 r1 P1): the queued-ask check reads
+        // this table and must come back empty so the insert proceeds.
         return {
           ...chain({
             whereRaw: jest.fn(function () { return this; }),
@@ -916,15 +911,9 @@ describe('review request follow-up flow', () => {
           scheduled_for: new Date('2026-06-03T16:00:00.000Z'),
         }),
       }),
-      // 2. getDeliveredAskStats — no delivered asks.
-      chain({
-        whereRaw: jest.fn(function () { return this; }),
-        orderByRaw: jest.fn(function () { return this; }),
-        limit: jest.fn().mockResolvedValue([]),
-      }),
-      // 3. in-flight composer claim check — none.
+      // 2. in-flight composer claim check — none.
       chain({ first: jest.fn().mockResolvedValue(null) }),
-      // 4. queued-ask check — returns THIS pending row, so the resend is the
+      // 3. queued-ask check — returns THIS pending row, so the resend is the
       //    one already_queued outcome allowed through (queuedId match).
       chain({
         whereRaw: jest.fn(function () { return this; }),
@@ -1481,7 +1470,6 @@ describe('review request follow-up flow', () => {
     // The composer's row is 'sending' + unscheduled: invisible to the queued
     // arm and the delivered stats, yet about to text — the in-flight arm
     // must refuse a concurrent /trigger or satisfaction ask.
-    const statsSpy = jest.spyOn(ReviewService, 'getDeliveredAskStats').mockResolvedValue({ count: 0, lastAt: null });
     const rrQuery = chain();
     rrQuery.first.mockResolvedValueOnce({ id: 'rr-in-flight' });
     db.mockImplementation((table) => {
@@ -1497,7 +1485,6 @@ describe('review request follow-up flow', () => {
     expect(await ReviewService.checkUnscheduledAskGates('cust-1')).toEqual({ allowed: false, outcome: 'in_flight' });
     expect(rrQuery.where).toHaveBeenCalledWith({ customer_id: 'cust-1', status: 'sending' });
     expect(rrQuery.where).toHaveBeenCalledWith('claimed_at', '>=', expect.any(Date));
-    statsSpy.mockRestore();
   });
 
   test('releaseInlineClaim hands a claimed row back to pending', async () => {

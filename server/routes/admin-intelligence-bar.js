@@ -2141,10 +2141,9 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       const toServiceContact = !!smsTarget && smsTarget.phone !== contactApi.getPrimaryContact(recipient).phone;
       if (!pinPhone) return { failed: true, modelResult: { error: 'Customer has no phone number' } };
       if (toolUse.name === 'trigger_review_request') {
-        // The FULL outreach gate stack, not just the 30-day cooldown (GH
-        // r17 P1): ReviewService.create deterministically rejects an at-cap
-        // / in-cadence / already-queued / archived / already-reviewed
-        // customer AFTER Confirm consumes the card — so every one of those
+        // The FULL outreach gate stack (GH
+        // r17 P1): ReviewService.create deterministically rejects an in-cadence
+        // / already-queued / archived customer AFTER Confirm consumes the card — so every one of those
         // must refuse the proposal now.
         const { reviewAskBlockedReason } = require('../services/intelligence-bar/review-tools');
         const blocked = await reviewAskBlockedReason(recipient);
@@ -3243,7 +3242,6 @@ REPUTATION MANAGEMENT STYLE:
     • completed service (status = completed)
     • no open complaint
     • no unresolved billing dispute or refund request
-    • no review request sent within the cooldown window (default 60 days; never less than 30)
     • opted in to the channel used for the request (SMS or email)
 - The request itself must be neutral: do NOT ask for a 5-star review, do NOT name a specific technician as desired content, and do NOT pre-filter customers by asking "were you happy?" before linking to Google. Ask for genuine experience-based feedback only.
 - Target: 4.8+ average rating, 90%+ response rate, 10+ new reviews per month — but NEVER game these by selectively soliciting only customers expected to be positive.
