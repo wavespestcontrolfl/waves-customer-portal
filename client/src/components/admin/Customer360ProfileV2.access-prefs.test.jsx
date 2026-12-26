@@ -458,6 +458,35 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(bodies[0]).toEqual({ contactPreference: 'text' });
   });
 
+  it('offers Morning and Afternoon only, and an older saved window shows as its half day until someone changes it', async () => {
+    const saves = [];
+    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
+      const path = String(url);
+      if (path.endsWith('/admin/payers')) return response({ payers: [] });
+      if (path.split('?')[0].endsWith('/timeline')) return response({ timeline: [] });
+      if (path.endsWith('/property-preferences') && options.method === 'PUT') {
+        saves.push(JSON.parse(options.body));
+        return response({ success: true, rejected: [] });
+      }
+      if (path.endsWith('/admin/customers/customer-a')) return response(customerDetail({ preferred_time: 'midday' }));
+      return response({});
+    }));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    await screen.findAllByText('Avery Customer');
+    await openPropertyTab();
+    expect(await screen.findByText('Afternoon')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    const time = (await screen.findByText('Preferred Time')).closest('label').querySelector('select');
+    expect([...time.options].map((o) => o.text)).toEqual(['No preference', 'Morning', 'Afternoon']);
+    expect(time).toHaveValue('afternoon');
+
+    fireEvent.change(screen.getByText('Garage Code').closest('label').querySelector('input'), { target: { value: '3300' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0]).toEqual({ garageCode: '3300' });
+  });
+
   it('typing sensitivity details turns the flag on, and both switches are named', async () => {
     const bodies = [];
     vi.stubGlobal('fetch', vi.fn((url, options) => {
