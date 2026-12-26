@@ -7,7 +7,7 @@ const waivers = (over = {}) => closeoutWaivers({
 
 describe('a bait station visit closed as an inspection only', () => {
   test('never mints, and still owes its findings form', () => {
-    expect(waivers()).toEqual({ unsentReport: {}, findingsWaived: false, formOwed: 'termite_bait_station', formlessCloseout: false, neverMints: true });
+    expect(waivers()).toEqual({ bannedReportWords: expect.any(Function), unsentReport: {}, findingsWaived: false, formOwed: 'termite_bait_station', formlessCloseout: false, neverMints: true });
     expect(waivers({ completionProfile: { findingsType: 'rodent_bait_station' } }).neverMints).toBe(true);
   });
 

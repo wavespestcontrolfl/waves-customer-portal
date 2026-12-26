@@ -428,6 +428,7 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     const close = (customerRecap) => completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
       body: { visitOutcome: 'inspection_only', noTreatmentNeeded: true, customerRecap, technicianNotes: customerRecap, products: [], areasServiced: [], sendCompletionSms: false, requestReview: false },
       actor: { techRole: 'admin', technicianId: f.techId, technician: null } });
+    expect(await close('The pesticide is safe.')).toMatchObject({ status: 422, body: { code: 'completion_banned_copy' } });
     expect(await close('The traps were empty. The gate code is 4471.')).toMatchObject({ status: 422, body: { code: 'completion_access_code' } });
     expect(await close('The traps were empty and the entry hole is sealed.')).toMatchObject({ status: 200 });
     const [record] = await mockPg('service_records').where({ scheduled_service_id: f.serviceId });

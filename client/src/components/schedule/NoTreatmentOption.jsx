@@ -7,7 +7,10 @@ import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from '../admin/Text
 import useDictationPending from '../../hooks/dictationPending';
 import { adminFetch } from '../../lib/adminFetch';
 import { completionPhotoFromUrl } from '../../lib/completion-photo';
-import { bodyHasLink } from '../../lib/composerLinks';
+import { getAdminAuthToken } from '../../lib/adminAuth';
+import { bodyHasLink, stripLinkLines } from '../../lib/composerLinks';
+import { postServicePhoto } from '../../lib/service-photo-recovery';
+import { base64ToBlob } from '../../native/wavesAdminGlasses';
 import { attachedVisitInvoice } from './visitInvoice';
 
 // "No treatment needed" on the visit details sheet (owner 2026-12-20): the
@@ -76,9 +79,15 @@ async function reviewLinkFor(service) {
   return { requestId: link.requestId, line: String(link.line || '').trim() || link.url };
 }
 
-// A link belongs to the text, not to the report: Quick Links puts each on its own line.
-const HAS_LINK = /https?:\/\/|\b[\w-]+(\.[\w-]+)+\/\S/i;
-const wordsForReport = (text) => text.split('\n').filter((line) => !HAS_LINK.test(line)).join('\n').trim();
+// A link belongs to the text, not to the report. A line Quick Links added goes whole: a made link by its address, a
+// saved one by its shape ("Our website: https://..."). From any other line only the address goes.
+const LINK = String.raw`(?:https?:\/\/|\b[\w-]+(?:\.[\w-]+)+\/)\S*[^\s.,;!?)]`;
+const LINK_LINE = new RegExp(String.raw`^[^\n.!?;]*:[ \t]*${LINK}[ \t]*$`, 'gim');
+const ANY_URL = new RegExp(String.raw`[ \t]*${LINK}`, 'gi');
+function wordsForReport({ text, links }) {
+  const withoutMade = Object.values(links).reduce((words, made) => stripLinkLines(words, made.url), text);
+  return withoutMade.replace(LINK_LINE, '').replace(ANY_URL, '').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 const reportPhotos = (photos) => Promise.all(photos.map(async (photo, sortOrder) => ({
   ...await completionPhotoFromUrl(photo.previewUrl, photo.fileName), photoType: 'after', sortOrder,
@@ -86,11 +95,11 @@ const reportPhotos = (photos) => Promise.all(photos.map(async (photo, sortOrder)
 
 async function closeVisit(service, attempt) {
   attempt.reportPhotos ||= await reportPhotos(attempt.photos);
-  await post(`/admin/dispatch/${service.id}/complete`, {
+  const done = await post(`/admin/dispatch/${service.id}/complete`, {
     visitOutcome: 'inspection_only',
     noTreatmentNeeded: true,
     technicianNotes: attempt.text,
-    customerRecap: wordsForReport(attempt.text),
+    customerRecap: wordsForReport(attempt),
     completionPhotos: attempt.reportPhotos,
     products: [],
     areasServiced: [],
@@ -98,6 +107,28 @@ async function closeVisit(service, attempt) {
     requestReview: false,
   }, { 'Idempotency-Key': attempt.key });
   attempt.closed = true;
+  // The closeout answers 200 even when storage refused a photo. Sending one the report already has is harmless.
+  const upload = done.completionPhotoUpload;
+  if (!upload?.failed && !upload?.reconcileOwed) return;
+  attempt.owedPhotos = attempt.reportPhotos.map((photo) => ({
+    file: new File([base64ToBlob(photo.data.split(',')[1], 'image/jpeg')], photo.name, { type: 'image/jpeg' }),
+    photoType: photo.photoType, capturedAt: photo.capturedAt, expectedVisit: done.servicePhotoVisit,
+  }));
+}
+
+// Puts the photos the closeout could not store on the report. Answers what to tell the tech, or nothing.
+async function sendOwedPhotos(service, attempt) {
+  const missing = [];
+  for (const photo of attempt.owedPhotos) {
+    try {
+      await postServicePhoto(photo, service.id, getAdminAuthToken());
+    } catch (err) {
+      // Handed off: the photo is stored and the office finishes the report.
+      if (err.uploadStage !== 'reconciliation_handed_off') missing.push(photo);
+    }
+  }
+  attempt.owedPhotos = missing;
+  return missing.length ? `${missing.length === 1 ? 'A photo is' : `${missing.length} photos are`} not on the report yet. Try again.` : '';
 }
 
 function textCustomer(service, attempt) {
@@ -112,19 +143,28 @@ function textCustomer(service, attempt) {
   });
 }
 
-// Runs what is left of the attempt and records each step as it lands. Answers the text's result, if one went.
+// Sends the text once. Answers what to tell the tech, or nothing.
+async function sendText(service, attempt) {
+  if (!attempt.wantsText || attempt.sent) return '';
+  if (!attempt.textUncertain) {
+    try {
+      attempt.sent = await textCustomer(service, attempt);
+      return '';
+    } catch (err) {
+      if (err.nothingSent) return `The visit is complete, but the text was not sent: ${err.message}`;
+      // No answer, or the provider may hold the text: a second send could reach the customer twice.
+      attempt.textUncertain = true;
+    }
+  }
+  return 'The visit is complete. The text may have gone out, so it was not sent again. Check the customer\'s messages before texting them.';
+}
+
+// Runs what is left of the attempt and records each step as it lands.
 async function runAttempt(service, attempt) {
   if (attempt.wantsReviewLink && !attempt.link) attempt.link = await reviewLinkFor(service);
   if (!attempt.closed) await closeVisit(service, attempt);
-  if (!attempt.wantsText) return null;
-  try {
-    return await textCustomer(service, attempt);
-  } catch (err) {
-    if (err.nothingSent) throw new Error(`The visit is complete, but the text was not sent: ${err.message}`);
-    // No answer, or the provider may hold the text: a second send could reach the customer twice.
-    attempt.textUncertain = true;
-    throw new Error('The visit is complete. The text may have gone out, so it was not sent again. Check the customer\'s messages before texting them.');
-  }
+  const problems = [await sendText(service, attempt), await sendOwedPhotos(service, attempt)].filter(Boolean);
+  if (problems.length) throw new Error(problems.join(' '));
 }
 
 // Nothing has happened yet, and only a change can help: the review link was refused, or the server refused the words.
@@ -171,16 +211,16 @@ function ConfirmStep({ service, visit, open, setOpen, onCompleted }) {
   // Words still being transcribed have not reached the bar: completing now would leave them out.
   const speaking = useDictationPending();
   const tooLong = words.length > MAX_TEXT_CHARS;
-  const waiting = [box.working && !locked, busy, speaking, tooLong, texting && box.empty, attempt.current?.textUncertain].some(Boolean);
+  const waiting = [box.working && !locked, busy, speaking, tooLong, texting && box.empty, attempt.current?.textUncertain && !attempt.current.owedPhotos.length].some(Boolean);
 
   const confirm = async () => {
     if (texting && hasExpiredPhoto(box.photos)) { setError(EXPIRED_PHOTO_TEXT); return; }
     setBusy(true);
     setError('');
-    attempt.current ||= { key: newAttemptKey(service.id), text: words, photos: box.photos, links, wantsText: texting, wantsReviewLink };
+    attempt.current ||= { key: newAttemptKey(service.id), text: words, photos: box.photos, links, wantsText: texting, wantsReviewLink, owedPhotos: [] };
     try {
-      const sent = await runAttempt(service, attempt.current);
-      if (sent) box.markSent(words, sent);
+      await runAttempt(service, attempt.current);
+      if (attempt.current.sent) box.markSent(words, attempt.current.sent);
       setOpen(false);
       onCompleted?.(service);
     } catch (err) {

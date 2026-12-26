@@ -507,6 +507,60 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
+  it.each([
+    ['keeps an explanation with a link inside it', 'The lawn needs plugs before we can treat it; see https://example.com/lawn-care for the next steps.', 'The lawn needs plugs before we can treat it; see for the next steps.'],
+    ['drops a line that is only a saved link', 'Our website: https://wavespestcontrol.com', ''],
+  ])('%s', async (_label, words, onReport) => {
+    const fetchMock = noTreatmentFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    try {
+      openNoTreatment(words, onDone, { text: false });
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/admin/dispatch/55/complete')[0].body.customerRecap).toBe(onReport);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the step open when a photo misses the report, and a retry sends only the photo', async () => {
+    const photo = { key: `sms-attachments/${Date.now()}-a.jpg`, fileName: 'lawn.jpg', size: 10 };
+    let storageDown = true;
+    const visit = { customerId: 9 };
+    const fetchMock = vi.fn().mockImplementation(async (url) => {
+      const path = String(url);
+      const answer = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
+      if (path.endsWith('/attach')) return answer({ attachments: [photo] });
+      if (path.endsWith('/complete')) return answer({ success: true, completionPhotoUpload: { uploaded: 0, failed: 1 }, servicePhotoVisit: visit });
+      if (path.endsWith('/tech/services/55/photos')) return storageDown ? answer({ error: 'Storage is down' }, false) : answer({ photo: { id: 'p1' }, reconcileRequired: true, serviceRecordId: 'r1', visit });
+      return answer({ success: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const objectUrl = URL.createObjectURL;
+    URL.createObjectURL = () => 'image/jpeg;base64,eA==';
+    const calls = (end) => fetchMock.mock.calls.filter(([u]) => String(u).endsWith(end));
+    const onDone = vi.fn();
+    try {
+      openNoTreatment('The lawn needs plugs.', onDone);
+      fireEvent.change(document.querySelector('[role="dialog"] input[type="file"]'), { target: { files: [new File(['x'], 'lawn.jpg', { type: 'image/jpeg' })] } });
+      await screen.findByAltText('lawn.jpg');
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('A photo is not on the report yet. Try again.');
+      expect(onDone).not.toHaveBeenCalled();
+      storageDown = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect([calls('/complete').length, calls('/admin/communications/sms').length, calls('/photos').length, calls('/photos/reconcile').length]).toEqual([1, 1, 2, 1]);
+      expect(calls('/photos')[1][1].body.get('expectedVisit')).toBe(JSON.stringify(visit));
+    } finally {
+      URL.createObjectURL = objectUrl;
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('lets the tech change words the report refuses, and texts nothing until they pass', async () => {
     const fetchMock = noTreatmentFetch({ '/complete': () => ({ ok: false, status: 422, body: { error: 'This completion looks like it contains an access code.' } }) });
     vi.stubGlobal('fetch', fetchMock);

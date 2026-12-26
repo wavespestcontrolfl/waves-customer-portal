@@ -4818,7 +4818,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
     // a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formOwed, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
+    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4870,8 +4870,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
                 .filter((t) => typeof t === 'string')
             : []),
         ];
+        // No findings form came with these words, and they print on the report as typed: the full screen.
+        const screenWords = findingsWaived ? bannedReportWords : ActivityIndicators.findBannedCustomerCopy;
         const untypedViolations = [...new Set(
-          untypedCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          untypedCopySources.flatMap((entry) => screenWords(entry)),
         )];
         if (untypedViolations.length) {
           return {
