@@ -252,26 +252,14 @@ function newsletterIdentity(newsletterType) {
   return NEWSLETTER_IDENTITIES[newsletterType] || NEWSLETTER_IDENTITIES.default;
 }
 
-// Waves app promo row rendered in every email footer (owner ask
-// 2026-07-05). Badges are the portal-hosted store art the app_intro
-// template already uses; store URLs match account-membership-email.js.
+// App links in every email footer (owner ask 2026-07-05; plain links since
+// 2026-12-26). Store URLs match account-membership-email.js.
 const APP_STORE_URL = 'https://apps.apple.com/us/app/waves-pest-control/id6782775654';
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.wavespestcontrol.portal';
-const APPLE_BADGE_IMG = 'https://portal.wavespestcontrol.com/app-email/apple-app-store-badge.png';
-const GOOGLE_BADGE_IMG = 'https://portal.wavespestcontrol.com/app-email/google-play-badge.png';
 
 function appFooterHtml(T) {
-  // Badge art differs: Apple's PNG fills its canvas, Google's (cropped of
-  // its baked-in 41px margin) runs visually denser — 36px next to Apple's
-  // 40px is the optical match. The 16px bottom margin keeps the badges
-  // clear of the business fine-print lines that follow.
-  return `<div class="dm-page-text" style="margin:14px 0 10px 0;font-family:${T.font};font-size:14px;font-weight:700;color:${T.ink};text-align:center;">
-            Track visits, reports &amp; payments in the Waves app
-          </div>
-          <div style="text-align:center;margin:0 0 16px 0;">
-            <a href="${APP_STORE_URL}" style="display:inline-block;padding:3px 0;text-decoration:none;border:0;"><img src="${APPLE_BADGE_IMG}" alt="Download on the App Store" height="40" style="height:40px;width:auto;border:0;vertical-align:middle;" /></a>
-            <a href="${PLAY_STORE_URL}" style="display:inline-block;padding:3px 0;text-decoration:none;border:0;margin-left:10px;"><img src="${GOOGLE_BADGE_IMG}" alt="Get it on Google Play" height="38" style="height:38px;width:auto;border:0;vertical-align:middle;" /></a>
-          </div>`;
+  const link = (url, label) => `<a href="${url}" style="display:inline-block;padding:11px 8px;color:${T.muted};text-decoration:underline;">${label}</a>`;
+  return `<div class="dm-muted" style="font-family:${T.font};font-size:14px;color:${T.muted};line-height:1.65;text-align:center;">${link(APP_STORE_URL, 'App Store')} ${link(PLAY_STORE_URL, 'Google Play')}</div>`;
 }
 
 /**
@@ -365,33 +353,14 @@ function followUsLine() {
   };
 }
 
-function socialRowHtml() {
-  return `<div style="margin:14px 0 0 0;text-align:center;">${SOCIALS.map(([slug, url, name]) => `<a href="${url}" style="display:inline-block;margin:0 2px;padding:12px;text-decoration:none;border:0;"><img src="https://portal.wavespestcontrol.com/app-email/social/${slug}.png" alt="${name}" width="20" height="20" style="width:20px;height:20px;border:0;vertical-align:middle;opacity:0.9;" /></a>`).join('')}</div>`;
-}
-
-function glassFinePrint(T, extra = '') {
-  // Balanced, centered stack: business+address / site·email·phone /
-  // license / ownership line (owner 2026-10-02) — then socials and the logo
-  // (owner footer spec 07-06).
-  // Every fine-print item stacks on its own line (owner calls 2026-07-17:
-  // on mobile the address sits BELOW the LLC line and website/email/phone
-  // read vertically; email clients can't be trusted with media queries,
-  // so the stack applies everywhere — centered, it reads intentional on
-  // desktop too).
-  return `${extra}<div class="dm-muted" style="font-family:${T.font};font-size:14px;letter-spacing:0.01em;color:${T.muted};line-height:1.65;text-align:center;">
-            ${WAVES_BUSINESS_NAME}<br/>${WAVES_ADDRESS_LINE}<br/><a href="${WAVES_WEBSITE_URL}" style="color:${T.muted};text-decoration:none;">${WAVES_WEBSITE_HOST}</a><br/><a href="mailto:contact@wavespestcontrol.com" style="color:${T.muted};text-decoration:none;">contact@wavespestcontrol.com</a><br/><a href="tel:${WAVES_SUPPORT_PHONE_E164}" style="color:${T.muted};text-decoration:none;">${WAVES_SUPPORT_PHONE_DISPLAY}</a><br/>${WAVES_FL_LICENSE_LINE}<br/>${WAVES_OWNERSHIP_LINE}
-          </div>
-          ${socialRowHtml()}
-          <div style="margin:12px 0 0 0;text-align:center;"><img src="${GLASS_LOGO_IMG}" alt="${WAVES_BUSINESS_NAME}" width="44" height="44" style="width:44px;height:44px;border:0;" /></div>`;
-}
-
-// The complete universal Waves footer. Wrappers call this helper instead of
-// independently composing app links, company details, social links, and logo.
+// The one Waves footer, shared by every wrapper (owner 2026-12-26: the shorter
+// one). Company, address, phone, license and the ownership line (owner
+// 2026-10-02), each centered on its own row (owner 2026-07-17), then the app
+// links. appPromo:false leaves the app links out.
 function universalWavesFooterHtml(T, { appPromo = true } = {}) {
-  // Keeps the universal Waves footer (app promo badges, company details,
-  // social icons, logo) across wrappers by default; callers can still pass
-  // appPromo:false to omit the app badges when needed.
-  return glassFinePrint(T, appPromo ? appFooterHtml(T) : '');
+  return `<div class="dm-muted" style="font-family:${T.font};font-size:14px;letter-spacing:0.01em;color:${T.muted};line-height:1.65;text-align:center;">
+            <strong class="dm-ink" style="color:${T.ink};">${WAVES_BUSINESS_NAME}</strong><br/>${WAVES_ADDRESS_LINE}<br/><a href="tel:${WAVES_SUPPORT_PHONE_E164}" style="color:${T.muted};text-decoration:none;">${WAVES_SUPPORT_PHONE_DISPLAY}</a><br/>${WAVES_FL_LICENSE_LINE}<br/>${WAVES_OWNERSHIP_LINE}
+          </div>${appPromo ? appFooterHtml(T) : ''}`;
 }
 
 // Web-page variant for server-rendered customer pages (newsletter confirm /
@@ -566,9 +535,7 @@ function glassNewsletter({ body, unsubscribeUrl, preheader, footerNote, preferre
           </div>`
     : '';
 
-  // Per-lane masthead: 2026 Waves logo + the lane's title/tagline. The same
-  // logo repeats small in the universal footer — that mirrors the reference
-  // editions, where header art and footer brand were both fixed furniture.
+  // Per-lane masthead: 2026 Waves logo + the lane's title/tagline.
   // Logo in its OWN block row so it always sits ABOVE the masthead title
   // (owner 2026-07-29), never beside it in narrow/quirky clients.
   const heroBlock = `<div style="display:block;text-align:center;"><a href="${WAVES_WEBSITE_URL}" style="text-decoration:none;display:inline-block;"><img src="${GLASS_LOGO_IMG}" alt="${identity.title}" width="72" height="72" style="display:block;width:72px;height:72px;max-width:100%;border:0;margin:0 auto;" /></a></div>
