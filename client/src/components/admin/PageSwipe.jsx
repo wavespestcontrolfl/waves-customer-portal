@@ -131,7 +131,7 @@ function useUnsavedFields(boxRef) {
     const box = boxRef.current;
     const fields = before.current;
     const note = (field, was) => {
-      if (field.matches?.('input:not([type="search"]), textarea, select') && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
+      if (field.matches?.('input, textarea, select') && field.type !== 'search' && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
     };
     const onFocus = ({ target }) => note(target, valueOf(target));
     // Heard only after it changed: a tick on an iPhone takes no focus.
