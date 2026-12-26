@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   applyTankDose, clearTankOnUnitChange, derivedTankTotal, followTank, isPerGallonUnit,
-  isTankCalculation, joinTankOnUnitChange, markTankEntry, productRowId, promoteTankOwner, tankOwnerRow, tankPropagates, resolveRatePrefill,
+  isTankCalculation, joinTankOnUnitChange, markTankEntry, productRowId, promoteTankOwner, tankOwnerRow, tankPropagates, resolveRatePrefill, startRateOf,
 } from './product-rate-prefill';
 
 const row = (over = {}) => ({ productId: 'p', rateUnit: 'fl_oz/gal', rate: '0.8', carrierGallons: '', amountUnit: 'fl_oz', ...over });
@@ -138,4 +138,14 @@ it('a per-1,000 rate opens in the unit it is written in, whatever the display un
   expect(start({ name: 'Fixture', default_rate_per_1000: '6', rate_unit: 'fl oz', default_unit: 'fl_oz' })).toMatchObject({ rate: 6, rateUnit: 'fl_oz', amountUnit: 'fl_oz' });
   // With no per-1,000 rate the display band and its unit still lead.
   expect(start({ name: 'Fixture', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', rate_unit: 'fl_oz' })).toMatchObject({ rate: 0.2, rateUnit: 'fl_oz/gal' });
+});
+
+it('starts a row at the strength mixed on the visit, then the card\'s tank rate up to the label\'s top, then the catalog', () => {
+  const gallon = { rate: 10, rateUnit: 'g/gal', labelMaxRate: 30 };
+  expect(startRateOf(gallon, { slid: { amount: 30, unit: 'g' }, cardRate: 20 })).toBe(30);
+  expect(startRateOf(gallon, { slid: { amount: 2, unit: 'fl_oz' }, cardRate: 20 })).toBe(20);
+  expect(startRateOf(gallon, { slid: null, cardRate: 40 })).toBe(10);
+  expect(startRateOf(gallon, { slid: null, cardRate: '' })).toBe('');
+  expect(startRateOf(gallon, { slid: null })).toBe(10);
+  expect(startRateOf({ ...gallon, rateUnit: 'oz' }, { slid: null, cardRate: 20 })).toBe(10);
 });

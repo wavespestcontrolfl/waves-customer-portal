@@ -370,3 +370,14 @@ export function resolveRatePrefill(product = {}, { applicationMethod = "", servi
     defaultUnit,
   };
 }
+
+/**
+ * The rate a completion row starts at. The strength this visit's mix sheet was slid to (`slid`) comes first. Then, on a per-gallon row,
+ * the visit card's own tank rate (`cardRate`: Antapex at 20 g per gallon on the bed bug card), never above the label band's top; ''
+ * when two booked cards disagree. Any other row starts from the catalog.
+ */
+export function startRateOf({ rate, rateUnit, labelMaxRate }, { slid, cardRate }) {
+  if (slid && rateUnit === `${slid.unit}/gal`) return slid.amount;
+  if (cardRate === undefined || !isPerGallonUnit(rateUnit)) return rate;
+  return cardRate === "" || labelMaxRate == null || cardRate <= labelMaxRate ? cardRate : rate;
+}

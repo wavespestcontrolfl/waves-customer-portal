@@ -180,6 +180,7 @@ import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
   isPerGallonUnit,
+  startRateOf,
   isTankCalculation,
   derivedTankTotal,
   tankOwnerRow,
@@ -7161,6 +7162,10 @@ const ORDER_WORDS = { idle: "Order", confirm: "Tap again", sending: "Adding…",
 // `corner`: in a card's top right corner, so the pack and price wait for the first tap.
 // A visit's low products (readiness.stock), by product: the same cart button as on the visit.
 const VisitStockContext = createContext(null);
+function VisitStock({ readiness, children }) {
+  const stock = useMemo(() => new Map((readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: readiness.ordersReadAt }])), [readiness]);
+  return <VisitStockContext.Provider value={stock}>{children}</VisitStockContext.Provider>;
+}
 export function JobCardOrderButton(props) {
   const stockOrders = useStockOrders();
   const item = useContext(VisitStockContext)?.get(String(props.productId));
@@ -7745,10 +7750,10 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
       <VisitRatesContext.Provider value={card.serviceId}>
-      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnSqft={card.lawnGrass?.lawnSqft} lawnGrass={card.lawnGrass} ownIds={products.map((p) => p.id)} lines={[mixLine]} onClose={closeSheet} />}
+      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={products.map((p) => p.id)} lines={[mixLine]} onClose={closeSheet} />}
       {openSheet === "photo" && <VisitDiagnose card={card} colors={D} onOther={() => setOpenSheet("mix")} onClose={closeSheet} />}
       </VisitRatesContext.Provider>
       {openSheet === "tank" && (
@@ -7815,7 +7820,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const adminShellClass = useAdminPortalShellClass();
   const fieldClass = useFieldPortalClass();
   const D = PROTOCOL_THEME;
-  const visitStock = useMemo(() => new Map((service?.readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: service.readiness.ordersReadAt }])), [service?.readiness]);
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   // `turf`: the turf-profile answer itself, which the Job tab's grass and size box saves against.
@@ -8259,7 +8263,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           </div>
         )}
         {jobCardEnabled || jobCardLoading ? (
-          <VisitStockContext.Provider value={visitStock}><JobCardTab
+          <VisitStock readiness={service.readiness}><JobCardTab
             card={jobCard} careful={visitNoteRows(service).filter((row) => row.warn)}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
@@ -8276,7 +8280,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
               }),
               plan: { data: lawnPlanQuery === selectedQuery ? lawnPlan : null, loading: lawnPlanLoading, error: lawnPlanError, retry: rereadCard },
             } : null}
-          /></VisitStockContext.Provider>
+          /></VisitStock>
         ) : activeSection === "lawn_plan" && isLawn ? (
           <LawnPlanTab
             jobTab={jobCard ? false : null}
@@ -17141,14 +17145,8 @@ export function CompletionPanel({
     // resolver ServiceRecapModal uses, so both completion paths prefill
     // identically (codex P1 r6).
     const prefill = resolveRatePrefill(ratedProduct, { applicationMethod, serviceLine: serviceLineFromType(rowType), band });
-    const { rate: catalogPrefillRate, rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit, labelMaxRate } = prefill;
-    // The visit card's own tank rate (Antapex at 20 g per gallon on the bed bug card) starts a per-gallon row, never above
-    // the label band's top. A rate two booked cards disagree on starts blank. Any other row starts from the catalog as before.
-    // The strength this visit's mix sheet was slid to comes first.
-    const slid = visitGallonRate(service.id, product.id);
-    const prefillRate = slid && prefillRateUnit === `${slid.unit}/gal` ? slid.amount : startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
-      : startRate === "" ? ""
-        : labelMaxRate == null || startRate <= labelMaxRate ? startRate : catalogPrefillRate;
+    const { rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit } = prefill;
+    const prefillRate = startRateOf(prefill, { slid: visitGallonRate(service.id, product.id), cardRate: startRate });
     // Lawn broadcast/granular products treat the whole measured lawn: start
     // the Sq ft field at the turf profile's treatable area and derive Total =
     // rate × area / 1,000 in the rate's own unit. Both stay editable; a
@@ -17223,7 +17221,7 @@ export function CompletionPanel({
         maxLabelRatePer1000: hasMlLabelUnit(product) ? null :
           product.maxLabelRatePer1000 ??
           product.max_label_rate_per_1000 ??
-          labelMaxRate ??
+          prefill.labelMaxRate ??
           null,
         totalAmount: prefillTotal,
         // Gallons of finished mix for a per-gallon rate; blank for every

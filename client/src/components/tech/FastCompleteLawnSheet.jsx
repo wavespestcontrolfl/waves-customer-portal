@@ -862,7 +862,7 @@ const guideRowFields = (planned, guided, added = false) => ({
   ...(added && planned ? { protocolNote: protocolNoteOf(planned) } : {}),
 });
 
-function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId = null }) {
+function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId }) {
   // At the rate this visit's mix sheet was slid to.
   const planned = atVisitRate(plan, visitId, product.id);
   const rawMethod = startMethodFor(product, planned?.applicationMethod || defaultApplicationMethodForLine(product, 'lawn'));

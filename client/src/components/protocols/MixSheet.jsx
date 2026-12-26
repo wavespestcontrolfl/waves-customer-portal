@@ -296,12 +296,12 @@ function useMix(asked, visit) {
   return { products: products.data?.filter(({ notUsed }) => !notUsed), rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
-/** `lawnSqft` and `lawnGrass`: the visit's own lawn. `ownIds`: the products its own sheet mixes. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, lawnGrass, ownIds = [], onClose }) {
+/** `lawnGrass`: the visit's own lawn. `ownIds`: the products its own sheet mixes. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines: asked = [], visit, layer, lawnGrass, ownIds = [], onClose }) {
   const visitId = useContext(VisitRatesContext);
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
-  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
+  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", sqft: String(lawnGrass?.lawnSqft || ""), bedSqft: "", dbhIn: "", shrubHeightFt: "" });
   const product = products?.find(({ id }) => id === productId);
   return (
     <InfoSheet title="Mix" layer={layer} onClose={onClose}>

@@ -728,8 +728,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         instructions: clean(propertyPrefs?.special_instructions, 2000) || null,
         visitNotes: clean(svc.notes, 2000) || null,
         chemicalSensitivity: propertyPrefs?.chemical_sensitivities ? (clean(propertyPrefs.chemical_sensitivity_details, 2000) || 'yes') : null,
-        pets: petLine(propertyPrefs) || null,
-        petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
+        pets: petLine(propertyPrefs), petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
         ...(customerContext ? { customerRequest: customerRequestNote(svc) } : {}),
       }, knownCodes),
       // Texts and photos carry dates and photo ids; only their words are
@@ -2303,7 +2302,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       role: line.role || 'base',
       conditional: line.selected === false,
       // The primary lawn plan's "if needed" line (takes a Use tick) and the bermuda removal step (its lines tick together).
-      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix, ...(line.visitAddOn ? { visitAddOn: true } : {}),
+      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix, visitAddOn: line.visitAddOn,
       ...(line.bermudaStep ? { bermudaStep: true } : {}),
       line: [line.substitutedFor ? `Substitute for ${line.substitutedFor}` : null, line.source ? `${line.source}: ${describeLine(line.raw)}` : describeLine(line.raw), ...line.extraLines.map(describeLine)].map((r) => clean(r, 120)).filter(Boolean).join(' · '),
       verdict: verdict.verdict,
@@ -2768,9 +2767,11 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
 }
 
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
-async function grassHold(name, svc, dbh) {
+async function withGrassHold(card, { onLawn, svc, dbh }) {
   const { lawnHold } = require('../config/grass-notes');
-  return lawnHold(name) && lawnHold(name, await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, dbh));
+  if (!onLawn || !lawnHold(card.name)) return card;
+  const reason = lawnHold(card.name, await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, dbh));
+  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
 }
 
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
@@ -2796,20 +2797,17 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
         .catch(() => null)
       : Promise.resolve(null),
   ]);
-  // Fail closed: no visit row (missing id, unknown id, query failure) means
-  // no rig assignment to trust, so no dose — never "any active rig".
+  // Fail closed: no visit row (missing id, unknown id, query failure) means no rig assignment to trust, so no dose, never "any active rig".
   if (!product || !svc) return null;
-  if (require('../config/hand-sprayer-only').handSprayerOnly(product.name)) { gallons = 1; equipmentSystemId = null; }
+  ({ gallons, equipmentSystemId } = require('../config/hand-sprayer-only').sprayerFor(product.name, { gallons, equipmentSystemId }));
   // The non-lawn protocol line (primary visit or add-on) that names this
   // product: an add-on's product is judged under that add-on's protocol,
   // not the primary lawn plan (an off-protocol / blackout block of the lawn
   // plan says nothing about a pest or tree & shrub mix), and a line the
   // protocol lists as "if needed" warns exactly as the card does.
   const { line: addonLine, treatment, primaryIsLawn, lawnAddon, owners } = await protocolLineForProduct(dbh, serviceId, svc, product, etCalendarDayOf(svc.scheduled_date || now), deps, equipmentSystemId);
-  // A lawn visit's plan governs the search too: its blocks warn beside the dose
-  // exactly as they warn beside the card's amounts (owner 2026-11-26), and a product the plan
-  // already resolved (substitution rate override, nutrient-target rate)
-  // is dosed at the plan's rate, never the catalog default.
+  // A lawn visit's plan governs the search too: its blocks warn beside the dose exactly as they warn beside the card's amounts (owner
+  // 2026-11-26), and a product the plan already resolved (substitution, nutrient target) is dosed at the plan's rate, never the catalog's.
   // Same rule as the card: no plan at a non-primary address.
   const lawnPlan = primaryIsLawn ? (svc.address_diverges ? { plan: null, blocks: [ALTERNATE_ADDRESS_BLOCK] } : await loadLawnPlan(serviceId, { dbh, deps, now, selectedConditionalProductIds })) : null;
   const { planned, plannedRate, rowCarrier, minCarrier } = resolvePlannedMixForProduct(lawnPlan, product);
@@ -2948,12 +2946,11 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   }[doseMode]();
   const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
-  const hold = primaryIsLawn ? await grassHold(product.name, svc, dbh) : null;
-  return {
+  return withGrassHold({
     productId: product.id,
     name: product.name,
     // The known per-1,000 sq ft rate shows unless a protocol requires a direct dose (e.g. Merit 2F plant-size soil drench, where a catalog turf area rate is a different use).
-    ratePer1000: hold ? null : displayRatePer1000(governedRate, ratePer1000, directDoseOnly),
+    ratePer1000: displayRatePer1000(governedRate, ratePer1000, directDoseOnly),
     governedRates: governedRows.map(({ warnings: _w, ...row }) => row),
     rateSource: governedRate ? 'governed' : (planned ? 'plan' : (lineBand ? 'protocol' : 'catalog')),
     // A protocol-only dilution (no catalog per-gallon band) is not verified by the catalog row's label check.
@@ -2961,7 +2958,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     tankMixable,
     sprayCheck,
     context: protocolLine ? { line: protocolLine.addon, conditional: !protocolLine.selected } : { line: null },
-    ...(hold ? { ...mix, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason: hold } : mix),
+    ...mix,
     // Every group repeat this product would make (Headway can repeat FRAC 3 and FRAC 11), shown beside the amount.
     rotationWarnings: productBlocks.filter(isRotationWarning).map((block) => clean(block.message, 200)).filter(Boolean),
     // Every other check that used to withhold the dose (owner 2026-11-26), in guard order. The client shows each
@@ -2973,7 +2970,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     // from the answer, not its own list snapshot (Codex #4134 r1 P2).
     rig: pickedRig,
     order: packSizes ? orderFor(product, packSizes[product.id], null, { includePricing }) : null,
-  };
+  }, { onLawn: primaryIsLawn, svc, dbh });
 }
 
 // The spray volume (gal per 1,000 sq ft) a card's own label rate is stated over, or null when the band is not the card's.
