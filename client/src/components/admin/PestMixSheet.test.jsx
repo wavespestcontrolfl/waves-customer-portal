@@ -178,7 +178,7 @@ describe("the pest mix sheet", () => {
     cleanup();
     show(cardWith({ pestSizing: undefined }));
     expect(section("Crosscheck").getByText("Home size not on file")).toBeInTheDocument();
-    expect(section("Skip today").getByText(/count is unavailable/)).toBeInTheDocument();
+    expect(section("Skip today").getByText("Skip Taurus: yearly count unavailable.")).toBeInTheDocument();
   });
 
   it("gives the inside ant mix only as a spot treatment", () => {
