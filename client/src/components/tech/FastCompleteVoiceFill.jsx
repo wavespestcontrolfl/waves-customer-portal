@@ -328,8 +328,7 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     sheetProducts.applyFill(plan.added, plan.patches);
     const filled = withFill(rows, plan.added, plan.patches);
     rowsRef.current = filled;
-    const broughtBack = rows.filter((row) => row.added && plan.patches[row.productId]?.active);
-    for (const row of [...plan.added, ...broughtBack]) addedByFill.current.set(String(row.productId), noteKey(note));
+    for (const row of filled.filter((item) => item.added && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
     setConfirms((prev) => [
       ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
       ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),

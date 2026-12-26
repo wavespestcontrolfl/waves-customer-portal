@@ -1,4 +1,4 @@
-import { formatMeasuredRange } from "./mix-amount";
+import { formatFlOzRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
 import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
@@ -31,7 +31,7 @@ function shortDose({ row, procedure }, only) {
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
 function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
-  return formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount, spoons: false });
+  return formatFlOzRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount });
 }
 
 // A product the visit's plan has sized, or one with its own governed label rate, has its number already: no second one.
@@ -86,7 +86,7 @@ export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
     products: (card.products || []).map((product) => ({
       product: product.name,
       if_needed: Boolean(product.conditional),
-      planned_amount: product.planned ? formatMeasuredRange(product.planned.amount, null, product.planned.unit, { spoons: false }) : undefined,
+      planned_amount: product.planned ? formatFlOzRange(product.planned.amount, null, product.planned.unit) : undefined,
       put_down_lb: today(product)?.lb,
       skip_today: today(product)?.skip || undefined,
       rates: visitProductRates(card.protocol, product),

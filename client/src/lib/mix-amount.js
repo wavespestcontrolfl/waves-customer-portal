@@ -102,13 +102,12 @@ export function formatLabelRate(low, high, unit) {
  * for any spoon step to fit inside it, stays in fl oz end to end; ends that
  * land on the same measure collapse to one amount.
  */
-export function formatMeasuredRange(low, high, unit, { truckMeasures = false, spoons = true } = {}) {
-  if (high == null) return formatMeasuredAmount(low, unit, { truckMeasures, spoons });
+export function formatMeasuredRange(low, high, unit, { truckMeasures = false } = {}) {
+  if (high == null) return formatMeasuredAmount(low, unit, { truckMeasures });
   const normalized = normalizeUnit(unit);
   const lowFlOz = asFlOz(Number(low), normalized);
   const highFlOz = asFlOz(Number(high), normalized);
   if (lowFlOz > 0 && highFlOz != null) {
-    if (!spoons && highFlOz < 1) return `${flOzNumber(lowFlOz, 'up')} – ${flOzNumber(highFlOz, 'down')} fl oz`;
     const flOzRange = `${plainNumber(lowFlOz)} fl oz – ${plainNumber(highFlOz)} fl oz`;
     if (truckMeasures) {
       const [measureUnit, multiplier] = highFlOz < 1 ? ['tsp', TSP_PER_FL_OZ] : ['fl oz', 1];
@@ -136,4 +135,12 @@ export function formatMeasuredRange(low, high, unit, { truckMeasures = false, sp
   const highText = formatMeasuredAmount(high, unit);
   if (lowText == null || highText == null) return lowText || highText;
   return lowText === highText ? lowText : `${lowText} – ${highText}`;
+}
+
+/** The same range with no spoons: a small one stays in fluid ounces, its ends rounded inward. */
+export function formatFlOzRange(low, high, unit, { truckMeasures = false } = {}) {
+  if (high == null) return formatMeasuredAmount(low, unit, { truckMeasures, spoons: false });
+  const [from, to] = [low, high].map((end) => asFlOz(Number(end), normalizeUnit(unit)));
+  if (from > 0 && to < 1) return `${flOzNumber(from, 'up')} – ${flOzNumber(to, 'down')} fl oz`;
+  return formatMeasuredRange(low, high, unit, { truckMeasures });
 }

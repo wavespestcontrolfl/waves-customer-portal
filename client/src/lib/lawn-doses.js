@@ -1,6 +1,4 @@
-import { formatMeasuredRange as measured } from "./mix-amount";
-
-const formatMeasuredRange = (low, high, unit) => measured(low, high, unit, { spoons: false });
+import { formatFlOzRange } from "./mix-amount";
 
 // A lawn product's amounts as a technician measures them, from the numbers the server put on the card (`lawnDose`,
 // services/lawn-dose-plan.js). Rounded down, so the rounding never goes over the plan.
@@ -11,7 +9,7 @@ const floorTo = (value, step) => Number((Math.floor(value / step + 1e-6) * step)
 
 export function amountText({ amount, unit }) {
   if (/^lb/i.test(unit || "")) return `${floorTo(amount, amount < 1 ? 0.01 : 0.1)} lb`;
-  if (!isFlOz(unit) || amount < 16) return formatMeasuredRange(amount, null, unit);
+  if (!isFlOz(unit) || amount < 16) return formatFlOzRange(amount, null, unit);
   const flOz = Math.floor(amount + 1e-6);
   const gal = Math.floor(flOz / FL_OZ_PER_GAL);
   return [gal && `${gal} gal`, flOz % FL_OZ_PER_GAL && `${flOz % FL_OZ_PER_GAL} fl oz`].filter(Boolean).join(" + ");
@@ -22,10 +20,10 @@ export function amountText({ amount, unit }) {
 export function spotText({ dry, rate }, gallons, { bare = false } = {}) {
   const tank = bare ? "" : ` in ${gallons} gal`;
   if (!rate) return null;
-  if (rate.percent) return `${formatMeasuredRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")}${tank}`;
+  if (rate.percent) return `${formatFlOzRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")}${tank}`;
   if (!(rate.ratePer1000 > 0)) return rate.text?.replace(/^Label rate /, "") || null;
-  if (!dry && rate.galPer1000 > 0) return `${formatMeasuredRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)}${tank}`;
-  return `${formatMeasuredRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
+  if (!dry && rate.galPer1000 > 0) return `${formatFlOzRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)}${tank}`;
+  return `${formatFlOzRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
 }
 
 // The lawn one backpack must cover for that amount to be the label's rate.
