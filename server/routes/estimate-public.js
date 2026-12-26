@@ -2726,7 +2726,7 @@ function buildEstimateInvoiceModeDraft({
     // monthly figure — owner ruling 2026-09-01), so its credit slice is the
     // per-application slice, not annual/12 (pre-push P0 on #3751).
     const billingKey = String(selectedFrequency?.billingFrequencyKey || selectedFrequency?.key || '').toLowerCase();
-    const intervalMonths = yearlyTermite ? 12 : billingKey === 'quarterly' ? 3 : billingKey === 'bi_monthly' ? 2 : null;
+    const intervalMonths = yearlyTermite ? 12 : ({ quarterly: 3, bi_monthly: 2 })[billingKey] ?? null;
     if (intervalMonths != null && recurringAnnual > 0) {
       return Math.round(((recurringAnnual * intervalMonths) / 12) * 100) / 100;
     }

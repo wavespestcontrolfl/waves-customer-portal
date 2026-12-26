@@ -134,6 +134,15 @@ async function setupInvoicedOnSeries(conn, visits) {
     .some((line) => /one-time setup fee/i.test(line?.description || '') && !/waveguard|bait station/i.test(line.description)));
 }
 
+// The setup needs no automatic bill from this series: an earlier performed visit was the install (whatever happened to
+// its setup is the office's to settle), a booked line or an invoice bills it, or the office holds it.
+async function setupSettledOnSeries(conn, visits, visitId) {
+  if (visits.termite.some((row) => String(row.id) !== String(visitId) && performed(row))) return true;
+  if (await setupBookedAsLine(conn, visits, visitId) || await setupInvoicedOnSeries(conn, visits)) return true;
+  const { officeParkedSetupFeeSeries } = require('./setup-fee-obligation');
+  return Boolean(await officeParkedSetupFeeSeries(conn, visits.termite.map((row) => row.id)));
+}
+
 // { rootId, amount } when completing this visit owes the setup, else null. Read-only. Reads throw: the caller releases
 // the closeout for a retry and never bills the first year without it.
 async function setupOwedAtVisit(conn, visit) {
@@ -148,11 +157,7 @@ async function setupOwedAtVisit(conn, visit) {
   const amount = frozenTermiteStationSetup(estimate?.estimate_data);
   if (!(amount > 0) || await setupClaimed(conn, { estimateId, rootId, amount })) return null;
   const visits = await termiteVisits(conn, { estimateId, rootId });
-  // An earlier performed visit was the install: whatever happened to its setup is the office's to settle.
-  if (visits.termite.some((row) => String(row.id) !== String(visit.id) && performed(row))) return null;
-  if (await setupBookedAsLine(conn, visits, visit.id) || await setupInvoicedOnSeries(conn, visits)) return null;
-  const { officeParkedSetupFeeSeries } = require('./setup-fee-obligation');
-  return (await officeParkedSetupFeeSeries(conn, visits.termite.map((row) => row.id))) ? null : { rootId, amount };
+  return (await setupSettledOnSeries(conn, visits, visit.id)) ? null : { rootId, amount };
 }
 
 // Queues the setup on the series root. The root is locked first, so a second closeout of the series reads the claim
