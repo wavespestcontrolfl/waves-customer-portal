@@ -698,7 +698,7 @@ export default function ReferralsPageV2() {
 
   return (
     <PageFrame>
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         title="Referrals"
         icon={Gift}
         sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}

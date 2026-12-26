@@ -1,9 +1,11 @@
 // admin-ui-standard: v1
 // On a phone, a sideways finger opens the section beside the open one (owner 2026-12-24).
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useSwipeSideways from '../../hooks/useSwipeSideways';
 import { hasLeaveGuards } from '../../lib/navigation-guard';
+import { isDictationPending } from '../../hooks/dictationPending';
+import { DICTATED_EVENT } from '../../lib/dictationInsert';
 
 const SLIDE_MS = 180;
 // A section whose code is still on its way: the open one comes back until it lands.
@@ -44,14 +46,12 @@ export function useSwipeHold(held) {
 // Spread on an open form inside a page: while it is there, a swipe does nothing, so what is in it is not dropped.
 export const swipeHold = (held) => (held ? { 'data-swipe-hold': '' } : null);
 
-// The page itself slides, so nothing is wrapped around it. `sections`: their keys, in the order of the tabs.
-export default function PageSwipe({ sections, active, onSelect, disabled, children, ...page }) {
-  const boxRef = useRef(null);
+// Slides the box at `boxRef`. `areaRef`: where a finger is heard. `row`: a second row, swiped through first.
+// `from`: the side the next section comes in from. `held`: asked at each touch.
+function useSlidingPage({ boxRef, areaRef, row, from, held }, { sections, active, onSelect, disabled }) {
   const at = useRef(0); // where the page is, and the moves that hold it there
   const moves = useRef([]);
   const timer = useRef(0);
-  const from = useRef(0); // the side the next section comes in from
-  const row = useRef(null); // the open page's own second row (useSwipeRow)
   const isMobile = useIsMobile();
   const opener = (step) => (row.current?.sections && beside(row.current, step)) || beside({ sections, active, onSelect }, step);
 
@@ -76,16 +76,16 @@ export default function PageSwipe({ sections, active, onSelect, disabled, childr
     at.current = x;
     clearTimeout(timer.current);
     timer.current = animated ? setTimeout(then, ms) : 0;
-  }, [rest]);
+  }, [boxRef, rest]);
 
-  useSwipeSideways(boxRef, {
+  useSwipeSideways(areaRef, {
     onTouch: () => {},
     // The visits slide to the next day and a map pans, so a touch there is theirs. So is one in a pop-up, and
     // while someone types, or has work that is not saved, the page stays: leaving it would drop what they wrote.
     // The page may itself stand in a pop-up, as a customer record does over Schedule.
-    ready: (target) => isMobile && !disabled && !row.current?.held && !timer.current && !hasLeaveGuards()
-      && !boxRef.current.querySelector('[data-swipe-hold]')
-      && !boxRef.current.contains(target.closest('[data-own-swipe], [role="dialog"]')) && !document.activeElement?.matches('input, textarea'),
+    ready: (target) => isMobile && !disabled && !row.current?.held && !timer.current && !hasLeaveGuards() && !held?.()
+      && !areaRef.current.querySelector('[data-swipe-hold]')
+      && !areaRef.current.contains(target.closest('[data-own-swipe], [role="dialog"]')) && !document.activeElement?.matches('input, textarea'),
     onDrag: (dx) => slide(opener(dx < 0 ? 1 : -1) ? dx : dx / 4, false),
     onEnd: (step) => {
       const open = step && opener(step);
@@ -104,10 +104,85 @@ export default function PageSwipe({ sections, active, onSelect, disabled, childr
     boxRef.current.closest('#admin-main')?.scrollTo({ top: 0, behavior: 'instant' });
     at.current = step * boxRef.current.clientWidth;
     slide(0, true);
-  }, [slide]);
+  }, [boxRef, from, slide]);
   useLayoutEffect(arrive, [active, arrive]);
   useLayoutEffect(() => rest, [rest]);
+  return arrive;
+}
 
+// The page itself slides, so nothing is wrapped around it. `sections`: their keys, in the order of the tabs.
+export default function PageSwipe({ sections, active, onSelect, disabled, children, ...page }) {
+  const boxRef = useRef(null);
+  const row = useRef(null); // the open page's own second row (useSwipeRow)
+  const from = useRef(0);
+  const arrive = useSlidingPage({ boxRef, areaRef: boxRef, row, from }, { sections, active, onSelect, disabled });
   const context = useMemo(() => ({ row, arrive }), [arrive]);
   return <SwipeContext.Provider value={context}><div ref={boxRef} {...page}>{children}</div></SwipeContext.Provider>;
+}
+
+const TICKS = '[type="checkbox"], [type="radio"]';
+const valueOf = (field) => (field.matches(TICKS) ? field.checked : field.value);
+
+// True while something typed, said or picked in the box is still there: opening another section would drop it.
+// A search box, and a filter marked `data-swipe-free`, are not work.
+function useUnsavedFields(boxRef) {
+  const before = useRef(new Map()); // each field someone touched, and what it held first
+  useEffect(() => {
+    const box = boxRef.current;
+    const fields = before.current;
+    const note = (field, was) => {
+      if (field.matches?.('input:not([type="search"]), textarea, select') && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
+    };
+    const onFocus = ({ target }) => note(target, valueOf(target));
+    // Heard only after it changed: a tick on an iPhone takes no focus.
+    const onChange = ({ target }) => note(target, target.matches(TICKS) && !target.checked);
+    // A mic writes in the field beside it, and React sends no event for that.
+    const onMic = ({ target }) => {
+      let part = target.closest?.('.ui-mic');
+      while (part && part !== box && !part.querySelector('input, textarea')) part = part.parentElement;
+      part?.querySelectorAll('input, textarea').forEach((field) => note(field, valueOf(field)));
+    };
+    const heard = [['focusin', onFocus], ['input', onChange], ['change', onChange], [DICTATED_EVENT, onChange], ['click', onMic]];
+    heard.forEach(([name, hear]) => box.addEventListener(name, hear, true));
+    return () => heard.forEach(([name, hear]) => box.removeEventListener(name, hear, true));
+  }, [boxRef]);
+  return useCallback(() => {
+    before.current.forEach((_, field) => { if (!field.isConnected) before.current.delete(field); });
+    return isDictationPending() || [...before.current].some(([field, was]) => (valueOf(field) || '') !== (was || ''));
+  }, []);
+}
+
+// Documents is one row of tabs over three addresses: the next page takes the side from the one that went.
+const sideForTabs = { current: 0 };
+
+function SlidingTabs({ secondary, ...tabs }) {
+  const anchor = useRef(null);
+  const boxRef = useRef(null);
+  const areaRef = useRef(null);
+  const row = useRef(null);
+  useLayoutEffect(() => {
+    boxRef.current = anchor.current.parentElement.parentElement;
+    areaRef.current = boxRef.current.closest('#admin-main') || boxRef.current; // a short page leaves room under it
+  }, []);
+  useLayoutEffect(() => { row.current = secondary; });
+  const held = useUnsavedFields(boxRef);
+  const arrive = useSlidingPage({ boxRef, areaRef, row, from: sideForTabs, held }, tabs);
+  const { active } = secondary;
+  useLayoutEffect(arrive, [active, arrive]);
+  return <span ref={anchor} hidden />;
+}
+
+function SecondRow({ row }) {
+  useSwipeRow(row.sections.length ? row : null);
+  return null;
+}
+
+export const keysOf = (tabs = []) => tabs.map(({ key }) => key);
+
+// Inside a row of tabs, `on`: a swipe on the page around that row opens the next tab. `secondary`: its second row, which is
+// all it adds when the page is in a `PageSwipe` already.
+export function TabSwipe({ on, ...tabs }) {
+  const page = useContext(SwipeContext);
+  if (!on) return null;
+  return page ? <SecondRow row={tabs.secondary} /> : <SlidingTabs {...tabs} />;
 }

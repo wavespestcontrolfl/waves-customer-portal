@@ -206,7 +206,7 @@ export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel
   const inVendors = vendorTabs.includes(tab);
   const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
   return (
-    <AdminCommandHeader
+    <AdminCommandHeader swipe
       title="Inventory"
       icon={Package}
       action={tab === "products" && isAdminRole ? { label: "Add Product", icon: Plus, onClick: onAddProduct } : null}

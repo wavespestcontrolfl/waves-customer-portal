@@ -156,7 +156,7 @@ export default function ProtocolAudit() {
 
   return <Card className="grid gap-4 p-4" aria-label="Audit">
     <div className="flex flex-wrap items-end gap-2">
-      <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
+      <Field label="Month"><Input data-swipe-free type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
       <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
     </div>
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">

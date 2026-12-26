@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { useSwipeHold } from "../../components/admin/PageSwipe";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
@@ -74,10 +74,13 @@ function EmailWarnings({ editor, connected, pane, mailbox }) {
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {
-  useSwipeHold(active && Boolean(mailbox.selectedEmail));
   const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
   const sendFeedback = { ...editor.sendFeedback, reply };
-  return <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />;
+  // With an email open, a swipe does nothing.
+  return <>
+    <span hidden {...swipeHold(active && Boolean(mailbox.selectedEmail))} />
+    <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />
+  </>;
 }
 
 export default function EmailPage({ navigation, active }) {
@@ -108,7 +111,7 @@ export default function EmailPage({ navigation, active }) {
   } : undefined;
 
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
-    <AdminCommandHeader {...navigation}
+    <AdminCommandHeader swipe={active} {...navigation}
       secondarySections={connected ? sections : []}
       secondaryActiveKey={tab} onSecondaryChange={setTab}
       secondaryAriaLabel="Email section" secondaryNavGridClassName={NAV_GRID[sections.length]} action={action} />

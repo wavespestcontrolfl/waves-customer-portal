@@ -728,6 +728,7 @@ function PipelineCommandHeader({
   if (activeTab === "new") return null;
   return (
     <AdminCommandHeader
+      swipe
       variant="workspace"
       title="Quotes"
       icon={Users}

@@ -229,7 +229,7 @@ export default function TimeTrackingPage() {
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         title="Staff"
         icon={Users}
         sections={groupSections}

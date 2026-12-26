@@ -2276,7 +2276,7 @@ export default function ReviewsPage() {
     <UiSurface density="comfortable">
       {dialog}
       {" "}
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         variant="workspace"
         title="Reviews"
         icon={Star}
