@@ -115,7 +115,7 @@ function deliveredSetText(row) {
  *
  * @returns {Promise<{ setText: null|{kind,label,sentAt}, reply: null|{body,receivedAt,mediaCount}, ambiguous: boolean }>}
  */
-async function setTextReply(conn, { customerId, customerPhone, lineNumber, visitIds, now = new Date() }) {
+async function setTextReply(conn, { customerId, customerPhone, lineNumber, visitIds, role, now = new Date() }) {
   const stopIds = new Set(visitIds);
   const since = new Date(now.getTime() - REPLY_WINDOW_MS);
   const sends = (await conn('messaging_audit_log')
@@ -142,7 +142,7 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
     .where({ direction: 'inbound', from_phone: customerPhone, to_phone: lineNumber })
     .where('created_at', '>', mine.sent_at))
     .orderBy('created_at', 'desc')
-    .first('customer_id', 'message_body', 'created_at', 'metadata');
+    .first('customer_id', 'message_body', 'created_at', 'metadata', 'twilio_sid');
   if (!reply) return { setText, reply: null, ambiguous: false };
   const replyMeta = metaOf(reply);
   if (isStandaloneMessageRow({ metadata: reply.metadata })
@@ -150,12 +150,17 @@ async function setTextReply(conn, { customerId, customerPhone, lineNumber, visit
     || (replyMeta.scheduled_service_id && !stopIds.has(replyMeta.scheduled_service_id))) {
     return { setText, reply: null, ambiguous: true };
   }
-  const media = replyMeta.media;
-  return {
-    setText,
-    reply: { body: String(reply.message_body || '').slice(0, REPLY_PREVIEW_CHARS), receivedAt: reply.created_at, mediaCount: Array.isArray(media) ? media.length : 0 },
-    ambiguous: false,
-  };
+  return { setText, reply: await replyForCaller(conn, reply, { from: customerPhone, role }), ambiguous: false };
+}
+
+// The reply as this caller may read it: card, bank and sign-in details stay with the office (services/tech-visit-texts.js).
+// `role` 'admin' reads the text itself; anyone else, or no role, gets the technician's view.
+async function replyForCaller(conn, row, { from, role }) {
+  const body = await require('./tech-visit-texts').incomingTextForTechnician(conn, {
+    from, body: row.message_body, messageSid: row.twilio_sid, at: row.created_at,
+  }, role);
+  const { media } = metaOf(row);
+  return { body: body.slice(0, REPLY_PREVIEW_CHARS), receivedAt: row.created_at, mediaCount: Array.isArray(media) ? media.length : 0 };
 }
 
 const isOnSiteSetTextRow = (row) => row.customer_id == null
@@ -179,7 +184,7 @@ function isConflictingOnSiteReply(reply, stopIds) {
   return Boolean(replyVisitId && !stopIds.has(replyVisitId));
 }
 
-async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, now = new Date() }) {
+async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, role, now = new Date() }) {
   const stopIds = new Set(visitIds);
   const since = new Date(now.getTime() - REPLY_WINDOW_MS);
   const { _internals: { sha256 } } = require('./messaging/audit');
@@ -203,19 +208,10 @@ async function setTextReplyForOnSite(conn, { onsitePhone, lineNumber, visitIds, 
     .where({ direction: 'inbound', from_phone: onsitePhone, to_phone: lineNumber })
     .where('created_at', '>', mine.sent_at))
     .orderBy('created_at', 'desc')
-    .first('customer_id', 'message_body', 'created_at', 'metadata');
+    .first('customer_id', 'message_body', 'created_at', 'metadata', 'twilio_sid');
   if (!reply) return { setText, reply: null, ambiguous: false };
   if (isConflictingOnSiteReply(reply, stopIds)) return { setText, reply: null, ambiguous: true };
-  const media = metaOf(reply).media;
-  return {
-    setText,
-    reply: {
-      body: String(reply.message_body || '').slice(0, REPLY_PREVIEW_CHARS),
-      receivedAt: reply.created_at,
-      mediaCount: Array.isArray(media) ? media.length : 0,
-    },
-    ambiguous: false,
-  };
+  return { setText, reply: await replyForCaller(conn, reply, { from: onsitePhone, role }), ambiguous: false };
 }
 
 function setTextOptions() {

@@ -4661,11 +4661,12 @@ const customerUpdateHandler = async (req, res, next) => {
               statusCode: 409, isOperational: true, code: 'preview_changed',
             });
           }
-          // req.ibVerifyPlan is set only by the bar's in-process cards (runCustomerUpdateFromBar; never an HTTP field): it
+          // req.ibVerifyPlan is set only in process, never an HTTP field: by a technician's phone correction
+          // (services/tech-customer-contact.js: refused with more than one home) and by the bar's cards (runCustomerUpdateFromBar). There it
           // re-derives the bar card inside this transaction over held rows (bill-to-tools.js lockedPlanCheck: every open
           // invoice FOR UPDATE; service-contact-tools.js lockedPlanCheck: the locked contact slots) and throws
           // preview_changed on any difference, before any Bill-To step reads or clears a checkout stamp.
-          if (req.ibVerifyPlan) await req.ibVerifyPlan(trx);
+          if (req.ibVerifyPlan) await req.ibVerifyPlan(trx, updates);
           // Re-compact service contact slots against the LOCKED row (P1-E3) and
           // prune removed keys from unconsented_slot_phone_keys (P1-E2) so
           // concurrent saves never lose roles or leave stale unconsented keys.

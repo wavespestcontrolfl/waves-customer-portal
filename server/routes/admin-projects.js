@@ -425,11 +425,39 @@ async function requireProjectAccess(req, res, project) {
 }
 
 // Sending the report. Releasing one that is held until its invoice is paid is a billing choice, so it stays with the office.
+// Reading and editing last; a technician sends only while the customer is on their route (a visit finished this week counts).
+async function assertCustomerOnRoute(req, project) {
+  if (isAdmin(req) || await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return;
+  throw notOnRoute();
+}
+const notOnRoute = () => Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
+
+// The same once the report is built, just before it goes out. The send has published the link by then: refused, it is taken
+// back to what it was, while this send still holds its claim and the office has not closed the project meanwhile.
+const PUBLISHED_REPORT_FIELDS = ['report_token', 'portal_visible', 'portal_visibility', 'portal_attach_policy', 'completion_profile_snapshot'];
+async function assertStillOnRoute(req, project, claimToken) {
+  if (isAdmin(req)) return;
+  try {
+    const live = await db('projects').where({ id: project.id }).first();
+    if (!(await hasProjectAccess(req, live))) throw notOnRoute();
+    await assertCustomerOnRoute(req, project); // the customer it is addressed to
+  } catch (err) {
+    const before = Object.fromEntries(PUBLISHED_REPORT_FIELDS.filter((key) => key in project)
+      .map((key) => [key, project[key] && typeof project[key] === 'object' ? JSON.stringify(project[key]) : project[key]]));
+    await db('projects').where({ id: project.id, delivery_claim_token: claimToken }).whereRaw('status IS NOT DISTINCT FROM ?', [project.status ?? null])
+      .update({ ...before, updated_at: db.fn.now() });
+    throw err;
+  }
+}
 async function requireProjectSendAccess(req, res, project) {
   if (!(await requireProjectAccess(req, res, project))) return false;
-  if (isAdmin(req) || !isReportHeld(project)) return true;
-  res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
-  return false;
+  if (isAdmin(req)) return true;
+  if (isReportHeld(project)) {
+    res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
+    return false;
+  }
+  await assertCustomerOnRoute(req, project);
+  return true;
 }
 
 function detectedImageMime(buffer) {
@@ -4140,15 +4168,13 @@ router.post('/:id/send', async (req, res, next) => {
 
     const channels = {};
 
-    // Ownership recheck + LEASE RENEWAL immediately before the external
-    // sends: the token fences every DB write, but a stalled request that
-    // resumes after a takeover could otherwise still EMAIL — and resend keys
-    // don't collide across owners, so the provider wouldn't dedupe the pair.
-    // Re-stamping updated_at here restarts the 10-minute takeover window at
-    // the moment delivery begins, so the build phase (PDF render, archive)
-    // can no longer eat the lease out from under the provider calls.
-    const stillOwned = await db('projects')
-      .where({ id: project.id, delivery_claim_token: sendClaimToken })
+    await assertStillOnRoute(req, project, sendClaimToken);
+    // Ownership recheck + LEASE RENEWAL immediately before the external sends: the token fences every DB write, but a
+    // stalled request that resumes after a takeover could otherwise still EMAIL — and resend keys don't collide
+    // across owners, so the provider wouldn't dedupe the pair. Re-stamping updated_at here restarts the 10-minute
+    // takeover window at the moment delivery begins, so the build phase (PDF render, archive) can no longer eat the
+    // lease out from under the provider calls.
+    const stillOwned = await db('projects').where({ id: project.id, delivery_claim_token: sendClaimToken })
       .update({ updated_at: db.fn.now() });
     if (!stillOwned) {
       logger.error(`[projects] send superseded before delivery for ${project.id} — claim taken over; nothing emailed by this request`);
