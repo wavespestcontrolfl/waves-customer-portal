@@ -7,13 +7,8 @@
  * owns which alerts are on screen, when one counts as seen, and dismissing.
  * Every card but the storm and heat ones stays until the tech taps the X.
  *
- * Mount once per page (TechHomePage, FieldNotices). `placement` decides where the cards sit
- * (owner 2026-10-05, after phone screenshots of notices covering the screen):
- *   - 'page' (default; the Today overview): every card renders in the page
- *     flow at the top, so the tech scrolls past them. No overlay.
- *   - 'elsewhere' (Tools, More, an open visit): nothing floats; every card
- *     waits on Today, and one small line at the top says how many there are
- *     and links there.
+ * Mount once per page (FieldNotices). Every card renders in the page flow, so the tech scrolls past them; nothing floats
+ * (owner 2026-10-05, after phone screenshots of notices covering the screen).
  *
  * Audit focus:
  * - Polling cleanup: confirm the 10s interval is cleared on unmount and
@@ -33,10 +28,8 @@
  *   notifications during the gap should still render once.
  */
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
-import { useTechBasePath } from './techBasePath';
 import { adminFetch } from '../../utils/admin-fetch';
 import TechNotice from './TechNoticeCards';
 import useNoticeActions from './useNoticeActions';
@@ -165,19 +158,7 @@ function useNoticeCount(total, onCount) {
   useEffect(() => { onCount?.({ total }); }, [total, onCount]);
 }
 
-function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
-  useEffect(() => {
-    if (!onChange) return;
-    onChange({
-      notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
-      dismiss, loaded, error, refresh,
-    });
-  }, [active, dismiss, loaded, error, refresh, onChange]);
-}
-
 function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
-  const [feedLoaded, setFeedLoaded] = useState(false);
-  const [feedError, setFeedError] = useState(false);
   const pollSeqRef = useRef(0);
   const expiry = useRef();
   const hideWins = useCallback(() => setActive((prev) => reconcileFeedCards(prev,
@@ -202,19 +183,15 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
       setActive((prev) => reconcileFeedCards(prev, notifications, fresh, seenIds.current, seenAt.current, replyStatesRef.current));
       clearTimeout(expiry.current);
       if (notifications.some((n) => WIN_TYPES.has(n.type))) expiry.current = setTimeout(hideWins, expiresAt - Date.now());
-      setFeedError(false);
-      setFeedLoaded(true);
     } catch {
       if (seq !== pollSeqRef.current) return;
       hideWins();
-      setFeedError(true);
     }
   }, [seenIds, seenAt, replyStatesRef, setActive, hideWins]);
-  return { feedLoaded, feedError, poll };
+  return poll;
 }
 
-export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount }) {
-  const elsewhere = placement === 'elsewhere';
+export default function TechNoticeFeed({ navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, collapsed, onCount }) {
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
   // When the tech first saw each card (id → ms). A card with no entry has not
@@ -222,7 +199,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   const seenAt = useRef(new Map());
   const [seenTick, setSeenTick] = useState(0);
   // Text cards whose Reply is open or sending (TextNotice), id -> { open, sending }: kept on screen past the
-  // card cap below. A send in flight also holds the page's navigation (onReplySending -> Today's navigationBusy),
+  // card cap below. A send in flight also holds the page's navigation (onReplySending -> navigationBusy),
   // like the visit's own text, so opening a stop or another section cannot unmount the compose box mid-send.
   const [replyStates, setReplyStates] = useState(() => new Map());
   const setReplyState = useCallback((id, state) => {
@@ -248,8 +225,8 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     setSeenTick((t) => t + 1);
   }, []);
 
-  const { feedLoaded, feedError, poll } = useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive });
-  const { actions, callNote, dialogs } = useNoticeActions({ techLine, request, onVisitMoved, onChanged: poll, onQuickMove, onEnRoute });
+  const poll = useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive });
+  const { actions, callNote, dialogs } = useNoticeActions({ techLine, request, onVisitMoved, onChanged: poll });
   const tools = { actions, callNote, techLine, request, onReplyState: setReplyState };
 
   // One read on mount. After that the shared hook reads every POLL_MS only while
@@ -262,15 +239,12 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   // Storm cards are capped so a burst of alerts can never bury the home
   // screen: one card per stop (newest wins when the sweep re-alerts), at
   // most MAX_STORM_CARDS on screen, the rest summarized in one line.
-  const { cards, hiddenStormCount, hiddenVisitCount, waitingCount, keptCount } = useMemo(() => {
+  const { cards, hiddenStormCount, hiddenVisitCount, keptCount } = useMemo(() => {
     const stormByJob = new Map();
     const otherCards = [];
     const trackingCards = [];
     const visitCards = [];
-    const inline = inlineScheduleChanges && active.some((n) => VISIT_TYPES.has(n.type));
     for (const n of active) {
-      // Shown in the page instead (TechScheduleChanges), not floated here.
-      if (inline && (VISIT_TYPES.has(n.type) || WIN_TYPES.has(n.type))) continue;
       if (TRACKING_TYPES.has(n.type)) { trackingCards.push(n); continue; }
       if (KEPT_TYPES.has(n.type)) { visitCards.push(n); continue; }
       if (!TIMED_RENDERED_TYPES.has(n.type)) { otherCards.push(n); continue; }
@@ -282,15 +256,6 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     }
     const stormAlerts = [...stormByJob.values()].sort(newestFirst);
     trackingCards.sort((a, b) => (b.payload?.stage || 1) - (a.payload?.stage || 1) || newestFirst(a, b));
-    // Away from Today only those render; every other card is counted for the
-    // "notices on Today" line and left unread.
-    if (elsewhere) {
-      return {
-        cards: trackingCards,
-        hiddenStormCount: 0, hiddenVisitCount: 0,
-        waitingCount: visitCards.length + stormAlerts.length, keptCount: 0,
-      };
-    }
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
     const winLast = (n) => (WIN_TYPES.has(n.type) ? 1 : 0);
     const visitsRanked = visitCards.sort((a, b) => winLast(a) - winLast(b) || newestFirst(a, b));
@@ -302,9 +267,9 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
       cards: [...otherCards, ...trackingCards, ...shownStorms, ...shownVisits, ...replying],
       hiddenStormCount: stormAlerts.length - shownStorms.length,
       hiddenVisitCount,
-      waitingCount: 0, keptCount: laterCount,
+      keptCount: laterCount,
     };
-  }, [active, inlineScheduleChanges, elsewhere, replyStates, collapsed]);
+  }, [active, replyStates, collapsed]);
 
   // Superseded same-stop storm alerts are duplicates of information the tech
   // IS seeing (the newest card for that stop) — mark them read immediately so
@@ -361,7 +326,6 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   // The X on a kept card, and Undo.
   const { dismiss: dismissVisitCard, undoBar } = useNoticeUndo({ active, setActive, seenIds, post: apiPost, refresh: poll });
 
-  useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
   useNoticeCount(keptCount, onCount);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
@@ -375,7 +339,6 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   return (
     <>
       {dialogs}{undoBar}
-      {elsewhere && waitingCount > 0 && <NoticesOnToday count={waitingCount} busy={navigationBusy} />}
       <NoticeStack cards={shownCards} drawCard={drawCard} hiddenVisitCount={hiddenVisitCount} hiddenStormCount={hiddenStormCount} />
     </>
   );
@@ -478,27 +441,4 @@ function cardReallyInView(el) {
   if (typeof document.elementFromPoint !== 'function') return true;
   const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
   return !!hit && el.contains(hit);
-}
-
-// "N notices on Today": the one in-page line shown away from Today for the
-// cards that wait there. Held while a visit action is in flight, like the
-// workspace's other links.
-function NoticesOnToday({ count, busy }) {
-  const base = useTechBasePath();
-  return (
-    <Link
-      to={base}
-      aria-disabled={busy || undefined}
-      onClick={(event) => { if (busy) event.preventDefault(); }}
-      data-testid="notices-on-today"
-      style={{
-        display: 'flex', alignItems: 'center', minHeight: 48, marginBottom: 12, padding: '0 14px', boxSizing: 'border-box',
-        border: '1px solid var(--tf-line, #d7e4ef)', borderRadius: 14, background: 'var(--surface-primary, #ffffff)', color: 'var(--tf-body, #111827)',
-        fontFamily: "'Roboto', system-ui, sans-serif", fontSize: 14, fontWeight: 500, textDecoration: 'none',
-        opacity: busy ? 0.5 : 1,
-      }}
-    >
-      {count} {count === 1 ? 'notice' : 'notices'} on Today
-    </Link>
-  );
 }

@@ -620,7 +620,10 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
         // The staff-wide mic asks once at layout mount whether server dictation is on: answered, off.
         : String(url).includes("/tech/dictation/availability")
           ? response(200, { available: false })
-          : response(401, { error: "Session expired" }))));
+          // The Office button asks once whether the chat is on.
+          : String(url).includes("/tech/office-chat")
+            ? response(200, { enabled: false })
+            : response(401, { error: "Session expired" }))));
     renderAt();
     expect(await screen.findByText("Saved route content")).toBeInTheDocument();
     await act(async () => {

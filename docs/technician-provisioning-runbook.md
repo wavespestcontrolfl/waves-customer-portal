@@ -212,7 +212,7 @@ to it is lost.
    it assigned but inert — an inactive holder never rings). Reassign it to
    the next hire from the same picker.
 
-6. **From the field app (`/admin/today`)**: once the line is assigned, the visit brief's
+6. **From Schedule**: once the line is assigned, the stop's
    *Call* rings the tech's own phone first (press 1) and then the customer
    with the line as caller ID; *Text* opens a compose that sends from the
    line. Both reach only the customer of a visit on the tech's route, and

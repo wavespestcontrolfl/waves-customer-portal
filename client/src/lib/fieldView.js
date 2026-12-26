@@ -1,12 +1,23 @@
 import { getAdminAuthToken, loadStaffOfflinePass } from './adminAuth';
 import { readFieldViewAssets } from './fieldViewAssets';
 import { applyFieldView } from './fieldViewRole';
+import { etDateString } from './timezone';
 
 // Where Field view (fieldViewRole.js) and a technician login open, and keeping that page's files on the phone for no signal.
 // Everything here reads device storage only, so it can run before the admin shell checks the login with the server.
 
 // Where a signed-in technician lands: their route (owner 2026-12-23).
 export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
+
+// Where an old link to the removed Today page goes: the visit it names (`?visit=row:<id>`, or `?alertVisit=<id>` from an
+// alert) on today's Schedule, else Schedule.
+export function todayLinkTarget(search) {
+  const params = new URLSearchParams(search);
+  const alertVisit = params.get('alertVisit');
+  const id = alertVisit || /^row:(.+)$/.exec(params.get('visit') || '')?.[1];
+  if (!id) return TECHNICIAN_HOME;
+  return `${TECHNICIAN_HOME}&date=${etDateString()}&appointment=${encodeURIComponent(id)}${alertVisit ? '&alert=arrival' : ''}`;
+}
 
 // The landing page of an open of /admin, before the shell checks the login.
 // That early move exists for one case: with no signal the shell cannot open

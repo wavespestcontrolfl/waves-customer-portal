@@ -21,8 +21,8 @@
   --tf-gold-border: var(--waves-gold-border, #e0bd00);
   --tf-gold-ink: var(--waves-gold-ink, #04395e);
   --tf-on-ocean: #ffffff;
-  /* Tokens for the inline-styled field panels (VisitBriefPanel, VisualNotesPanel,
-     the protocol and social-post tools). Each reads
+  /* Tokens for the inline-styled field panels (VisualNotesPanel and
+     the protocol tools). Each reads
      var(--tfx-*, <the same light value>). */
   --tfx-bg: var(--surface-page, #f3f7fa);
   --tfx-card: var(--surface-primary, #ffffff);

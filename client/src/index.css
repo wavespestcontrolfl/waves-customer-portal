@@ -258,7 +258,7 @@ html.admin-app *:not(.tech-field):not(.tech-field *):not(.tech-field-portal):not
 .admin-shell-v2 *:not(.tech-field):not(.tech-field *) {
   font-family: "Roboto", system-ui, sans-serif !important;
 }
-/* The field workspace (/admin/today, TechFieldShell) keeps its own type:
+/* The field tools (.tech-field) keep their own type:
    tech-field.css sets the admin face itself (no !important to fight), and the legacy
    field tools' inline font choices (Codex #5573 r6). Field dialogs portaled
    onto <body> from the workspace carry .tech-field-portal (FieldPortalClass

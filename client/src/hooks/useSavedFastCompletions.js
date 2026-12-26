@@ -4,7 +4,7 @@
 // the signed-in operator (useFastCompleteSubmit writes them before each
 // send). It scans the device, lists the attempts, and answers a tap: open
 // the sheet that made the saved attempt, block when a saved attempt cannot
-// be read, or route the visit as usual. Moved out of TechHomePage so the
+// be read, or route the visit as usual. Kept here so the
 // page adds no decisions of its own (GitHub Codex P2 on #5979).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {

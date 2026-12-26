@@ -47,7 +47,7 @@ function LocationProbe({ recording = false }) {
   );
 }
 
-function renderShell(initialPath = '/admin/today?visit=row%3Astop-a', recording = false) {
+function renderShell(initialPath = '/admin/dispatch?tab=schedule', recording = false) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
@@ -80,18 +80,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('AdminLayoutV2 — arrival alert tap protection & merge', () => {
-  it('merges ?alertVisit= onto /admin/today?visit=row:stop-a without unmounting the active stop', async () => {
-    renderShell('/admin/today?visit=row%3Astop-a', false);
-    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
-    act(() => { mocks.alertTapHandler('/admin/today?alertVisit=stop-b'); });
-    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a&alertVisit=stop-b');
-  });
-
+describe('AdminLayoutV2 — arrival alert tap protection', () => {
   it('offers touch-sized Open and Dismiss while busy and dismisses without navigating', async () => {
     mocks.fieldBusy = true;
-    renderShell('/admin/today');
-    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today');
+    renderShell('/admin/dispatch');
+    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/dispatch');
     act(() => { mocks.alertTapHandler('/admin/schedule'); });
 
     const banner = screen.getByTestId('pending-arrival-alert-banner');
@@ -103,29 +96,29 @@ describe('AdminLayoutV2 — arrival alert tap protection & merge', () => {
     expect(dismiss).not.toHaveClass('ui-btn-primary');
     fireEvent.click(dismiss);
     expect(screen.queryByTestId('pending-arrival-alert-banner')).not.toBeInTheDocument();
-    expect(screen.getByTestId('loc-probe')).toHaveTextContent(/^\/admin\/today$/);
+    expect(screen.getByTestId('loc-probe')).toHaveTextContent(/^\/admin\/dispatch$/);
   });
 
-  it('holds 1 pending alert banner during active dictation or fieldBusy and opens merged overlay when ready', async () => {
-    renderShell('/admin/today?visit=row%3Astop-a', true);
-    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
-    act(() => { mocks.alertTapHandler('/admin/today?alertVisit=stop-b'); });
+  it('holds 1 pending alert banner during active dictation or fieldBusy and opens it when ready', async () => {
+    renderShell('/admin/dispatch?tab=schedule', true);
+    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/dispatch?tab=schedule');
+    act(() => { mocks.alertTapHandler('/admin/dispatch?date=2026-12-24&appointment=stop-b&alert=arrival'); });
     // Active recording is preserved and tap is held in banner (never dropped).
-    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
+    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/dispatch?tab=schedule');
     expect(screen.getByTestId('pending-arrival-alert-banner')).toHaveTextContent(/Arrival alert waiting/i);
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
+    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/dispatch?tab=schedule');
 
     // Once recording ends (simulated via fieldBusy toggle on clean non-recording shell), Open navigates cleanly.
     cleanup();
     mocks.fieldBusy = true;
-    const busyView = renderShell('/admin/today?visit=row%3Astop-a', false);
-    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
-    act(() => { mocks.alertTapHandler('/admin/today?alertVisit=stop-b'); });
+    const busyView = renderShell('/admin/dispatch?tab=schedule', false);
+    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/dispatch?tab=schedule');
+    act(() => { mocks.alertTapHandler('/admin/dispatch?date=2026-12-24&appointment=stop-b&alert=arrival'); });
     expect(screen.getByTestId('pending-arrival-alert-banner')).toBeInTheDocument();
     mocks.fieldBusy = false;
     busyView.rerender(
-      <MemoryRouter initialEntries={['/admin/today?visit=row%3Astop-a']}>
+      <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule']}>
         <Routes>
           <Route path="/admin/*" element={<AdminLayoutV2 />}>
             <Route path="*" element={<LocationProbe recording={false} />} />
@@ -134,7 +127,7 @@ describe('AdminLayoutV2 — arrival alert tap protection & merge', () => {
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a&alertVisit=stop-b');
+    expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/dispatch?date=2026-12-24&appointment=stop-b&alert=arrival');
     expect(screen.queryByTestId('pending-arrival-alert-banner')).not.toBeInTheDocument();
   });
 });

@@ -42,8 +42,7 @@
 // tap) so the choices fit a typical phone screen; the Complete button is
 // pinned in the footer either way.
 //
-// Product catalog and visit identity come from the SAME context endpoint
-// ServiceRecapModal loads (GET /admin/dispatch/:id/pest-recap/context).
+// Product catalog and visit identity come from GET /admin/dispatch/:id/pest-recap/context.
 //
 // Report flow (GATE_FAST_COMPLETE_REPORT, owner "ok go" 2026-10-01): with
 // `service.reportFlow`, the sheet opens for any open untyped pest visit (a

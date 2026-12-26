@@ -1,5 +1,5 @@
 // Pure helpers for placing Calendar Reminders & Drive-Bys inline on the
-// schedule (TimeGridDay, RouteListDay, MobileDispatchList, TechFieldHome).
+// schedule (TimeGridDay, RouteListDay, MobileDispatchList).
 //
 // Reminders stay separate from `scheduled_services` (no customer SMS/emails,
 // invoices, or close-out), while timed items occupy 30-min default blocks and
