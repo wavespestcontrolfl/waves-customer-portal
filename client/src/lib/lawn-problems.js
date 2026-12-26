@@ -16,8 +16,9 @@ export function problemsOf(product) {
   return [...new Set(named)].map((name) => name || words || product.name);
 }
 
-// A pass made before anything shows is not something to see.
+// A pass made before anything shows is not something to see: it stands on its own.
 const isPrevention = (product) => /prevention/i.test(wordsOf(product));
+export const preventionsIn = (mixes) => mixes.filter(([lead]) => isPrevention(lead));
 
 /** [{ problem, mixes }] in the order the problems are listed above. */
 export function byProblem(mixes) {

@@ -31,6 +31,19 @@ describe("the lawn mix sheet", () => {
     expect(screen.queryByText("Full cards")).toBeNull();
   });
 
+  it("shows a prevention pass on its own, open, and never under a problem", () => {
+    const artavia = { ...ARENA, id: "p", name: "Artavia 2 SC", lawnDose: dose({ sqft: null, waterGal: null, reason: "Gray leaf spot prevention", conditions: ["Areas mapped last summer"], rate: { ratePer1000: 0.4, unit: "fl oz", galPer1000: 2 } }) };
+    show([artavia, ARENA]);
+    const row = section("Prevention");
+    expect(amountBeside(row, "Artavia 2 SC")).toBeVisible();
+    expect(row.getByText("Gray leaf spot prevention")).toBeVisible();
+    expect(row.getByText("Areas mapped last summer")).toBeVisible();
+    expect(section("Only if you see it").queryByText("Artavia 2 SC")).toBeNull();
+    cleanup();
+    show([artavia]);
+    expect(screen.queryByRole("heading", { name: "Only if you see it" })).toBeNull();
+  });
+
   it("splits a lawn past one tank into equal fills, never the whole amount in one", () => {
     show([{ ...MICROS, planned: { amount: 600, unit: "fl oz" }, lawnDose: dose({ sqft: 100000, waterGal: 200 }) }]);
     expect(screen.getByText("Fill 100 gal, 2 times. Same amounts each time.")).toBeInTheDocument();

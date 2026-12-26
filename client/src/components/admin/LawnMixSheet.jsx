@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
-import { byProblem, forFindings, instructionsOf, needsWettingAgent } from "../../lib/lawn-problems";
+import { byProblem, forFindings, instructionsOf, needsWettingAgent, preventionsIn } from "../../lib/lawn-problems";
 import { ChevronDown } from "lucide-react";
 import { fieldName } from "../../lib/field-names";
 import { Instructions, ProblemRow, RateSlider } from "./MixParts";
@@ -282,6 +282,8 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
   const { mix, addOns, ifSeenSpots } = soldSpots(spots);
   const lawnSqft = card.lawnGrass?.lawnSqft;
+  const seen = spotMixes(ifSeenSpots);
+  const preventions = preventionsIn(seen);
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (
@@ -292,7 +294,8 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
           {nothingToday(card, [...spread, ...spray, ...skip]) && <Section title="Whole lawn"><Row>Nothing today. Look the lawn over and treat spots only.</Row></Section>}
           {skip.length > 0 && <SkipToday skip={skip} />}
           {added.length + sold.length > 0 && <AddedServices added={added} sold={sold} protocol={card.protocol} />}
-          <SpotSection byName wholeLawn={Boolean(card.treatmentSheet)} title="Only if you see it" lawnSqft={lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
+          <SpotSection title="Prevention" lawnSqft={lawnSqft} mixes={preventions} />
+          <SpotSection byName wholeLawn={Boolean(card.treatmentSheet)} title="Only if you see it" lawnSqft={lawnSqft} mixes={seen.filter((one) => !preventions.includes(one))} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}
