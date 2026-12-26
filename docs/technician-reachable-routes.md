@@ -300,6 +300,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule/:id/visit-prep-photos` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-texts` | admin-schedule |
 | GET | `/api/admin/schedule/:id/wdo-brief` | admin-schedule |
+| GET | `/api/admin/schedule/:id/year-use` | admin-schedule |
 | GET | `/api/admin/schedule/:serviceId/property-areas` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas` | admin-property-service-areas#serviceRouter |
 | GET | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |

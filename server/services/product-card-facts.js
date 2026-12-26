@@ -93,6 +93,23 @@ async function readYearUse(cards, { products, serviceId, structured, dbh }) {
   return found;
 }
 
+// The yearly sum of one active ingredient across products (bifenthrin) reads as an amount like any other.
+const asAmount = (warning) => ({ type: AMOUNT, limit: warning.max, current: warning.current, max: warning.max, violated: warning.severity === 'warning' });
+
+/**
+ * The same for one product a technician opens in Other products, on any visit: this property's year so far and, when `proposed`
+ * ({ ratePer1000, unit }) is given, that rate on top of it. Only words: nothing is refused here (owner 2026-12-26).
+ */
+async function yearUseForProduct(dbh, visit, productId, proposed = null) {
+  const visitDay = etCalendarDayOf(visit.scheduled_date);
+  const { uses = [], warnings = [] } = await require('./application-limits').checkLimits(visit.customer_id, productId, visitDay, dbh, {
+    proposal: true, ...(proposed ? { proposed } : {}), propertyId: visit.property_id || null, service: visit, excludeScheduledServiceId: visit.id,
+    serviceType: visit.service_type, // bifenthrin's yearly amount is for lawns, not a home's walls
+  });
+  const sums = warnings.filter((warning) => warning.type === 'yearly_chemical_sum').map(asAmount);
+  return yearUseOf({ uses: [...uses, ...sums], visitDay });
+}
+
 /** Adds `labelFacts` to every card, and `yearUse` to a lawn plan's products a technician picks ("Only if you see it"), and to a one-time weed visit's own mix. */
 async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serviceId, structured, dbh }) {
   const products = new Map(catalog.map((product) => [product.id, product]));
@@ -108,4 +125,4 @@ async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serv
   }));
 }
 
-module.exports = { attachProductFacts, yearUseOf, labelFactsOf };
+module.exports = { attachProductFacts, yearUseForProduct, yearUseOf, labelFactsOf };

@@ -7,6 +7,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
+import { yearWords } from "../admin/YearUse";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, Input, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -85,8 +86,28 @@ const PER_MIX = { per_gallon: "gallon", per_1000: "1000" };
 const PLAIN = { "--mix-text": "inherit", "--mix-muted": "inherit" };
 const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(step.rate - rate) < Math.abs(steps[best].rate - rate) ? i : best), 0);
 
+const UNREAD = { alert: "Yearly limit could not be checked." };
+// How much of its yearly limit this property has used, with the picked rate on top. Only words: the mix stays (owner 2026-12-26).
+function YearCheck({ visitId, productId, rate = 0, unit = "" }) {
+  const [yearUse, setYearUse] = useState(null);
+  useEffect(() => {
+    if (!visitId) return undefined;
+    let current = true;
+    // A slide or a typed rate settles first.
+    const timer = setTimeout(async () => {
+      const picked = Number(rate) > 0 ? { rate, unit } : {};
+      const res = await adminFetch(`/admin/schedule/${visitId}/year-use?${new URLSearchParams({ productId, ...picked })}`).catch(() => null);
+      const body = res?.ok ? await res.json().catch(() => null) : null;
+      if (current) setYearUse(body ? body.yearUse : UNREAD);
+    }, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [visitId, productId, rate, unit]);
+  const words = yearUse && yearWords(yearUse);
+  return words ? <div role={yearUse.alert ? "alert" : undefined} className={cn("text-14", yearUse.alert && "text-alert-fg")}>{words}</div> : null;
+}
+
 // Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
-function UseMix({ product, use, chosen, lines, sizes: picked, onSizes }) {
+function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
   // On a visit, the rate picked here is the one its finish screen records.
@@ -117,6 +138,7 @@ function UseMix({ product, use, chosen, lines, sizes: picked, onSizes }) {
       <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
       {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
     </div>}
+    <YearCheck visitId={forVisit} productId={product.id} {...(use.basis === "per_1000" && !use.perAcre ? { rate, unit: use.unit } : {})} />
     <RowCard title={(use.sprayer && `Add to ${SPRAYERS[use.sprayer]}`) || (size === "gallons" && "Add to tank") || (size === "sqft" ? "Spread" : "Use")}>
       {water && <OpenRow name="Water" value={water.text} />}
       <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
@@ -168,7 +190,7 @@ function forThisLawn(siteLabel, lawnGrass) {
   return !lawnGrass || !named.length || named.includes(lawnGrass.grassType);
 }
 
-function ProductMix({ product, lines, lawnGrass, ...sizes }) {
+function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   const visitId = useContext(VisitRatesContext);
   const [picked, setPicked] = useState(() => visitRate(visitId, product.id)?.site || "");
   const uses = usesOf(product).filter(({ siteLabel }) => forThisLawn(siteLabel, lawnGrass));
@@ -178,6 +200,7 @@ function ProductMix({ product, lines, lawnGrass, ...sizes }) {
   const held = onStAugustine(product, lawnGrass);
   if (held?.hold) return <><div role="alert" className="text-14 text-alert-fg">{held.note}</div><SheetRows title="Safety" lines={[...cautions(product), links]} /></>;
   if (!uses.length) return <>
+    <YearCheck visitId={forVisit} productId={product.id} />
     <SheetRows title="Rate" lines={[product.rateNote || "Check the label.", noDial(product.spreader), links]} />
     <ReportRate product={product} />
     <SheetRows title="Safety" lines={cautions(product)} />
@@ -189,7 +212,7 @@ function ProductMix({ product, lines, lawnGrass, ...sizes }) {
     </Select>}
     {grassLines(product, lines, lawnGrass).map((text) => <div key={text} role="alert" className="text-14 text-alert-fg">{text}</div>)}
     {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
-    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} {...sizes} />
+    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} forVisit={forVisit} {...sizes} />
       : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
   </>;
 }
@@ -238,7 +261,7 @@ export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, la
       {product && <React.Fragment key={product.id}>
         {/* A product on the visit's own sheet keeps the rate set there. */}
         <VisitRatesContext.Provider value={ownIds.includes(product.id) ? null : visitId}>
-          <ProductMix product={product} lines={lines} lawnGrass={lawnGrass} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
+          <ProductMix product={product} lines={lines} lawnGrass={lawnGrass} forVisit={visitId} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
         </VisitRatesContext.Provider>
         <MixWith product={product} products={products} lines={lines} rules={rules} />
       </React.Fragment>}

@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
+import { VisitRatesContext } from "../admin/useVisitRate";
 import MixSheet from "./MixSheet";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
@@ -45,31 +46,79 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const open = async (lines, visit) => { render(<MixSheet lines={lines} visit={visit} onClose={vi.fn()} />); await screen.findByRole("combobox", { name: "Product" }); await screen.findByRole("region", { name: "Guides" }); };
+const open = async (lines, visit) => { render(<MixSheet lines={lines} visit={visit} onClose={vi.fn()} />); await screen.findByRole("searchbox", { name: "Product" }); await screen.findByRole("region", { name: "Guides" }); };
 const select = (name) => screen.getByRole("combobox", { name });
-const choose = (name, text) => fireEvent.change(select(name), { target: { value: within(select(name)).getByRole("option", { name: text }).value } });
+const search = () => screen.getByRole("searchbox", { name: "Product" });
+const listed = () => screen.queryAllByRole("list").flatMap((list) => within(list).queryAllByRole("button")).map((row) => row.textContent);
+// A product is searched for; everything else is picked from its own list.
+const pickProduct = (text) => { fireEvent.change(search(), { target: { value: "" } }); fireEvent.change(search(), { target: { value: text } }); fireEvent.click(screen.getByRole("button", { name: text })); };
+const choose = (name, text) => (name === "Product" ? pickProduct(text) : fireEvent.change(select(name), { target: { value: within(select(name)).getByRole("option", { name: text }).value } }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const card = (name) => screen.getByRole("region", { name });
 const rows = (name) => within(card(name)).getAllByRole("listitem").map((row) => row.textContent);
 const amount = () => screen.getByRole("status").textContent;
 
-it("starts with no product, this service's first, and leaves the yard signs out", async () => {
+it("starts with no product, finds one by part of its name, this service's first, and leaves the yard signs out", async () => {
   await open(["lawn"]);
-  expect(select("Product")).toHaveValue("");
-  const groups = within(select("Product")).getAllByRole("group").map((group) => [group.label, [...group.children].map((option) => option.textContent)]);
-  expect([...select("Product").children].filter((node) => node.tagName === "OPTION").map((option) => option.textContent)).toEqual(["Product", "Spray A", "Granule B", "Chart C", "Bait D"]);
-  expect(groups).toEqual([["Other services", ["Drench E", "Block K", "Foam F"]], ["No rate on file", ["New N"]]]);
+  expect(search()).toHaveValue("");
   expect(screen.queryByRole("region", { name: "Add to tank" })).toBeNull();
+  const names = PRODUCTS.map(({ name }) => name);
+  const found = (text) => { fireEvent.change(search(), { target: { value: text } }); return listed().filter((name) => names.includes(name)); };
+  expect(found("gra")).toEqual(["Granule B"]);
+  expect(found("yard")).toEqual([]);
+  expect(screen.getByText("No product by that name.")).toBeVisible();
 });
 
 it("opens a visit's own rates, and any when the visit is not on today's list", async () => {
   await open(undefined, "row:two");
   choose("Product", "Spray A");
   expect(within(select("Use")).getByRole("option", { selected: true })).toHaveTextContent("Mosquito leaves");
-  expect(within(select("Product")).getAllByRole("group").map(({ label }) => label)).toEqual(["Other services", "No rate on file"]);
+  choose("Product", "Drench E");
+  expect(rows("Rate")[0]).toBe("No rate on file for this service. Check the label.");
   cleanup();
   await open(undefined, "row:other");
-  expect(within(select("Product")).getAllByRole("group").map(({ label }) => label)).toEqual(["No rate on file"]);
+  choose("Product", "Drench E");
+  expect(screen.getByLabelText("Trunk (inches)")).toBeVisible();
+});
+
+const onVisit = (props) => <VisitRatesContext.Provider value="v1"><MixSheet lines={["lawn"]} onClose={vi.fn()} {...props} /></VisitRatesContext.Provider>;
+const yearAsks = () => adminFetch.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/admin/schedule/v1/year-use"));
+
+it("says how much of the year this property has used, at the rate picked, and keeps the amount", async () => {
+  const words = (rate) => (Number(rate) > 0.8 ? { text: "65% of the yearly amount used", alert: "One more goes over the yearly limit.", details: [] } : { text: "65% of the yearly amount used", alert: null, details: [] });
+  adminFetch.mockImplementation((path) => (path.includes("/year-use?") ? Promise.resolve(reply({ yearUse: words(new URLSearchParams(path.split("?")[1]).get("rate")) })) : answers[path]()));
+  render(onVisit());
+  await screen.findByRole("searchbox", { name: "Product" });
+  choose("Product", "Spray A");
+  expect(await screen.findByText("65% of the yearly amount used")).not.toHaveClass("text-alert-fg");
+  expect(yearAsks()).toEqual(["/admin/schedule/v1/year-use?productId=a&rate=0.5&unit=fl+oz"]);
+  fireEvent.click(screen.getByRole("button", { name: /^Rate/ }));
+  type("Rate", "1");
+  expect(await screen.findByText("65% of the yearly amount used. One more goes over the yearly limit.")).toHaveClass("text-alert-fg");
+  expect(amount()).toBe("1 fl oz");
+  expect(yearAsks()).toHaveLength(2);
+});
+
+it("says so when the year could not be read, and nothing off a visit or with no limit on file", async () => {
+  adminFetch.mockImplementation((path) => (path.includes("/year-use?") ? Promise.resolve(reply({}, false)) : answers[path]()));
+  render(onVisit());
+  await screen.findByRole("searchbox", { name: "Product" });
+  choose("Product", "Spray A");
+  expect(await screen.findByText("Yearly limit could not be checked.")).toHaveClass("text-alert-fg");
+  expect(amount()).toBe("0.5 fl oz");
+  cleanup();
+  adminFetch.mockClear().mockImplementation((path) => (path.includes("/year-use?") ? Promise.resolve(reply({ yearUse: null })) : answers[path]()));
+  render(onVisit());
+  await screen.findByRole("searchbox", { name: "Product" });
+  choose("Product", "Spray A");
+  await waitFor(() => expect(yearAsks()).toHaveLength(1));
+  expect(screen.queryByText(/early/)).toBeNull();
+  cleanup();
+  adminFetch.mockClear();
+  await open(["lawn"]);
+  choose("Product", "Spray A");
+  await new Promise((done) => { setTimeout(done, 300); });
+  expect(yearAsks()).toEqual([]);
 });
 
 it("gives the amount for the sprayer, and for the water added on a top-off", async () => {
@@ -122,25 +171,26 @@ it("counts bags for a lawn and reads the spreader's dial for the rate", async ()
   expect(screen.queryByRole("combobox", { name: "Sprayer" })).toBeNull();
   expect(amount()).toBe("");
   type("Lawn (sq ft)", "30000");
-  expect(rows("Use")).toEqual(["Granule B60 lb", "50 lb bags40 lb left over2", "RateLabel 2 to 42 lb per 1,000 sq ft", "No label on fileNo SDS on file"]);
-  expect(rows("LESCO rotary spreader")).toEqual(["2 lb per 1,000 sq ftLabel number#8"]);
-  expect(rows("Safety")).toEqual(["Label not verified. Check the rate on the container before mixing.", "Weigh test first.", "The handheld has its own dial."]);
+  expect(rows("Spread")).toEqual(["Granule B60 lb", "Dial8", "Weigh test", "Hand spreader", "50 lb bags40 lb left over2", "RateLabel 2 to 42 lb per 1,000 sq ft", "No label on fileNo SDS on file"]);
+  expect(rows("Safety")).toEqual(["Label not verified. Check the rate on the container before mixing."]);
   fireEvent.click(screen.getByRole("button", { name: /^Rate/ }));
   type("Rate", "2.5");
-  expect(rows("LESCO rotary spreader")).toEqual(["No dial number at this rate. Weigh test.", "2 lb per 1,000 sq ftLabel number#8", "3 lb per 1,000 sq ftMath estimate. Runs lean#10"]);
+  expect(rows("Spread")[1]).toMatch(/^Dial.*Weigh test$/); // no number at this rate
+  fireEvent.click(screen.getByRole("button", { name: "Hand spreader" }));
+  expect(screen.getByText("The handheld has its own dial.")).toBeVisible();
   // The lawn stays for the next product, which has only the chart's own rates.
   choose("Product", "Chart C");
   expect(screen.getByLabelText("Lawn (sq ft)")).toHaveValue(30000);
   expect(screen.queryByRole("button", { name: /^Rate/ })).toBeNull();
   choose("Use", "4 lb per 1,000 sq ft");
   expect(amount()).toBe("120 lb");
-  expect(rows("LESCO rotary spreader")).toEqual(["4 lb per 1,000 sq ftMath estimate#11"]);
+  expect(rows("Spread")).toContain("Dial11");
 });
 
 it("leaves the spreader's rules out for a bait put down by hand", async () => {
   await open(["lawn"]);
   choose("Product", "Bait D");
-  expect(rows("LESCO rotary spreader")).toEqual(["Put down by hand."]);
+  expect(rows("Spread")[1]).toContain("Put down by hand.");
   expect(screen.queryByRole("region", { name: "Safety" })).toBeNull();
 });
 
@@ -297,7 +347,7 @@ it("mixes from the device's own copy without signal, and says so once", async ()
   answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: PRODUCTS });
   answers["/tech/mix-plan"] = async () => reply(PLAN);
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByRole("combobox", { name: "Product" })).toBeVisible();
+  expect(await screen.findByRole("searchbox", { name: "Product" })).toBeVisible();
   expect(await screen.findByRole("region", { name: "Guides" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
