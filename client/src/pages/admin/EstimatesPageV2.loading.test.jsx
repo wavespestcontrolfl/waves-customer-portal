@@ -6,8 +6,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
-// Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
-vi.mock("./quotes/QuoteCharts", () => ({ EstimateCharts: () => null, LeadCharts: () => null }));
 import { forgetLastLists } from "../../lib/adminReadCache";
 import {
   IntelligenceBarPageDataProvider,

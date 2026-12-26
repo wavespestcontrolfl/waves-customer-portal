@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-// A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`) and one gray line
-// on what it is (`sub`), then draws when it comes into view. A slide is { name, say, sub, tone, floor, note, legend, line | columns | rows, whole }.
+// A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`), then draws when
+// it comes into view. `title` and the gray line on what a chart is (`sub`) are optional. Without a `sub`, a tapped point says
+// its name before its value. A slide is { name, say, sub, tone, floor, note, legend, line | columns | rows, whole }.
 // `line` is anything over time: points of { key, name, label, amount, text, value, sub, soft, bad }, and `unfinished` when the last is still running.
 // `whole` is what a full row bar stands for; without it the longest row fills the width.
 import { useEffect, useRef, useState } from "react";
@@ -50,13 +51,13 @@ function Rows({ rows, label, whole }) {
   );
 }
 
-function Chart({ slide: { line, columns, rows, sub, floor, whole, unfinished }, picked, onPick }) {
+function Chart({ slide: { name, line, columns, rows, sub, floor, whole, unfinished }, picked, onPick }) {
   if (line?.length > 0) {
-    const points = line.map((p) => ({ ...p, value: p.amount, spoken: `${p.value} ${p.sub}` }));
-    return <SmoothLine points={points} label={sub} unfinished={unfinished} picked={picked} onPick={onPick} />;
+    const points = line.map((p) => ({ ...p, value: p.amount, spoken: p.sub ? `${p.value} ${p.sub}` : p.value }));
+    return <SmoothLine points={points} label={sub || name} unfinished={unfinished} picked={picked} onPick={onPick} />;
   }
-  if (columns?.length > 0) return <RoundedColumns columns={columns} floor={floor} label={sub} picked={picked} onPick={onPick} />;
-  return rows?.length > 0 ? <Rows rows={rows} label={sub} whole={whole} /> : null;
+  if (columns?.length > 0) return <RoundedColumns columns={columns} floor={floor} label={sub || name} picked={picked} onPick={onPick} />;
+  return rows?.length > 0 ? <Rows rows={rows} label={sub || name} whole={whole} /> : null;
 }
 
 function Slide({ slide, active }) {
@@ -64,11 +65,12 @@ function Slide({ slide, active }) {
   const [picked, setPicked] = useState(null);
   const column = (slide.line || slide.columns)?.find(({ key }) => key === picked);
   const { tone, sub } = column || slide;
+  const picking = column && (sub ? column.value : `${column.name}: ${column.value}`);
   return (
     <div ref={ref} role="group" aria-label={slide.name} data-chart-draw={draw} inert={active ? undefined : ""} className="px-4 pb-4 pt-3">
-      <div aria-live="polite" className="min-h-[76px] pb-3">
-        <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{column ? column.value : slide.say}</div>
-        <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>
+      <div aria-live="polite" className={slide.sub ? "min-h-[76px] pb-3" : "min-h-[60px] pb-2"}>
+        <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{picking || slide.say}</div>
+        {sub && <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>}
       </div>
       <Chart slide={slide} picked={column ? picked : null} onPick={setPicked} />
       {(slide.legend || slide.note) && (
@@ -114,7 +116,7 @@ export default function SliderCard({ title, slides }) {
   const release = () => { aim.current = null; };
   return (
     <UiSurface as={Card} density="comfortable" className="min-w-0 overflow-hidden">
-      <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>
+      {title && <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>}
       {slides.length > 1 && (
         <Tabs value={slides[at].name} onValueChange={pick} className="px-4">
           <TabList scrollable={slides.length > 4} aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>

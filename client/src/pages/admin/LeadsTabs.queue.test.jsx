@@ -341,11 +341,11 @@ describe('Pipeline queue navigation', () => {
     const params = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
     expect(params.get('status')).toBe('estimate_viewed'); expect(params.get('sort')).toBe('name'); expect(params.get('order')).toBe('asc');
   });
-  it('debounces search without reading the charts again', async () => {
+  it('debounces search, and reads no charts', async () => {
     mount(); await screen.findByRole('button', { name: 'QA Prospect' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'QA mosquito' } });
     await waitFor(() => expect(queueCalls().at(-1).path).toContain('search=QA+mosquito'));
-    expect(calls.filter(({path}) => path.includes('/analytics/'))).toHaveLength(3);
+    expect(calls.filter(({path}) => path.includes('/analytics/'))).toHaveLength(0);
     expect(screen.getByLabelText('Current route')).toHaveTextContent('leadSearch=QA+mosquito');
   });
   it('creates a lead without estimator or property requirements', () => {

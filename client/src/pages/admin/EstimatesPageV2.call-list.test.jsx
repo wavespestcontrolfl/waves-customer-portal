@@ -102,9 +102,6 @@ const ROWS = [
   },
 ];
 
-const none = { count: 0, value: 0 };
-const NO_RESULTS = { months: [{ month: "2026-09-01", accepted: none, expired: none, declined: none }], recentDays: 30, steps: { sent: 0, viewed: 0, accepted: 0 } };
-
 function response(body) {
   return { ok: true, status: 200, json: async () => body, clone() { return this; } };
 }
@@ -184,7 +181,6 @@ beforeEach(() => {
           : listRows.map((r) => (savedOutcomes.has(r.id) ? { ...r, lastCallOutcome: savedOutcomes.get(r.id) } : r));
         return response({ estimates: rows, truncated: false });
       }
-      if (parsed.pathname === "/api/admin/estimates/results") return response(NO_RESULTS);
       return response({});
     }),
   );
@@ -207,8 +203,7 @@ const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
 
 it("(desktop) the Call today row of the Open chart counts only the 2h-48h, uncalled viewed offers and filters oldest first", async () => {
-  const { container } = renderPage();
-  await screen.findByText("Fresh View");
+  const { container } = renderPage(1440, "?tab=dashboard");
   const card = (await screen.findByText("Call today")).closest("button");
   expect(within(card).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
   fireEvent.click(card);
@@ -331,10 +326,8 @@ it.each([
 it("(desktop) Pick reason lists recently expired opened offers and saves a reason without a status", async () => {
   const { container } = renderPage();
   await screen.findByText("Fresh View");
-  const card = (await screen.findByText("Needs reason")).closest("button");
-  expect(within(card).getByText("1")).toBeInTheDocument(); // not the 60-day-old one
-  fireEvent.click(card);
-  await waitFor(() => expect(rowIds(container)).toEqual(["x-1"]));
+  type("needs reason");
+  await waitFor(() => expect(rowIds(container)).toEqual(["x-1"])); // not the 60-day-old one
 
   fireEvent.click(screen.getByRole("button", { name: "Pick reason" }));
   fireEvent.click(await screen.findByLabelText("Too expensive"));
@@ -390,10 +383,11 @@ it.each([
     status: "scheduled",
   };
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged }), scheduled];
-  const { container } = renderPage();
-  await screen.findByText("Portal Quote");
+  const { container } = renderPage(1440, "?tab=dashboard");
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
-  expect(await screen.findByText(new RegExp(`^${sentRows.length} open, `))).toBeInTheDocument();
+  expect(await screen.findByText(new RegExp(`^${sentRows.length} open now, `))).toBeInTheDocument();
+  act(() => routerProbe.navigate("/admin/pipeline?tab=estimates"));
+  await screen.findByText("Portal Quote");
   type("sent");
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });
