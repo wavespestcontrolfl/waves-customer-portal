@@ -1852,6 +1852,16 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(smsReads.until.toISOString()).toBe('2026-09-05T04:00:00.000Z');
     });
 
+    test('visitDryNeed reads the card\'s products, asks for no forecast and records nothing (owner 2026-12-26)', async () => {
+      const getHourly = jest.fn();
+      const recordSprayRainShadow = jest.fn();
+      const need = await jobCard.visitDryNeed('svc1', { dbh: withTexts({}, []), deps: { ...deps, protocols: {}, getHourly, recordSprayRainShadow }, now: new Date('2026-09-04T12:00:00Z') });
+      expect(need === null || need.hours > 0).toBe(true);
+      expect(smsReads.count).toBe(0);
+      expect(getHourly).not.toHaveBeenCalled();
+      expect(recordSprayRainShadow).not.toHaveBeenCalled();
+    });
+
     test('readiness builds never read texts or photos (Codex r1)', async () => {
       process.env.GATE_VISIT_PREP_PHOTOS = 'true';
       const spy = jest.spyOn(require('../services/visit-prep'), 'customerFlaggedFacts').mockResolvedValue(null);
@@ -1958,7 +1968,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: {} },
       now: new Date('2026-09-04T12:00:00Z'),
     });
-    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [], gear: null });
+    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [], dryNeed: null, gear: null });
     expect(update).not.toHaveBeenCalled();
   });
 

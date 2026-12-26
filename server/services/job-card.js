@@ -917,6 +917,40 @@ function productLimits(product) {
   };
 }
 
+// The dry hours a label asks for. dryWarnOnly is the same line for a warning only (auto-dispatch never reads it).
+const labelDry = (rule) => (rule?.dryBeforeRain || rule?.dryWarnOnly)?.hours;
+
+// The Waves rule gives a dry time to a tank spray whose label gives none (plan step 2: a label's "no spraying during
+// rain" line covers the start hour only), unless the label waters it in or the catalog states an interval. A dust, a
+// tablet (mosquito dunks) or an adjuvant (the surfactant follows the product it is mixed with) is not a spray of its own
+// (label audit 2026-10-30).
+function wavesDryRule(product, rule, limits, rainRules) {
+  const notSpray = /\b(dust|tablets?|briquets?)\b/i.test([product.application_method, product.formulation, product.name].join(' '))
+    || /\badjuvant\b/i.test(String(product.category));
+  return !labelDry(rule) && !rule?.waterIn && limits.rainFreeHours == null && isTankMixable(product) && !notSpray ? rainRules.waves[product.id] : null;
+}
+
+// The limits the spray check judges a product by: a reviewed label's, else the catalog's once its label is verified.
+function judgedLimits(product, review) {
+  return review?.limits || (review || product.label_verified_at ? productLimits(product) : {});
+}
+
+/**
+ * The longest dry time among a visit's products, for the storm alert: { hours, product } or null. Read by the spray
+ * check's own rules (label line, verified catalog limit, Waves rule), so the phone and the card ask for the same hours.
+ */
+function longestDryNeed(products, { labelSources = {}, rainRules }) {
+  return products.reduce((longest, product) => {
+    if (rainRules.exempt?.[product.id]?.rain) return longest;
+    const rule = labelRainRuleFor(product);
+    const review = reviewedWeather(product, labelSources[product.id]);
+    if (review && !review.verified) return longest;
+    const limits = judgedLimits(product, review);
+    const hours = Math.max(labelDry(rule) || 0, limits.rainFreeHours || 0, wavesDryRule(product, rule, limits, rainRules)?.hours || 0);
+    return hours > (longest?.hours || 0) ? { hours, product: product.name } : longest;
+  }, null);
+}
+
 /**
  * Verdict per product over the next SPRAY_WINDOW_HOURS of NWS hourly
  * periods. `hold` when any hour in the window breaks a label limit;
@@ -1094,18 +1128,12 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   const startStorm = HEAVY_RAIN_WORDS.test(String(startRow?.shortForecast));
   const rainRuleChecks = (product, limits) => {
     const rule = labelRainRuleFor(product);
-    const dry = rule?.dryBeforeRain?.hours;
-    // The Waves rule gives a dry time to a tank spray whose label gives none (plan step 2: a label's "no spraying
-    // during rain" line covers the start hour only), unless the label waters it in or the catalog states an
-    // interval. A dust, a tablet (mosquito dunks) or an adjuvant (the surfactant follows the product it is mixed
-    // with) is not a spray of its own (label audit 2026-10-30).
-    const notSpray = /\b(dust|tablets?|briquets?)\b/i.test([product.application_method, product.formulation, product.name].join(' '))
-      || /\badjuvant\b/i.test(String(product.category));
-    const waves = !dry && !rule?.waterIn && limits.rainFreeHours == null && isTankMixable(product) && !notSpray ? rainRules.waves[product.id] : null;
+    const dry = labelDry(rule);
+    const waves = wavesDryRule(product, rule, limits, rainRules);
     return [
       ...siteLimitChecks(limits, rule, product.id),
       // "Do not make applications during rain": the hour the work starts (now, once the window opened).
-      rule?.duringRain && rainCheck({ rows: startRows, complete: Boolean(startRow), label: 'rain', source: 'label', at: startAt, text: (pct) => `rain ${pct}% at ${startAt} — label: no spraying during rain` }),
+      rule?.duringRain && rainCheck({ rows: startRows, complete: Boolean(startRow), label: 'rain', source: 'label', at: startAt, text: (pct) => `rain ${pct}% at ${startAt} — label: ${rule.duringRain.text || 'no spraying during rain'}` }),
       rule?.heavyRain && startStorm && rainCheck({
         rows: startRows, complete: true, gapIsUnknown: false, label: 'rain', source: 'label', at: startAt, action: 'Apply it after the storm passes, or on another day.',
         text: (pct) => `rain ${pct}% at ${startAt}, ${startRow.shortForecast.toLowerCase()} — label: do not apply if heavy rain is expected`,
@@ -1153,11 +1181,9 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   const verdicts = products.map((product) => {
     const review = reviewedWeather(product, labelSources[product.id]);
     if (review && !review.verified) return { productId: product.id, verdict: 'unknown', reason: review.reason };
-    const limits = review?.limits || productLimits(product);
     // The catalog contract: unverified label values are not judged against; the rain rules skip the values and
     // let the label or Waves rule judge rain in their place.
-    const verified = Boolean(review || product.label_verified_at);
-    const checks = rainRuleChecks(product, verified ? limits : {});
+    const checks = rainRuleChecks(product, judgedLimits(product, review));
     if (!checks.length) {
       // Nothing to judge. A water-in product, a non-spray or a service with no rain rule reads as ok.
       if (review?.unresolved) return { productId: product.id, verdict: 'unknown', reason: CONDITIONAL_REVIEW };
@@ -2488,7 +2514,7 @@ const gearUses = (lines, entries) => lines.map((line) => ({
   sprayers: entryMixRateRows(entryForLine(line, entries)).filter((row) => String(row.productId) === String(line.product.id)).flatMap((row) => row.sprayers || []).map(normalizeSprayerKey),
 }));
 
-function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now }) {
+function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now, labelSources = {}, rainRules = { waves: {} } }) {
   const issues = [];
   // Why a lawn plan lists nothing, when it is known: said in place of "No products resolved" and "Plan blocked".
   const planReason = lawnGrass?.title || (blocks.some((block) => block.code === ALTERNATE_ADDRESS_BLOCK.code) ? 'Visit is at another address' : null);
@@ -2511,7 +2537,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected), dryNeed: longestDryNeed(selected.map((line) => line.product), { labelSources, rainRules }) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
@@ -2617,7 +2643,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
   if (readinessOnly) {
-    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, lawnGrass, sprayCheck, tank, isToday, now });
+    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).
@@ -2673,6 +2699,13 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     lawnGrass,
     ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...reference,
   };
+}
+
+// The visit's longest dry time, from the readiness view's own product list. Reads only: no forecast, nothing recorded.
+async function visitDryNeed(serviceId, { dbh = db, deps = {}, now = new Date() } = {}) {
+  const readOnly = { ...deps, getHourly: async () => null, recordSprayRainShadow: async () => {} };
+  const readiness = await buildJobCard(serviceId, { dbh, now, deps: readOnly, readinessOnly: true });
+  return readiness?.dryNeed || null;
 }
 
 /**
@@ -4076,6 +4109,8 @@ module.exports = {
   addonProgramKey,
   procedureOnlySpec,
   noProtocolNote,
+  longestDryNeed,
+  visitDryNeed,
   isTankMixable,
   normalizeSprayerKey,
   ALTERNATE_ADDRESS_BLOCK,

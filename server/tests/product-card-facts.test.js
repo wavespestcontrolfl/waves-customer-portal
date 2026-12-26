@@ -41,6 +41,16 @@ describe('yearUseOf', () => {
 });
 
 describe('labelFactsOf', () => {
+  test('the wind printed is the lower of the one on file and the label\'s line for every use', () => {
+    const wind = (epa, onFile) => labelFactsOf({ id: 'p', epa_reg_number: epa, label_verified_at: '2026-07-12' }, undefined, () => ({ maxWindMph: onFile })).find((line) => /^Wind/.test(line));
+    expect(wind('101563-141', 15)).toBe('Wind up to 10 mph');
+    expect(wind('101563-141', null)).toBe('Wind up to 10 mph');
+    expect(wind('100-1066', 12)).toBe('Wind up to 12 mph');
+    // A line for one use (termite, near water) is not the product's limit.
+    expect(wind('53883-92', 15)).toBe('Wind up to 15 mph');
+    expect(wind('432-1217', null)).toBeUndefined();
+  });
+
   const product = { id: 'p', epa_reg_number: '1-2' };
   const limitsOf = () => ({ minTempF: 50, maxTempF: 90, maxWindMph: 10, rainFreeHours: 1 });
   test('a verified label gives its limits; an unverified one only its number', () => {

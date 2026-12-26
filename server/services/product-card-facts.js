@@ -8,6 +8,7 @@
 const logger = require('./logger');
 const { addETDays, etCalendarDayOf, formatETDate } = require('../utils/datetime-et');
 const { reviewedWeather } = require('./product-label-weather');
+const { labelRainRuleFor } = require('../config/label-rain-rules');
 
 const COUNT = 'annual_max_apps';
 const AMOUNT = 'annual_max_rate';
@@ -54,12 +55,21 @@ function temperatureText({ minTempF, maxTempF }) {
   return minTempF != null ? `Not under ${minTempF}°F` : null;
 }
 
+// The wind limit to print: the lower of the one on file and the label's line for every use, so the card never prints a
+// higher number than the one it warns at (Celsius: 15 on file, 10 on the label).
+function windLimitOf(product, { maxWindMph }) {
+  const line = [].concat(labelRainRuleFor(product)?.wind || []).find((entry) => !entry.services && !entry.text);
+  const known = [maxWindMph, line?.mph].filter((mph) => mph != null);
+  return known.length ? Math.min(...known) : null;
+}
+
 function labelFactsOf(product, source, limitsOf) {
   const limits = trustedLimits(product, source, limitsOf);
+  const windMph = windLimitOf(product, limits);
   const hours = Math.round(limits.rainFreeHours * 10) / 10;
   return [
     hours > 0 && `No rain for ${hours} ${hours === 1 ? 'hour' : 'hours'}`,
-    limits.maxWindMph != null && `Wind up to ${limits.maxWindMph} mph`,
+    windMph != null && `Wind up to ${windMph} mph`,
     temperatureText(limits),
     product.epa_reg_number && `EPA ${product.epa_reg_number}`,
   ].filter(Boolean);

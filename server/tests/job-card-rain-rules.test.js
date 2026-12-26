@@ -23,6 +23,8 @@ const sedgehammer = { id: 's', name: 'Sedgehammer Plus', category: 'herbicide', 
 const heritage = { id: 'h', name: 'Heritage G', category: 'fungicide', epa_reg_number: '100-1323', application_method: 'granular' };
 const alpine = { id: 'a', name: 'Alpine WSG', category: 'insecticide', epa_reg_number: '499-561' };
 const celsius = { id: 'c', name: 'Celsius WG', category: 'herbicide', epa_reg_number: '101563-141', rainfast_minutes: 180, label_verified_at: '2026-05-28' };
+// A catalog wind limit and rain interval, and no label line of its own.
+const catalogOnly = { ...celsius, name: 'Catalog Limit Herbicide', epa_reg_number: null };
 const PEST = 'Quarterly Pest Control Service';
 // The rain rules as the card builds them: each product's Waves rule from the services whose lines name it.
 const rulesOn = (products, ...services) => rainRulesFor(products, () => services);
@@ -38,7 +40,7 @@ describe('label rain rules config', () => {
       // The EPA PPLS file, or the company's current label URL with the day it was read.
       if (/^https:\/\//.test(entry.label)) expect(entry.read).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       else expect(entry.label).toMatch(/^\d{6}-\d{5}-\d{8}\.pdf$/);
-      const rules = ['duringRain', 'dryBeforeRain', 'waterIn', 'heat', 'wind', 'heavyRain'].filter((k) => entry[k]);
+      const rules = ['duringRain', 'dryBeforeRain', 'dryWarnOnly', 'waterIn', 'heat', 'wind', 'heavyRain'].filter((k) => entry[k]);
       expect(rules.length).toBeGreaterThan(0);
       // A label with a wind line for each use lists them (LESCO Crosscheck Plus).
       for (const k of rules) {
@@ -203,7 +205,7 @@ describe('buildSprayCheck with rain rules', () => {
   });
 
   test('wind and temperature are a caution at the start hour and the next one, naming the reading and its hour', () => {
-    const windy = { ...celsius, max_wind_mph: 10 };
+    const windy = { ...catalogOnly, max_wind_mph: 10 };
     const out = buildSprayCheck({ products: [windy], hourly: hours([0, 0, 0], { windMph: 14 }), now: NOW, rainRules: rulesOn([windy], PEST) }).verdicts[0];
     expect(out).toMatchObject({ verdict: 'caution', kind: 'wind', source: 'product limit', reason: 'wind 14 mph at 2 pm — over the 10 mph limit', action: 'Check the wind at the nozzle. Do not spray if it drifts onto beds.' });
     expect(out).not.toHaveProperty('level');
@@ -220,7 +222,7 @@ describe('buildSprayCheck with rain rules', () => {
   });
 
   test('a mid-hour start reads the hour it starts in and the next one, never a third (pre-push audit P1)', () => {
-    const windy = { ...celsius, max_wind_mph: 15 };
+    const windy = { ...catalogOnly, max_wind_mph: 15 };
     const at201 = new Date(NOW.getTime() + 60000); // 2:01 pm ET
     const rows = (winds) => winds.map((windMph, i) => ({ startTime: new Date(NOW.getTime() + i * 3600000).toISOString(), temperatureF: 85, windMph, rainChance: 0 }));
     const judgeAt = (hourly) => buildSprayCheck({ products: [windy], hourly, now: at201, rainRules: rulesOn([windy], PEST) }).verdicts[0];
@@ -274,6 +276,56 @@ describe('buildSprayCheck with rain rules', () => {
     // A catalog wind limit as well: one line, the label's.
     const bifen = { id: 'b', name: 'Bifen XTS', category: 'insecticide', formulation: 'EC', epa_reg_number: '53883-189', max_wind_mph: 15, label_verified_at: '2026-05-28' };
     expect(windAt(bifen, [18], [PEST]).reason).toBe('wind 18 mph at 2 pm — label: no spraying above 10 mph');
+  });
+
+  // The label audit of 2026-12-26 (owner: put the missing limits in; "these are only warnings for the tech, right?").
+  describe('label audit 2026-12-26', () => {
+    const LAWN = 'Every 6 Weeks Lawn Care Service';
+    const judge = (product, { pops = [0, 0, 0, 0, 0], service = PEST, ...extra } = {}) => buildSprayCheck({
+      products: [product], hourly: hours(pops, extra), now: NOW, rainRules: rulesOn([product], service),
+    }).verdicts[0];
+    const spray = (name, epa) => ({ id: epa, name, category: 'herbicide', epa_reg_number: epa });
+
+    test('Celsius warns above 10 mph, the label number, whatever the catalog says', () => {
+      const row = { ...celsius, max_wind_mph: 15 };
+      expect(judge(row, { service: LAWN, windMph: 10 }).verdict).toBe('ok');
+      expect(judge(row, { service: LAWN, windMph: 12 })).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 12 mph at 2 pm — label: no spraying above 10 mph' });
+    });
+
+    test.each([['Certainty', '59639-226'], ['Drive XLR8', '7969-272'], ['Dismiss NXT', '101563-315'], ['SpeedZone Southern', '2217-1031'], ['Recognition', '100-1658']])('%s warns above 10 mph', (name, epa) => {
+      expect(judge(spray(name, epa), { service: LAWN, windMph: 11 })).toMatchObject({ verdict: 'caution', kind: 'wind' });
+    });
+
+    test.each([['Suspend Polyzone', '101563-143'], ['Cyzmic CS', '53883-389'], ['Adjourn SC', '91234-243'], ['Bifen I/T', '53883-118']])('%s reads its own 4 dry hours, not the 2 h Waves rule', (name, epa) => {
+      expect(judge(spray(name, epa), { pops: [0, 0, 0, 70, 0] })).toMatchObject({ verdict: 'caution', reason: 'rain 70% within 4 h — label advises 4 h to dry' });
+    });
+
+    test('Bifen I/T: 10 mph on a mosquito visit, 15 mph on the rest', () => {
+      const bifen = spray('Bifen I/T', '53883-118');
+      expect(judge(bifen, { windMph: 12, service: 'Mosquito Barrier Treatment' }).verdict).toBe('caution');
+      expect(judge(bifen, { windMph: 12 }).verdict).toBe('ok');
+    });
+
+    test('Advion granules say to use dry grass', () => {
+      expect(judge({ ...spray('Advion Insect Granule', '100-1483'), application_method: 'granular' }, { pops: [70, 0, 0, 0, 0] }).reason).toBe('rain 70% at 2 pm — label: put it on dry grass');
+    });
+
+    test('no product on the list ever holds, at 100% rain, 40 mph and 110°F', () => {
+      const products = Object.entries(LABEL_RAIN_RULES).map(([epa, rule]) => spray(rule.product, epa));
+      const all = buildSprayCheck({ products, hourly: hours(Array(26).fill(100), { windMph: 40, temperatureF: 110, shortForecast: 'Thunderstorms' }), now: NOW, rainRules: rulesOn(products, PEST) });
+      expect(all.hold).toBe(false);
+      expect(all.verdicts.filter((v) => !['caution', 'ok'].includes(v.verdict))).toEqual([]);
+    });
+  });
+
+  test('longestDryNeed: the most hours on the visit, by the check\'s own rules; none for inside work', () => {
+    const suspend = { id: 'z', name: 'Suspend Polyzone', category: 'insecticide', epa_reg_number: '101563-143' };
+    const need = (products, service = PEST) => jobCard.longestDryNeed(products, { rainRules: rulesOn(products, service) });
+    expect(need([alpine])).toEqual({ hours: 2, product: 'Alpine WSG' });
+    expect(need([alpine, suspend])).toEqual({ hours: 4, product: 'Suspend Polyzone' });
+    expect(need([catalogOnly])).toEqual({ hours: 3, product: 'Catalog Limit Herbicide' });
+    expect(need([heritage])).toBeNull();
+    expect(need([suspend], { name: 'Cockroach Control Service', serviceKey: 'cockroach_control' })).toBeNull();
   });
 
   test('Fludioxonil wind: the near-water line', () => {
@@ -423,7 +475,7 @@ describe('the Dispatch weather chip', () => {
     const names = new Map([['t', 'Atticus Talak 7.9 F'], ['s', 'Sedgehammer Plus']]);
     // Talak: 65% at the start (a caution); Sedgehammer: 85% at 5 pm, inside its 4 h (a Warning).
     expect(weatherIssue(check([talak, sedgehammer], [65, 0, 0, 85]), true, names)).toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Sedgehammer Plus' });
-    const windy = { ...celsius, max_wind_mph: 10 };
+    const windy = { ...catalogOnly, max_wind_mph: 10 };
     const hot = { ...celsius, max_temp_f: 95 };
     expect(weatherIssue(buildSprayCheck({ products: [windy], hourly: hours([0, 0, 0], { windMph: 14 }), now: NOW, rainRules: rulesOn([windy], PEST) }), true))
       .toEqual({ kind: 'weather', status: 'caution', label: 'Wind caution' });
@@ -578,7 +630,7 @@ describe('the spray rain record', () => {
 
 // Owner 2026-10-31 (D1): the wind caution names the compass direction of the hour that gave the reading.
 describe('wind direction in the wind caution', () => {
-  const windy = { ...celsius, max_wind_mph: 10 };
+  const windy = { ...catalogOnly, max_wind_mph: 10 };
   const rain = () => rulesOn([windy], PEST);
   const withWind = (winds, dirs = []) => hours([0, 0, 0]).map((h, i) => ({ ...h, windMph: winds[i] ?? 5, ...(dirs[i] !== undefined ? { windDirection: dirs[i] } : {}) }));
   const run = (hourly, products = [windy], rainRules = rain()) => buildSprayCheck({ products, hourly, now: NOW, rainRules }).verdicts[0];
