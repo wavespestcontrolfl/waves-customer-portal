@@ -9,7 +9,7 @@ function SpaAnchor({ href, children, ...rest }) {
 }
 import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
-import { WAVES_PHONE_DISPLAY } from '../../theme-customer';
+import { WAVES_PHONE_DISPLAY, NOTES_BOX_HEIGHT } from '../../theme-customer';
 import { showCustomerAlert } from '../brand/CustomerDialogHost';
 import MovingEntry from './MovingEntry';
 
@@ -446,7 +446,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
             <button key={r} type="button" {...chipGlass(legacyReason === r)} onClick={() => setLegacyReason(r)} className="pill-chip waves-focus-ring" aria-pressed={legacyReason === r} style={chip(legacyReason === r)}>{r}</button>
           ))}
         </div>
-        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know?" aria-label="Cancellation details" rows={3} className="waves-focus-ring" style={{ ...field, resize: 'vertical' }} />
+        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know?" aria-label="Cancellation details" rows={2} className="waves-focus-ring" style={{ ...field, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical' }} />
         <div style={pairRow}>
           <button data-glass-accent="" type="button" onClick={reset} className="waves-focus-ring" style={pairSecondary}>Keep My Plan</button>
           <button type="button" disabled={busy} className="waves-focus-ring" style={pairCancel} onClick={() => submitCancel({
@@ -530,7 +530,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
             <span>This involved conduct, entry or safety</span>
           </label>
         )}
-        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know? (optional)" aria-label="Cancellation details" rows={3} className="waves-focus-ring" style={{ ...field, resize: 'vertical' }} />
+        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know? (optional)" aria-label="Cancellation details" rows={2} className="waves-focus-ring" style={{ ...field, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical' }} />
         <div style={pairRow}>
           <button data-glass-accent="" type="button" onClick={reset} className="waves-focus-ring" style={pairSecondary}>Keep my plan</button>
           <button type="button" disabled={busy} onClick={continueFromReason} className="waves-focus-ring" style={pairPrimary}>{busy ? 'Checking…' : 'Continue'}</button>
