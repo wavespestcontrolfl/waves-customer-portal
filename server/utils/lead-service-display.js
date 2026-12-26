@@ -20,6 +20,7 @@
  */
 
 const { counterpartServiceName } = require('../config/service-name-aliases');
+const { namesRetiredLawnWork } = require('../services/pricing-engine/retired-sale-catalog');
 
 const ASSESSMENT = 'Waves Assessment';
 
@@ -62,8 +63,6 @@ const ONE_TIME_LABELS = {
   'lawn pest control': 'One-Time Lawn Pest Control Service',
   'rodent sanitation': 'Rodent Sanitation Service',
   // lead-webhook serviceLabelFor vocabulary
-  dethatching: 'Lawn Dethatching Service',
-  'top dressing': 'Lawn Top Dressing Service',
 };
 
 // Quote-wizard labels for a recurring program that carry no cadence word.
@@ -145,7 +144,7 @@ function catalogNameIndex(names) {
 }
 
 function classify(part, catalogNames, kept = new Set()) {
-  if (/^waves assessment$/i.test(part) || /^inspection$/i.test(part)) return { kind: 'assessment' };
+  if (/^(?:waves assessment|inspection)$/i.test(part)) return { kind: 'assessment' };
   if (KEPT_LABELS.has(part.toLowerCase())) return { kind: 'other', name: part, frequency: null };
   // A configured package name is shown as written but keeps the cadence it states.
   if (kept.has(part.toLowerCase())) {
@@ -159,6 +158,10 @@ function classify(part, catalogNames, kept = new Set()) {
   const said = catalogName ? `${part} ${catalogName}` : part;
   const frequency = statesRecurring(said) || RECURRING_LABELS.has(part.toLowerCase()) ? 'recurring' : ONE_TIME_RE.test(said) ? 'one_time' : null;
   if (!catalogName && isProse(part)) return { kind: 'other', name: part, frequency: null };
+  // Not offered (owner 2026-12-26): a lawn question for the office, never a lawn plan or another job.
+  if (namesRetiredLawnWork(part)) {
+    return { kind: 'topic', text: part, topics: TOPICS.filter((topic) => topic.key === 'lawn'), frequency: null, assess: true };
+  }
   const topics = topicsFor(part);
   if (catalogName) return { kind: 'catalog', name: catalogName, frequency, topic: topics[0] || null };
   if (!topics.length) return { kind: 'other', name: part, frequency };

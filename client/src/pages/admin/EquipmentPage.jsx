@@ -195,7 +195,7 @@ export default function EquipmentPage() {
 // ── Equipment Tab ──
 // tool and safety: hand tools and PPE that ride on a truck (the truck kit,
 // docs/tool-inventory-tracker-scope.md); the Fleet icon map already knew them.
-const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "dethatcher", "backpack", "tool", "safety", "vehicle", "other"];
+const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "backpack", "tool", "safety", "vehicle", "other"];
 const STATUSES = ["active", "maintenance", "retired", "sold", "lost"];
 // A select's options, plus the row's own value when the list does not name it
 // (a category a seed wrote, a status the server set). Without it the select

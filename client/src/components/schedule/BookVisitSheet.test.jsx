@@ -70,3 +70,43 @@ it.each([
   await screen.findByText('$0');
   expect(useBestTimes.mock.lastCall[0]).toMatchObject({ customerId: 'c1', durationMinutes: 30, serviceTypes: ['Quarterly Pest'], serviceKeys: ['pest_quarterly'], ...place, enabled });
 });
+
+const open = async (answer) => {
+  adminFetch.mockImplementation(async (path, options) => {
+    if (options?.method === 'POST') return post(path, JSON.parse(options.body));
+    return path.endsWith('/services-dropdown') ? SERVICES : { price: 90, place: {}, plans: true, ...answer(path) };
+  });
+  render(<BookVisitSheet service={STOP} onClose={() => {}} />);
+  await screen.findByLabelText('Price per visit ($)');
+};
+
+it('books a plan at the price typed over the usual one', async () => {
+  await open(() => ({}));
+  fireEvent.change(screen.getByLabelText('How often'), { target: { value: 'quarterly' } });
+  await waitFor(() => expect(screen.getByLabelText('Price per visit ($)')).toHaveValue('90'));
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/v1/next-visit?serviceId=s1&repeat=quarterly');
+  fireEvent.change(screen.getByLabelText('Price per visit ($)'), { target: { value: '9x' } });
+  expect(screen.getByText('Type a price, like 120 or 120.50.')).toBeInTheDocument();
+  expect(bookButton()).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Price per visit ($)'), { target: { value: '75.50' } });
+  fireEvent.click(bookButton());
+  await waitFor(() => expect(post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ price: 90, repeat: 'quarterly', ownPrice: 75.5 })));
+});
+
+it('sends no price of their own when the usual one is left, and drops a typed one when the service changes', async () => {
+  await open(() => ({}));
+  fireEvent.change(screen.getByLabelText('Price per visit ($)'), { target: { value: '10' } });
+  fireEvent.change(screen.getByLabelText('Service'), { target: { value: 's2' } });
+  await waitFor(() => expect(screen.getByLabelText('Price per visit ($)')).toHaveValue('90'));
+  fireEvent.click(bookButton());
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  expect(Object.keys(post.mock.calls[0][1])).toEqual(['serviceId', 'date', 'start', 'note', 'price']);
+});
+
+it('has no price to type when the membership covers the plan', async () => {
+  await open((path) => (path.includes('repeat=') ? { price: null, covered: true } : {}));
+  fireEvent.change(screen.getByLabelText('How often'), { target: { value: 'monthly' } });
+  expect(await screen.findByText('The monthly membership covers this plan.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Price per visit ($)')).toBeNull();
+  expect(bookButton()).toBeEnabled();
+});

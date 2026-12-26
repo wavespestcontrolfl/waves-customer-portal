@@ -1276,8 +1276,7 @@ function isNonBillableBreakdownRow(item = {}) {
 }
 
 // One-time lawn work: the one_time_lawn engine row plus the lawn specialty
-// rows whose keys carry no 'lawn' substring (top-dressing / dethatching /
-// plugging) — mirrors serviceCategoryForOneTimeItem's lawn heuristics,
+// rows whose keys carry no 'lawn' substring (plugging) — mirrors serviceCategoryForOneTimeItem's lawn heuristics,
 // INCLUDING its rodent-before-lawn ordering: rodent entry-point plugging
 // (service 'rodent_plugging') is exclusion work, not turf care (codex P2).
 function isLawnOneTimeBreakdownItem(item = {}) {
@@ -1796,11 +1795,11 @@ export function oneTimeRowIdentityKey(item = {}) {
 }
 
 // One-time lawn specialty rows (engine keys from estimate-one-time-copy.json:
-// one_time_lawn, plugging, dethatching, top_dressing) carry the lawn prep &
+// one_time_lawn, plugging) carry the lawn prep &
 // service guide too. The server's service-details routes accept 'lawn_care'
 // for an estimate carrying any of these rows (estimate-public.js
 // ONE_TIME_LAWN_GUIDE_SERVICES) — keep the two lists in step.
-const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing']);
+const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging']);
 export function oneTimeLawnGuideOffered(breakdown) {
   return (Array.isArray(breakdown?.items) ? breakdown.items : [])
     .some((item) => item && ONE_TIME_LAWN_GUIDE_SERVICES.has(item.service));
@@ -4944,7 +4943,7 @@ const SERVICE_DETAILS_GUIDE_META = {
       'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
     ],
     mechanicalOnlyBullets: [
-      'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
+      'Covers the mechanical turf work listed on your quote only (such as plugging) — no ongoing chemical program.',
       'Clear toys, furniture, and pet waste before arrival, and flag shallow sprinkler heads, valve boxes, or invisible pet fences.',
       'Follow the watering and mowing instructions on your visit report so fresh turf work settles cleanly.',
     ],

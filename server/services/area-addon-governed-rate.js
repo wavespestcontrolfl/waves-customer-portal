@@ -182,7 +182,12 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
   const resolutionOf = (key) => (resolved && resolved.get(key)) || null;
   for (const entry of attached) entry.governed = feedRate(entry.key, { grassType: entry.grassType, resolution: resolutionOf(entry.key) });
   for (const [row, key] of ownRows) {
-    own.set(String(row.id), { key, governed: feedRate(key, { grassType: parseScope(row.area_addon_scope)?.grassType || null, resolution: resolutionOf(key) }) });
+    const sold = parseScope(row.area_addon_scope);
+    own.set(String(row.id), {
+      key, governed: feedRate(key, { grassType: sold?.grassType || null, resolution: resolutionOf(key) }),
+      // The square feet the estimate sold it for: what the sheet starts its treated area at.
+      ...(Number(sold?.areaSqFt) > 0 && { areaSqFt: Number(sold.areaSqFt) }),
+    });
   }
   return own;
 }

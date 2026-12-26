@@ -58,7 +58,8 @@ const CONTEXT = {
   yardEstimated: !!MIX,
   mix: MIX || undefined,
   mixNote: ['polyzone', 'none'].includes(MIX) ? 'Bifenthrin went down here on Dec 8, so none before Jan 5.' : null,
-  bookedWork: 'trench',
+  // ?work=foam|spot|wood|rod|drill: another booked termite treatment.
+  bookedWork: new URLSearchParams(window.location.search).get('work') || 'trench',
   tracedFeet: 160,
   wrapUp: true,
 };

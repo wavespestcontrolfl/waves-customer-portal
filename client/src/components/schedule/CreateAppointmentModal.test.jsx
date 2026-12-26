@@ -659,23 +659,33 @@ describe('appointmentGroupRequestBody', () => {
 
 describe('firstGroupSendFlags', () => {
   it('sends the confirmation text and card link only for the first group of the booking', () => {
-    expect(firstGroupSendFlags({ resultsCount: 0, createdCount: 0, sendSms: true, cardLinkAvailable: true, sendCardLink: true })).toEqual({
+    expect(firstGroupSendFlags({ resultsCount: 0, saved: new Map(), last: true, sendSms: true, cardLinkAvailable: true, sendCardLink: true })).toEqual({
       sendConfirmationSms: true, sendConfirmation: true, sendCardOnFileLink: true,
     });
   });
 
   it('suppresses both for every later group in a split save', () => {
-    expect(firstGroupSendFlags({ resultsCount: 1, createdCount: 0, sendSms: true, cardLinkAvailable: true, sendCardLink: true })).toEqual({
+    expect(firstGroupSendFlags({ resultsCount: 1, saved: new Map(), last: true, sendSms: true, cardLinkAvailable: true, sendCardLink: true })).toEqual({
       sendConfirmationSms: false, sendConfirmation: false, sendCardOnFileLink: undefined,
     });
     // A group already recorded from a prior partial-failure retry also
     // disqualifies a "first" group on this attempt.
-    expect(firstGroupSendFlags({ resultsCount: 0, createdCount: 1, sendSms: true, cardLinkAvailable: true, sendCardLink: true }).sendConfirmation).toBe(false);
+    expect(firstGroupSendFlags({ resultsCount: 0, saved: new Map([['a', null]]), last: true, sendSms: true, cardLinkAvailable: true, sendCardLink: true }).sendConfirmation).toBe(false);
   });
 
   it('omits the card link when it is unavailable or the operator did not opt in', () => {
-    expect(firstGroupSendFlags({ resultsCount: 0, createdCount: 0, sendSms: true, cardLinkAvailable: false, sendCardLink: true }).sendCardOnFileLink).toBeUndefined();
-    expect(firstGroupSendFlags({ resultsCount: 0, createdCount: 0, sendSms: true, cardLinkAvailable: true, sendCardLink: false }).sendCardOnFileLink).toBeUndefined();
+    expect(firstGroupSendFlags({ resultsCount: 0, saved: new Map(), last: true, sendSms: true, cardLinkAvailable: false, sendCardLink: true }).sendCardOnFileLink).toBeUndefined();
+    expect(firstGroupSendFlags({ resultsCount: 0, saved: new Map(), last: true, sendSms: true, cardLinkAvailable: true, sendCardLink: false }).sendCardOnFileLink).toBeUndefined();
+  });
+
+  it('several services: the text waits for the last save, which names the first visit', () => {
+    const base = { resultsCount: 0, sendSms: true, cardLinkAvailable: false, sendCardLink: false };
+    const saved = new Map([['a', { id: 'v1' }], ['b', { id: 'v2' }]]);
+    expect(firstGroupSendFlags({ ...base, saved: new Map(), last: false })).toMatchObject({ sendConfirmationSms: true, moreServicesComing: true });
+    expect(firstGroupSendFlags({ ...base, saved: new Map(), last: true })).not.toHaveProperty('moreServicesComing');
+    expect(firstGroupSendFlags({ ...base, resultsCount: 1, saved, last: false })).not.toHaveProperty('confirmVisitId');
+    expect(firstGroupSendFlags({ ...base, resultsCount: 2, saved, last: true })).toMatchObject({ sendConfirmationSms: false, confirmVisitId: 'v1' });
+    expect(firstGroupSendFlags({ ...base, sendSms: false, resultsCount: 2, saved, last: true })).not.toHaveProperty('confirmVisitId');
   });
 });
 

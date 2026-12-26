@@ -10,6 +10,7 @@ import { usePageTitle } from '../hooks/useNoIndexMeta';
 import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
 import SchedulePicker from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
+import CustomerVisits from '../components/booking/CustomerVisits';
 import { track, FUNNEL_EVENTS } from '../lib/analytics/events';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api';
@@ -77,6 +78,20 @@ function savedCustomerAddress(customer) {
     state,
     zip,
   };
+}
+
+// Which screen /book opens on. Bare entries hold on a quiet loading block while
+// the config resolves so the wizard never flashes ahead of the gate;
+// estimate-token entries, accepted-estimate links, and already-signed-in
+// customers skip the gate entirely (the server re-verifies their tokens at
+// /confirm either way). A signed-in customer with no service in the link is not
+// asked for one: they see their own visits.
+function bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam }) {
+  if (tokenEntry) return 'steps';
+  if (customersOnly === null) return 'checking';
+  if (!customersOnly) return 'steps';
+  if (!isAuthenticated) return 'verify';
+  return serviceParam ? 'steps' : 'visits';
 }
 
 function SavedAddressNotice({ active, address }) {
@@ -997,12 +1012,7 @@ export default function PublicBookingPage() {
     setGateSending(false);
     if (!ok) setGateFailedVerifies((n) => n + 1);
   };
-  // Bare entries hold on a quiet loading block while the config resolves so
-  // the wizard never flashes ahead of the gate; estimate-token entries,
-  // accepted-estimate links, and already-signed-in customers skip the gate
-  // entirely (the server re-verifies their tokens at /confirm either way).
-  const gateChecking = customersOnly === null && !tokenEntry;
-  const gateActive = customersOnly === true && !tokenEntry && !isAuthenticated;
+  const view = bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam });
 
   // ── shared styles ──
   // CTAs use <Button variant="primary"|"tertiary"> (see usages below).
@@ -1135,7 +1145,7 @@ export default function PublicBookingPage() {
       `}</style>
 
       {/* Progress bar — steps 1 (address) → 2 (time) → 3 (contact) → 4 (done) */}
-      {step < 4 && !gateActive && !gateChecking && (
+      {step < 4 && view === 'steps' && (
         <div style={{ background: COLORS.slate200, height: 3 }}>
           <div style={{
             height: 3, background: COLORS.wavesBlue,
@@ -1145,16 +1155,16 @@ export default function PublicBookingPage() {
         </div>
       )}
 
-      <div style={{ maxWidth: 480, margin: '0 auto', padding: '24px 20px 60px' }}>
+      <div style={{ width: '100%', boxSizing: 'border-box', maxWidth: 480, margin: '0 auto', padding: '24px 20px 60px' }}>
 
-        {gateChecking && (
+        {view === 'checking' && (
           <div style={{ textAlign: 'center', padding: 40, color: COLORS.slate600, fontSize: 14 }}>
             Loading…
           </div>
         )}
 
         {/* Customers-only verification gate (GATE_BOOKING_CUSTOMERS_ONLY) */}
-        {gateActive && (
+        {view === 'verify' && (
           <div data-booking-motion="" style={{ animation: 'slideUp 0.4s ease-out' }}>
             <h1 style={{ fontSize: 22, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8, marginTop: 0, letterSpacing: '-0.5px' }}>
               Book your next visit
@@ -1287,7 +1297,9 @@ export default function PublicBookingPage() {
           </div>
         )}
 
-        {!gateActive && !gateChecking && (<>
+        {view === 'visits' && <CustomerVisits key={authCustomer?.id} customer={authCustomer} />}
+
+        {view === 'steps' && (<>
 
         {/* STEP 1 — Address */}
         {step === 1 && (

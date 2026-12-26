@@ -1056,8 +1056,20 @@ and nobody was home.", link the visit on its day, subject the visit, done-when `
 `tech-no-show:<visit id>:<date>` with `dedupeOpenOnly` (a report after Done rings again). It changes nothing on the visit, charges
 nothing and sends the customer nothing. If the bell cannot be written, the technician is told to call the office.
 
-**A technician corrected a customer's phone or email** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
-category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or email, or both), why "<Tech>
+**A technician cancelled a visit or a plan** (owner 2026-12-26; `server/services/tech-cancel-visit.js`, `GATE_TECH_CANCEL_VISITS`). Category
+`schedule` with `bell: true`; the fee decision, whether the customer is texted and the note are in `detail`.
+
+**A technician moved a whole plan** (owner 2026-12-26; `server/services/tech-move-series.js`, `GATE_TECH_MOVE_SERIES`). One row per move:
+category `schedule` with `bell: true`, dedupeKey `tech-move-series:<series_moves id>`.
+
+**A technician booked a plan, or a visit at a price they typed** (owner 2026-12-26; `server/services/tech-book-visit.js`,
+`GATE_TECH_BOOK_SERIES`). One row per booking: category `schedule` with `bell: true`, area Schedule, headline "Schedule — check <name>'s new
+plan" (or visit), why "<Tech> booked a plan from Jan 8, every 3 months.", `detail` the service, the day, the price and the usual price, link
+the customer's record, subject the visit it was booked from, done-when `admin_reviewed`, who `person`, dedupeKey
+`tech-book:<new visit id>`. One visit at the usual price rings nothing.
+
+**A technician corrected a customer's name, phone, email or address** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
+category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or name, email, address, or several), why "<Tech>
 changed the phone on the record.", `detail` the old and the new value, link and subject the customer, done-when `admin_reviewed`, who
 `person`, dedupeKey `tech-contact:<customer id>:<time>`: two changes are two rows. A save that changes nothing rings nothing.
 

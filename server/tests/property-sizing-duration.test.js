@@ -79,9 +79,18 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 24000 })).toBe(85);
     expect(sizedServiceMinutes('recurringLawn', { turfSqFt: 4000 }, { newVisit: true })).toBe(30);
 
-    // Tree & Shrub: 15 + bed/500 + trees*1.5
-    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 600, treeCount: 2 })).toBe(19);
-    expect(sizedServiceMinutes('treeShrub', { bedSqFt: 2500 })).toBe(20);
+    // Tree & Shrub (owner 2026-12-26): one pass is 20 + beds/500 + 1.5 a tree + access, never under 25; both passes add 2 + beds/500.
+    const shrub = (bedSqFt, extra, plan = true) => sizedServiceMinutes('treeShrub', { bedSqFt, treeCount: 2, ...extra }, { plan });
+    expect([1500, 5000, 8000].map((beds) => shrub(beds))).toEqual([31, 45, 57]);
+    // His one-pass table, by taking the second pass back off: easy, moderate, difficult.
+    const onePass = (beds, shrubAccessMinutes) => shrub(beds, { shrubAccessMinutes }) - (2 + beds / 500);
+    expect([0, 8, 15].map((access) => [1500, 5000, 8000].map((beds) => onePass(beds, access)))).toEqual([[26, 33, 39], [34, 41, 47], [41, 48, 54]]);
+    expect(shrub(1440)).toBe(31); // his typical home
+    expect(shrub(1500, { palmCount: 4 })).toBe(37); // a palm counts beside the trees, once
+    expect(shrub(600, { treeCount: 0 })).toBe(28); // the 25-minute floor plus the second pass
+    expect([1500, 5000].map((beds) => shrub(beds, {}, false))).toEqual([29, 39]); // costed with half the second pass
+    expect(sizedServiceMinutes('treeShrub', { treeCount: 2 })).toBe(30); // no bed size on file
+    expect(sizedServiceMinutes('treeShrub', { homeSqFt: 2000 })).toBeNull();
 
     // Palm: 10 + 5*palms (min 15)
     expect(sizedServiceMinutes('palm', { palmCount: 4 })).toBe(30);
@@ -91,9 +100,9 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 5000 })).toBe(23);
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 15000 })).toBe(38);
 
-    // Attic: Assessment, Rodent, WDO (+10 form), Rodent Trapping (min 30)
+    // Attic: Assessment, Rodent, Rodent Trapping (min 30); a WDO has no size (owner 2026-12-26)
     expect(sizedServiceMinutes('assessment', { atticSqFt: 1800 })).toBe(29);
-    expect(sizedServiceMinutes('wdoInspection', { atticSqFt: 3000 })).toBe(71);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200, atticSqFt: 3000 })).toBeNull();
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 1000 })).toBe(30);
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 3000 })).toBe(35);
 
@@ -108,7 +117,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 2400 })).toBe(35);
     expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 5000 })).toBe(48);
     expect(newVisitMinutes('Mosquito', 60, { mosquitoSqFt: 10000 })).toBe(30);
-    expect(newVisitMinutes('Tree & Shrub', 60, { bedSqFt: 2500, treeCount: 4 })).toBe(26);
+    expect(newVisitMinutes('Tree & Shrub', 60, { bedSqFt: 2500, treeCount: 4 })).toBe(38);
     expect(newVisitMinutes('Palm Injection', 60, { palmCount: 6 })).toBe(40);
     expect(newVisitMinutes('Waves Assessment', 60, { atticSqFt: 3000 })).toBe(35);
     expect(newVisitMinutes('Pest Re-Service', 60, { homeSqFt: 5000 })).toBe(15);
@@ -256,6 +265,16 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
     });
     expect(second).toEqual({ status: 'skipped', reason: 'already_synced', propertyId: 'prop-1' });
+
+    // A later tree and shrub quote with easy access clears an older quote's extra minutes, on the row and when it is read back.
+    for (const [estimateId, access, minutes] of [['est-2', 'difficult', 15], ['est-3', 'easy', 0]]) {
+      await syncPropertySizingFromEstimate(mockConn, {
+        customerId: 'cust-1', estimateId, estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
+        estimateData: { ...estData, engineRequest: { options: { treeShrubAccess: access } } },
+      });
+      expect(prop.service_area_measurements.estimateSizing.shrubAccessMinutes).toBe(minutes);
+      expect(sizingFromPropertyRow(prop).shrubAccessMinutes).toBe(minutes);
+    }
   });
 
   test('saveAreaMeasurements preserves existing same-address estimateSizing after a tech area edit', async () => {
@@ -619,7 +638,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     const cases = [
       ['pest_control', 'Pest Control', 45],
       ['lawn_care', 'Lawn Care', 42],
-      ['tree_shrub', 'Tree & Shrub', 24],
+      ['tree_shrub', 'Tree & Shrub', 43], // 1,500 sq ft of beds, 4 trees and 6 palms, both passes
       ['mosquito', 'Mosquito Control', 30],
       ['termite_bait', 'Termite Bait Stations', 30],
       ['rodent_bait', 'Rodent Bait Stations', 30],

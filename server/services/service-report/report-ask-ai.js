@@ -2703,7 +2703,7 @@ function ruleAnswerReason(data = {}, requiredLines = [], topic = null, question 
   // nothing to say no with (Codex P1 #5964 r18).
   if (asksAboutUnrecordedProduct(question, data)) return 'unrecorded_product';
   // Specialty services run under the pest or lawn line ("Fire Ant
-  // Treatment", "Dethatching"); the canonical classifier names them (Codex P1
+  // Treatment", "Lawn Plugging"); the canonical classifier names them (Codex P1
   // #5964 r17).
   if (require('../../../shared/specialty-service-closeouts').specialtyServiceKey({
     serviceKey: data.serviceKey, serviceType: data.serviceType || data.serviceDisplayName,

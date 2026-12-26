@@ -93,7 +93,7 @@ describe('cockroach_control as a public instant quote', () => {
     expect(estimateBlocksSelfBookLink(estimate)).toBe(false);
     expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'pest_initial_roach', price: 250 }] })).toBe(false);
     expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'bed_bug', price: 795 }] })).toBe(true);
-    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'dethatching', price: 250 }] })).toBe(true);
+    expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'plugging', price: 250 }] })).toBe(true);
     expect(estimateBlocksSelfBookLink({ lineItems: [{ service: 'mosquito', price: 250 }] })).toBe(false);
   });
   test('the keyed input freezes the promised count and the catalog identity — a later display edit cannot change what the draft regenerates (codex r3 P1 ×2)', () => {

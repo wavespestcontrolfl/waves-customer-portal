@@ -173,6 +173,7 @@ router.get('/', async (req, res, next) => {
       gates: {
         lawn: require('../config/feature-gates').isEnabled('lawnAssessmentMagnet'),
         pest: require('../config/feature-gates').isEnabled('pestIdentifier'),
+        photo_cards: featureGates.lawnAssessmentCardsLive?.() === true,
       },
     });
   } catch (err) {
@@ -712,7 +713,7 @@ router.post('/:type', async (req, res, next) => {
     }
     const request = await assessmentRequestFor(req);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const created = await createAdminAssessment({ ...request.body, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const created = await createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

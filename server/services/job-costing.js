@@ -107,7 +107,7 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: SERVICE_TIME_STANDARDS.mistingServicePlan.workMinutes }),
     Object.freeze({ pattern: /mosquito/i, minutes: SERVICE_TIME_STANDARDS.mosquito.workMinutes }),
     Object.freeze({ pattern: /palm\s*(?:injection|treatment)/i, minutes: SERVICE_TIME_STANDARDS.palm.workMinutes }),
-    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, minutes: SERVICE_TIME_STANDARDS.treeShrub.workMinutes }),
+    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, kind: 'treeShrub', minutes: SERVICE_TIME_STANDARDS.treeShrub.workMinutes }),
     Object.freeze({ pattern: /\bwdo\b.*inspection|wood[- ]destroying.*inspection|\bwdo_inspection\b/i, minutes: SERVICE_TIME_STANDARDS.wdoInspection.workMinutes }),
     Object.freeze({ pattern: /\b(?:wasp|bee|hornet|yellow\s*jacket|stinging)\b/i, minutes: SERVICE_TIME_STANDARDS.stingingInsect.workMinutes }),
     Object.freeze({ pattern: /german\s*(?:cock)?roach/i, minutes: SERVICE_TIME_STANDARDS.germanRoach.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes }),

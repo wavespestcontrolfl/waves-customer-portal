@@ -145,6 +145,8 @@ const SELECTORS = [
   { key: 'GEMINI_CALL_SOUND_CHECK', env: 'MODEL_GEMINI_CALL_SOUND_CHECK', description: 'Call sound check: the model that listens to a call recording (owner 2026-11-25; dark behind GATE_CALL_SOUND_CHECK)', accepts: { providers: ['gemini'], cap: 'audio' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'audio input: only the Gemini leg takes a recording, and the daily cap needs the model\'s price row' } },
   { key: 'GEMINI_TRUCK_PHOTO_CHECK', env: 'MODEL_GEMINI_TRUCK_PHOTO_CHECK', description: 'Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: Gemini 4 Carbon, off shared photo-lane model; dark behind GATE_TECH_TRUCK_PHOTO_CHECK)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_STATION_PLACEMENT', env: 'MODEL_GEMINI_STATION_PLACEMENT', description: 'Bait station placement from a county aerial photo, batch API (owner 2026-12-24; dark behind GATE_STATION_AI_PLACEMENT)', accepts: { providers: ['gemini'], cap: 'vision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'batch photo reading' } },
+  { key: 'GEMINI_LAWN_CARDS', env: 'MODEL_GEMINI_LAWN_CARDS', description: 'Lawn assessment cards: reads the photos (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['gemini'], cap: 'vision' } },
+  { key: 'LAWN_CARDS_EXPERT', env: 'MODEL_LAWN_CARDS_EXPERT', description: 'Lawn assessment cards: says what is wrong with the lawn and words it (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['anthropic'], cap: 'vision', deep: true } },
   { key: 'GEMINI_WALKTHROUGH_PHOTOS', env: 'MODEL_GEMINI_WALKTHROUGH_PHOTOS', description: 'Estimate walkthrough photo AI caption drafts (allowlisted Gemini vision only; dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)', accepts: { providers: ['gemini'], cap: 'vision', catalogOnly: true, allowedIds: MODELS.WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS } },
   { key: 'GEMINI_PHOTO_ID_PLANT', env: 'MODEL_GEMINI_PHOTO_ID_PLANT', description: 'App lawn + tree/shrub/palm Photo ID (Gemini-only, owner 2026-10-02)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_VISION_FALLBACK', env: 'GEMINI_VISION_FALLBACK_MODEL', description: 'Gemini photo retry model', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -183,6 +185,9 @@ const ROUTE_SELECTOR = {
   callSoundCheck: 'GEMINI_CALL_SOUND_CHECK',
   truckPhotoCheck: 'GEMINI_TRUCK_PHOTO_CHECK',
   estimateWalkthroughPhotos: 'GEMINI_WALKTHROUGH_PHOTOS',
+  lawnCardsLook: 'GEMINI_LAWN_CARDS',
+  lawnCardsExpert: 'LAWN_CARDS_EXPERT',
+  lawnCardsWriter: 'LAWN_CARDS_EXPERT',
 };
 const POLICY_SELECTOR = {
   report: { primary: 'OPENAI_REPORT_WRITER', fallback: 'FLAGSHIP' },
@@ -509,6 +514,7 @@ const LANES = [
   L('vision_delta', 'Before / after vision delta', 'vision-delta.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback')),
   L('lawn_quality_gate', 'Lawn photo-quality gate', 'lawn-intelligence.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback')),
   L('lawn_diag_vision', 'Lawn diagnostic · vision leg', 'lawn-diagnostic-prompt.js', 'multimodal', E('LAWN_VISION_MODEL', T('GEMINI_VISION_BEST')), R('lawnDiagnosisPerceptionBackup'), { inbound: true, geminiFoldsSystem: true, note: 'OpenAI reads the photos when Gemini misses (owner 2026-10-29); if both miss, the Claude VISION score composite' }),
+  L('lawn_assessment_cards', 'Lawn assessment cards (staff-created)', 'lawn-cards/index.js, lawn-cards/look.js, config/models.js', 'multimodal', R('lawnCardsLook'), null, { fanout: true, also: [R('lawnCardsExpert'), R('lawnCardsWriter')], note: 'GATE_LAWN_ASSESSMENT_CARDS, dark; Gemini reads the photos, Claude says what is wrong and words it; any miss runs the standard lawn analysis' }),
   L('lawn_challenge', 'Lawn diagnostic · adversarial challenge', 'lawn-diagnostic-prompt.js', 'multimodal', T('LAWN_CHALLENGE')),
   L('hero_alt', 'Hero image alt-text', 'content/hero-alt-vision.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback')),
   // Generated-image screen (owner ruling 2026-09-25: Sol first, Claude
@@ -764,6 +770,7 @@ const LANE_AREA = {
   vision_delta: 'photos',
   lawn_quality_gate: 'photos',
   lawn_diag_vision: 'photos',
+  lawn_assessment_cards: 'photos',
   lawn_challenge: 'photos',
   lawn_diag_writer: 'photos',
   wdo_project_brief: 'photos',
@@ -942,6 +949,7 @@ const LANE_DESCRIBE = {
   vision_delta: 'Compares before and after photos',
   lawn_quality_gate: 'Rejects photos too poor to assess',
   lawn_diag_vision: 'Lawn diagnostic: reads the photo',
+  lawn_assessment_cards: 'Lawn assessment staff create: reads the photos, says what is wrong and writes the photo cards (dark: GATE_LAWN_ASSESSMENT_CARDS)',
   lawn_challenge: 'Lawn diagnostic: challenges the diagnosis',
   lawn_diag_writer: 'Lawn diagnostic: writes the customer narrative',
   wdo_project_brief: 'Briefs a WDO project from photos and notes',

@@ -223,16 +223,13 @@ const {
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
 const { PLUGGING_AREA_REQUIRED_REASON, MOSQUITO_LOT_AT_RECORD_CAP_TEXT } = require('../services/pricing-engine/service-pricing');
-// customQuoteReason the engine stamps on every top dressing line (estimate-engine.js).
-const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
 const { isCountyBaitReview, vouchForBaitWalls, REASONS: COUNTY_BAIT_REASONS } = require('../services/pricing-engine/termite-bait-length');
 const sameMessage = (reasons, message) => Object.fromEntries(reasons.map((reason) => [reason, message]));
 const PALM_ASSESSMENT_REQUIRED_REASON = 'palm_injection_assessment_required';
-// Reasons the office prices by hand: a keyed quote-on-request product and top
-// dressing (quote-only since 2026-10-29, owner). Both reuse the existing
-// quote_on_request customer message and office notice; no new copy.
+// Reasons the office handles by hand. Both reuse the existing quote_on_request
+// customer message and office notice; no new copy.
 function isPricedByTeamReason(reason) {
-  return reason === 'quote_on_request' || reason === TOP_DRESSING_QUOTE_ONLY_REASON || reason === PALM_ASSESSMENT_REQUIRED_REASON;
+  return reason === 'quote_on_request' || reason === PALM_ASSESSMENT_REQUIRED_REASON;
 }
 const {
   isCommercialProperty,
@@ -1208,13 +1205,28 @@ function keyedLeadLabel(keyedService, services = {}) {
   return keyedService.name;
 }
 
+// Waves does not do top dressing or dethatching (owner 2026-12-26). A request that
+// still names one (an older open page) reaches the office as a lawn question, never priced.
+const LAWN_QUESTION_LABEL = 'Lawn Care Consultation';
+const asksRetiredLawnWork = (services) => !!(services?.topDressing || services?.dethatching);
+// An older form can post one as its catalog key, which the catalog no longer sells: read it as the same nested request.
+const RETIRED_LAWN_KEYS = { top_dressing: 'topDressing', dethatching: 'dethatching' };
+function requestedQuoteProduct(body) {
+  const key = String(body?.serviceKey ?? body?.service_key ?? '').trim().toLowerCase() || null;
+  if (Object.hasOwn(RETIRED_LAWN_KEYS, key || '')) return { requestedServiceKey: null, bodyServices: { [RETIRED_LAWN_KEYS[key]]: true } };
+  return { requestedServiceKey: key, bodyServices: body?.services };
+}
+const lawnQuestionLine = () => ({
+  service: 'lawn_question', name: LAWN_QUESTION_LABEL, quoteRequired: true, reason: 'quote_on_request',
+});
+
 const SIMPLE_PUBLIC_QUOTE_LABELS = Object.entries({
   oneTimePest: 'One-Time Pest Treatment', lawn: 'Recurring Lawn Care', mosquito: 'Recurring Mosquito Control',
   termite: 'Termite Monitoring', rodentBait: 'Rodent Bait Stations', treeShrub: 'Tree & Shrub Care',
   palm: 'Palm Injections', flea: 'Flea Treatment', stinging: 'Wasp & Hornet Control',
   rodentTrapping: 'Rodent Trapping', exclusion: 'Rodent Exclusion', sanitation: 'Rodent Sanitation',
   trenching: 'Termite Trenching', preSlab: 'Pre-Slab Termite Treatment', oneTimeLawn: 'One-Time Lawn Treatment',
-  dethatching: 'Lawn Dethatching Service', plugging: 'Lawn Plugging Service', topDressing: 'Lawn Top Dressing Service',
+  dethatching: LAWN_QUESTION_LABEL, plugging: 'Lawn Plugging Service', topDressing: LAWN_QUESTION_LABEL,
   lawnPestControl: 'Lawn Pest Control', oneTimeMosquito: 'One-Time Mosquito Treatment',
   bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service', fireAnt: 'Fire Ant Yard Treatment',
 });
@@ -1232,7 +1244,7 @@ function buildPublicQuoteServiceInterest(services = {}) {
   if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
     parts.push('Web Sweep');
   }
-  return parts.join(' + ');
+  return [...new Set(parts)].join(' + ');
 }
 
 // Updates for an EXISTING customers row matched by the public quote wizard.
@@ -1292,9 +1304,8 @@ function buildCompactPublicQuoteServiceInterest(services = {}) {
     services.trenching ? 'Trenching' : null,
     services.preSlab ? 'Pre-Slab' : null,
     services.oneTimeLawn ? 'One-Time Lawn' : null,
-    services.dethatching ? 'Dethatching' : null,
     services.plugging ? 'Plugging' : null,
-    services.topDressing ? 'Top Dressing' : null,
+    asksRetiredLawnWork(services) ? LAWN_QUESTION_LABEL : null,
     services.lawnPestControl ? 'Lawn Pest' : null,
     services.oneTimeMosquito ? 'One-Time Mosquito' : null,
     // Through the compactor, so the 32-char customer interest follows the
@@ -1544,7 +1555,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       leadId, firstName, lastName, email, phone, address, city, zip, homeSqFt: postedHomeSqFt,
       buildingSizeConfirmed,
       lotSqFt, lotSizeConfirmed, stories, propertyType, category, isCommercial, commercialSubtype,
-      enriched, services: bodyServices, attribution,
+      enriched, attribution,
     } = req.body || {};
     // A posted home size is a finite number or a numeric string. Anything else is no size and takes the 2,000 sq ft default: text
     // that is not a number, an infinite value, and a boolean, array or object (Number() would read true as 1 and [24000] as 24000).
@@ -1561,7 +1572,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // composes cadence/tier options and can never receive another product's
     // price. Resolved here; a selectable-but-not-instant key is answered as
     // quote-on-request AFTER contact validation, with the lead captured.
-    const requestedServiceKey = String(req.body?.serviceKey ?? req.body?.service_key ?? '').trim().toLowerCase() || null;
+    const { requestedServiceKey, bodyServices } = requestedQuoteProduct(req.body);
     let keyedService = null;
     if (requestedServiceKey) {
       if (!/^[a-z0-9_]{1,80}$/.test(requestedServiceKey)) return res.status(400).json({ error: 'Unknown service.' });
@@ -2288,16 +2299,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         tier: services.oneTimeLawn.tier || services.lawn?.tier || 'enhanced',
       };
     }
-    if (services.dethatching) {
-      // Forward a positive explicit area — the lot-flag review exemption
-      // above assumes the engine actually prices from it, and dropping it
-      // here priced the (possibly development-wide) property turf instead
-      // (GH codex P1 on 91b9c656a).
-      const dethatchArea = Number(services.dethatching?.lawnSqFt);
-      engineInput.services.dethatching = {
-        ...(Number.isFinite(dethatchArea) && dethatchArea > 0 ? { lawnSqFt: dethatchArea } : {}),
-      };
-    }
     if (services.plugging) {
       // Forward a positive patch area so the engine prices the patch; when
       // absent the engine prices nothing and the quote goes to the office
@@ -2306,14 +2307,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       engineInput.services.plugging = {
         spacing: services.plugging.spacing || 12,
         ...(Number.isFinite(pluggingArea) && pluggingArea > 0 ? { area: pluggingArea } : {}),
-      };
-    }
-    if (services.topDressing) {
-      // Same explicit-area forwarding contract as dethatching above.
-      const topDressAreaSqFt = Number(services.topDressing?.lawnSqFt);
-      engineInput.services.topDressing = {
-        depth: services.topDressing.depth || 'eighth',
-        ...(Number.isFinite(topDressAreaSqFt) && topDressAreaSqFt > 0 ? { lawnSqFt: topDressAreaSqFt } : {}),
       };
     }
     if (services.lawnPestControl) {
@@ -2431,6 +2424,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     engineInput = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(engineInput, { database: db });
     const estimate = keyedQuoteOnRequest ? quoteOnRequestEstimate(keyedService, engineInput) : generateEstimate(engineInput);
+    if (asksRetiredLawnWork(services)) estimate.lineItems = [...(estimate.lineItems || []), lawnQuestionLine()];
     const manualQuoteLines = (estimate?.lineItems || []).filter((line) =>
       isManualQuoteLine(line)
     );
@@ -2476,7 +2470,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // Explicitly scoped add-on areas are independent of both the parcel lot
     // and satellite turf — the engine prices them directly and exempts them
     // from turf review (GH codex P2: a valid plugging patch measurement
-    // keeps its exact quote; same contract for top dressing / dethatching).
+    // keeps its exact quote).
     // Split by flag scope (GH codex P2 r7): a lot flag parks the LOT-priced
     // services (the number itself is impugned); only the CONDO-SCOPE flag
     // parks the turf family — on a generic flag the independent vision turf
@@ -2495,8 +2489,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     const lotFlagForcesSiteQuote = !lotSizeMeasured && (
       ((condoScopeLotFlag || (wizardShaped && lotVerifyFlagged)) && lotPricedRequested)
       || (condoScopeLotFlag && !!(services.lawn || services.oneTimeLawn || services.lawnPestControl
-        || (services.topDressing && !(Number(services.topDressing?.lawnSqFt) > 0))
-        || (services.dethatching && !(Number(services.dethatching?.lawnSqFt) > 0))
         || (services.plugging && !(Number(services.plugging?.area) > 0))))
     );
     // If ANY line still needs a manual quote (e.g. commercial pest, which is not
@@ -3586,7 +3578,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3602,7 +3594,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,

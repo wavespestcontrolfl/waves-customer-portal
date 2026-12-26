@@ -1197,8 +1197,7 @@ retains its intentional companion exclusion, using the acceptance predicate.
 Service-specific self-booking policy (`services/scheduling/service-booking-policy.js`,
 owner 2026-12-08) applies identically on `/api/booking/availability`,
 `/api/booking/find-slots`, `/api/booking/confirm`, and estimate slot offers/reservations:
-Florida lawn renovations stay locked to the warm growing season (`dethatching` Apr–Aug;
-`plugging` and `top_dressing` Apr–Sep), May–Oct attic treatments (`bora_care`,
+Florida lawn renovations stay locked to the warm growing season (`plugging` Apr–Sep), May–Oct attic treatments (`bora_care`,
 `rodent_sanitation*`) require starts at or before `09:00` ET, and prep-required services
 enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2h`
 short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
@@ -1423,6 +1422,18 @@ availability build and answers `409 SCOPE_CHANGED` (the client reloads).
 Confirm also answers `409 SCOPE_CHANGED` when the
 locked visit's plan cadence (`recurring_pattern`, `recurring_interval_days`) is
 not the one the request loaded: the allowance comes from it.
+
+Reschedule drive limit (owner 2026-12-26; no gate; `services/scheduling/customer-drive-limit.js`). For a recurring
+customer's plan visit (boosters included), `GET /api/public/reschedule/:token`, its `find-slots` and the commit route's
+`SLOT_TAKEN` refresh leave out of `availability.days` and `availability.slots` each time that adds more than 30 drive
+minutes to a day that already has visits, while at least 3 closer days stay open. A closer day has visits and a time at 30
+minutes or less that is not forecast wet. Days with no visits yet stay, and so do times whose drive cannot be measured (a neighbour has no map pin). The limit is decided on the whole booking range
+after the late-move limit, so the two never empty the list, and `moveLimit.noTimeSoon` reads the times left. A search whose
+times are all hidden answers with the page's own whole-range list in `availability` (its far times left out, days outside the search's
+`window`) and says so in `summary`. The limit has no floor for the next 7 days: when it hides the last one, `moveLimit.noTimeSoon` is true. A search that built the whole range for this limit sends `noTimeSoon` too. No payload key
+is added. The commit does not apply it: a hidden time already on the customer's screen still books. Free callbacks, included follow-ups, missed visits, visits
+waiting for the customer's pick and one-time visits keep every time, as do the texting AI, voice and re-service callers of
+`buildAvailabilityForService`.
 
 Reschedule link caps (security audit run 3, owner 2026-11-05; `GATE_RESCHEDULE_CAP_ALL`, dark, read at call time via
 `rescheduleCapAllLive()`; rules in `docs/gates-and-env.md`). Needs no `GATE_RESCHEDULE_MOVE_LIMITS`. While set,
@@ -5277,9 +5288,13 @@ A technician's own estimates (staff-only, not public): `GET /api/tech/walkup-est
 
 Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, owner 2026-12-26): `GET /api/admin/schedule/:id/next-visit?serviceId=` answers `{ price, place }` (`place` is the saved home it will book at: `propertyId`, `lat`, `lng`; `{}` = the customer's own address), and `POST` to the same path books one one-time visit from `{ serviceId, date, start, note, price }`. Only a technician, only from a visit on their own route, else 404; gate off is 404 too. It runs the office's create handler with a fixed list of fields, so a typed price, discount, series, prepayment or confirmation in the body is ignored. A price that no longer matches, a visit already booked for that day, or an unknown home is a 409. No public or token route changes.
 
+Technician books a plan or sets a price (staff-only, not public; `GATE_TECH_BOOK_SERIES`, owner 2026-12-26): the `next-visit` pair above also takes `repeat` (`weekly`, `biweekly`, `monthly`, `every_6_weeks`, `bimonthly`, `quarterly`, `triannual`, `semiannual`, `annual`, `seasonal_feb_oct`) on both, and `ownPrice` (dollars, a number) on the `POST`. The `GET` adds `plans: true` and `covered` (a monthly membership pays for that plan, so `price` is null). Gate off, neither key is in the answer and either field in a request is a 403. An unknown repeat or a bad price is a 400; a plan the customer already has is the office's own 409. No public or token route changes.
+
+Technician moves a whole plan (staff-only, not public; `GATE_TECH_MOVE_SERIES`, owner 2026-12-26): `POST /api/admin/dispatch/:serviceId/reschedule`, `GET /api/admin/dispatch/:serviceId/rain-out-options` and `POST /api/admin/dispatch/:serviceId/rain-out` accept a date change on a recurring visit from the technician it is assigned to, when **Can move visits** is on for them; gate off is a 403 as before. Same body, same replies and same customer text as the office's. The admins get a bell. No public or token route changes.
+
 Technician cancels a visit (staff-only, not public; `GATE_TECH_CANCEL_VISITS`, owner 2026-12-26): `PUT /api/admin/dispatch/:serviceId/status` with `cancelled` or `skipped`, and `GET /api/admin/dispatch/:serviceId/card-hold`, accept the technician the visit is assigned to; gate off, or another technician's visit, is a 403 as before. Same body, same replies and same customer effects as the office's. The admins get a bell. No public or token route changes.
 
-Customer contact corrections (staff-only, not public): `PUT /api/admin/customers/:id/contact` (staff sign-in; a technician only for a customer on their own route, else 403) takes `phone` and/or `email` and runs the office's customer update with those two fields alone. A blank or invalid value is a 400. A value another customer has is a 409 without that customer's name. A technician's change rings the admins with the old and the new value (owner 2026-12-26). The phone and email are also how the customer signs in and gets messages, as with the office's save. No public or token route changes.
+Customer contact corrections (staff-only, not public): `PUT /api/admin/customers/:id/contact` (staff sign-in; a technician only for a customer on their own route, else 403) takes any of `firstName`, `lastName`, `phone`, `email`, `addressLine1`, `addressLine2`, `city` and `zip` (the customer's main address) and runs the office's customer update with those fields alone. A blank value (except `addressLine2`, which clears the unit) or an invalid one is a 400. A value another customer has is a 409 without that customer's name. A technician's change rings the admins with the old and the new value (owner 2026-12-26). The phone and email are also how the customer signs in and gets messages, as with the office's save. No public or token route changes.
 
 Settings switch names (staff-only, not public): `GET /api/admin/settings/gates` (admin sign-in) gives each gate a `label`, its plain name from `server/config/gate-names.json`, or `null`. Its `summary` is the sentence from that file when there is one. No public or token route changes.
 
@@ -6000,8 +6015,8 @@ to `/:token/data` (drafts/expired/send_failed 404 — even for staff, so a
 draft can never produce a customer-facing document), serviceKey must be
 BOTH a known guide key and a recurring service actually on this estimate —
 one exception: `lawn_care` is also served when the estimate's only lawn work
-is a one-time lawn row (`one_time_lawn`, `plugging`, `dethatching`,
-`top_dressing`), read from the same replayed pricing bundle `/data` sends
+is a one-time lawn row (`one_time_lawn`, `plugging`),
+read from the same replayed pricing bundle `/data` sends
 (`pricingBundle.oneTimeBreakdown`, stored breakdown as fallback; malformed
 data fails closed), and that estimate gets the ONE-TIME variant of the guide
 (no visit count, re-service, or recurring-program content). An estimate with
@@ -6211,7 +6226,7 @@ staff-created assessment recorded sod that is still rooting; fixed text in
 named. A finding whose stored confidence is missing or unrecognized never names
 a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
-photo cards (nothing writes them yet; a stored card
+photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
 [{ id, title, see, could_be, visit, photos }], healthy,
 sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
@@ -6637,6 +6652,14 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Spot sealing price (`GATE_SEAL_SPOT_PRICE_175`, owner 2026-12-25 "175", dark):
+with the gate on, a new rodent spot repair priced by staff charges $175 for each
+standard or roof spot; a roof spot on a two-story or tile home keeps its higher
+rate ($225, or $337.50 for both), and a whole-home seal keeps its older rates.
+The public price ranges follow it. `/api/public/quote/calculate` sends no spots
+to the sealing pricer, so its answers do not change. Same request and response
+fields. Estimates already made keep their spot prices, on their public estimate
+page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price
@@ -6917,24 +6940,17 @@ and priced on site — we'll call to schedule your free design visit."
 instead of the generic copy. No pricing, no self-book slot, no new auth
 surface — additive response-copy branching only.
 
-Top dressing is quote-only (owner 2026-10-29, top dressing scope option A; the
-engine formula is a floor that loses money on larger lawns, so the office
-prices every job by hand). Every `top_dressing` engine line carries
-`requiresManualReview` + the enforced `requiresCustomQuote` with
-`customQuoteReason: 'top_dressing_quote_only'` (`estimate-engine.js`), measured
-turf and an explicit top-dress area included. A low-confidence turf reason
-stays the line's `customQuoteReason` and both reasons are listed in
-`manualReviewReasons`. A direct `services.topDressing` request to `/calculate`
-therefore answers `202 { quote_required: true, service: 'top_dressing', reason:
-'top_dressing_quote_only', service_interest, message }` (it priced instantly
-before). `message` reuses the quote-on-request copy ("{service interest} is
-priced by our team, not the calculator — we'll send your estimate shortly."),
-and the office notice reads as an estimate request. When the turf reason wins
-(`low_confidence_turf_requires_field_verification`) the response is that
-reason's existing turf copy, unchanged. The lead is captured with zero totals
-and no self-book handoff. The keyed `top_dressing` catalog key was already
-quote-on-request and is unchanged. Additive: no new field, no new copy, no new
-auth surface, no migration, no gate.
+Top dressing and dethatching are not offered (owner 2026-12-26).
+`services.topDressing` / `services.dethatching` on `/calculate` are still accepted so an older open page never loses a lead, but it
+is never priced: the request answers `202 { quote_required: true, service:
+'lawn_question', reason: 'quote_on_request', service_interest, message }` with
+service interest "Lawn Care Consultation" and the existing quote-on-request
+copy. Asked for beside other services, the whole quote goes to the office, the
+same as any other manual line. The lead is captured with zero totals and no
+self-book handoff. The website lead form and `/property-lookup` record a
+`top_dressing` or `dethatching` pick under the same label. An expired estimate with a
+line for either keeps its saved lines and price, and `/:token/extend` refuses to
+reopen it (the existing not-eligible answer). No new auth surface, no gate.
 
 Plugging is priced only from the area to plug (owner 2026-10-31: a blank area
 priced the whole lawn, so a 12,000 sq ft lawn at 12-inch spacing quoted about
@@ -7259,7 +7275,7 @@ dependency).
 token, public `Cache-Control`. Consumed by the Astro build and the admin blog
 UI; no PII).
 `/api/public/pricing-ranges` (read-only engine-derived per-service price
-ranges; `top_dressing` is no longer published (quote-only, owner 2026-10-29) — no auth, no token, public `Cache-Control`, no side effects, no PII.
+ranges — no auth, no token, public `Cache-Control`, no side effects, no PII.
 Ranges are computed from the live pricing engine (DB-authoritative
 pricing_config) so the published numbers cannot drift from admin-edited
 pricing; owner ruling 2026-08-06 approved publishing ranges for all
@@ -7515,7 +7531,7 @@ whole estimate appears only when every service carries it. The recurring plan
 terms (callbacks, money-back, no contract) are carried by residential pest,
 lawn, mosquito and tree & shrub (excluding palm injection / lethal bronzing and
 excluding one-time services whose copy pack sets `assurance: null`, such as
-one-time lawn, plugging, dethatching, top dressing, palm injection and area
+one-time lawn, plugging, palm injection and area
 add-ons); "satisfaction guaranteed" is also the rodent, palm injection,
 no-assurance one-time and commercial lanes' own term, so it may cover any
 estimate without termite or unclassifiable work. An estimate with termite work
@@ -8805,10 +8821,19 @@ start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
 :token`) is null — suppressing the card — for a dispatch-owned unreviewed
-booking or an inactive/cancelled account (grouped-stop creation was retired
-2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
-self-serve rescheduling while `SmartRebooker` retains its locked commit checks
-for any legacy `visit_id` row).
+booking, an inactive/cancelled account, or a stop with more than one service
+visit (owner 2026-12-26: the office moves those together; `buildRescheduleLink`
+sends no link for them either).
+**Several services at one time (owner 2026-12-26).** Live visits of the same
+customer, date, start, technician and home (`same-slot-visits.js`) read as one
+appointment from any of their links: `service.visit` (`serviceCount`,
+`membershipKey`, `services`, state flags; the shape legacy `visit_id` groups
+already had) is present for them, and `POST /:token/confirm` confirms all of
+them under the stop lock when the posted `membershipKey` is the live set, else
+409 `CHANGED`. A failed membership read answers `not_available`. Additive
+`service.names`: string[] of service names only, add-ons included, sent only
+when there is more than one. `dayVisits` is left out when the day holds only this
+stop's services.
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,

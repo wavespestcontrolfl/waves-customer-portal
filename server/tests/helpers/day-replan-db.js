@@ -79,8 +79,9 @@ function makeDb({ rows = [], reminders = [], blocks = [], calendarReminders = []
               return Promise.resolve(match().map(copy)).then(resolve, reject);
             };
           case 'where':
-            return (a, b) => {
+            return (a, b, c) => {
               if (typeof a === 'function') return chain;
+              if (b === '>=' && c instanceof Date) { preds.push((r) => new Date(r[colOf(a)]) >= c); return chain; }
               if (a && typeof a === 'object') Object.entries(a).forEach(([k, v]) => preds.push((r) => eq(r[colOf(k)], v)));
               else preds.push((r) => eq(r[colOf(a)], b));
               return chain;

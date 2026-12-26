@@ -100,6 +100,18 @@ postgres('the appointment page lists a customer\'s day', () => {
     ]);
   });
 
+  test('a day that holds only this stop\'s services lists nothing: the page names them already', async () => {
+    const c = await makeCustomer();
+    const stop = [await visit(c, 0, '08:00'), await visit(c, 0, '08:00', { service_type: 'Lawn Care' })];
+    const key = await keyOf(stop[0]);
+    expect((await dayVisitsField(stop[0], key)).dayVisits).toHaveLength(2);
+    expect((await dayVisitsField(stop[0], key, stop)).dayVisits).toBeUndefined();
+    // A service of the stop the day list leaves out (not told yet) never hides another visit that day.
+    await mockPg('scheduled_services').where({ id: stop[1].id }).update({ status: 'pending', source_action: 'voice_agent' });
+    await visit(c, 1, '14:00');
+    expect((await dayVisitsField(stop[0], key, stop)).dayVisits).toHaveLength(2);
+  });
+
   test('any other link lists nothing: the visit\'s ordinary link, a wrong key, another visit\'s key, another date\'s key', async () => {
     const c = await makeCustomer();
     const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];

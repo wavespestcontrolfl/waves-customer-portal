@@ -41112,12 +41112,12 @@
       "baselineSource": "eddaec47e1dca289b4d951a430b5e9594c6b81de",
       "relocatedFrom": "1c5be0beb88be31493ab0835",
       "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change.",
-      "reviewedFingerprint": "oCoeH4_YXWkwJRQaCjAbgctEd29wKzSjQLjNBGm_tg8",
+      "reviewedFingerprint": "4sPwikvdiS09ktAjTVT4NTvUyS8eQjrJBt_3FxvP4ZM",
       "evidence": [
         "client/src/pages/admin/PhotoAssessmentsPage.customer-picker.test.jsx"
       ],
       "exception": {
-        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs. 2026-12-24 (owner \"fix it\"): a lawn assessment also sends the new-sod date; admin-photo-assessments.test.js covers it.",
+        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs. 2026-12-24 (owner \"fix it\"): a lawn assessment also sends the new-sod date; admin-photo-assessments.test.js covers it. 2026-12-24 (owner \"ok go\"): a lawn assessment made of photo cards also sends three optional staff picks (grass, sprinklers, mowing), each checked against a fixed list on the server; lawn-cards.test.js covers it.",
         "reason": "Existing New assessment POST to /admin/photo-assessments/:type (requireAdmin). It runs a paid photo analysis, so it starts only on a staff member's Run analysis click. No assistant tool is added."
       }
     },

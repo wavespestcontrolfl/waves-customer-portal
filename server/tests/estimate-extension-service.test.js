@@ -375,6 +375,42 @@ describe('extendEstimate — engine-authoritative pricing gate (#3750, GH codex 
   });
 });
 
+describe('a grouped sibling that prices lawn work Waves does not do (owner 2026-12-26)', () => {
+  it('cannot be extended by staff either: refused before any write', async () => {
+    await expect(extendEstimate({
+      estimate: { id: 'old', status: 'expired', expires_at: PAST, viewed_at: PAST, estimate_data: { result: { oneTime: { items: [{ service: 'top_dressing', name: 'Top Dressing', price: 250 }] } } } },
+      days: 7, silent: true, entryPoint: 'test', workflow: 'test',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'RETIRED_LAWN_WORK' });
+  });
+
+  it('stays expired when another home in the group is extended', async () => {
+    const line = (service) => ({ result: { oneTime: { items: [{ service, name: service, price: 165 }] } } });
+    const group = [
+      { id: 'anchor', status: 'expired', expires_at: PAST, estimate_data: {} },
+      { id: 'dethatch-home', status: 'expired', expires_at: PAST, estimate_data: line('dethatching') },
+      { id: 'plugging-home', status: 'expired', expires_at: PAST, estimate_data: line('plugging') },
+    ];
+    const left = [];
+    const query = new Proxy({}, {
+      get: (_t, method) => {
+        if (method === 'then') return undefined;
+        if (method === 'select') return async () => group;
+        if (method === 'first') return async () => group[0];
+        if (method === 'update') return async () => [];
+        return (...args) => { if (method === 'whereNotIn' && args[0] === 'id') left.push(args[1]); return query; };
+      },
+    });
+    const trx = Object.assign(jest.fn(() => query), { raw: jest.fn(async () => ({ rows: [] })), fn: db.fn });
+    db.mockImplementationOnce(() => query);
+    db.transaction.mockImplementationOnce(async (run) => run(trx));
+    await extendEstimate({
+      estimate: { ...group[0], estimate_group_id: 'group', viewed_at: PAST, customer_id: 'cust-1' },
+      days: 7, silent: true, entryPoint: 'test', workflow: 'test',
+    });
+    expect(left).toEqual([['dethatch-home']]);
+  });
+});
+
 describe('a plan offer quote is never revived as a grouped sibling (owner 2026-11-19; pre-push audit P0)', () => {
   // The offer quote ends on its own date with the setup fee waived. Its own link cannot ask for an extension, and
   // the extension of a sibling in its group must not bring it back: the revive UPDATE and the verdict that judges

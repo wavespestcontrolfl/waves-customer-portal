@@ -12,6 +12,8 @@
  */
 
 const mockDb = jest.fn();
+// This visit is the only one at its time (same-slot-visits-postgres.test.js covers several).
+jest.mock('../services/same-slot-visits', () => ({ ...jest.requireActual('../services/same-slot-visits'), sameSlotVisits: jest.fn(async () => []) }));
 jest.mock('../models/db', () => mockDb);
 jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error: jest.fn() }));
 

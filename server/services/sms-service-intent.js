@@ -41,6 +41,7 @@
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
+const { namesRetiredLawnWork } = require('./pricing-engine/retired-sale-catalog');
 
 // Tokens that unambiguously imply each branch.
 const PEST_KEYWORDS = [
@@ -63,7 +64,7 @@ const TURF_PEST_WORDS = ['grub', 'grubs', 'webworm', 'webworms', 'armyworm', 'ar
 const LAWN_KEYWORDS = [
   'lawn', 'grass', 'turf', 'weed', 'weeds', 'fert', 'fertilizer',
   'fertilization', 'mow', 'mowing', 'plug', 'plugs', 'plugging',
-  'sod', 'dethatch', 'dethatching', 'top dress', 'top-dress', 'top dressing',
+  'sod',
   'yard', 'yellow grass', 'brown grass', 'crabgrass',
 ];
 
@@ -215,6 +216,8 @@ async function classifyServiceIntent(body) {
   // A bare CALL / TEXT is a contact choice, not a service: no regex match,
   // no paid model call, no intake advance or draft.
   if (parseCallTextReply(body)) return { interest: null, confidence: 0, method: 'none' };
+  // Top dressing and dethatching are not offered (owner 2026-12-26): the office answers, never an automatic lawn or pest quote.
+  if (namesRetiredLawnWork(body)) return { interest: null, confidence: 0, method: 'none' };
   const regexResult = regexClassify(body);
   if (regexResult) return regexResult;
   return claudeClassify(body);

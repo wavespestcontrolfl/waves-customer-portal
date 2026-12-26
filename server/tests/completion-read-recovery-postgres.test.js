@@ -179,7 +179,7 @@ postgres('recoverable completion reads on PostgreSQL', () => {
     });
   });
 
-  test.each(['products_catalog', 'service_products', 'customer_turf_profiles'])
+  test.each(['products_catalog', 'service_products'])
   ('lawn approval fallbacks recover a failed %s read before later queries', async (table) => {
     const { evaluateWaveGuardManagerApprovals } = require('../services/waveguard-approval-engine');
     await withReadFailure((query) => query.sql.includes(`from "${table}"`), async (trx) => {

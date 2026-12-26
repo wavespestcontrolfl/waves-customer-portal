@@ -6,7 +6,7 @@
 // button instead of an empty menu.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
@@ -80,9 +80,10 @@ describe.each([
     expect(screen.queryByText(/add note/i)).toBeNull();
   });
 
-  it.each([['admin', 'Edit customer'], ['technician', 'Edit contact']])('opens the whole record for the office and the phone and email for a technician (%s)', async (role, title) => {
+  it.each([['admin', 1], ['technician', 0]])('opens the whole record for the office and the name, contact and address for a technician (%s)', async (role, officeOnly) => {
     await mount(role, props);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
+    expect(within(dialog).queryAllByLabelText('Monthly rate')).toHaveLength(officeOnly);
   });
 });

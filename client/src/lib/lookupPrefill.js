@@ -285,7 +285,7 @@ export const EMPTY_PROPERTY_MEASUREMENTS = {
   boracareTreatmentType: "curative", boracareAtticHeight: "standard", boracareAtticDifficulty: "standard",
   preslabSqft: "",
   trenchingPerimeterLF: "", trenchingConcreteLF: "", trenchingDirtLF: "", trenchingConcretePct: "",
-  trenchingEstimateFromFootprint: false, topDressArea: "", plugArea: "",
+  trenchingEstimateFromFootprint: false, plugArea: "",
   fleaExteriorAreaSqFt: "0", fleaExteriorAreaSource: "UNKNOWN", fleaExteriorZones: [],
   fireAntAreaSqFt: "", tickAreaSqFt: "",
   _termiteFootprintAuto: false, _footprintUnknownLookup: false, _unitLookup: false,

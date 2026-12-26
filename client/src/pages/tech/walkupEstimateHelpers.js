@@ -7,7 +7,7 @@ const DISALLOWED_WALKUP_KEYS = [
   'operatorSetupFeeWaiver', 'operatorTermiteTerms', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
   'serviceSpecificDiscountKeys', 'customLines', 'customItems', 'waiveSetupFee',
   'waiveWaveGuardSetupFee', 'waiveInspection', 'exclWaiveInspection',
-  'dethatchingManagerApproved', 'dethatchingManagerApprovalReason', 'managerApproved',
+  'managerApproved',
   'managerApprovalReason', 'initialRoachPriceOverride', 'standaloneRoachPriceOverride',
   'roachFeeOverride', 'standaloneRoachFeeOverride', 'customPricePerPalm',
   'palmCustomPricePerPalm', 'bedbugSubcontractCost', 'subcontractCost', 'priceOverride',

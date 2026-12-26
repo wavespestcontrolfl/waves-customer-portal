@@ -218,7 +218,7 @@ function specialtyProtocolActionScopes(serviceKey, { actions, areas } = {}) {
       // A granular bait is an application with no dry-down (codex P1 r15).
       dryDown: byLabel.get(label).treatmentApplied === true && byLabel.get(label).dryDown !== false,
       // reentryWait = non-chemical work that still needs a waiting period
-      // (heat, steam). Mechanical work (plugging, dethatching, nest removal)
+      // (heat, steam). Mechanical work (plugging, nest removal)
       // is performed treatment for aftercare but keeps no re-entry timer.
       reentryWait: byLabel.get(label).reentryWait === true,
     }));
@@ -231,7 +231,7 @@ function specialtyProtocolActionScopes(serviceKey, { actions, areas } = {}) {
 // shared area map could read as the wrong side (codex P1 r13 #3701).
 const LEGACY_COMPLETION_AREAS = require('./legacy-completion-areas.json');
 const SPECIALTY_LEGACY_AREA_CATEGORY = Object.freeze({
-  dethatching: 'lawn', plugging: 'lawn', top_dressing: 'lawn', lawn_soil_test: 'lawn', mosquito: 'mosquito',
+  plugging: 'lawn', lawn_soil_test: 'lawn', mosquito: 'mosquito',
   mosquito_misting_service: 'mosquito', mosquito_misting_install: 'mosquito', fire_ant: 'pest', tick_control: 'pest',
   bee_wasp_removal: 'pest', mud_dauber_removal: 'pest', bed_bug_treatment: 'bed_bug',
 });

@@ -36,10 +36,11 @@ async function messageCustomerIds(messageIds) {
   return [...new Set(messageIds.map((id) => byId.get(String(id)) || null))];
 }
 
+// `photoCards`: the office may get the photo card analysis of a lawn (GATE_LAWN_ASSESSMENT_CARDS); a technician keeps the standard one.
 // What this login may ask to have analyzed: { body }, or { error, status } before a photo is read or paid for.
 async function assessmentRequestFor(req) {
   const body = req.body || {};
-  if (!isTechnicianRequest(req)) return { body };
+  if (!isTechnicianRequest(req)) return { body, photoCards: true };
   const { message_photos: photos, customer_id: customerId, note } = body;
   const ids = Array.isArray(photos) ? photos.map((photo) => String(photo?.message_id || '')) : [];
   if (!ids.length || !ids.every((id) => UUID_RE.test(id))) return { error: 'You can analyze photos a customer texted.', status: 403 };

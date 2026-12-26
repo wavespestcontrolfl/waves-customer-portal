@@ -46,8 +46,6 @@ const CAT_ICONS = {
   pump: Cog,
   reel: RotateCw,
   injection: Syringe,
-  dethatcher: Leaf,
-  topdresser: Leaf,
   mower: Leaf,
   trailer: Truck,
   tool: Wrench,

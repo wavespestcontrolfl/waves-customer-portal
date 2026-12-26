@@ -13,7 +13,7 @@ const PALM_NOT_PALMETTO_RE = /palm(?!etto)/;
 
 function inferServiceLine(interest) {
   const t = (interest || '').toLowerCase();
-  if (t.includes('lawn') || t.includes('grass') || t.includes('turf')) return 'lawn';
+  if (/lawn|grass|turf|top[\s-]?dress|dethatch/.test(t)) return 'lawn';
   // 'misting' alone (no "mosquito") still routes here — the misting system
   // pages (catalog: 20260924000020 mosquito_misting_system) don't always
   // say "mosquito" in their lead copy.
@@ -78,11 +78,12 @@ function inferSpecificService(interest) {
   // 'Lawn Pest Control' (the one-time turf-pest knockdown) must not fall
   // through to quarterly_pest — it's a lawn-line one-time product.
   if (t.includes('lawn pest')) return 'lawn_pest_control';
-  if (t.includes('top dress')) return 'top_dressing';
+  // Not offered; still named here so the ad report files the lead under lawn, not pest.
+  if (/top[\s-]?dress|dethatch/.test(t)) return 'lawn_question';
   // palm_injection is already bucketed high_ticket_specialty below; without
   // this case 'Palm Injections' fell through to quarterly_pest.
   if (PALM_NOT_PALMETTO_RE.test(t)) return 'palm_injection';
-  if (t.includes('tree') || t.includes('shrub')) return 'tree_shrub_spray';
+  if (/tree|shrub/.test(t)) return 'tree_shrub_spray';
   if (t.includes('one-time') || t.includes('one time')) return 'one_time_pest';
   return 'quarterly_pest';
 }
@@ -91,7 +92,7 @@ function inferServiceBucket(interest) {
   const specific = inferSpecificService(interest);
   const recurring = ['mosquito_program', 'termite_bait_station', 'rodent_bait_station', 'quarterly_pest'];
   const highTicket = ['rodent_exclusion', 'bed_bug', 'termite_trenching', 'bora_care', 'palm_injection', 'mosquito_misting'];
-  const lawnSeasonal = ['lawn_plugging', 'top_dressing', 'dethatching', 'tree_shrub_spray'];
+  const lawnSeasonal = ['lawn_plugging', 'lawn_question', 'tree_shrub_spray'];
   if (recurring.includes(specific)) return 'recurring';
   if (highTicket.includes(specific)) return 'high_ticket_specialty';
   if (lawnSeasonal.includes(specific)) return 'lawn_seasonal';
