@@ -2865,6 +2865,9 @@ router.get('/:token/data', async (req, res, next) => {
       // so the print pipeline stays byte-identical.
       if (mode === 'live') {
         v1Data.glassDefault = true;
+        // GATE_ONE_TEXT_PER_STOP: the stop's other services, each with its own report.
+        const sameStop = v1Data.internalOnly ? [] : await require('../services/stop-reports').otherServices(service, db);
+        if (sameStop.length) v1Data.sameStopServices = sameStop;
       }
       // The writer-rules state this PDF payload was built in: the report page
       // shows it on its root, and the renderer prints only once it matches
