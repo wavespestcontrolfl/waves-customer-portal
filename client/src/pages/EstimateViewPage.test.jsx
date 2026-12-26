@@ -972,7 +972,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
 
   it.each(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown(service)} serviceDetailsRequest={request} />);
-    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
+    const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
     // The one-time card asks for the one-time variant of the guide.
     expect(link.getAttribute('href')).toMatch(/\/estimates\/tok-otl\/service-details\/lawn_care\/pdf\?scope=one_time$/);
     expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
@@ -1025,14 +1025,14 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       breakdown={{ total: 2400, items: [{ service: 'bora_care', label: 'Bora-Care', amount: 1200 }, { service: 'termite_trenching', label: 'Termite Trenching', amount: 1200 }] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getByRole('link', { name: /Read Bora-Care Wood Treatment Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/bora_care/pdf');
-    expect(screen.getByRole('link', { name: /Read Termite Trenching Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/termite_trenching/pdf');
+    expect(screen.getByRole('link', { name: /Read the bora-care wood treatment guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/bora_care/pdf');
+    expect(screen.getByRole('link', { name: /Read the termite trenching guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/termite_trenching/pdf');
 
     rerender(<OneTimeBreakdownCard
       breakdown={{ total: 550, items: [{ service: 'rodent_trapping', label: 'Rodent Trapping', amount: 550 }] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.getByText(/carry no 1-year re-entry guarantee unless explicitly included/i)).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard
@@ -1064,8 +1064,8 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       terminalState="ready"
       enabled
     />);
-    expect(screen.getByRole('link', { name: /Read Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.queryByText(/IPM monitoring, and interior sensitive zones/i)).not.toBeInTheDocument();
 
     rerender(<ProposalGuideRows
@@ -1075,7 +1075,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       enabled
     />);
     expect(screen.getByText(/IPM monitoring, and interior sensitive zones/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard
       breakdown={{ total: 5345, items: [
@@ -1089,14 +1089,14 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       ] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getAllByRole('link', { name: /Read German Roach Cleanout Guide \(PDF\)/i })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: /Read Bed Bug Treatment Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read Flea Treatment Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read Wasp & Hornet Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read Mosquito Misting Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /Read the German Roach Cleanout Guide \(PDF\)/i })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: /Read the Bed Bug Treatment Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the Flea Treatment Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the Wasp & Hornet Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the Mosquito Misting Guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard breakdown={{ total: 299, items: [{ service: 'rodent_guarantee', label: 'Rodent Guarantee Service', amount: 299 }] }} serviceDetailsRequest={request} />);
-    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard breakdown={{ total: 529, items: [{ service: 'area_addon', label: 'Flea Yard Add-On', amount: 79 }, { service: 'stinging_insect_v2', label: 'Live Honeybee Relocation', amount: 450 }] }} serviceDetailsRequest={request} />);
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
@@ -2766,7 +2766,7 @@ describe('ServiceSection — details-packet preview parity', () => {
 
   it('links Read Guide PDF with collapsible prep summary and no preview caption on a live estimate', () => {
     renderRow(false);
-    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
+    const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
     expect(link.getAttribute('href')).toContain('/estimates/tok-123/service-details/lawn_care/pdf');
     expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
     expect(screen.queryByText(/Preview only\./)).not.toBeInTheDocument();
@@ -2776,7 +2776,7 @@ describe('ServiceSection — details-packet preview parity', () => {
 
   it('renders the simple button inert with a preview caption in the staff draft preview', () => {
     renderRow(true);
-    const link = screen.getByText(/Read Lawn Care Guide \(PDF\)/i).closest('a');
+    const link = screen.getByText(/Read the lawn care guide \(PDF\)/i).closest('a');
     expect(link.getAttribute('href')).toBeNull();
     expect(screen.getByText(/Preview only\./)).toBeInTheDocument();
   });

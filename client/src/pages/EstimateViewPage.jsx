@@ -104,11 +104,11 @@ import {
   commercialGlassActive,
   glassCopyActive,
   glassCtaMicroForKeys,
-  glassDayLinesFor,
   glassEstimateCopyFor,
   glassOneTimeHeroOverlay,
   glassPackWithoutGuarantee,
   glassPackWithOneTimeHero,
+  glassPestHighlights,
   glassServiceSlug,
   glassTierDisplay,
   setCommercialGlass,
@@ -329,13 +329,12 @@ function scrollToPaymentSection() {
 // Primary booking CTA — same navy treatment as the add-service button;
 // jumps the customer straight to the scheduling section. onPickTime is the
 // page's no-time-yet handler (scroll + "pick a visit time" banner).
-function GetServiceTodayCta({ showGuaranteeMicro = false, slotMeta = null, microText = null, onPickTime = scrollToBookingSection, oneTime = false }) {
+function GetServiceTodayCta({ showGuaranteeMicro = false, slotMeta = null, microText = null, onPickTime = scrollToBookingSection }) {
   const glass = glassCopyActive();
   // Slot-aware label (PR C): once a slot is picked the CTA names it, so the
   // action reads as confirming THAT visit rather than restarting the flow.
-  const idleGlassLabel = oneTime ? 'Approve and schedule' : GLASS_COPY.ctaMain;
   const label = glass
-    ? (slotMeta ? approveSlotLabel(slotMeta) : idleGlassLabel)
+    ? (slotMeta ? approveSlotLabel(slotMeta) : GLASS_COPY.ctaMain)
     : 'Get service today!';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '16px 0 24px' }}>
@@ -644,7 +643,7 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
         serviceKey: 'mosquito',
         label: 'Seasonal Mosquito',
         icon: 'sparkles',
-        title: 'Add Seasonal Mosquito and save more',
+        title: 'Add seasonal mosquito control',
         body: 'Seasonal barrier treatments for your lanai and yard — and bundling can unlock the next WaveGuard pricing tier.',
       };
     }
@@ -653,7 +652,7 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
         serviceKey: 'termite_bait',
         label: 'Termite Bait Stations',
         icon: 'shield',
-        title: 'Add Termite Bait Stations and save more',
+        title: 'Add termite bait stations',
         body: 'Year-round termite monitoring around your home perimeter — and bundling can unlock the next WaveGuard pricing tier.',
       };
     }
@@ -673,14 +672,13 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
         icon: 'leaf',
         title: GLASS_COPY.lawnOfferTitle,
         body: lawnWouldBeSecondService ? GLASS_COPY.lawnOfferBody : GLASS_COPY.lawnOfferBodyMulti,
-        buttonLabel: lawnWouldBeSecondService ? GLASS_COPY.lawnOfferButton : GLASS_COPY.lawnOfferButtonMulti,
       };
     }
     return {
       serviceKey: 'lawn_care',
       label: 'Lawn Care',
       icon: 'leaf',
-      title: 'Add Lawn Care and save more',
+      title: GLASS_COPY.lawnOfferTitle,
       body: 'Bundling lawn care with your current service can unlock the next WaveGuard pricing tier.',
     };
   }
@@ -698,7 +696,7 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
       serviceKey: 'mosquito',
       label: 'Mosquito',
       icon: 'sparkles',
-      title: 'Add Mosquito and save more',
+      title: 'Add mosquito control',
       body: 'Add mosquito protection and our team will send an updated bundle option.',
     };
   }
@@ -2011,16 +2009,22 @@ export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, 
   const isSubmitting = status === 'submitting';
   const isReceived = status === 'received';
   const isError = status === 'error';
+  const quietButton = {
+    margin: '12px 0 0', minHeight: 48, padding: '0 24px', borderRadius: 10,
+    border: `1px solid ${ESTIMATE_BUTTON_BG}`, background: COLORS.white, color: ESTIMATE_BUTTON_BG,
+    fontSize: 16, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+    cursor: 'pointer',
+  };
   if (priced) {
     const previewing = priced.phase === 'previewing';
     const showPanel = (priced.phase === 'preview' || priced.phase === 'submitting') && priced.quote;
     return (
-      <section style={estimateCard({ padding: 16 })}>
+      <section style={estimateCard()}>
         <div style={{ fontSize: 16, fontWeight: 700, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>
           {offer.title}
         </div>
         <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, marginTop: 4 }}>
-          See exactly what {offer.label} adds per application before you decide — nothing changes until you confirm.
+          See what {offer.label.toLowerCase()} adds per application. Nothing changes until you confirm.
         </div>
         {showPanel ? (
           <div style={{ marginTop: 12 }}>
@@ -2035,35 +2039,19 @@ export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, 
         ) : (
           <button
             type="button"
+            data-glass="chip"
             onClick={priced.onPreview}
             disabled={previewing}
-            style={{
-              margin: '12px auto 0',
-              width: 'fit-content',
-              minWidth: 220,
-              padding: '0 24px',
-              minHeight: 44,
-              border: 'none',
-              borderRadius: 10,
-              background: ESTIMATE_BUTTON_BG,
-              color: COLORS.white,
-              fontSize: 16,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: previewing ? 'default' : 'pointer',
-              opacity: previewing ? 0.72 : 1,
-            }}
+            style={{ ...quietButton, ...(previewing ? { cursor: 'default', opacity: 0.72 } : null) }}
           >
-            {previewing ? 'Checking your price…' : `See my price with ${offer.label}`}
+            {previewing ? 'Checking your price…' : `See the price with ${offer.label.toLowerCase()}`}
           </button>
         )}
       </section>
     );
   }
   return (
-    <section style={estimateCard({ padding: 16 })}>
+    <section style={estimateCard()}>
       {/* Icon chip removed (owner 2026-07-06) — copy carries the offer. */}
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -2075,33 +2063,20 @@ export function EstimateAddServiceRequestCard({ offer, requestState, onRequest, 
           </div>
           <button
             type="button"
+            data-glass={isReceived ? undefined : 'chip'}
             onClick={onRequest}
             disabled={isSubmitting || isReceived}
             style={{
-              // Centered under the title + body, sized to its label.
-              margin: '12px auto 0',
-              width: 'fit-content',
-              minWidth: 220,
-              padding: '0 24px',
-              minHeight: 44,
-              border: 'none',
-              borderRadius: 10,
-              background: isReceived ? W.green : ESTIMATE_BUTTON_BG,
-              color: COLORS.white,
-              fontSize: 16,
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              cursor: isSubmitting || isReceived ? 'default' : 'pointer',
-              opacity: isSubmitting ? 0.72 : 1,
+              ...quietButton,
+              ...(isReceived ? { background: W.green, borderColor: W.green, color: COLORS.white } : null),
+              ...(isSubmitting || isReceived ? { cursor: 'default' } : null),
+              ...(isSubmitting ? { opacity: 0.72 } : null),
             }}
           >
             {/* No plus glyph on the idle label (owner 2026-07-11) — only the
                 received state keeps its check. */}
             {isReceived ? <Icon name="check" size={17} strokeWidth={2.4} /> : null}
-            {isSubmitting ? 'Sending request...' : isReceived ? 'Request received' : (offer.buttonLabel || `Add ${offer.label}`)}
+            {isSubmitting ? 'Sending request...' : isReceived ? 'Request received' : `Get a price with ${offer.label.toLowerCase()}`}
           </button>
           {isReceived ? (
             <div role="status" style={{
@@ -2673,7 +2648,6 @@ export function PlanTotalSummary({ combined, selectedFrequency = null, preCredit
   if (!Number.isFinite(netMonthly) || netMonthly < 0) return null;
 
   const row = { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline' };
-  const num = { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
   const per = (label) => <span style={{ color: ESTIMATE_MUTED, fontSize: 14, fontWeight: 500 }}> {label}</span>;
   // The derived credit is a MONTHLY slice (subtotal − net below) of a
   // WHOLE-PLAN discount, and this card renders only for multi-service plans
@@ -5327,25 +5301,20 @@ export function AssessmentFirstSection({ assessmentFirst }) {
   );
 }
 
-// Service-related card headlines (owner directive 2026-07-10): every service
-// box leads with copy about ITS service — the generic "Same protection" line
-// only survives as the fallback for unmapped/bundle sections. Pest keeps its
-// original line.
+// Every price card is titled with the service it prices.
 const SERVICE_CARD_HEADLINES = {
-  pest_control: 'Pest Protection by Waves — whatever\u2019s getting inside, it stops here',
-  commercial_pest: 'Commercial Pest Protection by Waves — priced from your property, built for your business',
-  mosquito: 'Mosquito Defense by Waves — evenings outside, mosquito-free',
+  pest_control: 'Pest control',
+  commercial_pest: 'Commercial pest control',
+  mosquito: 'Mosquito control',
   // The misting SYSTEM plan is its own service (owner 2026-10-30, item A): never the barrier line above.
   mosquito_misting: 'Mosquito Misting Service Plan',
-  termite_bait: 'Termite Defense by Waves — protecting the biggest investment you own',
-  lawn_care: 'Lawn Care by Waves — pick the program that fits your turf',
-  tree_shrub: 'Tree & Shrub Care by Waves — ornamental protection through the seasons',
-  foam_recurring: 'Targeted Foam Treatment by Waves — recurring protection at the source',
-  rodent_bait: 'Rodent Defense by Waves — exterior stations monitored on schedule',
-  palm_injection: 'Palm Care by Waves — injection care timed to your palms',
+  termite_bait: 'Termite monitoring',
+  lawn_care: 'Lawn care',
+  tree_shrub: 'Tree & shrub care',
+  foam_recurring: 'Foam treatment',
+  rodent_bait: 'Rodent bait stations',
+  palm_injection: 'Palm injections',
 };
-// A card with one choice does not ask the customer to pick a program.
-const HEADLINES_BY_CHOICES = { 1: { lawn_care: 'Lawn Care by Waves' } };
 
 // One-time work that belongs to a service renders INSIDE that service's box
 // (owner directive 2026-07-10: the Advance Installation lives with Termite
@@ -5408,7 +5377,7 @@ const SPECIALTY_GUIDE_META = {
 const SERVICE_DETAILS_GUIDE_META = {
   ...SPECIALTY_GUIDE_META,
   pest_control: {
-    label: 'Pest Protection',
+    label: 'Pest Control',
     bullets: [
       'Inspects the exterior perimeter and treats eaves, accessible entry points, and harborage zones based on inspection findings, weather, and label directions; interior coverage depends on your selected plan (exterior-only plans can contact the office to add interior visits).',
       'Someone needs to be home or provide access when interior service is scheduled; no need to be home for exterior-only visits.',
@@ -5471,10 +5440,10 @@ function PdfDocIcon() {
 
 // Details-packet action pill — labeled gold CTA button (`DO SIMPLE BUTTON`).
 const DETAILS_ACTION_STYLE = (disabled) => ({
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-  padding: '12px 18px', fontSize: 14, fontWeight: 700,
-  textDecoration: 'none',
-  pointerEvents: disabled ? 'none' : 'auto', opacity: disabled ? 0.6 : 1,
+  minHeight: 44, display: 'inline-flex', alignItems: 'center', gap: 8,
+  fontSize: 16, fontWeight: 600, color: ESTIMATE_TEXT,
+  textDecoration: 'underline', textUnderlineOffset: 3,
+  ...(disabled ? { cursor: 'default', opacity: 0.6 } : null),
 });
 
 // `scope="one_time"` (the one-time breakdown card's lawn row) asks the server
@@ -5513,8 +5482,6 @@ function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview
       ) : null}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
         <a
-          className="gc-section-cta"
-          data-glass-pill=""
           href={pdfHref}
           target={preview ? undefined : '_blank'}
           rel={preview ? undefined : 'noopener noreferrer'}
@@ -5522,7 +5489,7 @@ function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview
           style={{ ...DETAILS_ACTION_STYLE(preview ? false : disabled), ...(preview ? { cursor: 'pointer' } : null) }}
         >
           <PdfDocIcon />
-          <span>Read {meta.label} Guide (PDF)</span>
+          <span>Read the {meta.label.toLowerCase()} guide (PDF)</span>
         </a>
         {preview ? (
           <div style={{ flexBasis: '100%', fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4, fontStyle: 'italic', textAlign: 'center' }}>
@@ -5956,6 +5923,17 @@ export function LawnProgramCalendar({ program }) {
   );
 }
 
+// What sits around the approve button: a pest card's short list above it, and
+// the terms line under it. The list states the return visits and the
+// guarantee, so with it the line only says how to cancel.
+function approveTerms(section, frequency, estimateScope, sectionScope) {
+  const keys = Array.isArray(section.memberKeys) && section.memberKeys.length ? section.memberKeys : [section.key || section.label];
+  const microText = glassCtaMicroForKeys(keys, { scope: estimateScope });
+  if (!frequency || section.key !== 'pest_control' || !glassCopyActive()) return { highlights: [], microText };
+  const highlights = glassPestHighlights(frequency.key, sectionScope);
+  return { highlights, microText: highlights.length > 1 && microText === GLASS_COPY.ctaMicro ? GLASS_COPY.ctaMicroShort : microText };
+}
+
 export function ServiceSection({
   section,
   servicesLength = 1,
@@ -6025,21 +6003,12 @@ export function ServiceSection({
   if (!section) return null;
   const frequencies = Array.isArray(section.frequencies) ? section.frequencies : [];
   const current = frequencies.find((frequency) => frequency.key === selectedFrequencyKey) || frequencies[0] || null;
-  const copy = section.copy || {};
-  // Glass cards restate the per-day figure with a value-anchor comparison
-  // tail (pest keeps its cadence-matched trio; other programs get their
-  // service-matched line). Sections without a glass line — and every
-  // section when glass is off — keep their server-provided wording.
   // Resolved from the section KEY, not isPest: the server's unsplittable
   // multi-service section is keyed 'bundle' with isPest:true whenever pest
-  // is among the services, and that section must keep its server bundle
-  // wording rather than pest value copy (codex rd2).
+  // is among the services, and that section must not take the pest title or terms (codex rd2).
   const sectionSlug = glassServiceSlug(section.key || section.label);
-  const glassDayLines = glassCopyActive() ? glassDayLinesFor(sectionSlug) : null;
-  const priceWording = glassDayLines
-    ? { ...copy.priceWording, dayLineByKey: glassDayLines }
-    : copy.priceWording;
   const showSlider = frequencies.length > 1 && !frozen;
+  const { highlights, microText } = approveTerms(section, showGetServiceCta ? current : null, estimateGuaranteeScope, sectionGuaranteeScope);
   const showAddOns = showAddOnsProp
     && !frozen
     && section.isPest
@@ -6101,8 +6070,7 @@ export function ServiceSection({
           // flow on phones.
           paddingRight: showTierBadge && !compactTierBadge ? 170 : 0,
         }}>
-          {{ ...SERVICE_CARD_HEADLINES, ...HEADLINES_BY_CHOICES[frequencies.length] }[sectionSlug]
-            || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home')}
+          {SERVICE_CARD_HEADLINES[section.key] || SERVICE_CARD_HEADLINES[sectionSlug] || section.label || 'Your plan'}
         </h2>
         {showSlider ? (
           <GlassFrequencyPills
@@ -6200,7 +6168,6 @@ export function ServiceSection({
             monthlyAverageContext={monthlyAverageContext}
             // The misting plan's refill line (null on every other section).
             refill={section.refill || null}
-            wording={priceWording}
             glassSetupBullet={glassSetupBulletEligible}
             // showSavings only governs the struck-through pre-discount anchor
             // next to the member price now — the "You save" line is gone
@@ -6331,6 +6298,12 @@ export function ServiceSection({
             (lead variant above); everything else trails the price block. */}
         {sectionSlug === 'termite_bait' ? null : <SectionOneTimeBlock contribution={oneTimeEmbed} guaranteeScope={sectionGuaranteeScope} />}<WalkthroughPhotosStrip items={walkthroughPhotos} variant="card" />
 
+        {highlights.length ? (
+          <ul data-testid="pest-highlights" style={{ margin: '16px 0 0', paddingLeft: 20, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.6 }}>
+            {highlights.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        ) : null}
+
         {serviceDetailsRequest ? (
           <ServiceDetailsRequestRow
             token={serviceDetailsRequest.token}
@@ -6453,12 +6426,7 @@ export function ServiceSection({
             onPickTime={onPickTime}
             // Synthetic unsplit-bundle sections resolve their terms from the
             // member services; a lone unresolvable key stays terms-neutral.
-            microText={glassCtaMicroForKeys(
-              Array.isArray(section.memberKeys) && section.memberKeys.length
-                ? section.memberKeys
-                : [section.key || section.label],
-              { scope: estimateGuaranteeScope },
-            )}
+            microText={microText}
           />
         ) : null}
       </div>
@@ -10735,7 +10703,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               noGuarantee={pageGuaranteeScope !== 'all'}
             />
           )}
-        {!readOnly && canShowSlotPicker ? <GetServiceTodayCta oneTime slotMeta={glassContent ? selectedSlotMeta : null} onPickTime={promptPickTime} /> : null}
+        {!readOnly && canShowSlotPicker ? <GetServiceTodayCta slotMeta={glassContent ? selectedSlotMeta : null} onPickTime={promptPickTime} /> : null}
         {!readOnly && !glassContent && renderFlags.showOneTimePestAddOns === true ? (
           services
             .filter((section) => section.isPest)

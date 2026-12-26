@@ -11,8 +11,7 @@
  * back to the pre-glass page no longer exists.
  */
 import { useSyncExternalStore } from 'react';
-import { etDateString } from './timezone';
-import { PLAN_TERMS_COPY, copyAllowedInScope } from '@estimate-copy-claims';
+import { copyAllowedInScope } from '@estimate-copy-claims';
 import { classifyTermiteScope, TERMITE_SCOPE } from '@estimate-termite-scope';
 
 // Estimate glass COPY release — category-scoped server-side. NOTE: only the
@@ -81,30 +80,23 @@ export function useCommercialGlassActive() {
 
 // ── Service-agnostic strings ────────────────────────────────────────────────
 export const GLASS_COPY = {
-  ctaMain: 'Approve my plan and schedule',
-  ctaBook: 'Book my first visit',
+  ctaMain: 'Approve and pick a time',
+  // The line under the approve button when it covers a recurring plan. A pest
+  // card already lists the return visits and the guarantee above the button
+  // (glassPestHighlights), so there the line is ctaMicroShort.
   ctaMicro: 'Cancel online anytime · Unlimited free callbacks · Money-back guarantee',
-  askTitle: 'Still deciding? Ask anything — instant answers',
-  askExcerpt: 'Ask about pricing, treatments, scheduling, pets, kids, or what happens after approval — straight answers in seconds.',
-  schedExcerpt: 'Our soonest openings — and if we’re already on your street that day, snag it and skip the line.',
-  appTitle: 'Stop waiting around for service windows — watch your tech drive to your door, live',
-  appExcerpt: 'Where’s the tech? Check your phone. What did we treat? Check your phone. Live GPS, photo reports, alerts you control.',
-  appHouseholdLine: 'One login for the whole household — everyone in the loop, nobody playing messenger.',
-  reviewsTitle: 'See why your neighbors switched to Waves',
-  reviewsExcerpt: 'Real Google reviews — unedited, unfiltered, from people whose backyards look like yours.',
+  ctaMicroShort: 'Cancel online anytime',
   textButton: 'Text us — fast answers',
-  setupWaivedNote: 'Pay the year up front and we waive it — instantly.',
+  setupWaivedNote: 'Pay the year up front and we waive it.',
   // Title must hold for ANY plan size (owner 2026-07-10: "both services"
-  // made no sense on a 3-service plan) — the discount applies plan-wide.
-  lawnOfferTitle: 'Add Lawn Care — save on every service',
+  // made no sense on a 3-service plan).
+  lawnOfferTitle: 'Add lawn care',
   // The Silver/10% mechanics are only true when lawn would be the SECOND
   // service; a pest + mosquito/tree/termite plan is already past Silver, so
   // multi-service estimates get the tier-agnostic body instead of a wrong
   // percentage claim.
-  lawnOfferBody: 'Bundling bumps you up to WaveGuard Silver: 10% off your pest control AND your lawn care, on every visit.',
-  lawnOfferBodyMulti: 'Bundling lawn care bumps your whole plan to the next WaveGuard tier — a bigger discount on every service, every visit.',
-  lawnOfferButton: 'Add Lawn Care — unlock 10% off',
-  lawnOfferButtonMulti: 'Add Lawn Care — unlock the next tier',
+  lawnOfferBody: 'Bundling bumps you up to WaveGuard Silver: 10% off your pest control and your lawn care, on every visit.',
+  lawnOfferBodyMulti: 'Bundling lawn care bumps your whole plan to the next WaveGuard tier: a bigger discount on every service, every visit.',
 };
 
 // Footer city line — GBP profiles (g.page short links from
@@ -667,6 +659,20 @@ export function glassPestInclusions(visitsPerYear, includeSetupBullet = false) {
   return bullets;
 }
 
+const PEST_CADENCE_WORDS = { quarterly: 'every quarter', bi_monthly: 'every two months', monthly: 'every month' };
+
+// What a recurring pest plan includes, in three lines above the approve
+// button. Same facts as the full list above: outside every visit, inside on
+// the first visit and then whenever the customer asks. Return visits and the
+// guarantee are recurring plan terms: they need the full guarantee scope.
+export function glassPestHighlights(cadenceKey, scope = 'all') {
+  const every = PEST_CADENCE_WORDS[cadenceKey] || 'every visit';
+  const treatment = `Outside treatment ${every}, inside whenever you ask`;
+  return scope === 'all'
+    ? [treatment, 'Free return visits if pests come back', 'Money-back guarantee']
+    : [treatment];
+}
+
 // ── Technical offer stacks (non-pest rows) ──────────────────────────────────
 // Commercial interior bullet + its exterior-only replacement: with the
 // selector set to exterior-only, "available on every visit" would contradict
@@ -800,45 +806,6 @@ export function withTreeShrubPalmBullet(items, palmCount) {
   return [...items, bullet];
 }
 
-// ── Per-day value line ──────────────────────────────────────────────────────
-// Recomputed per billing cadence with a cadence-matched comparison tail
-// (price × periods / 365 — PriceCard's existing dayPrice math already yields
-// exactly this, so only the wording changes).
-export const GLASS_DAY_LINES = {
-  quarterly: 'That’s about {amount}/day — less than a gas-station drink for year-round protection.',
-  bi_monthly: 'That’s about {amount}/day — less than your morning coffee for year-round protection.',
-  monthly: 'That’s about {amount}/day — a rounding error on the grocery bill, for always-on protection.',
-};
-
-// Per-day lines for the other recurring programs — one line per service (the
-// comparison anchors the value, so it's service-matched rather than
-// cadence-matched like pest). Keys mirror PriceCard's serviceKey() slugs;
-// each value fans out to every billing cadence PriceCard can render.
-const GLASS_SERVICE_DAY_LINES = {
-  lawn_care: 'That’s about {amount}/day — a fraction of what re-sodding costs, for turf that’s handled all year.',
-  mosquito: 'That’s about {amount}/day — less than a can of repellent, for a backyard you actually get to use.',
-  tree_shrub: 'That’s about {amount}/day — less than replacing one dead shrub, to keep the whole landscape thriving.',
-  termite_bait: 'That’s about {amount}/day — pennies next to what termite damage costs to repair, for protection that never clocks out.',
-  palm_injection: 'That’s about {amount}/day — less than one replacement palm, to keep the ones you have healthy.',
-  rodent_bait: 'That’s about {amount}/day for round-the-clock rodent monitoring.',
-  foam_recurring: 'That’s about {amount}/day for targeted termite treatment that keeps the pressure down.',
-  // Commercial pest (slug active once commercial glass is released): the
-  // residential fallback said "home protection" on a business property.
-  commercial_pest: 'That’s about {amount}/day for always-on protection for your business.',
-};
-
-const DAY_LINE_CADENCE_KEYS = ['quarterly', 'bi_monthly', 'monthly'];
-
-// Day-line pack for a price section. Pest keeps its cadence-matched trio;
-// other services expand their single line across the cadence keys; unknown
-// keys return null so PriceCard falls back to the server-provided wording.
-export function glassDayLinesFor(sectionServiceKey) {
-  if (sectionServiceKey === 'pest_control') return GLASS_DAY_LINES;
-  const line = GLASS_SERVICE_DAY_LINES[sectionServiceKey];
-  if (!line) return null;
-  return Object.fromEntries(DAY_LINE_CADENCE_KEYS.map((key) => [key, line]));
-}
-
 // ── Tier display ────────────────────────────────────────────────────────────
 // Every tier shows its real name. Recurring pest control (quarterly /
 // bi-monthly / monthly) IS the WaveGuard Bronze plan — that's the product's
@@ -849,29 +816,6 @@ export function glassDayLinesFor(sectionServiceKey) {
 export function glassTierDisplay(tierLabel) {
   const raw = String(tierLabel || '').replace(/^WaveGuard\s+/i, '');
   return raw.toLowerCase() === 'bronze' ? 'Bronze' : tierLabel;
-}
-
-// ── Scheduler header qualifier ──────────────────────────────────────────────
-// "Lock in your spot — openings as soon as {today|tomorrow|this week}" from
-// the REAL first open slot (plan directive: dynamic, never a static claim).
-// Returns null when there are no slots to make the claim from.
-// Slot dates are ET wall-clock (lib/timezone.js: scheduling is ET, never
-// browser-local), so "today" is measured against the ET calendar — a
-// customer browsing from another timezone still sees the right label.
-export function glassSchedQualifier(firstSlotYmd) {
-  if (!firstSlotYmd) return null;
-  const slotUtc = Date.parse(`${firstSlotYmd}T12:00:00Z`);
-  const todayUtc = Date.parse(`${etDateString()}T12:00:00Z`);
-  if (Number.isNaN(slotUtc) || Number.isNaN(todayUtc)) return null;
-  const days = Math.round((slotUtc - todayUtc) / 86400000);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'tomorrow';
-  if (days <= 7) return 'this week';
-  return null;
-}
-
-export function glassSchedTitle(qualifier) {
-  return qualifier ? `Lock in your spot — openings as soon as ${qualifier}` : null;
 }
 
 // ── Slot-search summary rewrite ─────────────────────────────────────────────

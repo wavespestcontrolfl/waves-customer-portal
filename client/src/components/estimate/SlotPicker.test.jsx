@@ -158,7 +158,7 @@ describe('SlotPicker', () => {
     );
 
     const firstSlot = await screen.findByText('Monday, June 1');
-    const heading = screen.getByText('Search by date or time \u2014 no calling, no hold music, no back-and-forth');
+    const heading = screen.getByRole('heading', { name: 'Pick your first visit' });
     const finderLabel = screen.getByText(/pick one that works for you/i);
 
     // Order: heading → picker (day title) → date finder (same order as /book).

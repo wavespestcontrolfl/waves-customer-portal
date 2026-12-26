@@ -8,15 +8,12 @@ import {
   glassCopyActive,
   glassCtaMicroFor,
   glassCtaMicroForKeys,
-  glassDayLinesFor,
   glassEstimateCopyFor,
   glassOneTimeHeroOverlay,
   glassPackWithOneTimeHero,
   glassPestInclusions,
   glassRewriteSlotSummary,
   glassRowInclusions,
-  glassSchedQualifier,
-  glassSchedTitle,
   glassServiceSlug,
   glassTierDisplay,
   setCommercialGlass,
@@ -24,7 +21,6 @@ import {
   treeShrubPalmBulletText,
   withTreeShrubPalmBullet,
   GLASS_COPY,
-  GLASS_DAY_LINES,
 } from './estimate-glass-copy';
 
 const setSearch = (search) => {
@@ -391,18 +387,6 @@ describe('glassCtaMicroForKeys', () => {
   });
 });
 
-describe('glassDayLinesFor', () => {
-  it('keeps the cadence-matched trio for pest and gives other programs a service-matched line', () => {
-    expect(glassDayLinesFor('pest_control')).toBe(GLASS_DAY_LINES);
-    const lawn = glassDayLinesFor('lawn_care');
-    expect(lawn.quarterly).toContain('{amount}');
-    expect(lawn.monthly).toBe(lawn.quarterly);
-    expect(glassDayLinesFor('termite_bait').monthly).toMatch(/termite/i);
-    // Unknown sections keep the server-provided wording.
-    expect(glassDayLinesFor('wdo_inspection')).toBeNull();
-  });
-});
-
 describe('glassRowInclusions', () => {
   it('routes pest rows through the visit-count-aware pest stack', () => {
     expect(glassRowInclusions('pest_control', 6)[1]).toMatch(/^Protected 6× a year/);
@@ -439,7 +423,6 @@ describe('glassServiceSlug', () => {
     // (codex P2: a lawn+mosquito bundle was getting pest day lines).
     expect(glassServiceSlug('bundle')).toBe(null);
     expect(glassServiceSlug('')).toBe(null);
-    expect(glassDayLinesFor(glassServiceSlug('bundle'))).toBe(null);
   });
 });
 
@@ -464,22 +447,6 @@ describe('glassPestInclusions', () => {
     const withSetup = glassPestInclusions(4, true);
     expect(withSetup).toHaveLength(7);
     expect(withSetup[6]).toMatch(/^\$99 setup disappears/);
-  });
-});
-
-describe('glassSchedQualifier', () => {
-  it('maps the first slot date to today / tomorrow / this week on the ET calendar', () => {
-    vi.useFakeTimers();
-    // 15:00Z = 11:00 ET → the ET date is 2026-07-05 whatever the machine TZ.
-    vi.setSystemTime(new Date('2026-07-05T15:00:00Z'));
-    expect(glassSchedQualifier('2026-07-05')).toBe('today');
-    expect(glassSchedQualifier('2026-07-06')).toBe('tomorrow');
-    expect(glassSchedQualifier('2026-07-10')).toBe('this week');
-    // Beyond a week (or no slot) → no claim, caller falls back.
-    expect(glassSchedQualifier('2026-07-20')).toBe(null);
-    expect(glassSchedQualifier(null)).toBe(null);
-    expect(glassSchedTitle(null)).toBe(null);
-    expect(glassSchedTitle('today')).toBe('Lock in your spot — openings as soon as today');
   });
 });
 
@@ -749,11 +716,6 @@ describe('the mosquito misting system plan is its own service (owner wording 202
     ]);
     expect(glassRowInclusions('mosquito', 12).join(' ')).toContain('Barrier treatment');
     expect(stack.join(' ')).not.toMatch(/barrier|fog-and-go/i);
-  });
-
-  it('has no per-day comparison line (the barrier "can of repellent" line does not describe a system)', () => {
-    expect(glassDayLinesFor('mosquito_misting')).toBeNull();
-    expect(glassDayLinesFor('mosquito')).not.toBeNull();
   });
 
   it('states first-visit-then-on-request interior scope on pest and keeps plant-health / palm guarantees accurate', () => {
