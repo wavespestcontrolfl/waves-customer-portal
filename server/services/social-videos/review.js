@@ -1,0 +1,157 @@
+'use strict';
+// The office's side of social videos (GATE_SOCIAL_VIDEOS): what is waiting, and Post, Retry and Reject.
+//
+// Posting happens only here and only when a person asks. A site is asked at most once for each ask: its row in
+// social_video_posts is claimed first, and an ask whose outcome we never learned becomes `unsure`, never a silent
+// second post. A video stays `posting` until it is on every site picked, or the office is done with it.
+const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+const db = require('../../models/db');
+const config = require('../../config');
+const logger = require('../logger');
+const social = require('../social-media');
+const { judgeSocialCopy } = require('../social-compliance-judge');
+const { ClipError } = require('./clips');
+const { runEdits } = require('./edit');
+
+// A link is signed as of the last half hour, so it stays the same for the list's refreshes (a new one restarts a video
+// being watched) and works for at least another half hour.
+const LINK_SECONDS = 60 * 60;
+const HALF_HOUR = 30 * 60 * 1000;
+// Longer than any site takes: an ask still open after this died with its server.
+const STALE = '15 minutes';
+
+const SITES = {
+  instagram: (caption, url) => social.postToInstagramReel(caption, url),
+  facebook: (caption, url) => social.postToFacebookVideo(caption, null, url),
+};
+
+// None while posting is paused, switched off or in dry run, as for every other post.
+async function openSites() {
+  if (social.SOCIAL_FLAGS.dryRun) return [];
+  const sites = Object.keys(SITES);
+  const ready = await Promise.all(sites.map((site) => social.assertSocialPublishingReady(site)));
+  return sites.filter((_, i) => ready[i].ready);
+}
+
+const s3 = new S3Client({
+  region: config.s3?.region,
+  credentials: config.s3?.accessKeyId ? { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } : undefined,
+});
+const linkTo = (key) => (key ? getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }), {
+  expiresIn: LINK_SECONDS, signingDate: new Date(Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR),
+}) : null);
+
+const markLost = (knex) => knex('social_video_posts').where({ status: 'posting' })
+  .whereRaw('updated_at < now() - ?::interval', [STALE]).update({ status: 'unsure', updated_at: knex.fn.now() });
+
+// A video on every site asked is done.
+const closeDone = (knex) => knex('social_videos').where({ status: 'posting' })
+  .whereNotExists(knex('social_video_posts').where('social_video_id', knex.ref('social_videos.id')).whereNot({ status: 'posted' }).select('id'))
+  .update({ status: 'posted', updated_at: knex.fn.now() });
+
+async function waiting(knex = db) {
+  await markLost(knex);
+  await closeDone(knex);
+  // A clip whose edit died with its server is taken up again when the office looks.
+  runEdits(knex);
+  const rows = await knex('social_videos as video').leftJoin('technicians as tech', 'tech.id', 'video.technician_id')
+    .where((q) => q.whereIn('video.status', ['held', 'ready', 'failed', 'posting'])
+      .orWhere((blur) => blur.whereIn('video.status', ['queued', 'editing']).whereRaw("video.blurs <> '[]'::jsonb")))
+    .orderBy('video.created_at')
+    .select('video.id', 'video.status', 'video.caption', 'video.problems', 'video.video_key', 'video.poster_key', 'tech.name as technician');
+  const posts = await knex('social_video_posts').whereIn('social_video_id', rows.map((row) => row.id)).select('social_video_id', 'platform', 'status');
+  const videos = await Promise.all(rows.map(async ({ video_key: video, poster_key: poster, ...row }) => ({
+    ...row,
+    video: await linkTo(video),
+    poster: await linkTo(poster),
+    posts: posts.filter((post) => post.social_video_id === row.id).map(({ platform, status }) => ({ platform, status })),
+  })));
+  return { videos, platforms: await openSites() };
+}
+
+async function checkAsk({ platforms, caption }) {
+  const open = await openSites();
+  if (!Array.isArray(platforms) || !platforms.length || !platforms.every((site) => open.includes(site))) throw new ClipError(400, 'Pick where to post.');
+  if (typeof caption !== 'string' || !caption.trim()) throw new ClipError(400, 'Write a caption.');
+  const { issues } = social.validateContent(caption, platforms.includes('facebook') ? 'facebook' : 'instagram');
+  if (issues.length) throw new ClipError(400, issues[0]);
+  const verdict = await judgeSocialCopy(caption);
+  if (verdict.ok && !verdict.compliant) throw new ClipError(400, verdict.violations[0] || 'This caption makes a claim.');
+}
+
+// The sites this ask may post to, claimed. A site that has the video, or is being asked now, is refused.
+const claim = (id, { platforms, caption }, knex) => knex.transaction(async (trx) => {
+  const video = await trx('social_videos').where({ id }).whereIn('status', ['ready', 'posting']).forUpdate().first('id', 'video_key', 'headline');
+  if (!video) throw new ClipError(409, 'This video is not ready to post.');
+  const rows = await trx('social_video_posts').insert([...new Set(platforms)].map((platform) => ({ social_video_id: id, platform })))
+    .onConflict(['social_video_id', 'platform']).merge({ status: 'posting', updated_at: trx.fn.now() })
+    .whereIn('social_video_posts.status', ['failed', 'unsure']).returning(['id', 'platform']);
+  if (rows.length !== new Set(platforms).size) throw new ClipError(409, 'This video is already posted there.');
+  await trx('social_videos').where({ id }).update({ status: 'posting', caption: caption.trim(), updated_at: trx.fn.now() });
+  return { video, rows };
+});
+
+// The site answered and said no (a 4xx), or Instagram never got as far as publishing. Anything else may have posted.
+const saidNo = (message) => /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
+
+// One history entry a video, saved with the site's answer: a server that stops can not leave one without the other.
+async function addToHistory({ video, caption, answer }, trx) {
+  const entry = { source_type: 'social_video', source_guid: `social-video:${video.id}` };
+  const site = JSON.stringify([answer]);
+  const added = await trx('social_media_posts').where(entry).update({ platforms_posted: trx.raw('platforms_posted || ?::jsonb', [site]) });
+  if (added) return;
+  await trx('social_media_posts').insert({
+    ...entry, title: video.headline || 'Social video', description: caption, platforms_posted: site, status: 'published', published_at: trx.fn.now(),
+  });
+}
+
+async function askSite({ id, platform }, { video, url, caption }, knex) {
+  let answer;
+  let change;
+  try {
+    answer = await SITES[platform](caption, url);
+    change = { status: 'posted', post_id: answer.postId };
+  } catch (err) {
+    logger.error(`[social-videos] ${platform} post failed: ${err.message}`);
+    change = { status: saidNo(err.message) ? 'failed' : 'unsure' };
+  }
+  await knex.transaction(async (trx) => {
+    // The video first, as claim and reject lock it: two sites answering together take turns.
+    await trx('social_videos').where({ id: video.id }).forUpdate().first('id');
+    await trx('social_video_posts').where({ id }).update({ ...change, updated_at: trx.fn.now() });
+    if (answer) await addToHistory({ video, caption, answer }, trx);
+  });
+}
+
+// Answers once the sites are claimed; `sent` settles when every site has answered (Instagram takes a minute or two).
+async function post(id, ask, knex = db) {
+  await checkAsk(ask);
+  const { video, rows } = await claim(id, ask, knex);
+  const caption = ask.caption.trim();
+  const sent = (async () => {
+    const url = await linkTo(video.video_key);
+    await Promise.all(rows.map((row) => askSite(row, { video, url, caption }, knex)));
+    await closeDone(knex);
+  })().catch((err) => logger.error(`[social-videos] posting ${id} did not finish: ${err.message}`));
+  return { sent };
+}
+
+// A video that was not made goes through again. A held one does not: what was found in it stands.
+async function retry(id, knex = db) {
+  const again = await knex('social_videos').where({ id, status: 'failed' })
+    .update({ status: 'queued', attempts: 0, problems: '[]', updated_at: knex.fn.now() });
+  if (!again) throw new ClipError(409, 'This video is not waiting.');
+  runEdits(knex);
+}
+
+// Off the office's list. One that is already on a site is done, not rejected: its visit keeps its clip.
+const reject = (id, knex = db) => knex.transaction(async (trx) => {
+  const video = await trx('social_videos').where({ id }).whereIn('status', ['held', 'ready', 'failed', 'posting']).forUpdate().first('id');
+  const posts = await trx('social_video_posts').where({ social_video_id: id }).pluck('status');
+  if (!video || posts.includes('posting')) throw new ClipError(409, 'This video is posting.');
+  const up = posts.some((status) => status !== 'failed');
+  await trx('social_videos').where({ id }).update({ status: up ? 'posted' : 'rejected', updated_at: trx.fn.now() });
+});
+
+module.exports = { waiting, post, retry, reject };
