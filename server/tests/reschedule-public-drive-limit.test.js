@@ -211,6 +211,12 @@ describe('the search', () => {
     expect(mockBuild).toHaveBeenCalledTimes(2);
   });
 
+  test('a visit with no map pin gets no second build while its lookup is not memoized (each one is billed)', async () => {
+    Object.assign(svc, { latitude: null, longitude: null, address_line1: '1 Sample St', city: 'Sarasota', state: 'FL', zip: '34236' });
+    expect(offered(await search(FAR))).toEqual([`${FAR} 16:00`]);
+    expect(mockBuild).toHaveBeenCalledTimes(1);
+  });
+
   test('a failed whole-range build keeps the search answer', async () => {
     mockBuild.mockImplementationOnce(async (args) => finder(args)).mockRejectedValueOnce(new Error('router down'));
     expect(offered(await search(FAR))).toEqual([`${FAR} 16:00`]);

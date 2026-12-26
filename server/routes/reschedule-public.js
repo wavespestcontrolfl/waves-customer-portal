@@ -296,12 +296,12 @@ function driveLimitCovers(svc, elig) {
 // The whole booking range that decides the drive limit for a search, as GET lists it. The late-move limit's own
 // full build is reused; otherwise one is built, only when the search found a far time. Null = nothing to decide, or
 // the build failed: the limit saves drive time and is no promise, so the search then keeps its times. The second
-// build buys nothing: the pin lookup is memoized (GATE_RESCHEDULE_CAP_ALL), the forecast is cached, and road lookups
-// belong to full capacity mode only.
+// build buys no second pin lookup: the visit has a pin, or the lookup is memoized (GATE_RESCHEDULE_CAP_ALL).
 async function driveLimitRange(svc, elig, { limit, fullRange, shown, range, config }) {
   if (!driveLimitCovers(svc, elig)) return null;
   if (fullRange) return applyMoveLimit(limit, fullRange, fullRange, range).availability;
-  if (!driveLimit.hasFarTime(shown)) return null;
+  const pinned = visitHasPin({ lat: svc.latitude, lng: svc.longitude }) || moveLimits.moveCapAllEnabled();
+  if (!pinned || !driveLimit.hasFarTime(shown)) return null;
   try {
     return await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
   } catch (err) {

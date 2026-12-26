@@ -75,8 +75,8 @@ function withoutFarTimes(availability) {
 
 // `whole` is the full booking range the page offers and decides the limit;
 // `shown` is the list being returned (the same list, or a search's narrower
-// one). When the limit hides everything a search found, the closer days come
-// back in its place (`replaced`).
+// one). When the limit hides everything a search found, the page's own list
+// comes back in its place (`replaced`).
 function applyDriveLimit(whole, shown) {
   if (!shown || !hasFarTime(shown) || !driveLimitApplies(whole)) return { availability: shown, replaced: false };
   const kept = withoutFarTimes(shown);

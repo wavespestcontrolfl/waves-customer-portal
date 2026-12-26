@@ -1426,7 +1426,8 @@ customer's plan visit (boosters included), `GET /api/public/reschedule/:token`, 
 minutes to a day that already has visits, while at least 3 closer days stay open. A closer day has visits and a time at 30
 minutes or less that is not forecast wet. Days with no visits yet stay, and so do times whose drive cannot be measured (a neighbour has no map pin). The limit is decided on the whole booking range
 after the late-move limit, so the two never empty the list, and `moveLimit.noTimeSoon` reads the times left. A search whose
-times are all hidden answers with the closer days of the whole range in `availability` (outside its own `window`) and says so in `summary`. No payload key
+times are all hidden answers with the page's own whole-range list in `availability` (its far times left out, days outside the search's
+`window`) and says so in `summary`. The limit has no floor for the next 7 days: when it hides the last one, `moveLimit.noTimeSoon` is true. No payload key
 is added. The commit does not apply it: a hidden time already on the customer's screen still books. Free callbacks, included follow-ups, missed visits, visits
 waiting for the customer's pick and one-time visits keep every time, as do the texting AI, voice and re-service callers of
 `buildAvailabilityForService`.
