@@ -299,10 +299,13 @@ function readDayAndTime(fields, words, now) {
   const clock = Words.timesIn(day.rest);
   if (day.unsupported || clock.unsupported) return bar('day_or_time_not_read');
   // "New Year's Eve, December 31": one day, said twice in a row.
-  const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && !folded.slice(all[i - 1].end, d.index).trim()));
+  const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && (fields.action === 'my_schedule' || !folded.slice(all[i - 1].end, d.index).trim())));
   // The model may put "March 22" in the year that is over; the words say no year, and code read the next one.
   const comingYear = (date) => (date && date < etDateString(now) && said.flatMap((d) => d.readings).find((read) => read.slice(4) === date.slice(4))) || date;
-  const days = matchValues({ said, current: comingYear(fields.current_day), wanted: comingYear(fields.day), folded, format: longDay, what: 'day' });
+  // "Bump her Tuesday visit to Monday": the model gave only the new day; the first one names the visit.
+  const namesTheVisit = fields.action === 'move_visit' && !fields.current_day && fields.day && said.length === 2 && said[0].readings.length
+    && new RegExp(`^ (?:(?!to |for |on |until )[a-z]+ ){0,2}${VISIT}\\b`).test(folded.slice(said[0].end));
+  const days = matchValues({ said, current: namesTheVisit ? said[0].readings[0] : comingYear(fields.current_day), wanted: comingYear(fields.day), folded, format: longDay, what: 'day' });
   if (days.kind) return days;
   const times = matchValues({ said: clock.times, current: fields.current_time, wanted: fields.time, folded: day.rest, format: clockText, what: 'time' });
   if (times.kind) return times;
@@ -429,6 +432,7 @@ const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.pers
 const A_NUMBER = `(?:\\d+|an?|few|couple(?: of)?|half|${Words.NUMBER_WORDS.join('|')})`;
 const A_WHILE = `(?:(?:about|maybe|like|another|only|just) )*${A_NUMBER}(?:[- ]${A_NUMBER})? (?:minutes?|mins?|hours?)`;
 const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! (?:of|from))`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
+  `(?:^|[,.]|\\band) ?${A_WHILE} (?:out|away)\\b(?! (?:of|from))`, `\\b(?:i|we)['’](?:m|re|ll) (?:be )?(?:pulling|heading|rolling|coming|driving|swinging|stopping|getting|arriving|leaving)(?: \\w+){0,5} (?:in|within) ${A_WHILE}\\b`,
   `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
   '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
 const needsTheLabel = (message) => customerCopyViolations(message.replace(NOT_THE_LABEL, ' ')).length > 0 || replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');

@@ -28,7 +28,7 @@ const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
 const LEADS_IN = new Set('i you can could need want'.split(' '));
 const VERB = new Set('text texted send message sms tell let shoot drop give fire add put stick jot log make save keep leave write take'.split(' '));
 const PERSON = new Set(['her', 'him', 'them', 'customer', 'guy', 'lady']);
-const TO_THE_MESSAGE = new Set('that to saying say says and tell text texted send message sms note let her him them know please a quick needs gets heads up um uh so hey ok okay by over via as from me for this the following my screen on onto under with through at in profile account record file'.split(' '));
+const TO_THE_MESSAGE = new Set('that to saying say says real fast and tell text texted send message sms note let her him them know please a quick needs gets heads up um uh so hey ok okay by over via as from me for this the following my screen on onto under with through at in profile account record file'.split(' '));
 // Around the request these change what he wants: a condition, a time, a second request, words still to be written, somebody else too.
 const CHANGES_IT = new Set(`if unless when once after before until till later tonight morning afternoon evening tomorrow today noon oclock then also but not dont never
   ask remind write draft schedule email call cancel move reschedule book order change both all everyone everybody every each other another too except instead something anything whatever read delete`.split(/\s+/));

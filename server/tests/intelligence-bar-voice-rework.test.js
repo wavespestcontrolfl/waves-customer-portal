@@ -98,4 +98,15 @@ describe('a fresh set, 2026-12-26', () => {
     expect(a.kind).toBe('ask');
     expect(a.people).toEqual(b.people);
   });
+  test('the day before "visit" names the visit, also when the model gave only the new day', async () => {
+    const heard = { action: 'move_visit', person: 'Jane Doe', day: '2026-12-28', time: '13:30' };
+    expect((await check("bump Jane Doe's Tuesday visit over to Monday December 28 at 1:30 PM", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest', new_date: '2026-12-28', new_time_window: '1:30 PM' });
+    expect((await check('move Jane Doe Tuesday or Monday December 28 at 1:30 PM', heard)).kind).not.toBe('action');
+  });
+  test('how far out he is needs no label; how long to stay off the lawn does', async () => {
+    const text = (words, message) => check(words, { action: 'text_customer', person: 'Tom Nguyen', message });
+    expect((await text('Quick text for Tom Nguyen, heading over now and about ten minutes out', 'heading over now and about ten minutes out')).kind).toBe('action');
+    expect((await text('text Tom Nguyen the lawn needs about thirty minutes to dry', 'the lawn needs about thirty minutes to dry')).reason).toBe('label_facts_first');
+    expect((await text('text Tom Nguyen keep the dogs off the grass for thirty minutes', 'keep the dogs off the grass for thirty minutes')).reason).toBe('label_facts_first');
+  });
 });
