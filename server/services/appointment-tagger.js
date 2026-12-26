@@ -91,7 +91,8 @@ class AppointmentTagger {
   // welcome post-commit. The welcome's history checks are scoped to rows
   // created before the triggering booking, which is only meaningful for a
   // just-inserted row. Prep flows carry their own dedupe and always run.
-  async onServiceScheduled(scheduledServiceId, { suppressWelcome = false } = {}) {
+  // opts.suppressPrep skips the prep guide text and emails (a technician's own booking: the owner approved only the reminders).
+  async onServiceScheduled(scheduledServiceId, { suppressWelcome = false, suppressPrep } = {}) {
     const service = await db('scheduled_services')
       .where('scheduled_services.id', scheduledServiceId)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -122,12 +123,13 @@ class AppointmentTagger {
       logger.warn(`[appointment-tagger] booking pre-draft hook unavailable: ${predraftErr.message}`);
     }
 
+    const prep = (pestType) => suppressPrep || this.triggerPestPrep(service, pestType);
     try {
       switch (type.tag) {
         case 'wdo_inspection': await this.triggerWDOPrep(service); break;
-        case 'german_roach': case 'cockroach': await this.triggerPestPrep(service, 'cockroach'); break;
-        case 'bed_bug': await this.triggerPestPrep(service, isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug'); break;
-        case 'flea': await this.triggerPestPrep(service, 'flea'); break;
+        case 'german_roach': case 'cockroach': await prep('cockroach'); break;
+        case 'bed_bug': await prep(isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug'); break;
+        case 'flea': await prep('flea'); break;
       }
     } catch (err) {
       logger.error('[appointment-tagger] Appointment automation failed', {

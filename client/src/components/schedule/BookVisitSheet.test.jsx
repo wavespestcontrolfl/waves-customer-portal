@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
-vi.mock('./useBestTimes', () => ({ useBestTimes: () => ({ availability: null }) }));
+const useBestTimes = vi.hoisted(() => vi.fn(() => ({ availability: null })));
+vi.mock('./useBestTimes', () => ({ useBestTimes }));
 vi.mock('./useSlotConflicts', () => ({ useSlotConflicts: () => ({ conflicts: [], shiftWarning: null }) }));
 import BookVisitSheet from './BookVisitSheet';
 
@@ -56,4 +57,16 @@ it('keeps what was entered when it is refused, and reads the price again', async
   expect(await screen.findByText('The price changed. Check it and book again.')).toBeInTheDocument();
   await waitFor(() => expect(reads()).toBe(before + 1));
   expect(screen.getByLabelText('Service')).toHaveValue('s1');
+});
+
+it.each([
+  ['the home it will book at', { propertyId: 'p2', lat: 27.4, lng: -82.5 }, true],
+  ["the customer's own address when there is one home", {}, true],
+  ['nowhere when that home has no map point', { propertyId: 'p2', lat: null, lng: null }, false],
+])('looks for open times from %s', async (_name, place, enabled) => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith('/services-dropdown') ? SERVICES : { price: 0, place }));
+  render(<BookVisitSheet service={STOP} onClose={() => {}} />);
+  expect(useBestTimes.mock.lastCall[0].enabled).toBe(false);
+  await screen.findByText('$0');
+  expect(useBestTimes.mock.lastCall[0]).toMatchObject({ customerId: 'c1', ...place, enabled });
 });

@@ -82,7 +82,7 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
   const made = () => trx('scheduled_services').where({ customer_id: customerId }).whereNot({ id: stop.id });
 
   test('books one visit for themselves at the listed price, and nothing is sent or billed', async () => {
-    expect(await call('GET', null, { query: `?serviceId=${service.id}` })).toEqual({ status: 200, body: { price: 125 } });
+    expect(await call('GET', null, { query: `?serviceId=${service.id}` })).toEqual({ status: 200, body: { price: 125, place: {} } });
     expect(await call('POST', ask())).toMatchObject({ status: 201 });
     const [row, ...more] = await made();
     expect(more).toEqual([]);
@@ -135,6 +135,46 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     expect((await call('POST', { ...ask(), date: etDateString(addETDays(new Date(), 10)) }, { id: quoted.id })).status).toBe(201);
     const rows = (await made()).filter(({ status }) => status !== 'completed');
     expect(rows.map((row) => [row.property_id, row.service_address_line1])).toEqual([[rental.id, '22 Rental Ave'], [rental.id, '22 Rental Ave']]);
+  });
+
+  test('books the same service at both homes on one day, and prices each from its own place', async () => {
+    const main = await home('1 Main St', true);
+    const rental = await home('22 Rental Ave', false);
+    await trx('customer_properties').where({ id: rental.id }).update({ latitude: 27.4, longitude: -82.5 });
+    const atRental = await visit({ property_id: rental.id });
+    const { body } = await call('GET', null, { id: atRental.id, query: `?serviceId=${service.id}` });
+    expect(body.place.propertyId).toBe(rental.id);
+    expect([Number(body.place.lat), Number(body.place.lng)]).toEqual([27.4, -82.5]);
+    await trx('scheduled_services').where({ id: stop.id }).update({ property_id: main.id });
+    expect((await call('POST', ask())).status).toBe(201);
+    expect((await call('POST', { ...ask(), start: '14:00' }, { id: atRental.id })).status).toBe(201);
+    expect((await call('POST', { ...ask(), start: '15:00' }, { id: atRental.id })).status).toBe(409);
+  });
+
+  test('refuses when the office moves the stop to someone else while it books', async () => {
+    const other = await technician();
+    const { bookNextVisit } = require('../services/tech-book-visit');
+    const req = { params: { id: stop.id }, body: ask(), technicianId: mockStaff.id, techRole: 'technician' };
+    const create = async () => {
+      await trx('scheduled_services').where({ id: stop.id }).update({ technician_id: other.id });
+      await req.assertNotBooked(trx);
+    };
+    await expect(bookNextVisit(req, { on: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('a first flea, roach or bed bug visit sends no prep text or email', async () => {
+    const tagger = require('../services/appointment-tagger');
+    const prep = jest.spyOn(tagger, 'triggerPestPrep').mockResolvedValue();
+    const scheduled = jest.spyOn(tagger, 'onServiceScheduled');
+    await trx('services').where({ id: service.id }).update({ name: 'Flea Treatment' });
+    expect((await call('POST', ask())).status).toBe(201);
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    const [row] = await made();
+    expect(scheduled).toHaveBeenCalledWith(row.id, expect.anything());
+    expect((await trx('scheduled_services').where({ id: row.id }).first()).appointment_type).toBe('flea');
+    expect(prep).not.toHaveBeenCalled();
+    prep.mockRestore();
+    scheduled.mockRestore();
   });
 
   test('refuses a stop at an address that is not a saved home', async () => {

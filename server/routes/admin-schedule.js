@@ -11833,7 +11833,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Trigger appointment type automations
         try {
           const AppointmentTagger = require('../services/appointment-tagger');
-          await AppointmentTagger.onServiceScheduled(svc.id);
+          await AppointmentTagger.onServiceScheduled(svc.id, req.taggerOptions);
         } catch (e) { logger.error(`Appointment tagger failed: ${e.message}`); }
 
         try {

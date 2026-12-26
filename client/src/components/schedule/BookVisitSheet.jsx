@@ -31,26 +31,29 @@ function useServices(stop) {
   return { services, serviceId, setServiceId, service: services.find(({ id }) => id === serviceId), error };
 }
 
-// The server's price for this customer. undefined until it answers, null when the service has none.
+// The server's price for this customer (undefined until it answers, null when the service has none), and the home the visit
+// will be at, which does not change with the service.
 function usePrice(path, serviceId, asked) {
   const [answer, setAnswer] = useState({});
   useEffect(() => {
     if (!serviceId) return undefined;
     let left = false;
     adminFetch(`${path}?serviceId=${encodeURIComponent(serviceId)}`)
-      .then(({ price }) => { if (!left) setAnswer({ serviceId, price }); })
-      .catch((err) => { if (!left) setAnswer({ serviceId, error: err.message || 'The price did not load.' }); });
+      .then(({ price, place }) => { if (!left) setAnswer({ serviceId, price, place }); })
+      .catch((err) => { if (!left) setAnswer(({ place }) => ({ serviceId, place, error: err.message || 'The price did not load.' })); });
     return () => { left = true; };
   }, [path, serviceId, asked]);
-  return answer.serviceId === serviceId ? answer : {};
+  return answer.serviceId === serviceId ? answer : { place: answer.place };
 }
 
-function useWhen(stop, durationMinutes) {
+function useWhen(stop, place, durationMinutes) {
   const [date, setDate] = useState(() => etDateString(addETDays(new Date(), 1)));
   const [time, setTime] = useState('08:00');
-  const shared = { date, customerId: stop.customerId, technicianId: stop.technicianId, durationMinutes };
+  const shared = { date, customerId: stop.customerId, technicianId: stop.technicianId, durationMinutes, propertyId: place?.propertyId };
+  // A home with no map point has no open times: the customer's own address would be the wrong place.
+  const located = Boolean(place) && (!place.propertyId || place.lat != null);
   const { conflicts, shiftWarning } = useSlotConflicts({ ...shared, windowStart: time, enabled: Boolean(date) });
-  const { availability } = useBestTimes({ ...shared, arrivalWindows: true, enabled: Boolean(date) });
+  const { availability } = useBestTimes({ ...shared, lat: place?.lat, lng: place?.lng, arrivalWindows: true, enabled: Boolean(date) && located });
   return { date, setDate, time, setTime, conflicts, shiftWarning, availability };
 }
 
@@ -58,9 +61,9 @@ export default function BookVisitSheet({ service: stop, onChanged, onClose }) {
   const path = `/admin/schedule/${encodeURIComponent(stop.id)}/next-visit`;
   const { services, serviceId, setServiceId, service, error: servicesError } = useServices(stop);
   const [asked, setAsked] = useState(0);
-  const { price, error: priceError } = usePrice(path, serviceId, asked);
+  const { price, place, error: priceError } = usePrice(path, serviceId, asked);
   const durationMinutes = service?.default_duration_minutes || DEFAULT_MINUTES;
-  const when = useWhen(stop, durationMinutes);
+  const when = useWhen(stop, place, durationMinutes);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [booked, setBooked] = useState('');
