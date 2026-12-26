@@ -696,7 +696,7 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
 function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
   const estData = normalizeStored(rawEstData);
   const { container, flag } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
-  const line = (container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+  const line = [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
   if (typeof line?.legacyMosquitoPlanPrices === 'boolean') return { legacyMosquitoPlanPrices: line.legacyMosquitoPlanPrices };
   return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
 }

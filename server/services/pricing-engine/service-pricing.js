@@ -5216,10 +5216,12 @@ const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property rec
 // curve; a caller that names no rule (public ranges) follows the live gate.
 const legacyMosquitoPlanRule = (options) => options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
 function mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, yardFactor }) {
-  if (legacyMosquitoPlanRule(options)) return { base: (idx) => mosquitoBoundedBasePrice(idx, pricingSqFt), factor: pressure };
+  if (legacyMosquitoPlanRule(options)) return { base: (idx) => mosquitoBoundedBasePrice(idx, pricingSqFt), factor: pressure, round: Math.round };
   const { planTablePrice } = require('./mosquito-plan-prices');
-  // Lot size is already in the table, so the factor is trees, layout, pool and water alone.
-  return { base: (idx) => planTablePrice(MOSQUITO.programs[idx], lotSqFtUsed), factor: yardFactor };
+  // Lot size is already in the table, so the factor is trees, layout, pool and water alone. $190 x 1.15 is $218.50, so $219: the
+  // sum of the shares is a hair off 1.15 in binary, which must not decide the dollar.
+  const round = (price) => Math.round(Number(price.toFixed(6)));
+  return { base: (idx) => planTablePrice(MOSQUITO.programs[idx], lotSqFtUsed), factor: yardFactor, round };
 }
 
 // At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home. List price against list
@@ -5356,7 +5358,7 @@ function priceMosquito(property, options = {}) {
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
   const basis = mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: Math.min(waterRes.pressure, MOSQUITO.pressureCap) });
-  let listedPerVisit = (idx) => Math.round(basis.base(idx) * basis.factor);
+  let listedPerVisit = (idx) => basis.round(basis.base(idx) * basis.factor);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty

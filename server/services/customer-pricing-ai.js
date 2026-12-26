@@ -129,8 +129,11 @@ async function currentPlanRules(db, customer, currentServiceKeys) {
   try {
     const plans = require('./waveguard-existing-services');
     const rows = await plans.filterRowsToStreet(db, await plans.loadExistingRecurringQualifyingRows(db, customer.id), primaryStreetScope(customer));
-    const quoteId = rows.filter((row) => plans.qualifyingKeysForRow(row).includes('mosquito')).map((row) => row.source_estimate_id).find(Boolean);
-    const sold = quoteId ? await db('estimates').where({ id: quoteId }).first('estimate_data') : null;
+    const visitIds = rows.filter((row) => plans.qualifyingKeysForRow(row).includes('mosquito')).map((row) => row.id);
+    // A visit added by the yearly extension carries no quote of its own: its series' first visit does.
+    const sold = await db('scheduled_services as visit').leftJoin('scheduled_services as first', 'first.id', 'visit.recurring_parent_id')
+      .joinRaw('join estimates as quote on quote.id = coalesce(visit.source_estimate_id, first.source_estimate_id)')
+      .whereIn('visit.id', visitIds).first('quote.estimate_data');
     const signal = require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(sold?.estimate_data);
     return { legacyMosquitoPlanPrices: signal.legacyMosquitoPlanPrices ?? true };
   } catch (err) {
