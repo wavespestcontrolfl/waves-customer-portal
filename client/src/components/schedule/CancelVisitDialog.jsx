@@ -6,6 +6,7 @@ import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Ui
 import { adminFetch } from '../../lib/adminFetch';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
 import { formatETDateOnly } from '../../lib/timezone';
+import ChoiceButtons, { TEXT_CHOICES } from './ChoiceButtons';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
@@ -16,33 +17,9 @@ const SCOPES = [
   ['following', 'This and later visits'],
   ['series', 'Whole series'],
 ];
-const TEXT_CHOICES = [
-  [true, 'Text customer'],
-  [false, 'Don\u2019t text'],
-];
 // How long the controls stay off after the phone stop menu opened this window, so a second tap on the menu row cannot land on
 // Cancel appointment (its default is to text the customer).
 const ARM_MS = 400;
-
-function ChoiceButtons({ label, choices, value, onChange, disabled, className }) {
-  return (
-    <div role="group" aria-label={label} className={`grid gap-2 ${className}`}>
-      {choices.map(([choice, text]) => (
-        <button
-          key={text}
-          type="button"
-          aria-pressed={value === choice}
-          disabled={disabled}
-          onClick={() => onChange(choice)}
-          className={`min-h-12 rounded-[14px] border border-solid px-3 py-2 text-16 font-semibold text-[color:var(--text-primary)] disabled:opacity-50
-            ${value === choice ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function VisitLines({ service }) {
   const day = service.scheduledDate

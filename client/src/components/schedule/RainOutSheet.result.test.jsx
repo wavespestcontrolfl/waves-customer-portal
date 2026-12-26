@@ -94,7 +94,7 @@ async function openPick(extra = {}) {
   const onDone = vi.fn();
   const onClose = vi.fn();
   render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={onClose} onDone={onDone} />);
-  await screen.findByText('Today, 2:00 PM-3:00 PM');
+  await screen.findByText('Today, 2:00 PM');
   return { onDone, onClose };
 }
 
@@ -102,10 +102,10 @@ describe('RainOutSheet: let the customer pick a day', () => {
   it('renders exactly as before when the options carry no customerPick', async () => {
     optionsExtra = { sameDay: [todayRow] };
     render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
-    await screen.findByText('Today, 2:00 PM-3:00 PM');
-    expect(screen.getByText(/Fri, Jan 2, 9:00 AM-10:00 AM/)).toBeInTheDocument();
+    await screen.findByText('Today, 2:00 PM');
+    expect(screen.getByText(/Fri, Jan 2, 9:00 AM/)).toBeInTheDocument();
     expect(screen.queryByText(/pick a day/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Custom time' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Other time' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move appointment' })).toBeInTheDocument();
   });
 
@@ -113,29 +113,26 @@ describe('RainOutSheet: let the customer pick a day', () => {
     await openPick();
     expect(screen.queryByText(/Fri, Jan 2/)).not.toBeInTheDocument();
     expect(screen.getByText('Let Fixture pick a day')).toBeInTheDocument();
-    expect(screen.getByText('Texts Fixture 6 route-fit times · pick by Wed 8 PM')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Custom time' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Let Fixture pick a day · by Wed 8 PM' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Other time' })).toBeInTheDocument();
     // Still on the same-day row: the usual controls stay and there is no swap button.
-    expect(screen.getByText('SCOPE')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Which stops to move' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Pick a day myself/ })).not.toBeInTheDocument();
   });
 
-  it('shows the text preview and hides scope, the text box and the open-times box while picked', async () => {
+  it('hides scope, the text choice and the note while picked; open times show only for Other time', async () => {
     await openPick();
+    expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Other time' }));
     expect(screen.getByTestId('open-times-box')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Let Fixture pick a day'));
-    expect(screen.queryByText('SCOPE')).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Which stops to move' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Don\u2019t text' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
-    expect(screen.getByText('FIXTURE GETS THIS TEXT')).toBeInTheDocument();
-    expect(screen.getByText(/Hi Fixture, rain is moving in\./)).toHaveStyle({ whiteSpace: 'pre-line' });
-    expect(screen.getByText('No note in this mode.')).toBeInTheDocument();
-    expect(screen.getByText('31 left · 2-segment limit')).toBeInTheDocument();
+    // No preview of the text (owner 2026-12-26).
+    expect(screen.queryByText(/rain is moving in/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Text Fixture to pick a day' })).toBeEnabled();
-    // The preview follows the reason.
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'running_late' } });
-    expect(screen.getByText('Hi Fixture, we are running late.')).toBeInTheDocument();
   });
 
   it('drops the pick row for the Custom message reason and brings the day rows back', async () => {
@@ -143,8 +140,7 @@ describe('RainOutSheet: let the customer pick a day', () => {
     fireEvent.click(screen.getByText('Let Fixture pick a day'));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'custom' } });
     expect(screen.queryByText('Let Fixture pick a day')).not.toBeInTheDocument();
-    expect(screen.getByText(/Fri, Jan 2, 9:00 AM-10:00 AM/)).toBeInTheDocument();
-    expect(screen.queryByText('FIXTURE GETS THIS TEXT')).not.toBeInTheDocument();
+    expect(screen.getByText(/Fri, Jan 2, 9:00 AM/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move appointment' })).toBeInTheDocument();
   });
 
@@ -252,14 +248,23 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
   async function openWithRoute() {
     optionsExtra = { extraReasonsEnabled: true, remainingRouteCount: 2 };
     render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
-    const move = await screen.findByRole('button', { name: 'Move appointment' });
+    const move = await screen.findByRole('button', { name: /^Move/ });
     await waitFor(() => expect(move).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /This \+ rest of route \(2\)/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'This + 2 more' }));
   }
   const reroute = (handler) => {
     const base = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, init) => (String(url) === NOT_RAIN_URL ? handler() : base(url, init)));
   };
+
+  it('names how many stops move, and that their customers are texted', async () => {
+    await openWithRoute();
+    expect(screen.getByRole('button', { name: 'Move 3 stops' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Text customers' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
+    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Text customer' })).toBeInTheDocument();
+  });
 
   it('locks a rest-of-route Move at once and unlocks it when the new list arrives', async () => {
     await openWithRoute();
@@ -269,16 +274,16 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
       service: { window: { start: '10:00', end: '11:00' } }, remainingRouteCount: 3, extraReasonsEnabled: true,
     })); }));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /This \+ rest of route \(…\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'This + rest of route' })).toBeInTheDocument();
     // This stop alone does not wait on the route list.
     fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: /This \+ rest of route/ }));
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: /^This \+ / }));
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
     release();
-    await waitFor(() => expect(screen.getByRole('button', { name: /This \+ rest of route \(3\)/ })).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'This + 3 more' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
   });
 
   it('shows Retry when the refetch fails, keeps the route Move locked, and unlocks on a good retry', async () => {
@@ -292,17 +297,17 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
       })));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
     expect(await screen.findByText(/Could not refresh the rest of the route/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: /This \+ rest of route/ }));
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: /^This \+ / }));
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
 
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByText(/Could not refresh the rest of the route/)).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /This \+ rest of route \(3\)/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'This + 3 more' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
   });
 
   it('drops a rest-of-route pick when the new list has no other stop, so This stop stays reachable', async () => {
@@ -320,19 +325,19 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
       return base(url, init);
     });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
-    await waitFor(() => expect(screen.queryByRole('button', { name: /This \+ rest of route/ })).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^This \+ / })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
 
     // Back to rain with a failing refetch: the move is this stop alone, so it is not locked.
     rainFails = true;
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'weather_rain' } });
     expect(await screen.findByText(/Could not refresh the rest of the route/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
   });
 });
 
 describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
-  it('lists all 7 SWFL weather reasons and shows the server-rendered preview text', async () => {
+  it('lists all 7 SWFL weather reasons, shows no text preview, and asks for the length only once a note is typed', async () => {
     optionsExtra = { service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
     const base = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, init) => {
@@ -366,19 +371,32 @@ describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
       'weather_heat',
     ]);
 
-    expect(await screen.findByText(/Hi Fixture, Waves moved your Quarterly Pest Control Service due to weather_rain\./)).toBeInTheDocument();
-
-    fireEvent.change(reasonSelect, { target: { value: 'weather_flood' } });
-    // Previous preview clears immediately during debounce/fetch so stale copy never lingers.
-    expect(screen.queryByText(/due to weather_rain\./)).not.toBeInTheDocument();
-    expect(await screen.findByText(/due to weather_flood\./)).toBeInTheDocument();
-
-    // Unchecking customer notification hides the preview box.
-    fireEvent.click(screen.getByLabelText('Text the customer about this move'));
-    expect(screen.queryByText(/FIXTURE GETS THIS TEXT/)).not.toBeInTheDocument();
+    const lengthChecks = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/rain-out/sms-preview'));
+    // The overlap check waits as long, so by its call a length check would have gone out too.
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/rain-out/target-check'))).toBe(true));
+    expect(lengthChecks()).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText('Note to Fixture'), { target: { value: 'See you soon!' } });
+    await waitFor(() => expect(lengthChecks()).toHaveLength(1));
+    expect(screen.queryByText(/Hi Fixture, Waves moved/)).not.toBeInTheDocument();
   });
 
-  it('offers Tech sick and Tech injury when extraReasonsEnabled is on, allows route scope, and previews private wording', async () => {
+  it('sends no text and no note once Don\u2019t text is pressed', async () => {
+    commitBody = { movedCount: 1, failedCount: 0, results: [{ id: 'visit-1', ok: true, smsSent: false }] };
+    render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
+    const button = await screen.findByRole('button', { name: 'Move appointment' });
+    expect(screen.getByRole('button', { name: 'Text customer' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByLabelText('Note to Fixture'), { target: { value: 'See you soon!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Don\u2019t text' }));
+    expect(screen.queryByLabelText('Note to Fixture')).not.toBeInTheDocument();
+    fireEvent.click(button);
+    const sent = () => fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/rain-out') && init?.method === 'POST');
+    await waitFor(() => expect(sent()).toBeTruthy());
+    const body = JSON.parse(sent()[1].body);
+    expect(body).toMatchObject({ scope: 'job', notifyCustomer: false });
+    expect(body).not.toHaveProperty('customerNote');
+  });
+
+  it('offers Tech sick and Tech injury when extraReasonsEnabled is on, and allows route scope', async () => {
     optionsExtra = { extraReasonsEnabled: true, remainingRouteCount: 2, service: { window: { start: '10:00', end: '11:00' }, hasPhone: true } };
     const base = fetchMock.getMockImplementation();
     fetchMock.mockImplementation(async (url, init) => {
@@ -406,8 +424,7 @@ describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
 
     for (const code of ['tech_sick', 'tech_injury']) {
       fireEvent.change(reasonSelect, { target: { value: code } });
-      expect(screen.getByRole('button', { name: /Rest of route/i })).toBeInTheDocument();
-      expect(await screen.findByText(/because your technician is unavailable today\./)).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'This + 2 more' })).toBeInTheDocument();
     }
   });
 
@@ -431,12 +448,12 @@ describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
 
     render(<RainOutSheet service={{ id: 'visit-1', customerName: 'José Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
     const moveBtn = await screen.findByRole('button', { name: 'Move appointment' });
-    expect(await screen.findByText(/Hi José, Waves moved your/)).toBeInTheDocument();
     // Blank note + preset reason -> Move stays enabled.
     expect(moveBtn).toBeEnabled();
 
     // Typing a note while withinCap is false locks Move so dispatch trims the note first.
-    fireEvent.change(screen.getByLabelText('Add a note to the text (optional)'), { target: { value: 'See you soon!' } });
+    fireEvent.change(screen.getByLabelText('Note to José'), { target: { value: 'See you soon!' } });
     await waitFor(() => expect(moveBtn).toBeDisabled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Too long by 12 characters.');
   });
 });
