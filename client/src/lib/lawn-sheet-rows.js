@@ -20,13 +20,13 @@ export function typedLawnSqft(text) {
   return sqft >= MIN_SQFT && sqft <= MAX_SQFT ? sqft : null;
 }
 
-/** A planned whole-lawn row at the size typed for this visit: the plan's rate over the new area. Any other row is unchanged. */
+/** A planned row at the size typed for this visit: its area, and the plan's amount at the plan's rate. An amount the technician typed stands. */
 export function atLawnSize(row, typed, wholeLawn) {
   const from = wholeLawn || row.plannedSqft;
-  if (!typed || !from || typed === from || !row.fromPlan) return row;
+  if (!typed || !from || typed === from || !(row.fromPlan || row.plannedSqft)) return row;
   return {
     ...row,
-    totalAmount: rounded((Number(row.totalAmount) * typed) / from, row.amountUnit),
+    ...(row.fromPlan && { totalAmount: rounded((Number(row.totalAmount) * typed) / from, row.amountUnit) }),
     plannedSqft: row.plannedSqft ? Math.round((row.plannedSqft * typed) / from) : null,
   };
 }
@@ -39,6 +39,9 @@ export function inUsageUnit(row) {
   if (each == null) return row;
   return { ...row, amountUnit: unit, totalAmount: hasAmount(row) ? rounded(row.totalAmount * each, unit) : row.totalAmount };
 }
+
+/** The rate an entered amount comes to over its area; null when either is missing. */
+export const rateWorkedOut = (row, area) => (hasAmount(row) && area ? { rate: Number(((row.totalAmount * 1000) / area).toFixed(3)), unit: `${row.amountUnit}/1000` } : null);
 
 /** "3.125 lb per 1,000 sq ft", in the row's one unit; '' when no rate is known. */
 export function lawnRateText(row, rate) {

@@ -154,7 +154,7 @@ import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { convertAmount, gallonsDose, gallonsOf, joinMix, mixKeyOf, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
-import { atLawnSize, inUsageUnit, lawnAmountText, lawnRateText, typedLawnSqft } from '../../lib/lawn-sheet-rows';
+import { atLawnSize, inUsageUnit, lawnAmountText, lawnRateText, rateWorkedOut, typedLawnSqft } from '../../lib/lawn-sheet-rows';
 import SpotTargetControl from './LawnSpotTarget';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { knownPlacesOfType, troubleAreasOf, troubleTypeOfRow, withClearedTakeAll, withPlace } from '../../lib/lawn-trouble-places';
@@ -2371,10 +2371,12 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
   const notesOf = (row) => rowNotes(row, { ctx, newSod, weedMix, gov, rows });
   const waitingWeed = waitingWeedEntry({ newSod, addOns: ctx.addOns, weedMix, areas, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, rows });
   const weedPlace = (mix, onChange) => (mix[0].placeRule && areas ? <PlaceControl areas={areas} row={mix[0]} title="Weed spots" locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null);
+  // A surfactant left out for the heat has no row of its own to say so.
+  const leftOut = weedMix?.surfactant?.included === false && weedMix.surfactant.note ? [weedMix.surfactant.note] : [];
   const mixLine = (mix) => {
     const onChange = (patch) => mix.forEach((row) => updateRow(row.productId, patch));
     return (
-      <WeedMixCard key={`mix-${mix[0].weedGroup}`} rows={mix} notes={[...new Set(mix.flatMap((row) => [...notesOf(row), ...(row.gateNotes || [])]))]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={() => mix.forEach(takeOff)}>
+      <WeedMixCard key={`mix-${mix[0].weedGroup}`} rows={mix} notes={[...new Set([...mix.flatMap((row) => [...notesOf(row), ...(row.gateNotes || [])]), ...leftOut])]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={() => mix.forEach(takeOff)}>
         {weedPlace(mix, onChange)}
       </WeedMixCard>
     );
@@ -2384,10 +2386,14 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
     const notes = [notesOf(row).join(' '), ...(row.gateNotes || []), hasAmount(row) ? '' : 'No amount entered. It is recorded without one.'].filter(Boolean);
     return (
       <LawnProductLine key={row.productId} row={row} state={off ? 'off' : 'on'} detail={lawnAmountText(inUsageUnit(row))} locked={locked} onTap={() => (off ? products.putBack(row) : takeOff(row))}>
-        <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} />
-        {row.placeRule && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null}
-        <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={onChange} />
-        {notes.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+        {(editing) => (
+          <>
+            <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />
+            {row.placeRule && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null}
+            <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={onChange} />
+            {notes.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+          </>
+        )}
       </LawnProductLine>
     );
   };
@@ -2455,7 +2461,7 @@ function waitingWeedEntry({ newSod, addOns, weedMix, areas, guideCards, guideChe
   const on = new Set(rows.map((row) => String(row.productId).toLowerCase()));
   const { showWeed, weedEntry, weedPlaces } = addOnsView({ addOns, weedMix, chinch: null, guideCards, guideChecks, gov, catalog, areas, on });
   const items = weedEntry || [];
-  const oneMix = !areas || (weedPlaces?.length === areas.places.length && weedPlaces.every((place) => mixKeyOf(place.items) === mixKeyOf(items)));
+  const oneMix = !areas || !weedMix?.byPlace || (weedPlaces?.length === areas.places.length && weedPlaces.every((place) => mixKeyOf(place.items) === mixKeyOf(items)));
   const ready = showWeed && items.length > 0 && oneMix && !gov.locked && !mixOn(items, on) && !items.some((item) => sodLineOf(newSod, item.productId));
   if (!ready) return null;
   return { items, rows: items.map((item) => ({ ...productRow(item.product, { added: true, planned: item, weedGroup: mixKeyOf(items), spotRules: true }), sprayedGallons: '' })) };
@@ -2866,18 +2872,18 @@ function SpotAreaControl({ value, locked, onChange }) {
   );
 }
 
-// Under a product: its rate, and only what the sheet cannot know. An amount from the plan or the lawn's size is not asked for again.
-function ProductDetails({ row, methods, lawnSqft, locked, onChange }) {
+// Under a product: its rate, and only what the sheet cannot know. An amount from the plan or the lawn's size opens with a tap on it.
+function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
   const amountId = useId();
   const shown = inUsageUnit(row);
   const worked = row.fromPlan || (!!row.derivedNote && !row.added);
-  const rate = lawnRateText(shown, rateOf(row));
   // The whole lawn is in the box above; a planned product's own different area is said here.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
+  const rate = lawnRateText(shown, rateOf(row) || rateWorkedOut(shown, area));
   return (
     <>
       {rate && <p className="tech-visit-muted">{rate}</p>}
-      {!worked && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
+      {(editing || !worked) && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
       {row.spotRule && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {(row.added || !row.method) && <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />}
       {area && area !== lawnSqft ? <p className="tech-visit-muted">{`Planned area, ${area.toLocaleString('en-US')} sq ft`}</p> : null}

@@ -165,7 +165,7 @@ function wantedAmount(plan, key, row, p) {
 }
 
 // An amount that was said is not the one worked out for the home: that one's gallons and rate go with it.
-const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
+export const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
 
 function applyAmount(plan, key, p) {
   const saidNumber = p.amount != null && p.unit;

@@ -4,19 +4,24 @@
 // under it with nothing to open.
 import React, { useId } from 'react';
 import { Input } from '../ui';
-import { ProductTileButton } from './FastCompleteParts';
+import AmountTile, { useAmountTap } from './AmountTile';
 
-/** `state`: 'on', 'off' (taken off, crossed out) or 'waiting' (offered, not used yet). */
-export default function LawnProductLine({ row, state, detail, locked, onTap, children }) {
+/**
+ * `state`: 'on', 'off' (taken off, crossed out) or 'waiting' (offered, not used yet). `children` may be a function of whether the amount
+ * was tapped; `onAmountTap`: what that tap does besides.
+ */
+export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, children }) {
   const off = state === 'off';
+  const { groupRef, editing, tap, shut } = useAmountTap();
   return (
-    <div role="group" aria-label={row.name} className="tech-product-line">
-      <ProductTileButton
+    <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
+      <AmountTile
         row={row} detail={off ? 'Not used' : detail} off={off} added={state === 'on'} disabled={locked}
         ariaProps={{ 'aria-pressed': state === 'on', 'aria-label': state === 'on' ? undefined : `${row.name} — not used` }}
-        onClick={onTap}
+        onClick={() => { shut(); onTap?.(); }}
+        onAmount={state === 'on' ? () => { onAmountTap?.(); tap(); } : undefined}
       />
-      {!off && children && <div className="tech-product-line-editor">{children}</div>}
+      {!off && children && <div className="tech-product-line-editor">{typeof children === 'function' ? children(editing) : children}</div>}
     </div>
   );
 }

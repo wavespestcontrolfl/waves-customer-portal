@@ -395,6 +395,17 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
   });
 
+  test('Undo brings back a typed spray amount as typed, so the house rate is not sent beside it', () => {
+    const restored = (sent) => hydrateProductRowsFromUndo(
+      [{ productId: 'taurus', active: true, totalAmount: '0.3', amountUnit: 'fl_oz' }],
+      { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 0.45, amountUnit: 'fl_oz', ...sent }],
+        autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput: null }] } },
+    )[0].amountTyped;
+    expect(restored({})).toBe(true);
+    expect(restored({ rate: 0.4, rateUnit: 'fl_oz/gal' })).toBe(false);
+    expect(restored({ sprayedGallons: 2 })).toBe(false);
+  });
+
   test('Undo brings back bait saved in pounds as pounds, and bait saved in blocks as blocks', () => {
     const restored = (sent) => hydrateProductRowsFromUndo(
       [{ productId: 'tomcat', name: 'Tomcat', active: true, dimension: 'block', amountUnit: 'each', totalAmount: '' }],
