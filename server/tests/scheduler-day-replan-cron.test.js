@@ -7,10 +7,11 @@
  * Mock baseline copied from scheduler-morning-banner-cron.test.js.
  */
 jest.mock('../utils/scheduled-cron', () => ({
+  runAsScheduledTick: jest.fn((fn) => fn()), isScheduledTick: jest.fn(() => false),
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),
 }));
 jest.mock('../models/db', () => {
-  const db = jest.fn(() => ({ where() { return this; }, del: jest.fn().mockResolvedValue(0) }));
+  const db = jest.fn(() => ({ where() { return this; }, whereIn() { return this; }, select: async () => [], del: jest.fn().mockResolvedValue(0) }));
   db.raw = jest.fn().mockResolvedValue({ rows: [] });
   db.fn = { now: jest.fn() };
   return db;
@@ -21,7 +22,12 @@ jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn(),
   recurringSeriesTopUpLive: jest.fn(() => false), dayReplanMode: jest.fn(() => 'off'), autoDispatchMultidaySolverMode: jest.fn(() => 'off'),
 }));
-jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async (_key, task) => task()), settleDeadRunningJobs: jest.fn(async () => []) }));
+jest.mock('../utils/cron-lock', () => ({
+  runExclusive: jest.fn(async (_key, task) => task()), settleDeadRunningJobs: jest.fn(async () => []),
+  DEAD_RUN_ERROR: jest.requireActual('../utils/cron-lock').DEAD_RUN_ERROR,
+  DEPLOY_INTERRUPTED_STATUS: jest.requireActual('../utils/cron-lock').DEPLOY_INTERRUPTED_STATUS,
+  interruptCountFromError: jest.requireActual('../utils/cron-lock').interruptCountFromError,
+}));
 jest.mock('../services/auto-dispatch', () => ({ runAutoDispatch: jest.fn() }));
 jest.mock('../services/auto-dispatch/audit', () => ({ flagUnplacedVisits: jest.fn() }));
 jest.mock('../services/time-tracking-crons', () => ({ initTimeTrackingCrons: jest.fn() }));
@@ -37,9 +43,11 @@ jest.mock('../services/day-replan/open-blocks-alert', () => ({ runOpenBlocksAler
 jest.mock('../services/day-replan/route-check', () => ({ runRouteCheck: jest.fn() }));
 jest.mock('../services/auto-dispatch/nightly-audit-email', () => ({ runAutoDispatchAuditEmail: jest.fn() }));
 
+const db = require('../models/db');
 const cron = require('../utils/scheduled-cron');
-const { runExclusive } = require('../utils/cron-lock');
-const { isEnabled, dayReplanMode } = require('../config/feature-gates');
+const { runExclusive, settleDeadRunningJobs, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS } = require('../utils/cron-lock');
+const { retryDeployKilledJobs } = require('../utils/deploy-kill-retry');
+const { isEnabled, dayReplanMode, autoDispatchMultidaySolverMode } = require('../config/feature-gates');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { runOpenBlocksAlert } = require('../services/day-replan/open-blocks-alert');
 const { runRouteCheck } = require('../services/day-replan/route-check');
@@ -105,6 +113,111 @@ test('a held writer lock fails the tick loudly instead of passing as a run', asy
   await registration()[1]();
   expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('the run lock was held'));
   runExclusive.mockImplementation(async (_key, task) => task());
+});
+
+// Owner 2026-12-26: a restart at 4:40:07 cut the run off and nothing ran it again that night.
+describe('a restart that cuts the run off runs it again', () => {
+  const JOB = 'day-replan-nightly';
+  const NOW = new Date('2026-12-26T09:43:00Z');
+  const killedRow = (startedAt) => ({
+    job_name: JOB, last_status: DEPLOY_INTERRUPTED_STATUS, last_error: DEAD_RUN_ERROR,
+    last_started_at: startedAt, consecutive_failures: 0,
+  });
+  // initScheduledJobs starts its own boot-time retry pass; it must finish before the killed row appears.
+  const booted = async () => { const [, tick] = registration(); await new Promise((r) => { setImmediate(r); }); return tick; };
+  const withKilledRow = (row) => db.mockImplementation(() => ({
+    where() { return this; }, whereIn() { return this; }, select: async () => [row], del: jest.fn().mockResolvedValue(0),
+  }));
+
+  // Only the clock is faked: the retry reads the time of day.
+  const setClock = (at) => jest.useFakeTimers({ now: new Date(at), doNotFake: ['setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'hrtime'] });
+  beforeEach(() => { setClock(NOW); });
+
+  // clearAllMocks keeps an implementation, so the killed row would leak into every later test.
+  const noRows = db.getMockImplementation();
+  afterEach(() => { db.mockImplementation(noRows); jest.useRealTimers(); });
+
+  test('the retry finishes the cut-off run under the same locks; the 4:40 tick starts a new one', async () => {
+    const tick = await booted();
+    dayReplanMode.mockReturnValue('apply');
+    await tick('2026-12-26T09:40:00Z');
+    expect(runDayReplanIfEnabled).toHaveBeenCalledWith(expect.objectContaining({ resume: false }));
+    runDayReplanIfEnabled.mockClear();
+    runExclusive.mockClear();
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([JOB]);
+    expect(runDayReplanIfEnabled).toHaveBeenCalledTimes(1);
+    expect(runDayReplanIfEnabled).toHaveBeenCalledWith(expect.objectContaining({ resume: true }));
+    expect(runExclusive.mock.calls.map(([name]) => name)).toEqual([`deploy-kill-retry:${JOB}`, JOB, 'auto-dispatch-recurring']);
+  });
+
+  test('a run that started more than two hours ago is left for the next night', async () => {
+    await booted();
+    dayReplanMode.mockReturnValue('apply');
+    withKilledRow(killedRow('2026-12-26T07:40:00Z'));
+    expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([]);
+    expect(runDayReplanIfEnabled).not.toHaveBeenCalled();
+  });
+
+  test('the 5:15 audit email waits for a cut-off run to be finished first', async () => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    runDayReplanIfEnabled.mockImplementationOnce(async () => { db.mockImplementation(noRows); return { status: 'completed' }; });
+    const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    await catchUp();
+    expect(settleDeadRunningJobs.mock.invocationCallOrder.at(-1)).toBeLessThan(runDayReplanIfEnabled.mock.invocationCallOrder[0]);
+    expect(runDayReplanIfEnabled.mock.invocationCallOrder[0]).toBeLessThan(runAutoDispatchAuditEmail.mock.invocationCallOrder[0]);
+  });
+
+  test('the 5:15 email is held while the retry is still waiting: another instance has it', async () => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    runExclusive.mockImplementation(async (name, task) => (name.startsWith('deploy-kill-retry:') ? { skipped: true, reason: 'lease_held' } : task()));
+    const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    await catchUp();
+    runExclusive.mockImplementation(async (_key, task) => task());
+    expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('waiting for its retry'));
+  });
+
+  test('restarted again and again: no retry starts after 6:45 AM', async () => {
+    await booted();
+    dayReplanMode.mockReturnValue('apply');
+    withKilledRow(killedRow('2026-12-26T10:30:00Z'));
+    setClock('2026-12-26T11:48:00Z');
+    expect(await retryDeployKilledJobs()).toEqual([]);
+    setClock('2026-12-26T11:33:00Z');
+    expect(await retryDeployKilledJobs()).toEqual([JOB]);
+  });
+
+  test.each([['2026-12-26T09:48:00Z', false], ['2026-12-26T10:18:00Z', true]])('a retry ending at %s sends the email as the catch-up: %s', async (at, isCatchUpTick) => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
+    // The retry's own start clears the killed row, as the real health record does.
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    runDayReplanIfEnabled.mockImplementationOnce(async () => { db.mockImplementation(noRows); return { status: 'completed' }; });
+    setClock(at);
+    await retryDeployKilledJobs();
+    expect(runAutoDispatchAuditEmail).toHaveBeenCalledWith(expect.objectContaining({ isCatchUpTick }));
+  });
+
+  test('switched off since the kill: no retry, no audit email, no shadow solver', async () => {
+    await booted();
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    isEnabled.mockReturnValue(true);
+    autoDispatchMultidaySolverMode.mockClear();
+    expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([]);
+    expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
+    expect(autoDispatchMultidaySolverMode).not.toHaveBeenCalled();
+    expect(runDayReplanIfEnabled).not.toHaveBeenCalled();
+  });
 });
 
 describe('07:05 open blocks to sell (owner 2026-11-18): reads the re-plan numbers, raises one admin row', () => {

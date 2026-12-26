@@ -277,6 +277,7 @@
  *   GATE_TECH_BOOK_VISIT=true (owner 2026-12-26 "Yes." to technicians booking visits for customers on their route: Book in the stop menu, one one-time visit for themselves at the server's price; the customer gets the usual reminders, no confirmation; off = the office books; dark by default via techBookVisitLive(), owner flips; kill = unset)
  *   GATE_TECH_CANCEL_VISITS=true (owner 2026-12-26 "give him availability to cancel or skip a visit": a technician cancels or skips a visit on their own route, or ends its plan, and decides on the late-cancel fee; the customer gets the office's own cancellation text and the admins a bell each time; off = the office cancels; dark by default via techCancelVisitsLive(), owner flips; kill = unset)
  *   GATE_TECH_BOOK_SERIES=true (owner 2026-12-26 "He should be able to move a whole recurring series or booking one" and "he should be able to do at his prices": Book in a technician's stop menu also offers how often the visit repeats and a price they type; the customer gets the office's own reminders and first-plan welcome text, and the admins a bell each time; needs GATE_TECH_BOOK_VISIT; off = one-time visits at the set price; dark by default via techBookSeriesLive(), owner flips; kill = unset)
+ *   GATE_TECH_CHANGE_PLAN=true (owner 2026-12-26 "He should be able to add a customer, changing a name, address, or plan", at "his prices": Plan in a technician's stop menu changes the price of a plan's coming visits, and how often a general pest plan is visited; the admins get a bell each time and the customer nothing; needs GATE_EDIT_APPT_PRICE_SERVICE_SCOPE; off = the office changes plans; dark by default via techChangePlanLive(), owner flips; kill = unset)
  *   GATE_TECH_MOVE_SERIES=true (owner 2026-12-26 "He should be able to move a whole recurring series": a technician allowed to move visits moves a recurring visit on their own route to another day and its later visits move with it, from Reschedule or Quick Move; the customer gets the office's own text and the admins a bell each time; off = the office moves a plan; dark by default via techMoveSeriesLive(), owner flips; kill = unset)
  *   GATE_WALKUP_LINK_TEXT=true (owner 2026-12-21 "ok go, build": a person types their own number on a staff phone and gets one text with the quote link; off = no button and no send; dark by default via walkupLinkTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_QUICK_LINK_TEXTS=true (owner 2026-12-21 "ok go, build": a technician may text a customer on their own route that customer's personal link from Quick Links; off = the link shows as a QR code only and POST /sms refuses a technician's text that carries one; dark by default via techQuickLinkTextsLive(), about $0.0083 a segment, owner flips; kill = unset)
@@ -10482,6 +10483,12 @@ function techBookSeriesLive(env = process.env) {
   return env.GATE_TECH_BOOK_SERIES === 'true';
 }
 module.exports.techBookSeriesLive = techBookSeriesLive;
+
+// GATE_TECH_CHANGE_PLAN read at CALL time (owner 2026-12-26, DARK by default): the price and frequency of a plan on their route.
+function techChangePlanLive(env = process.env) {
+  return env.GATE_TECH_CHANGE_PLAN === 'true';
+}
+module.exports.techChangePlanLive = techChangePlanLive;
 
 // GATE_TECH_CANCEL_VISITS read at CALL time (owner 2026-12-26, DARK by default): a technician cancels their own visits.
 function techCancelVisitsLive(env = process.env) {

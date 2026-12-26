@@ -765,10 +765,10 @@ async function auditCardDetailsSynced({ payment_method_row_id, source, changed_f
  * written in the change's own transaction: a change with no record of the
  * customer's consent does not commit.
  */
-async function auditPestFrequencyChange({ customerId, seriesRootId, metadata = {}, ip = null, userAgent = null, trx = null }) {
+async function auditPestFrequencyChange({ customerId, seriesRootId, metadata = {}, ip = null, userAgent = null, trx = null, technicianId = null }) {
   return recordAuditEvent({
-    actor_type: 'customer',
-    actor_id: customerId,
+    actor_type: technicianId ? 'technician' : 'customer',
+    actor_id: technicianId || customerId,
     action: 'pest_frequency_change',
     resource_type: 'scheduled_service',
     resource_id: seriesRootId,

@@ -23,6 +23,9 @@
  * ledger's pest line with the monthly rate, by the real change in yearly cost.
  * It charges nothing and sends the customer nothing. The office gets one notice.
  *
+ * A technician may make the same change for a customer on their route, to more or fewer visits and at a price they type
+ * (services/tech-change-plan.js, GATE_TECH_CHANGE_PLAN, owner 2026-12-26). They pass `staff`; every other rule is the same.
+ *
  * preview() runs the same transaction and rolls it back, so the dates it shows are the dates confirm()
  * books. confirm() refuses when its result is not the one the customer was shown (`version`).
  */
@@ -74,8 +77,8 @@ const curveWeight = (frequency) => Math.round(PEST.frequencyDiscounts.v2[frequen
 // factor is the curve's own; from every two months it is the ratio of the two (monthly 0.78 over 0.88).
 // Whole cents times whole weights, rounded once: a half cent rounds up ($67.10 every two months is $59.48
 // monthly), where the same sum in floating-point dollars lands a cent low.
-function pricedOption(plan, to) {
-  const perVisit = Math.round(cents(plan.perVisit) * curveWeight(to) / curveWeight(plan.frequency)) / 100;
+function pricedOption(plan, to, ownPrice = null) {
+  const perVisit = ownPrice ?? Math.round(cents(plan.perVisit) * curveWeight(to) / curveWeight(plan.frequency)) / 100;
   const visitsPerYear = PEST.frequencies[to];
   return { frequency: to, visitsPerYear, perVisit, perYear: yearOf(perVisit, visitsPerYear) };
 }
@@ -215,8 +218,8 @@ async function officePathReason(conn, customerId, visits) {
 // The customer's general pest plan as the button reads it, with its choices, or the reason it has none.
 // `conn` is db for a look, or the change's transaction once its locks are held.
 // PEST_FREQUENCY_CHANGE_CUSTOMER_ALLOWLIST only ever narrows the gate (the first production test).
-async function readPlan(conn, customerId, { propertyScope = null } = {}) {
-  const allowlist = pestFrequencyChangeAllowlist();
+async function readPlan(conn, customerId, { propertyScope = null, staff } = {}) {
+  const allowlist = staff ? null : pestFrequencyChangeAllowlist();
   if (allowlist && !allowlist.has(String(customerId).toLowerCase())) return { plan: null, reason: 'allowlist' };
   const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at')
     .first('id', 'first_name', 'last_name', 'active', 'billing_mode', 'waveguard_tier', 'monthly_rate', 'per_application_fee');
@@ -232,8 +235,9 @@ async function readPlan(conn, customerId, { propertyScope = null } = {}) {
   const plan = { customer, lane, ...rows, visitsPerYear, perYear: yearOf(rows.perVisit, visitsPerYear) };
   // A choice whose catalog service is missing or switched off is not offered.
   const sellable = (service) => !!service && service.is_active !== false && service.is_archived !== true;
-  plan.options = MORE_VISITS[rows.frequency]
-    .map((to) => ({ ...pricedOption(plan, to), service: catalog.find((row) => row.service_key === CATALOG_KEY[to]) }))
+  const choices = staff ? Object.keys(CATALOG_KEY).filter((to) => to !== rows.frequency) : MORE_VISITS[rows.frequency];
+  plan.options = choices
+    .map((to) => ({ ...pricedOption(plan, to, staff?.price), service: catalog.find((row) => row.service_key === CATALOG_KEY[to]) }))
     .filter((option) => sellable(option.service));
   return { plan, reason: null };
 }
@@ -309,7 +313,7 @@ async function moveCustomerMoneyFields(trx, plan, option) {
   return moved;
 }
 
-async function recordChange(trx, { plan, option, outcome, change, money, consent }) {
+async function recordChange(trx, { plan, option, outcome, change, money, consent, staff }) {
   // `outcome` is what the customer was shown and confirmed, whole: both plans with their prices, the visit
   // kept, the dates replaced and booked, and the version. A repeated confirm answers from it (appliedOutcome).
   const summary = {
@@ -322,15 +326,15 @@ async function recordChange(trx, { plan, option, outcome, change, money, consent
   await trx('activity_log').insert({
     customer_id: plan.customer.id,
     action: 'pest_frequency_changed',
-    description: `Customer changed pest control from ${CADENCE_WORDS[plan.frequency]} to ${CADENCE_WORDS[option.frequency]} in the portal: $${plan.perVisit.toFixed(2)} to $${option.perVisit.toFixed(2)} a visit; ${change.cancelled.length} visit(s) replaced, ${change.spawnedVisits.length} booked`,
+    description: `${staff ? staff.name : 'Customer'} changed pest control from ${CADENCE_WORDS[plan.frequency]} to ${CADENCE_WORDS[option.frequency]}${staff ? '' : ' in the portal'}: $${plan.perVisit.toFixed(2)} to $${option.perVisit.toFixed(2)} a visit; ${change.cancelled.length} visit(s) replaced, ${change.spawnedVisits.length} booked`,
     metadata: JSON.stringify(summary),
   });
-  await auditPestFrequencyChange({ customerId: plan.customer.id, seriesRootId: plan.root.id, metadata: summary, ...consent, trx });
+  await auditPestFrequencyChange({ customerId: plan.customer.id, seriesRootId: plan.root.id, metadata: summary, technicianId: staff?.technicianId, ...consent, trx });
 }
 
 // One office notice per change (decision page: "The office gets one notice for each change"). An FYI that is
 // kept as a row and rings, like a customer's own contact-details change (contact-correction.js). Best-effort.
-async function notifyOffice({ plan, option, outcome, money }) {
+async function notifyOffice({ plan, option, outcome, money, staff }) {
   try {
     const { raiseAdminAlert } = require('./admin-alert-compose');
     const { fitAction, fullName } = require('./admin-alert-names');
@@ -339,11 +343,11 @@ async function notifyOffice({ plan, option, outcome, money }) {
       : 'The monthly rate on the customer record was not changed.';
     await raiseAdminAlert('schedule', {
       area: 'Schedule',
-      action: fitAction('Schedule', fullName(plan.customer), [
+      action: fitAction('Schedule', fullName(plan.customer), staff ? [(who) => `${who}'s pest plan changed`] : [
         (who) => `${who} changed how often we visit`,
         (who) => `${who} changed visit frequency`,
       ]),
-      why: `Pest control is now ${CADENCE_WORDS[option.frequency]} at $${option.perVisit.toFixed(2)} a visit, changed in the portal.`,
+      why: `Pest control is now ${CADENCE_WORDS[option.frequency]} at $${option.perVisit.toFixed(2)} a visit, changed ${staff ? `by ${staff.name}` : 'in the portal'}.`,
       severity: 'fyi',
       link: `/admin/customers?customerId=${encodeURIComponent(plan.customer.id)}`,
       subject: { type: 'customer', id: String(plan.customer.id) },
@@ -385,9 +389,9 @@ async function assertOptionalContactBillingGrantInTx(trx, customerId, contactPho
 // order, its pending visits' rows, the plan read again under them (every read on the transaction's own
 // connection), the re-booking, and (a real change only) the money fields and the record. A dry run stops
 // after the re-booking and rolls everything back.
-async function run(customerId, to, { expectedVersion = null, consent = {}, propertyScope = null, contactPhoneKey } = {}) {
+async function run(customerId, to, { expectedVersion = null, consent = {}, propertyScope = null, contactPhoneKey, staff } = {}) {
   const dryRun = expectedVersion == null;
-  const seen = await readPlan(db, customerId, { propertyScope });
+  const seen = await readPlan(db, customerId, { propertyScope, staff });
   chosenOption(seen, to);
   const Schedule = require('../routes/admin-schedule');
   const claimToken = dryRun ? null : require('./job-status').nextClaimTs();
@@ -404,7 +408,7 @@ async function run(customerId, to, { expectedVersion = null, consent = {}, prope
       // at this moment is either read as confirmed or waits for this change).
       const lockedVisits = await Schedule.lockPendingSeriesVisits(trx, seen.plan.root.id);
       assertLockedVisitsInPropertyScope(lockedVisits, propertyScope);
-      const read = await readPlan(trx, customerId, { propertyScope });
+      const read = await readPlan(trx, customerId, { propertyScope, staff });
       const option = chosenOption(read, to);
       const { plan } = read;
       if (String(plan.root.id) !== String(seen.plan.root.id)) throw notAvailable('plan_changed');
@@ -412,7 +416,7 @@ async function run(customerId, to, { expectedVersion = null, consent = {}, prope
         pattern: to, templateFields: templateFields(option), keepDays: KEEP_DAYS, soonerByDays: SOONER_BY_DAYS, claimToken, dryRun,
       });
       const outcome = outcomeOf(plan, option, change);
-      done = { plan, option, change, outcome };
+      done = { plan, option, change, outcome, staff };
       if (dryRun) throw DRY_RUN;
       if (outcome.version !== expectedVersion) {
         throw httpError(409, 'Your schedule changed since you looked at it. Please review the new dates.', { code: 'PREVIEW_CHANGED' });
@@ -436,8 +440,8 @@ async function run(customerId, to, { expectedVersion = null, consent = {}, prope
 }
 
 // POST preview: the outcome of the choice, with nothing written.
-async function preview(customerId, to, { propertyScope = null } = {}) {
-  return (await run(customerId, to, { propertyScope })).outcome;
+async function preview(customerId, to, { propertyScope = null, staff } = {}) {
+  return (await run(customerId, to, { propertyScope, staff })).outcome;
 }
 
 // A confirm that was made, asked again. When the first answer never reached the phone the customer is still
@@ -455,11 +459,11 @@ async function appliedOutcome(customerId, to, version, { propertyScope = null } 
 }
 
 // POST confirm: the change, when its outcome is the one the customer was shown.
-async function confirm(customerId, to, { version, ip = null, userAgent = null, propertyScope = null, contactPhoneKey } = {}) {
+async function confirm(customerId, to, { version, ip = null, userAgent = null, propertyScope = null, contactPhoneKey, staff } = {}) {
   if (typeof version !== 'string' || !version) throw httpError(400, 'version required');
   let done;
   try {
-    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent }, propertyScope, contactPhoneKey });
+    done = await run(customerId, to, { expectedVersion: version, consent: { ip, userAgent }, propertyScope, contactPhoneKey, staff });
   } catch (err) {
     // A customer the first production test's list leaves out is answered before any read; every other
     // "not available" may be the repeat of a change that was made.
@@ -475,7 +479,13 @@ async function confirm(customerId, to, { version, ip = null, userAgent = null, p
   return { success: true, ...done.outcome };
 }
 
+// The other cadences a technician may give this plan ([] = the office changes it).
+async function staffChoices(customerId, rootId) {
+  const { plan } = await readPlan(db, customerId, { staff: {} });
+  return plan && String(plan.root.id) === String(rootId) ? plan.options.map((option) => option.frequency) : [];
+}
+
 module.exports = {
-  status, preview, confirm,
+  status, preview, confirm, staffChoices,
   _private: { readPlan, pricedOption, templateFields, outcomeOf, moveCustomerMoneyFields, KEEP_DAYS, SOONER_BY_DAYS, CATALOG_KEY },
 };

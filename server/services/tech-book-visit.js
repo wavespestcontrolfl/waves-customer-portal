@@ -16,9 +16,9 @@ const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 const { normalizedStampedStreet } = require('./estimate-property-linkage');
+const { priceFrom, money } = require('./tech-price-changes');
 
 const NOTE_LIMIT = 2000;
-const MAX_PRICE = 99999999.99; // scheduled_services.estimated_price is numeric(10,2)
 // What a technician can choose, as the create handler takes it. Every 6 weeks is the office's own 42 days.
 const REPEATS = {
   weekly: 'every week', biweekly: 'every 2 weeks', monthly: 'every month', every_6_weeks: 'every 6 weeks', bimonthly: 'every 2 months',
@@ -59,8 +59,7 @@ function planOf({ repeat, ownPrice }) {
   if (!repeat && !typed) return {};
   if (!plansLive()) refuse(403, 'Ask the office to book a plan or change a price.');
   if (repeat && !Object.hasOwn(REPEATS, repeat)) refuse(400, 'Choose how often.');
-  if (typed && !(typeof ownPrice === 'number' && ownPrice >= 0 && ownPrice <= MAX_PRICE && Math.abs(ownPrice * 100 - cents(ownPrice)) < 1e-6)) refuse(400, 'Type a price, like 120 or 120.50.');
-  return { repeat: repeat || undefined, own: typed ? ownPrice : undefined };
+  return { repeat: repeat || undefined, own: typed ? priceFrom(ownPrice) : undefined };
 }
 
 async function chosenVisit(req, { serviceId, repeat, day }, priceOf) {
@@ -120,7 +119,6 @@ function planFields({ repeat, own, listed }) {
   return { ...price, ...pattern, isRecurring: true, recurringOngoing: true };
 }
 
-const money = (amount) => (amount == null ? 'no set price' : `$${Number(amount).toFixed(2)}`);
 async function ringAdmins(req, { stop, service, day, price, covered, bookedId }, { repeat, own }) {
   const { fitAction, lookupCustomerName, shortDateET } = require('./admin-alert-names');
   const first = shortDateET(`${day}T12:00:00Z`);
