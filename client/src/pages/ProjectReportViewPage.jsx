@@ -372,9 +372,8 @@ export default function ProjectReportViewPage() {
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // Liquid-glass theme on every report. An official compliance document (the
-  // pre-construction termite Certificate of Compliance, a WDO inspection) sits on
-  // the same glass background, and the certificate itself stays a plain white
+  // Liquid-glass theme on every report. An official compliance document (termite
+  // certificate, WDO inspection) sits on the same background as a plain white
   // sheet (owner 2026-12-26).
   // (This page has no client pdf/static render modes — the filed FDACS-13645
   // PDF is a server-side artifact linked below, never rendered here.)
