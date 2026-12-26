@@ -1,3 +1,4 @@
+import { rowAmount } from './fast-complete-products';
 import { describe, expect, test } from 'vitest';
 import { GALLON_CHOICES, gallonsDose, gallonsOf, mixKeyOf, mixesOf, resultLine } from './lawn-weed-gallons';
 
@@ -51,7 +52,7 @@ test('gallonsOf takes more than 0 and up to 40', () => {
 test('the result line, as the owner approved it', () => {
   const rows = [celsius(2), certainty, surfactant(2)].map((row) => ({ ...row, sprayedGallons: 3 }))
     .map((row) => ({ ...row, totalAmount: gallonsDose(row).amount, amountUnit: gallonsDose(row).unit }));
-  expect(resultLine(rows)).toBe('3.6 g Celsius · 1.2 g Certainty · 0.96 fl oz surfactant');
+  expect(resultLine(rows)).toBe('0.128 oz Celsius · 1.2 g Certainty · 0.96 fl oz surfactant');
   expect(resultLine(rows.map((row) => ({ ...row, sprayedGallons: '' })))).toBe('');
 });
 
@@ -61,4 +62,10 @@ test('rows added together are one mix; two mixes stay apart', () => {
   const [one, two] = mixesOf([{ productId: 'c', weedGroup: key }, { productId: 'b', weedGroup: 'b' }, { productId: 't', weedGroup: key }]);
   expect(one.map((row) => row.productId)).toEqual(['c', 't']);
   expect(two.map((row) => row.productId)).toEqual(['b']);
+});
+
+test('Celsius worked out from the gallons is recorded in grams and read in its cup\'s ounces; a unit the technician picked stands', () => {
+  const row = { name: 'Celsius WG', dimension: 'weight', totalAmount: 4.819, amountUnit: 'g' };
+  expect(rowAmount(row)).toBe('0.17 oz');
+  expect(rowAmount({ ...row, unitPicked: true })).toBe('4.82 g');
 });

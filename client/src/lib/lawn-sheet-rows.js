@@ -10,7 +10,7 @@ const MIN_SQFT = 100;
 const MAX_SQFT = 500000;
 
 const rounded = (amount, unit) => {
-  const places = unit === 'fl_oz' || unit === 'gal' ? 1000 : 100;
+  const places = unit === 'fl_oz' || unit === 'gal' || unit === 'oz' ? 1000 : 100;
   return Math.round(amount * places) / places;
 };
 
@@ -40,7 +40,7 @@ export function atLawnSize(row, sqft, wholeLawn) {
   };
 }
 
-/** The row in the one unit its product is used in: grams for Celsius, pounds for a granule, fluid ounces for a spray. For the screen only. */
+/** The row in the one unit its product is used in: ounces for Celsius, grams for Certainty, pounds for a granule, fluid ounces for a spray. For the screen only. */
 export function inUsageUnit(row) {
   const { unit } = productUnits(row.product || {}, { method: row.method });
   if (!unit || unit === row.amountUnit) return row;

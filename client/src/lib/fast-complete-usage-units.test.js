@@ -15,7 +15,7 @@ test.each([
   // Dry, mixed and sprayed, or a gel
   [{ name: 'Certainty Turf Herbicide', default_rate_per_1000: '0.794', rate_unit: 'g' }, 'g'],
   [{ name: 'Certainty Turf Herbicide', formulation: 'dry', default_rate: '1.25-2', default_unit: 'oz/acre' }, 'g'],
-  [{ name: 'Celsius WG', default_unit: 'g/1000sf' }, 'g'],
+  [{ name: 'Celsius WG', default_unit: 'g/1000sf' }, 'oz'],
   [{ name: 'Safari 20 SG', formulation: 'SG' }, 'g'],
   [{ name: 'Atticus Antapex WSG', default_unit: 'g/gal', inventory_unit: 'oz' }, 'g'],
   [{ name: 'Advion Cockroach Gel Bait', inventory_unit: 'each' }, 'g'],
