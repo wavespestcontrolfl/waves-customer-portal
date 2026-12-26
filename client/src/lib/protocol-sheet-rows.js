@@ -27,10 +27,19 @@ function floorGallons(card, homeSqft) {
   return gallons > 0 ? Math.min(gallons, MOST_PLANNED_GALLONS) : null;
 }
 
-function cardRow(row, card, plannedGallons) {
+// The server sends a blank rate when no one strength holds: another booked card mixes the product differently, or its registration
+// or catalog rate does not match the card (server/utils/protocol-label-rate.js).
+function rateWithheld(response, productId) {
+  const blank = (list, rate) => (list || []).some((item) => String(item?.id) === String(productId) && rate(item) === '');
+  return blank(response.cardRates, (item) => item.cardStartRate) || blank(response.products, (item) => item.labelUseRate && item.defaultRate);
+}
+
+function cardRow(row, response, plannedGallons) {
+  const card = cardOf(response);
   const strength = card.strengths.find(([name]) => name.test(row.name))?.[1];
-  // A blank strength is a product another booked card mixes differently: the technician enters its amount.
-  if (!strength || row.mixRate === '') return row;
+  if (!strength) return row;
+  // The technician enters its amount.
+  if (row.mixRate === '' || rateWithheld(response, row.productId)) return { ...row, mixRate: '' };
   return {
     ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
     ...(card.sharedTank && { sharedTank: true }),
@@ -38,15 +47,12 @@ function cardRow(row, card, plannedGallons) {
   };
 }
 
-// The server sends a blank rate for a product another booked card mixes differently.
-const rateWithheld = (response, product) => (response.cardRates || []).some((rate) => rate.cardStartRate === '' && String(rate.id) === String(product.id));
-
 /** The sheet's rows. `rows`: the card's products. `home`: what sizes the spray. */
 export function protocolRows({ rows, card: response, products, makeRow, home, blankStart }) {
   if (isRoachCard(response)) return roachRows({ rows, card: response, products, makeRow, home, blankStart });
   const card = cardOf(response);
   if (!card) return rows;
-  if (!card.optional) return rows.map((row) => cardRow(row, card, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));
+  if (!card.optional) return rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));
   return card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
-    .map((product) => ({ ...cardRow({ ...makeRow(product), ...(rateWithheld(response, product) && { mixRate: '' }) }, card, null), active: false }));
+    .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false }));
 }

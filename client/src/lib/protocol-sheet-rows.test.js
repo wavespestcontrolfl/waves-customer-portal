@@ -11,8 +11,8 @@ const TEKKO = row('tekko', 'Tekko Pro IGR', 'fl_oz', '1');
 const CROSSFIRE = row('crossfire', 'MGK Crossfire Bed Bug Concentrate', 'fl_oz', '13');
 const ONSLAUGHT = row('onslaught', 'Onslaught Fastcap', 'fl_oz', '0.5-1');
 const all = [ANTAPEX, TEKKO, CROSSFIRE, ONSLAUGHT];
-const open = (programKey, reason, rows, homeSqft = null, cardRates = []) => protocolRows({
-  rows, card: { programKey, matchedVisit: { reason }, cardRates }, products: all.map((item) => item.product),
+const open = (programKey, reason, rows, homeSqft = null, cardRates = [], cardProducts = []) => protocolRows({
+  rows, card: { programKey, matchedVisit: { reason }, cardRates, products: cardProducts }, products: all.map((item) => item.product),
   makeRow: (product) => all.find((item) => item.productId === product.id), home: { dosageHints: { homeSqft } },
 });
 const strengths = (rows) => rows.map((item) => [item.productId, eachGallon(item, item.methodInput)]);
@@ -29,6 +29,13 @@ describe('a flea visit', () => {
 
   test('plans no gallons for a home with no size on file', () => {
     expect(open('flea', 'flea_service', [ANTAPEX, TEKKO]).map((item) => [item.plannedGallons, item.totalAmount])).toEqual([[undefined, ''], [undefined, '']]);
+  });
+
+  test('fills in no strength or amount for a product whose rate the server withholds', () => {
+    const held = { ...TEKKO, product: { ...TEKKO.product, default_rate: '' } };
+    const rows = open('flea', 'flea_service', [ANTAPEX, held], 2000, [], [{ id: 'tekko', labelUseRate: true, defaultRate: '' }]);
+    expect(strengths(rows)).toEqual([['antapex', { amount: 10, unit: 'g' }], ['tekko', null]]);
+    expect(rows.map((item) => [item.plannedGallons, item.totalAmount])).toEqual([[2, '20'], [undefined, '']]);
   });
 
   test('treatment 2 offers Onslaught, off, and no growth regulator', () => {
