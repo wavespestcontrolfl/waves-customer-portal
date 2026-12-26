@@ -7496,7 +7496,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // /data may serve an expired group anchor for navigation, while /pdf
     // still withholds its expired offer. Keep the other document tools.
     <DocumentActionBar
-      compact
       pdfUrl={data?.cta?.terminalState === 'expired' ? null : `${API_BASE}/estimates/${token}/pdf`}
       printFallbackDownload={data?.cta?.terminalState !== 'expired'}
       pdfFileName="Waves_Estimate.pdf"

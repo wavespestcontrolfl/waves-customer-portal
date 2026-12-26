@@ -26,6 +26,13 @@ describe('BrandFooter', () => {
     expect(copyright.style.color).toBe('rgb(63, 74, 101)');
   });
 
+  it('has no slogans and does not repeat the website link', () => {
+    const { container } = render(<><BrandFooter /><BrandFooter variant="contact" /></>);
+    expect(container).not.toHaveTextContent(/Real jobs|one tap/);
+    expect(screen.queryByRole('link', { name: 'wavespestcontrol.com' })).toBeNull();
+    expect(screen.getAllByRole('link', { name: '(941) 297-5749' })).toHaveLength(2);
+  });
+
   it('uses 44px social icon targets in compact contact variant', () => {
     render(<BrandFooter variant="contact" />);
     const instagram = screen.getByRole('link', { name: 'Instagram' });

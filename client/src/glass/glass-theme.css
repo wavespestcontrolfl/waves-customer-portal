@@ -130,11 +130,14 @@ html[data-glass-theme] a[data-glass="chip"] * {
 html[data-glass-theme] [data-gt="eyebrow"] {
   font-size: 14px !important;
   font-weight: 600 !important;
-  letter-spacing: 0.06em !important;
+  letter-spacing: 0 !important;
   line-height: 1.2 !important;
   color: var(--ts) !important;
-  text-transform: uppercase;
+  text-transform: none !important;
 }
+/* Labels read as normal words, not capitals (owner 2026-12-26). The paper PDFs
+   and staff pages never mount this sheet, so they keep theirs. */
+html[data-glass-theme] [style*="uppercase"]:not(input) { text-transform: none !important; letter-spacing: 0 !important; }
 /* Numbers read on the same scale as the headings they sit under (owner ruling
    C4, DECISIONS 2026-09-11). Pages had authored 17, 19, 22, 24, 28, 34, 50 and
    64px metrics against a role that set weight and figures but never a size.
@@ -549,7 +552,7 @@ html[data-glass-theme] .sr-cell, html[data-glass-theme] .applied-product-card, h
   box-shadow: 0 8px 26px rgba(4, 57, 94, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.48) !important;
 }
 html[data-glass-theme] .sr-cell-label, html[data-glass-theme] .section-eyebrow, html[data-glass-theme] .service-report-v1 [data-gt="eyebrow"] {
-  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0.06em !important; text-transform: uppercase; color: #3F4A65 !important;
+  font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; color: #3F4A65 !important;
 }
 html[data-glass-theme] .service-report-v1 .sr-section p, html[data-glass-theme] .service-report-v1 .report-card p { font-size: 16px !important; color: #3F4A65 !important; line-height: 1.5 !important; }
 html[data-glass-theme] .service-report-v1 .sr-section, html[data-glass-theme] .service-report-v1 .report-card, html[data-glass-theme] .service-report-v1 .review-request-card, html[data-glass-theme] .service-report-v1 .cross-sell-card, html[data-glass-theme] .service-report-v1 .service-status-card { margin-top: 16px !important; }

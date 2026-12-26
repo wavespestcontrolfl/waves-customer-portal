@@ -1,17 +1,6 @@
 /* The lawn report's Hybrid Glass story order (LawnLayoutBody adds .lawn-story-layout; the status card is one of its sections).
-   Glass card materials remain owned by glass-theme.css; this sheet sets layout, compact toolbar hierarchy, unified hero,
+   Glass card materials remain owned by glass-theme.css; this sheet sets layout, unified hero,
    solid Waves Yellow action card, stacked weekly care rows, and flat/print fallbacks. */
-.service-report-v1 .report-action-bar.report-action-bar-compact { padding: 8px 10px !important; margin-bottom: 12px !important; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .section-eyebrow { display: none !important; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-action-buttons,
-.service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-buttons { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 0; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-btn,
-html[data-glass-theme] .service-report-v1 .report-action-bar.report-action-bar-compact :is(a, button).report-tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 12px; border-radius: 999px !important; font-size: 14px; font-weight: 600; line-height: 1.2; text-decoration: none; white-space: nowrap; cursor: pointer; box-sizing: border-box; transition: background 0.15s ease, border-color 0.15s ease; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-primary { background: #04395E; color: #FFFFFF; border: 1.5px solid #04395E; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-primary:hover { background: #064B7A; border-color: #064B7A; }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-secondary { background: rgba(255, 255, 255, 0.72); color: #04395E; border: 1px solid rgba(4, 57, 94, 0.24); }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-secondary:hover { background: rgba(255, 255, 255, 0.92); border-color: rgba(4, 57, 94, 0.42); }
-.service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-btn:focus-visible { outline: 2px solid #04395E; outline-offset: 2px; }
 .service-report-v1 .lawn-story-layout .service-report-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
 /* Grid gaps own card spacing here; shared glass card margins would add to them. */
 .service-report-v1 .lawn-story-layout .service-report-hero > [data-glass="card"],
@@ -53,31 +42,19 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .treatment-story-ca
 .service-report-v1 .lawn-layout.lawn-story-layout summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 .service-report-v1 .lawn-story-layout p { max-inline-size: 70ch; }
 @media (max-width: 600px) {
-  .service-report-v1 .report-action-bar.report-action-bar-compact { padding: 6px 8px !important; }
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-action-buttons,
-  .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-buttons { gap: 6px; }
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-btn { padding: 0 6px; font-size: 14px; }
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-btn svg { display: none; }
-  .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-label-full { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-label-short { display: inline; }
   .service-report-v1 .lawn-fact-list.lawn-water-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .service-report-v1 .lawn-story-layout .service-status-card { padding: 18px; }
   .service-report-v1 .lawn-story-layout .smart-status-result { font-size: 19px; }
 }
-@media (max-width: 340px) { .service-report-v1 .report-action-bar.report-action-bar-compact .report-action-buttons, .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; } }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-secondary { background: #F8FAFC; border-color: #04395E; }
   .service-report-v1 .lawn-story-layout .lawn-your-part-action, html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: #F4B014 !important; }
   .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card, html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card { background: #FFFFFF !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-secondary { background: #F8FAFC; border-color: #04395E; }
   .service-report-v1 .lawn-story-layout .lawn-your-part-action, html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: #F4B014 !important; box-shadow: none !important; }
   .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card, html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card { background: #FFFFFF !important; }
 }
 @media (forced-colors: active) {
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-primary,
-  .service-report-v1 .report-action-bar.report-action-bar-compact .report-tool-secondary,
   .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: Canvas !important; color: CanvasText !important; border-color: CanvasText !important; box-shadow: none !important; }
 }
 @media print {

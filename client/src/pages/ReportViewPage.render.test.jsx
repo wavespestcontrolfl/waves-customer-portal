@@ -1693,7 +1693,7 @@ describe('ReportViewPage — lawn "Your plan" card with one visit or none (GATE_
     const payload = lawnPlanPayload([]);
     delete payload.planSummary;
     const { container } = renderReport(payload);
-    await screen.findByText('Report Tools');
+    await screen.findByRole('navigation', { name: 'Document tools' });
     expect(container.querySelector('#your-plan')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Your upcoming visits' })).toBeNull();
   });
@@ -1888,14 +1888,6 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
     expect(card).not.toHaveAttribute('data-report-ask-slim');
   });
 
-  it('the phone report tools keep the 44px touch floor', () => {
-    const page = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.css'), 'utf8');
-    const block = page.match(/\.report-action-bar \.report-action-buttons > button \{([^}]*)\}/);
-    expect(block).not.toBeNull();
-    const [, px] = block[1].match(/min-height:\s*(\d+)px/);
-    expect(Number(px)).toBeGreaterThanOrEqual(44);
-  });
-
   it('questions come after the report cards', async () => {
     const { container } = renderReport(structuredClone(pestReportV2));
     const ask = (await screen.findByLabelText('Ask Waves about this service report')).closest('.waves-ask-card');
@@ -1915,12 +1907,11 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
 
   it('report tools keep their full names for screen readers', async () => {
     renderReport(structuredClone(pestReportV2));
-    const tools = await screen.findByRole('region', { name: 'Report tools' });
+    const tools = await screen.findByRole('navigation', { name: 'Document tools' });
     // The fixture has no PDF yet, so Download PDF is the disabled button.
     expect(within(tools).queryByRole('link', { name: 'Download PDF' })
       || within(tools).getByRole('button', { name: 'Download PDF' })).toBeInTheDocument();
     expect(within(tools).getByRole('link', { name: 'Portal Login' })).toBeInTheDocument();
-    expect(within(tools).getByText('PDF')).toHaveAttribute('aria-hidden', 'true');
   });
 });
 

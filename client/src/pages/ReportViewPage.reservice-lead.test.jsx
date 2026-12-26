@@ -50,9 +50,9 @@ describe('re-service lead report', () => {
     expect(screen.getByText('It keeps working.')).toBeInTheDocument();
     expect(screen.getByText('After January 6').tagName).toBe('DT');
     // The answer comes first: the report tools print after the products card.
-    const tools = container.querySelector('.report-action-bar');
+    const tools = container.querySelector('.doc-action-bar');
     expect(container.querySelector('#products-applied').compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelectorAll('.report-action-bar')).toHaveLength(1);
+    expect(container.querySelectorAll('.doc-action-bar')).toHaveLength(1);
     const details = container.querySelector('#products-applied details');
     expect(details).not.toHaveAttribute('open');
     expect([...details.querySelectorAll('.reservice-did-subject')].map((el) => el.textContent)).toEqual(['Test Product', 'Test Surfactant']);
@@ -87,14 +87,14 @@ describe('re-service lead report', () => {
   it('keeps the report tools when a companion report keeps the standard layout', async () => {
     const container = await renderReport({ ...ASKS, items: [ITEM] }, { companionReports: [{ serviceLine: 'mosquito', findings: [] }] });
     expect(container.querySelector('.reservice-lead-card')).toBeNull();
-    expect(container.querySelectorAll('.report-action-bar')).toHaveLength(1);
+    expect(container.querySelectorAll('.doc-action-bar')).toHaveLength(1);
   });
 
   it('keeps the standard pest layout when the payload has no items', async () => {
     const container = await renderReport(ASKS);
     expect(container.querySelector('.reservice-lead-card')).toBeNull();
     expect(container.querySelector('#visit-summary')).not.toBeNull();
-    const tools = container.querySelector('.report-action-bar');
+    const tools = container.querySelector('.doc-action-bar');
     expect(tools.compareDocumentPosition(container.querySelector('#service-status')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

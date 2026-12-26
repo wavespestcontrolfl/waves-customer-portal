@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReportViewPage from './ReportViewPage';
@@ -628,15 +628,14 @@ describe('the story order', () => {
     expect(container.querySelector('.lawn-layout .waves-ask-card')).toBeNull();
   });
 
-  it('uses compact neutral/navy toolbar, one hero card, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
+  it('uses the small neutral tool row, one hero card, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
     const payload = clone(spotOn);
     const { container } = renderReport(payload, '', 'tok-hybrid');
     await waitForReport();
-    const bar = container.querySelector('.report-action-bar.report-action-bar-compact');
+    const bar = container.querySelector('.doc-action-bar');
     expect(bar).not.toBeNull();
     expect(bar.querySelectorAll('[data-glass-accent]')).toHaveLength(0);
-    expect(bar.querySelector('.report-tool-primary')).toHaveTextContent('Download PDF');
-    expect(bar.querySelectorAll('.report-tool-secondary').length).toBeGreaterThanOrEqual(3);
+    expect(within(bar).getByRole('button', { name: 'Download PDF' })).toBeInTheDocument();
 
     // Active Your part card gets solid Waves Yellow; empty clean visit stays quiet.
     expect(container.querySelector('.lawn-your-part-action')).not.toBeNull();
