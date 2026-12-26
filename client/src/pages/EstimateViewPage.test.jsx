@@ -58,7 +58,7 @@ describe('EstimateAskBar', () => {
     expect(screen.getByRole('button', { name: 'What products do you use?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Are pets and kids safe?' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'What is included?' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Ask Waves' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Questions?' })).toBeInTheDocument();
     expect(screen.getByLabelText('Ask Waves about this estimate')).toBeInTheDocument();
   });
 });
