@@ -12,7 +12,7 @@ const COUNTED_AT = '2026-12-26T02:14:00.000Z';
 const LEVELS = [
   { name: 'Great Value Distilled White Vinegar', said: '2/3 of a gallon', amounts: { fl_oz: 85 }, noUnit: 'fl_oz' },
   { name: 'Swan 70% Isopropyl Alcohol', said: 'about 1/8 of 32 fl oz', amounts: { fl_oz: 4 }, noUnit: 'fl_oz' },
-  { name: 'Empty trigger spray bottle', said: 'one, empty', amounts: { each: 1 }, noUnit: 'each' },
+  { name: 'Trigger spray bottle', said: 'one, empty', amounts: { each: 1 }, noUnit: 'each' },
   { name: 'Biokleen Bac-Out Carpet Stain + Odor Remover', said: 'about 2/3 full', amounts: { fl_oz: 85, gal: 0.67, each: 0.67 }, noUnit: 'fl_oz' },
 ];
 

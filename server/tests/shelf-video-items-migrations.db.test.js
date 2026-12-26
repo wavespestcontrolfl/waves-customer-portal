@@ -10,7 +10,7 @@ const SKIP = !process.env.DATABASE_URL;
   const OIL = 'Kirkland Signature 5W-30 Full Synthetic Motor Oil';
   const VINEGAR = 'Great Value Distilled White Vinegar';
   const ALCOHOL = 'Swan 70% Isopropyl Alcohol';
-  const BOTTLE = 'Empty trigger spray bottle';
+  const BOTTLE = 'Trigger spray bottle';
   const BAC_OUT = 'Biokleen Bac-Out Carpet Stain + Odor Remover';
   const SUPPLIES = [OIL, VINEGAR, ALCOHOL, BOTTLE];
   const TASK_BEFORE = '10W-30 oil, 0.58 qt capacity. Check air filter.';
@@ -42,6 +42,8 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await stock(trx, ALCOHOL)).toEqual([[4, 'fl_oz']]);
     expect(await stock(trx, BOTTLE)).toEqual([[1, 'each']]);
     expect(await stock(trx, BAC_OUT)).toEqual([[85, 'fl_oz']]);
+    // "Talak, empty" saves a zero only while no product's name holds the word.
+    expect(await trx('products_catalog').where({ active: true }).whereRaw("name ~* '\\mempty\\M'")).toEqual([]);
     const tools = await trx('equipment').whereRaw("name ~* 'shoulder.*vac|stud finder|framing square|tape measure|bulb.*dust'").select('make', 'status', 'current_hours');
     expect(tools).toHaveLength(5);
     expect(tools.every((tool) => tool.status === 'active' && tool.current_hours === null)).toBe(true);

@@ -4,6 +4,7 @@
  * - Counts, prices and reorder levels stay blank: the video shows the items, not a count or a receipt.
  * - Liquids are stocked in fluid ounces, the unit a completed visit records. Pieces and sealed oil quarts are counted.
  * - The Great Value vinegar is its own row: the catalog's Harris 30% vinegar is a much stronger product.
+ * - No name holds "empty": a spoken shelf count reads that word as zero, for every product.
  * - Category "supplies" keeps them out of treatment lists, reports and recaps.
  *
  * An item is added only when no row, active or not, already looks like it; otherwise it is logged and left alone.
@@ -16,7 +17,7 @@ const SUPPLIES = [
   { name: 'Kirkland Signature 5W-30 Full Synthetic Motor Oil', manufacturer: 'Kirkland Signature', container_size: '1 qt', like: ['%5w%30%', '%oil%'] },
   { name: 'Great Value Distilled White Vinegar', manufacturer: 'Great Value', container_size: '1 gal', unit: 'fl_oz', like: ['%white%', '%vinegar%'] },
   { name: 'Swan 70% Isopropyl Alcohol', manufacturer: 'Swan', container_size: '32 fl oz', unit: 'fl_oz', like: ['%isopropyl%'] },
-  { name: 'Empty trigger spray bottle', container_size: '1 bottle', label_source_note: "Bought at Lowe's.", like: ['%spray bottle%'] },
+  { name: 'Trigger spray bottle', container_size: '1 bottle', label_source_note: "Empty. Bought at Lowe's.", like: ['%spray bottle%'] },
 ];
 const TOOLS = [
   { name: 'Shoulder Vac Pro commercial backpack vacuum', model: 'Shoulder Vac Pro', like: ['%shoulder%vac%'] },
