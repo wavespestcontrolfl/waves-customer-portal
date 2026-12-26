@@ -67,15 +67,15 @@ router.delete('/visits/:visitId/clip/:id', answer(async (req) => {
 }));
 
 router.get('/', requireAdmin, answer(() => review.waiting()));
-const act = (path, work) => router.post(`/:id/${path}`, requireAdmin, answer(async (req) => {
+const act = (work) => answer(async (req) => {
   await work(req.params.id, req.body);
   return { ok: true };
-}));
-act('post', (id, body) => review.post(id, { platforms: body?.platforms, caption: body?.caption }));
-act('retry', (id) => review.retry(id));
-act('reject', (id) => review.reject(id));
-act('blur', async (id) => {
-  if (!(await blurProblems(id))) throw new clips.ClipError(409, 'There is nothing to blur.');
 });
+router.post('/:id/post', requireAdmin, act((id, body) => review.post(id, { platforms: body?.platforms, caption: body?.caption })));
+router.post('/:id/retry', requireAdmin, act((id) => review.retry(id)));
+router.post('/:id/reject', requireAdmin, act((id) => review.reject(id)));
+router.post('/:id/blur', requireAdmin, act(async (id) => {
+  if (!(await blurProblems(id))) throw new clips.ClipError(409, 'There is nothing to blur.');
+}));
 
 module.exports = router;
