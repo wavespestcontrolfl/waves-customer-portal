@@ -137,6 +137,7 @@ import { NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY } from "../../lib/pretreatWarran
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import { retiredSaleKeyForLabel } from "../../constants/retiredSaleLabels";
 import { DAY_ALIASES, DAY_KEYS, HEAD_LABELS, CONTROLLER_BRANDS, CONTROLLER_MODELS, CONTROLLER_APP_ANSWERS, controllerAsksAboutApp } from "@waves/irrigation-runtime";
+import { preferredHalfDay } from "../../lib/preferredHalfDay";
 
 // Reuse the Communications composer without loading the whole Messages page
 // until a profile opens Comms. Its send, attachment, and AI guards stay shared.
@@ -5687,9 +5688,7 @@ const ACCESS_PREFS_PREFERRED_DAY_OPTIONS = [
 ];
 const ACCESS_PREFS_PREFERRED_TIME_OPTIONS = [
   ["no_preference", "No preference"],
-  ["early_morning", "Early morning"],
   ["morning", "Morning"],
-  ["midday", "Midday"],
   ["afternoon", "Afternoon"],
 ];
 const ACCESS_PREFS_CONTACT_OPTIONS = [
@@ -5750,6 +5749,8 @@ const ACCESS_PREFS_KINDS = {
   // null, never '' — enum and date columns reject an empty string.
   optional: { fromRow: (v) => v || "", toPayload: (v) => v || null },
   anyPreference: { fromRow: (v) => v || "no_preference", toPayload: (v) => v },
+  // An older saved window shows as its half day and is rewritten only if someone picks another.
+  halfDay: { fromRow: (v) => preferredHalfDay(v) || "no_preference", toPayload: (v) => v },
   number: {
     fromRow: (v) => (v === null || v === undefined ? "" : String(v)),
     toPayload: (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
@@ -5772,7 +5773,7 @@ const ACCESS_PREFS_FIELDS = {
   petDetails: "text",
   petsSecuredPlan: "text",
   preferredDay: "anyPreference",
-  preferredTime: "anyPreference",
+  preferredTime: "halfDay",
   contactPreference: "optional",
   blackoutStart: "date",
   blackoutEnd: "date",
@@ -6117,7 +6118,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
 
       <AccessPrefGroup title="Scheduling" rows={[
         ["Preferred Day", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)],
-        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, p.preferred_time)],
+        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, preferredHalfDay(p.preferred_time))],
         ["Contact Preference", accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)],
         ["Blackout Dates", dates(p.blackout_start, p.blackout_end)],
         ["Away Watch", awayWatchEnabled && p.away_watch_from && p.away_watch_until && dates(p.away_watch_from, p.away_watch_until)],
