@@ -4816,10 +4816,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: a formless
-    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
+    // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
+    // a bait station inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formOwed, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
     const { customerWords, unsentReport } = require('./closeout-waivers').reportWords({ body: completionInput.body, visitOutcome, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
@@ -4853,8 +4852,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // assessment on customer-copy rules would strand valid internal
       // notes — same reasoning as the caption gate's fresh-consultation
       // skip below.
-      // A no-treatment closeout brings no form on a typed service either, so its words are checked here too.
-      if ((!typedFindingsType || findingsWaived) && !isIncompleteVisit && !isInternalOnlyCompletion) {
+      if (!formOwed && !isIncompleteVisit && !isInternalOnlyCompletion) {
         const untypedCopySources = [
           ...(Array.isArray(observations) ? observations : []),
           ...(Array.isArray(recommendations) ? recommendations : []),
@@ -4944,7 +4942,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           },
         };
       }
-      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
+      if (formOwed && structuredFindings == null) {
         return {
           status: 422,
           body: {
@@ -8155,8 +8153,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept)) ? null : (customerRequestedReview || null),
             incompleteReason,
             customerConcernText: concernText || null,
-            customerRecap: effectiveCustomerRecap || null,
-            ...unsentReport,
+            customerRecap: effectiveCustomerRecap || null, ...unsentReport,
             timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {

@@ -240,6 +240,10 @@ limits of the remaining routes are unchanged. An already open older page reads
 the missing keys as "nothing to show".
 
 Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
+- **A visit closed with No treatment needed (`/api/reports/:token/data` + PDF, ungated, owner 2026-12-26):** no field, auth
+  or header change. `summary` carries the words the technician wrote (screened at completion for banned wording and access codes),
+  or, with none, "We inspected your lawn today and did not apply a treatment." ("property" on other services). Photos added there
+  are in `photos` like any completion photo. With no words, no report email is queued. Records closed before it are unchanged.
 - **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
   2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
   (primary and companion) returns the "Service was not completed today." result

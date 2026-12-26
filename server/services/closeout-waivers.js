@@ -18,6 +18,8 @@
  *
  *   findingsWaived   — no findings form is owed: an incomplete visit, or a
  *                      no-treatment closeout.
+ *   formOwed         — the findings form this closeout must bring, or null.
+ *                      With none, the words it sent are screened by themselves.
  *   formlessCloseout — a closeout with no form behind it that never mints: the
  *                      invoice-issued closeout (its invoice IS the visit's), or
  *                      a no-treatment closeout.
@@ -36,8 +38,10 @@ const isNoTreatment = (body, visitOutcome) => body?.noTreatmentNeeded === true &
 function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null }) {
   const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
   const formlessCloseout = !!issuedInvoiceCloseout || noTreatmentCloseout;
+  const findingsWaived = visitOutcome === 'incomplete' || noTreatmentCloseout;
   return {
-    findingsWaived: visitOutcome === 'incomplete' || noTreatmentCloseout,
+    findingsWaived,
+    formOwed: findingsWaived || issuedInvoiceCloseout ? null : completionProfile?.findingsType || null,
     formlessCloseout,
     neverMints: formlessCloseout || systemQuietCloseout === true || stationInspectionOnly(visitOutcome, completionProfile),
   };
