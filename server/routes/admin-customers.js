@@ -14,7 +14,7 @@ const { canonicalStoredPropertyType } = require('../services/pricing-engine/comm
 const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
-const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
@@ -3050,10 +3050,7 @@ router.get('/', async (req, res, next) => {
     const isTechRequest = req.techRole === 'technician';
     const scopeTechAssigned = (q) => {
       if (isTechRequest && !isMessagesRecipientSearch(req)) {
-        q.whereIn('customers.id', technicianCurrentVisitFilter(
-          req,
-          db('scheduled_services').select('customer_id'),
-        ));
+        q.whereIn('customers.id', technicianCustomerIdsSubquery(req, db));
       }
       return q;
     };
@@ -3721,7 +3718,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex));
+      const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate, await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex)));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -4046,12 +4043,13 @@ router.get('/:id', async (req, res, next) => {
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
     const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
-    res.json({ ...techPayload, ...billing });
+    const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
+    res.json({ ...techPayload, ...billing, bookFor });
   } catch (err) { next(err); }
 });
 
 // POST /api/admin/customers — create
-router.post('/', requireAdmin, async (req, res, next) => {
+router.post('/', require('../services/tech-add-customer').adminOrTechnician, async (req, res, next) => {
   try {
     const { firstName, lastName, phone, email, address, addressLine1, addressLine2, city, state, zip, tier, monthlyRate, billingMode, leadSource, pipelineStage, tags, notes, companyName, propertyType, profileLabel, contactRole } = req.body;
     if (!firstName || !phone) return res.status(400).json({ error: 'First name and phone required' });

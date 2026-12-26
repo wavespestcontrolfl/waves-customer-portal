@@ -247,9 +247,6 @@ function VendorDialog({ vendor, onClose, onSaved }) {
 // One row per month. It opens to the month's note and the steps the month can take.
 function MonthRows({ periods, busy, onStep }) {
   const [open, setOpen] = useState(null);
-  if (!periods.length) {
-    return <p className="m-0 px-4 py-6 text-center text-14 text-[var(--text-secondary)]">No accounting periods recorded yet.</p>;
-  }
   return (
     <div>
       {periods.map((p) => (
@@ -335,9 +332,9 @@ function CloseMonths({ periods, linkedMonth, syncs, onStepped }) {
           </CardBody>
         </Card>
         <ClosePacket key={syncs} month={lockMonth} />
-        <Card className="overflow-hidden">
+        {periods.length > 0 && <Card className="overflow-hidden">
           <MonthRows periods={periods} busy={periodBusy} onStep={handlePeriodAction} />
-        </Card>
+        </Card>}
       </div>
       {confirmDialog}
     </section>
@@ -360,7 +357,7 @@ function vendorMeta(v, due) {
 // Vendors due a 1099 for the year come first: they are the filing list. A row opens the vendor,
 // and its amount is what the year's 1099 summary counts for that vendor.
 function VendorList({ vendors, reportable, taxYear, onOpen }) {
-  if (!vendors.length) return <ActionFeedback>No vendors added yet.</ActionFeedback>;
+  if (!vendors.length) return null;
   const due = (v) => Boolean(reportable.get(v.id)?.filing_required);
   const groups = [
     [`File a 1099 for ${taxYear}`, vendors.filter(due)],

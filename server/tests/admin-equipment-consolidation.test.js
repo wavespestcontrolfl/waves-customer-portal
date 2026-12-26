@@ -64,6 +64,7 @@ function makeThenableQuery(result) {
     'groupBy',
     'sum',
     'avg',
+    'modify',
   ].forEach((method) => {
     q[method] = jest.fn(() => q);
   });
@@ -240,6 +241,7 @@ describe('admin equipment consolidation routes', () => {
     let cloneCall = 0;
     const baseQuery = {
       where: jest.fn(() => baseQuery),
+      modify: jest.fn(() => baseQuery),
       clone: jest.fn(() => {
         cloneCall += 1;
         const q = makeThenableQuery(cloneCall === 1 ? byType : overall);

@@ -125,7 +125,7 @@ function homeChanged(form, row) {
 }
 
 function BillsTable({ bills, categories, busy, onChange, onDelete }) {
-  if (bills.length === 0) return <div className="text-sm text-ink-secondary">No shared bills yet.</div>;
+  if (bills.length === 0) return null;
   return (
     <Table layout="records">
       <THead>

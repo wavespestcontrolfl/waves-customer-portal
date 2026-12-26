@@ -133,11 +133,11 @@ function Details({ bid, busy, save, onDirtyChange }) {
           <option value="pass_fail">Pass or fail</option>
         </Select>
       </Field>
-      <Field id="bid-questions" label="Questions due (Eastern time)" help="Reminds the bell 2 days before.">
+      <Field id="bid-questions" label="Questions due (Eastern time)">
         <Input type="datetime-local" value={form.questions ?? ""} onChange={set("questions")} />
       </Field>
       <div className="grid gap-1">
-        <Field id="bid-walk" label="Site visit or job walk (Eastern time)" help="Reminds the bell 2 days before, once the date is confirmed.">
+        <Field id="bid-walk" label="Site visit or job walk (Eastern time)">
           <Input type="datetime-local" value={form.walk ?? ""} onChange={set("walk")} />
         </Field>
         <Checkbox id="bid-walk-mandatory" label="Mandatory" checked={!!form.mandatory} onChange={set("mandatory")} />
@@ -212,7 +212,7 @@ function EstimateLink({ bid, estimate, busy, save }) {
     <div className="grid gap-2">
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 basis-full md:basis-80">
-          <Field id="bid-estimate-search" label="Find the estimate" help="Type the estimate number or the customer name.">
+          <Field id="bid-estimate-search" label="Estimate number or customer">
             <Input value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
           </Field>
         </div>

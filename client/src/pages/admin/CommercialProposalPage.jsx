@@ -1623,7 +1623,6 @@ function CommercialProposalEditor() {
                 {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
                 Generate from estimate
               </Button>
-              <span className="text-12 text-zinc-500">Fills the empty sections from the estimate. It never replaces what is already filled in.</span>
             </div>
           )}
           <Card>
@@ -2150,7 +2149,6 @@ function CommercialProposalEditor() {
                 id="bid-tools-switch" label="Bid tools"
                 onChange={(v) => { bidToolsChosenRef.current = true; setBidToolsOpen(v); }}
               />
-              <span className="text-zinc-600">Required bid form and private project cost sheet, for solicitation bids.</span>
             </div>
           )}
           {bidToolsEnabled && !programsMode && (

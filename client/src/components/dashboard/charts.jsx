@@ -306,8 +306,8 @@ export function TechLeaderboardBars({ leaderboard = [] }) {
           color={t.unassigned ? CHART_ALERT : CHART_SUCCESS}
         >
           <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
-            <span>{fmtMoney(t.rpmh)} per man-hour</span>
-            <span className={cn(t.margin < 40 && 'font-medium text-alert-fg')}>{t.margin}% margin</span>
+            <span>{t.rpmh == null ? '—' : fmtMoney(t.rpmh)} per man-hour</span>
+            <span className={cn(t.margin != null && t.margin < 40 && 'font-medium text-alert-fg')}>{t.margin == null ? '—' : `${t.margin}%`} margin</span>
             <span className={cn(t.callbackRate >= 6 && 'font-medium text-alert-fg')}>{t.callbackRate}% callbacks</span>
           </div>
         </BarRow>

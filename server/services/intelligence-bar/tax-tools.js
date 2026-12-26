@@ -13,9 +13,10 @@ const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } 
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
 const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
-const { AGING_KEYS, agingBucketFor } = require('../../utils/aging-buckets');
-const { computeQuarterlyEstimate } = require('../pnl-report');
-const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { buildPnlReport, computeQuarterlyEstimate, getPeriodRange } = require('../pnl-report');
+const { getIrsRate } = require('../bouncie-mileage');
+const { executeDashboardTool } = require('./dashboard-tools');
+const { etDateString, etParts, addETDays } = require('../../utils/datetime-et');
 
 // ET date (Waves operates in FL; Railway server runs UTC).
 function todayET() {
@@ -94,12 +95,12 @@ Use for: "what's my estimated tax this quarter?", "quarterly payment estimate fo
   },
   {
     name: 'get_pnl',
-    description: `Get profit & loss statement: revenue, COGS, gross profit, operating expenses by category, net income.
+    description: `Get the Tax page's profit & loss statement: revenue (sales tax left out), COGS, gross profit, deductible operating expenses by category, depreciation, net income. Margins are fractions of 1.
 Use for: "P&L this month", "compare this quarter's profit to last quarter", "net income YTD", "where's the money going?"`,
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string', enum: ['mtd', 'last_month', 'quarterly', 'ytd', 'annual', 'last_year'], description: 'Reporting period (default mtd)' },
+        period: { type: 'string', enum: ['mtd', 'last_month', 'quarterly', 'ytd', 'annual', 'last_year'], description: 'Reporting period (default mtd). annual and last_year are both the last full calendar year.' },
       },
     },
   },
@@ -125,7 +126,7 @@ Use for: "any tax action items?", "pending advisor alerts", "what savings opport
   },
   {
     name: 'get_mileage_summary',
-    description: `Get mileage tracking summary: YTD total miles, business vs personal split, estimated deduction at IRS rate, monthly breakdown.
+    description: `Get mileage tracking summary: YTD total miles, business vs personal split, the deduction (each trip at the IRS rate of its own day), today's IRS rate, monthly breakdown.
 Use for: "mileage deduction so far?", "how many miles YTD?", "mileage stats"`,
     input_schema: {
       type: 'object',
@@ -355,52 +356,8 @@ async function getQuarterlyEstimate(quarter) {
 
 
 async function getPnl(period) {
-  try {
-    // Call the existing PnL endpoint logic
-    const now = new Date();
-    const today = etDateString(now);
-    const { year } = etParts(now);
-    let startDate, endDate;
-    switch (period) {
-      case 'mtd':
-        startDate = etMonthStart(now); endDate = today; break;
-      case 'last_month':
-        startDate = etMonthStart(now, -1); endDate = etMonthEnd(now, -1); break;
-      case 'quarterly':
-        startDate = etQuarterStart(now); endDate = today; break;
-      case 'ytd':
-        startDate = etYearStart(now); endDate = today; break;
-      case 'last_year':
-        startDate = `${year - 1}-01-01`; endDate = `${year - 1}-12-31`; break;
-      default:
-        startDate = etMonthStart(now); endDate = today;
-    }
-
-    // Revenue
-    const revenue = await db('payments').where('status', 'paid').whereBetween('payment_date', [startDate, endDate])
-      .sum('amount as total').count('* as count').first().catch(() => ({ total: 0, count: 0 }));
-
-    // Operating expenses
-    const opex = await db('expenses').whereBetween('expense_date', [startDate, endDate])
-      .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
-      .select('expense_categories.name', db.raw('SUM(amount) as total'))
-      .groupBy('expense_categories.name').orderByRaw('SUM(amount) DESC').catch(() => []);
-
-    const totalRevenue = parseFloat(revenue?.total || 0);
-    const totalOpex = opex.reduce((s, e) => s + parseFloat(e.total || 0), 0);
-    const netIncome = totalRevenue - totalOpex;
-
-    return {
-      period, date_range: { from: startDate, to: endDate },
-      revenue: Math.round(totalRevenue),
-      operating_expenses: Math.round(totalOpex),
-      opex_breakdown: opex.map(e => ({ category: e.name || 'Other', amount: Math.round(parseFloat(e.total || 0)) })),
-      net_income: Math.round(netIncome),
-      net_margin_pct: totalRevenue > 0 ? Math.round(netIncome / totalRevenue * 100) : 0,
-    };
-  } catch (err) {
-    return { error: `P&L calculation failed: ${err.message}` };
-  }
+  const { startDate, endDate } = getPeriodRange(period);
+  return { period, date_range: { from: startDate, to: endDate }, ...await buildPnlReport(db, startDate, endDate) };
 }
 
 
@@ -450,87 +407,48 @@ async function getAdvisorAlerts(status) {
 
 async function getMileageSummary(yearInput) {
   const year = yearInput || String(etParts().year);
-  const IRS_RATE = parseFloat(process.env.IRS_MILEAGE_RATE) || 0.70;
-  const yearStart = `${year}-01-01`;
-  const yearEnd = `${year}-12-31`;
+  const trips = () => db('mileage_log').whereBetween('trip_date', [`${year}-01-01`, `${year}-12-31`]);
 
-  const stats = await db('mileage_log')
-    .whereBetween('trip_date', [yearStart, yearEnd])
-    .select(
+  const [stats, monthly] = await Promise.all([
+    trips().select(
       db.raw('COALESCE(SUM(distance_miles), 0) as total_miles'),
-      db.raw("COALESCE(SUM(CASE WHEN purpose = 'business' THEN distance_miles ELSE 0 END), 0) as business_miles"),
-      db.raw("COALESCE(SUM(CASE WHEN purpose = 'personal' THEN distance_miles ELSE 0 END), 0) as personal_miles"),
+      db.raw("COALESCE(SUM(distance_miles) FILTER (WHERE purpose = 'business'), 0) as business_miles"),
+      db.raw("COALESCE(SUM(distance_miles) FILTER (WHERE purpose = 'personal'), 0) as personal_miles"),
+      // Saved on each trip at that day's IRS rate, which can change mid-year. The Tax page adds up the same column.
+      db.raw('COALESCE(SUM(deduction_amount), 0) as deduction'),
       db.raw('COUNT(*) as entries'),
-    ).first().catch(() => ({ total_miles: 0, business_miles: 0, personal_miles: 0, entries: 0 }));
-
-  const businessMiles = parseFloat(stats.business_miles || 0);
-  const deduction = businessMiles * IRS_RATE;
-
-  // Monthly breakdown
-  const monthly = await db('mileage_log')
-    .whereBetween('trip_date', [yearStart, yearEnd])
-    .select(db.raw("TO_CHAR(trip_date, 'YYYY-MM') as month"), db.raw('SUM(distance_miles) as miles'))
-    .groupByRaw("TO_CHAR(trip_date, 'YYYY-MM')").orderBy('month').catch(() => []);
+    ).first(),
+    trips().select(db.raw("TO_CHAR(trip_date, 'YYYY-MM') as month"), db.raw('SUM(distance_miles) as miles'))
+      .groupByRaw("TO_CHAR(trip_date, 'YYYY-MM')").orderBy('month'),
+  ]);
 
   return {
     year,
-    total_miles: parseFloat(stats.total_miles || 0),
-    business_miles: businessMiles,
-    personal_miles: parseFloat(stats.personal_miles || 0),
-    irs_rate: IRS_RATE,
-    estimated_deduction: Math.round(deduction),
-    entries: parseInt(stats.entries || 0),
+    total_miles: parseFloat(stats.total_miles),
+    business_miles: parseFloat(stats.business_miles),
+    personal_miles: parseFloat(stats.personal_miles),
+    irs_rate_today: getIrsRate(etDateString()) || null,
+    estimated_deduction: Math.round(parseFloat(stats.deduction)),
+    entries: parseInt(stats.entries),
     monthly: monthly.map(m => ({ month: m.month, miles: parseFloat(m.miles || 0) })),
   };
 }
 
 
-async function getArAging(input) {
-  const { min_amount = 0 } = input;
-
-  // AR ages amount DUE (total − applied account credit), not gross total — a
-  // partially credit-applied invoice owes only the reduced amount.
-  const invoices = await db('invoices')
-    .whereIn('status', ['sent', 'viewed', 'overdue'])
-    .whereRaw('GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0) > ?', [min_amount])
-    .leftJoin('customers', 'invoices.customer_id', 'customers.id')
-    .select(
-      'invoices.*', 'customers.first_name', 'customers.last_name', 'customers.waveguard_tier', 'customers.phone',
-      db.raw('GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0) as amount_due'),
-    )
-    .orderByRaw('GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0) desc');
-
-  const todayAnchor = parseETDateTime(etDateString() + 'T12:00');
-  const aging = Object.fromEntries(AGING_KEYS.map((key) => [key, 0]));
-  let total = 0;
-
-  invoices.forEach(i => {
-    const amt = parseFloat(i.amount_due || 0);
-    total += amt;
-    let age = 0;
-    if (i.due_date) {
-      const dueStr = i.due_date instanceof Date ? etDateString(i.due_date) : String(i.due_date).slice(0, 10);
-      const dueAnchor = parseETDateTime(dueStr + 'T12:00');
-      age = Math.floor((todayAnchor - dueAnchor) / 86400000);
-    }
-    aging[agingBucketFor(age)] += amt;
-  });
-
+async function getArAging({ min_amount = 0 }) {
+  const owed = await executeDashboardTool('get_outstanding_balances', { min_amount });
+  if (owed.error) return owed;
   return {
-    total_outstanding: Math.round(total),
-    invoice_count: invoices.length,
+    total_outstanding: Math.round(owed.total_outstanding),
+    invoice_count: owed.invoice_count,
     aging: {
-      current: Math.round(aging.current),
-      '1_30_days': Math.round(aging.days_30),
-      '31_60_days': Math.round(aging.days_60),
-      '61_90_days': Math.round(aging.days_90),
-      over_90_days: Math.round(aging.over_90),
+      current: Math.round(owed.aging.current),
+      '1_30_days': Math.round(owed.aging.days_30),
+      '31_60_days': Math.round(owed.aging.days_60),
+      '61_90_days': Math.round(owed.aging.days_90),
+      over_90_days: Math.round(owed.aging.over_90),
     },
-    top_balances: invoices.slice(0, 10).map(i => ({
-      customer: `${i.first_name} ${i.last_name}`, tier: i.waveguard_tier,
-      amount: parseFloat(i.amount_due || 0), status: i.status,
-      due_date: i.due_date, phone: i.phone,
-    })),
+    top_balances: owed.top_balances.slice(0, 10).map(({ customer, tier, amount, status, due_date, phone }) => ({ customer, tier, amount, status, due_date, phone })),
   };
 }
 

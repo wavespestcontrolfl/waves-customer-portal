@@ -66,10 +66,9 @@ describe("history", () => {
     answers["GET /activity"] = () => reply({ error: "down" }, 500);
     await openEditor({ ...WDO });
     expect(screen.getByText("Could not load the history.")).toBeInTheDocument();
-    expect(screen.queryByText("No activity recorded yet.")).toBeNull();
     delete answers["GET /activity"];
     fireEvent.click(button("Retry"));
-    expect(await screen.findByText("No activity recorded yet.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Could not load the history.")).toBeNull());
   });
 
   it("names what happened in words", async () => {

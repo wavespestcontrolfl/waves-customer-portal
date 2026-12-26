@@ -203,17 +203,20 @@ function RpmhTable({ rows, rate }) {
   );
 }
 
-// Weekly utilization averaged across techs, oldest week first.
+// The team's job time out of its clocked time each week, oldest week first. Only people who did jobs that week: an office
+// week has none.
 function utilizationWeeks(trend) {
   const byWeek = new Map();
   for (const o of trend) {
     const week = ymdOnly(o.week_start);
-    if (!byWeek.has(week)) byWeek.set(week, []);
-    byWeek.get(week).push(parseFloat(o.utilization_pct || 0));
+    const [job, shift] = [parseFloat(o.total_job_minutes || 0), parseFloat(o.total_shift_minutes || 0)];
+    if (!(job > 0 && shift > 0)) continue;
+    const all = byWeek.get(week) || { job: 0, shift: 0 };
+    byWeek.set(week, { job: all.job + job, shift: all.shift + shift });
   }
-  return [...byWeek.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, util]) => ({
+  return [...byWeek.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, { job, shift }]) => ({
     week,
-    util: Math.max(0, Math.min(100, util.reduce((a, b) => a + b, 0) / util.length)),
+    util: Math.min(100, (job / shift) * 100),
   }));
 }
 

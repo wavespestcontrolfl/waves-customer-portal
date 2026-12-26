@@ -21,7 +21,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const { SCREEN_CHECKS, judge } = require('../services/number-screens');
 const { WAVES_LOCATIONS } = require('../config/locations');
-const { etMonthStart } = require('../utils/datetime-et');
+const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 
 describe('judge', () => {
   const months = ['2026-10-01', '2026-11-01'];
@@ -73,6 +73,13 @@ postgres('The screens against migrated PostgreSQL', () => {
   const customer = (fields = {}) => add('customers', {
     first_name: 'Pat', last_name: `Fixture${serial}`, phone: `+1202555${1000 + serial++}`, active: true, pipeline_stage: 'active_customer', monthly_rate: 40, waveguard_tier: 'Bronze', member_since: '2024-01-01', ...fields,
   });
+  const searchClicks = async (clicks) => {
+    await trx('gsc_performance_daily').where({ domain: 'wavespestcontrol.com' }).del();
+    for (let n = 1; n <= 28; n += 1) {
+      const date = etDateString(addETDays(now, -n));
+      await trx('gsc_performance_daily').insert(['all', 'mobile'].map((device) => ({ domain: 'wavespestcontrol.com', date, device, clicks, impressions: 50, avg_position: 3 })));
+    }
+  };
   const times = async (n, make) => { const made = []; for (let i = 0; i < n; i += 1) made.push(await make(i)); return made; };
 
   // What other suites left behind is in every screen alike, so each number is what this test added to it.
@@ -87,6 +94,7 @@ postgres('The screens against migrated PostgreSQL', () => {
   };
 
   test('every number agrees when the screens count alike', async () => {
+    await searchClicks(1);
     const before = await agreed();
     const [pat] = await times(4, () => customer());
     await times(5, () => customer({ pipeline_stage: 'new_lead', monthly_rate: null, waveguard_tier: null })); // an active record that is no customer
@@ -96,9 +104,16 @@ postgres('The screens against migrated PostgreSQL', () => {
     await times(4, () => add('estimates', { customer_id: pat, customer_name: 'Pat Fixture', token: randomUUID(), status: 'accepted', accepted_at: `${last('10')}T15:00:00Z`, monthly_total: 40 }));
     await times(4, () => add('service_records', { customer_id: pat, service_date: last('10'), service_type: 'Pest Control', status: 'completed', revenue: 90 }));
     await times(4, () => add('google_reviews', { google_review_id: randomUUID(), location_id: WAVES_LOCATIONS[0].id, reviewer_name: 'Pat', star_rating: 5, review_created_at: `${last('10')}T15:00:00Z` }));
+    await times(4, () => add('invoices', { customer_id: pat, invoice_number: `FX-${serial++}`, token: randomUUID(), status: 'sent', total: 150, credit_applied: 50 }));
+    await add('invoices', { customer_id: pat, invoice_number: `FX-${serial++}`, token: randomUUID(), status: 'draft', total: 900 });
+    const campaign = await add('ad_campaigns', { platform: 'google_ads', campaign_name: 'Synthetic campaign' });
+    await trx('ad_performance_daily').insert({ campaign_id: campaign, date: last('10'), cost: 300, clicks: 9 });
+    await times(4, () => add('ad_service_attribution', { campaign_id: campaign, lead_source: 'google_ads', lead_date: last('10'), service_line: 'pest', funnel_stage: 'lead' }));
+    await times(4, () => add('ad_service_attribution', { lead_source: 'google_business', lead_date: last('10'), service_line: 'pest', funnel_stage: 'lead' }));
+    await trx('gsc_performance_daily').where({ domain: 'wavespestcontrol.com' }).update({ clicks: 5 });
     const after = await agreed();
     expect(Object.fromEntries(Object.entries(after).map(([key, n]) => [key, n - before[key]])))
-      .toEqual({ customers: 4, plans: 4, recurring: 160, collected: 600, leads: 4, won: 4, visits: 4, reviews: 4 });
+      .toEqual({ customers: 4, plans: 4, recurring: 160, collected: 600, leads: 4, won: 4, visits: 4, reviews: 4, owed: 400, ad_spend: 300, ad_leads: 4, clicks: 112 });
   });
 
   test('a screen that starts to count differently is named with each number', async () => {
@@ -113,6 +128,12 @@ postgres('The screens against migrated PostgreSQL', () => {
     expect(off).toBe(true);
     const [, dashboard, reviews, charts] = line.match(/^Google reviews since last month: the screens differ \(Dashboard (\d+), Reviews (\d+), Waves AI charts (\d+)\)\.$/).map(Number);
     expect([reviews - dashboard, charts - dashboard]).toEqual([40, 0]);
+  });
+
+  test('a missing day of search clicks is said, not read as screens that agree on nothing', async () => {
+    await searchClicks(5);
+    await trx('gsc_performance_daily').where({ domain: 'wavespestcontrol.com', date: etDateString(addETDays(now, -3)) }).del();
+    await expect(check('clicks')).rejects.toMatchObject({ code: 'a day of Google search clicks is missing' });
   });
 
   test('plan customers who all left within a month are named', async () => {

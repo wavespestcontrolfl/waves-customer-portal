@@ -93,6 +93,17 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
     expect(month.services).toMatchObject([{ won: 2, total: 3 }]);
   });
 
+  test('won and lost: a draft nobody sent and a request that was no real one are neither, also on the Dashboard', async () => {
+    const lostIn = (fields) => estimate('expired', { expires_at: '2003-06-05T15:00:00Z', ...fields });
+    await trx('estimates').insert([
+      lostIn(), lostIn({ sent_at: null }), lostIn({ sent_at: null, disposition: 'expired_unsent' }), lostIn({ disposition: 'invalid_lead' }),
+      estimate('declined', { declined_at: '2003-06-05T15:00:00Z', disposition: 'converted_other_path' }), estimate('accepted', { accepted_at: '2003-06-05T15:00:00Z', sent_at: null }),
+    ]);
+    const { buckets } = await charts.quoteCharts('6m', NOW);
+    expect(buckets.at(-1)).toMatchObject({ won: { count: 1, value: 150 }, lost: { count: 1, value: 150 } });
+    expect(charts.wonAndLost(await charts.decidedEstimates('2003-06-01', '2003-06-20'))).toEqual({ won: { count: 1, value: 150 }, lost: { count: 1, value: 150 } });
+  });
+
   test('steps: a step never holds more people than the one above it', async () => {
     const [sent, opened, self] = [estimate('sent'), estimate('viewed', { viewed_at: '2003-06-05T15:00:00Z' }), estimate('expired', { expires_at: '2003-06-10T15:00:00Z', disposition: 'converted_other_path', sent_at: null })];
     await trx('estimates').insert([sent, opened, self]);

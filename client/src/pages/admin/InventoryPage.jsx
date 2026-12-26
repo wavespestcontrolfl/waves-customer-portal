@@ -819,7 +819,6 @@ function LawnContentModulesTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-          {modules.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No lawn content yet.</div>}
       </Card>
 
       {editing && (

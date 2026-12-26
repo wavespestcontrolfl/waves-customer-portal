@@ -5292,6 +5292,8 @@ Technician books a plan or sets a price (staff-only, not public; `GATE_TECH_BOOK
 
 Technician changes a plan (staff-only, not public; `GATE_TECH_CHANGE_PLAN`, owner 2026-12-26): `GET /api/admin/schedule/:id/plan` answers `{ repeat, repeats, price, from }` for the plan of a visit on the technician's own route; `PUT` takes `{ repeat, price, was, version }`. A new `repeat` without `version` answers `{ preview }` and changes nothing; with it, it saves that outcome alone. The customer app's frequency routes and their payloads are unchanged.
 
+Technician adds a customer (staff-only, not public; owner 2026-12-26): `POST /api/admin/customers` also takes a technician, with the name, phone, email, address and `notes` alone (any other field is dropped), and answers `{ id }`; a phone number on another record is a 409 that does not say whose. `GET /api/admin/customers/:id` carries `bookFor` for a technician (their id for 7 days after they added the customer while `GATE_TECH_BOOK_VISIT` is on, else null). `GET` and `POST /api/admin/schedule/new-customer/:customerId/next-visit` are the stop booking pair above for such a customer. The office's request and answer are unchanged.
+
 Technician moves a whole plan (staff-only, not public; `GATE_TECH_MOVE_SERIES`, owner 2026-12-26): `POST /api/admin/dispatch/:serviceId/reschedule`, `GET /api/admin/dispatch/:serviceId/rain-out-options` and `POST /api/admin/dispatch/:serviceId/rain-out` accept a date change on a recurring visit from the technician it is assigned to, when **Can move visits** is on for them; gate off is a 403 as before. Same body, same replies and same customer text as the office's. The admins get a bell. No public or token route changes.
 
 Technician cancels a visit (staff-only, not public; `GATE_TECH_CANCEL_VISITS`, owner 2026-12-26): `PUT /api/admin/dispatch/:serviceId/status` with `cancelled` or `skipped`, and `GET /api/admin/dispatch/:serviceId/card-hold`, accept the technician the visit is assigned to; gate off, or another technician's visit, is a 403 as before. Same body, same replies and same customer effects as the office's. The admins get a bell. No public or token route changes.
@@ -6600,6 +6602,16 @@ means "4.59 acres or more": it is never priced as 4.59 acres. It still answers `
 `reason: "mosquito_lot_above_2_acres"` with no price fields, and the office bell reads "Lot is 4.59 acres or more
 (property records stop there): enter the real lot size to price mosquito, or set the price by hand".
 Commercial manual-only gate (`GATE_COMMERCIAL_MANUAL_ONLY`, `commercialManualOnlyLive()` in `server/config/feature-gates.js`, default OFF): when enabled, new commercial recurring estimates (`commercial_pest`, `commercial_lawn`, `commercial_tree_shrub`, `commercial_mosquito`, `commercial_termite_bait`, `commercial_rodent_bait`) emit `manual_quote` (`quoteRequired: true`, `price: null`) with no auto-pricing or `$99` rodent setup line, while saved auto-priced commercial estimates preserve their stored pricing for those already-priced commercial services on `/api/estimates/:token/*` replay via server-derived `legacyCommercialAutoPriceServices` (`applyCommercialReplayPins` in `server/services/commercial-floor-replay.js`, set even when empty and stripped from client inputs alongside `legacyCommercialAutoPrice` in `sanitizeClientIdentityFields`). No auth, rate-limit, header, or residential payload change.
+
+Yearly termite plan setup billed with its first year (`GATE_TERMITE_SETUP_WITH_FIRST_YEAR`, owner 2026-12-26, off by default).
+No route, auth, header or status code changes. While the gate is `true`, GET `/api/estimates/:token/data` adds the optional
+`pricing.termiteStationSetupFee: { service: 'termite_bait_installation', amount, label, waivedWithPrepay: false }` on a yearly bait plan
+quote whose stored setup is above zero, not waived, not beside a rodent bait setup, and not booked with another service first (an existing appointment); the page lists it in the first bill. The same row
+stays in `pricing.oneTimeBreakdown`. PUT `/api/estimates/:token/accept` keeps its shape; an acceptance invoice that bills the plan's first
+year also carries a "Termite Station Setup" line, so its amounts include the setup. Gate off or any other quote: no key and no line. With or
+without the gate, GET `/data` adds the optional `pricing.bookedFirstService` (a service key such as `pest_control`) when the first visit is already
+booked and bills on its own; a quote with the yearly termite plan then counts only that service in the first bill. With or
+without the gate, a bill-by-invoice accept of the yearly plan alone titles its line "first year", not "first quarterly visit".
 
 `GATE_INVENTORY_MANUAL_PRICE_COSTS` keeps stated shipping and tax on manual
 edits to the same vendor item at the signed-in admin route

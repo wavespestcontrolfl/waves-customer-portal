@@ -757,6 +757,11 @@ class SearchConsoleService {
     return null;
   }
 
+  /** The last periodDays days Google has reported in full, and the same number before them. */
+  async completeWindow(periodDays, domain = null) {
+    return resolveSummaryWindow(periodDays, domain, { completeWindow: true });
+  }
+
   /**
    * Get aggregated GSC data for a period (used by SEO advisor and dashboard).
    * @param {number} periodDays — number of days to look back

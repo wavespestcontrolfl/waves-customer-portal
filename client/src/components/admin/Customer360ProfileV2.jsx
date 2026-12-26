@@ -4953,7 +4953,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
+function CustomerWorkspaceHeader({ c, isAdmin, bookFor, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -4993,7 +4993,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </Button>
         )}
         {/* The call bridge, booking and billing are office work: a technician corrects the name, phone, email or address and sends messages. */}
-        {!isAdmin && <CustomerContactEditor key={c.id} customer={c} onSaved={() => onContactDecided()} />}
+        {!isAdmin && <CustomerContactEditor key={c.id} customer={c} bookFor={bookFor} onSaved={() => onContactDecided()} />}
         {isAdmin && (
           <>
             {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
@@ -10119,7 +10119,7 @@ export default function Customer360ProfileV2({
       customerId={customerId}
       header={
         <CustomerWorkspaceHeader
-          c={c} isAdmin={isAdmin}
+          c={c} isAdmin={isAdmin} bookFor={data.bookFor}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
           onMessage={openMessages}

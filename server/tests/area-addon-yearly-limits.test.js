@@ -526,7 +526,7 @@ describe('booking time: an estimate with no customer_id of its own is checked fo
     const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-schedule.js'), 'utf8');
     expect(src).toMatch(/areaAddOnLimitRefusal\(db, \{\s+estimate: linkedEstimate, customerId, property: bookingProperty, appliedOn: scheduledDate, staff: true,\s+onlyServiceKeys: await requestedAreaAddOnServiceKeys\(db, serviceId, serviceAddons\),\s+\}\)/);
     // Inside the transaction the recheck reads the row that transaction locked (assertLockedEstimateAddOns), never the preflight copy.
-    expect(src).toMatch(/assertLockedEstimateAddOns\(trx, freshLinkedEstimate, \{\s+billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate,\s+postedServiceKeys: postedAreaAddOnLines\(pricing\)\.map\(\(line\) => line\.key\)\.filter\(Boolean\),\s+\}\)/);
+    expect(src).toMatch(/assertLockedEstimateAddOns\(trx, freshLinkedEstimate, \{\s+billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate, pricing, isRecurring, serviceId, serviceType,\s+postedServiceKeys: postedAreaAddOnLines\(pricing\)\.map\(\(line\) => line\.key\)\.filter\(Boolean\),\s+\}\)/);
     expect(src).toMatch(/assertAreaAddOnLimitsOpen\(trx, \{\s+estimate, customerId, property, appliedOn, staff: true, onlyServiceKeys: postedServiceKeys,\s+\}\)/);
   });
 

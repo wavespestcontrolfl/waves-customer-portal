@@ -52,7 +52,7 @@ function CancelStep({ step, busy, onConfirm }) {
 }
 
 function StepList({ steps, busy, onCancel }) {
-  if (steps.length === 0) return <p className="m-0 text-ui-caption text-ink-secondary">No pay rate changes yet.</p>;
+  if (steps.length === 0) return null;
   return <ol className="m-0 grid list-none gap-2 p-0" aria-label="Pay rate changes, newest first">
     {steps.map(step => <li key={step.id} className="grid gap-2 rounded-sm border-hairline border-zinc-200 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">

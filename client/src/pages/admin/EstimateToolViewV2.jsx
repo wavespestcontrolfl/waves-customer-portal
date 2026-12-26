@@ -9207,7 +9207,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes"><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -9615,7 +9615,6 @@ function EstimateToolViewV2({
                       ))}
                     </fieldset>
                   )}
-                  <p className="text-14 text-zinc-600 mb-4">Service cadence, per-application amounts and payment choices appear in the saved customer preview.</p>
                   <OfficeOnly hide={isWalkupScope}><div>
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">

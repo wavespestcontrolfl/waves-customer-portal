@@ -60,6 +60,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | POST | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | GET | `/api/admin/customers` | admin-customers |
+| POST | `/api/admin/customers` | admin-customers |
 | GET | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
@@ -327,6 +328,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/generate-report` | admin-schedule |
 | GET | `/api/admin/schedule/list` | admin-schedule |
 | GET | `/api/admin/schedule/month` | admin-schedule |
+| GET | `/api/admin/schedule/new-customer/:customerId/next-visit` | admin-schedule |
+| POST | `/api/admin/schedule/new-customer/:customerId/next-visit` | admin-schedule |
 | GET | `/api/admin/schedule/next-visit` | admin-schedule |
 | GET | `/api/admin/schedule/reminders` | admin-calendar-reminders |
 | POST | `/api/admin/schedule/reminders` | admin-calendar-reminders |
