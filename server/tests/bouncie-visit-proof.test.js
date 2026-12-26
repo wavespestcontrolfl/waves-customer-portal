@@ -11,6 +11,7 @@ const {
   summarizeVisitProof,
   resolveVisitPin,
   visitEvidenceDays,
+  truckTimeFor,
   getCustomerVisitGpsProof,
 } = require('../services/bouncie-visit-proof');
 
@@ -192,4 +193,46 @@ describe('bouncie-visit-proof', () => {
     expect(loadTruckStops).toHaveBeenCalledTimes(2);
     expect(loadTruckStops.mock.calls[0][2]).toMatchObject({ fromMs: expectedBounds.startMs, toMs: expectedBounds.endMs });
   });
+});
+
+describe('truckTimeFor: what the truck says about one visit', () => {
+  const HERE = { startLat: 27.4, startLng: -82.5, endLat: 27.4, endLng: -82.5 };
+  const AWAY = { startLat: 27.2, startLng: -82.3, endLat: 27.2, endLng: -82.3 };
+  const ms = (clock) => Date.parse(`2026-12-10T${clock}:00-05:00`);
+  // A trip that begins at one place and ends at another.
+  const trip = (from, to, start, end) => ({ startLat: from.endLat, startLng: from.endLng, endLat: to.endLat, endLng: to.endLng, startMs: ms(start), endMs: ms(end) });
+  const visit = (arrived = '10:00') => ({ customer_lat: 27.4, customer_lng: -82.5, arrived_at: arrived && new Date(ms(arrived)) });
+
+  test('the time between getting there and leaving', () => {
+    expect(truckTimeFor(visit(), [trip(AWAY, HERE, '09:40', '10:00'), trip(HERE, AWAY, '10:25', '10:40')]))
+      .toEqual({ from: new Date(ms('10:00')).toISOString(), to: new Date(ms('10:25')).toISOString(), minutes: 25 });
+  });
+  test('a drive-by of 3 minutes reads as 3 minutes, not as a visit', () => {
+    expect(truckTimeFor(visit(), [trip(AWAY, HERE, '09:40', '10:00'), trip(HERE, AWAY, '10:03', '10:20')]).minutes).toBe(3);
+  });
+  test('moved along the street and parked again is one time there', () => {
+    expect(truckTimeFor(visit(), [trip(AWAY, HERE, '09:40', '10:00'), trip(HERE, HERE, '10:12', '10:13'), trip(HERE, AWAY, '10:30', '10:40')]).minutes).toBe(30);
+  });
+  test.each([
+    ['a stop at another address in between', [trip(HERE, AWAY, '10:10', '10:11'), trip(AWAY, HERE, '10:11', '10:12')], '10:12'],
+    ['a longer drive that ends back here', [trip(HERE, HERE, '10:10', '10:18')], '10:18'],
+  ])('%s keeps the two times apart', (_name, between, back) => {
+    const trips = [trip(AWAY, HERE, '09:40', '10:00'), ...between, trip(HERE, AWAY, '10:30', '10:40')];
+    expect(truckTimeFor(visit(), trips).minutes).toBe(10);
+    expect(truckTimeFor(visit(back), trips).from).toBe(new Date(ms(back)).toISOString());
+  });
+  test('two times that day: the one nearest the arrival, else the longest', () => {
+    const trips = [trip(AWAY, HERE, '09:40', '10:00'), trip(HERE, AWAY, '10:15', '10:30'), trip(AWAY, HERE, '14:00', '14:10'), trip(HERE, AWAY, '15:00', '15:20')];
+    expect(truckTimeFor(visit('10:01'), trips).minutes).toBe(15);
+    expect(truckTimeFor(visit(null), trips).minutes).toBe(50);
+  });
+  test('never at the pin: not seen, a fact about the truck only', () => {
+    expect(truckTimeFor(visit(), [trip(AWAY, AWAY, '09:00', '09:30')])).toEqual({ seen: false });
+  });
+  test.each([
+    ['no trips that day', visit(), []],
+    ['no pin', { arrived_at: new Date(ms('10:00')) }, [trip(AWAY, AWAY, '09:00', '09:30')]],
+    ['still parked there', visit(), [trip(AWAY, HERE, '09:40', '10:00')]],
+    ['a lost trip: the next one begins somewhere else', visit(), [trip(AWAY, HERE, '09:40', '10:00'), trip(AWAY, AWAY, '16:00', '16:20')]],
+  ])('%s: says nothing', (_name, v, trips) => expect(truckTimeFor(v, trips)).toBeNull());
 });
