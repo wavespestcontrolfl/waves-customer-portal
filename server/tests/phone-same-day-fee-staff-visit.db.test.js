@@ -44,6 +44,12 @@ postgres('the office note on a visit staff entered (migrated PostgreSQL)', () =>
     expect(updated.internal_notes).toContain('may be missing');
   });
 
+  test('a dead rodent job the office renamed gets it too', async () => {
+    const row = await matched({ service_type: 'Carcass Removal', service_key_snapshot: 'rodent_dead_animal_removal' });
+    await noteFeeOnStaffVisit(trx, row, { call: CALL, startedAt: CALL_AT });
+    expect((await saved(row)).internal_notes).toContain('may be missing');
+  });
+
   test('no notes and no price yet', async () => {
     const row = await matched({ internal_notes: null, estimated_price: null });
     await noteFeeOnStaffVisit(trx, row, { call: CALL, startedAt: CALL_AT });

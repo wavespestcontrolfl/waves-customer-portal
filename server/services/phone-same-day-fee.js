@@ -26,7 +26,7 @@ const TIME_QUESTION_RE = /^(?:(?:and|so|okay|ok|great),? )?(?:(?:what time|how s
 // Staff asking for something the visit needs, which the customer's next sentence answers.
 const VISIT_QUESTION_RE = /\b(?:address|street|city|zip|name|spell|phone|number|gate|code)\b/i;
 // The only ways to say the $75 is the same-day fee, that a total includes it, and that a total is what it adds up to.
-const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
+const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b| for a total\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
 const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
 const ADDS_RE = /\b(?:plus|extra|additional|add\w*|top)\b/i;
 const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:it|that)) \$?\d/i;
@@ -38,16 +38,18 @@ const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep 
   same day same-day emergency service today dollar dollars bucks seventy five seventy-five if you want need us get come coming out since because
   this also`.split(/\s+/));
 // What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
-const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today".split(' '));
+const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today a of".split(' '));
 // What may be said once the total is given: agreeing, asking whether it works, saying it again, booking it, goodbyes.
 const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
   bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate
-  to day you'll we'll will they got text calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
+  to day you'll we'll will they got text you're welcome calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: small words from here, and names, which are written with a capital.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
-const answersVisitQuestion = (text) => (text.match(/[a-z][a-z'-]*/gi) || []).every((word) => /^[A-Z]/.test(word) || ANSWER_WORDS.has(word));
+const inSmallWords = (words, text) => (text.match(/[a-z][a-z'-]*/gi) || []).every((word) => /^[A-Z]/.test(word) || words.has(word));
+// Asking for one of those, or for the time.
+const QUESTION_WORDS = new Set([...ANSWER_WORDS, ..."what what's when how long time make arrive come someone could may give last first best get".split(' ')]);
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
@@ -88,7 +90,7 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   return saysIncluded(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
 }
 
-const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text);
+const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
 
 // Staff saying again that the total holds the fee.
 const saysItAgain = (text, amounts) => madeOf(PLAIN_WORDS, text, amounts)
@@ -101,9 +103,9 @@ const saysItAgain = (text, amounts) => madeOf(PLAIN_WORDS, text, amounts)
 function leavesItIn({ text, staff }, before, amounts) {
   const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
   if (staff) return agrees || saysItAgain(text, amounts) || isVisitQuestion(text);
-  if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text);
+  if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
   const last = before[before.length - 1];
-  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && answersVisitQuestion(text));
+  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && inSmallWords(ANSWER_WORDS, text));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
@@ -151,8 +153,9 @@ async function noteFeeOnStaffVisit(trx, row, { call, startedAt }) {
   const callAt = startedAt || call.created_at;
   // Lazy: that module loads the database, which the price rules above do without.
   const { TERMINAL_BOOKING_STATUSES } = require('./call-realtor-buyer');
+  // By its catalog key too: the office can rename a service.
   const ours = row?.booking_source !== 'phone_call' && (!row?.source_call_log_id || String(row.source_call_log_id) === String(call.id));
-  if (!ours || !callAt || !deadRodentKeyForText(row?.service_type || '')) return row;
+  if (!ours || !callAt || !deadRodentKeyForText([row.service_key_snapshot, row.service_type].join(' '))) return row;
   const callDay = etDateString(new Date(callAt));
   const [updated] = await trx('scheduled_services').where({ id: row.id, scheduled_date: callDay, service_type: row.service_type })
     .whereNull('same_day_fee').whereNotIn('status', [...TERMINAL_BOOKING_STATUSES])
