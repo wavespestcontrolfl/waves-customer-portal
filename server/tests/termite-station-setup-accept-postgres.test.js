@@ -258,6 +258,29 @@ suite('public accept — the yearly termite plan bills its station setup with th
     }
   });
 
+  test('a quote stored with its sent price shows the setup by the gate as it is now, not as it was at send', async () => {
+    const { buildPricingBundle } = require('../routes/estimate-public');
+    const data = quote({ ...YEARLY, ...PEST });
+    const row = (bundle) => ({
+      id: randomUUID(), status: 'sent', sent_at: new Date(), waveguard_tier: 'Bronze', monthly_total: data.result.recurring.monthlyTotal,
+      estimate_data: { ...data, ...(bundle ? { sendSnapshot: { pricingBundle: bundle } } : {}) },
+    });
+    const on = await buildPricingBundle(row());
+    expect(on.termiteStationSetupFee.amount).toBe(setupRowOf(data).price);
+    process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'false';
+    try {
+      const off = await buildPricingBundle(row());
+      expect(off.termiteStationSetupFee).toBeUndefined();
+      const sentWhileOn = await buildPricingBundle(row(on));
+      expect(sentWhileOn.snapshotHit).toBe(true);
+      expect(sentWhileOn.termiteStationSetupFee).toBeUndefined();
+      process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'true';
+      const sentWhileOff = await buildPricingBundle(row(off));
+      expect(sentWhileOff.snapshotHit).toBe(true);
+      expect(sentWhileOff.termiteStationSetupFee).toEqual(on.termiteStationSetupFee);
+    } finally { process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'true'; }
+  });
+
   test('with the gate off no bill or page carries the setup', async () => {
     process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'false';
     try {

@@ -31216,6 +31216,7 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
+  bundle = require('../services/termite-station-setup').withSetupPreview(bundle, estimate?.estimate_data);
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
   // The per-service one-time pest rule freezes the same way: on a legacy estimate a revision may have added a pest service under the
@@ -31406,12 +31407,6 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
   const rodentBaitSetupFeeField = frozenRodentSetupForPreview > 0
     ? { rodentBaitSetupFee: { service: 'rodent_bait_setup', amount: frozenRodentSetupForPreview, label: 'Bait Station Setup', waivedWithPrepay: false } }
     : {};
-  // The yearly termite plan's station setup bills with its first year (services/termite-station-setup.js). Beside a rodent setup it
-  // waits for its own visit, so it stays in the "billed after completion" total.
-  const termiteSetupForPreview = frozenRodentSetupForPreview > 0 ? 0 : require('../services/termite-station-setup').frozenTermiteStationSetup(estData);
-  if (termiteSetupForPreview > 0) {
-    rodentBaitSetupFeeField.termiteStationSetupFee = { service: 'termite_bait_installation', amount: termiteSetupForPreview, label: 'Termite Station Setup', waivedWithPrepay: false };
-  }
   // The misting installation (misting PR 2a): billed up front on the standard, invoice-mode and annual-prepay invoices as its own
   // marked line, never prepay-waived. Same helper as the accept, so the preview equals the invoice. Omitted when no priced install
   // was disclosed (payload byte-identical).

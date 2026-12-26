@@ -8,7 +8,7 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, pricingForFirstBill, reportShowcaseVariantForServices } from './EstimateViewPage';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -2586,6 +2586,11 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const termiteStationSetupFee = { service: 'termite_bait_installation', amount: 360, label: 'Termite Station Setup' };
     expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown, termiteStationSetupFee }, {}, 'recurring')).toBe(249);
     expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown }, {}, 'recurring')).toBe(609);
+    // A pest visit booked first: its bill leaves the setup to the termite visit.
+    const pricing = { oneTimeBreakdown, termiteStationSetupFee };
+    expect(pricingForFirstBill(pricing, 'pest_control').termiteStationSetupFee).toBeNull();
+    expect(oneTimeExtrasForPaymentNote(pricingForFirstBill(pricing, 'pest_control'), {}, 'recurring')).toBe(609);
+    for (const service of [null, 'termite_bait']) expect(pricingForFirstBill(pricing, service)).toBe(pricing);
   });
 
   it('subtracts the misting installation too — it is invoiced up front beside the first application, not after completion (misting PR 2a)', () => {

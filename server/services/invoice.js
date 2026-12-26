@@ -6568,7 +6568,7 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
     [claimRecord.estimate_id],
   );
   if (deferredByPaf) return { waveguard: true, isRodent: false, label: "pay-after-first-visit" };
-  if (require("./termite-station-setup").carriesTermiteSetupLine(invoiceRow)) return { waveguard: true, isRodent: false, label: "termite station" };
+  if (claimRecord.termite) return { waveguard: true, isRodent: false, label: "termite station" };
   const isRodent = await claimSeriesIsRodentBait(conn, claimRecord);
   if (isRodent === false) return { waveguard: true, isRodent: false, label: "WaveGuard" };
   if (!setupLine && require("./setup-fee-obligation").carriesWaveguardFeeLine(invoiceRow)) {
@@ -12962,7 +12962,8 @@ const InvoiceService = {
     // from its own reversal. The editable description only decides for
     // claim-less invoices (unsent accept drafts).
     let completionClaimToConsume = null;
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id");
+    const { anchoredTermiteClaim } = require("./termite-station-setup");
+    const claimRecord = await anchoredTermiteClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13421,7 +13422,9 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    for (const claim of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at")) || []) {
+    const { anchoredTermiteClaim } = require("./termite-station-setup");
+    for (const row of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at", "amount", "estimate_id")) || []) {
+      const claim = await anchoredTermiteClaim(conn, row);
       if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
@@ -13485,7 +13488,7 @@ const InvoiceService = {
     // restored, or the restored stamp / replacement invoice stays
     // collectible as a second charge once the webhook re-flips this one to
     // paid. The editable line decides only for claim-less invoices.
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id");
+    const claimRecord = await anchoredTermiteClaim(conn, await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id"));
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13536,7 +13539,8 @@ const InvoiceService = {
         : own;
       if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
     }
-    if (!anchorId) {
+    // A termite setup claim with no series yet is never matched to the customer's rodent series.
+    if (!anchorId && !claimRecord?.termite) {
       // Shared liveness predicate, not a status filter (codex #3591 r73
       // P1): a cancelled root with a live child can still consume — same
       // rule as the revival lookup above.

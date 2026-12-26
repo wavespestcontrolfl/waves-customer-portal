@@ -1239,6 +1239,13 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
 
+// The yearly termite plan's station setup bills with the termite first year. When the customer books another service's
+// first visit, that bill leaves it to the termite visit, so it is not in the first bill.
+export function pricingForFirstBill(pricing, firstVisitService) {
+  if (!pricing?.termiteStationSetupFee || !firstVisitService || firstVisitService === 'termite_bait') return pricing;
+  return { ...pricing, termiteStationSetupFee: null };
+}
+
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
@@ -9599,13 +9606,14 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
+  const firstBillPricing = pricingForFirstBill(pricing, firstVisitService);
   const rodentSetupInvoiceRows = [
     ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
       ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
       : []),
     // The yearly termite plan's station setup bills with the first year.
-    ...(Number(pricing?.termiteStationSetupFee?.amount) > 0
-      ? [{ label: pricing.termiteStationSetupFee.label, amount: Number(pricing.termiteStationSetupFee.amount) }]
+    ...(Number(firstBillPricing?.termiteStationSetupFee?.amount) > 0
+      ? [{ label: firstBillPricing.termiteStationSetupFee.label, amount: Number(firstBillPricing.termiteStationSetupFee.amount) }]
       : []),
     // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
@@ -9756,7 +9764,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setupFee: setupFeeEffective,
     extraInvoiceRows: rodentSetupInvoiceRows,
     selectedFrequency: combinedFrequency,
-    oneTimeExtrasTotal: oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode),
+    oneTimeExtrasTotal: oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode),
     firstVisitFees: pricing.firstVisitFees,
     creditApplies: firstBillCreditApplies,
     cardPerApplicationTotal: averageModel && !averageModel.credit && averageModel.services.length === 1
@@ -10533,7 +10541,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 // choice the UI no longer shows.
                 disabled={readOnlyPreview || consumerNoticeBlocked || !!staleQuoteNote || ctaPhase === 'submitting' || inlineConfirmBusy || recoveryInFlight || recoveryStuck}
                 serviceMode={serviceMode}
-                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode)}
+                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode)}
                 extraInvoiceRows={rodentSetupInvoiceRows}
                 setupFee={setupFeeEffective}
                 annualPrepayEligible={annualPrepayEligibleEffective}
@@ -10939,7 +10947,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 // "expired" card and destroy the preview's purpose.
                 disabled={readOnlyPreview || consumerNoticeBlocked || !!staleQuoteNote || ctaPhase === 'submitting' || recoveryInFlight || recoveryStuck}
                 serviceMode={serviceMode}
-                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode)}
+                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode)}
                 extraInvoiceRows={rodentSetupInvoiceRows}
                 setupFee={setupFeeEffective}
                 annualPrepayEligible={annualPrepayEligibleEffective}

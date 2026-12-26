@@ -895,7 +895,7 @@ describe('source contracts — where the lifecycle is wired', () => {
   test('direct resolvers read the waiver STRICTLY; the reversal restores from the claim anchor; both anchor-less prepay restore searches use the consumable-series predicate (codex #3591 r69 P1)', () => {
     const plansSrc = fs.readFileSync(path.join(__dirname, '..', 'services', 'secure-appointment-plans.js'), 'utf8');
     expect((plansSrc.match(/loadExistingQualifyingServiceKeys\(database, (row\.customer_id|customerId), \{ strict: true, planGate: false \}\)/g) || []).length).toBe(2);
-    expect(invoice).toMatch(/first\("id", "amount", "scheduled_service_id"\);[\s\S]*?let anchorId = claimRecord\?\.scheduled_service_id \|\| null;\s+if \(!anchorId && invoiceRow\.scheduled_service_id\) \{/);
+    expect(invoice).toMatch(/first\("id", "amount", "scheduled_service_id", "estimate_id"\)\);[\s\S]*?let anchorId = claimRecord\?\.scheduled_service_id \|\| null;\s+if \(!anchorId && invoiceRow\.scheduled_service_id\) \{/);
     const locked = invoice.slice(invoice.indexOf('async _restoreRetiredSetupFeeClaimLocked'), invoice.indexOf('const parent = await conn("scheduled_services")', invoice.indexOf('async _restoreRetiredSetupFeeClaimLocked')));
     expect(locked).not.toMatch(/whereNotIn\("status", \["cancelled", "canceled"\]\)/);
     expect((locked.match(/if \(!\(await seriesCanStillConsume\(conn, root\)\)\) continue;/g) || []).length).toBe(2);
