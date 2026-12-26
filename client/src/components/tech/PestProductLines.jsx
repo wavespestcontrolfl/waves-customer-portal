@@ -7,7 +7,7 @@ import { Input } from '../ui';
 import { houseMixKey, pestGallonsPatches, pestTankPatches } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
-import { NOT_SIZED } from '../../lib/fast-complete-voice-plan';
+import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import { PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
@@ -55,10 +55,6 @@ function OneAmount({ row, justAdded, ...rest }) {
   }, []);
   return <AmountEntry id={id} inputRef={inputRef} row={row} oneUnit {...rest} />;
 }
-
-// An amount typed on a spray is no longer what its gallons came to, so it goes without them and without a rate; the gallons can still
-// be tapped after it.
-const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, rateInput: '', tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
 
 // A spray: its rate and its gallons.
 function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {

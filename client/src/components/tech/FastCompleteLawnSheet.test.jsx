@@ -1119,6 +1119,18 @@ describe('products', () => {
     expect(sent.rate).toBeUndefined();
   });
 
+  test('a lawn size out of range is not used, and the footer says which size is', async () => {
+    await openSheet();
+    const size = screen.getByLabelText('Lawn (sq ft)');
+    fireEvent.change(size, { target: { value: '50' } });
+    expect(screen.getByText('Lawn size must be 100 to 500,000 sq ft. 5,000 sq ft is used.')).toBeTruthy();
+    expect(within(editorFor('Talak 7.9%')).getByText('6.4 fl oz')).toBeTruthy();
+    for (const value of ['10000', '']) {
+      fireEvent.change(size, { target: { value } });
+      expect(screen.queryByText(/^Lawn size must be/)).toBeNull();
+    }
+  });
+
   test('a planned amount nobody typed follows the lawn size at the plan\'s rate', async () => {
     await openSheet();
     fireEvent.change(screen.getByLabelText('Lawn (sq ft)'), { target: { value: '10000' } });

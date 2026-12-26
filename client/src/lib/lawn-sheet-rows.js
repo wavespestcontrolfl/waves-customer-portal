@@ -20,6 +20,12 @@ function typedLawnSqft(text) {
   return sqft >= MIN_SQFT && sqft <= MAX_SQFT ? sqft : null;
 }
 
+/** A typed size out of range is not used, and the sheet says which one is. */
+export function lawnSizeWarnings(text, wholeLawn) {
+  if (!text || typedLawnSqft(text)) return [];
+  return [`Lawn size must be ${MIN_SQFT} to ${MAX_SQFT.toLocaleString('en-US')} sq ft. ${wholeLawn ? `${wholeLawn.toLocaleString('en-US')} sq ft is used.` : 'None is used.'}`];
+}
+
 /** This visit's lawn size: the one typed, else the property's. */
 export const visitLawnSqft = (text, wholeLawn) => typedLawnSqft(text) || wholeLawn;
 

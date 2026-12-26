@@ -21,6 +21,7 @@
 //    Complete waits on them like a Check;
 //  - a How the tech tapped themselves (form.methodPicked) is never replaced,
 //    even when it is the default way.
+import { houseMixKey } from './fast-complete-dosage';
 import { inUsageUnit } from './lawn-sheet-rows';
 import { UNIT_CHOICES, amountText, hasAmount, usualAmountFor } from './fast-complete-products';
 import { submittedAmount } from './measure-units';
@@ -165,7 +166,11 @@ function wantedAmount(plan, key, row, p) {
 }
 
 // An amount that was said is not the one worked out for the home: that one's gallons and rate go with it.
-export const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
+const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
+
+// An amount typed on a spray is no longer what its gallons came to, so it goes without them and without a rate; the gallons can still
+// be tapped after it.
+export const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, rateInput: '', tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
 
 function applyAmount(plan, key, p) {
   const saidNumber = p.amount != null && p.unit;
