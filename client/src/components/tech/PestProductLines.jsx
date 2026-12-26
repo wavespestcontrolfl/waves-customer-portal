@@ -12,12 +12,10 @@ import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import { LEVEL_NAMES, PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
-import { showsTanks } from '../../lib/sprayer-tanks';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
-import SprayerTankLines from './SprayerTankLines';
 
 const ON = { active: true, waiting: false };
 
@@ -130,12 +128,12 @@ export default function PestProductLines({ rows, dosageCtx, editingId, methodOf,
     <>
       {showsHomeFeet(dosageCtx, rows) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
-        {rows.map((row) => (showsTanks(row) ? <SprayerTankLines key={row.productId} row={row} locked={rest.locked} onRow={rest.onRow} /> : (
+        {rows.map((row) => (
           <PestProductLine
             key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
             suggestedDose={doseOf(row)} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
           />
-        )))}
+        ))}
       </div>
     </>
   );

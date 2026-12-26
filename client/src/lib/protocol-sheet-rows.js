@@ -10,8 +10,7 @@ const MOST_PLANNED_GALLONS = 8;
 // `optional`: what a follow-up may use, only where something live is found.
 const CARDS = {
   flea_service: { strengths: [[/\bantapex\b/i, 10], [/\btekko\b/i, 0.66]], sharedTank: true, sqFtPerGallon: 1000 },
-  // Out of either sprayer. Fleas have the one strength on its label (EPA 1021-2574), light or heavy.
-  flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true, sprayerTanks: true },
+  flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true },
   bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]] },
   bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]], optional: true },
 };
@@ -34,7 +33,7 @@ function cardRow(row, card, plannedGallons) {
   if (!strength || row.mixRate === '') return row;
   return {
     ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
-    ...(card.sharedTank && { sharedTank: true }), ...(card.sprayerTanks && { sprayerTanks: true }),
+    ...(card.sharedTank && { sharedTank: true }),
     ...(plannedGallons && { plannedGallons, totalAmount: String(Math.round(plannedGallons * strength * 100) / 100) }),
   };
 }
