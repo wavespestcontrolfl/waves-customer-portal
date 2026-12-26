@@ -96,6 +96,9 @@ test.each([
   ['staff leave it out at the end of a question about the address', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address, and should we leave the rush part off?\nCaller: 410 Cedar Lane."],
   ['asked for instead of the address', "Agent: It is $669 with the same-day fee. Can I get your address?\nCaller: Deduct that for me, please.\nAgent: Sure."],
   ['the fee is in the other price', "Agent: It's $594 including the $75 same-day fee. It's $669 for removal and sanitation.\nCaller: Okay."],
+  ['the fee is in the other price, said in between', "Agent: Removal is $594. That includes the $75 same-day fee. It is $669 for removal and sanitation.\nCaller: Okay."],
+  ['a counteroffer in words', "Agent: It is $669 with the same-day fee.\nCaller: I can do five nine four dollars.\nAgent: We can do that."],
+  ['a counteroffer in words that sounds like a time', "Agent: It is $669 with the same-day fee.\nCaller: Let's go to five ninety four.\nAgent: Sure."],
   ['three amounts and nothing that adds them up', "Agent: It's $594. It's $75 for same day. It's $669.\nCaller: Okay."],
   ['asked for at the end of an answer', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address?\nCaller: 410 Cedar Lane, and please skip the rush part.\nAgent: Sure."],
   ['asked for while answering a question', "Agent: It's $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address?\nCaller: 410 Cedar Lane, and can you skip the rush part?\nAgent: Sure."],
@@ -122,7 +125,7 @@ test.each([
   ['staff say it again', "Agent: It's $594 plus $75 for same day, so $669.\nCaller: Okay.\nAgent: That's $669 with the same-day fee."],
   ['staff ask if the price is good', "Agent: It's $669 including the $75 same-day fee. Does that price work for you?\nCaller: Yes, that sounds good."],
   ['the pieces said over two turns', "Agent: It's $594.\nCaller: Okay.\nAgent: Plus $75 for same day. That's $669.\nCaller: That works."],
-  ...['That works for me.', "That'll be fine, thank you.", "Yes please, let's book it.", 'Okay then, $669 works.', "That's great, sir.", "Okay, let's go ahead with that.", 'Yes. Thank you so much.', 'Okay, sounds good to me.', 'Okay, thank you, have a good day.', 'Okay, when can someone come?', "Okay, I'll see you then.", "Yes, book it.\nAgent: You're all set.\nCaller: Great."].map((yes) => [yes, `Agent: It is $669 with the same-day fee.\nCaller: ${yes}\nAgent: Perfect.`]),
+  ...['That works for me.', "That'll be fine, thank you.", "Yes please, let's book it.", 'Okay then, $669 works.', "That's great, sir.", "Okay, let's go ahead with that.", 'Yes. Thank you so much.', 'Okay, sounds good to me.', 'Okay, thank you, have a good day.', 'Okay, when can someone come?', "Okay, I'll see you then.", 'Okay, see you between three and five.', "Yes, book it.\nAgent: You're all set.\nCaller: Great."].map((yes) => [yes, `Agent: It is $669 with the same-day fee.\nCaller: ${yes}\nAgent: Perfect.`]),
 ])('a plain yes keeps the mark: %s', (_, transcript) => {
   expect(book(669, transcript)).toEqual({ price: 669, source: 'transcript', visitFields: { same_day_fee: 75 } });
 });

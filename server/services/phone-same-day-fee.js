@@ -36,7 +36,7 @@ const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
   will would the a an our your total price comes makes altogether bringing to with including includes included for removal
   sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding on top of
-  same day same-day emergency service today dollar dollars bucks seventy five seventy-five if you want need us get come coming out since because
+  same day same-day emergency service today dollar dollars bucks if you want need us get come coming out since because
   this also`.split(/\s+/));
 // What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
 const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today a of".split(' '));
@@ -45,7 +45,7 @@ const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure per
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
   bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate
-  to day you'll we'll will they got text you're welcome i'll set calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
+  to day you'll we'll will they got text you're welcome i'll set calling waves pest control noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: words from here, and names, which are written with a capital. The first word of a
 // sentence always has one, so it is never taken for a name.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
@@ -57,8 +57,9 @@ const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
 const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => cents(n.replace(/,/g, '')));
 
-// "at 5:30 pm", "between 3 and 5": a time of day, which is not an amount.
-const CLOCK_RE = /\b(?:at|by|around|between|from|and|to) (?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)/gi;
+// "at 5:30 pm", "between three and five": a time of day, which is not an amount. A number word anywhere else is not plain talk.
+const HOUR = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
+const CLOCK_RE = new RegExp(String.raw`\b(?:at|by|around|between|from|and|to) (?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:${HOUR})\b(?![ -](?:${HOUR}|\d|\w+teen|\w+ty|hundred|dollar|buck)))`, 'gi');
 
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
@@ -89,7 +90,10 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
   if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
-  return saysIncluded(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
+  // Included in the price of its own sentence, or of the one right before it.
+  const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
+  return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || pricedAt(run[i - 1])))
+    && !ADDS_RE.test(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
 }
 
 const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
@@ -155,9 +159,11 @@ async function noteFeeOnStaffVisit(trx, row, { call, startedAt }) {
   const callAt = startedAt || call.created_at;
   // Lazy: that module loads the database, which the price rules above do without.
   const { TERMINAL_BOOKING_STATUSES } = require('./call-realtor-buyer');
-  // By its catalog key too: the office can rename a service.
   const ours = row?.booking_source !== 'phone_call' && (!row?.source_call_log_id || String(row.source_call_log_id) === String(call.id));
-  if (!ours || !callAt || !deadRodentKeyForText([row.service_key_snapshot, row.service_type].join(' '))) return row;
+  if (!ours || !callAt) return row;
+  // By its catalog key too: the office can rename a service, and a new caller's visit carries only the catalog id.
+  const key = row.service_key_snapshot || (row.service_id && (await trx('services').where({ id: row.service_id }).first('service_key'))?.service_key);
+  if (!deadRodentKeyForText([key, row.service_type].join(' '))) return row;
   const callDay = etDateString(new Date(callAt));
   const [updated] = await trx('scheduled_services').where({ id: row.id, scheduled_date: callDay, service_type: row.service_type })
     .whereNull('same_day_fee').whereNotIn('status', [...TERMINAL_BOOKING_STATUSES])

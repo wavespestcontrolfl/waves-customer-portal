@@ -45,9 +45,13 @@ postgres('the office note on a visit staff entered (migrated PostgreSQL)', () =>
   });
 
   test('a dead rodent job the office renamed gets it too', async () => {
-    const row = await matched({ service_type: 'Carcass Removal', service_key_snapshot: 'rodent_dead_animal_removal' });
-    await noteFeeOnStaffVisit(trx, row, { call: CALL, startedAt: CALL_AT });
-    expect((await saved(row)).internal_notes).toContain('may be missing');
+    // The office's booking keeps the catalog key; a new caller's visit only the catalog id.
+    const { id } = await trx('services').where({ service_key: 'rodent_dead_animal_removal' }).first('id');
+    for (const known of [{ service_key_snapshot: 'rodent_dead_animal_removal' }, { service_id: id, service_key_snapshot: null }]) {
+      const row = await matched({ service_type: 'Carcass Removal', ...known });
+      await noteFeeOnStaffVisit(trx, row, { call: CALL, startedAt: CALL_AT });
+      expect((await saved(row)).internal_notes).toContain('may be missing');
+    }
   });
 
   test('no notes and no price yet', async () => {
