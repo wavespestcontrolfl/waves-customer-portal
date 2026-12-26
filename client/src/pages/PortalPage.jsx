@@ -15023,6 +15023,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
       setSubmittedNote('');
       setPhotoIdSource(null);
       seededByHandoffRef.current = false;
+      // Only now: the page reloads its reads by remounting this form too, which would blank "Request sent".
+      if (submittedRef.current) onSubmitted?.();
     }
     wasOpenRef.current = open;
   }, [open, initialValues]);
@@ -15308,16 +15310,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         ? `We already received this request${existingPhotoCount > 0 ? ` with ${existingPhotoCount} photo${existingPhotoCount === 1 ? '' : 's'} attached` : ''}. This retry did not change its photos. Text us any additional photos.`
         : '');
       setSubmitted(true);
-      onSubmitted?.();
-      scheduleClose(() => {
-        setSubmitted(false);
-        setCategory(''); setDescription('');
-        setUrgency('routine'); setLocation(''); setPhotos([]); setSubmitError('');
-        setPhotoIdSource(null);
-        setSubmittedNote('');
-        onClose();
-        // Give the photos-not-attached note time to be read before closing.
-      }, hadNote ? 7000 : 2500);
+      // Give the photos-not-attached note time to be read before closing.
+      scheduleClose(onClose, hadNote ? 7000 : 2500);
     } catch (err) {
       console.error(err);
       // The selection went stale between open and submit: re-read the list so

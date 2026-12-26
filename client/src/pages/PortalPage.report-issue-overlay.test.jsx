@@ -353,4 +353,35 @@ describe('ReportIssueOverlay mount safety', () => {
     expect(screen.getByRole('button', { name: /routine/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: /urgent/i })).toHaveAttribute('aria-pressed', 'false');
   });
+
+  // The page reloads its reads by remounting everything under a new key, this
+  // form included. Doing that on submit wiped "Request sent" and showed a blank form.
+  it('keeps "Request sent" up until the form closes, then refreshes the page once', async () => {
+    echo.value = undefined;
+    const { fireEvent } = await import('@testing-library/react');
+    const refreshed = vi.fn();
+    function Page() {
+      const [open, setOpen] = React.useState(true);
+      const [refreshKey, setRefreshKey] = React.useState(0);
+      return (
+        <div key={refreshKey}>
+          <ReportIssueOverlay
+            open={open} onClose={() => setOpen(false)} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope
+            onSubmitted={() => { refreshed(); setRefreshKey((k) => k + 1); }}
+          />
+        </div>
+      );
+    }
+    render(<Page />);
+    fireEvent.click(await screen.findByRole('button', { name: /pest issue/i }));
+    fireEvent.change(document.querySelector('#portal-request-description'), { target: { value: 'Ants by the window' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
+
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(refreshed).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.queryByText('Request sent')).toBeNull(), { timeout: 4000 });
+    expect(document.querySelector('#portal-request-description')).toBeNull();
+    expect(refreshed).toHaveBeenCalledTimes(1);
+  });
 });
