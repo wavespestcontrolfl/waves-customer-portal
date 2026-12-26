@@ -385,6 +385,32 @@ describe('ReportIssueOverlay mount safety', () => {
     expect(refreshed).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes once and reopens blank when the customer closes the form before the answer arrives', async () => {
+    echo.value = undefined;
+    const { act, fireEvent } = await import('@testing-library/react');
+    const api = (await import('../utils/api')).default;
+    let answer;
+    api.createRequest.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const refreshed = vi.fn();
+    const form = (open) => (
+      <ReportIssueOverlay open={open} onClose={() => {}} onSubmitted={refreshed} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope />
+    );
+    const { rerender } = render(form(true));
+    fireEvent.click(await screen.findByRole('button', { name: /pest issue/i }));
+    fireEvent.change(document.querySelector('#portal-request-description'), { target: { value: 'Ants by the window' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
+    rerender(form(false));
+    expect(refreshed).not.toHaveBeenCalled();
+
+    await act(async () => { answer({ id: 'r1' }); });
+    expect(refreshed).toHaveBeenCalledTimes(1);
+
+    rerender(form(true));
+    await screen.findByRole('button', { name: /submit request/i });
+    expect(screen.queryByText('Request sent')).toBeNull();
+    expect(document.querySelector('#portal-request-description')).toHaveValue('');
+  });
+
   it.each([
     [/pest issue/i, 'Tell us what you are seeing.', /I am seeing ants/],
     [/lawn concern/i, 'Tell us what you are seeing.', /brown patches/],

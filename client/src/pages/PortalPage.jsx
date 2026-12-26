@@ -14997,8 +14997,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   // next handoff — never inherits it either.
   const wasOpenRef = useRef(false);
   const seededByHandoffRef = useRef(false);
-  const submittedRef = useRef(false);
-  submittedRef.current = submitted;
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       if (initialValues) {
@@ -15015,19 +15013,27 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         setPhotoIdSource(null);
       }
     } else if (!open && wasOpenRef.current) {
-      if (seededByHandoffRef.current || submittedRef.current) {
+      if (seededByHandoffRef.current) {
         setCategory(''); setDescription(''); setUrgency('routine');
         setLocation(''); setPhotos([]);
       }
-      setSubmitted(false);
-      setSubmittedNote('');
       setPhotoIdSource(null);
       seededByHandoffRef.current = false;
-      // Only now: the page reloads its reads by remounting this form too, which would blank "Request sent".
-      if (submittedRef.current) onSubmitted?.();
     }
     wasOpenRef.current = open;
   }, [open, initialValues]);
+
+  // Sent AND closed, in either order: the answer can arrive after the customer
+  // closes the form. Not sooner, because the page reloads its reads by
+  // remounting this form too, which would blank "Request sent".
+  useEffect(() => {
+    if (open || !submitted) return;
+    setCategory(''); setDescription(''); setUrgency('routine');
+    setLocation(''); setPhotos([]);
+    setSubmitted(false);
+    setSubmittedNote('');
+    onSubmitted?.();
+  }, [open, submitted]);
 
   useEffect(() => {
     if (!open) return undefined;
