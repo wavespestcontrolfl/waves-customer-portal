@@ -232,7 +232,8 @@ function plannedWorkMinutes(stop) {
  *  allowance is the legacy hour or less — the same line deliberateEstimate
  *  draws for the stops on the route, so a visit never plans differently
  *  placed than it does once placed. A longer allowance is real work (add-on
- *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks.
+ *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks; a
+ *  home that takes longer still than that plans at its size.
  *  `combined_services` (find-time.js) marks a prospective visit that holds
  *  several services under one joined label, which names no single table row.
  *  Live in capacity or plan-only mode (planningTableLive), or on the
@@ -241,8 +242,9 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
   if (!target || target.combined_services === true) return null;
   if (!planningTableLive() && !preserveCapacity) return null;
   const allowance = Number(allowanceMinutes);
-  if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
-  return tableMinutes(target, { newVisit: target.is_new_visit === true });
+  if (!(allowance > 0)) return null;
+  const planned = tableMinutes(target, { newVisit: target.is_new_visit === true });
+  return allowance > LEGACY_DEFAULT_MINUTES && !(planned > allowance) ? null : planned;
 }
 
 /** Planned minutes for the NEW visit a customer books online (the estimate

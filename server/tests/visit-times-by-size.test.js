@@ -73,6 +73,10 @@ describe('which size a pest visit uses', () => {
       .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
     expect([labor({}), labor({ stories: 1, storiesSource: 'default' })]).toEqual([17.5, 17.5]); // the flat 30 minutes at $35/hr
     expect(labor({ stories: 1, storiesSource: 'verified' })).toBeGreaterThan(17.5);
+    // The form saves the lookup's guess unmarked; a count someone typed over it stands.
+    const guess = { engineRequest: { profile: { homeSqFt: 6000, stories: 1, storiesSource: 'default', footprint: 6000 } } };
+    expect(ground({ inputs: { homeSqFt: '6000', stories: '1' }, ...guess })).toBeUndefined();
+    expect(ground({ inputs: { homeSqFt: '6000', stories: '2' }, engineRequest: { profile: { ...guess.engineRequest.profile, footprint: undefined } } })).toBe(3000);
     // Edited to two floors after the lookup: the lookup's own footprint is stale.
     expect(ground({ inputs: { homeSqFt: 4000, stories: 2, footprint: 2000, footprintSqFt: 3100, storiesSource: 'manual' } })).toBe(2000);
     expect(ground({ inputs: { homeSqFt: 90000, stories: 1, footprintSqFt: 90000, footprintUnknown: true } })).toBeUndefined();
@@ -191,6 +195,15 @@ describe('rodent bait', () => {
     const bait = member('bait', 'Quarterly Rodent Bait Station Service', { property_sizing: { baitStations: 5, baitWithPest: true, baitDay: '2027-04-10' } });
     const minutes = (partner) => { const booked = member('partner', partner); return foldVisitUnit({ ...booked, scheduled_date: '2027-04-13' }, booked, [bait]).siblingWorkMinutes; };
     expect([minutes('Quarterly Pest Control Service'), minutes('Monthly Mosquito Service')]).toEqual([12, 16]);
+  });
+
+  test('a visit being placed with a long stored time still takes its size when that is longer', () => {
+    const { placedVisitMinutes } = require('../services/scheduling/planning-minutes');
+    const lawn = { service_type: 'Monthly Lawn Care Service', is_recurring: true, scheduled_date: '2027-06-10', property_sizing: { turfSqFt: 30000 } };
+    const booked = plannedWorkMinutes({ ...lawn, estimated_duration_minutes: 90 });
+    expect(booked).toBeGreaterThan(90);
+    expect(placedVisitMinutes(lawn, 90, { preserveCapacity: true })).toBe(booked);
+    expect(placedVisitMinutes({ ...lawn, property_sizing: { turfSqFt: 5000 } }, 90, { preserveCapacity: true })).toBeNull();
   });
 
   test('commercial bait and termite bait keep their own time', () => {

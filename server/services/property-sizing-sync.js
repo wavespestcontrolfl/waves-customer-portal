@@ -91,7 +91,9 @@ function groundFloorSizes(inputs, profiles) {
   const all = [...inputs, ...profiles];
   if (all.some((source) => /condo/i.test(source.propertyType || '') || source.footprintUnknown === true)) return [];
   const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
-  const floors = (source) => (source.storiesSource === 'default' ? 0 : Number(source.stories));
+  // The estimator form saves the lookup's guessed floor count with no mark on it; the profile beside it says it was a guess.
+  const guessed = all.filter((source) => source.storiesSource === 'default').map((source) => Number(source.stories) || 1);
+  const floors = (source) => (source.storiesSource === 'default' || guessed.includes(Number(source.stories)) ? 0 : Number(source.stories));
   // `footprint` first: an estimate edited after its lookup recomputes it and still carries the lookup's footprintSqFt.
   const footprints = all.flatMap((source) => [source.footprint, source.footprintSqFt]);
   if ([...inputs, ...profiles.filter((source) => source.storiesSource || source.storiesAssumed === false)].some((source) => floors(source) > 0)) {
