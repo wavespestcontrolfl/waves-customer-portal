@@ -94,6 +94,11 @@ const STATION_OK_LEGEND = {
 
 // The visit that put the traps out, or the bait stations in (mirrors StationMapCard).
 const SETUP_DONE = { termite: 'installed', rodent: 'installed', trapping: 'set' };
+const PROGRAM_WORD = { termite: 'Termite', rodent: 'Rodent' };
+const placementTitle = ({ program }, several) => {
+  if (program === 'trapping') return 'Trap placement';
+  return several ? `${PROGRAM_WORD[program]} bait station placement` : 'Bait station placement';
+};
 const isSetupMap = (stationMap) => [stationMap.initialSetup, stationMap.summary?.installed].includes(true);
 
 function stationStatusMeta(status, program, initialSetup = false) {
@@ -734,9 +739,8 @@ export default function ServiceReportDocument({ data, token }) {
   // A partial station sync (termite V2 flag) means the placement section
   // would draw the synced subset beside the dashboard's frozen counts —
   // suppressed, same as the live report (codex P2 #3600 r28).
-  const stationMap = data.stationMap?.available && Array.isArray(data.stationMap.stations) && data.stationMap.stations.length
-    && !data.termiteReportV2?.stationSyncPartial
-    ? data.stationMap : null;
+  const stationMaps = [data.stationMap, ...(data.extraStationMaps || [])].filter((map) => map?.available
+    && Array.isArray(map.stations) && map.stations.length && !data.termiteReportV2?.stationSyncPartial);
   const reportUrl = buildPublicReportUrl(data.publicOrigin, token);
   const reportNumber = String(data.serviceRecordId || token || '').replace(/-/g, '').slice(0, 10).toUpperCase();
 
@@ -1625,9 +1629,9 @@ export default function ServiceReportDocument({ data, token }) {
         {/* Station / trap placement — pin geometry only, drawn on a neutral
             frame. The Google satellite image in the payload must NOT print
             (provider ToS); the online report carries the satellite view. */}
-        {stationMap && (
-          <div className="doc-keep">
-            <SectionHeader>{stationMap.program === 'trapping' ? 'Trap placement' : 'Bait station placement'}</SectionHeader>
+        {stationMaps.map((stationMap) => (
+          <div className="doc-keep" key={stationMap.program}>
+            <SectionHeader>{placementTitle(stationMap, stationMaps.length > 1)}</SectionHeader>
             <div style={{
               position: 'relative', width: '100%', aspectRatio: '32 / 17',
               background: '#F4F6F8', border: `1px solid ${HAIR}`, borderRadius: 10,
@@ -1672,7 +1676,7 @@ export default function ServiceReportDocument({ data, token }) {
               </div>
             )}
           </div>
-        )}
+        ))}
 
         {/* Treated-point marks (GATE_PHOTO_MARKS, dark — empty otherwise).
             The PDF path returns before ReportViewPage's live card ever mounts,

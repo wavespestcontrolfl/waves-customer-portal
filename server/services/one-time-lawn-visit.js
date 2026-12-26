@@ -1,24 +1,19 @@
 /**
  * What a one-time lawn visit treats (owner 2026-12-26): weeds, fertilizer, insects or fungus, read from the estimate that sold it.
- * The Schedule and the job card name the visit by it ("One-Time Lawn: Weeds"), and a visit nobody picked one for says so. Staff
- * wording only: the stored service name, and everything a customer reads, stay as they are.
+ * The Schedule and the job card name the visit by it ("One-Time Lawn Weed Control Service"), visits booked under an older name
+ * included, and a visit nobody picked one for says so.
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { UNPICKED_NAME, lawnTreatment, lawnTreatmentName } = require('../config/one-time-lawn-names');
 
 const KNOCKDOWN_KEY = 'lawn_pest_knockdown';
 const VISIT_KEYS = ['lawn_care_one_time', KNOCKDOWN_KEY];
-const NAMES = { weed: 'Weeds', fertilizer: 'Fertilizer', pest: 'Insects', fungicide: 'Fungus' };
-
-// How stored estimates spell them: the price engine writes `fert`, a lead's draft `fertilizer`.
-const STORED = { weed: 'weed', fert: 'fertilizer', fertilizer: 'fertilizer', fertilization: 'fertilizer', pest: 'pest', fungicide: 'fungicide' };
-
-const visitName = (treatment) => (treatment ? `One-Time Lawn: ${NAMES[treatment]}` : 'One-Time Lawn');
 
 // An estimate can sell a weed visit and an insect visit together: the insect one is the knockdown visit's own.
 function treatmentSold(estimateData) {
   const sold = require('../routes/estimate-public').normalizeOneTimeBreakdown(estimateData).items
-    .filter((item) => item.service === 'one_time_lawn').map((item) => STORED[item.treatmentType]).filter(Boolean);
+    .filter((item) => item.service === 'one_time_lawn').map((item) => lawnTreatment(item.treatmentType)).filter(Boolean);
   return sold.find((treatment) => treatment !== 'pest') || sold[0] || null;
 }
 
@@ -41,7 +36,7 @@ async function oneTimeLawnVisits(ids, conn = db) {
     .select('ss.id', 'e.estimate_data', conn.raw(`${key} as service_key`));
   return new Map(rows.map((row) => {
     const treatment = treatmentOf(row);
-    return [String(row.id), { treatment, name: visitName(treatment) }];
+    return [String(row.id), { treatment, name: lawnTreatmentName(treatment) || UNPICKED_NAME }];
   }));
 }
 

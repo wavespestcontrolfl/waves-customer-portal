@@ -692,9 +692,14 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         emitDeviceStatePayload()
     }
 
-    func setDriveAwayAlarmEnabled(_ enabled: Bool) {
-        healthMonitor.setDriveAwayAlarmEnabled(enabled)
-        emitDeviceStatePayload()
+    // The settings page reads the switches with this, and turns one with `alert` and `on`. A planned reminder goes or comes at once.
+    func alertChoices(turning alert: GlassesAlert? = nil, on: Bool = true) -> [String: Bool] {
+        if let alert {
+            healthMonitor.setAlert(alert, on: on)
+            healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized)
+            healthMonitor.refreshChargeReminder(authorized: isSessionAuthorized)
+        }
+        return healthMonitor.alertChoices()
     }
 
     func clearLastSeenPin() {
@@ -1466,8 +1471,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private func handleHealthEvent(_ event: GlassesHealthEvent) {
         if event.shouldFlushAndStopCamera { flushActiveClipForSafety() }
         guard isSessionAuthorized, healthMonitor.hasEnrolledGlasses, !HandoffLock.shared.isActive else { return }
-        if event.shouldSpeak && !isRecordingVoice { _ = speak(event.body) }
-        if event.shouldNotify { healthMonitor.deliverLocalNotification(event) }
+        if !healthMonitor.isSilenced(event) {
+            if event.shouldSpeak && !isRecordingVoice { _ = speak(event.body) }
+            if event.shouldNotify { healthMonitor.deliverLocalNotification(event) }
+        }
         onHardwareEvent?(event.toPayload())
     }
     func notifyQueueChanged() { emitDeviceStatePayload() }

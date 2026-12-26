@@ -231,6 +231,11 @@ opens it. A new hold, a photo press, a call, driving, a hand-off and a sign-out 
 alert starts between the hold and the end of the answer. Neither his words nor the answer go to
 the log, a file or a notification.
 
+Alert switches (1.16 and later). `{ type: 'glassesAlerts' }` answers `{ alerts }`, one yes or no for `battery`, `heat`,
+`charge`, `lastStop`, `update` and `leftBehind` (off to start); with `alert` and `on` it turns one first. They are saved
+on this iPhone. Off silences the sound, the voice and the notification only: the camera still stops at 10% and when the
+glasses are hot, and an open page still shows why. Answers to something he just did are never silenced.
+
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
 Store archive**: Apple's review can ask for an MFi number that Meta cannot give. A

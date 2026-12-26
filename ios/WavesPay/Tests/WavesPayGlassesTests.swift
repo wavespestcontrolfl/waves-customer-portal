@@ -381,6 +381,34 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(mon.inTruckCase)
     }
 
+    func testASwitchSilencesTheAlertAndNeverTheCameraStop() {
+        let suite = "waves.test.switches.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mon = GlassesHealthMonitor(defaults: defaults)
+        XCTAssertEqual(mon.alertChoices(), ["battery": true, "heat": true, "charge": true, "lastStop": true, "update": true, "leftBehind": false])
+        mon.setAlert(.battery, on: false)
+        let low = mon.evaluate(worn(9)).first { $0.kind == "batteryCritical10" }
+        XCTAssertEqual(low.map(mon.isSilenced), true)
+        XCTAssertEqual(low?.shouldFlushAndStopCamera, true, "The camera still stops.")
+        XCTAssertTrue(mon.isSilenced(mon.handleStreamOrSessionError(kind: "batteryCritical", message: "")))
+        XCTAssertFalse(mon.isSilenced(mon.handleStreamOrSessionError(kind: "thermalHot", message: "")), "Another switch.")
+        XCTAssertFalse(mon.isSilenced(mon.handleStreamOrSessionError(kind: "deviceNotWorn", message: "")), "An answer to what he just did.")
+        XCTAssertFalse(GlassesHealthMonitor(defaults: defaults).isOn(.battery), "Saved on this iPhone.")
+
+        let noon = Calendar(identifier: .gregorian).date(from: DateComponents(timeZone: TimeZone(identifier: "America/New_York"), year: 2026, month: 12, day: 28, hour: 12))!
+        _ = mon.evaluate(worn(63, don: "doffed"), now: noon)
+        mon.refreshChargeReminder(authorized: true, now: noon)
+        XCTAssertNotNil(mon.chargePlannedAt)
+        mon.setAlert(.charge, on: false)
+        mon.refreshChargeReminder(authorized: true, now: noon)
+        XCTAssertNil(mon.chargePlannedAt, "A planned reminder goes at once.")
+        mon.setLastStop(CLLocationCoordinate2D(latitude: 27.4989, longitude: -82.5748), now: noon)
+        XCTAssertEqual(mon.levelToRemindWhenLeaving(authorized: true, now: noon), 60)
+        mon.setAlert(.lastStop, on: false)
+        XCTAssertNil(mon.levelToRemindWhenLeaving(authorized: true, now: noon))
+    }
+
     func testLeavingTheLastStopRemindsHimToChargeAndHevcWriterWaitsForFormatHint() async throws {
         let suite = "waves.test.enroll.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

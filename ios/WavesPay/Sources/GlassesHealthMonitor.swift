@@ -64,8 +64,27 @@ struct GlassesHealthEvent: Equatable, Sendable {
     }
 }
 
+// The alerts a person can switch off on this iPhone (owner 2026-12-26). Off = no sound, no voice, no notification. What
+// protects the glasses still happens: the camera stops at 10% and when they are hot.
+enum GlassesAlert: String, CaseIterable {
+    case battery, heat, charge, lastStop, update, leftBehind
+    var onAtStart: Bool { self != .leftBehind }
+
+    // nil: an answer to something he just did, such as a photo that was not saved. That is never silenced.
+    init?(kind: String) {
+        switch kind {
+        case "batteryLow20", "batteryCritical10", "batteryCritical": self = .battery
+        case "thermalHot", "thermalWarm": self = .heat
+        case "firmwareUpdateRequired": self = .update
+        case "leftBehind": self = .leftBehind
+        default: return nil
+        }
+    }
+}
+
 @MainActor
 final class GlassesHealthMonitor {
+    static let alertChoicesKey = "waves.glasses.alertChoices.v1"
     static let lastSeenKey = "waves.glasses.lastSeenPin.v1"
     static let disconnectLogKey = "waves.glasses.disconnectLog.v1"
     static let enrolledKey = "waves.glasses.enrolled.v1"
@@ -110,7 +129,6 @@ final class GlassesHealthMonitor {
     private var sawGlasses = false
     private(set) var inTruckCase = false
     private(set) var thermalCooldownRequired = false
-    private(set) var driveAwayAlarmEnabled = false
     private(set) var hasEnrolledGlasses = false
     private(set) var lastSeenPin: GlassesLastSeenPin?
     private(set) var disconnectLog: [GlassesDisconnectLogEntry] = []
@@ -149,7 +167,18 @@ final class GlassesHealthMonitor {
         inTruckCase = v
         if v { log("in_case_suppressed", at: now, dist: nil, battery: lastKnownBattery, stop: stopLabel) }
     }
-    func setDriveAwayAlarmEnabled(_ v: Bool) { driveAwayAlarmEnabled = v }
+    func isOn(_ alert: GlassesAlert) -> Bool {
+        (defaults.dictionary(forKey: Self.alertChoicesKey) as? [String: Bool])?[alert.rawValue] ?? alert.onAtStart
+    }
+    func setAlert(_ alert: GlassesAlert, on: Bool) {
+        var choices = (defaults.dictionary(forKey: Self.alertChoicesKey) as? [String: Bool]) ?? [:]
+        choices[alert.rawValue] = on
+        defaults.set(choices, forKey: Self.alertChoicesKey)
+    }
+    func alertChoices() -> [String: Bool] {
+        Dictionary(uniqueKeysWithValues: GlassesAlert.allCases.map { ($0.rawValue, isOn($0)) })
+    }
+    func isSilenced(_ event: GlassesHealthEvent) -> Bool { GlassesAlert(kind: event.kind).map { !isOn($0) } ?? false }
     func clearLastSeenPin() { lastSeenPin = nil; activeDisconnectPin = nil; defaults.removeObject(forKey: Self.lastSeenKey) }
 
     func statusPayload() -> [String: Any] {
@@ -240,7 +269,7 @@ final class GlassesHealthMonitor {
         guard dist >= 120 else { return nil }
         loggedDisplacement = true; activeDisconnectPin = nil
         log("displacement", at: now, dist: dist, battery: pin.batteryPercent, stop: pin.stopLabel ?? stopLabel)
-        guard driveAwayAlarmEnabled else { return nil }
+        guard isOn(.leftBehind) else { return nil }
         return .init(kind: "leftBehind", severity: "critical", title: "Waves Vision left behind?", body: "Last connected at \(pin.stopLabel ?? "your last stop"). Open Waves Admin for the map pin.", shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false)
     }
 
@@ -271,6 +300,7 @@ final class GlassesHealthMonitor {
         if let planned = memory.chargePlannedAt, planned <= now {
             memory.chargeSentAt = planned; memory.chargePlannedAt = nil; memory.chargeMayAsk = false
         }
+        let authorized = authorized && isOn(.charge)
         if authorized, !HandoffLock.shared.isActive, !sawGlasses { return }
         let s = lastSnapshot, center = UNUserNotificationCenter.current()
         let isCharging = s.chargingState == "charging"
@@ -303,7 +333,7 @@ final class GlassesHealthMonitor {
 
     // About how full they are, when he should hear about it: known today, not full, not charging.
     func levelToRemindWhenLeaving(authorized: Bool, now: Date = Date()) -> Int? {
-        guard authorized, hasEnrolledGlasses, !HandoffLock.shared.isActive, let stop = memory.lastStop, stop.day == etDay(now),
+        guard authorized, isOn(.lastStop), hasEnrolledGlasses, !HandoffLock.shared.isActive, let stop = memory.lastStop, stop.day == etDay(now),
               let level = lastKnownBattery, level < 100, lastKnownBatteryAt.map(etDay) == stop.day,
               !(lastSnapshot.connected && lastSnapshot.chargingState == "charging") else { return nil }
         return level / 10 * 10

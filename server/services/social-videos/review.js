@@ -10,6 +10,8 @@ const db = require('../../models/db');
 const config = require('../../config');
 const logger = require('../logger');
 const social = require('../social-media');
+const youtube = require('../youtube-api');
+const { isYouTubeAutoPostLive } = require('../../config/feature-gates');
 const { judgeSocialCopy } = require('../social-compliance-judge');
 const { ClipError } = require('./clips');
 const { runEdits } = require('./edit');
@@ -21,15 +23,24 @@ const HALF_HOUR = 30 * 60 * 1000;
 // Longer than any site takes: an ask still open after this died with its server.
 const STALE = '15 minutes';
 
+async function toYouTube({ caption, url, headline }) {
+  const film = await fetch(url).then((reply) => (reply.ok ? reply.arrayBuffer() : null)).catch(() => null);
+  if (!film) throw Object.assign(new Error('the video could not be read from storage'), { uploadStarted: false });
+  const buffer = Buffer.from(film);
+  const postId = await youtube.uploadSocialVideo({ title: headline || caption.slice(0, 90), description: caption, buffer });
+  return { platform: 'youtube', postId, success: true };
+}
+
 const SITES = {
-  instagram: (caption, url) => social.postToInstagramReel(caption, url),
-  facebook: (caption, url) => social.postToFacebookVideo(caption, null, url),
+  instagram: ({ caption, url }) => social.postToInstagramReel(caption, url),
+  facebook: ({ caption, url }) => social.postToFacebookVideo(caption, null, url),
+  youtube: toYouTube,
 };
 
 // None while posting is paused, switched off or in dry run, as for every other post.
 async function openSites() {
   if (social.SOCIAL_FLAGS.dryRun) return [];
-  const sites = Object.keys(SITES);
+  const sites = Object.keys(SITES).filter((site) => site !== 'youtube' || (isYouTubeAutoPostLive() && youtube.isYouTubeConfigured()));
   const ready = await Promise.all(sites.map((site) => social.assertSocialPublishingReady(site)));
   return sites.filter((_, i) => ready[i].ready);
 }
@@ -93,7 +104,8 @@ const claim = (id, { platforms, caption }, knex) => knex.transaction(async (trx)
 });
 
 // The site answered and said no (a 4xx), or Instagram never got as far as publishing. Anything else may have posted.
-const saidNo = (message) => /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
+// YouTube says itself whether it was sent anything.
+const saidNo = ({ message, uploadStarted }) => uploadStarted === false || /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
 
 // One history entry a video, saved with the site's answer: a server that stops can not leave one without the other.
 async function addToHistory({ video, caption, answer }, trx) {
@@ -110,11 +122,11 @@ async function askSite({ id, platform }, { video, url, caption }, knex) {
   let answer;
   let change;
   try {
-    answer = await SITES[platform](caption, url);
+    answer = await SITES[platform]({ caption, url, headline: video.headline });
     change = { status: 'posted', post_id: answer.postId };
   } catch (err) {
     logger.error(`[social-videos] ${platform} post failed: ${err.message}`);
-    change = { status: saidNo(err.message) ? 'failed' : 'unsure' };
+    change = { status: saidNo(err) ? 'failed' : 'unsure' };
   }
   await knex.transaction(async (trx) => {
     // The video first, as claim and reject lock it: two sites answering together take turns.

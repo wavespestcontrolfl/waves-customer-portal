@@ -39,8 +39,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); delete window.MediaRecorder; });
 
+// The mic is the first tap: nothing touches the box before it (owner 2026-12-26).
 async function record(button) {
-  fireEvent.focus(screen.getByLabelText('Ask Waves AI'));
   const mic = await screen.findByRole('button', { name: 'Tap to talk' });
   await act(async () => { fireEvent.click(mic); });
   const end = await screen.findByRole('button', { name: button });
@@ -82,4 +82,16 @@ it('typed words are not marked as dictated', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
   await screen.findByText('Fixture answer');
   expect(queries()[0].dictation_used).toBeUndefined();
+});
+
+it('a question spoken before the box is tapped continues the earlier conversation', async () => {
+  const answer = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => (String(url).includes('/threads/latest')
+    ? Promise.resolve(ok({ thread: { id: 'thread-1', lastSeq: 4, conversationHistory: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }] } }))
+    : answer(url, options)));
+  render(boxes[1][1]());
+  await record('Finish dictation');
+  expect(await screen.findByText('Fixture answer')).toBeInTheDocument();
+  expect(queries()).toHaveLength(1);
+  expect(queries()[0]).toMatchObject({ prompt: 'What do I mix here', thread_id: 'thread-1', thread_seq: 4 });
 });

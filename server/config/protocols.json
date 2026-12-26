@@ -2544,8 +2544,8 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
-        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
+        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
+        "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
         "tiers": {
@@ -2554,7 +2554,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23), plus one final check about a week after sealing (owner 2026-12-24). A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
+        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23), plus one final check about a week after sealing (owner 2026-12-24). Some customers buy trapping without sealing (owner 2026-12-26): their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
         "lineMeta": {
           "Ask about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
@@ -2564,7 +2564,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Last check (no new catches, no fresh signs and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
+          "Last check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2581,6 +2581,10 @@
             "treatmentApplied": false
           },
           "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)": {
+            "scope": "interior",
+            "treatmentApplied": false
+          },
+          "Trapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee": {
             "scope": "interior",
             "treatmentApplied": false
           },

@@ -46,7 +46,7 @@ run('the job card of a one-time lawn visit', () => {
 
   test('weeds in winter: the three-product mix leads, and no feeding', async () => {
     const built = await card('weed');
-    expect(built.strip.program).toBe('One-Time Lawn: Weeds');
+    expect(built.strip.program).toBe('One-Time Lawn Weed Control Service');
     expect(names(built, false)).toEqual(['Celsius WG', 'Certainty Turf Herbicide', 'LESCO 90/10 Nonionic Surfactant']);
     expect(built.treatmentSheet).toEqual({ title: 'Weed mix', note: 'Leave the surfactant out if it is 90°F or hotter.' });
     // The staged rates, as the sheet reads them.

@@ -113,6 +113,7 @@ export async function checkGlassesCapability() {
       passiveState.glassesCap = supported;
       passiveState.stopPhotos = supported && res.capabilities.includes('glassesStopPhotos');
       passiveState.commands = supported && res.capabilities.includes('glassesCommands');
+      passiveState.alerts = supported && res.capabilities.includes('glassesAlerts');
       passiveState.capPromise = null;
       if (supported && !passiveState.unsubEvents) passiveState.unsubEvents = bindPassiveListeners(handler);
     }
@@ -128,6 +129,14 @@ export const pressSavesPhotoSync = () => Boolean(syncPassiveHandler() && passive
 /** App 1.15 and newer: a hold of the glasses' button can be a command (wavesAdminGlassesPass.js). */
 export const takesGlassesCommands = async () => Boolean(await checkGlassesCapability() && passiveState.commands);
 export const handGlassesPass = (pass) => requestNative(GLASSES_EVENT, { type: 'glassesSetPass', pass }, 5000);
+
+/** App 1.16 and newer: the switches of the Waves Vision alerts, saved on this iPhone. Without `alert` it only reads them.
+ *  Null = an older app, no app, or no answer. */
+export async function glassesAlerts(alert, on) {
+  if (!await checkGlassesCapability() || !passiveState.alerts) return null;
+  const answer = await requestNative(GLASSES_EVENT, { type: 'glassesAlerts', ...(alert ? { alert, on } : {}) }, 5000);
+  return answer?.status === 'ok' ? answer.alerts : null;
+}
 
 export const getGlassesStatus = () => {
   const handler = syncPassiveHandler();

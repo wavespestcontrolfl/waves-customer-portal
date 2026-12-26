@@ -218,6 +218,10 @@ export function suggestedStationBaitDose(row, stationBait, servicedOrActiveCount
   };
 }
 
+/** The same for whichever station visit on the sheet uses the row's product. */
+export const stationBaitDoseFor = (row, stationBaits) => (stationBaits || [])
+  .map(({ stationBait, count }) => suggestedStationBaitDose(row, stationBait, count)).find(Boolean) || null;
+
 function formatMixAmountForUnit(flOz, amountUnit) {
   return String(Math.round(flOz * (amountUnit === 'tsp' ? TSP_PER_FL_OZ : 1) * 1000) / 1000);
 }

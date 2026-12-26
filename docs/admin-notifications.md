@@ -1048,6 +1048,12 @@ Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
 
+**A technician reported a no-show** (owner 2026-12-26; `server/services/tech-no-show.js`). One open row per visit and day, however
+many taps: category `schedule` with `bell: true`, area Schedule, headline "Schedule — decide <name>'s no-show", why "<Tech> went today
+and nobody was home.", link the visit on its day, subject the visit, done-when `admin_reviewed`, who `person`, dedupeKey
+`tech-no-show:<visit id>:<date>` with `dedupeOpenOnly` (a report after Done rings again). It changes nothing on the visit, charges
+nothing and sends the customer nothing. If the bell cannot be written, the technician is told to call the office.
+
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit
 price", why "<Tech> changed the Dec 23 visit from $135.00 to $110.00: <reason>" (the reason is left out of the why when it does not fit or
