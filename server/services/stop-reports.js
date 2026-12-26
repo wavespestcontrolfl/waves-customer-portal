@@ -115,4 +115,4 @@ async function sameStopPayload(service, reportData, conn) {
   return sameStopServices.length ? { sameStopServices } : {};
 }
 
-module.exports = { joinStop, otherServices, sameStopPayload, sharesText };
+module.exports = { joinStop, otherServices, sameStopPayload, sharesText, stopVisits };

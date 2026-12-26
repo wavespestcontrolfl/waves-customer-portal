@@ -19,12 +19,10 @@ const reasonOf = (card) => card.matchedVisit?.reason;
 const inUnit = (row, unit) => (row.dimension === 'weight' ? { ...row, amountUnit: unit } : row);
 const atLevels = (row, levels) => ({ ...row, methodInput: 'spot_treatment', mixRate: String(levels[0]), levels });
 const antapexRow = (row) => atLevels(inUnit(row, 'g'), ANTAPEX_LEVELS);
-// The card's one rate would make the severe rate read as over the label.
-const gentrolRow = (row) => atLevels({ ...row, product: { ...row.product, default_rate: '1.3-5.2', defaultRate: '1.3-5.2' } }, GENTROL_EC3_LEVELS);
 
 function tankRow(row) {
   if (ANTAPEX.test(row.name)) return antapexRow(row);
-  return GENTROL_EC3.test(row.name) ? gentrolRow(row) : row;
+  return GENTROL_EC3.test(row.name) ? atLevels(row, GENTROL_EC3_LEVELS) : row;
 }
 
 function optionalRow(products, match, makeRow, shape) {

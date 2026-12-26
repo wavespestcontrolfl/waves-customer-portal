@@ -25,15 +25,14 @@ const HELP_LINE = "Don't see one of these buttons? Reply here and we will help."
 
 const SIGN_IN = "Sign in to the Waves app with your phone number.";
 
-// The app-alert guides' last step and closing line. The quoted status and the
-// button names are the labels in PortalPage.jsx AppNotificationSettings, under
-// Service notifications: "This device is connected.", Connect this device and
-// Turn on app notifications. The step checks only this phone's connection; each
+// The app-alert guides' last step and closing line. Turn on is
+// the button in PortalPage.jsx AppNotificationSettings, on the Visit
+// reminders screen. The step checks only this phone's connection; each
 // alert's switch and delivery choice sit in rows that differ by account shape
 // (per-property switches, menu-only rows), so the closing line sends the
 // customer to that screen instead of describing its rows.
-const ALERTS_APP_STEP = "Open the Waves app, tap Visits and scroll down to Service notifications. It should say \"This device is connected.\" If you see Connect this device or Turn on app notifications, tap it.";
-const ALERTS_TEXT_CHOICE = "Want to change which alerts you get, or get some by text instead? Use the choices under Service notifications in the same place.";
+const ALERTS_APP_STEP = "Open the Waves app, tap Visits, then Visit reminders. If you see Turn on, tap it.";
+const ALERTS_TEXT_CHOICE = "Want to change which alerts you get, or get some by text instead? Use the choices on the same screen.";
 
 const GUIDES = [
   {

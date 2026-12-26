@@ -112,11 +112,12 @@ describe("AdsRouteFillTab", () => {
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
     expect(screen.getByText("Watch only")).toBeInTheDocument();
     expect(screen.getByText("Off")).toBeInTheDocument();
-    expect(screen.getByText("$2,140")).toBeInTheDocument();
-    expect(screen.getByText("Google Ads $940")).toBeInTheDocument();
-    expect(screen.getByText("Google LSA $1,200")).toBeInTheDocument();
-    expect(screen.getByText("38")).toBeInTheDocument();
-    expect(screen.getByText("14")).toBeInTheDocument();
+    expect(screen.getByText("$2,140, under cap")).toBeInTheDocument();
+    expect(screen.getByText("38 stops are open in the next 14 days")).toBeInTheDocument();
+    expect(screen.getByText("Ads used 48% of this month's $4,500 cap")).toBeInTheDocument();
+    expect(screen.getByText("$1,200")).toBeInTheDocument();
+    expect(screen.getByText("12 or more open stops")).toBeInTheDocument();
+    expect(screen.getByText("Sunday openings, not staffed").nextElementSibling).toHaveTextContent("14");
     expect(screen.getAllByText("Paused in Google")).toHaveLength(2);
 
     const pest = screen.getByTestId("route-fill-campaign-pest");
@@ -196,7 +197,7 @@ describe("AdsRouteFillTab", () => {
     expect(screen.getByText("Latest Route Fill check failed")).toBeInTheDocument();
     expect(screen.getByText("Live switch changed since the last check")).toBeInTheDocument();
     expect(screen.getByText("Spend sync stale (raises blocked)")).toBeInTheDocument();
-    expect(screen.getByText("At least $3,920")).toBeInTheDocument();
+    expect(screen.getByText("At least $3,920, sync stale")).toBeInTheDocument();
     expect(screen.getByText(/stop ordered, not confirmed/)).toBeInTheDocument();
     expect(screen.getByText(/90-day cost guard locked/)).toBeInTheDocument();
     expect(screen.getAllByText(/Google setup drift \(raises blocked\)/)).toHaveLength(2);

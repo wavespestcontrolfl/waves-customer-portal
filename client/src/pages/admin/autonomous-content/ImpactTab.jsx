@@ -1,19 +1,10 @@
 // admin-ui-standard: v1
-import {
-  CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WAITING, ChartCard, SplitBar,
-} from "../../../components/dashboard/chartPrimitives";
+import ChartsTab from "../../../components/dashboard/ChartsTab";
 import { Card, cn } from "../../../components/ui";
 import { Tag, formatDay, Empty } from "./shared";
+import { blogSlides } from "./blog-slides";
+import { NO_VERDICT, VERDICTS } from "./verdicts";
 
-// The stored verdict in plain words. It weighs position and clicks together
-// (a page can earn "improved" on clicks alone), so no word names either one.
-// A page measured too little, or not yet, has none of the three.
-const VERDICTS = {
-  improved: { text: "Improved", tone: "green" },
-  neutral: { text: "No change", tone: "neutral" },
-  regressed: { text: "Worse", tone: "alert" },
-};
-const NO_VERDICT = { text: "Not enough data", tone: "neutral" };
 const verdictOf = (it) => (it.latest_window && VERDICTS[it.verdict]) || NO_VERDICT;
 
 const rank = (position, none) => (position != null ? `#${Math.round(position)}` : none);
@@ -102,35 +93,12 @@ function ImpactArticle({ it }) {
   );
 }
 
-// The verdicts as the parts of every page tracked, not only the ones listed.
-function ImpactSummary({ totals }) {
-  const tracked = totals.tracked || 0;
-  if (!tracked) return null;
-  const { improved = 0, neutral = 0, regressed = 0 } = totals.verdicts || {};
-  return (
-    <ChartCard
-      className="mb-4"
-      title={`${improved} of ${tracked} page${tracked === 1 ? "" : "s"} improved`}
-      sub={`Google search after publishing · ${(totals.window_clicks || 0).toLocaleString()} clicks`}
-    >
-      <SplitBar
-        parts={[
-          { label: VERDICTS.improved.text, amount: improved, color: CHART_SUCCESS },
-          { label: VERDICTS.neutral.text, amount: neutral, color: CHART_PRIOR },
-          { label: VERDICTS.regressed.text, amount: regressed, color: CHART_ALERT },
-          { label: NO_VERDICT.text, amount: Math.max(0, tracked - improved - neutral - regressed), color: CHART_WAITING },
-        ]}
-      />
-    </ChartCard>
-  );
-}
-
 export default function ImpactTab({ impactData, impactLoading }) {
   const impactItems = impactData?.items || [];
   const totals = impactData?.totals || {};
   return (
-    <div className="pt-4">
-      <ImpactSummary totals={totals} />
+    <div className="grid gap-4 pt-4">
+      <ChartsTab path="/admin/content/charts" usual="6m" slides={blogSlides} />
       {impactLoading ? (
         <Empty>Loading…</Empty>
       ) : (

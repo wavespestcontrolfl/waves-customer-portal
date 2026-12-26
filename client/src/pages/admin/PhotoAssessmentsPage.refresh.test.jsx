@@ -7,13 +7,12 @@ import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 it("finishes the initial read even if Add Assessment opens while it is pending", async () => {
   let finishList;
-  adminFetch.mockImplementation((path) => path.includes("/funnel")
-    ? Promise.resolve({ ok: true, json: async () => ({ lawn: {}, pest: {} }) })
-    : new Promise((resolve) => { finishList = resolve; }));
+  adminFetch.mockImplementation(() => new Promise((resolve) => { finishList = resolve; }));
   render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "New assessment" }));
   expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -23,21 +22,17 @@ it("finishes the initial read even if Add Assessment opens while it is pending",
   expect(screen.getByText(/No assessments yet/)).toBeInTheDocument();
   adminFetch.mockClear();
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(adminFetch).toHaveBeenCalledTimes(2);
+  expect(adminFetch).toHaveBeenCalledTimes(1);
 });
 
 // Keep Retry and focus in one React batch to exercise the window before
 // loading=true removes the automatic-refresh listener.
 it.each([false, true])("clears Retry loading when a focus refresh wins (failure=%s)", async (fails) => {
-  adminFetch.mockImplementation((path) => Promise.resolve(path.includes("/funnel")
-    ? { ok: true, json: async () => ({ lawn: {}, pest: {} }) }
-    : { ok: false, status: 503 }));
+  adminFetch.mockImplementation(() => Promise.resolve({ ok: false, status: 503 }));
   render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
   const retry = await screen.findByRole("button", { name: "Retry" });
   const pending = [];
-  adminFetch.mockImplementation((path) => path.includes("/funnel")
-    ? Promise.resolve({ ok: true, json: async () => ({ lawn: {}, pest: {} }) })
-    : new Promise((resolve) => pending.push(resolve)));
+  adminFetch.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
   act(() => {
     retry.click();
     window.dispatchEvent(new Event("focus"));

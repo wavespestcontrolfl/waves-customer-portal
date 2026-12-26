@@ -8,6 +8,7 @@ import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 
 const TS_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const response = (data, { ok = true, status = 200 } = {}) => ({ ok, status, json: async () => data });
@@ -55,7 +56,6 @@ function routeFetch(overrides = {}) {
     for (const [prefix, data] of Object.entries(overrides)) {
       if (path.startsWith(prefix)) return response(data);
     }
-    if (path.startsWith("/admin/photo-assessments/funnel")) return response({ days: 30, lawn: {}, pest: {}, tree_shrub: {} });
     if (path.startsWith("/admin/photo-assessments?")) return response({ assessments: [], gates: { lawn: false, pest: false } });
     return response({});
   });

@@ -18,7 +18,20 @@ export function timeOf(bucket, { unit, unfinished, buckets }) {
   const month = formatETDateOnly(bucket.start, { month: "short" });
   return { key: bucket.start, name: unfinished && bucket === buckets.at(-1) ? `${month} so far` : month, label: formatETDateOnly(bucket.start, { month: "narrow" }) };
 }
+
 export const longMonth = (date) => formatETDateOnly(date, { month: "long" });
+const whenOf = ({ start }, unit) => (unit === "week" ? `the week of ${day(start)}` : `in ${longMonth(start)}`);
+/** How many in all, and the week or month with the most: "86 new reviews, the most in November". The last one leads when it is the best. */
+export function mostWords({ buckets, unit }, amountOf, noun) {
+  const amounts = buckets.map(amountOf);
+  const best = Math.max(...amounts);
+  const say = (n) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+  const all = say(amounts.reduce((a, b) => a + b, 0));
+  if (amounts.filter((n) => n === best).length > 1) return all;
+  const top = buckets[amounts.indexOf(best)];
+  if (top !== buckets.at(-1) || buckets.length === 1) return buckets.length === 1 ? all : `${all}, the most ${whenOf(top, unit)}`;
+  return `${say(best)} ${whenOf(top, unit)}, the most of these ${buckets.length} ${unit}s`;
+}
 
 /** ", up from $180" after a headline's number, or nothing when the two read the same. */
 export function change(before, now, show) {

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("../../native/platform", () => ({ isWavesAdminApp: () => false }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 
 import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 import { adminFetch } from "../../lib/adminFetch";
@@ -44,9 +45,7 @@ afterEach(() => {
 it("an out-of-date tab keeps a photo assessment that is still resizing when staff go Back; the first move after it settles loads the live code", async () => {
   const images = [];
   vi.stubGlobal("Image", class { set src(_url) { images.push(this); } });
-  adminFetch.mockImplementation((path) => Promise.resolve(path.includes("/funnel")
-    ? { ok: true, json: async () => ({ lawn: {}, pest: {} }) }
-    : { ok: true, json: async () => ({ assessments: [] }) }));
+  adminFetch.mockImplementation(() => Promise.resolve({ ok: true, json: async () => ({ assessments: [] }) }));
   render(
     <MemoryRouter initialEntries={["/admin/pipeline", "/admin/lawn-assessments"]} initialIndex={1}>
       <BrowserMoves />

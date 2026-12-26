@@ -12,6 +12,7 @@ const inbound = require('../services/referral-inbound');
 const thankYouNotes = require('../services/referral-thank-you-notes');
 const { form1099ThresholdCents } = require('../services/form-1099-threshold');
 const { applyListSearch } = require('../services/list-search-sql');
+const { sendCharts } = require('../services/chart-window');
 const { isPromoterPhoneCollision, PHONE_COLLISION_CODE } = require('../services/referral-errors');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -507,5 +508,8 @@ router.get('/analytics', async (req, res, next) => {
     res.json(analytics);
   } catch (err) { next(err); }
 });
+
+// GET /charts?period= — the charts of the Overview tab
+router.get('/charts', sendCharts('6m', (period) => require('../services/referral-charts').referralCharts(period)));
 
 module.exports = router;

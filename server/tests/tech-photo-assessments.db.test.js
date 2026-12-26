@@ -205,7 +205,7 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     const { body: { id } } = await analyze({ message_photos: [await addTextedPhoto(customerId)] });
     signIn('technician', true);
     for (const [method, path] of [
-      ['GET', '/'], ['GET', '/funnel'], ['GET', `/visit/${randomUUID()}/photos`], ['GET', `/customer/lawn/${id}`],
+      ['GET', '/'], ['GET', '/charts'], ['GET', `/visit/${randomUUID()}/photos`], ['GET', `/customer/lawn/${id}`],
       ['POST', `/lawn/${id}/generate-link`], ['POST', `/lawn/${id}/edits`], ['POST', `/lawn/${id}/link`],
       ['POST', `/lawn/${id}/estimate`], ['DELETE', `/lawn/${id}/estimate/${randomUUID()}`],
     ]) {

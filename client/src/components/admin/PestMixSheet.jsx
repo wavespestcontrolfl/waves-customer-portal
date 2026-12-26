@@ -88,7 +88,8 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
       {sizeNote && <div role="status" style={{ ...MUTED, marginBottom: 8 }}>{sizeNote}</div>}
     </>
   );
-  const mixes = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
+  // A size to pick only where a product goes in more than one: Antapex is for the 1 gal sprayer alone.
+  const sizesDiffer = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank && rate.amounts.length > 1));
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {plan.tanks.map((tank, index) => (
@@ -112,7 +113,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
         </Section>
       )}
       {ifSeen.length > 0 && (
-        <Section title="Only if you see it" above={mixes && <TankPicker tanks={SPOT_TANKS} gallons={spot} onPick={setSpot} />}>
+        <Section title="Only if you see it" above={sizesDiffer && <TankPicker tanks={SPOT_TANKS} gallons={spot} onPick={setSpot} />}>
           {ifSeen.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={spot} />)}
         </Section>
       )}
