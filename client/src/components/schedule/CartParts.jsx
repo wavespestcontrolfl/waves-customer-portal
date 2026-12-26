@@ -134,12 +134,11 @@ export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
   if (quote.totalCents == null) return why;
   // Everything in stock is the normal case, and Buy says the amount: neither is said again.
-  const stock = quote.inStock == null || quote.inStock >= quote.count || quote.short?.length ? '' : `${quote.inStock} of ${quote.count} in stock`;
   const ready = quote.state === 'ready';
   const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
   return (
     <div className="order-cart-quote">
-      {[stock, short, branch && `Pick up: ${branch}`, ready ? 'With tax, pay at branch' : `${usd(quote.totalCents)} with tax, pay at branch`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
+      {[short, branch && `Pick up: ${branch}`, ready ? 'With tax, pay at branch' : `${usd(quote.totalCents)} with tax, pay at branch`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
       {why}
       {ready && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
     </div>

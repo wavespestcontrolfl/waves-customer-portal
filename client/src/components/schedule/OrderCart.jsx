@@ -44,25 +44,22 @@ function StoreGroup({ group, only, mac, readAt, stockOrders, onBought, onOrder, 
   const density = useUiDensity();
   const name = store?.name || 'No store set';
   // One product opens on its own page; more open the store's front page, and each name links to its product.
-  const href = (lines.length === 1 && lines[0].url) || store?.website || null;
+  const href = (lines.length === 1 && lines[0].url) || store?.website;
   // The portal buys only what has a full price; the rest stays in the cart for the store.
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const byPortal = Boolean(onOrder) && priced.length > 0;
   // Where Order can do it, Bought and Open are left out (owner 2026-12-26). They come back when it cannot: the Mac is in
   // trouble, the store said no, or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
   const needHand = !byPortal || Boolean(mac) || priced.length < lines.length || ['stopped', 'blocked'].includes(answer?.state);
-  // Buying by hand steps back while the store's price is being read or waits for Buy: one button stands out.
-  const byHand = byPortal && ['asked', 'ready'].includes(answer?.state) ? 'ghost' : 'primary';
-  const total = totalText(lines);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   // Open is right of Bought: a second tap that lands late opens the store and never marks anything bought.
   const hand = needHand && <>
-    <Button variant={byHand} className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
-    {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: byHand, density, className: 'flex-1 no-underline' })}>Open</a>}
+    <Button variant="primary" className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
+    {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: 'primary', density, className: 'flex-1 no-underline' })}>Open</a>}
   </>;
   return (
     <section aria-label={name} className="order-cart-store">
-      <StoreHead store={store} right={only ? '' : byPortal && total.startsWith('$') ? `About ${total}` : total} />
+      <StoreHead store={store} right={only ? '' : totalText(lines)} />
       <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={readAt} stockOrders={stockOrders} locked={Boolean(buying)} />)}</ul>
       {byPortal ? <PortalOrder group={group} priced={priced} saving={saving} pickup={pickup} answer={answer} buying={buying} onOrder={onOrder} onBuy={onBuy}>{hand}</PortalOrder> : <div className="flex gap-2">{hand}</div>}
     </section>
@@ -122,7 +119,7 @@ export function LowGroup({ alone, stockOrders }) {
   return <>{lists}{waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}</>;
 }
 
-function CartDialog({ cart, stockOrders, onClose }) {
+function CartDialog({ cart, sent, stockOrders, onClose }) {
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState('');
   const lines = cart.data?.lines || [];
@@ -163,8 +160,8 @@ function CartDialog({ cart, stockOrders, onClose }) {
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || macWorks(cart.data)) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
         {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} mac={cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
-        {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
-        {cart.data && <LowGroup alone={!lines.length && !cart.data.sent?.length} stockOrders={stockOrders} />}
+        <SentOrders sent={sent} busy={buying} onAct={act} />
+        {cart.data && <LowGroup alone={!lines.length && !sent.length} stockOrders={stockOrders} />}
       </DialogBody>
     </Dialog>
   );
@@ -186,7 +183,7 @@ function OfficeCart({ stockOrders }) {
   return (
     <>
       <CartBar cart={cart} open={open} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} sent={sent.length} spent={(cart.data?.techs?.spent || []).reduce((sum, tech) => sum + tech.cents, 0)} onOpen={() => { cart.reload(); setOpen(true); }} />
-      {open && <CartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
+      {open && <CartDialog cart={cart} sent={sent} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </>
   );
 }
