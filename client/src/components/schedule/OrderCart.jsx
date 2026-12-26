@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
 import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
@@ -22,8 +22,8 @@ const MAC_TROUBLE = { offline: 'The Mac is not running. Prices and orders wait u
 const macWorks = ({ quotes, techs, sent }) => [...Object.values(quotes || {}), ...Object.values(techs?.quotes || {})].some((quote) => quote.state === 'asked') || Boolean(sent?.some((line) => line.state === 'ordering'));
 
 // Ordering through the portal: the branch, then Order, then the store's own total with Buy. The answer is for one branch, so
-// picking another needs a new one.
-function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, onBuy }) {
+// picking another needs a new one. Order is last in the one row of actions: when it goes, a late second tap lands on Open.
+function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, onBuy, children }) {
   const [picked, setPicked] = useState(null);
   const { store } = group;
   const branchId = branchFor(pickup, store, picked || answer?.branchId);
@@ -31,33 +31,37 @@ function PortalOrder({ group, priced, saving, pickup, answer, buying, onOrder, o
   return <>
     <BranchPick pickup={pickup} branchId={branchId} disabled={Boolean(buying)} onPick={setPicked} />
     <StoreQuote quote={quote} store={store} branch={branchId ? null : quote?.branch} buying={buying === `buy:${quote?.id}`} disabled={Boolean(buying) || saving} onBuy={onBuy} />
-    {(!quote || quote.state === 'stopped') && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${store.name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced, branchId)}>Order</Button>}
+    <div className="flex gap-2">
+      {children}
+      {(!quote || quote.state === 'stopped') && <Button variant="primary" className="flex-1" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${store.name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced, branchId)}>Order</Button>}
+    </div>
   </>;
 }
 
-function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
+// `only`: one store, so the cart's title already says the total.
+function StoreGroup({ group, only, trouble, readAt, stockOrders, onBought, onOrder, onBuy, pickup, answer, buying }) {
   const { store, lines } = group;
   const density = useUiDensity();
   const name = store?.name || 'No store set';
   // One product opens on its own page; more open the store's front page, and each name links to its product.
-  const href = (lines.length === 1 && lines[0].url) || store?.website || null;
+  const href = (lines.length === 1 && lines[0].url) || store?.website;
   // The portal buys only what has a full price; the rest stays in the cart for the store.
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const byPortal = Boolean(onOrder) && priced.length > 0;
-  // Buying by hand steps back while the store's price is being read or waits for Buy: one button stands out.
-  const byHand = byPortal && ['asked', 'ready'].includes(answer?.state) ? 'ghost' : 'primary';
-  const total = totalText(lines);
+  // Where Order can do it, Bought and Open are left out (owner 2026-12-26). They come back when it cannot: the Mac is in
+  // trouble, the store or the portal said no, or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
+  const needHand = !byPortal || Boolean(trouble) || priced.length < lines.length || ['stopped', 'blocked'].includes(answer?.state);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
+  // Open is right of Bought: a second tap that lands late opens the store and never marks anything bought.
+  const hand = needHand && <>
+    <Button variant="primary" className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
+    {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: 'primary', density, className: 'flex-1 no-underline' })}>Open</a>}
+  </>;
   return (
     <section aria-label={name} className="order-cart-store">
-      <StoreHead store={store} right={byPortal && total.startsWith('$') ? `About ${total}` : total} />
+      <StoreHead store={store} right={only ? '' : totalText(lines)} />
       <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={readAt} stockOrders={stockOrders} locked={Boolean(buying)} />)}</ul>
-      {byPortal && <PortalOrder group={group} priced={priced} saving={saving} pickup={pickup} answer={answer} buying={buying} onOrder={onOrder} onBuy={onBuy} />}
-      {/* Open is on the right, where Add was: a second tap that lands late opens the store and never marks anything bought. */}
-      <div className="flex gap-2">
-        <Button variant={byHand} className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
-        {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: byHand, density, className: 'flex-1 no-underline' })}>Open</a>}
-      </div>
+      {byPortal ? <PortalOrder group={group} priced={priced} saving={saving} pickup={pickup} answer={answer} buying={buying} onOrder={onOrder} onBuy={onBuy}>{hand}</PortalOrder> : <div className="flex gap-2">{hand}</div>}
     </section>
   );
 }
@@ -115,9 +119,11 @@ export function LowGroup({ alone, stockOrders }) {
   return <>{lists}{waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}</>;
 }
 
-function CartDialog({ cart, stockOrders, onClose }) {
+function CartDialog({ cart, sent, stockOrders, onClose }) {
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState('');
+  // Order or Buy was refused (too many products, already on order, a limit): Bought and Open stay until the cart closes.
+  const [refused, setRefused] = useState(false);
   const lines = cart.data?.lines || [];
 
   const send = async (key, work) => {
@@ -127,6 +133,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
       await work();
     } catch (err) {
       setError(err.message || 'Not saved. Try again.');
+      setRefused(true);
     } finally {
       setBuying(null);
       cart.reload();
@@ -147,7 +154,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
-        <DialogTitle>{titled('Cart', totalText(lines))}</DialogTitle>
+        <DialogTitle>{['Cart', totalText(lines)].filter(Boolean).join(' ')}</DialogTitle>
         <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
@@ -155,9 +162,9 @@ function CartDialog({ cart, stockOrders, onClose }) {
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || macWorks(cart.data)) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
-        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
-        {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
-        {cart.data && <LowGroup alone={!lines.length} stockOrders={stockOrders} />}
+        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} trouble={refused || cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
+        <SentOrders sent={sent} busy={buying} onAct={act} />
+        {cart.data && <LowGroup alone={!lines.length && !sent.length} stockOrders={stockOrders} />}
       </DialogBody>
     </Dialog>
   );
@@ -179,7 +186,7 @@ function OfficeCart({ stockOrders }) {
   return (
     <>
       <CartBar cart={cart} open={open} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} sent={sent.length} spent={(cart.data?.techs?.spent || []).reduce((sum, tech) => sum + tech.cents, 0)} onOpen={() => { cart.reload(); setOpen(true); }} />
-      {open && <CartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
+      {open && <CartDialog cart={cart} sent={sent} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </>
   );
 }
