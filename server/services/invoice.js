@@ -807,7 +807,7 @@ async function assertVoidNoPaymentPlan(trx, id, expected) {
 // The void's PaymentIntent triage (unchanged for the page, which runs it before its transaction): refuse money in
 // flight, cancel a still-cancelable intent, unbind combined-payment siblings. With the bar's `expected` it also
 // requires the freshly retrieved Stripe status to be the one the card showed (or canceled).
-async function triageVoidPaymentIntent({ id, piId, expected, conn }) {
+async function triageVoidPaymentIntent({ id, piId, expected, conn, session = {} }) {
   if (!piId) return;
   const StripeService = require("./stripe");
   let voidPi;
@@ -830,6 +830,7 @@ async function triageVoidPaymentIntent({ id, piId, expected, conn }) {
       throw new Error(`Couldn't cancel the open payment session ${piId} (${e.message}); resolve it before voiding`);
     }
   }
+  session.canceled = piId;
   // A combined PI is stamped on its SIBLINGS too (codex #3427 r16 P2):
   // canceling it while voiding one allocated invoice must unbind every
   // other collectible row, or they stay stuck behind a canceled intent
@@ -889,10 +890,9 @@ async function voidLockAndTriage(trx, { current, expected, billingTech, session 
   // void with the session untouched.
   await assertVoidChargeFence(trx, id, expected || billingTech);
   await assertVoidNoPaymentPlan(trx, id, expected);
-  await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx });
-  session.canceled = piId;
+  await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx, session });
 }
-// The void's transaction. When voidLockAndTriage canceled the payment session and a later step rolls the void back, the
+// The void's transaction. When the triage inside it canceled the payment session and anything after rolls the void back, the
 // cancel stands, so the other invoices of a combined session are unbound again here, as the page's void leaves them.
 async function inVoidTransaction(current, run) {
   const session = { canceled: null };

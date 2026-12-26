@@ -833,6 +833,7 @@ describe('a technician sends the report for their own visit', () => {
   const visit = (overrides = {}) => ({ id: 'visit-mine', customer_id: 'customer-1', technician_id: 'tech-1', status: 'completed', scheduled_date: day(0), ...overrides });
   let visits;
   let serviceRecords;
+  let saved;
   beforeEach(() => { visits = [visit()]; serviceRecords = []; });
   // Answers the filters the routes really use from a short list of rows.
   const rowsQuery = (rows) => {
@@ -849,7 +850,7 @@ describe('a technician sends the report for their own visit', () => {
     return query;
   };
   const sendAs = async (project, path = 'send', body = { expected_sent: false }) => {
-    mockTables({ project });
+    saved = mockTables({ project }).updates;
     const base = db.getMockImplementation();
     db.mockImplementation((table) => {
       if (table === 'scheduled_services') return rowsQuery(visits);
@@ -897,6 +898,9 @@ describe('a technician sends the report for their own visit', () => {
     require('../services/pdf/wdo-report-pdf').buildWdoReportPDFBuffer.mockImplementationOnce(async () => { visits = []; return Buffer.from('%PDF-1.4'); });
     expect(await sendAs(mine())).toMatchObject({ status: 403, body: { code: 'not_on_route' } });
     expectNothingSent();
+    // The link the send had published is taken back.
+    const links = saved.projects.filter((row) => 'report_token' in row).map((row) => row.report_token);
+    expect(links).toEqual([expect.any(String), null]);
   });
 
   test('a report they started goes out while the customer is on their route', async () => {

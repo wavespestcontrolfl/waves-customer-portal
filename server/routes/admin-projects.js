@@ -430,6 +430,19 @@ async function assertCustomerOnRoute(req, project) {
   if (isAdmin(req) || await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return;
   throw Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
 }
+// The same once the report is built, just before it goes out. The send has published the link by then: refused, it is taken
+// back to what it was, while this send still holds its claim.
+const PUBLISHED_REPORT_FIELDS = ['report_token', 'portal_visible', 'portal_visibility', 'portal_attach_policy', 'completion_profile_snapshot'];
+async function assertStillOnRoute(req, project, claimToken) {
+  try {
+    await assertCustomerOnRoute(req, project);
+  } catch (err) {
+    const before = Object.fromEntries(PUBLISHED_REPORT_FIELDS.filter((key) => key in project)
+      .map((key) => [key, project[key] && typeof project[key] === 'object' ? JSON.stringify(project[key]) : project[key]]));
+    await db('projects').where({ id: project.id, delivery_claim_token: claimToken }).update({ ...before, updated_at: db.fn.now() });
+    throw err;
+  }
+}
 async function requireProjectSendAccess(req, res, project) {
   if (!(await requireProjectAccess(req, res, project))) return false;
   if (isAdmin(req)) return true;
@@ -4149,7 +4162,7 @@ router.post('/:id/send', async (req, res, next) => {
 
     const channels = {};
 
-    await assertCustomerOnRoute(req, project);
+    await assertStillOnRoute(req, project, sendClaimToken);
     // Ownership recheck + LEASE RENEWAL immediately before the external sends: the token fences every DB write, but a
     // stalled request that resumes after a takeover could otherwise still EMAIL — and resend keys don't collide
     // across owners, so the provider wouldn't dedupe the pair. Re-stamping updated_at here restarts the 10-minute
