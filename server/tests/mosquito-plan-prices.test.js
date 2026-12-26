@@ -2,6 +2,10 @@
  * Mosquito plan prices by lot size (owner 2026-12-25 "new prices", GATE_MOSQUITO_PLAN_PRICES): new quotes only. Quotes already made and
  * current customers keep the old prices.
  */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({})) }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
 const { generateEstimate, priceMosquito, priceOneTimeMosquito } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { savedFloorReplaySignals, savedLegacyMosquitoPlanPricesSignal } = require('../services/estimate-floor-signal-replay');
@@ -104,6 +108,70 @@ describe('a quote already made', () => {
       pricingMetadata: { legacyMosquitoPlanPrices: true }, lineItems: [{ service: 'mosquito', perVisit: 98, annual: 1176, legacyMosquitoPlanPrices: false }],
     } })).toEqual({ legacyMosquitoPlanPrices: false });
     expect(savedLegacyMosquitoPlanPricesSignal({})).toEqual({ legacyMosquitoPlanPrices: undefined });
+  });
+});
+
+describe('every path a sent quote or a current customer takes', () => {
+  const { extractEngineInputs, invalidateSendSnapshotPricingBundle } = require('../routes/estimate-public');
+  const reopened = (estData) => visits(line(generateEstimate(extractEngineInputs(estData))));
+  const sold = () => ({ engineInputs: input(10000) }); // no stamp: made before these prices
+
+  test('opened, resent, or with its saved page dropped, an old quote keeps its price', async () => {
+    const { buildEstimateSendSnapshot } = require('../routes/admin-estimates');
+    expect(reopened(sold())).toEqual(OLD_10000);
+    const dropped = { ...sold(), sendSnapshot: { pricingBundle: { frequencies: [] } } };
+    invalidateSendSnapshotPricingBundle(dropped);
+    expect(reopened(dropped)).toEqual(OLD_10000);
+    const sent = await buildEstimateSendSnapshot({ id: 'est-1', status: 'sending', estimate_data: sold() }, () => new Date('2026-12-26T12:00:00Z'), { delivered: false });
+    expect(sent.sendSnapshot.legacyMosquitoPlanPrices).toBe(true);
+    expect(reopened({ ...sold(), sendSnapshot: sent.sendSnapshot })).toEqual(OLD_10000);
+  });
+
+  test('a new quote sent at the new price is stamped with it', async () => {
+    const { buildEstimateSendSnapshot } = require('../routes/admin-estimates');
+    const fresh = { engineInputs: input(10000), engineResult: generateEstimate(input(10000)) };
+    const sent = await buildEstimateSendSnapshot({ id: 'est-2', status: 'sending', estimate_data: fresh }, () => new Date('2026-12-26T12:00:00Z'), { delivered: false });
+    expect(sent.sendSnapshot.legacyMosquitoPlanPrices).toBe(false);
+    process.env.GATE_MOSQUITO_PLAN_PRICES = 'false';
+    expect(reopened({ engineInputs: input(10000), sendSnapshot: sent.sendSnapshot })).toEqual(NEW_10000);
+  });
+
+  test('the yearly rate review compares a customer with the prices they bought from', async () => {
+    const { replayEstimate } = require('../services/rate-review')._private;
+    const deps = { pricingEngine: { generateEstimate }, engineSynced: true, translateV2CallToV1Input: null };
+    const review = async (estData) => visits(line((await replayEstimate({ id: 'e', estimate_data: estData }, { familyKey: 'mosquito', cadence: 'monthly' }, deps)).result));
+    expect(await review(sold())).toEqual(OLD_10000);
+    expect(await review({ ...sold(), engineResult: generateEstimate(input(10000)) })).toEqual(NEW_10000);
+  });
+});
+
+describe('the price answers in the customer app', () => {
+  const { buildCustomerPricingResponse } = require('../services/customer-pricing-ai');
+  const nextMonth = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const customer = {
+    id: 'cust-1', active: true, waveguard_tier: 'Bronze', monthly_rate: 55, property_sqft: 2200, lot_sqft: 10000, lawn_type: 'St. Augustine',
+    address_line1: '123 Gulf Dr', city: 'Sarasota', state: 'FL', zip: '34236',
+  };
+  const db = (serviceType) => (table) => {
+    const rows = { customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true }] }[table] || [];
+    const q = { select: () => rows, limit: () => rows, first: () => rows[0] || null, columnInfo: () => (table === 'scheduled_services' ? { is_recurring: {} } : {}) };
+    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin']) q[chained] = () => q;
+    return q;
+  };
+  const ask = async (owned, prompt, live) => {
+    process.env.GATE_MOSQUITO_PLAN_PRICES = String(live);
+    return (await buildCustomerPricingResponse({ db: db(owned), propertyLookup: async () => ({ enriched: { homeSqFt: 2200 } }), prompt, customer })).options;
+  };
+
+  test('a current mosquito customer adding pest sees the same numbers with the switch on or off', async () => {
+    const off = await ask('Mosquito Control', 'I am interested in adding pest control', false);
+    expect(off.length).toBeGreaterThan(0);
+    expect(await ask('Mosquito Control', 'I am interested in adding pest control', true)).toEqual(off);
+  });
+
+  test('a pest customer asking for mosquito sees the new price', async () => {
+    const monthly = async (live) => (await ask('Quarterly Pest Control', 'I am interested in adding mosquito service', live)).find((o) => o.serviceKey === 'mosquito').monthly;
+    expect(await monthly(true)).toBeGreaterThan(await monthly(false));
   });
 });
 

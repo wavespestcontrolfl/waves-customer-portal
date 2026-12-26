@@ -115,6 +115,9 @@ function inferRequestedServices(prompt, currentServiceKeys = new Set()) {
 }
 
 
+// The price rule a plan the customer already has is modeled on: current mosquito customers keep the old plan prices (owner 2026-12-25).
+const CURRENT_PLAN_RULES = { mosquito: { legacyMosquitoPlanPrices: true } };
+
 function currentServiceObjectsFor(keys, context) {
   const services = {};
   for (const key of keys) {
@@ -1593,10 +1596,9 @@ async function buildCustomerPricingResponse({
       palmCount: propertyContext.palmCount,
     };
     const currentServices = currentServiceObjectsFor(currentServiceKeys, context);
-    // A current mosquito customer keeps the old plan prices (owner 2026-12-25), so their plan is compared at those.
-    const planRules = currentServices.mosquito ? { legacyMosquitoPlanPrices: true } : {};
+    const pricedProperty = Object.assign({}, propertyContext.propertyInput, ...currentServiceKeys.map((key) => CURRENT_PLAN_RULES[key]));
     const currentEstimate = Object.keys(currentServices).length
-      ? pricingEngine.generateEstimate({ ...propertyContext.propertyInput, ...planRules, services: currentServices })
+      ? pricingEngine.generateEstimate({ ...pricedProperty, services: currentServices })
       : null;
     const actualMonthly = positiveNumber(customer.monthly_rate);
     const modeledCurrentMonthly = positiveNumber(currentEstimate?.summary?.recurringMonthlyAfterDiscount);
@@ -1616,7 +1618,7 @@ async function buildCustomerPricingResponse({
           ...optionServices(option, context),
         };
         const estimate = pricingEngine.generateEstimate({
-          ...propertyContext.propertyInput, ...planRules,
+          ...pricedProperty,
           recurringCustomer: currentServiceKeys.length > 0,
           services: targetServices,
         });
