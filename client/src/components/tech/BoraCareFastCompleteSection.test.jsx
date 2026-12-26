@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import { amountBox } from './productLinesTestKit';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
 import FastCompleteSheet from './FastCompleteSheet';
-import BoraCareFastCompleteSection, {
+import {
   applyBoraCareHintsAutofill,
   buildBoraCareSubmissionPayload,
   createInitialBoraCareState,
-  formatMixedSolutionReadout,
   normalizeBoraCareRows,
+  plannedMixGallons,
   rowQuantityInGallons,
 } from './BoraCareFastCompleteSection';
 import { isBoraCareFastCompleteEligible, reportFlowFields } from '../../lib/pest-fast-complete';
@@ -51,6 +50,7 @@ function makeBoraCareRequest({ defaultProducts = [{ name: 'Bora-Care' }], hintsO
           boraCare: {
             atticFloorSqFt: 1554,
             atticSource: 'accepted_estimate',
+            mixGalPerAtticSqFt: 13.6 / 1554,
             estimatedConcentrateGal: 6.8,
             estimatedFinishedGal: 13.6,
             estimatedPurchaseGallons: 7,
@@ -92,6 +92,9 @@ const BORA_SERVICE = {
   typedFlow: false,
   traceEligible: false,
 };
+
+const line = (name) => screen.getByRole('group', { name });
+const tapMix = (gallons) => fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: gallons }));
 
 describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owner 2026-12-19)', () => {
   beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -177,31 +180,15 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     expect(fromRemoved.concentrateAppliedGal).toBeUndefined();
   });
 
-  it('hides the 1-tap concentrate chip when estimate is unaccepted and shows live mixed-solution readout', () => {
-    const state = { ...createInitialBoraCareState(), atticFloorSqFt: '1521', concentrateGal: '6.66' };
-    const unacceptedHints = {
-      atticFloorSqFt: 1500,
-      atticSource: 'property_lookup',
-      estimatedConcentrateGal: null,
-      linkedEstimateStatus: 'viewed',
-      unacceptedEstimateAtticSqFt: 1521,
-    };
-
-    render(
-      <BoraCareFastCompleteSection
-        state={state}
-        hints={unacceptedHints}
-        onChange={() => {}}
-        onConcentrateChange={() => {}}
-      />,
-    );
-
-    expect(screen.queryByRole('button', { name: /gal estimate/i })).not.toBeInTheDocument();
-    expect(screen.getByTestId('boracare-mixed-readout')).toHaveTextContent('6.66 gal concentrate + 6.66 gal water = 13.32 gal mixed (1:1)');
-    expect(formatMixedSolutionReadout('2', '5:1 mix')).toBe('2 gal concentrate + 10 gal water = 12 gal mixed (5:1)');
+  it('plans the gallons of mix from the attic floor, follows a corrected size, and uses the estimate when no attic is on file', () => {
+    const hints = { mixGalPerAtticSqFt: 13.6 / 1554, estimatedFinishedGal: 13.6 };
+    expect(plannedMixGallons({ atticFloorSqFt: '1554' }, hints)).toBe(13.6);
+    expect(plannedMixGallons({ atticFloorSqFt: '3108' }, hints)).toBe(27.2);
+    expect(plannedMixGallons({ atticFloorSqFt: '' }, hints)).toBe(13.6);
+    expect(plannedMixGallons({ atticFloorSqFt: '' }, { mixGalPerAtticSqFt: 0.00875 })).toBeNull();
   });
 
-  it('wires selected Bora-Care dilution, method, target, and areas into report writer, draft staleness, and application rows with ZERO AI voice-fill calls', async () => {
+  it('opens with Bora-Care on at the planned gallons, asks for no pest, place or method, and sends the mix to the report writer and the application rows with ZERO AI voice-fill calls', async () => {
     const { request, calls } = makeBoraCareRequest();
 
     render(
@@ -214,15 +201,19 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
       />,
     );
 
-    const atticInput = await screen.findByLabelText('Attic floor area (sq ft)');
+    const atticInput = await screen.findByLabelText('Attic floor, sq ft (estimate)');
     await waitFor(() => expect(atticInput).toHaveValue(1554));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use 6.8 gal estimate' }));
-    fireEvent.click(screen.getByRole('button', { name: '2:1 mix' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Wood injection' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Drywood termites' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Attic trusses & rafters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Attic access hatch' }));
+    expect(within(line('Bora-Care')).getByText('13.6 gal mixed')).toBeInTheDocument();
+    expect(screen.getByText('6.8 gal Bora-Care + 6.8 gal water')).toBeInTheDocument();
+    for (const gone of ['Drywood termites', 'Attic trusses & rafters', 'Wood injection', 'Painted or sealed wood']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    // Every strength is offered, with the estimate's picked.
+    const strengths = within(line('Water to Bora-Care')).getAllByRole('button');
+    expect(strengths.map((chip) => [chip.textContent, chip.getAttribute('aria-pressed')])).toEqual([['1:1', 'true'], ['2:1', 'false'], ['3:1', 'false'], ['5:1', 'false']]);
+    tapMix('2:1');
+    // The gallons of mix stay and the Bora-Care in them follows the strength.
+    expect(screen.getByText('4.53 gal Bora-Care + 9.07 gal water')).toBeInTheDocument();
+    fireEvent.click(within(line('Notice posted')).getByRole('button', { name: 'Attic access hatch' }));
     fireEvent.change(screen.getByLabelText(/Tell me about the visit/i), {
       target: { value: 'Treated accessible attic framing with 2:1 Bora-Care.' },
     });
@@ -236,18 +227,16 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     const genCall = calls.find((c) => c.path === '/admin/schedule/generate-report');
     expect(genCall.body.boraCare).toMatchObject({
       atticFloorSqFt: 1554,
-      concentrateAppliedGal: 6.8,
+      concentrateAppliedGal: 4.53,
+      finishedSolutionGal: 13.6,
       dilutionLabel: '2:1 mix',
-      applicationMethod: 'wood_injection',
-      targetOrganism: 'Drywood termites',
+      applicationMethod: 'wood_spray',
     });
     expect(genCall.body.products[0]).toMatchObject({
       productId: 'bc-1',
-      applicationMethod: 'wood_injection',
+      applicationMethod: 'wood_spray',
       rate: 0.5,
       rateUnit: 'gal/gal',
-      targets: ['Drywood termites'],
-      applicationArea: 'Attic trusses & rafters',
     });
 
     fireEvent.click(sendBtn);
@@ -259,51 +248,68 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     const completeCall = calls.find((c) => c.path.endsWith('/complete'));
     expect(completeCall.body.boraCare).toMatchObject({
       atticFloorSqFt: 1554,
-      concentrateAppliedGal: 6.8,
+      concentrateAppliedGal: 4.53,
+      finishedSolutionGal: 13.6,
       dilutionLabel: '2:1 mix',
-      applicationMethod: 'wood_injection',
-      targetOrganism: 'Drywood termites',
-      treatedAreas: ['Attic trusses & rafters'],
+      applicationMethod: 'wood_spray',
       noticeLocation: 'Attic access hatch',
     });
     expect(completeCall.body.products).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           productId: 'bc-1',
-          totalAmount: 6.8,
+          totalAmount: 4.533,
           amountUnit: 'gal',
-          applicationMethod: 'wood_injection',
+          applicationMethod: 'wood_spray',
           rate: 0.5,
           rateUnit: 'gal/gal',
-          targets: ['Drywood termites'],
-          applicationArea: 'Attic trusses & rafters',
         }),
       ]),
     );
   });
 
-  it('fallback Bora-Care row creation (when protocol defaults are empty) opens Edit amounts without crashing and syncs edits back to concentrate', async () => {
+  it('with no product on the card Bora-Care is still on, once; its amount opens for typing, and a tap on it takes it off', async () => {
     const { request } = makeBoraCareRequest({ defaultProducts: [] });
+    render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);
 
-    render(
-      <FastCompleteSheet
-        service={BORA_SERVICE}
-        request={request}
-        voiceFillEnabled={false}
-        onClose={() => {}}
-        onCompleted={() => {}}
-      />,
-    );
+    await screen.findByLabelText('Attic floor, sq ft (estimate)');
+    // Its own line is the only place it is asked for.
+    expect(screen.queryByRole('button', { name: '+ Bora-Care' })).toBeNull();
+    tapMix('8');
+    expect(screen.getAllByRole('group', { name: 'Bora-Care' })).toHaveLength(1);
+    fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: 'Change amount' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: '11' } });
+    expect(screen.getByText('5.5 gal Bora-Care + 5.5 gal water')).toBeInTheDocument();
+    fireEvent.click(within(line('Bora-Care')).getAllByRole('button')[0]);
+    expect(within(line('Bora-Care')).getByText('Not used')).toBeInTheDocument();
+    fireEvent.click(within(line('Bora-Care')).getAllByRole('button')[0]);
+    expect(within(line('Bora-Care')).getByText('11 gal mixed')).toBeInTheDocument();
+  });
 
-    await screen.findByLabelText('Attic floor area (sq ft)');
-    fireEvent.click(screen.getByRole('button', { name: 'Use 6.8 gal estimate' }));
+  it('an attic size nobody confirmed says it is an estimate until the technician types one', async () => {
+    const { request } = makeBoraCareRequest({ hintsOverride: { mixGalPerAtticSqFt: 0.00875, atticFloorSqFt: null, atticSource: null, unacceptedEstimateAtticSqFt: 1600 } });
+    render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);
+    const attic = await screen.findByLabelText('Attic floor, sq ft (estimate)');
+    expect(attic).toHaveValue(1600);
+    fireEvent.change(attic, { target: { value: '2000' } });
+    expect(screen.getByLabelText('Attic floor, sq ft')).toHaveValue(2000);
+    // The gallons follow the size, at any strength, until the technician picks their own.
+    tapMix('5:1');
+    expect(screen.getByText('2.92 gal Bora-Care + 14.58 gal water')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '1600' } });
+    expect(screen.getByText('2.33 gal Bora-Care + 11.67 gal water')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '2000' } });
+    expect(within(line('Bora-Care')).getByText('17½ gal mixed')).toBeInTheDocument();
+    tapMix('12');
+    fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '2400' } });
+    expect(within(line('Bora-Care')).getByText('12 gal mixed')).toBeInTheDocument();
+  });
 
-    // Opening Edit amounts must NOT throw UNIT_CHOICES[row.dimension].map()
-    await screen.findByRole('group', { name: 'Bora-Care' });
-    const amountInput = amountBox('Bora-Care');
-    expect(amountInput).toHaveValue(6.8);
-    // Changing the amount inside Edit amounts syncs back to the Concentrate field
-    fireEvent.change(amountInput, { target: { value: '5.5' } });
-    await waitFor(() => expect(screen.getByLabelText('Concentrate used (gal)')).toHaveValue(5.5));
+  it('with no attic size on file Complete waits for the gallons', async () => {
+    const { request } = makeBoraCareRequest({ hintsOverride: { atticFloorSqFt: null, estimatedFinishedGal: null } });
+    render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);
+    await screen.findByLabelText('Attic floor, sq ft');
+    expect(within(line('Bora-Care')).getByText('How much?')).toBeInTheDocument();
+    expect(screen.getByText('Enter the amount for Bora-Care.')).toBeInTheDocument();
   });
 });

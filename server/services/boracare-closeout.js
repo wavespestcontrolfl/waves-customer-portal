@@ -13,6 +13,7 @@
  */
 
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
+const { SPECIALTY } = require('./pricing-engine/constants');
 const { customerCopyViolations, containsReportAccessCode } = require('./service-report/technician-report-copy');
 
 const BORA_CARE_EPA_REG = '64405-1';
@@ -263,15 +264,25 @@ function acceptedEstimateVolumes(est, accepted) {
   };
 }
 
+// Gallons of mix per square foot of attic floor: the accepted estimate's own, else the pricing engine's wood in a standard attic at the
+// label's coverage. The sheet plans the gallons with it, so they move when the technician corrects the attic size.
+function mixGalPerAtticSqFt({ atticFloorSqFt, atticSource }, { estimatedFinishedGal }) {
+  if (atticSource === 'accepted_estimate' && estimatedFinishedGal) return estimatedFinishedGal / atticFloorSqFt;
+  const { woodMultiplierStandard, finishedSqFtPerGal } = SPECIALTY.boraCare.atticV2;
+  return woodMultiplierStandard / finishedSqFtPerGal;
+}
+
 function buildBoraCareDosageHints({ profile, svc, scopedEstimateRows = [], lookupDims = {} } = {}) {
   if (!isBoraCareVisitIdentity(profile, svc?.service_type)) return null;
   const est = pickBestBoraCareEstimate(scopedEstimateRows, svc);
   const accepted = est?.estimateStatus === 'accepted';
   const attic = resolveAtticHint(est, accepted, positiveNum(lookupDims?.estimatedAtticSqFt));
+  const volumes = acceptedEstimateVolumes(est, accepted);
 
   return {
     ...attic,
-    ...acceptedEstimateVolumes(est, accepted),
+    ...volumes,
+    mixGalPerAtticSqFt: mixGalPerAtticSqFt(attic, volumes),
     linkedEstimateId: est ? est.estimateId : null,
     linkedEstimateStatus: est ? est.estimateStatus : null,
     unacceptedEstimateAtticSqFt: !accepted && est?.atticFloorSqFt ? est.atticFloorSqFt : null,
@@ -344,6 +355,12 @@ function reconcileConcentrateWithProducts(boraCare, parts, verifiedProductGal, h
   };
 }
 
+// The gallons of mix the technician tapped, when the concentrate (kept to a hundredth of a gallon) comes to them; else worked out from it.
+function finishedGallonsOf(tapped, conc, parts) {
+  const worked = roundTo(conc * parts, 2);
+  return Math.abs(Number(tapped) - worked) <= 0.05 ? roundTo(Number(tapped), 2) : worked;
+}
+
 function buildCleanBoraCareObject(input) {
   const attic = positiveNum(input.atticFloorSqFt);
   const conc = positiveNum(input.concentrateAppliedGal);
@@ -353,7 +370,7 @@ function buildCleanBoraCareObject(input) {
   if (attic != null) out.atticFloorSqFt = Math.round(attic);
   if (conc != null) {
     out.concentrateAppliedGal = roundTo(conc, 2);
-    out.finishedSolutionGal = roundTo(conc * parts, 2);
+    out.finishedSolutionGal = finishedGallonsOf(input.finishedSolutionGal, conc, parts);
   }
   if (VALID_METHODS.has(methodKey)) out.applicationMethod = methodKey;
   const target = screenCustomerField(sanitizeText(input.targetOrganism, 80), 'target organism');
