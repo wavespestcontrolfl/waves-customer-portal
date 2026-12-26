@@ -72,6 +72,7 @@ const { stampedDivergesSql } = require('../services/stamped-address');
 const { eligibility, apptDateStr, hhmm } = require('../services/reschedule-eligibility');
 const { visitInsideMoveNoticeWindow, violatesSelfServeNotice, awaitingCustomerPick } = require('../services/scheduling/self-serve-notice');
 const moveLimits = require('../services/scheduling/customer-move-limits');
+const driveLimit = require('../services/scheduling/customer-drive-limit');
 const { roundsOneOffWindow, roundsRegularDate } = require('../services/lawn-rounds');
 const { isAssignable } = require('../services/technician-eligibility');
 const { isAssessmentBooking } = require('../services/assessment-booking');
@@ -223,6 +224,15 @@ async function loadMoveLimit(svc, elig) {
   return { limit, blocked: !!limit?.firstVisitBlocked || capped };
 }
 
+// A search whose times were all too far off route shows the closer days instead.
+const DRIVE_LIMIT_SEARCH_SUMMARY = "We don't have a route near you then. Here are the open times that work.";
+
+function searchSummary(when, availability) {
+  const { summarizeWindow } = require('../services/scheduling/parse-when');
+  const count = (availability.days || []).reduce((n, d) => n + (Array.isArray(d.slots) ? d.slots.length : 0), 0);
+  return summarizeWindow(when, { count, nearby: availability.nearby });
+}
+
 function moveLimitError() {
   return Object.assign(new Error(MOVE_LIMIT_MESSAGE), { statusCode: 409, isOperational: true, code: 'MOVE_LIMIT' });
 }
@@ -273,6 +283,39 @@ async function fullRangeForLimit(svc, limit, range, config) {
 // drops are removed and `payload` carries `moveLimit` (or nothing).
 function applyMoveLimit(limit, full, shown, range) {
   return moveLimits.applyLimit(limit, full, shown, { rangeTo: range.rangeTo });
+}
+
+// The 30-minute drive limit (owner 2026-12-26, services/scheduling/customer-drive-limit.js) covers a recurring
+// customer's plan visit, boosters included. Missed visits, visits waiting for the customer's pick and one-time
+// visits keep every time.
+function driveLimitCovers(svc, elig) {
+  return !!(svc.is_recurring || svc.recurring_parent_id) && !elig.missed && !awaitingCustomerPick(svc);
+}
+
+// The whole booking range that decides the drive limit for a search, as GET lists it. The late-move limit's own
+// full build is reused; otherwise one is built, only when the search found a far time. Null = nothing to decide, or
+// the build failed: the limit saves drive time and is no promise, so the search then keeps its times.
+async function driveLimitRange(svc, elig, { limit, fullRange, shown, range, config }) {
+  if (!driveLimitCovers(svc, elig)) return null;
+  if (fullRange) return applyMoveLimit(limit, fullRange, fullRange, range).availability;
+  if (!driveLimit.hasFarTime(shown)) return null;
+  try {
+    return await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
+  } catch (err) {
+    logger.warn(`[reschedule-public] drive-limit availability failed for ${svc.id}: ${err.message}`);
+    return null;
+  }
+}
+
+// The drive limit on a list the late-move limit already cut (`limited`), so its 3 closer days are days the customer
+// still sees and the two limits together cannot empty the page. `noTimeSoon` is read again off what is left.
+function applyDriveLimit(svc, elig, limited, whole = limited.availability) {
+  if (!whole || !driveLimitCovers(svc, elig)) return limited;
+  const { availability, replaced } = driveLimit.applyDriveLimit(whole, limited.availability);
+  const moveLimit = limited.payload.moveLimit;
+  if (moveLimit?.noTimeSoon === undefined) return { ...limited, availability, replaced };
+  const noTimeSoon = moveLimits.noTimeSoon(driveLimit.applyDriveLimit(whole, whole).availability);
+  return { availability, replaced, payload: { ...limited.payload, moveLimit: { ...moveLimit, noTimeSoon } } };
 }
 
 // True when the visit is not on the date, start, status and plan cadence this
@@ -1074,7 +1117,7 @@ router.get('/:token', async (req, res, next) => {
     alertNoTimesBuilt(req, svc, availability);
     weatherMove = await weatherMovePromise;
     const pickFields = await pickFieldsPromise;
-    const limited = applyMoveLimit(limit, availability, availability, range);
+    const limited = applyDriveLimit(svc, elig, applyMoveLimit(limit, availability, availability, range));
     availability = limited.availability;
     const nextVisit = await loadNextVisitShift(svc, availability);
 
@@ -1141,7 +1184,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
     const config = await booking._internals.loadBookingConfig();
     const range = bookingRange(config);
 
-    const { parseWhen, summarizeWindow } = require('../services/scheduling/parse-when');
+    const { parseWhen } = require('../services/scheduling/parse-when');
     const when = await parseWhen(query, searchParseOpts(config));
 
     let availability = null;
@@ -1167,6 +1210,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
     // meanwhile (date, start, status or plan cadence) reloads the page; its
     // limit and list would be stale. Only with the move-limit gate set.
     const fullRange = await fullRangeForLimit(svc, limit, range, config);
+    const driveRange = await driveLimitRange(svc, elig, { limit, fullRange, shown: availability, range, config });
     if (moveLimits.moveLimitsEnabled() && await visitChangedSince(svc)) {
       return res.status(409).json({ error: 'The scheduling details for your plan just updated — please review the latest options.', code: 'SCOPE_CHANGED' });
     }
@@ -1174,16 +1218,16 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
     // drops the same days, decided over the whole booking range as GET does.
     // It also returns the limit as it stands now: the search replaces the
     // day list on the page, so the line beside it must match these days.
-    const limited = applyMoveLimit(limit, fullRange, availability, range);
+    // The drive limit is decided over the whole range too.
+    const limited = applyDriveLimit(svc, elig, applyMoveLimit(limit, fullRange, availability, range), driveRange);
     availability = limited.availability;
 
-    const slotCount = (availability.days || []).reduce((n, d) => n + (Array.isArray(d.slots) ? d.slots.length : 0), 0);
     // A search can offer a day the first load did not: name its date too.
     const nextVisit = await loadNextVisitShift(svc, availability);
     return res.json({
       ...(nextVisit ? { nextVisit } : {}),
       ...limited.payload,
-      summary: summarizeWindow(when, { count: slotCount, nearby: availability.nearby }),
+      summary: limited.replaced ? DRIVE_LIMIT_SEARCH_SUMMARY : searchSummary(when, availability),
       understood: when.understood,
       window: { date_from: when.dateFrom, date_to: when.dateTo },
       time_of_day: when.timeOfDay,
@@ -1381,7 +1425,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       }
       const { limit, blocked } = await loadMoveLimit(svc, elig);
       if (blocked) return res.status(409).json({ error: MOVE_LIMIT_MESSAGE, code: 'MOVE_LIMIT' });
-      const limited = applyMoveLimit(limit, refreshed, refreshed, range);
+      const limited = applyDriveLimit(svc, elig, applyMoveLimit(limit, refreshed, refreshed, range));
       refreshed = limited.availability;
       const nextVisit = refreshed ? await loadNextVisitShift(svc, refreshed) : null;
       return res.status(409).json({

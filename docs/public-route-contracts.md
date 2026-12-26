@@ -1420,6 +1420,17 @@ Confirm also answers `409 SCOPE_CHANGED` when the
 locked visit's plan cadence (`recurring_pattern`, `recurring_interval_days`) is
 not the one the request loaded: the allowance comes from it.
 
+Reschedule drive limit (owner 2026-12-26; no gate; `services/scheduling/customer-drive-limit.js`). For a recurring
+customer's plan visit (boosters included), `GET /api/public/reschedule/:token`, its `find-slots` and the commit route's
+`SLOT_TAKEN` refresh leave out of `availability.days` and `availability.slots` each time that adds more than 30 drive
+minutes to a day that already has visits, while at least 3 closer days stay open. A closer day has visits and a time at 30
+minutes or less that is not forecast wet. Days with no visits yet stay. The limit is decided on the whole booking range
+after the late-move limit, so the two never empty the list, and `moveLimit.noTimeSoon` reads the times left. A search whose
+times are all hidden answers with the closer days of the whole range in `availability` (outside its own `window`) and says so in `summary`. No payload key
+is added. The commit does not apply it: a hidden time already on the customer's screen still books. Missed visits, visits
+waiting for the customer's pick and one-time visits keep every time, as do the texting AI, voice and re-service callers of
+`buildAvailabilityForService`.
+
 Reschedule link caps (security audit run 3, owner 2026-11-05; `GATE_RESCHEDULE_CAP_ALL`, dark, read at call time via
 `rescheduleCapAllLive()`; rules in `docs/gates-and-env.md`). Needs no `GATE_RESCHEDULE_MOVE_LIMITS`. While set,
 `POST /api/public/reschedule/:token` commits at most 3 customer moves of one visit per ET day for every customer:
