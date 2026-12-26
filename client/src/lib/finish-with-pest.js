@@ -1,9 +1,9 @@
 // client/src/lib/finish-with-pest.js
 //
-// A pest visit and the same stop's rodent bait station visit finished on one Complete service sheet
-// (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24). They stay two visits: two completions, two records, each with its own
-// price and invoice. The pest visit is sent first; the bait station visit then names it (`finishedWith`), and the
-// server puts its results on the pest report (services/finished-together.js).
+// A pest visit and the same stop's rodent and termite bait station visits finished on one Complete service sheet
+// (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24; GATE_FINISH_PEST_AND_TERMITE, owner 2026-12-26). They stay separate
+// visits: each has its own completion, record, price and invoice. The pest visit is sent first; each bait station visit
+// then names it (`finishedWith`), and the server puts its results on the pest report (services/finished-together.js).
 import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
@@ -21,27 +21,51 @@ function sameStop(a, b) {
   return left.slice(0, 3).every(Boolean) && left.every((value, i) => value === right[i]);
 }
 
-/** The open bait station visit a pest visit's sheet also finishes, or null (two of them: neither). */
-export function baitVisitFor(row, rows, options) {
-  if (!isFastCompleteReportEligible(row)) return null;
+// Each kind of station visit a pest visit's sheet also finishes: its word, and the products that are its own. Every other
+// product is the pest visit's.
+const categoryOf = (product) => String(product?.category || '').trim().toLowerCase();
+const STATION_VISITS = {
+  rodent_bait_station: { word: 'Rodent', takes: (product) => categoryOf(product) === 'rodenticide' },
+  // A termiticide is also sprayed on a pest visit, so of those only bait counts.
+  termite_bait_station: {
+    word: 'Termite',
+    takes: (product) => /^termite /.test(categoryOf(product)) || (categoryOf(product) === 'termiticide' && /\bbait\b/i.test(product.name || '')),
+  },
+};
+export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
+
+/** Rodent bait goes on the rodent bait station visit, termite bait on the termite one. */
+export const isStationProduct = (type, product) => STATION_VISITS[type].takes(product);
+
+/** The open bait station visits a pest visit's sheet also finishes: one of each kind (two of a kind: neither). */
+export function baitVisitsFor(row, rows, options) {
+  if (!isFastCompleteReportEligible(row)) return [];
   const found = (rows || []).filter((other) => other.id !== row.id && other.finishWithPestEnabled === true
     && sameStop(row, other) && !other.activeStagedHold
     && fastCompleteSheetFor(other, options) === 'pest');
-  return found.length === 1 ? found[0] : null;
+  return STATION_VISIT_TYPES.map((type) => found.filter((other) => other.completionProfile.findingsType === type))
+    .filter((ofKind) => ofKind.length === 1).map(([bait]) => bait);
 }
 
-/** `alsoFinish` for the pest visit's sheet: the bait station visit as its own sheet is given it, or nothing. */
+// What the sheet's cards call this visit's own: by its kind only when both kinds are on the sheet.
+function titlesOf(type, several) {
+  if (!several) return { outcomeTitle: 'Bait station visit' };
+  const { word } = STATION_VISITS[type];
+  return { outcomeTitle: `${word} bait station visit`, stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
+}
+
+/** `alsoFinish` for the pest visit's sheet: each bait station visit as its own sheet is given it, or nothing. */
 export function alsoFinishFields(row, rows, options) {
-  const bait = baitVisitFor(row, rows, options);
-  if (!bait) return {};
+  const visits = baitVisitsFor(row, rows, options);
+  if (!visits.length) return {};
   return {
-    alsoFinish: {
+    alsoFinish: visits.map((bait) => ({
       ...wrapUpSheetFields(bait),
       ...reportFlowFields(bait, options),
       id: bait.id,
       serviceType: pick(bait, 'service_type', 'serviceType'),
       // How this visit ended, beside a pest visit that ends its own way.
-      outcomeTitle: 'Bait station visit',
+      ...titlesOf(bait.completionProfile.findingsType, visits.length > 1),
       // Checked against the live visit, as the pest visit is: a row that moved must not be finished here.
       routedCustomerId: pick(bait, 'customerId', 'customer_id'),
       routedScheduledDate: pick(bait, 'scheduledDate', 'scheduled_date'),
@@ -50,46 +74,44 @@ export function alsoFinishFields(row, rows, options) {
       routedServiceType: bait.serviceTypeRaw ?? null,
       routedServiceKey: bait.completionProfile.serviceKey || null,
       completionInvoiceAlreadySent: !!bait.completionInvoiceAlreadySent,
-    },
+    })),
   };
 }
 
-/** Rodent bait goes on the bait station visit; every other product on the pest visit. */
-export const isRodentBait = (product) => String(product?.category || '').trim().toLowerCase() === 'rodenticide';
-
 /** What the technician marked on the stations, for the report writer. */
-export function stationObservations(checks, total, installed = false) {
+export function stationObservations(checks, total, installed = false, program = 'rodent') {
   if (!checks) return [];
   // Put in on this visit from the plan (server/services/station-plan.js): the bait visit's own section says so once it is saved.
   if (installed) return [];
   const flagged = checks.filter((check) => check.status !== 'ok')
-    .map((check) => `Rodent bait station ${check.number}: ${stationStatusLabel(check.status, 'rodent').toLowerCase()}`);
+    .map((check) => `${program === 'termite' ? 'Termite' : 'Rodent'} bait station ${check.number}: ${stationStatusLabel(check.status, program).toLowerCase()}`);
   const rest = total - flagged.length;
-  return [...flagged, ...(rest > 0 ? [`${rest} ${flagged.length ? 'other ' : ''}rodent bait station${rest === 1 ? '' : 's'} checked and OK`] : [])];
+  return [...flagged, ...(rest > 0 ? [`${rest} ${flagged.length ? 'other ' : ''}${program} bait station${rest === 1 ? '' : 's'} checked and OK`] : [])];
 }
 
-// The customer's text and pay link choices are made once, for both.
+// The customer's text and pay link choices are made once, for every visit.
 const SHARED_FIELDS = ['sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
 
 /**
- * The one body the sheet builds, as the two the server takes: `own` the pest visit's, `bait` the bait station visit's.
- * `alsoFinish` is what the sheet recorded for the bait station visit; a sheet with none sends its body unchanged.
+ * The one body the sheet builds, as those the server takes: `own` the pest visit's, `baits` one for each bait station
+ * visit. `alsoFinish` is what the sheet recorded for them; a sheet with none sends its body unchanged.
  */
 export function splitBothBodies({ alsoFinish, ...own }) {
-  if (!alsoFinish) return { own, bait: null };
-  const { hostId, canSkipCard, hostPayLinkOff, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields } = alsoFinish;
-  const isBait = (product) => baitIds.includes(String(product.productId));
+  if (!alsoFinish) return { own, baits: [] };
+  const { hostId, canSkipCard, hostPayLinkOff, visits } = alsoFinish;
+  const isOf = (ids) => (product) => ids.includes(String(product.productId));
+  const isBait = isOf(visits.flatMap(({ baitIds }) => baitIds));
   const text = own.reportNote?.text || own.technicianNotes;
   // The one saved-card choice goes to each visit that would charge a card; the server refuses it on one that would not.
   const { skipCardCharge, ...rest } = own;
   const skip = (can) => (can && skipCardCharge ? { skipCardCharge } : {});
   return {
-    own: { ...rest, ...(hostPayLinkOff ? { includePayLink: false } : {}), ...skip(canSkipCard.own), products: own.products.filter((product) => !isBait(product)) },
-    bait: {
+    own: { ...rest, ...(hostPayLinkOff ? { includePayLink: false } : {}), ...skip(canSkipCard), products: own.products.filter((product) => !isBait(product)) },
+    baits: visits.map(({ canSkipCard: baitCanSkip, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields }) => ({
       ...Object.fromEntries(SHARED_FIELDS.filter((key) => key in own).map((key) => [key, own[key]])),
-      ...skip(canSkipCard.bait && isChargeableSkipOutcome(fields.visitOutcome || 'completed')),
+      ...skip(baitCanSkip && isChargeableSkipOutcome(fields.visitOutcome || 'completed')),
       ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
-      products: own.products.filter(isBait),
+      products: own.products.filter(isOf(baitIds)),
       areasServiced: [],
       technicianNotes: text,
       reportDraftBase: text,
@@ -99,6 +121,6 @@ export function splitBothBodies({ alsoFinish, ...own }) {
       ...outcomeTextFields,
       // A declined check has no results to put on the pest report.
       ...(fields.visitOutcome === 'customer_declined' ? {} : { finishedWith: hostId }),
-    },
+    })),
   };
 }
