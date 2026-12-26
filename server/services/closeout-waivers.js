@@ -40,8 +40,8 @@ const stationInspectionOnly = (visitOutcome, completionProfile) => visitOutcome 
 
 const isNoTreatment = (body, visitOutcome) => body?.noTreatmentNeeded === true && visitOutcome === 'inspection_only';
 
-// An access code has its own refusal at the closeout, which says what to do with it.
-const fullScreen = (text) => customerCopyViolations(text).filter((word) => word !== 'access_code');
+// Its access-code check catches more than the closeout's own (a password with no digits), so that refusal stays, named in words.
+const fullScreen = (text) => customerCopyViolations(text).map((word) => (word === 'access_code' ? 'an access code' : word));
 
 function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null, serviceType = '' }) {
   const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
