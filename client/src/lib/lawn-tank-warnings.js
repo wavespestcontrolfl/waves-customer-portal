@@ -1,16 +1,18 @@
 // Pure warning-only tank & sprayer guardrails for lawn completion sheets
 // (owner ruling 2026-11-26: warning-only, never blocks job completion).
+import { isSurfactant, surfactantWarning } from '@surfactant-rules';
 
 const NON_SELECTIVE_RE = /\b(roundup|quik\s*pro|ranger\s*pro|glyphosate|diquat)\b/i;
-const SEDGEHAMMER_PLUS_RE = /\bsedge\s*hammer\s*(?:\+|plus)\b|halosulfuron[^a-z0-9]*5%/i;
 const FUSILADE_RE = /\bfusilade\b|fluazifop/i;
 const VENDRA_RE = /\bvendra\b/i;
 const RECOGNITION_RE = /\brecognition\b/i;
-const SURFACTANT_NAME_RE = /\b(surfactant|surf-?ac|90\/10|non-?ionic|nis)\b/i;
 
-function isSurfactantRow(row) {
-  const cat = String(row?.product?.category || '').trim().toLowerCase();
-  return cat === 'adjuvant' || SURFACTANT_NAME_RE.test(String(row?.name || ''));
+const isSurfactantRow = (row) => isSurfactant({ name: row?.name, category: row?.product?.category });
+
+// The rows that share this row's tank. A weed mix is its own tank: its surfactant is not in the one next to it.
+function tankOf(row, rows) {
+  return rows.filter((other) => other === row || !other?.weedGroup || other.weedGroup === row.weedGroup)
+    .map((other) => ({ name: other?.name, category: other?.product?.category }));
 }
 
 export function tankWarningsForRow(row, allRows = []) {
@@ -25,9 +27,8 @@ export function tankWarningsForRow(row, allRows = []) {
     warnings.push('Fusilade II without Recognition injures St. Augustine. Mix only with Recognition in a dedicated sprayer.');
   }
   if (VENDRA_RE.test(name)) warnings.push('Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.');
-  if (SEDGEHAMMER_PLUS_RE.test(name) && rows.some((r) => r !== row && isSurfactantRow(r))) {
-    warnings.push('SedgeHammer+ already contains surfactant — remove extra nonionic surfactant from this tank.');
-  }
+  const surfactant = surfactantWarning(row, tankOf(row, rows));
+  if (surfactant) warnings.push(surfactant);
   return warnings;
 }
 
