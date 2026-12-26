@@ -563,6 +563,25 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(bodies[1]).toHaveProperty('hoaEmail', 'board@example.com');
   });
 
+  it('shows a weekend day the customer picked, and keeps it picked while editing', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const path = String(url);
+      if (path.endsWith('/admin/payers')) return response({ payers: [] });
+      if (path.split('?')[0].endsWith('/timeline')) return response({ timeline: [] });
+      if (path.endsWith('/admin/customers/customer-a')) return response(customerDetail({ preferred_day: 'saturday' }));
+      return response({});
+    }));
+
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    await screen.findAllByText('Avery Customer');
+    await openPropertyTab();
+    expect(await screen.findByText('Saturday')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    const day = (await screen.findByText('Preferred Day')).closest('label').querySelector('select');
+    expect(day).toHaveDisplayValue('Saturday');
+    expect([...day.options].map((o) => o.text)).toContain('Sunday');
+  });
+
   it('sends ONLY the field actually changed — not a full-snapshot resubmit that could clobber a newer portal autosave', async () => {
     const fetchMock = vi.fn((url, options) => {
       const path = String(url);
