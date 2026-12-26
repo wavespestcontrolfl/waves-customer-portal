@@ -107,6 +107,19 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[0][0].mosquitoProgram).toBe('seasonal9');
   });
 
+  it.each([
+    ['pest control', 'svcPest', {}, false],
+    ['lawn care', 'svcLawn', {}, false],
+    ['tree and shrub care', 'svcTs', {}, false],
+    ['pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
+  ])('an opened %s row asks how many a year only when the customer does not pick it (%s, %o)', async (words, key, props, asks) => {
+    render(<Screen {...props} form={{ ...props.form, [key]: true }} />);
+    const row = (await screen.findAllByRole('button', { expanded: false })).find((button) => button.textContent.toLowerCase().startsWith(words));
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryAllByText('How many a year?')).toHaveLength(asks ? 1 : 0);
+  });
+
   it('asks about words it did not understand instead of dropping them', () => {
     render(<Screen />);
     say('pest control and gutter cleaning');
