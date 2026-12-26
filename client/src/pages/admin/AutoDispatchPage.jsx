@@ -195,7 +195,6 @@ function CurrentOperation({ automation, loading }) {
       <p className="m-0">Scheduled run: {automation.scheduledEnabled ? "enabled · daily at 4:10 a.m. Eastern" : "disabled"} · Configured mode: {label(automation.config.mode)}</p>
       <details><summary className={SUMMARY}>Current policy</summary><Policy config={automation.config} /></details>
     </> : <p className="m-0">{loading ? "Loading operating status…" : "Current operating status unavailable."}</p>}
-    <p className="m-0 text-ink-secondary">A dry-run moves no appointments. It saves audit records and may use Google geocoding to save missing customer coordinates.</p>
   </Card>;
 }
 
@@ -226,7 +225,6 @@ function RecentRuns({ list, selected, onSelect, onRetry }) {
     <h3 className={cn(SECTION, "m-0 text-14 font-medium text-zinc-900")}>Recent runs</h3>
     {error && <RetryNotice error={error} action="Retry runs" onRetry={onRetry} busy={loading} />}
     {loading && <ActionFeedback className="px-4 py-3">Loading runs…</ActionFeedback>}
-    {!loading && !error && runs.length === 0 && <ActionFeedback className="px-4 py-3">No runs yet. Run a dry-run to start.</ActionFeedback>}
     {shown.map((run) => <RunRow key={run.id} run={run} active={selected === run.id} onSelect={onSelect} />)}
     {runs.length > RUNS_SHOWN && <Button variant="ghost" className="w-full" aria-expanded={all} onClick={() => setAll((value) => !value)}>{all ? "Show fewer runs" : `Show all ${runs.length} runs`}</Button>}
   </Card>;

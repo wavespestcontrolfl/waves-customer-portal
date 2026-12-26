@@ -328,9 +328,10 @@ describe("Cash forecast tab", () => {
     expect(screen.queryByText("Cash dips to $20,000 the week of Nov 9")).not.toBeInTheDocument();
   });
 
-  it("with no repeating bill, the section says so", async () => {
+  it("with no repeating bill, the section is its title alone", async () => {
     render(<CashForecastTab />);
-    expect(await screen.findByText("No bill repeats monthly in the bank feed yet.")).toBeInTheDocument();
+    const title = await screen.findByText("Repeating bills");
+    expect(title.parentElement).toHaveTextContent(/^Repeating bills$/);
   });
 
   it("a failed first read offers a retry; a failed refresh keeps the last numbers", async () => {

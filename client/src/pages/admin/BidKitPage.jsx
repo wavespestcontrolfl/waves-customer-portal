@@ -193,20 +193,18 @@ function FactsSheet() {
   const { facts, documents } = state.data;
   return (
     <div className="grid gap-4">
-      <p className="text-ui-body text-ink-secondary">Copy a value into the agency form. A value marked “not signed off” has not been checked by the owner yet.</p>
       <Card>
         <CardBody>
           <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Company facts</h2>
           <ul className="m-0 grid list-none gap-2 p-0">{facts.map((fact, index) => <FactLine key={`${fact.key}-${index}`} fact={fact} />)}</ul>
         </CardBody>
       </Card>
-      <Card>
+      {documents.length > 0 && <Card>
         <CardBody>
           <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Document numbers and expiry dates</h2>
-          {documents.length === 0 && <div className="text-ui-body text-ink-secondary">No document numbers or dates saved yet.</div>}
           <ul className="m-0 grid list-none gap-2 p-0">{documents.map((doc, index) => <DocumentLine key={`${doc.key}-${index}`} doc={doc} />)}</ul>
         </CardBody>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -305,7 +303,7 @@ function DateFields({ form, set, shown }) {
       <Field id="kit-source" label="Source document" help="Where this came from."><Input value={form.source} maxLength={500} onChange={(event) => set("source", event.target.value)} /></Field>
       <Field id="kit-checked" label="Checked on"><Input type="date" max={todayET()} value={form.checkedOn} onChange={(event) => set("checkedOn", event.target.value)} /></Field>
       {shown.showExpiry && <Field id="kit-expires" label="Expires on"><Input type="date" value={form.expiresOn} onChange={(event) => set("expiresOn", event.target.value)} /></Field>}
-      {shown.isReference && <Field id="kit-permission" label="Permission given on" help="The day this person agreed to be named."><Input type="date" max={todayET()} value={form.permissionOn} onChange={(event) => set("permissionOn", event.target.value)} /></Field>}
+      {shown.isReference && <Field id="kit-permission" label="Permission given on"><Input type="date" max={todayET()} value={form.permissionOn} onChange={(event) => set("permissionOn", event.target.value)} /></Field>}
     </div>
   );
 }

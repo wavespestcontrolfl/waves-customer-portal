@@ -462,7 +462,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
                 >
                   <TD data-label="Created" className="whitespace-nowrap tabular-nums">{dateTimeET(row.created_at)}</TD>
                   <TD data-label="Type">{TYPE_LABELS[row.type]}</TD>
-                  <TD data-label="Contact">{name || <span className="text-zinc-500">No contact yet</span>}</TD>
+                  <TD data-label="Contact">{name}</TD>
                   <TD data-label="Result">{row.headline}{row.type === "pest" && row.urgency ? <span className="text-zinc-500"> · {row.urgency}</span> : null}</TD>
                   <TD data-label="Stage"><Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge></TD>
                   <TD data-label="Source" className="text-zinc-500">{SOURCE_LABELS[row.source] || row.source}</TD>
