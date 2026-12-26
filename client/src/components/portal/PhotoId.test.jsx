@@ -99,9 +99,9 @@ describe('gate: entry point', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
 
     expect(screen.getByRole('dialog', { name: 'Photo ID' })).toBeInTheDocument();
-    expect(screen.getByText('Bug or pest')).toBeInTheDocument();
-    expect(screen.getByText('Lawn spot')).toBeInTheDocument();
-    expect(screen.getByText('Tree or shrub')).toBeInTheDocument();
+    expect(screen.getByText('A pest')).toBeInTheDocument();
+    expect(screen.getByText('A lawn problem')).toBeInTheDocument();
+    expect(screen.getByText('A tree or shrub problem')).toBeInTheDocument();
     expect(screen.getByText('Ghost ant')).toBeInTheDocument();
   });
 
@@ -142,7 +142,7 @@ describe('identify flow', () => {
     render(<Harness onOpenRequest={onOpenRequest} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
 
     const fileInput = document.querySelector('input[type="file"]');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -168,9 +168,9 @@ describe('identify flow', () => {
       },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
-    expect(screen.getByText('Comparing against our Florida library…')).toBeInTheDocument();
+    expect(screen.getByText('Checking them against our Florida library…')).toBeInTheDocument();
 
     await waitFor(() => expect(api.createPhotoId).toHaveBeenCalledTimes(1));
     const [type, payload] = api.createPhotoId.mock.calls[0];
@@ -181,7 +181,7 @@ describe('identify flow', () => {
 
     expect(await screen.findByText('Ghost ant')).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Photo ID status' })).toHaveTextContent('Photo ID result ready.');
-    expect(screen.getByText('High')).toBeInTheDocument();
+    expect(screen.getByText('Pretty sure')).toBeInTheDocument();
     expect(screen.getByText('Common in Florida kitchens.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Request service' }));
@@ -200,7 +200,7 @@ describe('identify flow', () => {
     render(<Harness />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -209,10 +209,10 @@ describe('identify flow', () => {
     const err = new Error('Please wait a bit before trying another Photo ID.');
     err.status = 429;
     api.createPhotoId.mockRejectedValueOnce(err);
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Please wait a bit before trying another Photo ID.');
-    expect(screen.getByRole('button', { name: 'Identify' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Get my answer' })).toBeInTheDocument();
   });
 
   it('a plain network failure (no status) shows the generic offline message', async () => {
@@ -220,12 +220,12 @@ describe('identify flow', () => {
     render(<Harness />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Tree or shrub'));
+    fireEvent.click(screen.getByText('A tree or shrub problem'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
     api.createPhotoId.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't reach Waves. Try again.");
   });
@@ -364,11 +364,11 @@ describe('stale-flow safety (Codex r1 P1s)', () => {
     render(<Harness />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
-    await screen.findByText('Comparing against our Florida library…');
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
+    await screen.findByText('Checking them against our Florida library…');
 
     // Close while the request is still in flight.
     fireEvent.click(screen.getByRole('button', { name: 'Close Photo ID' }));
@@ -385,7 +385,7 @@ describe('stale-flow safety (Codex r1 P1s)', () => {
 
     // Reopening starts clean at the picker, not on the late result.
     fireEvent.click(screen.getByRole('button', { name: /Photo ID/i }));
-    expect(await screen.findByText('What are you looking at?')).toBeInTheDocument();
+    expect(await screen.findByText('What did you find?')).toBeInTheDocument();
     expect(screen.queryByText('Stale roach')).not.toBeInTheDocument();
   });
 
@@ -406,7 +406,7 @@ describe('stale-flow safety (Codex r1 P1s)', () => {
     render(<Harness onOpenRequest={onOpenRequest} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -415,7 +415,7 @@ describe('stale-flow safety (Codex r1 P1s)', () => {
       result: { label: 'Roach', confidence: 'high', safety: {}, about: 'x', urgency: 'low' },
       next_step: { kind: 'none', title: 'Fine', body: 'All good.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await screen.findByText('Roach');
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -450,14 +450,14 @@ describe('stale-flow safety (Codex r1 P1s)', () => {
 
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     expect(await screen.findByText('Adding…')).toBeInTheDocument();
 
     // Abandon this read: go back and pick a different type while it's still
     // pending — Add must not stay stuck on "Adding…" (Codex r2 P1).
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     expect(screen.getByText('Add')).toBeInTheDocument();
     expect(screen.queryByText('Adding…')).not.toBeInTheDocument();
 
@@ -544,7 +544,7 @@ describe('photo validation before resize/upload (Codex r7 P2)', () => {
     api.getPhotoIds.mockResolvedValueOnce({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
 
     const gif = new File(['gif'], 'bug.gif', { type: 'image/gif' });
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [gif] } });
@@ -559,7 +559,7 @@ describe('photo validation before resize/upload (Codex r7 P2)', () => {
     api.getPhotoIds.mockResolvedValueOnce({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
 
     const big = new File(['x'], 'big.jpg', { type: 'image/jpeg' });
     Object.defineProperty(big, 'size', { value: 6 * 1024 * 1024 });
@@ -606,7 +606,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -616,7 +616,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       v2: v2Entry,
       next_step: { kind: 'none', title: 'All set', body: 'Nothing else needed right now.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText("We're pretty sure: Tropical Fire Ant")).toBeInTheDocument();
     expect(screen.getByText('Solenopsis geminata')).toBeInTheDocument();
@@ -643,7 +643,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -653,7 +653,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       v2: { ...v2Entry, entry: { ...v2Entry.entry, site_url: 'https://evil.example.com/pest-identifier/tropical-fire-ant/' } },
       next_step: { kind: 'none', title: 'All set', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     await screen.findByText("We're pretty sure: Tropical Fire Ant");
     fireEvent.click(screen.getByRole('button', { name: 'About Tropical Fire Ant' }));
@@ -665,7 +665,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -676,7 +676,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       v2: { ...v2Entry, entry: { ...v2Entry.entry, role_label: 'Stinging pest', risk_label: 'Can bite or sting if handled or disturbed' } },
       next_step: { kind: 'none', title: 'All set', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     await screen.findByText("We're pretty sure: Tropical Fire Ant");
     expect(screen.getByText('What it is:')).toBeInTheDocument();
@@ -690,7 +690,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -709,7 +709,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'none', title: 'All set', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     await screen.findByText("We're pretty sure: Tropical Fire Ant");
     expect(screen.getByText('Other possibilities')).toBeInTheDocument();
@@ -732,7 +732,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -754,7 +754,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText('Looks like an ant')).toBeInTheDocument();
     // No entry card names Top Ant, so it must still surface as a possibility
@@ -769,7 +769,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -784,7 +784,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: 'A clearer photo would help.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText('Looks like a widow spider')).toBeInTheDocument();
     expect(screen.getByText(safety)).toBeVisible();
@@ -795,7 +795,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -816,7 +816,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       result: {}, v2: v2GroupOnly,
       next_step: { kind: 'unclear', title: 'Not sure yet', body: "We'll take another look." },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText('Looks like an ant')).toBeInTheDocument();
     expect(screen.getByText('Needs more evidence')).toBeInTheDocument();
@@ -841,7 +841,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       result: {}, v2: { ...v2GroupOnly, next_photo: null },
       next_step: { kind: 'none', title: 'Fine', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await waitFor(() => expect(api.createPhotoId).toHaveBeenCalledTimes(2));
     const [, secondPayload] = api.createPhotoId.mock.calls[1];
     expect(secondPayload.photos).toHaveLength(1);
@@ -851,7 +851,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), {
       target: { files: [photoFile(), photoFile(), photoFile()] },
     });
@@ -868,7 +868,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Take this photo' }));
 
     expect(await screen.findByText('A photo from directly above would settle it.')).toBeInTheDocument();
@@ -886,7 +886,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -906,7 +906,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText("A photo can't confirm this one")).toBeInTheDocument();
     expect(screen.getByText('These two can only be told apart with a lab sample.')).toBeInTheDocument();
@@ -919,7 +919,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -935,7 +935,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText('A photo that would help confirm it')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Take this photo' })).toBeInTheDocument();
@@ -969,7 +969,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     // Start adding a photo on a DIFFERENT, abandoned visit and leave the read
     // pending, then back out to the picker without it ever resolving.
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     expect(await screen.findByText('Adding…')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -991,8 +991,8 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       id: 'h2-retake', type: 'pest', created_at: '2026-09-26T00:00:00Z',
       result: {}, v2: null, next_step: { kind: 'none', title: 'Fine', body: 'x' },
     });
-    expect(screen.getByRole('button', { name: 'Identify' })).not.toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    expect(screen.getByRole('button', { name: 'Get my answer' })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await waitFor(() => expect(api.createPhotoId).toHaveBeenCalledTimes(1));
   });
 
@@ -1000,7 +1000,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Bug or pest'));
+    fireEvent.click(screen.getByText('A pest'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -1016,7 +1016,7 @@ describe('v2 result card (GATE_PHOTO_ID_V2, server-side)', () => {
       },
       next_step: { kind: 'referral', title: 'Referred out', body: 'We connected you with a local beekeeper.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
 
     expect(await screen.findByText(/Honey bees are protected/)).toBeInTheDocument();
     expect(screen.getByText('Referred out')).toBeInTheDocument();
@@ -1035,7 +1035,7 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
     render(<Harness onOpenRequest={onOpenRequest} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -1046,7 +1046,7 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
       result: { grass_type: 'Bahia', scores: { turf_density: 50, weed_coverage: 20, color_health: 5 }, signals: [], observations: 'obs' },
       next_step: { kind: 'unclear', title: 'Not sure yet', body: "Let's have the team look." }, // no request_prefill
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await screen.findByText('Not sure yet');
     fireEvent.click(screen.getByRole('button', { name: 'Send to the team' }));
 
@@ -1064,7 +1064,7 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
     render(<Harness onOpenRequest={onOpenRequest} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Tree or shrub'));
+    fireEvent.click(screen.getByText('A tree or shrub problem'));
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
@@ -1073,7 +1073,7 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
       result: { plant_groups: [], scores: { foliage_fullness: 50, leaf_color_vigor: 50, overall: 50 }, signals: [], summary: 's' },
       next_step: { kind: 'request', title: 'Send this in', body: 'y' }, // no request_prefill
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await screen.findByText('Send this in');
     fireEvent.click(screen.getByRole('button', { name: 'Request service' }));
 
@@ -1109,38 +1109,39 @@ describe('request handoff falls back to live inputs (Codex r7 P2)', () => {
 });
 
 describe('lawn/tree_shrub/palm subject: picker, guided shots (L5 — dark until the server sends v2.kind === "workup")', () => {
-  it('shows Palm alongside Lawn spot and Tree or shrub', async () => {
+  it('shows the palm choice alongside lawn and tree or shrub', async () => {
     api.getPhotoIds.mockResolvedValueOnce({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    expect(screen.getByText('Palm')).toBeInTheDocument();
+    expect(screen.getByText('A palm problem')).toBeInTheDocument();
   });
 
   it.each([
-    ['Bug or pest', 'pest', {}, null],
-    ['Lawn spot', 'lawn', { subject: 'lawn' }, 'The edge where bad meets good, from about 3 feet away'],
-    ['Tree or shrub', 'tree_shrub', { subject: 'tree_shrub' }, 'The whole plant'],
-    ['Palm', 'tree_shrub', { subject: 'palm' }, 'The oldest (lowest) fronds'],
-  ])('%s asks for photos and nothing else, and sends only those', async (label, route, subject, tip) => {
+    ['A pest', 'What pest did you find?', 'pest', {}, null],
+    ['A lawn problem', 'What’s wrong with your lawn?', 'lawn', { subject: 'lawn' }, 'The edge where good grass meets bad, from about 3 feet away'],
+    ['A tree or shrub problem', 'What’s wrong with your plant?', 'tree_shrub', { subject: 'tree_shrub' }, 'The whole plant'],
+    ['A palm problem', 'What’s wrong with your palm?', 'tree_shrub', { subject: 'palm' }, 'The oldest fronds, at the bottom'],
+  ])('%s asks for photos and nothing else, and sends only those', async (label, question, route, subject, tip) => {
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
     fireEvent.click(screen.getByText(label));
+    expect(screen.getByText(question)).toBeInTheDocument();
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
     await screen.findByRole('img');
 
-    expect(screen.queryAllByText('Three photos that help most')).toHaveLength(tip ? 1 : 0);
+    expect(screen.queryAllByText('Photos that help most')).toHaveLength(tip ? 1 : 0);
     if (tip) expect(screen.getByText(tip)).toBeInTheDocument();
-    expect(screen.getByText('Up to 3 photos.')).toBeInTheDocument();
+    expect(screen.getByText('Add up to 3 photos. We’ll take a look.')).toBeInTheDocument();
     for (const role of ['textbox', 'combobox', 'group']) expect(screen.queryByRole(role)).not.toBeInTheDocument();
 
     api.createPhotoId.mockResolvedValueOnce({
       id: 'p1', type: route, created_at: '2026-09-28T00:00:00Z',
       result: { label: 'x' }, next_step: { kind: 'none', title: 'x', body: 'y' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await waitFor(() => expect(api.createPhotoId).toHaveBeenCalledTimes(1));
     expect(api.createPhotoId).toHaveBeenCalledWith(route, { photos: [expect.any(String)], ...subject });
   });
@@ -1183,7 +1184,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -1192,7 +1193,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
       id: 'w1', type: 'lawn', created_at: '2026-09-28T00:00:00Z',
       result: { grass_type: 'unused-v1-shape' }, v2,
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await screen.findByText(v2.answer.headline);
     return screen.getByRole('dialog', { name: 'Photo ID' });
   }
@@ -1247,7 +1248,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness onOpenRequest={onOpenRequest} />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -1255,7 +1256,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     api.createPhotoId.mockResolvedValueOnce({
       id: 'w1', type: 'lawn', created_at: '2026-09-28T00:00:00Z', result: {}, v2: workupSymptom,
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await screen.findByText(workupSymptom.answer.headline);
     fireEvent.click(screen.getByRole('button', { name: 'Request service' }));
     expect(onOpenRequest).toHaveBeenCalledTimes(1);
@@ -1371,7 +1372,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     expect(await screen.findByText(/Take the three photos again in better light/)).toBeInTheDocument();
     // Back on the photos step with the existing (live) photo kept.
     expect(screen.getAllByRole('img').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('button', { name: 'Identify' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Get my answer' })).toBeInTheDocument();
   });
 
   it('a palm workup opened from history (stored under the tree_shrub route) restores the palm subject on retake, so resubmitting still sends subject: "palm"', async () => {
@@ -1397,7 +1398,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     api.createPhotoId.mockResolvedValueOnce({
       id: 'pm2', type: 'tree_shrub', created_at: '2026-09-28T00:00:00Z', result: {}, next_step: { kind: 'none', title: 'x', body: 'y' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     await waitFor(() => expect(api.createPhotoId).toHaveBeenCalledTimes(1));
     const [type, payload] = api.createPhotoId.mock.calls[0];
     expect(type).toBe('tree_shrub');
@@ -1431,7 +1432,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
     api.getPhotoIds.mockResolvedValue({ items: [] });
     render(<Harness />);
     fireEvent.click(await screen.findByRole('button', { name: /Photo ID/i }));
-    fireEvent.click(screen.getByText('Lawn spot'));
+    fireEvent.click(screen.getByText('A lawn problem'));
     const fileInput = document.querySelector('input[type="file"]');
     expect(fileInput).not.toHaveAttribute('capture');
     fireEvent.change(fileInput, { target: { files: [photoFile()] } });
@@ -1442,7 +1443,7 @@ describe('lawn/tree_shrub/palm workup card (renders only when data.v2.kind === "
       v2: { version: 2, kind: 'some_future_kind' },
       next_step: { kind: 'none', title: 'x', body: 'y' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Identify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Get my answer' }));
     expect(await screen.findByText('Bahia')).toBeInTheDocument();
   });
 

@@ -69,7 +69,7 @@ describe('SlotConflictNotice & RescheduleConfirmModal Bad Pair red advisory', ()
         toDate="2026-12-21"
         toMinutes={600}
         toWindow="10:00-11:00"
-        serviceId="svc-1"
+        service={{ id: 'svc-1' }}
         technicianId="tech-1"
         onConfirm={onConfirm}
         onCancel={onCancel}

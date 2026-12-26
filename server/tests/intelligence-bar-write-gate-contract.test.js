@@ -464,6 +464,8 @@ const READ_ONLY = [
   // choice-tools.js: tap-to-answer buttons for a "which value?" question.
   // Display only: reads no rows, writes nothing, creates no pending action.
   'offer_choices',
+  // chart-tools.js: a chart in the answer. Read only: one query in the read-only sandbox, no writes.
+  'make_chart',
   // address-tools.js: Google address check. Read only: no rows, no writes.
   'check_address',
   // customer-link-tools.js: the Quick Links library search. Read only: public links, no customer rows.

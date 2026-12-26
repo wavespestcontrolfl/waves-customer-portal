@@ -5,10 +5,13 @@ const UNMOVABLE_VISIT_STATUSES = new Set(['completed', 'skipped', 'cancelled', '
 
 const statusOf = (service) => String(service?.status || '').toLowerCase();
 
-export function cancelPermissionsFor(service, adminActions) {
+// The office, or a technician while GATE_TECH_CANCEL_VISITS is on (the day view's techCancelVisits).
+export function cancelPermissionsFor(service, office, techCancelVisits) {
+  const mayCancel = Boolean(office || techCancelVisits);
   return {
-    canCancelSeries: Boolean(adminActions && (service?.isRecurring || service?.recurringPattern)),
-    canCancelVisit: Boolean(adminActions && ACTIVE_VISIT_STATUSES.has(statusOf(service))),
+    mayCancel,
+    canCancelSeries: Boolean(mayCancel && (service?.isRecurring || service?.recurringPattern)),
+    canCancelVisit: Boolean(mayCancel && ACTIVE_VISIT_STATUSES.has(statusOf(service))),
   };
 }
 

@@ -46,7 +46,7 @@ function renderModal(props = {}) {
       toDate="2026-09-03"
       toMinutes={480}
       isRecurring
-      serviceId="svc-1"
+      service={{ id: 'svc-1' }}
       toWindow="08:00-09:00"
       onConfirm={onConfirm}
       onCancel={onCancel}
@@ -62,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -82,6 +83,7 @@ describe('RescheduleConfirmModal — collective series moves', () => {
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(onConfirm).toHaveBeenCalledWith({
       notificationType: 'none',
+      lockFields: { customerAskedTime: false },
       scope: 'this_only',
       seriesAck: true,
       seriesAckIds: ['occ-1', 'occ-2', 'occ-3'],
@@ -93,12 +95,12 @@ describe('RescheduleConfirmModal — collective series moves', () => {
     const { onConfirm } = renderModal();
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule appointment' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled());
     expect(screen.queryByTestId('series-move-notice')).toBeNull();
     expect(screen.getByRole('button', { name: 'Reschedule series' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reschedule series' }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', scope: 'series' }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', lockFields: { customerAskedTime: false }, scope: 'series' }));
     expect(onConfirm.mock.calls[0][0]).not.toHaveProperty('seriesAck');
   });
 
@@ -107,12 +109,12 @@ describe('RescheduleConfirmModal — collective series moves', () => {
     const { onConfirm } = renderModal();
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule appointment' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled());
     expect(screen.queryByRole('button', { name: 'Reschedule series' })).toBeNull();
     expect(screen.queryByTestId('series-move-notice')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', scope: 'this_only' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', lockFields: { customerAskedTime: false }, scope: 'this_only' }));
   });
 
   it('gate on, same-day time move: not collective, so the series chooser stays (the server never widens it)', async () => {
@@ -128,13 +130,13 @@ describe('RescheduleConfirmModal — collective series moves', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule series' })).toBeInTheDocument());
     expect(screen.queryByTestId('series-move-notice')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reschedule series' }));
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', scope: 'series' }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ notificationType: 'none', lockFields: { customerAskedTime: false }, scope: 'series' }));
   });
 
   it('never fetches a preview for a one-time visit', async () => {
     mockPreview(PREVIEW);
     renderModal({ isRecurring: false });
-    expect(screen.getByRole('button', { name: 'Reschedule appointment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -183,4 +185,73 @@ it('shows the shift line of the landing slot, and nothing without one', () => {
   useSlotConflicts.mockReturnValue({ conflicts: [] });
   renderModal({ technicianId: 'destination-tech', isRecurring: false });
   expect(screen.queryByTestId('slot-shift-warning')).not.toBeInTheDocument();
+});
+
+// Owner 2026-12-26: the drag confirm has Reschedule's lock switch and text buttons.
+describe('RescheduleConfirmModal — lock and text choices', () => {
+  const lock = () => screen.getByRole('switch', { name: 'Lock from auto-dispatch' });
+  const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+  const sent = (onConfirm) => onConfirm.mock.calls[0][0];
+  const move = (props) => renderModal({ isRecurring: false, ...props });
+
+  it('opens On for a time the customer asked for, and keeps that promise on the new slot', () => {
+    const { onConfirm } = move({ service: { id: 'svc-1', customerAskedTime: true, windowStart: '08:00' } });
+    expect(lock()).toBeChecked();
+    confirm();
+    expect(sent(onConfirm)).toMatchObject({ notificationType: 'none', lockFields: { customerAskedTime: true } });
+  });
+
+  it('Off on a staff-locked visit releases the lock, and Text customer is sent', () => {
+    const { onConfirm } = move({ service: { id: 'svc-1', customerAskedTime: null, autoDispatchLocked: true, windowStart: '08:00' } });
+    fireEvent.click(lock());
+    fireEvent.click(screen.getByRole('button', { name: 'Text customer' }));
+    confirm();
+    expect(sent(onConfirm)).toMatchObject({ notificationType: 'sms', lockFields: { customerAskedTime: false, releaseStaffLock: true } });
+  });
+
+  it('with the save guard on, nothing saves until a text choice is picked', () => {
+    const { onConfirm } = move({ service: { id: 'svc-1', customerAskedTime: null, saveTimePromiseGuard: true } });
+    expect(screen.getByRole('button', { name: 'Reschedule' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Don\u2019t text' }));
+    confirm();
+    expect(sent(onConfirm).notificationType).toBe('none');
+  });
+
+  it('a technician-only drop shows neither control, sends no lock fields and texts nobody', () => {
+    const { onConfirm } = move({
+      service: { id: 'svc-1', saveTimePromiseGuard: true, customerAskedTime: true, windowStart: '08:00' },
+      toDate: '2026-09-01', technicianChange: { fromName: 'Alex Tech', toName: 'Blair Tech' },
+    });
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Text customer' })).toBeNull();
+    confirm();
+    expect(sent(onConfirm)).toEqual({ notificationType: 'none', scope: 'this_only' });
+  });
+
+  describe('a month row, which carries no asked time', () => {
+    const month = { id: 'svc-1', autoDispatchLocked: false, windowStart: '08:00:00' };
+    beforeEach(() => localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' })));
+
+    it('waits for the read, then opens on the stored choice', async () => {
+      let answer;
+      global.fetch = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+      const { onConfirm } = move({ service: month });
+      expect(screen.getByRole('button', { name: 'Reschedule' })).toBeDisabled();
+      answer({ ok: true, json: async () => ({ office: { customerAskedTime: true, autoDispatchLocked: false } }) });
+      await waitFor(() => expect(lock()).toBeChecked());
+      confirm();
+      expect(sent(onConfirm).lockFields).toEqual({ customerAskedTime: true });
+    });
+
+    it('a failed read saves nothing and offers Retry', async () => {
+      global.fetch = vi.fn(async () => ({ ok: false }));
+      move({ service: month });
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(screen.getByRole('button', { name: 'Reschedule' })).toBeDisabled();
+      global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ office: { customerAskedTime: null } }) }));
+      fireEvent.click(retry);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled());
+      expect(lock()).not.toBeChecked();
+    });
+  });
 });

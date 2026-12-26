@@ -63,11 +63,13 @@ describe('Audit tab', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Save mark' }));
     expect(await within(card).findByText('A mismatch needs a note.')).toBeInTheDocument();
     expect(calls.some(c => c.method === 'PUT')).toBe(false);
+    expect(card).toHaveAttribute('data-swipe-hold');
     fireEvent.click(within(card).getByLabelText('Match'));
     fireEvent.click(within(card).getByRole('button', { name: 'Save mark' }));
     await waitFor(() => expect(calls.find(c => c.method === 'PUT')).toBeTruthy());
     expect(calls.find(c => c.method === 'PUT')).toMatchObject({ path: '/admin/tech-protocol-audits/visits/visit-1', body: { result: 'match', note: '', technicianId: 'tech-a', month: '2026-04', recordId: 'rec-1', evidenceFingerprint: 'f'.repeat(64) } });
     expect(await screen.findByText(/2 of 2 marked/)).toBeInTheDocument();
+    expect(card).not.toHaveAttribute('data-swipe-hold'); // saved, so a swipe may leave the page
   });
 
   it('shows the server refusal on the visit and changes the month', async () => {

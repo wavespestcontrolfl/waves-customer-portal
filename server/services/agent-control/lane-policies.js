@@ -444,7 +444,7 @@ const LANE_RUNTIME = {
   ib_tools: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2' },
   chart_builder_image: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // interactive (Codex r21, reversing r9): generateChartSpec now runs the bounded cross-provider dispatchWithFallback(highStakes)
-  // and the /ai-chart/preview handler answers a miss with a 422 — a synchronous UI request, not a retried queue.
+  // and the Intelligence Bar's make_chart tool answers a miss at once — a person is waiting, not a retried queue.
   chart_builder_sql: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'interactive', eval_family: 'sql_tool' },
   // internal_write: knowledge_qa's only caller writes lawn_assessments
   // ai_summary / recommendations; every WikiQA query logs to knowledge_queries.

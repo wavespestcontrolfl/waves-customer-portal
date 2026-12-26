@@ -531,7 +531,7 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
           <h2 className="m-0 text-14 font-medium text-[var(--text-secondary)]">Vendors</h2>
           <div className="flex items-center gap-2">
             {/* The select's own class is full width, and it comes later in the stylesheet than w-auto. */}
-            <Select aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="!w-auto">
+            <Select data-swipe-free aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="!w-auto">
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
             <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export</Button>

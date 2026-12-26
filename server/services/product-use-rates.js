@@ -11,7 +11,7 @@ const { spreaderSetting, spreaderInfoForProduct, bagWeightForProduct } = require
 
 const ACTIVE_SPRAYER_PRESETS = Object.freeze([
   { id: 'bg_1_gal', label: '1-gal B&G', gallons: 1 },
-  { id: 'mist_blower_3_gal', label: '3-gal Mist Blower', gallons: 3 },
+  { id: 'mist_blower_3_7_gal', label: '3.7-gal Mist Blower', gallons: 3.7 },
   { id: 'flowzone_4_gal', label: '4-gal FlowZone', gallons: 4 },
   { id: 'rig_100_gal', label: '100-gal Rig', gallons: 100 },
   { id: 'tank_110_1', label: '110-gal Tank #1 (Lawn)', gallons: 110 },

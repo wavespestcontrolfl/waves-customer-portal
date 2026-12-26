@@ -39,16 +39,16 @@ import { Chip, ResultPhotos, V2_TIER_LABEL } from './photoIdShared';
 // with `subject: 'palm'` in the body (see SUBJECT_ROUTE_TYPE/
 // SUBJECT_BODY_VALUE in photoIdCopy.js).
 export const PHOTO_ID_TYPES = [
-  { value: 'pest', label: 'Bug or pest', icon: 'bug', description: 'Something crawling, flying, or nesting.' },
-  { value: 'lawn', label: 'Lawn spot', icon: 'leaf', description: 'Brown patches, thinning, or discoloration.' },
-  { value: 'tree_shrub', label: 'Tree or shrub', icon: 'tree', description: 'Leaves, branches, or plant health.' },
-  { value: 'palm', label: 'Palm', icon: 'tree', description: 'Fronds, fruit, trunk, or crown.' },
+  { value: 'pest', label: 'A pest', question: 'What pest did you find?', icon: 'bug', description: 'Crawling, flying or nesting.' },
+  { value: 'lawn', label: 'A lawn problem', question: 'What’s wrong with your lawn?', icon: 'leaf', description: 'Brown, thin or discolored grass.' },
+  { value: 'tree_shrub', label: 'A tree or shrub problem', question: 'What’s wrong with your plant?', icon: 'tree', description: 'Leaves, branches or bark.' },
+  { value: 'palm', label: 'A palm problem', question: 'What’s wrong with your palm?', icon: 'tree', description: 'Fronds, fruit, trunk or crown.' },
 ];
 
 const PHOTO_LIMIT = 3;
 const NETWORK_ERROR_MESSAGE = "Couldn't reach Waves. Try again.";
 
-const CONFIDENCE_LABEL = { low: 'Unsure', moderate: 'Likely', high: 'High' };
+const CONFIDENCE_LABEL = { low: 'Not sure yet', moderate: 'Likely', high: 'Pretty sure' };
 
 // Not server copy — these are ours, written to explain the raw urgency enum
 // the server returns. Never used in place of next_step.title/body.
@@ -507,10 +507,10 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
     });
   };
 
-  const title = step === 'picker' ? 'What are you looking at?'
-    : step === 'analyzing' ? 'Analyzing'
-    : step === 'result' ? 'Your Photo ID'
-    : PHOTO_ID_TYPES.find((t) => t.value === selectedType)?.label || 'Add photos';
+  const title = step === 'picker' ? 'What did you find?'
+    : step === 'analyzing' ? 'Looking at your photos'
+    : step === 'result' ? 'Here’s what we found'
+    : PHOTO_ID_TYPES.find((t) => t.value === selectedType)?.question || 'Add photos';
 
   return (
     <div
@@ -665,13 +665,13 @@ function PickerStep({ items, historyError, loadingHistoryId, onPick, onOpenHisto
 
       <section style={{ marginTop: 6 }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 8 }}>
-          My Photo IDs
+          Your past photos
         </div>
         {historyError && (
           <div role="alert" style={{ fontSize: 15, color: B.red, marginBottom: 8 }}>{historyError}</div>
         )}
         {items.length === 0 ? (
-          <div style={{ fontSize: 15, color: SHELL.muted }}>Nothing identified yet.</div>
+          <div style={{ fontSize: 15, color: SHELL.muted }}>Nothing yet.</div>
         ) : (
           <div data-glass="soft" style={{ borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 4 }}>
             {items.map((item) => {
@@ -723,7 +723,7 @@ function PhotosStep({ type, photos, busyPhotos, submitError, retakeBanner, fileI
       {shotLabels && (
         <div data-glass="soft" style={{ borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 12 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 6 }}>
-            Three photos that help most
+            Photos that help most
           </div>
           <ol style={{ margin: 0, padding: '0 0 0 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             {shotLabels.map((label, i) => (
@@ -778,7 +778,7 @@ function PhotosStep({ type, photos, busyPhotos, submitError, retakeBanner, fileI
           </button>
         )}
       </div>
-      <div style={{ fontSize: 14, color: SHELL.muted }}>Up to {PHOTO_LIMIT} photos.</div>
+      <div style={{ fontSize: 14, color: SHELL.muted }}>Add up to {PHOTO_LIMIT} photos. We’ll take a look.</div>
 
       {submitError && <div role="alert" style={{ fontSize: 15, color: B.red }}>{submitError}</div>}
 
@@ -786,7 +786,7 @@ function PhotosStep({ type, photos, busyPhotos, submitError, retakeBanner, fileI
         minHeight: 48, borderRadius: 8, border: 'none', fontSize: 16, fontWeight: 700,
         cursor: canSubmit ? 'pointer' : 'not-allowed', fontFamily: FONTS.body,
       }}>
-        Identify
+        Get my answer
       </button>
     </div>
   );
@@ -801,7 +801,7 @@ function AnalyzingStep() {
         animation: 'photoIdSpin 0.9s linear infinite',
       }} />
       <div style={{ fontSize: 16, fontWeight: 700, color: SHELL.text, textAlign: 'center' }}>
-        Comparing against our Florida library…
+        Checking them against our Florida library…
       </div>
     </div>
   );

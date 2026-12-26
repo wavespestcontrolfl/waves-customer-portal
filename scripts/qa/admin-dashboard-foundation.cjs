@@ -122,11 +122,6 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
   if (api === '/admin/dashboard/widgets' && method === 'GET') return { widgets: [] };
-  if (api === '/admin/dashboard/ai-chart/preview' && method === 'POST') return {
-    spec: { title: 'Synthetic revenue', chartType: 'kpi', y: ['value'], yFormat: 'currency' },
-    rows: [{ value: 497 }],
-    fields: ['value'],
-  };
   return null;
 }
 
@@ -237,13 +232,6 @@ async function main() {
     await desktop.getByRole('heading', { name: 'Dashboard', level: 1 }).waitFor();
     await desktop.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
     await verify(desktop, 'dashboard-desktop-1440');
-    await desktop.getByLabel('Describe a metric').fill('Revenue this month');
-    await Promise.all([
-      desktop.waitForResponse((response) => response.url().endsWith('/api/admin/dashboard/ai-chart/preview')),
-      desktop.getByRole('button', { name: 'Generate', exact: true }).click(),
-    ]);
-    await desktop.getByText('Synthetic revenue', { exact: true }).waitFor();
-    await desktop.getByRole('button', { name: 'Discard', exact: true }).click();
     await Promise.all([
       desktop.waitForResponse((response) => response.url().endsWith('/api/admin/dashboard')),
       desktop.evaluate(() => { document.activeElement?.blur(); window.dispatchEvent(new Event('focus')); }),

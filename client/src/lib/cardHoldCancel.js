@@ -1,5 +1,5 @@
 import { captureDialogSession, showAdminDialog } from '../components/admin/showAdminDialog';
-import { getAdminAuthToken, getAdminUser } from './adminAuth';
+import { getAdminAuthToken } from './adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -47,13 +47,10 @@ export async function fetchCardHoldCancelPreview(serviceId) {
  * through the fee decision:
  *
  *   1. "This cancel charges $X — continue?"  Cancel → abort the whole cancel.
- *   2. Admins explicitly choose waive or charge. Dismissal stops the cancellation.
+ *   2. The person cancelling explicitly chooses waive or charge. Dismissal stops the cancellation.
  *
- * The waive question is offered only when the stored admin user is
- * role=admin, mirroring the server's req.techRole === 'admin' gate on
- * waiveCardHoldFee — a technician would send a flag the server ignores and
- * the UI would falsely imply the fee was waived. Techs get the fee warning
- * only and always proceed with waiveCardHoldFee: false.
+ * Whoever may cancel decides on the fee: the office, and a technician on their
+ * own route (owner 2026-12-26).
  *
  * An unavailable preview uses the undetermined confirmation and waiver
  * choices, just like an unsuccessful server-side fee lookup.
@@ -77,7 +74,6 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
     },
   };
   if (!current()) return stopped;
-  const isAdmin = () => getAdminUser()?.role === 'admin';
   // Series cancel (following / all): the server applies ONE waive choice to
   // every target, and siblings are judged on their own saved cards without
   // a preview here. When the displayed visit's own verdict would skip the
@@ -95,7 +91,7 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
       question + '\n\n' + scopeNote + 'Waive the fee if Waves initiated the cancellation. Charge it if the customer cancelled late and the fee applies.',
       { confirmLabel: 'Waive fee', alternateLabel: 'Apply fee', cancelLabel: 'Go back' },
     );
-    if (!current() || !isAdmin() || (choice !== true && choice !== 'alternate')) return stopped;
+    if (!current() || (choice !== true && choice !== 'alternate')) return stopped;
     return { proceed: true, waiveCardHoldFee: choice === true };
   };
   const seriesWaiverPrompt = () => chooseFee(
@@ -115,7 +111,6 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
     if (!await proceed(`${preview.rule.text}\n\nContinue with the cancellation?`)) {
       return stopped;
     }
-    if (!isAdmin()) return { proceed: true, waiveCardHoldFee: false };
     if (!WAIVABLE_UNRESOLVED_CODES.has(preview.rule.code)) {
       return seriesWide ? seriesWaiverPrompt() : { proceed: true, waiveCardHoldFee: false };
     }
@@ -123,7 +118,7 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
   }
 
   if (!preview?.feeApplies) {
-    if (seriesWide && isAdmin()) return seriesWaiverPrompt();
+    if (seriesWide) return seriesWaiverPrompt();
     return { proceed: true, waiveCardHoldFee: false };
   }
 
@@ -132,6 +127,5 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
   if (!await proceed(`${chargeCopy}\n\nContinue with the cancellation?`)) {
     return stopped;
   }
-  if (!isAdmin()) return { proceed: true, waiveCardHoldFee: false };
   return chooseFee(`Waive ${fee}?`);
 }

@@ -37,7 +37,7 @@ const names = tools => tools.map(t => t.name);
 const GENERAL_READ = ['find_admin_reads', 'read_admin_data'];
 
 test('the shared list names exactly the core tools and the general read pair, each with a reviewed policy', () => {
-  expect([...registry.EVERY_PAGE_TOOL_NAMES].sort()).toEqual([...CORE, ...GENERAL_READ].sort());
+  expect([...registry.EVERY_PAGE_TOOL_NAMES].sort()).toEqual([...CORE, ...GENERAL_READ, 'make_chart'].sort()); // make_chart: per person, admin-intelligence-bar-chart.test.js
   for (const name of [...CORE, ...GENERAL_READ]) expect(registry.actions.get(name)).toBeDefined();
 });
 

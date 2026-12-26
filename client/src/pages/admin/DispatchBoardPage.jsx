@@ -111,7 +111,8 @@ export default function DispatchBoardPage({ renderHubHeader }) {
     if (next === "map") kept.set("view", next); else kept.delete("view");
     return kept;
   }, { replace: true });
-  const views = { secondarySections: VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: "Board view" };
+  // A finger on the map moves the map, so a swipe goes past it.
+  const views = { swipe: false, secondarySections: VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: "Board view" };
   return (
     <UiSurface density="comfortable" className="flex min-h-full flex-1 flex-col text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader(wide ? {} : views)}

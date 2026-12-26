@@ -20,6 +20,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   useDiscountStackingState: vi.fn(() => ({ enabled: false, known: true, retry: vi.fn() })),
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
+import { pickDiscount } from './pickDiscount.testutil';
 import CreateAppointmentModal, { quickAddPhoneDigits } from './CreateAppointmentModal.jsx';
 
 const json = (body, { ok = true, status = 200 } = {}) => ({ ok, status, json: vi.fn(async () => body) });
@@ -179,9 +180,7 @@ describe('New customer phone match', () => {
     mount();
     await fillCaller();
     await addService();
-    const discountBox = await screen.findByLabelText(/^Search discounts/);
-    fireEvent.focus(discountBox);
-    fireEvent.click(await screen.findByRole('button', { name: /Neighbor credit/ }));
+    await pickDiscount(/^Discount for/, /Neighbor credit/);
     expect(await screen.findByLabelText('Remove discount')).toBeTruthy();
     const save = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(save.disabled).toBe(false));
