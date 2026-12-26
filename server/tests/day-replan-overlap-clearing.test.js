@@ -869,4 +869,21 @@ describe('6. Nightly applied cap: max 3 overlap_cleared plans per night (Must-Fi
     expect(byDate[dates[2]]).toMatchObject({ status: 'applied' });
     expect(byDate[dates[3]]).toMatchObject({ status: 'applied' });
   });
+
+  // The retry after a restart (owner 2026-12-26) is a second run the same morning, under one nightly cap.
+  test.each([
+    ['this morning, before a restart', '2026-11-03T09:40:05Z', 'skipped', 'overlap_clear_nightly_cap'],
+    ['the night before', '2026-11-02T09:40:05Z', 'applied', 'applied'],
+  ])('three repairs saved %s: the next one follows the cap', async (_when, createdAt, status, reason) => {
+    process.env.GATE_DAY_REPLAN = 'true';
+    process.env.DAY_REPLAN_DAYS_AHEAD = '1';
+    const rows = overlapDay('2026-11-04', 'r1');
+    const { conn, db } = makeDb({ rows, log: nightLog(rows) });
+    db.plans.push(...[1, 2, 3].map((n) => ({
+      id: `earlier-${n}`, service_date: `2026-11-1${n}`, reason: 'overlap_cleared', apply_status: 'applied', created_at: createdAt,
+    })));
+    const { deps } = makeApplyDeps(db, { now: NOW });
+    const out = await runDayReplanIfEnabled({ now: NOW, conn, deps });
+    expect(out.apply).toEqual([expect.objectContaining({ date: '2026-11-04', status, reason })]);
+  });
 });

@@ -47,7 +47,7 @@ const db = require('../models/db');
 const cron = require('../utils/scheduled-cron');
 const { runExclusive, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS } = require('../utils/cron-lock');
 const { retryDeployKilledJobs, _private } = require('../utils/deploy-kill-retry');
-const { isEnabled, dayReplanMode } = require('../config/feature-gates');
+const { isEnabled, dayReplanMode, autoDispatchMultidaySolverMode } = require('../config/feature-gates');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { runOpenBlocksAlert } = require('../services/day-replan/open-blocks-alert');
 const { runRouteCheck } = require('../services/day-replan/route-check');
@@ -151,10 +151,14 @@ describe('a restart that cuts the run off runs it again', () => {
     expect(runDayReplanIfEnabled).not.toHaveBeenCalled();
   });
 
-  test('switched off since the kill: the retry re-plans nothing', async () => {
+  test('switched off since the kill: no retry, no audit email, no shadow solver', async () => {
     await booted();
     withKilledRow(killedRow('2026-12-26T09:40:00Z'));
-    await retryDeployKilledJobs({ now: NOW.getTime() });
+    isEnabled.mockReturnValue(true);
+    autoDispatchMultidaySolverMode.mockClear();
+    expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([]);
+    expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
+    expect(autoDispatchMultidaySolverMode).not.toHaveBeenCalled();
     expect(runDayReplanIfEnabled).not.toHaveBeenCalled();
   });
 });

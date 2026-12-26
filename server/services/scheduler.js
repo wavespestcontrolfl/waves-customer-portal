@@ -2675,8 +2675,12 @@ function initScheduledJobs() {
   cron.schedule('40 4 * * *', runDayReplanTick, { timezone: 'America/New_York' });
   // A restart that cuts the 4:40 run off runs it again (owner 2026-12-26; that morning a 4:40:07 restart left the last
   // days unplanned). Safe to repeat: each day is one transaction, a day already re-timed has nothing left to save,
-  // every visit is checked again against its 24-hour lock, and the audit email goes out once a day.
-  registerDeployKillRetry('day-replan-nightly', runDayReplanTick);
+  // every visit is checked again against its 24-hour lock, the night's repair cap counts what was saved before the
+  // restart, and the audit email goes out once a day.
+  // Switched off since: no retry, or every pass would send the audit email and run the shadow solver again.
+  registerDeployKillRetry('day-replan-nightly', runDayReplanTick, {
+    shouldRetry: () => require('../config/feature-gates').dayReplanMode() !== 'off',
+  });
 
   // DAILY 07:05 — open blocks to sell (owner 2026-11-18, "shadow, but i want admin notifications"). One admin
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could

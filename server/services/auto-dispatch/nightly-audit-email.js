@@ -32,6 +32,7 @@ const {
 const { dayReplanMode } = require('../../config/feature-gates');
 const {
   formatPackGainTag,
+  newestPlanByTechDate,
   extractUnplannablePlans,
   extractHighWasteDays,
   buildUnplannableDayIssues,
@@ -373,8 +374,10 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
   ]);
   const allPlans = plans || [];
   const appliedPlans = allPlans.filter((p) => p.apply_status === 'applied');
-  const failedPlans = allPlans.filter((p) => p.apply_status === 'failed' || p.apply_status === 'rolled_back');
-  const unappliedOverlapPlans = allPlans.filter(isUnappliedOverlapPlan);
+  // A run a restart cut off is run again: a day's newest plan says how the day ended. Every applied plan still counts.
+  const newestPlans = newestPlanByTechDate(allPlans);
+  const failedPlans = newestPlans.filter((p) => p.apply_status === 'failed' || p.apply_status === 'rolled_back');
+  const unappliedOverlapPlans = newestPlans.filter(isUnappliedOverlapPlan);
   const unplannablePlans = extractUnplannablePlans(allPlans);
   const highWasteDays = extractHighWasteDays(allPlans);
   const svcById = await loadReplanServicesById(conn, [...appliedPlans, ...unappliedOverlapPlans]);

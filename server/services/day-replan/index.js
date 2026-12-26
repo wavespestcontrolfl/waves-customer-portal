@@ -78,7 +78,7 @@ const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards')
 const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
 const { loadManualSmsTimePromiseIds } = require('../auto-dispatch/manual-sms-lock');
 const { loadProofreaderHoldIds } = require('../auto-dispatch/proofreader-hold-lock');
-const { loadSameNightAutoDispatchMoveIds } = require('../auto-dispatch/same-night-move-lock');
+const { loadSameNightAutoDispatchMoveIds, sameEtDayRange } = require('../auto-dispatch/same-night-move-lock');
 const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
@@ -1437,6 +1437,21 @@ async function loadTechRoles(conn) {
   }
 }
 
+/**
+ * Double-booking repairs already saved today: a run that a restart cut off counts toward the night's cap. Unreadable:
+ * the cap counts as used, so the run makes no repair and still plans every route.
+ */
+async function overlapClearedAppliedToday(conn, now) {
+  try {
+    const rows = await conn(PLAN_TABLE).where({ apply_status: 'applied', reason: 'overlap_cleared' })
+      .where('created_at', '>=', sameEtDayRange(now).dayStart).select('id');
+    return rows.length;
+  } catch (err) {
+    logger.warn(`[day-replan] today's saved repairs are unreadable (${err.message}); no double-booking repair this run`);
+    return MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT;
+  }
+}
+
 /** The run's environment: start points, the departure minute, the occupancy rule, the night pass's day bounds. */
 async function buildEnv(conn, { apply, runId, deps, now }) {
   // Same reader occupancy.js uses: tech-blind (another technician's row blocks an hour too) unless the gate is on.
@@ -1458,7 +1473,7 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
-    overlapClearedApplied: 0,
+    overlapClearedApplied: apply ? await overlapClearedAppliedToday(conn, now) : 0,
     deps: apply ? (deps || applyDeps()) : null,
   };
 }
