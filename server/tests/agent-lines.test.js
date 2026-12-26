@@ -26,6 +26,7 @@ test('nothing to say shows nothing; a broken row or a failed read says so', asyn
   expect(await load(row({ title: 'Pay check', day: '2027-01-12', on: true, lines: [] }))).toEqual([]);
   const unread = [{ title: 'PAY CHECKER', lines: ['Its last result could not be read.'], need: 'broken' }];
   for (const bad of ['{not json', 'null', '{}', { day: '2027-01-12', on: true, lines: 'one string' }, { day: '2027-01-12', on: true }]) expect(await load(row(bad))).toEqual(unread);
+  expect(await load(row({ title: 'Pay check', day: '2027-01-12', fix: true, lines: [' '] }))).toEqual([{ title: 'PAY CHECK', lines: ['Needs a look, but it did not say why.'], need: 'fix' }]);
   expect((await loadAgentLines(connWith(new Error('down')), NOW))[0].lines[0]).toMatch(/could not be read/i);
 });
 

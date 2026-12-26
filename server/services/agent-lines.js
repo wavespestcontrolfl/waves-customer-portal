@@ -26,7 +26,8 @@ function sectionOf(row, today) {
   const title = (clean(saved.title, 60) || name).toUpperCase();
   if (saved.day === today) {
     const lines = saved.lines.map((line) => clean(line, MAX_CHARS)).filter(Boolean).slice(0, MAX_LINES);
-    return { title, lines, ...(saved.fix === true && { need: 'fix' }) };
+    if (saved.fix !== true) return { title, lines };
+    return { title, lines: lines.length ? lines : ['Needs a look, but it did not say why.'], need: 'fix' };
   }
   return { title, lines: saved.on === true ? [clean(saved.stale, MAX_CHARS) || 'Did not run this morning.'] : [], need: 'missed' };
 }
