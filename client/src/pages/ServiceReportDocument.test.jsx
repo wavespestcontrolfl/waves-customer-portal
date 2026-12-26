@@ -1614,6 +1614,16 @@ describe('ServiceReportDocument (PDF work-order layout)', () => {
     expect(container.textContent).toMatch(/Not accessible/);
   });
 
+  it('prints a map for each program when termite and rodent stations were finished with the pest visit', () => {
+    const map = (program, number) => ({ available: true, program, stations: [{ id: `${program}-1`, number, cx: 0.3, cy: 0.4, status: 'ok' }], summary: { total: 1, checked: 1 } });
+    const { container, rerender } = render(<ServiceReportDocument data={{ ...BASE_DATA, stationMap: map('termite', 4), extraStationMaps: [map('rodent', 7)] }} token="t" />);
+    expect(screen.getByText('Termite bait station placement')).toBeInTheDocument();
+    expect(screen.getByText('Rodent bait station placement')).toBeInTheDocument();
+    expect([...container.querySelectorAll('.doc-station-pin')].map((pin) => pin.textContent).filter(Boolean)).toEqual(['4', '7']);
+    rerender(<ServiceReportDocument data={{ ...BASE_DATA, stationMap: map('rodent', 7) }} token="t" />);
+    expect(screen.getByText('Bait station placement')).toBeInTheDocument();
+  });
+
   it('humanizes an unlisted historical contact value instead of dropping the row', () => {
     render(<ServiceReportDocument data={{ ...BASE_DATA, customerInteraction: 'interior' }} token="t" />);
     expect(screen.getByText('Interior')).toBeInTheDocument();
