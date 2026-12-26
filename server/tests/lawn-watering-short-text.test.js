@@ -4,7 +4,7 @@ const {
   shortForecastSentence,
   morningWindowPhrase,
   humanWateringText,
-  KEEP_OFF_LINES,
+  weedOnlyText, KEEP_OFF_LINES,
 } = require('../services/service-report/lawn-watering-short-text');
 const { customerCopyViolations } = require('../services/service-report/technician-report-copy');
 const { stripFixedReentryTiming, REENTRY_SAFE_COPY } = require('../services/social-media');
@@ -501,5 +501,69 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       expect(body).not.toContain(KEEP_WATERED);
       expect(body).not.toMatch(/Keep people and pets off|confirms? timing/i);
     }
+  });
+});
+
+describe('weedOnlyText (GATE_LAWN_WEED_ONLY_TEXT)', () => {
+  const CELSIUS = { name: 'Celsius WG', mode: 'hold', source: 'owner' };
+  const SEDGE = { name: 'Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', mode: 'hold', source: 'owner' };
+  const BLINDSIDE = { name: 'Blindside Herbicide', mode: 'hold', source: 'label' };
+  const SURFACTANT = { name: 'Southern Ag Surfactant for Herbicides (Non-Ionic)', mode: 'none', source: 'owner' };
+  const hold = (products, over = {}) => ({
+    state: 'hold', holdUntil: '2026-12-27T16:00:00.000Z', holdUntilLabel: 'Sun 11 AM', holdUntilPlanLabel: 'Sun 11 AM and the spray has dried', products, ...over,
+  });
+  const MOW = { mowHold: { days: 2, untilLabel: 'Mon 11 AM' } };
+  const HALF_INCH = { state: 'hold_then_water_in', longWindow: true, waterInInches: 0.5, waterInByLabel: 'Sat, Jan 2 at 10 AM' };
+  const body = (instruction, opts = {}) => weedOnlyText(instruction, { techFirstName: 'Adam', ...opts })?.body ?? null;
+  const LEAD = "Hey, it's Adam with Waves.";
+  const PETS = "Keep people and pets off the lawn until it's dry.";
+
+  test.each([
+    ['Celsius', hold([CELSIUS]), `${LEAD} I treated weeds in your lawn today. ${PETS} No watering until Sun 11 AM.`, 1],
+    ['SedgeHammer', hold([SEDGE], MOW), `${LEAD} I treated sedge today. ${PETS} No watering until Sun 11 AM, no mowing until Mon 11 AM.`, 1],
+    ['Blindside', hold([BLINDSIDE, { ...BLINDSIDE, mode: 'water_in' }], HALF_INCH),
+      `${LEAD} I treated weeds today. ${PETS} No watering until Sun 11 AM. Then get about 1/2 inch of water by Sat, Jan 2 at 10 AM. Rain and regular watering count.`, 2],
+  ])('%s alone sends the wording the owner approved', (_name, instruction, expected, segments) => {
+    expect(body(instruction)).toBe(expected);
+    expect(countSegments(expected)).toMatchObject({ encoding: 'GSM_7', segmentCount: segments });
+  });
+
+  test('Celsius with SedgeHammer names both and keeps the mowing line; a surfactant changes nothing', () => {
+    const both = body(hold([CELSIUS, SEDGE, SURFACTANT], MOW));
+    expect(both).toContain('I treated weeds and sedge today.');
+    expect(both).toContain(PETS);
+    expect(both).toContain('no mowing until Mon 11 AM.');
+    expect(body(hold([CELSIUS, SURFACTANT]))).toBe(body(hold([CELSIUS])));
+  });
+
+  test.each([
+    ['another herbicide', hold([CELSIUS, { name: 'Certainty Turf Herbicide', mode: 'hold' }])],
+    ['a fertilizer with no watering rule', hold([CELSIUS, { name: 'LESCO 24-0-11', mode: 'none' }])],
+    ['a nameless product', hold([CELSIUS, { name: null, mode: 'hold' }])],
+    ['only a surfactant', hold([SURFACTANT])],
+    ['no products', hold([])],
+    ['a short water-in', hold([CELSIUS], { ...HALF_INCH, longWindow: false })],
+    ['no instruction', null],
+  ])('not a weed-only visit: %s', (_name, instruction) => {
+    expect(body(instruction)).toBeNull();
+  });
+
+  test('the keep-off line is there with no drying rule on file, and an adjusted return time points at the report', () => {
+    for (const reentryRule of [null, undefined, 'dry']) expect(body(hold([CELSIUS]), { reentryRule })).toContain(PETS);
+    const adjusted = body(hold([CELSIUS]), { reentryAdjusted: true });
+    expect(adjusted).toContain('Check your report for when people and pets can go back on the lawn.');
+    expect(adjusted).not.toContain("until it's dry");
+  });
+
+  test('pet names shorten before a second segment is paid for, and the keep-off line never goes', () => {
+    expect(body(hold([CELSIUS]), { petProfile: { pets_structured: [{ name: 'Biscuit', type: 'Dog' }] } })).toContain("Keep people and Biscuit off the lawn until it's dry.");
+    const pets = { pets_structured: ['Bartholomew', 'Clementine', 'Maximilian'].map((name) => ({ name, type: 'Dog' })) };
+    const long = body(hold([SEDGE], MOW), { petProfile: pets });
+    expect(long).toMatch(/Keep people .*off the lawn until it's dry\./);
+    expect(countSegments(long).segmentCount).toBe(1);
+  });
+
+  test('without a usable technician name the text speaks as Waves', () => {
+    expect(body(hold([CELSIUS]), { techFirstName: null })).toBe(`Hey, it's Waves. We treated weeds in your lawn today. ${PETS} No watering until Sun 11 AM.`);
   });
 });
