@@ -148,6 +148,10 @@ describe('words that limit what he asks are never lost', () => {
     ["cancel Jane Doe's visit at 123 Oak Street", cancel],
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
+    ["cancel jane doe's visit in sarasota", cancel],
+    ["Cancel Jane Doe's visit, no customer communication", cancel],
+    ["Monthly pricing so set Jane Doe's pest price to 95 dollars", { ...price, left_over: 'Monthly pricing' }],
+    ["set Jane Doe's pest price to 95 dollars a month", price],
     ["cancel Jane Doe's visit, no need to contact her", cancel],
     ["cancel Jane Doe's visit, she'll hear from the office", cancel],
     ['move Jane Doe to Wednesday and let her know', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-23' }],
@@ -160,6 +164,18 @@ describe('words that limit what he asks are never lost', () => {
     const words = "set Jane Doe's quarterly pest visits to 95 dollars";
     expect(await check(words, { ...price, service: 'quarterly pest' }, { find: { ...World.find, openVisits } })).toMatchObject({ kind: 'full_bar' });
     expect((await check("set Jane Doe's pest visits to 95 dollars", price)).toolUse.input).toMatchObject({ service: 'pest', new_price: 95 });
+  });
+  test('the open visit, how often and "with me" say which visit', async () => {
+    expect((await check('cancel this pest appointment for Jane Doe', { ...cancel, service: 'pest', open_record: true }, { screen: 'jane-pest-2' })).toolUse.input).toEqual({ appointment_id: 'jane-pest-2' });
+    expect((await check("Cancel Jane Doe's monthly pest visit", { ...cancel, service: 'pest' })).kind).not.toBe('action');
+    const theirs = async () => [{ id: 'x', date: '2026-12-22', time: '09:00', service_type: 'Quarterly Pest Control Service', technician_id: 'miguel' }];
+    expect((await check('when is my next visit with Jane Doe', { action: 'next_visit', person: 'Jane Doe' }, { find: { ...World.find, comingVisits: theirs } })).kind).toBe('full_bar');
+    expect((await check('when is the next visit with me at Jane Doe', { action: 'next_visit', person: 'Jane Doe' }, { find: { ...World.find, comingVisits: theirs } })).kind).toBe('full_bar');
+  });
+  test('a bed bug treatment that is booked is not booked twice', async () => {
+    const openVisits = async (id) => [{ id: 'bb', customer_id: id, date: '2026-12-29', time: '09:00', service_type: 'Bed Bug Treatment', technician_id: World.TECHNICIAN }];
+    const words = 'schedule Jane Doe for a bed bug treatment Wednesday at 2 PM';
+    expect(await check(words, { action: 'book_visit', person: 'Jane Doe', service: 'bed bug treatment', day: '2026-12-23', time: '14:00' }, { find: { ...World.find, openVisits } })).toMatchObject({ kind: 'ask', reason: 'already_booked' });
   });
   test('turf is lawn, and "none booked" is said only when nothing is near it', async () => {
     const turf = await check("When is Robert Fielding's next turf visit?", { action: 'next_visit', person: 'Robert Fielding', service: 'turf' });

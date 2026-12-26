@@ -1,9 +1,9 @@
 'use strict';
 
 // Which words send a command to today's path (voice-fast.js).
-// There are endless ways to ask when somebody is next or to cancel a visit, so only words that ask for something else stop it:
-// another person, the past, a condition, a second request, money. The answer says whose stop and which day it is, and a
-// cancellation is a card with the visit on it.
+// A question: there are endless ways to ask when somebody is next, so only words that ask for something else stop it: another
+// person, the past, a condition, a second request, money. The answer says whose stop and which day it is.
+// A cancellation removes something and may text the customer: there every word must be known, or it is lost without a word.
 
 const Words = require('./voice-words');
 
@@ -20,10 +20,12 @@ const ASKS_MORE = `yesterday last previous earlier did was were ago already ever
 const OF_HIS_DAY = 'his her their he she they him them with second third fourth final first';
 // "Tell me", "all right", "at all": how he asks, nothing to do.
 const ONLY_ASKING = /\b(?:(?:tell|remind|give|show) me|let me know|go (?:ahead|on) and|all right|at all)\b/gi;
-const CANCELS = 'cancel skip put push swap switch change new clear before';
-const ENDS_MORE = 'fee fees charge charged refund credit money program subscription services visits appointments stops both too also and them until notify notice message let without quit moved moving sold keep only half don won lose lost miss forget quietly silently sms texting messaging notification notifications alert pest bug bugs lawn grass yard turf mosquito mosquitoes termite termites rodent rodents tree shrub palm flea roach';
+// How he says that one visit goes, and nothing else.
+const TO_CANCEL = set(`a an the this that it its s i m we re us me my you ya your he she they them him her his their and so for of on in at to from with up down is are be do will
+  has have had got gotta get gets need needs want wants wanna gonna going go ahead can could would let lets just please thanks thank uh um hey oh okay ok alright yeah yes well man waves actually right now here d ll ve
+  customer client one looking know what control care treatment visit visits appointment appt stop service job slot next upcoming coming booked scheduled schedule calendar book books board list lineup screen
+  cancel canceled cancelled canceling cancelling called open come comes off out over take taken taking remove drop dropped scratch kill nix axe yank pull pulled cross knock wipe clear scrap ditch dump strike delete cut rid not happening`);
 const STOPS = {
-  cancel_visit: set(`${ASKS_MORE.split(/\s+/).filter((word) => !CANCELS.split(' ').includes(word)).join(' ')} ${ENDS_MORE} second third fourth final instead reschedule move`),
   next_stop: set(`${ASKS_MORE} ${OF_HIS_DAY} pest lawn mosquito termite rodent`),
   my_schedule: set(`${ASKS_MORE} ${OF_HIS_DAY} next pest lawn lawns mosquito termite rodent`),
   next_visit: set(`${ASKS_MORE} second third fourth final much who whose home done turf pest bug bugs lawn grass yard mosquito mosquitoes termite termites rodent rodents tree shrub palm flea roach`),
@@ -55,7 +57,6 @@ const NOT_A_NAME = set(`a an the this that these my me mine our us i myself you 
 const WHOSE_DAY = /\b([a-z]+)(?:(?:['’]?s)? (?:schedule|calendar|route|day|sheet)|['’]s (?:stops?|run|list|board|next|first|last))\b/gi;
 const NEXT_WHAT = /\bnext ([a-z]+) (?:stop|house|job|place|yard)\b/gi; // "my next venice stop"
 const WHERE_OR_WITH = /\b(?:in|near|around|by|with|for) (?:the )?([a-z]+)/gi;
-const WITH = /\bwith (?:the )?([a-z]+)/gi; // a cancellation is a card with the visit on it: only whose visit it is
 const wordsAfter = (pattern, text) => [...text.matchAll(pattern)].flatMap(([, word]) => plain(word)).filter((word) => !NOT_A_NAME.has(word) && !CALENDAR_NAME.test(word));
 
 /** The words of a question that make it another one than the three that code answers. */
@@ -65,7 +66,7 @@ function stopWords(action, { rest, words, fields, customer }) {
   const named = (words.match(NAMES) || []).flatMap(plain).filter((word) => !CALENDAR_NAME.test(word));
   if (other) return [other[1]];
   if (action === 'next_stop' && /\bhow many\b/.test(rest)) return ['many'];
-  const unnamed = [...wordsAfter(action === 'cancel_visit' ? WITH : WHERE_OR_WITH, rest), ...(customer.name ? [] : [WHOSE_DAY, NEXT_WHAT].flatMap((pattern) => wordsAfter(pattern, rest)))];
+  const unnamed = [...wordsAfter(WHERE_OR_WITH, rest), ...(customer.name ? [] : [WHOSE_DAY, NEXT_WHAT].flatMap((pattern) => wordsAfter(pattern, rest)))];
   if (customer.name) unnamed.push(...plain(rest).filter((word) => /^\d{2,}$/.test(word))); // "at 123 Oak": a house number that is not hers
   return [...plain(rest).filter((word) => STOPS[action].has(word)), ...[...named, ...unnamed].filter((word) => !saysWhere(word, customer))]
     .filter((word) => !his.has(word) && !his.has(word.replace(/s$/, '')));
@@ -75,6 +76,10 @@ function stopWords(action, { rest, words, fields, customer }) {
 function unknownWords(action, { words, fields, customer = {}, now }) {
   const day = Words.daysIn(Words.fold(words.replace(TOLD_WHOLE, ' ')), now);
   const rest = Words.timesIn(day.rest).times.reduceRight((left, { index, end }) => `${left.slice(0, index)} ${left.slice(end)}`, day.rest);
+  if (action === 'cancel_visit') {
+    const his = new Set([fields.person, fields.service, customer.name].flatMap(plain));
+    return plain(rest).filter((word) => !TO_CANCEL.has(word) && !saysWhere(word, customer) && !his.has(word) && !his.has(word.replace(/s$/, '')) && word !== '1');
+  }
   return stopWords(action, { rest: rest.replace(ONLY_ASKING, ' '), words, fields, customer });
 }
 

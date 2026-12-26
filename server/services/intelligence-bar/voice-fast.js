@@ -200,7 +200,8 @@ const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VI
 const THIS_ONE = new RegExp(`\\b(?:just|only)(?: for)? (?=this (?:one )?${VISIT}\\b)|(?<=\\bthis (?:one )?${VISIT}) only\\b`, 'g');
 // "This visit" is the one open on the screen, also when its customer is named. With no visit of that customer open, it is
 // not a visit this file can pick.
-const THIS_VISIT = /\bthis (?:one )?(?:visit|one|appointment|stop|(service))\b/;
+// "This pest appointment" too, but not "this Thursday visit", which is a day.
+const THIS_VISIT = /\bthis (?:one )?(?:(?!(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month|morning|afternoon|coming|next|to|on|for)[a-z]+ ){0,2}?(?:visit|one|appointment|stop|(service))\b/;
 function pointsAtVisit(words, customer, screen) {
   const m = THIS_VISIT.exec(norm(words));
   if (!m) return false;
@@ -215,7 +216,7 @@ function visitNotFollowed(action, words) {
 const CALLBACK = /\b(?:call ?backs?|re ?services?|re ?treat(?:ment)?s?|warranty)\b/;
 const ANY_SERVICE = new Set('control care treatment treatments service services visit visits appointment appt stop job program plan rate price spray spraying regular'.split(' '));
 const KIND_SAID = new Set('pest pests bug bugs lawn lawns grass turf yard mosquito mosquitoes mosquitos termite termites rodent rodents'.split(' '));
-const kindOf = (service) => classifyAppointmentType(String(service || '').replace(/\b(?:turf|grass|yard)\b/gi, 'lawn').replace(/\bbugs?\b/gi, 'pest')).tag; // how he says it
+const kindOf = (service) => classifyAppointmentType(String(service || '').replace(/\b(?:turf|grass|yard)\b/gi, 'lawn').replace(/(?<!\bbed )\bbugs?\b/gi, 'pest')).tag; // how he says it
 /** Every word he says about the service must be the visit's own ("monthly" is not bi-monthly, "aeration" no lawn care), and of the same kind. */
 function sameService(visit, service) {
   const [said, booked] = [service, visit.service_type].map((text) => norm(text).replace(/\b(bi|semi) (?=[a-z])/g, '$1'));
@@ -300,6 +301,7 @@ function readDayAndTime(fields, words, now) {
   return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current };
 }
 
+const A_PERIOD = /\b(?:months?|monthly|years?|yearly|annual|annually)\b/; // the card changes a price per visit
 const oneAmount = (reason, amounts, format) => ask(reason, 'Which amount?', amounts.map(format));
 
 function readPrice(fields, words, now) {
@@ -408,7 +410,7 @@ function cancelsOneVisit(words, { said, pointed, screen }) {
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
 // "When is MY next stop at Tom's": another technician's visit is no answer.
-const HIS_OWN = /\b(?:my|i)\b/;
+const HIS_OWN = /\b(?:my|i|with me)\b/;
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
 const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
@@ -460,6 +462,7 @@ const BUILD = {
     const day = Words.daysIn(Words.fold(words), now);
     if (monthOfVisit(words)) return bar('price_of_one_visit');
     if (day.days.length || day.unsupported) return bar('price_from_a_day');
+    if (A_PERIOD.test(norm(words).replace(norm(fields.service), ''))) return bar('price_of_a_period');
     const read = readPrice(fields, words, now);
     if (read.kind) return read;
     // "This visit" is one visit; a customer's name alone is every coming visit of that service.
@@ -603,7 +606,7 @@ const FILLER = /\b(?:okay|ok|uh|um|hey|so|well|yeah|yes|alright|actually|please|
 const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?|(?:only|just) (?:for )?this (?:one )?(?:visit|appointment|stop))\b/g;
 
 // "No SMS, cancel ...", "for a single visit, set ...": they limit what is asked.
-const LIMITS_IT = /\b(?:no|without|never|sms|texts?|texting|messages?|messaging|notify|notifying|notifications?|alerts?|quietly|silently|single|only|just|one|once|visits?|appointments?|stops?|price|first|last|next|this|that|until|till|except)\b/;
+const LIMITS_IT = /\b(?:no|without|never|sms|texts?|texting|messages?|messaging|notify|notifying|notifications?|alerts?|quietly|silently|single|only|just|one|once|visits?|appointments?|stops?|price|pricing|rate|discount|percent|per|months?|monthly|years?|yearly|annual|first|last|next|this|that|until|till|except)\b/;
 
 /** "Office called in, so cancel Alice Brandt's visit": a reason, then "so", before anybody is named. "Per month, set ..." is no reason. */
 function isSmallTalk(fields, words) {
@@ -666,9 +669,16 @@ function notFollowed(fields, left) {
   return notUsed(fields) ? 'field_not_used' : null;
 }
 
+// "Her monthly pest visit", and the model heard only "pest": how often says which visit too.
+const HOW_OFTEN = /\b(?:(?:bi|semi)[- ]?(?:monthly|annual|weekly)|monthly|quarterly|weekly|annual|yearly|seasonal|one[- ]time)\b/i;
+function withHowOften(fields, words) {
+  const said = NEEDS_VISITS.has(fields.action) && HOW_OFTEN.exec(words)?.[0];
+  return said && !norm(fields.service).includes(norm(said)) ? { ...fields, service: `${said} ${fields.service}`.trim() } : fields;
+}
+
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
 async function ground(heard, { words, screen, now, find = LOOKUPS, technicianId }) {
-  const fields = cleaned(heard);
+  const fields = withHowOften(cleaned(heard), words);
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
