@@ -9332,9 +9332,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // bundle pack), and every use below still falls back to the standard copy
   // when glass is off. `glassContent` alone gates the service-agnostic swaps.
   const glassContent = glassCopyActive();
-  // One-time-only estimates overlay a terms-neutral hero on the category
-  // pack — the packs' recurring promises (unlimited callbacks, money-back
-  // guarantee) don't apply to a one-visit quote (owner 2026-07-23).
+  // A one-time quote, or the one-time option picked on a page that offers both,
+  // overlays a terms-neutral hero on the category pack — the packs' recurring
+  // promises (unlimited callbacks, money-back guarantee) don't apply to a
+  // one-visit purchase (owner 2026-07-23).
   // Review-gated quotes get the confirm-with-you variant instead of
   // "approve online and pick a day" (codex P2 r3).
   const serviceSpecificOneTimeHero = new Set([
@@ -9348,7 +9349,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Every copy surface reads it; under 'none' the one-time hero drops
   // "satisfaction guaranteed" too.
   const pageGuaranteeScope = guaranteeScope(estimate || {});
-  const categoryGlassPack = estimate.isOneTimeOnly === true
+  const categoryGlassPack = estimate.isOneTimeOnly === true || serviceMode === 'one_time'
     ? glassOneTimeHeroOverlay(glassEstimateCopyFor(serviceCategory), {
       reviewBeforeBooking,
       preserveServiceHero: serviceSpecificOneTimeHero,
