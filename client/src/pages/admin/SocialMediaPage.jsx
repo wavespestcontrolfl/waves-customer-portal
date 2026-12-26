@@ -1131,7 +1131,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
       <div
         data-swipe-free
-        {...swipeHold(unsaved || loading || saving)}
+        {...swipeHold(unsaved || saving)}
         style={{
           gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}
