@@ -1958,8 +1958,8 @@ const SERVICE_INTEREST_LABELS = {
   cockroach: 'Cockroach Control',
   bed_bug: 'Bed Bug',
   bedbug: 'Bed Bug',
-  dethatching: 'Dethatching',
-  top_dressing: 'Top Dressing',
+  dethatching: 'Lawn Care Consultation', // not offered, like top dressing
+  top_dressing: 'Lawn Care Consultation', // not offered: a lawn question for the office
   overseeding: 'Overseeding',
   other: 'Other Services',
 };

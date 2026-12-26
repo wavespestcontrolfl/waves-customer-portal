@@ -58,6 +58,16 @@ test('the feet on file and the quoted depth come along; two quoted depths are ne
   expect(await build({ visit, estimates: new Error('down') })).toMatchObject({ eligible: true, quotedDepthFt: null });
 });
 
+test('the feet the estimate priced, in each shape a trenching line is saved in; two that differ are neither', async () => {
+  const feet = async (...lines) => (await build({ visit: { source_estimate_id: 'est-1' }, estimates: { estimate_data: { result: { lineItems: lines.map((line) => ({ service: 'trenching', ...line })) } } } })).quotedFeet;
+  expect(await feet({ perimeter: 160, dirtLF: 120, concreteLF: 40 })).toBe(160);
+  expect(await feet({ perimeter: 160 })).toBe(160);
+  expect(await feet({ detail: '120 LF dirt + 40 LF concrete | Termidor SC' })).toBe(160);
+  expect(await feet({ detail: 'Perimeter LF required' })).toBeNull();
+  expect(await feet({ perimeter: 160 }, { perimeter: 90 })).toBeNull();
+  expect(await build()).toMatchObject({ quotedFeet: null, quotedDepthFt: null });
+});
+
 test('a revised estimate gives its current depth, not the one an older engine result kept', async () => {
   const line = (trenchDepthFt) => ({ service: 'trenching', name: 'Trenching', price: 900, trenchDepthFt });
   const estimate_data = { result: { oneTime: { items: [line(2)] } }, engineResult: { lineItems: [line(1)] } };

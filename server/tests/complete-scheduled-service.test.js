@@ -161,7 +161,7 @@ describe('customer-safe routine completion observations', () => {
     }).has(completionObservationCatalog.recurring_pest[0][1])).toBe(false);
   });
 
-  test.each(['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test'])('a %s visit on the lawn line may send its own findings', (key) => {
+  test.each(['plugging', 'lawn_soil_test'])('a %s visit on the lawn line may send its own findings', (key) => {
     const { observationsForSpecialtyService } = require('../../shared/specialty-service-closeouts');
     const allowed = completionStructuredObservationAllowlist({ reportServiceLine: 'lawn', resolvedSpecialtyServiceKey: key });
     const own = observationsForSpecialtyService(key);

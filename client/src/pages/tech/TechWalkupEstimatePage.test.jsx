@@ -334,7 +334,6 @@ describe('TechWalkupEstimatePage', () => {
         linePriceOverrides: { pest_control: { price: 1 } },
         serviceSpecificDiscounts: [{ service: 'pest_control', amount: 25 }],
         exclWaiveInspection: true,
-        dethatchingManagerApproved: true,
         palmInjection: { palmCount: 3, customPricePerPalm: 1 },
       },
       lead: { leadId: 'lead-1' },
@@ -349,7 +348,6 @@ describe('TechWalkupEstimatePage', () => {
     expect(calc.options.linePriceOverrides).toBeUndefined();
     expect(calc.options.serviceSpecificDiscounts).toBeUndefined();
     expect(calc.options.exclWaiveInspection).toBeUndefined();
-    expect(calc.options.dethatchingManagerApproved).toBeUndefined();
     expect(calc.options.palmInjection).toEqual({ palmCount: 3 });
 
     const saved = sanitizeWalkupSavePayload({

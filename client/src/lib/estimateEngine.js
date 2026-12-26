@@ -537,8 +537,6 @@ function commercialManualQuoteItem(service, input = {}) {
 const COMMERCIAL_LAWN_FALLBACK_FLAGS = [
   "svcLawn",
   "svcOnetimeLawn",
-  "svcTopdress",
-  "svcDethatch",
   "svcPlugging",
   "svcTs",
   "svcInjection",
@@ -1004,8 +1002,6 @@ export function pickedServiceCanReadTreeDensity(form = {}) {
     form.svcMosquito ||
     form.svcLawn ||
     form.svcOnetimeLawn ||
-    form.svcDethatch ||
-    form.svcTopdress ||
     form.svcFleaExterior
   );
 }
@@ -1407,7 +1403,7 @@ function lawnPricesFor(grassType) {
 
 // One lawn price lane (owner 2026-11-26; server mirror: LAWN_ONE_LANE and lawnMarketTrack in service-pricing.js). A bermuda or
 // zoysia plan prices from the St. Augustine grid, and the one-time anchor reads that grid for every grass. The grass stays a real
-// input everywhere else: the cost floor, the grass name and code a row reports, the dethatching eligibility. This estimator only
+// input everywhere else: the cost floor, the grass name and code a row reports. This estimator only
 // prices new quotes, so it has no path for a quote saved before the rule (the server replays those).
 const LAWN_ONE_LANE = { priceTrack: 'st_augustine', recurringTracks: ['bermuda', 'zoysia'] };
 function lawnPlanPricesFor(grassType) {
@@ -1455,303 +1451,6 @@ function matchGrassTrack(grassType) {
 
 function normalizeGrassType(grassType) {
   return matchGrassTrack(grassType) || 'st_augustine';
-}
-
-const DETHATCHING_CONFIG = {
-  floor: 150,
-  marginDivisor: 0.40,
-  materialPer1K: 2.10,
-  // Mirrors SPECIALTY.dethatching.equipCost: Classen TR-20H at $2,453.99, $500 salvage, 7 years, 10 jobs a year.
-  equipCost: Math.round(((2453.99 - 500) / (7 * 10)) * 100) / 100,
-  timeModel: {
-    primaryPassSqFtPerMin: 100,
-    crossPassSqFtPerMin: 200,
-    setupMin: 30,
-  },
-  cleanup: {
-    none: { minutesPer1K: 0, pricePer1K: 0, label: 'No debris removal' },
-    light: { minutesPer1K: 3, pricePer1K: 10, label: 'Light cleanup' },
-    moderate: { minutesPer1K: 7, pricePer1K: 20, label: 'Moderate cleanup' },
-    heavy: { minutesPer1K: 12, pricePer1K: 35, label: 'Heavy cleanup / bagging' },
-  },
-  accessMinutes: {
-    easy: 0,
-    moderate: 10,
-    difficult: 20,
-  },
-  manualReview: {
-    largeLawnSqFt: 10000,
-    heavyCleanupSqFt: 6000,
-    stAugustineRequiresApproval: true,
-  },
-};
-
-function hasClientValue(value) {
-  return value !== undefined && value !== null && value !== '';
-}
-
-function normalizeDethatchingToken(value) {
-  return String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-}
-
-function parseClientNonNegativeMeasurement(value) {
-  if (!hasClientValue(value)) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-}
-
-function roundClientMoney(value) {
-  return Math.round((Number(value) || 0) * 100) / 100;
-}
-
-function clientBooleanTrue(value) {
-  return value === true || value === 'true' || value === 'TRUE' || value === 'YES' || value === 'yes';
-}
-
-function uniqueClientStrings(values = []) {
-  return [...new Set((values || []).filter(Boolean))];
-}
-
-function normalizeDethatchingChoice(value, choices, fallback, warningCode) {
-  const raw = normalizeDethatchingToken(value || fallback);
-  if (Object.prototype.hasOwnProperty.call(choices || {}, raw)) {
-    return { key: raw, warning: null };
-  }
-  return { key: fallback, warning: warningCode };
-}
-
-function normalizeDethatchingGrassType(options = {}) {
-  const requestedGrassType = options.grassType ?? options.track ?? options.turfTrack ?? options.grassTrack;
-  if (!hasClientValue(requestedGrassType)) {
-    return {
-      requestedGrassType,
-      grassType: 'unknown',
-      isStAugustine: false,
-      isKnown: false,
-      warnings: ['grass_type_not_recorded'],
-    };
-  }
-  const raw = normalizeDethatchingToken(requestedGrassType);
-  const compact = String(requestedGrassType).toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (
-    ['a', 'b', 'st_augustine', 'staugustine', 'staug', 'floratam'].includes(raw) ||
-    ['staugustine', 'staug'].includes(compact) ||
-    compact.includes('floratam')
-  ) {
-    return { requestedGrassType, grassType: 'st_augustine', isStAugustine: true, isKnown: true, warnings: [] };
-  }
-  if (['c1', 'bermuda'].includes(raw)) {
-    return { requestedGrassType, grassType: 'bermuda', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  if (['c2', 'zoysia'].includes(raw)) {
-    return { requestedGrassType, grassType: 'zoysia', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  if (['d', 'bahia'].includes(raw)) {
-    return { requestedGrassType, grassType: 'bahia', isStAugustine: false, isKnown: true, warnings: [] };
-  }
-  return {
-    requestedGrassType,
-    grassType: 'unknown',
-    isStAugustine: false,
-    isKnown: false,
-    warnings: ['unknown_grass_type_requires_dethatching_review'],
-  };
-}
-
-function resolveDethatchingProbe(options = {}) {
-  const probeValues = [
-    parseClientNonNegativeMeasurement(options.thatchProbe1Inches),
-    parseClientNonNegativeMeasurement(options.thatchProbe2Inches),
-    parseClientNonNegativeMeasurement(options.thatchProbe3Inches),
-  ];
-  const validProbeValues = probeValues.filter(value => value !== null);
-  const explicitDepth = parseClientNonNegativeMeasurement(options.thatchDepthInches);
-  const averageDepth = explicitDepth !== null
-    ? explicitDepth
-    : (validProbeValues.length > 0
-      ? validProbeValues.reduce((sum, value) => sum + value, 0) / validProbeValues.length
-      : null);
-  const warnings = [];
-  if (validProbeValues.length > 0 && validProbeValues.length < 3) warnings.push('partial_thatch_probe_readings');
-  if ((clientBooleanTrue(options.requireThatchDepth) || clientBooleanTrue(options.requireThatchProbe)) && averageDepth === null) {
-    warnings.push('thatch_depth_not_recorded');
-  }
-  return {
-    thatchDepthInches: averageDepth === null ? null : roundClientMoney(averageDepth),
-    thatchMeasurementSource: options.thatchMeasurementSource || (validProbeValues.length > 0 || explicitDepth !== null ? 'manual' : 'unknown'),
-    probeMeasurements: {
-      thatchProbe1Inches: probeValues[0],
-      thatchProbe2Inches: probeValues[1],
-      thatchProbe3Inches: probeValues[2],
-    },
-    warnings,
-  };
-}
-
-const DETHATCHING_MANAGER_APPROVAL_REASONS = new Set([
-  'verified_thatch_probe',
-  'customer_requested_after_warning',
-  'bermuda_or_zoysia_confirmed',
-  'manager_override',
-]);
-
-function normalizeDethatchingManagerApprovalReason(value) {
-  const raw = typeof value === 'string' ? normalizeDethatchingToken(value) : '';
-  return DETHATCHING_MANAGER_APPROVAL_REASONS.has(raw) ? raw : null;
-}
-
-function priceDethatchingClient(lawnSqFt, options = {}) {
-  const cfg = DETHATCHING_CONFIG;
-  const lawnEst = Math.max(0, Number(lawnSqFt) || 0);
-  const cleanupChoice = normalizeDethatchingChoice(
-    options.cleanupLevel,
-    cfg.cleanup,
-    'none',
-    'invalid_dethatching_cleanup_level_defaulted'
-  );
-  const accessChoice = normalizeDethatchingChoice(
-    options.access ?? options.accessDifficulty,
-    cfg.accessMinutes,
-    'easy',
-    'invalid_dethatching_access_defaulted'
-  );
-  const debrisRemovalRequested = clientBooleanTrue(options.debrisRemovalIncluded);
-  const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
-  const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
-  const grass = normalizeDethatchingGrassType(options);
-  const probe = resolveDethatchingProbe(options);
-  const basePrimaryMin = lawnEst / cfg.timeModel.primaryPassSqFtPerMin;
-  const baseCrossMin = lawnEst / cfg.timeModel.crossPassSqFtPerMin;
-  const setupMin = cfg.timeModel.setupMin;
-  const cleanupMin = (lawnEst / 1000) * cleanup.minutesPer1K;
-  const accessMin = cfg.accessMinutes[accessChoice.key] || 0;
-  const timeMin = basePrimaryMin + baseCrossMin + setupMin + cleanupMin + accessMin;
-  const laborCost = 35 * timeMin / 60;
-  const materialCost = (lawnEst / 1000) * cfg.materialPer1K;
-  const cleanupPriceAdder = (lawnEst / 1000) * cleanup.pricePer1K;
-  const equipmentCost = cfg.equipCost;
-  const rawCost = laborCost + materialCost + equipmentCost;
-  const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
-  const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
-  const managerApproved = clientBooleanTrue(options.managerApproved);
-  const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
-  const requiresManagerApproval = !!(cfg.manualReview.stAugustineRequiresApproval && grass.isStAugustine);
-  const warnings = uniqueClientStrings([
-    cleanupChoice.warning,
-    accessChoice.warning,
-    ...grass.warnings,
-    ...probe.warnings,
-    cleanupLevel === 'none' && !debrisRemovalIncluded ? 'base_price_excludes_bagging_or_debris_hauling' : null,
-    requiresManagerApproval ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.' : null,
-  ]);
-  const manualReviewReasons = [];
-  if (lawnEst >= cfg.manualReview.largeLawnSqFt) manualReviewReasons.push('large_lawn_dethatching_manual_review');
-  if (cleanupLevel === 'heavy' && lawnEst >= cfg.manualReview.heavyCleanupSqFt) manualReviewReasons.push('heavy_cleanup_required');
-  if (accessChoice.key === 'difficult') manualReviewReasons.push('difficult_access_dethatching');
-  if (grass.grassType === 'unknown') manualReviewReasons.push('unknown_grass_dethatching_review');
-  if ((clientBooleanTrue(options.requireThatchDepth) || clientBooleanTrue(options.requireThatchProbe)) && probe.thatchDepthInches === null) {
-    manualReviewReasons.push('thatch_depth_not_recorded');
-  }
-  if (requiresManagerApproval && !managerApproved) {
-    manualReviewReasons.push('st_augustine_dethatching_manager_approval_required');
-  }
-  if (requiresManagerApproval && managerApproved && !managerApprovalOverrideReason) {
-    manualReviewReasons.push('st_augustine_dethatching_manager_approval_reason_missing');
-  }
-  if (clientBooleanTrue(options.isCommercial) || normalizeDethatchingToken(options.propertyType) === 'commercial') {
-    manualReviewReasons.push('commercial_dethatching_manual_quote_required');
-  }
-
-  let dethatchingRecommended = false;
-  let recommendationReason = 'thatch_depth_not_recorded';
-  if (probe.thatchDepthInches !== null) {
-    if (grass.grassType === 'bermuda' || grass.grassType === 'zoysia') {
-      dethatchingRecommended = probe.thatchDepthInches > 0.5;
-      recommendationReason = dethatchingRecommended
-        ? 'bermuda_zoysia_thatch_above_half_inch'
-        : 'thatch_probe_threshold_not_met';
-      if (!dethatchingRecommended) manualReviewReasons.push('thatch_probe_threshold_not_met');
-    } else if (grass.isStAugustine) {
-      recommendationReason = probe.thatchDepthInches > 0.75
-        ? 'st_augustine_threshold_requires_manager_approval'
-        : 'st_augustine_no_auto_recommendation';
-    } else if (grass.grassType === 'unknown') {
-      recommendationReason = 'unknown_grass_manual_review';
-    } else {
-      recommendationReason = 'grass_track_not_configured_for_auto_recommendation';
-    }
-  }
-
-  const managerApprovalSatisfied = !requiresManagerApproval || (managerApproved && !!managerApprovalOverrideReason);
-  const manualReviewReasonList = uniqueClientStrings(manualReviewReasons);
-  const approvalBlocked = requiresManagerApproval && !managerApprovalSatisfied;
-  const approvalBlockReason = approvalBlocked
-    ? 'Manager approval is required before St. Augustine / Floratam dethatching can be quoted.'
-    : null;
-  const manualReviewBlockReason = !approvalBlockReason && manualReviewReasonList.length > 0
-    ? `Dethatching requires admin review: ${manualReviewReasonList.join(', ')}.`
-    : null;
-  const quoteRequired = approvalBlocked || manualReviewReasonList.length > 0;
-  const detailParts = [
-    'Double-pass machine time',
-    cleanup.label,
-    accessChoice.key === 'easy' ? null : `${accessChoice.key} access`,
-    debrisRemovalIncluded ? 'cleanup/debris removal included' : null,
-    approvalBlocked ? 'manager approval required' : null,
-  ].filter(Boolean);
-
-  return {
-    service: 'dethatching',
-    lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
-    price: quoteRequired ? null : calculatedPrice,
-    estimatedPrice: calculatedPrice,
-    basePrice,
-    rawCost: roundClientMoney(rawCost),
-    timeMin: roundClientMoney(timeMin),
-    laborCost: roundClientMoney(laborCost),
-    materialCost: roundClientMoney(materialCost),
-    equipmentCost: roundClientMoney(equipmentCost),
-    cleanupLevel,
-    requestedCleanupLevel: cleanupChoice.key,
-    cleanupLabel: cleanup.label,
-    cleanupMin: roundClientMoney(cleanupMin),
-    cleanupPriceAdder: roundClientMoney(cleanupPriceAdder),
-    debrisRemovalIncluded,
-    access: accessChoice.key,
-    accessMin,
-    grassType: grass.grassType,
-    requestedGrassType: grass.requestedGrassType,
-    thatchDepthInches: probe.thatchDepthInches,
-    thatchMeasurementSource: probe.thatchMeasurementSource,
-    probeMeasurements: probe.probeMeasurements,
-    dethatchingRecommended,
-    recommendationReason,
-    requiresManualReview: quoteRequired,
-    manualReviewReasons: manualReviewReasonList,
-    quoteRequired,
-    requiresCustomQuote: quoteRequired,
-    autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: approvalBlockReason || manualReviewBlockReason,
-    reason: approvalBlockReason || manualReviewBlockReason,
-    requiresManagerApproval,
-    managerApproved,
-    managerApprovalSatisfied,
-    managerApprovalReason: requiresManagerApproval ? 'st_augustine_dethatching' : null,
-    managerApprovalOverrideReason,
-    warnings,
-    warning: requiresManagerApproval
-      ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
-      : null,
-    equipmentMetadata: {
-      equipmentAssetTag: 'LAWN-001',
-      equipmentName: 'Classen TR-20H Dethatcher',
-      seasonalUse: 'spring/fall',
-      internalOnly: true,
-    },
-    detail: detailParts.join(' | '),
-  };
 }
 
 function resolveFoamDrillTier(points) {
@@ -2671,7 +2370,6 @@ export function calculateEstimate(inputs) {
     pestFreq: _pestFreq,
     plugArea: _plugArea,
     plugSpacing: _plugSpacing,
-    topDressArea: _topDressArea,
     grassType: _grassType,
     lawnFreq: _lawnFreq,
     measuredTurfSf: _measuredTurfSf,
@@ -2740,19 +2438,6 @@ export function calculateEstimate(inputs) {
     svcOnetimeLawn,
     svcOnetimeMosquito,
     svcPlugging,
-    svcTopdress,
-    svcDethatch,
-    dethatchingCleanupLevel,
-    dethatchingDebrisRemovalIncluded,
-    dethatchingAccess,
-    dethatchingAccessDifficulty,
-    dethatchingManagerApproved,
-    dethatchingManagerApprovalReason,
-    thatchProbe1Inches,
-    thatchProbe2Inches,
-    thatchProbe3Inches,
-    thatchDepthInches,
-    thatchMeasurementSource,
     svcTrenching,
     svcBoracare,
     svcPreslab,
@@ -2780,7 +2465,6 @@ export function calculateEstimate(inputs) {
   const pestFreq = Number(_pestFreq) || 4;
   const plugArea = Math.max(0, Number(_plugArea) || 0);
   const plugSpacing = Number(_plugSpacing) || 12;
-  const topDressArea = Math.max(0, Number(_topDressArea) || 0);
   const bedbugRooms = Number(_bedbugRooms) || 1;
   const termiteFootprintSqFt = toPositiveNumber(_termiteFootprintSqFt);
   const termitePerimeterLF = toPositiveNumber(_termitePerimeterLF);
@@ -2829,8 +2513,6 @@ export function calculateEstimate(inputs) {
     svcOnetimeLawn,
     svcOnetimeMosquito,
     svcPlugging,
-    svcTopdress,
-    svcDethatch,
     svcTrenching,
     svcBoracare,
     svcPreslab,
@@ -3044,7 +2726,7 @@ export function calculateEstimate(inputs) {
   const lowConfidenceTurf = String(turfArea.turfConfidence || '').toUpperCase() === 'LOW'
     || (turfArea.turfFlags || []).includes('FIELD_VERIFY_TURF_SQFT');
   // Plugging is not here: it prices only from its own entered area (server mirror: turfPricedServicesSelected).
-  const hasTurfPricedService = svcLawn || svcOnetimeLawn || svcTopdress || svcDethatch;
+  const hasTurfPricedService = svcLawn || svcOnetimeLawn;
   if (hasTurfPricedService) {
     turfArea.turfFlags.forEach(flag => {
       if (!fieldVerify.includes(flag)) fieldVerify.push(flag);
@@ -3743,89 +3425,6 @@ export function calculateEstimate(inputs) {
     const fp = otP(Math.max(250, Math.round((tp * cpp + (tp / ir) * LABOR) / (1 - 0.45))));
     const ps = Math.round(fp / plugArea * 100) / 100;
     otItems.push({ name: 'Lawn Plugging Service', price: fp, detail: plugArea.toLocaleString() + ' sf | ' + tp.toLocaleString() + ' plugs | $' + ps + '/sf', spacing: sl, plugArea, plugSpacing, warn6: plugSpacing == 6 });
-  }
-
-  /* ── Top Dressing ────────────────────────────────────────── */
-  const hasTurfEstimate = turfArea.turfSf !== undefined && turfArea.turfSf !== null && turfArea.turfSf !== '';
-  const lawnEst = hasTurfEstimate
-    ? turfArea.turfSf
-    : (R.lawn ? Math.round(lotSqFt * 0.55 * (R.lawn[2] ? 0.65 : 0.55)) : Math.round(lotSqFt * 0.35));
-  // An explicit top-dress area (e.g. just the front or back yard) is the exact
-  // area to price — used as-is, bypassing the auto lawn estimate and the 0.65
-  // non-recurring reduction. Blank falls back to the derived lawn area.
-  const topDressingLawnEst = topDressArea > 0
-    ? topDressArea
-    : (svcLawn ? lawnEst : Math.round(lawnEst * 0.65));
-  if (svcTopdress && !isCommercial && topDressingLawnEst > 0) {
-    hasOT = true;
-    const lk = topDressingLawnEst / 1000;
-    // Server pricing is authoritative; keep these constants synced with
-    // server/services/pricing-engine/constants.js. Divisor 0.35 means cost is
-    // 35% of price, a 65% target gross margin.
-    const e8 = otP(Math.max(250, Math.round((lk * 1.04 * 4.09 + lk * 2.62 + LABOR * (topDressingLawnEst / 130 + 30) / 60) / 0.40)));
-    const e4 = otP(Math.max(450, Math.round((lk * 2.08 * 4.09 + lk * 5.24 + LABOR * (topDressingLawnEst / 130 * 1.5 + 45) / 60) / 0.35)));
-    // Quote-only (owner 2026-10-29): the formula is a floor that loses money
-    // on larger lawns, so the office prices every top dressing job by hand.
-    // Mirrors the server line (estimate-engine.js): no sendable price, the
-    // existing custom-quote markers, and the formula kept only as
-    // baseEstimatePrice (the dethatching convention) for the parity tests.
-    // A low-confidence turf basis (a blank area derived from a guessed turf
-    // estimate; an explicit topDressArea is exact) keeps its own reason first.
-    const topDressTurfReview = lowConfidenceTurf && !(topDressArea > 0);
-    const topDressReasons = [
-      ...(topDressTurfReview ? ['low_confidence_turf_requires_field_verification'] : []),
-      'top_dressing_quote_only',
-    ];
-    topDressReasons.forEach(addManualReviewReason);
-    otItems.push({
-      name: 'Lawn Top Dressing Service', price: null, detail: 'St. Augustine standard', depth: '1/8"',
-      baseEstimatePrice: e8,
-      quoteRequired: true,
-      requiresManualReview: true,
-      requiresCustomQuote: true,
-      customQuoteReason: topDressReasons[0],
-      manualReviewReasons: topDressReasons,
-    });
-    R.tdTiers = [
-      { name: '1/8" Depth', price: null, baseEstimatePrice: e8, quoteRequired: true, detail: 'St. Augustine standard' },
-      { name: '1/4" Depth', price: null, baseEstimatePrice: e4, quoteRequired: true, detail: 'Bermuda / leveling — 2x material' },
-    ];
-  }
-
-  /* ── Dethatching ─────────────────────────────────────────── */
-  if (svcDethatch && !isCommercial && lawnEst > 0) {
-    hasOT = true;
-    const dth = priceDethatchingClient(lawnEst, {
-      cleanupLevel: dethatchingCleanupLevel || 'none',
-      debrisRemovalIncluded: dethatchingDebrisRemovalIncluded,
-      access: dethatchingAccess || dethatchingAccessDifficulty || 'easy',
-      grassType: _grassType || grassType,
-      track: grassType,
-      managerApproved: dethatchingManagerApproved,
-      managerApprovalReason: dethatchingManagerApprovalReason,
-      thatchProbe1Inches,
-      thatchProbe2Inches,
-      thatchProbe3Inches,
-      thatchDepthInches,
-      thatchMeasurementSource,
-      manuallyEnteredLawnSqFt: _measuredTurfSf || null,
-    });
-    const sp = dth.quoteRequired ? null : otP(dth.price);
-    R.dth = sp;
-    R.dthMeta = { ...dth, price: sp, baseEstimatePrice: dth.estimatedPrice ?? dth.price };
-    (dth.manualReviewReasons || []).forEach(addManualReviewReason);
-    (dth.warnings || []).forEach(addRoutingWarning);
-    otItems.push({
-      ...dth,
-      name: 'Lawn Dethatching Service',
-      price: sp,
-      baseEstimatePrice: dth.estimatedPrice ?? dth.price,
-      detail: dth.detail || 'One-time service',
-      // A dethatching area derived from a guessed turf estimate carries the
-      // send-gate marker like the other turf-priced lines (a manual sqft
-      // entry grades the turf HIGH, so lowConfidenceTurf is already false).
-      ...(lowConfidenceTurf ? { requiresCustomQuote: true } : {}),
-    });
   }
 
   /* ── Trenching ───────────────────────────────────────────── */

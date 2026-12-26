@@ -3278,7 +3278,7 @@ describe('public estimate one-time breakdown', () => {
     }));
   });
 
-  test('unresolved St. Augustine dethatching approval blocks public acceptance', async () => {
+  test('an old saved line that still needs a manager approval blocks public acceptance', async () => {
     const estimateData = {
       result: {
         oneTime: {
@@ -3308,12 +3308,12 @@ describe('public estimate one-time breakdown', () => {
     expect(payload.quoteRequired).toBe(true);
     expect(quoteRequirement).toEqual(expect.objectContaining({
       quoteRequired: true,
-      reason: 'st_augustine_dethatching',
+      reason: 'manager_approval_required',
     }));
     expect(buildEstimateAcceptanceContract({ quoteRequirement })).toEqual({
       mode: 'quote_required',
       ctaLabel: 'Call Waves',
-      reason: 'st_augustine_dethatching',
+      reason: 'manager_approval_required',
     });
   });
 

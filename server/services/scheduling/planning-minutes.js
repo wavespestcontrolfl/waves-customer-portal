@@ -71,7 +71,7 @@ function isRecurring(stop, name) {
 // Sized jobs (owner 2026-11-26: "big jobs use the minutes written on the
 // job"): the table names none of them, so they keep the legacy
 // window/estimate rule, and a stored estimate above the hour is always kept.
-const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|top dressing|sod\b|misting|guarantee|membership/;
+const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|sod\b|misting|guarantee|membership/;
 const LAWN_SPOT = /fire ant|insect spot|spot treatment|weed|soil test|pre-?emergent/;
 
 const ROACH_RULES = [

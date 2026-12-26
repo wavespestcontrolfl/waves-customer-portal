@@ -1,7 +1,29 @@
 import { useId } from "react";
-import { Checkbox, Field, Input, Textarea } from "../../components/ui";
+import { Checkbox, Field, Input, Select, Textarea } from "../../components/ui";
 
-// The staff edits to a lawn assessment made of photo cards (server/services/lawn-cards/) before it is sent.
+// Staff fields for a lawn assessment made of photo cards (server/services/lawn-cards/):
+// what staff know when they create one, and the edits to its cards before it is sent.
+
+const FACTS = [
+  { key: "grass", label: "Grass (optional)", options: [["st_augustine", "St. Augustine"], ["bermuda", "Bermuda"], ["zoysia", "Zoysia"], ["bahia", "Bahia"], ["mixed", "Mixed"]] },
+  { key: "sprinklers", label: "Sprinklers (optional)", options: [["working", "Working"], ["problem", "Problem seen"], ["none", "None"]] },
+  { key: "mowing", label: "Mowing (optional)", options: [["good", "Looks fine"], ["too_short", "Cut too short"], ["dull_blade", "Dull blade"]] },
+];
+
+export function LawnFacts({ value, onChange }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      {FACTS.map(({ key, label, options }) => (
+        <Field key={key} label={label}>
+          <Select value={value[key] || ""} onChange={(e) => onChange({ ...value, [key]: e.target.value || undefined })}>
+            <option value="">Not sure</option>
+            {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+        </Field>
+      ))}
+    </div>
+  );
+}
 
 const CARD_LINES = [
   { key: "title", label: "Title", rows: 0 },

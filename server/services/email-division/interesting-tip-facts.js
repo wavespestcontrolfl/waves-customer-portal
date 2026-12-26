@@ -324,16 +324,6 @@ const INTERESTING_TIP_FACTS = [
     newsletter: false,
   },
   {
-    slug: 'fact-tip-td-quarter-inch',
-    title: 'Service-report tip source: A quarter inch is plenty',
-    tags: ['tech-tips', 'lawn'],
-    sourceUrls: ['https://ask.ifas.ufl.edu/publication/LH010'],
-    quote: "\"Periodic topdressing (adding a uniform layer of soil on top of the grass) with ¼ inch of soil\" \"be careful not to exceed recommended topdressing rates\"",
-    content: "What the technician tip \"A quarter inch is plenty\" on service reports relies on, quoted above from UF/IFAS. Nothing beyond the quoted words is claimed.",
-    verifiedOn: '2026-12-24',
-    newsletter: false,
-  },
-  {
     slug: 'fact-tip-lawn-filter',
     title: 'Service-report tip source: What your lawn catches',
     tags: ['tech-tips', 'lawn'],

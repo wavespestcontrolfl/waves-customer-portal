@@ -1197,8 +1197,7 @@ retains its intentional companion exclusion, using the acceptance predicate.
 Service-specific self-booking policy (`services/scheduling/service-booking-policy.js`,
 owner 2026-12-08) applies identically on `/api/booking/availability`,
 `/api/booking/find-slots`, `/api/booking/confirm`, and estimate slot offers/reservations:
-Florida lawn renovations stay locked to the warm growing season (`dethatching` Apr–Aug;
-`plugging` and `top_dressing` Apr–Sep), May–Oct attic treatments (`bora_care`,
+Florida lawn renovations stay locked to the warm growing season (`plugging` Apr–Sep), May–Oct attic treatments (`bora_care`,
 `rodent_sanitation*`) require starts at or before `09:00` ET, and prep-required services
 enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2h`
 short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
@@ -6000,8 +5999,8 @@ to `/:token/data` (drafts/expired/send_failed 404 — even for staff, so a
 draft can never produce a customer-facing document), serviceKey must be
 BOTH a known guide key and a recurring service actually on this estimate —
 one exception: `lawn_care` is also served when the estimate's only lawn work
-is a one-time lawn row (`one_time_lawn`, `plugging`, `dethatching`,
-`top_dressing`), read from the same replayed pricing bundle `/data` sends
+is a one-time lawn row (`one_time_lawn`, `plugging`),
+read from the same replayed pricing bundle `/data` sends
 (`pricingBundle.oneTimeBreakdown`, stored breakdown as fallback; malformed
 data fails closed), and that estimate gets the ONE-TIME variant of the guide
 (no visit count, re-service, or recurring-program content). An estimate with
@@ -6211,7 +6210,7 @@ staff-created assessment recorded sod that is still rooting; fixed text in
 named. A finding whose stored confidence is missing or unrecognized never names
 a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
-photo cards (nothing writes them yet; a stored card
+photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
 [{ id, title, see, could_be, visit, photos }], healthy,
 sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
@@ -6637,6 +6636,14 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Spot sealing price (`GATE_SEAL_SPOT_PRICE_175`, owner 2026-12-25 "175", dark):
+with the gate on, a new rodent spot repair priced by staff charges $175 for each
+standard or roof spot; a roof spot on a two-story or tile home keeps its higher
+rate ($225, or $337.50 for both), and a whole-home seal keeps its older rates.
+The public price ranges follow it. `/api/public/quote/calculate` sends no spots
+to the sealing pricer, so its answers do not change. Same request and response
+fields. Estimates already made keep their spot prices, on their public estimate
+page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price
@@ -6917,24 +6924,17 @@ and priced on site — we'll call to schedule your free design visit."
 instead of the generic copy. No pricing, no self-book slot, no new auth
 surface — additive response-copy branching only.
 
-Top dressing is quote-only (owner 2026-10-29, top dressing scope option A; the
-engine formula is a floor that loses money on larger lawns, so the office
-prices every job by hand). Every `top_dressing` engine line carries
-`requiresManualReview` + the enforced `requiresCustomQuote` with
-`customQuoteReason: 'top_dressing_quote_only'` (`estimate-engine.js`), measured
-turf and an explicit top-dress area included. A low-confidence turf reason
-stays the line's `customQuoteReason` and both reasons are listed in
-`manualReviewReasons`. A direct `services.topDressing` request to `/calculate`
-therefore answers `202 { quote_required: true, service: 'top_dressing', reason:
-'top_dressing_quote_only', service_interest, message }` (it priced instantly
-before). `message` reuses the quote-on-request copy ("{service interest} is
-priced by our team, not the calculator — we'll send your estimate shortly."),
-and the office notice reads as an estimate request. When the turf reason wins
-(`low_confidence_turf_requires_field_verification`) the response is that
-reason's existing turf copy, unchanged. The lead is captured with zero totals
-and no self-book handoff. The keyed `top_dressing` catalog key was already
-quote-on-request and is unchanged. Additive: no new field, no new copy, no new
-auth surface, no migration, no gate.
+Top dressing and dethatching are not offered (owner 2026-12-26).
+`services.topDressing` / `services.dethatching` on `/calculate` are still accepted so an older open page never loses a lead, but it
+is never priced: the request answers `202 { quote_required: true, service:
+'lawn_question', reason: 'quote_on_request', service_interest, message }` with
+service interest "Lawn Care Consultation" and the existing quote-on-request
+copy. Asked for beside other services, the whole quote goes to the office, the
+same as any other manual line. The lead is captured with zero totals and no
+self-book handoff. The website lead form and `/property-lookup` record a
+`top_dressing` or `dethatching` pick under the same label. An expired estimate with a
+line for either keeps its saved lines and price, and `/:token/extend` refuses to
+reopen it (the existing not-eligible answer). No new auth surface, no gate.
 
 Plugging is priced only from the area to plug (owner 2026-10-31: a blank area
 priced the whole lawn, so a 12,000 sq ft lawn at 12-inch spacing quoted about
@@ -7259,7 +7259,7 @@ dependency).
 token, public `Cache-Control`. Consumed by the Astro build and the admin blog
 UI; no PII).
 `/api/public/pricing-ranges` (read-only engine-derived per-service price
-ranges; `top_dressing` is no longer published (quote-only, owner 2026-10-29) — no auth, no token, public `Cache-Control`, no side effects, no PII.
+ranges — no auth, no token, public `Cache-Control`, no side effects, no PII.
 Ranges are computed from the live pricing engine (DB-authoritative
 pricing_config) so the published numbers cannot drift from admin-edited
 pricing; owner ruling 2026-08-06 approved publishing ranges for all
@@ -7515,7 +7515,7 @@ whole estimate appears only when every service carries it. The recurring plan
 terms (callbacks, money-back, no contract) are carried by residential pest,
 lawn, mosquito and tree & shrub (excluding palm injection / lethal bronzing and
 excluding one-time services whose copy pack sets `assurance: null`, such as
-one-time lawn, plugging, dethatching, top dressing, palm injection and area
+one-time lawn, plugging, palm injection and area
 add-ons); "satisfaction guaranteed" is also the rodent, palm injection,
 no-assurance one-time and commercial lanes' own term, so it may cover any
 estimate without termite or unclassifiable work. An estimate with termite work

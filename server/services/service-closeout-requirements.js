@@ -30,9 +30,7 @@ const EXPLICIT_KEY_APPLICATION_LOG = Object.freeze({
   rodent_bait_setup: true,
   rodent_general_one_time: false,
   rodent_guarantee: false,
-  dethatching: false,
   plugging: false,
-  top_dressing: false,
   tick_control: true,
   wildlife_trapping: false,
 });

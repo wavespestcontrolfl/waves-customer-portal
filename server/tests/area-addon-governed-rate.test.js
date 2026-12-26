@@ -141,6 +141,12 @@ describe('the schedule feed', () => {
     expect(own.has(VISIT)).toBe(false);
   });
 
+  test('the square feet the estimate sold ride the visit\'s own add-on; none sold, none sent', async () => {
+    const row = (id, area_addon_scope) => ({ id, service_key_snapshot: ARENA, area_addon_scope });
+    const own = await governed.areaAddOnFeed(fakeKnex(), new Map(), [row('sold', JSON.stringify({ areaSqFt: 1800, tierSqFt: 2000 })), row('none', { areaSqFt: null }), row('bare', null)]);
+    expect(['sold', 'none', 'bare'].map((id) => own.get(id).areaSqFt)).toEqual([1800, undefined, undefined]);
+  });
+
   test('no chemical add-on on any visit: no query at all, and nothing is added', async () => {
     const calls = [];
     const knex = (table) => { calls.push(table); return fakeKnex()(table); };

@@ -51,7 +51,7 @@
           "visit": 3,
           "month": "Mar",
           "primary": "Prodiamine 65 WDG split 2 ($3.51)\nLESCO 24-0-11 fert ($8.68)\nChelated AM + Micros ($1.40)",
-          "secondary": "Spot Celsius if breakthrough ($3.84)\n★ THATCH MEASUREMENT #1: 3-point probe, >0.75\" = dethatch upsell\nChinch scout baseline",
+          "secondary": "Spot Celsius if breakthrough ($3.84)\n★ THATCH MEASUREMENT #1: 3-point probe, >0.75\" = note it on the visit\nChinch scout baseline",
           "material_cost": "26.58",
           "labor_cost": "26.96",
           "tiers": {
@@ -172,7 +172,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app final @ 0.75 lb N/1K. Armada (FRAC 3+11) only on areas with large patch. ★ Thatch #2: if >0.75\" or +0.25\" since Mar → dethatch upsell.",
+          "notes": "N app final @ 0.75 lb N/1K. Armada (FRAC 3+11) only on areas with large patch. ★ Thatch #2: if >0.75\" or +0.25\" since Mar → note it on the visit.",
           "conditional_cost": "12.94"
         },
         {
@@ -267,7 +267,7 @@
           "visit": 3,
           "month": "Mar",
           "primary": "Prodiamine 65 WDG split 2 ($3.51)\nLESCO 24-0-11 fert ($8.68)\nPrimo Maxx PGR ($1.91)",
-          "secondary": "SpeedZone if broadleaf heavy ($5.95)\nPGR cycle 1 — ★ DOCUMENT growth response/clipping yield\n★ THATCH MEASUREMENT #1: 3-point probe, >0.75\" = dethatch upsell",
+          "secondary": "SpeedZone if broadleaf heavy ($5.95)\nPGR cycle 1 — ★ DOCUMENT growth response/clipping yield\n★ THATCH MEASUREMENT #1: 3-point probe, >0.75\" = note it on the visit",
           "material_cost": "33.03",
           "labor_cost": "26.96",
           "tiers": {
@@ -477,7 +477,7 @@
           "visit": 3,
           "month": "Mar",
           "primary": "Prodiamine 65 WDG split 2 ($3.51)\nLESCO 24-0-11 fert ($8.68)\nPrimo Maxx PGR CONSERVATIVE ($1.91)",
-          "secondary": "Celsius WG if broadleaf heavy ($3.84)\nLarge patch: fungicide window closing\n★ THATCH MEASUREMENT #1: 3-point, >0.5\" = dethatch\n★ Document PGR response — calibrate",
+          "secondary": "Celsius WG if broadleaf heavy ($3.84)\nLarge patch: fungicide window closing\n★ THATCH MEASUREMENT #1: 3-point, >0.5\" = note it on the visit\n★ Document PGR response — calibrate",
           "material_cost": "33.03",
           "labor_cost": "26.96",
           "tiers": {
@@ -589,7 +589,7 @@
           "visit": 10,
           "month": "Oct",
           "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\n★ Headway G SC PREVENTIVE (FRAC 11+3) ($17.16)\nChelated Iron Plus ($1.52)",
-          "secondary": "SpeedZone ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = dethatch",
+          "secondary": "SpeedZone ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = note it on the visit",
           "material_cost": "91.25",
           "labor_cost": "26.96",
           "tiers": {

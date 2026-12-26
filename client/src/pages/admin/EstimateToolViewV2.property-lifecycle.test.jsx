@@ -332,7 +332,7 @@ describe('one builder per quote', () => {
     const plan = { svcPest: true, pestFreq: '6', lawnFreq: '12', mosquitoProgram: 'seasonal9' };
     answer((url) => url.endsWith('/edit-source'), () => Promise.resolve(jsonResponse({
       ...SOURCE, billByInvoice: true, showOneTimeOption: true, inputs: {
-        ...SOURCE.inputs, ...plan, grassType: 'bahia', thatchProbe1Inches: '0.8', meshLinearFeet: '120', birdBoxQuantity: '4',
+        ...SOURCE.inputs, ...plan, grassType: 'bahia', meshLinearFeet: '120', birdBoxQuantity: '4',
         bedbugRooms: '3', foamPoints: '9', trapOnlyExtraCallbackCount: '2', exclWaive: 'YES', exclSealScope: 'whole_home',
         exclusionChecklist: ['soffit'], exclRoofStyle: 'barrel_tile', exclBarrelEaveFt: '40',
         rgTrappingCompleted: true, rgExclusionCompleted: true, rgNoActivityAfterFinalCheck: true,
@@ -351,7 +351,7 @@ describe('one builder per quote', () => {
     const saved = await generateAndSave();
     expect(saved).toMatchObject({ billByInvoice: false, showOneTimeOption: false });
     expect(saved.estimateData.inputs).toMatchObject({
-      ...plan, grassType: 'st_augustine', thatchProbe1Inches: '', meshLinearFeet: '', birdBoxQuantity: '1',
+      ...plan, grassType: 'st_augustine', meshLinearFeet: '', birdBoxQuantity: '1',
       bedbugRooms: '1', foamPoints: '5', trapOnlyExtraCallbackCount: '0', exclWaive: 'NO', exclSealScope: 'spot',
       exclusionChecklist: [], exclRoofStyle: '', exclBarrelEaveFt: '',
       rgTrappingCompleted: false, rgExclusionCompleted: false, rgNoActivityAfterFinalCheck: false,

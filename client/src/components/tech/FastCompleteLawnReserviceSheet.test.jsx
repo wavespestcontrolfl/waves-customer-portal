@@ -323,6 +323,13 @@ describe('application method and area', () => {
     });
   });
 
+  test('a lawn size taken from an estimate says so', async () => {
+    await openSheet(makeRequest({ context: { ...CONTEXT, lawnSqftEstimated: true } }));
+    fireEvent.click(tile('Celsius WG'));
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
+    expect(within(editorFor('Celsius WG')).getByText('lawn size (estimate)')).toBeTruthy();
+  });
+
   test('area prefills from what that product recorded last time, labeled, else from the lawn size, labeled', async () => {
     await openSheet();
     // Talak recorded 5200 sq ft last time.
