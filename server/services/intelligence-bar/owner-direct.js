@@ -285,7 +285,7 @@ const TRUSTED_READS = new Set([
   // pricing config the team wrote
   'get_waveguard_tiers', 'read_pricing_config',
   // control replies (server-authored metadata)
-  'offer_choices', 'find_admin_reads', 'discover_capabilities',
+  'offer_choices', 'make_chart', 'find_admin_reads', 'discover_capabilities',
 ]);
 
 const actionPolicy = require('./action-policy.json');

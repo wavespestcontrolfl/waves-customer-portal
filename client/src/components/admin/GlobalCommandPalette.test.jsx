@@ -819,6 +819,50 @@ describe('palette context casing (Codex #5573 r15)', () => {
   });
 });
 
+// A chart in the answer (server make_chart → payload `chart`). It belongs to that one reply: a newer question, New chat
+// or a reopened conversation never shows it again.
+describe('a chart in the answer', () => {
+  const chart = { spec: { sql: 'SELECT synthetic', chartType: 'bar', title: 'Leads by source', x: 'source', y: ['leads'], yFormat: 'count' },
+    rows: [{ source: 'Google', leads: 41 }, { source: 'Yelp', leads: 12 }], fields: ['source', 'leads'], more: false, prompt: 'Chart leads by source' };
+  const reply = (extra) => ok({ response: 'Chart: Leads by source', conversationHistory: [], threadsEnabled: false, ...extra });
+  const answered = async (extra) => {
+    await mount();
+    submit('Chart leads by source');
+    await waitFor(() => expect(queryResolvers).toHaveLength(1));
+    await act(async () => queryResolvers[0](reply(extra)));
+  };
+
+  it('stands alone when it is the whole answer, and goes with the next question', async () => {
+    await answered({ chart: { ...chart, alone: true }, toolActivity: [{ tool: 'make_chart', label: 'Make chart', status: 'done', round: 0 }] });
+    expect(await screen.findByText('Google leads with 41')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pin' })).toBeInTheDocument();
+    expect(screen.queryByText('Chart: Leads by source')).not.toBeInTheDocument();
+    expect(screen.queryByText('Execution details')).not.toBeInTheDocument();
+    submit('How many vans?');
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    await act(async () => queryResolvers[1](reply({ response: 'Two.' })));
+    expect(await screen.findByText('Two.')).toBeInTheDocument();
+    expect(screen.queryByText('Google leads with 41')).not.toBeInTheDocument();
+  });
+
+  it('sits under the words when there was more to say', async () => {
+    await answered({ response: 'The other thing is done.', chart: { ...chart, alone: false } });
+    expect(await screen.findByText('Google leads with 41')).toBeInTheDocument();
+    expect(screen.getByText('The other thing is done.')).toBeInTheDocument();
+  });
+
+  it('New chat drops it, and a saved answer without one shows its words', async () => {
+    await answered({ chart: { ...chart, alone: true } });
+    await screen.findByText('Google leads with 41');
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('Google leads with 41')).not.toBeInTheDocument();
+    submit('Chart leads by source');
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    await act(async () => queryResolvers[1](reply({})));
+    expect(await screen.findByText('Chart: Leads by source')).toBeInTheDocument();
+  });
+});
+
 // Tap-to-answer buttons (server offer_choices → payload `choices`, plain
 // strings). The gap: a "which value?" question could only be answered by voice
 // or typing, and dictation can mishear the number again. Credible regressions:

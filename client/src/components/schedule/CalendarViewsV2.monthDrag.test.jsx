@@ -25,7 +25,7 @@ vi.mock('./RescheduleConfirmModal', () => ({
   default: (props) => {
     modal.props = props;
     return props.open
-      ? <button type="button" onClick={() => props.onConfirm({ notificationType: 'none', scope: 'this_only' })}>Confirm move</button>
+      ? <button type="button" onClick={() => props.onConfirm({ notificationType: 'none', lockFields: { customerAskedTime: true }, scope: 'this_only' })}>Confirm move</button>
       : null;
   },
 }));
@@ -57,11 +57,14 @@ async function dragToJuly7(service) {
     over: { data: { current: { date: '2026-07-07' } } },
   }));
   expect(modal.props.open).toBe(true);
+  expect(modal.props.service).toEqual(service);
   const confirmDuration = modal.props.durationMinutes;
   fireEvent.click(screen.getByRole('button', { name: 'Confirm move' }));
   await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(true));
   const [, postOptions] = fetch.mock.calls.find(([, options]) => options?.method === 'POST');
-  return { body: JSON.parse(postOptions.body), confirmDuration };
+  const body = JSON.parse(postOptions.body);
+  expect(body.customerAskedTime).toBe(true);
+  return { body, confirmDuration };
 }
 
 const base = {

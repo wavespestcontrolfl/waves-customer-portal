@@ -147,7 +147,11 @@ open slots, and `offer_choices` (`choice-tools.js`: tap-to-answer buttons for
 a "which value?" question, returned as `choices` (plain strings) on `/query`;
 display only, a tap sends exactly the button text as ordinary operator text
 and never confirms a write), and `check_address` (`address-tools.js`: Google
-address check, read only; run before any address write so no ZIP is guessed). The platform list loads all of them; the legacy list loads the
+address check, read only; run before any address write so no ZIP is guessed), and `make_chart` (`chart-tools.js`:
+a chart in the answer, only for a person whose `dashboard-ai-charts` feature is
+on, so `actionScope.charts` offers it per question; the rows go to the screen as
+`chart` on `/query` and never to the model, and the screen writes the headline
+from them in `components/dashboard/asked-chart.js`). The platform list loads all of them; the legacy list loads the
 ones its modules execute (property writes are registry-only). Writes keep
 their UI-confirm card. A full-access login also reaches the rest through the
 API's tool search (see the full-access exception above).

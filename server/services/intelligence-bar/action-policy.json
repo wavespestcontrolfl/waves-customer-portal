@@ -1705,6 +1705,14 @@
     "scope": "none",
     "say_aloud": true
   },
+  "make_chart": {
+    "module": "chart-tools.js",
+    "domain": "dashboard",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
   "optimize_all_routes": {
     "module": "schedule-tools.js",
     "domain": "schedule",

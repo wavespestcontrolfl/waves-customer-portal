@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ActionFeedback, Card, CardBody, UiSurface } from "../../components/ui";
 import { lazyPanel } from "../../components/LazyPanel";
 import useIsMobile from "../../hooks/useIsMobile";
-import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import useDashboardData from "./dashboard/useDashboardData";
 import { isForbiddenError, isRateLimitError } from "../../utils/admin-fetch";
 import { LayoutDashboard } from "lucide-react";
@@ -16,7 +15,6 @@ import DashboardJumpNav from "./dashboard/DashboardJumpNav";
 import KeyNumbers from "./dashboard/KeyNumbers";
 import TodaySection from "./dashboard/sections/TodaySection";
 
-const AiChartsPanel = lazyPanel(() => import("../../components/dashboard/AiChartsPanel"));
 const GrowthSection = lazyPanel(() => import("./dashboard/sections/GrowthSection"));
 const ProfitSection = lazyPanel(() => import("./dashboard/sections/ProfitSection"));
 const RetentionSection = lazyPanel(() => import("./dashboard/sections/RetentionSection"));
@@ -90,7 +88,6 @@ export default function DashboardPage() {
 
 // The Business view: its three cards, then every section the dashboard had before Key numbers.
 function DashboardPageV2({ isMobile, mobileTab }) {
-  const aiChartsEnabled = useFeatureFlag("dashboard-ai-charts");
   const [, setSearchParams] = useSearchParams();
   const [period, setPeriod] = useState("mtd");
   // Custom lookback: a START date through today, driving Core KPIs + attribution
@@ -199,18 +196,6 @@ function DashboardPageV2({ isMobile, mobileTab }) {
         <TodaySection today={today}
           buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics} compare={compare}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
-      )}
-
-      {/* AI chart builder — describe a metric, the AI builds + pins it. Gated off
-          by default; the model only proposes SQL, the server sandboxes it. On
-          mobile it stays mounted but hidden outside Today, so a section switch
-          keeps the prompt, the preview and a request still in flight. */}
-      {aiChartsEnabled && (
-        <div className="mb-5" hidden={!sectionVisible("today")}>
-          <Suspense fallback={null}>
-            <AiChartsPanel active={sectionVisible("today")} />
-          </Suspense>
-        </div>
       )}
 
       {hasMetricErrors && !rateLimited && (

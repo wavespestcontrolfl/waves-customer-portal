@@ -250,11 +250,11 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
       active: { data: { current: { service } } },
       over: { data: { current: { date: '2026-11-03', slotMin: 600 } } },
     }));
-    expect(modal.props.pickTimes).toBe(true);
+    expect(modal.props).toMatchObject({ pickTimes: true, service: { id: service.id } });
     await act(async () => {
-      await modal.props.onConfirm({ notificationType: 'none', scope: 'this_only', target: { date: '2026-11-04', window: '13:00-14:00' } });
+      await modal.props.onConfirm({ notificationType: 'none', lockFields: { customerAskedTime: true }, scope: 'this_only', target: { date: '2026-11-04', window: '13:00-14:00' } });
     });
-    expect(posts).toEqual([expect.objectContaining({ newDate: '2026-11-04', newWindow: '13:00-14:00' })]);
+    expect(posts).toEqual([expect.objectContaining({ newDate: '2026-11-04', newWindow: '13:00-14:00', customerAskedTime: true })]);
     expect(screen.getByRole('status')).toHaveTextContent('Moved. Could not refresh the schedule.');
     // The visit sits at the tapped time on Wednesday: not at the drop, not back on Monday.
     const column = (label) => screen.getByText(new RegExp(`^${label} `)).closest('.flex-1.relative');
