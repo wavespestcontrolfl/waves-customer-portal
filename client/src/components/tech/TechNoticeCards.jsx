@@ -244,13 +244,16 @@ const ownMinutes = (truck) => (truck?.minutes && truck.minutes < 1000 && !truck.
 const visitStep = (a, visit, truck) => (truck?.seen === false ? { ...a.open(visit), variant: 'secondary' } : a.finish(visit, ownMinutes(truck)));
 
 // The evening reminder. A visit started on an earlier day has its own row or card on a technician's page, so it is only
-// counted here. An admin's page has no such rows (`earlierOnPage` false), so there Show lists them.
+// counted here. An admin's page has no such rows (`earlierOnPage` false), so there they follow today's, newest first.
+const EARLIER_FIRST = 5;
 function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
-  const [showEarlier, setShowEarlier] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const { visit_ids: today = [], carryover_ids: earlier = [] } = n.payload;
   const left = (n.visits || []).filter((v) => v.status !== 'completed');
   const listedBelow = (v) => !today.includes(v.id) && ['en_route', 'on_site'].includes(v.status);
-  const rows = left.filter((v) => showEarlier || !listedBelow(v));
+  const older = left.filter(listedBelow).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const shown = tools.earlierOnPage ? 0 : showAll ? older.length : EARLIER_FIRST;
+  const rows = [...left.filter((v) => !listedBelow(v)), ...older.slice(0, shown)];
   const below = left.length - rows.length;
   const truck = n.payload.truck || {};
   const named = today.length + earlier.length > 0;
@@ -265,8 +268,8 @@ function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
       {below > 0 && tools.earlierOnPage && <p>{`${below} from earlier days, listed on this page.`}</p>}
       {below > 0 && !tools.earlierOnPage && (
         <div className="tf-notice-visit">
-          <p>{`${below} from earlier days`}</p>
-          <NoticeButtons label="earlier days" actions={[{ key: 'earlier', label: 'Show', variant: 'secondary', run: () => setShowEarlier(true) }]} busy={busy} />
+          <p>{`${below} more from earlier days`}</p>
+          <NoticeButtons label="earlier days" actions={[{ key: 'earlier', label: 'More', variant: 'secondary', run: () => setShowAll(true) }]} busy={busy} />
         </div>
       )}
       {named && !left.length && <p>Nothing left to finish here.</p>}

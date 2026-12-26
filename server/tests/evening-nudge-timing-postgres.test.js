@@ -205,10 +205,10 @@ describeDb('when the evening reminder may go out', () => {
       expect(card.payload.truck[visit].shared).toBeUndefined();
       expect(card.payload.clock_out).toBeUndefined();
 
-      // Another visit of the same customer that day: the truck's time is not this visit's alone.
+      // Another visit of the same customer whose time is read from this day, though it is dated earlier: shared.
       const { customer_id: customer } = await db('scheduled_services').where({ id: visit }).first('customer_id');
       const other = await makeVisit(tech);
-      await db('scheduled_services').where({ id: other }).update({ customer_id: customer, status: 'completed' });
+      await db('scheduled_services').where({ id: other }).update({ customer_id: customer, status: 'completed', scheduled_date: '2026-11-01', arrived_at: at('14:12') });
       await db('tech_notifications').where({ technician_id: tech.id }).del();
       await runTechOpenVisitNudge({ now: at('19:14') });
       expect((await feed())[0].payload.truck[visit]).toMatchObject({ minutes: 25, shared: true });

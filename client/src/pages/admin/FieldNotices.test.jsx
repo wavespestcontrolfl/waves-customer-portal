@@ -248,15 +248,17 @@ it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the c
   delete Element.prototype.scrollIntoView;
 });
 
-it("an admin's evening card can show the visits left open on earlier days, which their page lists nowhere else", async () => {
+it("an admin's evening card lists the visits left open on earlier days, newest first, with More for a long list", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n8", type: "tech_open_visit_nudge", message: "Open", created_at: new Date().toISOString(),
-    payload: { visit_ids: ["visit-9"], carryover_ids: ["visit-7"] }, visits: [VISIT, { ...VISIT, id: "visit-7", date: "2026-12-01", status: "on_site", customerName: "Riley Example" }] }] };
+    payload: { visit_ids: ["visit-9"], carryover_ids: [1, 2, 3, 4, 5, 6, 7].map((d) => `old-${d}`) },
+    visits: [VISIT, ...[1, 2, 3, 4, 5, 6, 7].map((d) => ({ ...VISIT, id: `old-${d}`, date: `2026-12-0${d}`, status: "on_site", customerName: `Riley ${d}` }))] }] };
   Element.prototype.scrollIntoView = vi.fn();
   show({}, "/admin/dispatch?tab=schedule&notices=1", AlertCards);
-  expect(await screen.findByText("1 from earlier days")).toBeInTheDocument();
-  expect(screen.queryByText("Riley Example")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show" }));
-  expect(screen.getByText("Riley Example")).toBeInTheDocument();
-  expect(screen.queryByText("1 from earlier days")).toBeNull();
+  expect(await screen.findByText("2 more from earlier days")).toBeInTheDocument();
+  const names = () => screen.getAllByText(/^Riley \d$/).map((el) => el.textContent);
+  expect(names()).toEqual(["Riley 7", "Riley 6", "Riley 5", "Riley 4", "Riley 3"]);
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(names()).toHaveLength(7);
+  expect(screen.queryByText(/more from earlier days/)).toBeNull();
   delete Element.prototype.scrollIntoView;
 });
