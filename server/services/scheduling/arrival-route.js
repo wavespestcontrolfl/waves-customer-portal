@@ -512,10 +512,14 @@ function buildPlacementTarget(context, windowStart, windowEnd, durationMinutes) 
   // Capacity mode plans the placed visit at the owner table too (owner
   // 2026-10-30) — unless the caller turned planning minutes off for the whole
   // call (the night arrival search) or the table does not apply (null).
+  // At the day, hour and technician it is already booked for, the services inside it are left out (owner 2026-12-26): their added
+  // minutes never turn a customer's own time into a conflict.
+  const target = staffPlacement(context, false, context.date, context.target?.technician_id, windowStart) === 'saved'
+    ? { ...context.target, property_sizing: { ...context.target.property_sizing, addOnVisits: [] } } : context.target;
   const planned = context.planningMinutes === false ? null
-    : placedVisitMinutes(context.target, allowance, { preserveCapacity: context.preserveCapacity });
+    : placedVisitMinutes(target, allowance, { preserveCapacity: context.preserveCapacity });
   return {
-    ...context.target, window_start: windowStart, window_end: windowEnd,
+    ...target, window_start: windowStart, window_end: windowEnd,
     raw_estimate_minutes: (Number(context.target?.estimated_duration_minutes) || 0) + siblingWork,
     // A planned visit reads the table through workDuration like every other
     // stop (a window span is a promise, never work); preserveCapacity rides

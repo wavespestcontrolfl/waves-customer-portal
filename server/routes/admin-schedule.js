@@ -25240,6 +25240,7 @@ async function assertGuardInputsFresh(trx, dateStr, technicianId, snapshot) {
     select: ['scheduled_services.id', ...ROUTE_WRITE_GUARD_COLUMNS.map((c) => `scheduled_services.${c}`),
       ...CUSTOMER_PREMISE_ALIASES, ...guardedCoordSelects(trx)],
   }).forUpdate('scheduled_services');
+  await require('../services/property-sizing-sync').attachAddOnVisits(trx, fresh);
   const changed = fresh.length !== snapshot.size
     || fresh.some((row) => routeWriteGuardSignature(row) !== snapshot.get(row.id));
   if (changed) throw Object.assign(new Error('schedule changed while optimizing'), { code: 'STALE_OPTIMIZE' });
@@ -25291,7 +25292,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone from customer city/zip if not already set
     for (const svc of services) {
@@ -25500,7 +25501,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone
     for (const svc of services) {
