@@ -3,8 +3,8 @@ import DiagnoseSheet from "../protocols/DiagnoseSheet";
 import IdentifySheet from "../protocols/IdentifySheet";
 import { ActionFeedback, Button, UiSurface } from "../ui";
 import { LawnFor } from "./LawnMixSheet";
+import { colorsFrom } from "./MixParts";
 import { SeenFor } from "./SeenProducts";
-import { colorsFrom } from "./TreeShrubMixSheet";
 
 /** The visit's own panel is at 1000. */
 export const OVER_VISIT = 1100;

@@ -5,11 +5,10 @@ import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
 import useHomeFeetSave from "../../hooks/useHomeFeetSave";
 import { adminFetch } from "../../utils/admin-fetch";
-import { RateSlider } from "./MixParts";
+import { MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import { IfSeenRow, SeenList } from "./SeenProducts";
-import { MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
 const SPOT_TANKS = [1, 4];
 

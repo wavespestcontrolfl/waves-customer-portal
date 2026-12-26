@@ -4,13 +4,12 @@ import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText }
 import { byProblem, forFindings, instructionsOf, needsWettingAgent, preventionsIn } from "../../lib/lawn-problems";
 import { ChevronDown } from "lucide-react";
 import { fieldName } from "../../lib/field-names";
-import { Instructions, ProblemRow, RateSlider } from "./MixParts";
+import { Instructions, MUTED, ProblemRow, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import useVisitRate, { VisitRatesContext } from "./useVisitRate";
 import useYearUse from "./useYearUse";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
 import { IfSeenRow } from "./SeenProducts";
-import { MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
 // product's name opens its sheet (tick, limits, label, stock); `children` are the cards of a stop with no plan amounts.
