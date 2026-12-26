@@ -5698,7 +5698,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const stationPhotos = await require('../station-map-photo').photosByProgram(stationRows);
   const stationMapOf = (shows) => buildStationMapReportContext({
     stationRows,
-    checkRows: stationCheckRows,
+    checkRows: joined.stationChecksFor(stationCheckRows, shows),
     satelliteMap, photos: stationPhotos, installed: [typedSnapshot, ...companionSnapshots].some((snapshot) => shows(snapshot?.type) && snapshot?.installed === true),
     imageContext: { center: mapCenter, zoom: Number(geometryRow?.zoom) || 20, width: 640, height: 340 },
     typedTypes: [typedSnapshot?.type, ...companionReports.map((companion) => companion.type)].filter((type) => type && shows(type)),

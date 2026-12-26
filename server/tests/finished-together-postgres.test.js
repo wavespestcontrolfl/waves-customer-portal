@@ -415,6 +415,11 @@ postgres('a bait station visit finished with the pest visit', () => {
         const report = await reportOf(f.pestId);
         const facts = (map) => [map.program, (map.summary || map.checkSummary).activity, (map.summary || map.checkSummary).serviced, (map.summary || map.checkSummary).installed === true];
         expect([report.stationMap, ...report.extraStationMaps].map(facts)).toEqual([['termite', 0, 1, false], ['rodent', 1, 0, true]]);
+        // One visit's checks never saved: its stations still show, as not checked.
+        await mockPg('termite_station_checks').where({ station_id: termite.id }).del();
+        const unsaved = await reportOf(f.pestId);
+        expect([unsaved.stationMap, ...unsaved.extraStationMaps].map(({ reason }) => reason)).not.toContain('no_stations');
+        expect((unsaved.extraStationMaps[0].summary || unsaved.extraStationMaps[0].checkSummary).activity).toBe(1);
       } finally {
         delete process.env.SERVICE_REPORT_STATION_MAP_ENABLED;
         await mockPg('termite_stations').where({ customer_id: f.customerId }).del();

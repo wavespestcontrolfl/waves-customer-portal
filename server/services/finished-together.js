@@ -126,6 +126,9 @@ async function reportSections(service, serviceData, conn) {
     companions: [...own, ...joined.map(({ snapshot }) => snapshot)].filter((snapshot) => snapshot && typeof snapshot === 'object' && snapshot.type),
     serviceNames: joined.map(({ serviceName }) => serviceName),
     stationChecks: joined.length ? (query) => query.whereIn('service_record_id', [...rows.keys()]) : { service_record_id: service.id },
+    // With two joined, each map reads its own visit's checks: a visit that saved none must read as not checked.
+    stationChecksFor: (checks, shows) => (joined.length > 1
+      ? checks.filter((check) => joined.some(({ row, snapshot }) => row.id === check.service_record_id && shows(snapshot.type))) : checks),
     extraMapTypes: joined.slice(1).map(({ snapshot }) => snapshot.type),
     productRows: joined.length ? (query) => query.whereIn('service_record_id', [service.id, ...rows.keys()]) : { service_record_id: service.id },
     productFacts: frozenProductFacts(service.report_identity_snapshot, ...joined.map(({ row }) => readReportIdentitySnapshot(row))),
