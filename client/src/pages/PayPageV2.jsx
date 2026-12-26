@@ -1027,9 +1027,11 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
       // stopped elsewhere), `combined: null` clears the parent's breakdown
       // so the summary and "Pay securely" header stop showing a total
       // Stripe no longer charges. Absent key = older server, leave as-is.
-      if (Object.prototype.hasOwnProperty.call(data, 'combined')) {
-        onCombinedUpdate?.(data.combined || null);
-      }
+      // The base goes with it, so the amount in the page heading follows too.
+      onCombinedUpdate?.({
+        baseAmount: data.base,
+        ...(Object.prototype.hasOwnProperty.call(data, 'combined') ? { combined: data.combined || null } : {}),
+      });
       return { ok: true, replaced: false, superseded: false };
     } catch (err) {
       setAmountSyncError(true);
@@ -2554,8 +2556,8 @@ function PayPageV2Inner({ token }) {
   // /update-amount's authoritative combined verdict (codex r8 P1): null
   // clears the itemized breakdown so the invoice summary and header total
   // match what Stripe now charges (e.g. the kill switch flipped mid-session).
-  const handleCombinedUpdate = useCallback((combined) => {
-    setStripeSetup((prev) => (prev ? { ...prev, combined: combined || null } : prev));
+  const handleCombinedUpdate = useCallback((update) => {
+    setStripeSetup((prev) => (prev ? { ...prev, ...update, baseAmount: update.baseAmount ?? prev.baseAmount } : prev));
   }, []);
 
   const handlePaymentSuccess = async (paymentIntent, methodCategory = null) => {
