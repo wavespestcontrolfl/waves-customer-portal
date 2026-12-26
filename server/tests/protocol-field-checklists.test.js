@@ -204,15 +204,15 @@ describe('protocol-field-checklists', () => {
     expect(pdfFilenameForService(sopDetail)).toMatch(/^waves-sop-mosquito-barrier-visit-1-/);
 
     const checklistPdfText = await capturePdfText(checklistDetail);
-    expect(checklistPdfText).toContain('FIELD CHECKLIST  /  REV');
+    expect(checklistPdfText).toContain('Field checklist  /  Rev');
     expect(checklistPdfText).toContain('Check the booked scope before starting.');
     expect(checklistPdfText).toContain('Scope & limits');
-    expect(checklistPdfText).not.toContain('FIELD SOP  /  REV');
+    expect(checklistPdfText).not.toContain('Field SOP  /  Rev');
     expect(checklistPdfText).not.toContain('Product documents');
 
     const sopPdfText = await capturePdfText(sopDetail);
-    expect(sopPdfText).toContain('FIELD SOP  /  REV');
-    expect(sopPdfText).not.toContain('FIELD CHECKLIST  /  REV');
+    expect(sopPdfText).toContain('Field SOP  /  Rev');
+    expect(sopPdfText).not.toContain('Field checklist  /  Rev');
   }, 30000);
 
   test('route serves checklist PDF by ID and rejects wrong stage or general_appointment with 404', async () => {

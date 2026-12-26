@@ -248,11 +248,11 @@ describe('groupInvoiceLinesByProperty (documents)', () => {
       expect(addPage).toHaveBeenCalled();
       // Table and totals content only (the page header/footer chrome is drawn in the margins on purpose).
       const content = written.mock.calls.filter((args) => typeof args[2] === 'number'
-        && /^(Service \d+|Multi-Home Discount|.* subtotal$|1842 Palm|410 Bayshore|SUBTOTAL|Subtotal|TOTAL|Discount)/.test(String(args[0])));
+        && /^(Service \d+|Multi-Home Discount|.* subtotal$|1842 Palm|410 Bayshore|SUBTOTAL|Subtotal|Total|Discount)/.test(String(args[0])));
       expect(content.length).toBeGreaterThan(20); // 10 lines + 10 discounts + headings, subtotals, totals
       const outside = content.filter((args) => args[2] < 40 || args[2] > 752).map((args) => `${String(args[0]).slice(0, 30)}@${args[2]}`);
       expect(outside).toEqual([]);
-      expect(content.some((args) => String(args[0]) === 'TOTAL')).toBe(true);
+      expect(content.some((args) => String(args[0]) === 'Total')).toBe(true);
     } finally { written.mockRestore(); addPage.mockRestore(); }
   });
 

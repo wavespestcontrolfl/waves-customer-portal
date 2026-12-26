@@ -54,14 +54,14 @@ function isStatementOverdue(statement, now = new Date()) {
 function headerBar(doc, statusLabel, statusColor) {
   drawFieldMasthead(doc, {
     title: 'Account Statement',
-    eyebrow: 'Billing document',
-    statusLabel: statusLabel ? statusLabel.toUpperCase() : '',
+    eyebrow: '',
+    statusLabel,
     statusColor,
   });
 }
 
 function sectionLabel(doc, label, x, y) {
-  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text(label.toUpperCase(), x, y, { characterSpacing: 1.2 });
+  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text(label, x, y);
   return y + 14;
 }
 
@@ -117,11 +117,11 @@ const COL_W = { date: 68, service: 148, property: 132, invoice: 84, amount: 80 }
 
 function tableHeader(doc, y) {
   doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED);
-  doc.text('DATE', COL.date, y, { characterSpacing: 0.8 });
-  doc.text('SERVICE', COL.service, y, { characterSpacing: 0.8 });
-  doc.text('PROPERTY', COL.property, y, { characterSpacing: 0.8 });
-  doc.text('INVOICE', COL.invoice, y, { characterSpacing: 0.8 });
-  doc.text('AMOUNT', COL.amount, y, { width: COL_W.amount, align: 'right', characterSpacing: 0.8 });
+  doc.text('Date', COL.date, y);
+  doc.text('Service', COL.service, y);
+  doc.text('Property', COL.property, y);
+  doc.text('Invoice', COL.invoice, y);
+  doc.text('Amount', COL.amount, y, { width: COL_W.amount, align: 'right' });
   y += 13;
   doc.moveTo(40, y).lineTo(PAGE_W - 40, y).lineWidth(0.75).strokeColor(RULE).stroke();
   return y + 8;
