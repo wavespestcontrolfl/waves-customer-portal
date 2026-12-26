@@ -2,7 +2,7 @@
  * The charts of the Dashboard tab in Quotes (owner 2026-12-25), all for one period of Eastern days. Read-only.
  * The date each one goes by:
  *   won and lost: the day the estimate was accepted, was declined or ran out;
- *   first contact: the day of each request;
+ *   speed: the day each person first asked, counting from the day the count started (speed-to-lead.js);
  *   the steps: the day the person first asked, however many times they ask;
  *   lost reasons: for an estimate the day it was lost, for a person who never had one the day they first asked
  *     (a lead does not keep the day it was lost);
@@ -17,13 +17,7 @@ const { scopeToProspects } = require('./lead-statuses');
 const { bookedWinSql, dispositionFromDeclineReason } = require('./estimate-disposition');
 const { lossesAndServiceWins } = require('./estimate-winloss');
 const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
-
-function median(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-}
+const { judge, sinceStart, speedSummary, stillWaiting, usualWait } = require('./speed-to-lead');
 
 // Every request up to the end of the window, each with how far its estimate got. The earlier ones tell who asked before.
 function requests({ before }) {
@@ -33,8 +27,8 @@ function requests({ before }) {
     .whereNotIn(db.raw("LOWER(COALESCE(leads.first_name, '') || ' ' || COALESCE(leads.last_name, ''))"), INTERNAL_TEST_CUSTOMERS)
     .orderBy('leads.first_contact_at')
     .select(
-      'leads.phone', 'leads.email', 'leads.customer_id',
-      'leads.first_contact_at', 'leads.response_time_minutes', 'leads.status', 'leads.lost_reason', 'leads.estimate_id',
+      'leads.id', 'leads.phone', 'leads.email', 'leads.customer_id', 'leads.twilio_call_sid',
+      'leads.first_contact_at', 'leads.status', 'leads.lost_reason', 'leads.estimate_id',
       db.raw(`${sentAtSql('e')} IS NOT NULL as was_sent`), db.raw(`${countableViewAtSql('e')} IS NOT NULL as was_opened`),
       db.raw(`(e.status = 'accepted' OR ${bookedWinSql('e')}) as estimate_won`),
     );
@@ -49,14 +43,14 @@ function peopleWhoAsked(leads, { from }) {
     .filter(([first]) => since(from)(first));
 }
 
-function speedToLead(leads, { buckets }) {
-  const minutes = buckets.map(() => []);
-  for (const lead of leads) {
-    if (lead.response_time_minutes == null) continue;
-    const day = etDateString(new Date(lead.first_contact_at));
-    minutes[buckets.findIndex(({ end }) => day <= end)].push(lead.response_time_minutes);
+// The usual wait of the people who first asked in each bucket.
+function waitByBucket(answers, { buckets }) {
+  const inBucket = buckets.map(() => []);
+  for (const answer of answers) {
+    const day = etDateString(new Date(answer.askedAt));
+    inBucket[buckets.findIndex(({ end }) => day <= end)].push(answer);
   }
-  return minutes.map((list) => ({ minutes: median(list), leads: list.length }));
+  return inBucket.map((list) => ({ minutes: usualWait(list), people: list.length }));
 }
 
 // How far each person got, by whichever of their requests got furthest. Someone further along has passed every step before, so a step never holds more people than
@@ -65,7 +59,7 @@ const STEPS = [
   ['won', (lead) => lead.status === 'won' || lead.estimate_won],
   ['opened', (lead) => lead.was_opened || lead.status === 'estimate_viewed'],
   ['sent', (lead) => lead.was_sent || lead.status === 'estimate_sent'],
-  ['contacted', (lead) => lead.response_time_minutes != null || lead.status === 'contacted'],
+  ['contacted', (lead) => lead.answered],
   ['asked', () => true],
 ];
 function peopleSteps(people) {
@@ -132,11 +126,16 @@ async function quoteCharts(period, now = new Date()) {
     requests(window), decidedByBucket(window),
     lossesAndServiceWins({ from: window.from, before: window.before, narrow: (query) => notInternalTest(query, 'estimates') }),
   ]);
-  const speed = speedToLead(leads.filter(since(window.from)), window);
-  const people = peopleWhoAsked(leads, window);
+  const asked = leads.filter(since(window.from));
+  const [everyone, counted, waiting] = await Promise.all([judge(asked), judge(sinceStart(asked)), stillWaiting({ now })]);
+  const speed = waitByBucket(counted, window);
+  const answered = new Set(everyone.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
+  const people = peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);
   return {
     period, unit: window.unit, unfinished: window.unfinished,
     buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...decided[i], speed: speed[i] })),
+    speed: await speedSummary(counted, { now }),
+    waiting,
     steps: peopleSteps(people),
     lostReasons: lostReasons(losses, people),
     services: byServiceLine.map(({ key, label, won, total, winRatePct }) => ({ key, label, won, total, winRatePct })),

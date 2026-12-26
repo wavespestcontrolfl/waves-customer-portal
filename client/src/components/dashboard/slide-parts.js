@@ -7,7 +7,7 @@ export const ENOUGH = 10; // fewer than this cannot name a winner
 export const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 export const row = (key, label, amount, color = CHART_BAR, value = `${amount}`) => ({ key, label, amount, color, value });
 
-const day = (date, options) => formatETDateOnly(date, { month: "short", day: "numeric", ...options });
+export const day = (date, options) => formatETDateOnly(date, { month: "short", day: "numeric", ...options });
 function weekName({ start, end }) {
   if (start === end) return day(start);
   return `${day(start)} to ${start.slice(0, 7) === end.slice(0, 7) ? Number(end.slice(8)) : day(end)}`;
