@@ -96,7 +96,7 @@ afterEach(() => {
 
 async function openSheet(request) {
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
 }
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
 const prepareCalls = () => requests.filter((r) => r.path.endsWith('/lawn-fast/prepare-recommendations'));

@@ -51,6 +51,22 @@ export function mixesOf(rows) {
   return [...mixes.values()];
 }
 
+/** The gallons the whole lawn takes at the mix's own carrier rate, to a tenth; null with no carrier or lawn size on file, or above MAX_GALLONS. */
+function lawnGallons(mix, lawnSqft) {
+  const carrier = mix.map((row) => Number(row.plannedCarrierGalPer1000)).find((gallons) => gallons > 0);
+  const gallons = Math.round((carrier * lawnSqft) / 100) / 10;
+  return gallons > 0 && gallons <= MAX_GALLONS ? gallons : null;
+}
+
+/** Each mix nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26). What the technician picks or types stands. */
+export function withLawnGallons(rows, lawnSqft) {
+  const unset = (row) => row.weedGroup && !row.gallonsOther && !gallonsOf(row);
+  return rows.map((row) => {
+    const gallons = unset(row) ? lawnGallons(rows.filter((other) => other.weedGroup === row.weedGroup), lawnSqft) : null;
+    return gallons ? { ...row, sprayedGallons: gallons } : row;
+  });
+}
+
 function perGallon(row) {
   const surfactant = surfactantSpotPlan(row);
   if (surfactant) return { amount: surfactant.flOzPerGal, unit: 'fl_oz', rate: { rate: surfactant.flOzPerGal, unit: 'fl_oz/gal' } };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { GALLON_CHOICES, gallonsDose, gallonsOf, mixKeyOf, mixesOf, resultLine } from './lawn-weed-gallons';
+import { GALLON_CHOICES, gallonsDose, gallonsOf, mixKeyOf, mixesOf, resultLine, withLawnGallons } from './lawn-weed-gallons';
 
 // The program's staged rows: ounces per 1,000 sq ft and the month's water, 2 gallons per 1,000 in the cool months, 1 in the warm ones.
 const celsius = (carrier) => ({ productId: 'c', name: 'Celsius WG', dimension: 'weight', plannedRatePer1000: 0.085, plannedRateUnit: 'oz', plannedCarrierGalPer1000: carrier });
@@ -7,6 +7,29 @@ const certainty = { productId: 't', name: 'Certainty Turf Herbicide', dimension:
 const blindside = { productId: 'b', name: 'Blindside', dimension: 'weight', plannedRatePer1000: 0.149, plannedRateUnit: 'oz', plannedCarrierGalPer1000: 1 };
 const surfactant = (carrier) => ({ productId: 's', name: 'Nonionic Surfactant', dimension: 'liquid', plannedConcentrationPct: 0.25, plannedCarrierGalPer1000: carrier });
 const grams = (row, sprayedGallons) => gallonsDose({ ...row, sprayedGallons })?.amount;
+
+describe('withLawnGallons: a mix nobody set gallons for takes what the whole lawn takes', () => {
+  const mix = (extra = {}) => [celsius(2), surfactant(2)].map((row) => ({ ...row, weedGroup: 'g', ...extra }));
+  const gallons = (rows, sqft) => withLawnGallons(rows, sqft).map((row) => row.sprayedGallons);
+
+  test('the lawn size times the carrier, to a tenth, on every product of the mix', () => {
+    expect(gallons(mix(), 6100)).toEqual([12.2, 12.2]);
+    // 12.2 gallons of a 2 gallon per 1,000 mix is the program rate on 6,100 sq ft.
+    expect(grams(celsius(2), 12.2)).toBeCloseTo(0.085 * 28.3495 * 6.1, 1);
+  });
+
+  test('gallons the technician set stand, and so does an "Other" box left empty', () => {
+    expect(gallons(mix({ sprayedGallons: 1 }), 6100)).toEqual([1, 1]);
+    expect(gallons(mix({ gallonsOther: true, sprayedGallons: '' }), 6100)).toEqual(['', '']);
+  });
+
+  test('nothing is guessed: no lawn size, no carrier rate, more than the box takes, or a row outside a mix', () => {
+    expect(gallons(mix(), null)).toEqual([undefined, undefined]);
+    expect(gallons(mix().map((row) => ({ ...row, plannedCarrierGalPer1000: null })), 6100)).toEqual([undefined, undefined]);
+    expect(gallons(mix(), 30000)).toEqual([undefined, undefined]);
+    expect(gallons([celsius(2)], 6100)).toEqual([undefined]);
+  });
+});
 
 describe('gallonsDose: gallons / carrier x rate per 1,000', () => {
   // [gallons, Celsius g at 2 gal, Celsius g at 1 gal, Certainty g at 2 gal, Blindside g at 1 gal, surfactant fl oz]

@@ -1018,7 +1018,8 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-cs-contact-actions.u-mobile-slider.u-mobile-slider > span:not(:first-child) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A picked tip or blog sits on the light blue fill here, so its wording and its × take the button's own text color. */
 .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: inherit; }
-.admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--waves-ocean); }
+.admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove,
+.admin-shell-v2 .tech-lawn-sheet .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--waves-ocean); }
 html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--tech-selected-fg); }
 @media (min-width: 768px) {
   .admin-shell-v2 .waves-cs-contact-actions { flex-wrap: wrap; }
@@ -1050,6 +1051,7 @@ html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-picked > .ui-actio
   font-weight: 600;
 }
 /* Visit actions use gold. Choice chips retain their blue pressed states. */
+html.admin-app[data-admin-theme="dark"] .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-action[aria-pressed="true"] { background: var(--waves-ocean); border-color: var(--waves-ocean); color: #111315; }
 .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-outline:not([aria-pressed]),
 .admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action {
   border: 1px solid var(--waves-gold-border);

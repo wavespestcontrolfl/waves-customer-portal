@@ -117,7 +117,7 @@ export function planFileReads(files, { held = [], inFlight = 0, inFlightForShot 
   const shotRoom = shot ? Math.max(0, maxFor(shot) - held.filter((photo) => photo.zone === shot).length - inFlightForShot) : Infinity;
   const allowed = Math.min(capacity, shotRoom);
   const reason = shotRoom < capacity
-    ? `was not read: ${shotLabel(shot)} takes ${maxFor(shot) === 1 ? "one photo" : `${maxFor(shot)} photos`} and has room for ${shotRoom}. Use "Add turf photos" for the rest.`
+    ? `was not read: ${shotLabel(shot)} takes ${maxFor(shot) === 1 ? "one photo" : `${maxFor(shot)} photos`} and has room for ${shotRoom}.`
     : `was not read: a visit holds up to ${cap} photos and ${cap - capacity} are added or being read. Remove one first.`;
   return {
     toRead: files.slice(0, allowed),

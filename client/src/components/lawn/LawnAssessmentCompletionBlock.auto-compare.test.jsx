@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LawnAssessmentCompletionBlock from "./LawnAssessmentCompletionBlock";
 
 vi.mock("../../lib/photo-exif", () => ({ extractPhotoExif: vi.fn(async () => null) }));
@@ -63,7 +63,8 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
       });
     });
 
-    render(<LawnAssessmentCompletionBlock compact service={SERVICE} request={request} />);
+    const ref = React.createRef();
+    render(<LawnAssessmentCompletionBlock ref={ref} compact service={SERVICE} request={request} />);
     await waitFor(() => expect(screen.queryByTestId("lawn-photo-mode-pending")).toBeNull());
 
     const input = screen.getByLabelText("Add turf photos");
@@ -82,7 +83,7 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
     expect(assessCalls[0].preSpray).toBe(true);
 
     // Tech taps Confirm while background AI comparison is still in flight — reuses in-flight promise (no 2nd /assess).
-    fireEvent.click(screen.getByRole("button", { name: "Confirm photos" }));
+    act(() => ref.current.confirm());
     resolveAssess({
       success: true,
       assessment: { id: "la-ai-1", turf_density: 81, weed_suppression: 78, color_health: 85, stress_damage: 80, observations: "Compared to 2026-11-12: Better — denser turf." },

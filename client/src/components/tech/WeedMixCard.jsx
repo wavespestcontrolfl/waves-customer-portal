@@ -1,8 +1,9 @@
 // client/src/components/tech/WeedMixCard.jsx
 //
 // "Weed spots": one line per weed mix, measured in gallons sprayed (owner 2026-12-21), on the lawn Complete sheet and the lawn re-service
-// sheet. It shows what goes in each gallon; the tapped gallons work out each product (owner 2026-12-26). The gallons start empty and are
-// never carried over from another visit. `onChange(patch)` lands on every product of the mix. Technician surface only.
+// sheet. It shows what goes in each gallon; the tapped gallons work out each product (owner 2026-12-26). The lawn sheet starts
+// at the gallons the whole lawn takes (withLawnGallons); the re-service starts empty. They are never carried over
+// from another visit. `onChange(patch)` lands on every product of the mix. Technician surface only.
 import React, { useId } from 'react';
 import { AmountEntry } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
