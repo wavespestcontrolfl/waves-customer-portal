@@ -300,7 +300,15 @@ run('live payment-failure notices under a dispute hold (postgres)', () => {
   describe('the payment-failed automation sequence under a hold (Codex r8 P2)', () => {
     const enrollmentIds = [];
     let Runner;
-    beforeAll(() => { Runner = require('../services/automation-runner'); });
+    let wasEnabled;
+    // 20261226090000 leaves this retired sequence on only while a customer is still inside it. That is the state tested here.
+    const sequence = () => db('automation_templates').where({ key: 'payment_failed' });
+    beforeAll(async () => {
+      Runner = require('../services/automation-runner');
+      wasEnabled = (await sequence().first()).enabled;
+      await sequence().update({ enabled: true });
+    });
+    afterAll(async () => { await sequence().update({ enabled: wasEnabled }); });
     afterAll(async () => { if (enrollmentIds.length) await db('automation_enrollments').whereIn('id', enrollmentIds).del(); });
     async function enroll(c, { templateKey = 'payment_failed', email = `${randomUUID()}@example.invalid` } = {}) {
       const [row] = await db('automation_enrollments').insert({

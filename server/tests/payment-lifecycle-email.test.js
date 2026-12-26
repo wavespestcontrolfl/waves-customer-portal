@@ -366,13 +366,14 @@ describe('payment lifecycle email sender', () => {
     });
 
     expect(EmailTemplates.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      templateKey: 'payment.retry_notice',
+      templateKey: 'payment.failed',
       idempotencyKey: 'payment.retry_notice:inv-1:pay-1:2026-05-23',
       payload: expect.objectContaining({
         invoice_title: 'Quarterly Pest Control',
         invoice_number: 'INV-1001',
         amount_due: '$129.00',
-        pay_url: expect.stringContaining('/pay/pay-token'),
+        payment_url: expect.stringContaining('/pay/pay-token'),
+        next_step_summary: 'We will try again on May 23, 2026. You can also pay now or change your payment method.',
       }),
     }));
   });
@@ -527,7 +528,7 @@ describe('payment lifecycle email sender', () => {
     });
     await PaymentLifecycleEmail.sendPaymentRetryNotice({ customerId: 'cust-1', paymentId: 'pay-1', retryDate: '2026-05-23' });
     expect(EmailTemplates.sendTemplate).toHaveBeenLastCalledWith(expect.objectContaining({
-      templateKey: 'payment.retry_notice',
+      templateKey: 'payment.failed',
       payload: expect.objectContaining({
         payment_method_type: 'ach',
         payment_method_label: 'FIFTH THIRD BANK ending in 2017',

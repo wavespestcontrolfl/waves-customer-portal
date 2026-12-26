@@ -79,7 +79,6 @@ const PROTECTED_EMAIL_TEMPLATE_KEYS = new Set([
   'payment.method_updated',
   'payment.plan_confirmed',
   'payment.refund_issued',
-  'payment.retry_notice',
   'portal.invite',
   'prep.bed_bug',
   'prep.bed_bug_heat',
