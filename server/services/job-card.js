@@ -1768,7 +1768,7 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
   });
   const entries = [own, ...addons].filter(Boolean);
   const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, entries) }));
+    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, entries) }));
   const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
   const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
   // Products are named and none is sure to be used: which ones is settled on site.
@@ -1942,7 +1942,7 @@ function declaredTankRate(meta, hints, product) {
   if (labelUse) {
     // The spray volume that rate is stated over rides with it (mixForProduct checks a named rig against it).
     const carrier = labelRateCarrier(meta, product);
-    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amount, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
+    return { declaredRate: { lo: labelUse.amount, hi: labelUse.amountMax, unit: labelUse.unit }, labelUseRate: true, ...(carrier ? { labelCarrierGalPer1000: carrier } : {}) };
   }
   // A weaker-mix line (the flea card's Tekko Pro at 0.66) whose row has another or no registration number, or a catalog rate that
   // cannot be compared: the catalog band may be the stronger rate, so the tank search warns (labelHold, owner 2026-11-26: warned, never blocked) and no rate
@@ -2111,22 +2111,27 @@ function describeLine(raw) {
     .trim();
 }
 
-// A pest or mosquito visit plans no amount, so its least use is one full 4-gallon backpack at the card's own per-gallon mix
-// (the smallest, when rows differ), in the stock unit. Null for an unticked line, one with a planned amount, one no row mixes
-// in that sprayer, or a unit that does not convert: only the low and out marks speak then.
-const BACKPACK = ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === 'flowzone_4_gal');
-function backpackNeed(line, entries) {
+// A pest or mosquito visit plans no amount, so its least use is one full tank at the card's own per-gallon mix (the smallest,
+// when rows differ), in the stock unit: the 4-gallon backpack, or the 1-gallon sprayer for a product no row mixes in the
+// backpack (Antapex and Gentrol, owner 2026-12-26). Null for an unticked line, one with a planned amount, one no row mixes in
+// either, or a unit that does not convert: only the low and out marks speak then.
+const NEED_TANKS = ['flowzone_4_gal', 'bg_1_gal'].map((id) => ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === id));
+const rowMixesIn = (row, tank) => Boolean(row.sprayers?.some((key) => normalizeSprayerKey(key) === tank.id));
+function fullTankNeed(line, entries) {
   if (line.selected === false || line.planMix?.amount > 0) return null;
   const unit = line.product.inventory_unit;
-  const amounts = entryMixRateRows(entryForLine(line, entries))
-    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon && row.sprayers?.some((key) => normalizeSprayerKey(key) === BACKPACK.id))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * BACKPACK.gallons, row.perGallon.unit, unit))
+  const rows = entryMixRateRows(entryForLine(line, entries))
+    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon);
+  const tank = NEED_TANKS.find((candidate) => rows.some((row) => rowMixesIn(row, candidate)));
+  if (!tank) return null;
+  const amounts = rows.filter((row) => rowMixesIn(row, tank))
+    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
-  return amounts.length ? { amount: Math.min(...amounts), unit } : null;
+  return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }
 
-// need: what the visit takes, in the stock unit: the plan's amount, else one backpack. shortBy: the planned amount still to
-// order; a line short of a backpack orders no more than usual, since nothing is planned for it.
+// need: what the visit takes, in the stock unit: the plan's amount, else one full tank. shortBy: the planned amount still to
+// order; a line short of a tank orders no more than usual, since nothing is planned for it.
 function stockForLine(line) {
   const demandMix = line.selected !== false && line.planMix?.amount > 0 ? line.planMix : null;
   const inventory = buildProductInventorySnapshot(line.product, demandMix);
@@ -2607,7 +2612,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
+    .map((line) => ({ ...line, tankNeed: fullTankNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
