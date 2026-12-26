@@ -845,8 +845,15 @@ describe('a technician sends the report for their own visit', () => {
         ? keep((row) => Object.entries(column).every(([key, wanted]) => at(row, key) === wanted))
         : keep((row) => (op === '>=' ? at(row, column) >= value : at(row, column) === op)))),
       whereNotIn: jest.fn((column, values) => keep((row) => !values.includes(at(row, column)))),
+      whereNull: jest.fn((column) => keep((row) => at(row, column) == null)),
       first: jest.fn(async () => left[0]),
     };
+    return query;
+  };
+  // The technician did not add this customer (technician-visit-scope.js addedByTechnicianFilter): that lookup finds no one.
+  const notAddedByTechnician = (query) => {
+    const where = query.where.bind(query);
+    query.where = jest.fn((column, ...rest) => (column === 'customers.assigned_to' ? rowsQuery([]) : where(column, ...rest)));
     return query;
   };
   const sendAs = async (project, path = 'send', body = { expected_sent: false }) => {
@@ -854,6 +861,7 @@ describe('a technician sends the report for their own visit', () => {
     const base = db.getMockImplementation();
     db.mockImplementation((table) => {
       if (table === 'scheduled_services') return rowsQuery(visits);
+      if (table === 'customers') return notAddedByTechnician(base(table));
       return table === 'service_records' && serviceRecords.length ? rowsQuery(serviceRecords) : base(table);
     });
     return withServer(async (baseUrl) => {
