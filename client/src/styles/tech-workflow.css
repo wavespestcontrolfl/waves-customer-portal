@@ -125,6 +125,7 @@
 .tech-visit-light-card { padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); box-shadow: var(--tech-card-shadow); }
 .tech-visit-muted { margin: 4px 0; color: var(--tech-muted); font-size: 14px; overflow-wrap: anywhere; }
 .tech-visit-warning { color: var(--tech-error-text); }
+.tech-visit-missing { margin: 4px 0; font-size: 16px; font-weight: 500; }
 /* Scrollable middle region — header and footer stay fixed around it so the
    actions and any submit error remain visible without scrolling. */
 .tech-visit-body {

@@ -422,14 +422,14 @@ describe('generate and read', () => {
   });
 
   // A read that failed shows no heard line and never holds the send (owner
-  // 2026-10-10: no rewriting the note); Write again still retries the read.
-  test('a note the facts could not be read from sends anyway, and Write again retries the read', async () => {
+  // 2026-10-10: no rewriting the note); Rewrite still retries the read.
+  test('a note the facts could not be read from sends anyway, and Rewrite retries the read', async () => {
     const request = makeRequest({ facts: { available: true, status: 'failed', areas: [], pests: [] } });
     await openSheet(request);
     await generate();
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/voice-facts')).toHaveLength(2));
   });
 
@@ -758,11 +758,11 @@ describe('generate and read', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
-  test('Write again on the report asks for a fresh draft of the same visit', async () => {
+  test('Rewrite on the report asks for a fresh draft of the same visit', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].fresh).toBe(true);
   });
@@ -1319,7 +1319,7 @@ describe('complete and send', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const edited = REPORT.replace('for a few days', 'for a week or so');
     fireEvent.change(screen.getByLabelText('Edit the report'), { target: { value: edited } });
-    fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.getByText('Edited by you')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

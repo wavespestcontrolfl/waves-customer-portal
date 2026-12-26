@@ -236,7 +236,7 @@ describe('one-tap: the trace is optional', () => {
     expect(feet.getAttribute('inputmode')).toBe('numeric');
     fireEvent.change(feet, { target: { value: '180' } });
     // typed feet are not what the writer reads: the report is still current
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
     expect(reportCalls(request)).toHaveLength(1);
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
