@@ -234,7 +234,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(session[1]).not.toHaveBeenCalled();
     expect(await bells()).toEqual([]);
 
-    // Refused after the session was canceled: the void rolls back, and the session's other invoice is freed of it.
+    // Refused after the session was canceled: the void rolls back, and both of its invoices are freed of it.
     for (const [service, step] of [['project-report-hold', 'reconcileWdoReportHoldOnInvoiceVoid'], ['pay-combined', 'clearPaymentIntentStamps']]) {
       const shared = paySession();
       const backedOut = await invoiceFor(mockTech.id, shared);
@@ -243,7 +243,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       try { expect((await voidIt(backedOut.id)).status).toBe(409); } finally { late.mockRestore(); }
       expect(await statusOf(backedOut.id)).toBe('sent');
       expect(session[1]).toHaveBeenCalledTimes(1);
-      expect((await trx('invoices').where({ id: sibling.id }).first()).stripe_payment_intent_id).toBeNull();
+      expect(await trx('invoices').whereIn('id', [backedOut.id, sibling.id]).pluck('stripe_payment_intent_id')).toEqual([null, null]);
       session[1].mockClear();
     }
 

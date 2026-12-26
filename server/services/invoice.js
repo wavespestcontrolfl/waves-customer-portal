@@ -893,15 +893,15 @@ async function voidLockAndTriage(trx, { current, expected, billingTech, session 
   await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx, session });
 }
 // The void's transaction. When the triage inside it canceled the payment session and anything after rolls the void back, the
-// cancel stands, so the other invoices of a combined session are unbound again here, as the page's void leaves them.
+// cancel stands, so every invoice still open under that session, this one included, is freed of it here.
 async function inVoidTransaction(current, run) {
   const session = { canceled: null };
   try {
     await db.transaction((trx) => run(trx, session));
   } catch (err) {
     if (session.canceled) {
-      await require("./pay-combined").clearPaymentIntentStamps(db, session.canceled, { keepInvoiceIds: [String(current.id)] })
-        .catch((clearErr) => logger.error(`[invoice] canceled payment session of ${current.id} still stamped on its other invoices: ${clearErr.message}`));
+      await require("./pay-combined").clearPaymentIntentStamps(db, session.canceled)
+        .catch((clearErr) => logger.error(`[invoice] canceled payment session of ${current.id} still stamped on its invoices: ${clearErr.message}`));
     }
     throw err;
   }
