@@ -1027,10 +1027,7 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
       // sibling paid or stopped elsewhere), the heading and the summary stop
       // showing a total Stripe no longer charges. An absent `combined` key
       // means an older server: leave the breakdown as it is.
-      onCombinedUpdate?.({
-        baseAmount: data.base,
-        ...(Object.prototype.hasOwnProperty.call(data, 'combined') ? { combined: data.combined || null } : {}),
-      });
+      onCombinedUpdate?.({ baseAmount: data.base, ...('combined' in data ? { combined: data.combined || null } : {}) });
       return { ok: true, replaced: false, superseded: false };
     } catch (err) {
       setAmountSyncError(true);
