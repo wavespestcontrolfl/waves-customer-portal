@@ -48,6 +48,24 @@ test('it is the owner\'s medium large patch rate', () => {
     } finally { await trx.rollback(); }
   });
 
+  test('an everyday rate from the label check moves too, and any other is left and named in the log', async () => {
+    const everyday = require('../models/migrations/20261226231000_armada_everyday_rate_from_label_check');
+    const trx = await knex.transaction();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const after = async (rate) => {
+        await trx('products_catalog').where({ name: NAME }).update({ default_rate_per_1000: rate });
+        await everyday.up(trx);
+        return (await trx('products_catalog').where({ name: NAME }).first('default_rate_per_1000')).default_rate_per_1000;
+      };
+      expect(await after(0.6)).toBe('1.3500');
+      expect(await after(1.35)).toBe('1.3500');
+      expect(warn).not.toHaveBeenCalled();
+      expect(await after(1.2)).toBe('1.2000');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('left at 1.2000 oz'));
+    } finally { warn.mockRestore(); await trx.rollback(); }
+  });
+
   test('February loses its Armada row, kept whole in the audit log; the fall rows stay', async () => {
     const february = require('../models/migrations/20261226190200_armada_off_february');
     const trx = await knex.transaction();
