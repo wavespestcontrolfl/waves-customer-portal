@@ -17,9 +17,8 @@ const { excludeNeverAttemptedHoldDeferrals } = require('./collections/collection
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { parseETDateTime } = require('../utils/datetime-et');
-// The waiting-for-first-contact queue (SLA, fresh-start floor, internal-name
-// exclusion) is ONE definition shared with the nightly lead repeat sweep.
-const { LEAD_RESPONSE_SLA_MINUTES, applyLeadsAwaitingContactFilter, countWaitingPeople } = require('./lead-waiting-queue');
+// Who waits, what is not sent and why: open-work.js.
+const { fullName, namesOf, notYetCounted, overdueBills, draftBills, peopleWaiting } = require('./open-work');
 const { scopeToProspects, OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { listAtRiskMrrAccounts, whereRecurringPlanCustomer } = require('./mrr-breakdown');
@@ -306,16 +305,18 @@ async function collectOverdue60Alert(alerts, failures) {
   // 1. Invoices 60+ days overdue: the aging card's own read, so this row is
   //    always the sum of its 61-90 and over-90 buckets.
   try {
-    const balances = await executeDashboardTool('get_outstanding_balances', {});
+    const balances = await executeDashboardTool('get_outstanding_balances', { list_all: true });
     if (balances.error) throw new Error(balances.error);
     const count = balances.over_60_count;
     if (count > 0) {
+      const { running, names } = await overdueBills((balances.top_balances || []).filter((bill) => bill.days_past_due > 60));
       alerts.push({
         id: 'ar_overdue_60',
         severity: 'critical',
         count,
         amount: balances.over_60_amount,
-        label: `${count} invoice${count === 1 ? '' : 's'} 60+ days overdue`,
+        label: `${count} invoice${count === 1 ? '' : 's'} 60+ days overdue, ${running} with reminders running`,
+        detail: namesOf(names),
         href: '/admin/invoices',
       });
     }
@@ -562,10 +563,7 @@ async function collectStaleDraftInvoicesAlert(alerts, failures) {
       // The link must land the operator ON the offending row (Codex PR r4
       // P2): the invoices page reads ?invoice=<id> but has no status
       // filter, so an old draft would otherwise stay buried past page
-      // one. Single hit deep-links it; multiple hits name the oldest few
-      // in the label so they are searchable.
-      const named = staleDraftRows.slice(0, 3)
-        .map((r) => r.invoice_number || r.id).join(', ');
+      // one. It opens the oldest; `detail` names them all, with why each waits.
       alerts.push({
         id: 'stale_draft_invoices',
         // Collection WORK, not a passive observation — actions rank ahead
@@ -576,7 +574,8 @@ async function collectStaleDraftInvoicesAlert(alerts, failures) {
         // Sorted membership so a dismissal re-surfaces when the QUEUE
         // changes even at the same count (Codex PR r5 P2).
         members: queueMembers(staleDraftRows.map((r) => r.id)),
-        label: `${staleDraftCount} draft invoice${staleDraftCount === 1 ? '' : 's'} unsent 3+ days — invisible to dunning (${named}${staleDraftCount > 3 ? ', …' : ''})`,
+        label: `${staleDraftCount} draft invoice${staleDraftCount === 1 ? '' : 's'} not sent for 3 days`,
+        detail: namesOf(await draftBills(staleDraftRows.map((r) => r.id))),
         href: `/admin/invoices?invoice=${encodeURIComponent(staleDraftRows[0].id)}`,
       });
     }
@@ -762,38 +761,45 @@ async function collectPersistedAdminAlerts(alerts, failures) {
   }
 }
 
-async function collectLeadsAwaitingContactAlert(alerts, failures) {
-  // ——— Action Inbox generators (kind: 'action') — "do this now" items, as
-  // opposed to the watch-state alarms above. Same fail-soft contract: each
-  // generator is independently try/caught so one bad query can't blank the rest.
+// ——— Action Inbox generators (kind: 'action') — "do this now" items, as
+// opposed to the watch-state alarms above. Same fail-soft contract: each
+// generator is independently try/caught so one bad query can't blank the rest.
 
-  // 8. Leads still waiting for a first response past the SLA. The queue
-  //    definition (Speed-to-Lead backlog: status='new', no first-response
-  //    stamp, past the SLA, not deleted, not internal, after the fresh-start
-  //    floor) lives in lead-waiting-queue.js, shared with the nightly lead
-  //    repeat sweep, so the sweep only settles rows this item counts. The
-  //    item counts PEOPLE, not leads: leads on one phone line are one person
-  //    (countWaitingPeople).
-  try {
-    const waitingQuery = applyLeadsAwaitingContactFilter(db('leads'), db);
-    const waitingRows = (await waitingQuery.select('id', 'phone')) || [];
-    const count = countWaitingPeople(waitingRows);
-    if (count > 0) {
-      alerts.push({
-        id: 'leads_awaiting_contact',
-        kind: 'action',
-        severity: 'critical',
-        count,
-        // Queue membership, not just size: a dismissal stores this so a NEW
-        // lead crossing the SLA re-surfaces the alert even at an unchanged
-        // (or lower) count, instead of hiding behind the count-only dismissal.
-        // Members stay per LEAD: a waiting person who asks again is new work.
-        members: queueMembers(waitingRows.map((r) => r.id)),
-        label: `${count} ${count === 1 ? 'person' : 'people'} waiting over ${LEAD_RESPONSE_SLA_MINUTES}m for first contact`,
-        href: '/admin/leads',
-      });
-    }
-  } catch (err) { failures.push({ id: 'leads_awaiting_contact' }); logger.error(`[dashboard-alerts] leads_awaiting_contact: ${err.message}`); }
+// 8. People waiting on us, in three counts. They share one run because a person is in the first count that holds them,
+//    once: no answer yet, then an estimate written and not sent, then a quiet caller. Who waits: open-work.js.
+async function collectPeopleAlerts(alerts, failures) {
+  const counted = [];
+  for (const [id, collect] of [
+    ['leads_awaiting_contact', leadsAwaitingContactAlert], ['estimate_drafts_unsent', estimateDraftsUnsentAlert], ['quiet_callers', quietCallersAlert],
+  ]) {
+    try {
+      const { alert, people } = await collect(counted);
+      counted.push(...people);
+      if (alert) alerts.push({ id, kind: 'action', ...alert });
+    } catch (err) { failures.push({ id }); logger.error(`[dashboard-alerts] ${id}: ${err.message}`); }
+  }
+}
+
+async function leadsAwaitingContactAlert() {
+  const waiting = await peopleWaiting();
+  const people = waiting.flatMap(({ leads }) => leads);
+  if (!waiting.length) return { people };
+  const count = waiting.length;
+  return {
+    people,
+    alert: {
+      severity: 'critical',
+      count,
+      // Queue membership, not just size: a dismissal stores this so a NEW
+      // lead re-surfaces the alert even at an unchanged (or lower) count,
+      // instead of hiding behind the count-only dismissal. Members stay per
+      // LEAD: a waiting person who asks again is new work.
+      members: queueMembers(people.map((lead) => lead.id)),
+      label: `${count} ${count === 1 ? 'person' : 'people'} waiting for a first answer`,
+      detail: namesOf(waiting),
+      href: count === 1 ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(waiting[0].leads.at(-1).id)}` : '/admin/pipeline?tab=dashboard',
+    },
+  };
 }
 
 async function collectEstimatesExpiringAlert(alerts, failures) {
@@ -848,8 +854,9 @@ async function collectEstimatesExpiringAlert(alerts, failures) {
   } catch (err) { failures.push({ id: 'estimates_expiring' }); logger.error(`[dashboard-alerts] estimates_expiring: ${err.message}`); }
 }
 
-// Quotes that are written and not sent (also the list between stops, services/between-stops.js).
-async function unsentEstimateDraftIds() {
+// Quotes that are written and not sent (also the list between stops, services/between-stops.js):
+// { id, first_name, last_name, phone, email, customer_id }.
+async function unsentEstimateDrafts() {
   const draftQuery = db('estimates as d')
     .leftJoin('customers as c', 'd.customer_id', 'c.id')
     .whereNull('d.archived_at')
@@ -868,66 +875,67 @@ async function unsentEstimateDraftIds() {
   // draft that expires next.
   const draftRows = (await draftQuery
     .orderBy('d.expires_at', 'asc')
-    .select('d.id')) || [];
+    .select('d.id', 'd.customer_name as first_name', 'd.customer_phone as phone', 'd.customer_email as email', 'd.customer_id')) || [];
   const { loadStaleDraftsBucket } = require('./lead-followup-queue');
   const waiting = withoutInternalTests(await loadStaleDraftsBucket(db, new Date()));
-  return [...new Set([...draftRows.map((r) => r.id), ...waiting.map((r) => r.estimateId)])];
+  const rows = [...draftRows, ...waiting.map((r) => ({ id: r.estimateId, first_name: r.firstName, last_name: r.lastName, phone: r.phone, email: r.email, customer_id: r.customerId }))];
+  return [...new Map(rows.map((row) => [row.id, row]).reverse()).values()].reverse();
 }
+const unsentEstimateDraftIds = async () => (await unsentEstimateDrafts()).map((row) => row.id);
 
-async function collectEstimateDraftsUnsentAlert(alerts, failures) {
-  // 9b. Estimator drafts waiting to be sent (owner 2026-10-26, "B"). The
-  //     estimator engine drafts quotes from calls and texts, but its admin
-  //     alerts (category 'lead') are silenced by GATE_ADMIN_BELL_POLICY, so
-  //     since August nothing but the Estimates page showed them. Owner ruling
-  //     2026-09-30: unsent drafts are an Action Inbox count, not a bell.
-  //     Only drafts that can still be sent count: not archived, not past
-  //     expires_at (the engine stamps 7 days). Drafts from other sources
-  //     count when an open lead has waited on one for a day (owner 2026-12-22,
-  //     replacing the Quotes Follow-Up tab); the rest are mostly months-old
-  //     intake shells (lead_webhook, quote_wizard) that would bury the count.
-  try {
-    const draftIds = await unsentEstimateDraftIds();
-    const count = draftIds.length;
-    if (count > 0) {
-      alerts.push({
-        id: 'estimate_drafts_unsent',
-        kind: 'action',
-        severity: 'warn',
-        count,
-        members: queueMembers(draftIds),
-        label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
-        href: count === 1
-          ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(draftIds[0])}`
-          : '/admin/estimates?filter=drafts',
-      });
-    }
-  } catch (err) { failures.push({ id: 'estimate_drafts_unsent' }); logger.error(`[dashboard-alerts] estimate_drafts_unsent: ${err.message}`); }
+// 9b. Estimator drafts waiting to be sent (owner 2026-10-26, "B"). The
+//     estimator engine drafts quotes from calls and texts, but its admin
+//     alerts (category 'lead') are silenced by GATE_ADMIN_BELL_POLICY, so
+//     since August nothing but the Estimates page showed them. Owner ruling
+//     2026-09-30: unsent drafts are an Action Inbox count, not a bell.
+//     Only drafts that can still be sent count: not archived, not past
+//     expires_at (the engine stamps 7 days). Drafts from other sources
+//     count when an open lead has waited on one for a day (owner 2026-12-22,
+//     replacing the Quotes Follow-Up tab); the rest are mostly months-old
+//     intake shells (lead_webhook, quote_wizard) that would bury the count.
+async function estimateDraftsUnsentAlert(counted) {
+  const people = notYetCounted(await unsentEstimateDrafts(), counted);
+  if (!people.length) return { people };
+  const count = people.length;
+  return {
+    people,
+    alert: {
+      severity: 'warn',
+      count,
+      members: queueMembers(people.map((row) => row.id)),
+      label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
+      detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'check the estimate and send it' }))),
+      href: count === 1
+        ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(people[0].id)}`
+        : '/admin/estimates?filter=drafts',
+    },
+  };
 }
 
 const withoutInternalTests = (rows) => rows.filter((r) => !INTERNAL_TEST_CUSTOMERS.includes(r.name.toLowerCase()));
 
-async function collectQuietCallersAlert(alerts, failures) {
-  // 9c. Callers from the last 2 to 14 days with no quote and no visit (owner
-  //     2026-12-22: a count here, in place of the Quotes Follow-Up tab). More
-  //     than one opens the Leads list.
-  try {
-    const { loadQuietCallersBucket } = require('./lead-followup-queue');
-    const callers = withoutInternalTests(await loadQuietCallersBucket(db, new Date()));
-    const count = callers.length;
-    if (count > 0) {
-      alerts.push({
-        id: 'quiet_callers',
-        kind: 'action',
-        severity: 'warn',
-        count,
-        members: queueMembers(callers.map((r) => r.leadId)),
-        label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
-        href: count === 1
-          ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(callers[0].leadId)}`
-          : '/admin/pipeline?tab=leads',
-      });
-    }
-  } catch (err) { failures.push({ id: 'quiet_callers' }); logger.error(`[dashboard-alerts] quiet_callers: ${err.message}`); }
+// 9c. Callers from the last 2 to 14 days with no quote and no visit (owner
+//     2026-12-22: a count here, in place of the Quotes Follow-Up tab). More
+//     than one opens the Leads list.
+async function quietCallersAlert(counted) {
+  const { loadQuietCallersBucket } = require('./lead-followup-queue');
+  const callers = withoutInternalTests(await loadQuietCallersBucket(db, new Date()));
+  const people = notYetCounted(callers.map((r) => ({ id: r.leadId, first_name: r.firstName, last_name: r.lastName, phone: r.phone, email: r.email, customer_id: r.customerId })), counted);
+  if (!people.length) return { people };
+  const count = people.length;
+  return {
+    people,
+    alert: {
+      severity: 'warn',
+      count,
+      members: queueMembers(people.map((row) => row.id)),
+      label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
+      detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'write an estimate or call' }))),
+      href: count === 1
+        ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(people[0].id)}`
+        : '/admin/pipeline?tab=leads',
+    },
+  };
 }
 
 async function collectAtRiskMrrAlert(alerts, failures) {
@@ -1110,10 +1118,8 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     { run: (a, f) => collectStaleDraftInvoicesAlert(a, f) },
     { run: (a, f) => collectCloseoutGapsAlert(a, f, ctx), fanOut: true },
     { run: (a, f) => collectPersistedAdminAlerts(a, f) },
-    { run: (a, f) => collectLeadsAwaitingContactAlert(a, f) },
+    { run: (a, f) => collectPeopleAlerts(a, f), fanOut: true },
     { run: (a, f) => collectEstimatesExpiringAlert(a, f) },
-    { run: (a, f) => collectEstimateDraftsUnsentAlert(a, f) },
-    { run: (a, f) => collectQuietCallersAlert(a, f) },
     { run: (a, f) => collectAtRiskMrrAlert(a, f) },
     { run: (a, f) => collectAutopayCoverageLowAlert(a, f) },
     { run: (a, f) => collectLeadsUnattributedAlert(a, f) },

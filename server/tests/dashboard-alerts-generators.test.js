@@ -4,6 +4,16 @@ jest.mock('../models/db', () => {
   mockDb.schema = { hasTable: jest.fn().mockResolvedValue(false) };
   return mockDb;
 });
+// Who waits and why a bill was not sent are read from the records (open-work-postgres.test.js); here they are given.
+const mockPeopleWaiting = jest.fn(async () => []);
+const mockQuietCallers = jest.fn(async () => []);
+jest.mock('../services/open-work', () => ({
+  ...jest.requireActual('../services/open-work'), peopleWaiting: (...args) => mockPeopleWaiting(...args),
+  draftBills: jest.fn(async (ids) => ids.map((id) => ({ name: id, next: 'check it and send it' }))),
+}));
+jest.mock('../services/lead-followup-queue', () => ({
+  ...jest.requireActual('../services/lead-followup-queue'), loadQuietCallersBucket: (...args) => mockQuietCallers(...args),
+}));
 jest.mock('../services/logger', () => ({
   error: jest.fn(),
   warn: jest.fn(),
@@ -103,6 +113,8 @@ beforeEach(() => {
   db.raw.mockImplementation((sql) => ({ sql, rows: [] }));
   db.schema.hasTable.mockResolvedValue(false);
   listAtRiskMrrAccounts.mockResolvedValue([]);
+  mockPeopleWaiting.mockResolvedValue([]);
+  mockQuietCallers.mockResolvedValue([]);
   getCardExpiryExemptions.mockResolvedValue(exemptions());
   primeDb({});
 });
@@ -130,109 +142,30 @@ describe('Action Inbox generators', () => {
     });
   });
 
-  test('leads_awaiting_contact: critical action, floored at the fresh-start baseline', async () => {
-    const capture = primeDb({
-      leads: leadsResult({
-        waiting: [{ id: 'lead-a' }, { id: 'lead-b' }, { id: 'lead-c' }],
-        unattributed: [],
-      }),
-    });
+  test('leads_awaiting_contact: counts and names the people who wait, with every request of theirs as a member', async () => {
+    mockPeopleWaiting.mockResolvedValue([
+      { name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-c', phone: '9415550000' }] },
+      { name: 'Sam Fixture', next: 'call or text them back', leads: [{ id: 'lead-b', phone: '9415551234' }, { id: 'lead-a', phone: '9415551234' }] },
+    ]);
     const { alerts } = await computeDashboardAlertsUncached();
-
-    const item = alerts.find((a) => a.id === 'leads_awaiting_contact');
-    expect(item).toMatchObject({
-      kind: 'action',
-      severity: 'critical',
-      count: 3,
-      href: '/admin/leads',
+    expect(alerts.find((a) => a.id === 'leads_awaiting_contact')).toEqual({
+      id: 'leads_awaiting_contact', kind: 'action', tier: 'urgent', severity: 'critical', count: 2,
+      members: ['lead-a', 'lead-b', 'lead-c'], // sorted, so a dismissal check does not depend on the order
+      label: '2 people waiting for a first answer', detail: 'Pat Fixture: call or text them back. Sam Fixture: call or text them back.',
+      href: '/admin/pipeline?tab=dashboard',
     });
-    expect(item.label).toContain('waiting over 30m');
-    expect(item.members).toEqual(['lead-a', 'lead-b', 'lead-c']); // membership rides along
-
-    // The Speed-to-Lead fresh-start floor must be applied (env unset →
-    // default 2026-07-01 baseline), so the pre-reset backlog can't nag.
-    const floor = capture.find(
-      (c) => c.table === 'leads' && c.method === 'where'
-        && c.args[0] === 'first_contact_at' && c.args[1] === '>=',
-    );
-    expect(floor).toBeDefined();
-    expect(floor.args[2]).toBeInstanceOf(Date);
-
-    // Internal/test leads must not page an operator as critical — the waiting
-    // query applies the same name exclusion as the dashboard lead panels.
-    const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
-    const excluded = capture.find(
-      (c) => c.table === 'leads' && c.method === 'whereNotIn'
-        && c.args[1] === INTERNAL_TEST_CUSTOMERS,
-    );
-    expect(excluded).toBeDefined();
-
-    // Soft-deleted leads are invisible on every Leads surface — an item the
-    // operator can't find must not page as critical.
-    const notDeleted = capture.find(
-      (c) => c.table === 'leads' && c.method === 'whereNull' && c.args[0] === 'deleted_at',
-    );
-    expect(notDeleted).toBeDefined();
   });
 
-  test('leads_awaiting_contact: members are sorted (order-independent) so dismissal subset checks are stable', async () => {
-    const alertFor = async (waiting) => {
-      primeDb({ leads: leadsResult({ waiting, unattributed: [] }) });
-      const { alerts } = await computeDashboardAlertsUncached();
-      return alerts.find((a) => a.id === 'leads_awaiting_contact');
-    };
-
-    const ab = await alertFor([{ id: 'lead-a' }, { id: 'lead-b' }]);
-    const ba = await alertFor([{ id: 'lead-b' }, { id: 'lead-a' }]);
-    const ac = await alertFor([{ id: 'lead-a' }, { id: 'lead-c' }]);
-
-    // Same membership, any query order → identical members list.
-    expect(ba.members).toEqual(ab.members);
-    // Same COUNT but a different lead in the queue → different membership, so
-    // a dismissal recorded against {a,b} re-surfaces when the queue is {a,c}.
-    expect(ac.count).toBe(ab.count);
-    expect(ac.members).toEqual(['lead-a', 'lead-c']);
-    expect(ac.members).not.toEqual(ab.members);
-  });
-
-  test('leads_awaiting_contact: counts people (one per phone line), members stay per lead', async () => {
-    const capture = primeDb({
-      leads: leadsResult({
-        waiting: [
-          { id: 'lead-e', phone: '9415550000' },
-          { id: 'lead-a', phone: '+19415551234' },
-          { id: 'lead-b', phone: '(941) 555-1234' }, // same line as lead-a
-          { id: 'lead-c', phone: null }, // no phone: its own person
-          { id: 'lead-f', phone: '' }, // blank phone: its own person, never merged with lead-c
-          { id: 'lead-d', phone: '+447911123456' },
-        ],
-        unattributed: [],
-      }),
-    });
+  test('one person is in one count: waiting before drafts, drafts before quiet callers', async () => {
+    const [phone, other] = ['(941) 555-1234', '+19415559876'];
+    mockPeopleWaiting.mockResolvedValue([{ name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-a', phone }] }]);
+    primeDb({ 'estimates as d': [{ id: 'draft-a', first_name: 'Pat', phone: '+19415551234' }, { id: 'draft-b', first_name: 'Sam', phone: other }] });
+    mockQuietCallers.mockResolvedValue([
+      { leadId: 'lead-a', name: 'Pat', phone }, { leadId: 'lead-b', name: 'Sam', phone: other }, { leadId: 'lead-d', name: 'Lee', firstName: 'Lee', phone: '9415550001' },
+    ]);
     const { alerts } = await computeDashboardAlertsUncached();
-
-    const item = alerts.find((a) => a.id === 'leads_awaiting_contact');
-    expect(item.count).toBe(5);
-    expect(item.label).toBe('5 people waiting over 30m for first contact');
-    // A dismissal still records every waiting lead, so a person who asks
-    // again re-surfaces a dismissed item.
-    expect(item.members).toEqual(['lead-a', 'lead-b', 'lead-c', 'lead-d', 'lead-e', 'lead-f']);
-    const select = capture.find((c) => c.table === 'leads' && c.method === 'select' && c.args.includes('phone'));
-    expect(select.args).toEqual(['id', 'phone']);
-  });
-
-  test('leads_awaiting_contact: one person with two leads reads "1 person"', async () => {
-    primeDb({
-      leads: leadsResult({
-        waiting: [{ id: 'lead-a', phone: '941-555-1234' }, { id: 'lead-b', phone: '+1 941 555 1234' }],
-        unattributed: [],
-      }),
-    });
-    const { alerts } = await computeDashboardAlertsUncached();
-
-    const item = alerts.find((a) => a.id === 'leads_awaiting_contact');
-    expect(item).toMatchObject({ count: 1, label: '1 person waiting over 30m for first contact' });
-    expect(item.members).toEqual(['lead-a', 'lead-b']);
+    const membersOf = (id) => alerts.find((a) => a.id === id).members;
+    expect([membersOf('leads_awaiting_contact'), membersOf('estimate_drafts_unsent'), membersOf('quiet_callers')]).toEqual([['lead-a'], ['draft-b'], ['lead-d']]);
   });
 
   test('estimates_expiring: warn action carrying the annualized at-stake amount, internal-test rows excluded', async () => {
@@ -287,6 +220,7 @@ describe('Action Inbox generators', () => {
       count: 2,
       members: ['draft-a', 'draft-b'],
       label: '2 estimate drafts waiting to be sent',
+      detail: 'No name given: check the estimate and send it. No name given: check the estimate and send it.',
       href: '/admin/estimates?filter=drafts',
     });
 
@@ -321,16 +255,16 @@ describe('Action Inbox generators', () => {
   });
 
   test('quiet_callers: a count that opens the Leads list, or the lead when there is one; absent at zero', async () => {
-    const caller = (id) => ({ lead_id: id, first_name: 'Synthetic', last_name: id, phone: '+19415550100', service_interest: 'Pest Control' });
+    const caller = (id, phone = '+19415550100') => ({ leadId: id, name: `Synthetic ${id}`, firstName: 'Synthetic', lastName: id, phone });
     const find = async () => (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'quiet_callers');
-    primeDb({ 'leads as l': followUps({ callers: [caller('lead-b'), caller('lead-a')] }) });
+    mockQuietCallers.mockResolvedValue([caller('lead-b', '+19415550101'), caller('lead-a')]);
     expect(await find()).toEqual({
       id: 'quiet_callers', kind: 'action', tier: 'urgent', severity: 'warn', count: 2, members: ['lead-a', 'lead-b'],
-      label: '2 quiet callers with no quote yet', href: '/admin/pipeline?tab=leads',
+      label: '2 quiet callers with no quote yet', detail: 'Synthetic lead-b: write an estimate or call. Synthetic lead-a: write an estimate or call.', href: '/admin/pipeline?tab=leads',
     });
-    primeDb({ 'leads as l': followUps({ callers: [caller('lead-a')] }) });
+    mockQuietCallers.mockResolvedValue([caller('lead-a')]);
     expect(await find()).toMatchObject({ label: '1 quiet caller with no quote yet', href: '/admin/pipeline?tab=leads&lead=lead-a' });
-    primeDb({});
+    mockQuietCallers.mockResolvedValue([]);
     expect(await find()).toBeUndefined();
   });
 
@@ -749,9 +683,9 @@ describe('Action Inbox generators', () => {
     const { alerts } = await computeDashboardAlertsUncached();
     const item = alerts.find((a) => a.id === 'stale_draft_invoices');
     expect(item).toMatchObject({ severity: 'warn', count: 2, href: '/admin/invoices?invoice=inv-old' });
-    expect(item.label).toContain('unsent 3+ days');
-    // The operator must be able to FIND the rows (Codex PR r4 P2).
-    expect(item.label).toContain('WPC-2026-0100');
+    expect(item.label).toBe('2 draft invoices not sent for 3 days');
+    // The operator must be able to FIND the rows (Codex PR r4 P2): each by name, with why it waits.
+    expect(item.detail).toBe('inv-old: check it and send it. inv-new: check it and send it.');
     // Statement-accrued NET-terms drafts stay unsent BY DESIGN — the
     // predicate must exclude them.
     expect(capture.some((c) => c.table === 'invoices as i' && c.method === 'whereNull' && c.args[0] === 'i.payer_statement_id')).toBe(true);
@@ -819,11 +753,15 @@ describe('Action Inbox generators', () => {
   });
 
   test('ar_overdue_60 repeats the aging card: the same read, the same count and dollars', async () => {
-    primeDb({});
-    mockBalances.mockResolvedValue({ over_60_count: 2, over_60_amount: 500 });
+    primeDb({ invoice_followup_sequences: [{ invoice_id: 'b1', status: 'active' }] });
+    mockBalances.mockResolvedValue({
+      over_60_count: 2, over_60_amount: 500,
+      top_balances: [{ invoice_id: 'b1', customer: 'Pat Fixture', days_past_due: 70 }, { invoice_id: 'b2', customer: 'Sam Fixture', days_past_due: 61 }, { invoice_id: 'b3', customer: 'Lee Fixture', days_past_due: 60 }],
+    });
     const { alerts, failures } = await computeDashboardAlertsUncached();
-    expect(mockBalances).toHaveBeenCalledWith('get_outstanding_balances', {});
-    expect(alerts.find((a) => a.id === 'ar_overdue_60')).toMatchObject({ count: 2, amount: 500, label: '2 invoices 60+ days overdue' });
+    expect(mockBalances).toHaveBeenCalledWith('get_outstanding_balances', { list_all: true });
+    expect(alerts.find((a) => a.id === 'ar_overdue_60')).toMatchObject({ count: 2, amount: 500, label: '2 invoices 60+ days overdue, 1 with reminders running',
+      detail: 'Pat Fixture: reminders are running. Sam Fixture: no reminders were set up, call them.' });
     expect(failures.map((f) => f.id)).not.toContain('ar_overdue_60');
   });
 
@@ -838,9 +776,8 @@ describe('Action Inbox generators', () => {
 
   test('legacy watch-state generators are back-tagged kind:"alert"', async () => {
     mockBalances.mockResolvedValue({ over_60_count: 2, over_60_amount: 500 });
-    primeDb({
-      leads: leadsResult({ waiting: [{ id: 'lead-a' }], unattributed: [] }),
-    });
+    mockPeopleWaiting.mockResolvedValue([{ name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-a' }] }]);
+    primeDb({});
     const { alerts } = await computeDashboardAlertsUncached();
     expect(alerts.find((a) => a.id === 'ar_overdue_60').kind).toBe('alert');
     expect(alerts.find((a) => a.id === 'leads_awaiting_contact').kind).toBe('action');
@@ -848,6 +785,7 @@ describe('Action Inbox generators', () => {
 
   test('fail-soft: one broken generator logs and cannot blank the rest', async () => {
     listAtRiskMrrAccounts.mockResolvedValue([atRiskAccount('cust-1', 100)]);
+    mockPeopleWaiting.mockRejectedValueOnce(new Error('boom'));
     primeDb({
       leads: () => { throw new Error('boom'); },
       'estimates as e': [{ id: 'est-1', at_stake: '99' }],

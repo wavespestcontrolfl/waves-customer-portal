@@ -81,15 +81,10 @@ function waitingPersonKey(row) {
   return `lead:${row.id}`;
 }
 
-function countWaitingPeople(rows) {
-  return new Set(rows.map(waitingPersonKey)).size;
-}
-
 module.exports = {
   LEAD_RESPONSE_SLA_MINUTES,
   applyLeadsAwaitingContactFilter,
   applySpeedToLeadBacklogFilter,
   excludeInternalTestLeads,
   waitingPersonKey,
-  countWaitingPeople,
 };

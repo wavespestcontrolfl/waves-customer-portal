@@ -102,16 +102,18 @@ async function answersBetween(from, before = new Date(), { conn = db } = {}) {
 
 /** Who still waits, longest first: asked since the start or in the week before it, no answer on record, not booked, and every
  * request of theirs still open. */
-async function stillWaiting({ conn = db, now = new Date() } = {}) {
+async function unansweredPeople({ conn = db, now = new Date() } = {}) {
   const start = SPEED_TO_LEAD_FRESH_START ? SPEED_TO_LEAD_FRESH_START.getTime() : now.getTime() - 30 * DAY_MS;
   const leads = await leadsQuery(conn).where('first_contact_at', '>=', new Date(start - CARRY_DAYS * DAY_MS));
   return (await judge(leads, { conn }))
     .filter((a) => a.at == null && !a.booked && a.leads.every((lead) => OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at))
     .sort((a, b) => a.askedAt - b.askedAt)
-    .map(({ askedAt, leads: people }) => ({
-      leadId: people.at(-1).id, askedAt: new Date(askedAt).toISOString(),
-      name: people.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given',
-    }));
+    .map((a) => ({ ...a, name: a.leads.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given' }));
+}
+
+/** The same people for the Quotes dashboard: { leadId, askedAt, name }. */
+async function stillWaiting(options) {
+  return (await unansweredPeople(options)).map(({ name, askedAt, leads }) => ({ leadId: leads.at(-1).id, askedAt: new Date(askedAt).toISOString(), name }));
 }
 
 // When each customer last booked. A visit of a series is dated by when the series was booked, and a follow-up of another
@@ -127,4 +129,4 @@ async function lastBooking(conn, unanswered) {
   return new Map(rows.map((row) => [String(row.customer_id), new Date(row.at).getTime()]));
 }
 
-module.exports = { BUCKETS, answersBetween, bucketOf, judge, officeWait, sinceStart, speedSummary, stillWaiting, usualWait };
+module.exports = { BUCKETS, answersBetween, bucketOf, judge, officeWait, sinceStart, speedSummary, stillWaiting, unansweredPeople, usualWait };

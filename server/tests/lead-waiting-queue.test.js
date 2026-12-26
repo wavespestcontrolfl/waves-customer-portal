@@ -2,7 +2,7 @@ const kx = require('knex')({ client: 'pg' });
 const {
   applyLeadsAwaitingContactFilter,
   applySpeedToLeadBacklogFilter,
-  countWaitingPeople,
+  waitingPersonKey,
 } = require('../services/lead-waiting-queue');
 const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
 
@@ -25,7 +25,9 @@ describe('applySpeedToLeadBacklogFilter', () => {
   });
 });
 
-describe('countWaitingPeople', () => {
+describe('waitingPersonKey', () => {
+  const countWaitingPeople = (rows) => new Set(rows.map(waitingPersonKey)).size;
+
   test('leads on one phone line are one person, whatever the format', () => {
     expect(countWaitingPeople([
       { id: 'a', phone: '+19415551234' },

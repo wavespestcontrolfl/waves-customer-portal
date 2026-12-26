@@ -242,6 +242,8 @@ function mapStanding(alert, now) {
     area: areaFrom(AREA_BY_PATH, String(alert.href || '')),
     headline: alert.label,
     why: null,
+    // Each person or bill in the count, with the next step.
+    ...(alert.detail ? { detail: alert.detail } : {}),
     severity: 'needs-you',
     // The dashboard check this count comes from.
     subject: { type: 'check', id: String(alert.id) },
