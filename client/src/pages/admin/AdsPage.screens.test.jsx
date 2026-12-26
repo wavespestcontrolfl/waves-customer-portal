@@ -92,7 +92,7 @@ it("maps legacy ?tab=overview to Dashboard", async () => {
 it("Route Fill (and ?tab=capacity alias) shows watch-only status, shared pool, paused honesty, and stacked changes", async () => {
   await open("capacity");
   expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
-  expect(screen.getByText("Shared crew pool")).toBeInTheDocument();
+  expect(screen.getByText("Normal budget").nextElementSibling).toHaveTextContent("or more open stops");
   expect(screen.getByText("Paused in Google")).toBeInTheDocument();
   expect(screen.getByText("Verified · 32 ZIPs")).toBeInTheDocument();
   expect(screen.getByText("Real Google budget changes")).toBeInTheDocument();
