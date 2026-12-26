@@ -12,13 +12,12 @@ const now = at(60);
 
 run('paid lead follow-up', () => {
   const prior = gates.callCommitments;
-  let db, adResults, paidCallbacks;
+  let db, paidCallbacks;
   let trx, campaignId, customerId, leadId, n;
   const callIds = new Set();
   const ownCalls = rows => rows.filter(r => callIds.has(r.callId));
   beforeAll(() => {
     db = require('../models/db');
-    ({ adResults } = require('../services/ads/ad-results'));
     ({ paidCallbacks } = require('../services/ads/paid-callbacks'));
     require('../services/call-commitments');
     require('../services/lead-reach-stats');
@@ -121,22 +120,5 @@ run('paid lead follow-up', () => {
     await expect(paidCallbacks(conn, now)).rejects.toThrow('fixture outage');
     gates.callCommitments = false;
     expect(await paidCallbacks(conn, now)).toEqual([]);
-  });
-
-  test('campaign totals keep net collections and bookings beside the same first staff contact buckets as Leads', async () => {
-    const fast = await paidLead(leadId, {}, { funnel_stage: 'booked' });
-    const slow = await paidLead(randomUUID(), { customer_id: null });
-    const autoOnly = await paidLead(randomUUID(), { customer_id: null });
-    await paidLead(randomUUID(), { status: 'disqualified', customer_id: null });
-    await trx('sms_log').insert([[fast, 15], [slow, 16], [autoOnly, 1]].map(([phone, minutes]) => ({
-      from_phone: '+19415550109', direction: 'outbound', to_phone: phone, created_at: at(minutes),
-      status: 'delivered', metadata: { human_authored: phone !== autoOnly },
-    })));
-    await trx('payments').insert({ customer_id: customerId, status: 'paid', payment_date: date, amount: 125, refund_amount: 25 });
-    const result = await adResults({ conn: trx, since: date, until: date, includeResponse: true });
-    const row = result.rows.find(r => r.campaign_id === campaignId);
-    expect(row).toMatchObject({ booked: 1, leads: 4, paid90: 100 });
-    expect(row.response).toEqual({ withinMinutes: 15, within: 1, later: 1, noContact: 1, unknown: 1 });
-    expect(result.totals.response).toEqual(row.response);
   });
 });

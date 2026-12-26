@@ -76,7 +76,13 @@ function fixture(api, method, { emptyCampaigns = false, largeRevenue = false, lo
   if (api === '/admin/ads/advisor/history') return { reports: [] };
   if (api === '/admin/ads/advisor/generate' && method === 'POST') return { report: null };
   if (api === '/admin/ads/capacity-heatmap') return { heatmap: {} };
-  if (api.startsWith('/admin/ads/results?')) return { rows: [], totals: {} };
+  if (api.startsWith('/admin/ads/charts?')) {
+    return {
+      unit: 'week', unfinished: false, buckets: [['12', '18', 610, 750], ['19', '25', 700, null]].map(([from, to, spend, budget]) => ({ start: `2026-12-${from}`, end: `2026-12-${to}`, spend, budget })),
+      campaigns: emptyCampaigns ? [] : campaigns.map((c, i) => ({ key: String(c.id), name: c.campaign_name, platform: c.platform, spend: 400 * (i + 1), leads: 12 - i, costKnown: i < 2 })),
+      steps: { leads: 33, booked: 14, paid: 8 }, services: [{ name: 'Pest Control', leads: 21 }, { name: 'Lawn Care', leads: 12 }],
+    };
+  }
   if (api === '/admin/ads/negatives') return { words: [], pending: [], log: [] };
   if (api === '/admin/ads/route-fill') {
     return {
@@ -108,17 +114,10 @@ async function main() {
     assert.equal(await locator.evaluate((element) => getComputedStyle(element).color), color);
   }
 
-  async function assertPlatformAttribution(page) {
-    for (const [type, values] of [
-      ['google_search', ['$4,000.00', '$18,000.00', '150', '4.5x']],
-      ['google_lsa', ['$750.00', '$3,200.00', '26', '4.3x']],
-    ]) {
-      const card = page.locator(`[data-qa="platform-${type}"]`);
-      for (const value of values) await card.getByText(value, { exact: true }).waitFor();
+  async function assertCharts(page) {
+    for (const words of ['$1,310 spent', 'Bradenton Pest Control is the cheapest at $33 a lead', '1 in 4 ad leads becomes a paying customer', 'Pest Control is 64% of ad leads']) {
+      await page.getByText(words, { exact: true }).waitFor();
     }
-    const file = path.join(output, `ppc-platform-attribution-${page.viewportSize().width}.png`);
-    await page.locator('.ppc-platform-grid').screenshot({ path: file });
-    report.screenshots.push(path.relative(root, file));
   }
 
   async function openPage(width, fixtureOptions = {}) {
@@ -146,6 +145,8 @@ async function main() {
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
       else if (api === '/admin/usage/track') body = { ok: true };
       else if (api === '/tech/dictation/availability') body = { available: false };
+      // The menu reads the Daily pages ahead of time.
+      else if (['/admin/communications/log', '/admin/communications/blocked-numbers', '/admin/customers', '/admin/leads', '/admin/schedule'].includes(api)) body = {};
       else if (api === '/health') body = { status: 'ok', gates: {} };
       // An empty reply keeps the Ad health card hidden, so these screenshots do not include it.
       if (api === '/admin/ads/health') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -272,8 +273,8 @@ async function main() {
     const desktop = await openPage(1440);
     await desktop.goto(`${server.baseUrl}/admin/ppc`);
     await desktop.getByRole('heading', { name: 'PPC', level: 1 }).waitFor();
-    await desktop.getByText('7-day spend', { exact: true }).waitFor();
-    await assertPlatformAttribution(desktop);
+    await desktop.getByText('$1,310 spent', { exact: true }).waitFor();
+    await assertCharts(desktop);
     await verify(desktop, 'ppc-dashboard-1440');
     const nav = desktop.getByRole('navigation', { name: 'PPC section' });
     for (const section of ['Routes', 'Advisor', 'Services']) {
@@ -293,8 +294,8 @@ async function main() {
 
     const mobile = await openPage(390);
     await mobile.goto(`${server.baseUrl}/admin/ppc`);
-    await mobile.getByText('7-day spend', { exact: true }).waitFor();
-    await assertPlatformAttribution(mobile);
+    await mobile.getByText('$1,310 spent', { exact: true }).waitFor();
+    await assertCharts(mobile);
     await verify(mobile, 'ppc-dashboard-390');
     const mobileNav = mobile.getByRole('navigation', { name: 'PPC section' });
     for (const section of ['Routes', 'Advisor', 'Services']) {
@@ -310,22 +311,20 @@ async function main() {
 
     const lowDesktop = await openPage(1440, { lowRoas: true });
     await lowDesktop.goto(`${server.baseUrl}/admin/ppc`);
-    await lowDesktop.getByText('7-day spend', { exact: true }).waitFor();
-    await assertMetric(lowDesktop.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.0x', 'rgb(200, 49, 47)');
+    await lowDesktop.getByText('$1,310 spent', { exact: true }).waitFor();
+    await assertMetric(lowDesktop.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '0.5x', 'rgb(200, 49, 47)');
     await verify(lowDesktop, 'ppc-dashboard-low-roas-1440', { semanticRoas: true });
 
     const lowMobile = await openPage(390, { lowRoas: true });
     await lowMobile.goto(`${server.baseUrl}/admin/ppc`);
-    await lowMobile.getByText('7-day spend', { exact: true }).waitFor();
-    await assertMetric(lowMobile.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.0x', 'rgb(200, 49, 47)');
+    await lowMobile.getByText('$1,310 spent', { exact: true }).waitFor();
+    await assertMetric(lowMobile.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '0.5x', 'rgb(200, 49, 47)');
     await verify(lowMobile, 'ppc-dashboard-low-roas-390', { semanticRoas: true });
 
     for (const width of [1440, 390]) {
       const empty = await openPage(width, { emptyCampaigns: true });
       await empty.goto(`${server.baseUrl}/admin/ppc`);
-      const emptyTitle = empty.getByRole('heading', { name: 'Campaigns', exact: true });
-      await emptyTitle.waitFor();
-      assert.equal(await emptyTitle.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)), 18);
+      await empty.getByText('No ad spend or leads yet', { exact: true }).waitFor();
       await verify(empty, `ppc-dashboard-empty-${width}`);
     }
 
