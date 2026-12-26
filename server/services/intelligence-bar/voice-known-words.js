@@ -66,6 +66,7 @@ function stopWords(action, { rest, words, fields, customer }) {
   if (other) return [other[1]];
   if (action === 'next_stop' && /\bhow many\b/.test(rest)) return ['many'];
   const unnamed = [...wordsAfter(action === 'cancel_visit' ? WITH : WHERE_OR_WITH, rest), ...(customer.name ? [] : [WHOSE_DAY, NEXT_WHAT].flatMap((pattern) => wordsAfter(pattern, rest)))];
+  if (customer.name) unnamed.push(...plain(rest).filter((word) => /^\d{2,}$/.test(word))); // "at 123 Oak": a house number that is not hers
   return [...plain(rest).filter((word) => STOPS[action].has(word)), ...[...named, ...unnamed].filter((word) => !saysWhere(word, customer))]
     .filter((word) => !his.has(word) && !his.has(word.replace(/s$/, '')));
 }

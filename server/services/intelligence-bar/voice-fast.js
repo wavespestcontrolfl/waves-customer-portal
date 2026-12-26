@@ -214,13 +214,14 @@ function visitNotFollowed(action, words) {
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
 const CALLBACK = /\b(?:call ?backs?|re ?services?|re ?treat(?:ment)?s?|warranty)\b/;
 const ANY_SERVICE = new Set('control care treatment treatments service services visit visits appointment appt stop job program plan rate price spray spraying regular'.split(' '));
-const KIND_SAID = new Set('pest pests bug bugs lawn lawns grass yard mosquito mosquitoes mosquitos termite termites rodent rodents'.split(' '));
+const KIND_SAID = new Set('pest pests bug bugs lawn lawns grass turf yard mosquito mosquitoes mosquitos termite termites rodent rodents'.split(' '));
+const kindOf = (service) => classifyAppointmentType(String(service || '').replace(/\b(?:turf|grass|yard)\b/gi, 'lawn').replace(/\bbugs?\b/gi, 'pest')).tag; // how he says it
 /** Every word he says about the service must be the visit's own ("monthly" is not bi-monthly, "aeration" no lawn care), and of the same kind. */
 function sameService(visit, service) {
   const [said, booked] = [service, visit.service_type].map((text) => norm(text).replace(/\b(bi|semi) (?=[a-z])/g, '$1'));
   const [asked, callback] = [CALLBACK.test(said), visit.is_callback === true || isReService({ serviceType: visit.service_type })];
   if (asked !== callback && (asked || /\bregular\b/.test(said))) return false; // a callback is not her regular visit, and the other way around
-  const { tag } = classifyAppointmentType(service);
+  const tag = kindOf(service);
   const kinds = asked || tag === 'general' ? ANY_SERVICE : KIND_SAID;
   return said.replace(CALLBACK, ' ').split(' ').every((word) => !word || ANY_SERVICE.has(word) || kinds.has(word) || booked.split(' ').includes(word))
     && (asked || tag === 'general' || classifyAppointmentType(visit.service_type).tag === tag);
@@ -425,8 +426,10 @@ const BUILD = {
     if (more.some(Boolean)) return bar('another_question');
     const next = visits.find((v) => !fields.service || sameService(v, fields.service));
     if (HIS_OWN.test(norm(words)) && next && String(next.technician_id) !== String(technicianId)) return bar('another_question');
+    // "No turf visit booked" is said only of a kind code knows, when nothing booked is near it: a termite inspection, when he asks for "termite", is.
     const kinds = norm(fields.service).match(KIND) || [];
-    if (!next && visits.some((v) => kinds.some((kind) => norm(v.service_type).includes(kind)))) return bar('another_question'); // a termite inspection, when he asks for "termite"
+    const asked = kindOf(fields.service);
+    if (!next && fields.service && (asked === 'general' || visits.some((v) => kindOf(v.service_type) === asked || kinds.some((kind) => norm(v.service_type).includes(kind))))) return bar('another_question');
     return reply(nextVisit(customer, visits, fields.service, next));
   },
   async move_visit(fields, { said, visit, words }) {
@@ -468,6 +471,9 @@ const BUILD = {
       ? { among: visits.filter((v) => String(v.id) === String(screen.visitId)), only: screen.visitId } : { among: visits, only: null };
     const picked = pickVisit(among, fields, {}, screen);
     if (!picked.visit) return picked;
+    // The tool changes every coming visit of the kind (reprice-visits-tools.js pickFamily). "Her quarterly pest visits" beside a monthly one: not all of them.
+    const kind = kindOf(picked.visit.service_type);
+    if (among.some((v) => kindOf(v.service_type) === kind && !sameService(v, fields.service))) return bar('price_of_some_visits');
     return call('reprice_future_visits', { customer_id: customer.id, service: fields.service || picked.visit.service_type, new_price: read.price, appointment_id: only });
   },
 };
@@ -524,6 +530,16 @@ function cleaned(answer) {
   return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
 }
 
+// "At 123 Oak Street" is not 12 Oak Street, also when the model heard only "Oak Street".
+const AN_ADDRESS = /\b(\d+) ((?:(?!(?:on|in|at|of|to|for)\b)[a-z]+ ){0,3}?(street|st|road|rd|avenue|ave|drive|dr|lane|ln|court|ct|circle|cir|boulevard|blvd|terrace|trail))\b/g;
+function anotherAddress(fields, words, { address, city }) {
+  const said = norm(Words.fold(words));
+  const street = streetKey(fields.street).replace(/^\d+ /, '');
+  const beside = street && new RegExp(`\\b(\\d+) ${street}\\b`).exec(said)?.[1];
+  const parts = [beside, ...[...said.matchAll(AN_ADDRESS)].flatMap(([, number, name]) => [number, ...name.split(' ')])];
+  return parts.some((part) => part && !saysWhere(part, { address, city }));
+}
+
 // The numbers of a street address are not a time, a price or a code, and neither is "the Venice one".
 const withoutStreet = (fields, words, { city } = {}) => [streetKey(fields.street), city && `the ${city} one`].filter(Boolean)
   .reduce((left, where) => left.replace(new RegExp(`\\b${where.replace(/ /g, '\\s+')}\\b`, 'i'), ' '), words);
@@ -571,6 +587,7 @@ async function groundOwnDay(fields, words, { now, find, technicianId }) {
     // "After this" is after the stop he is at. On the road it could be the one after that.
     return question === words || stops.some((stop) => stop.here) ? reply(nextStop(stops)) : bar('another_question');
   }
+  if (question !== words) return bar('another_question'); // "how many are left after this one": the stop he is at does not count
   const said = readDayAndTime(fields, words, now);
   if (said.kind) return said;
   const date = said.day || today;
@@ -588,11 +605,12 @@ const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?|(?:o
 // "No SMS, cancel ...", "for a single visit, set ...": they limit what is asked.
 const LIMITS_IT = /\b(?:no|without|never|sms|texts?|texting|messages?|messaging|notify|notifying|notifications?|alerts?|quietly|silently|single|only|just|one|once|visits?|appointments?|stops?|price|first|last|next|this|that|until|till|except)\b/;
 
-/** "Office called in, so cancel Alice Brandt's visit": it comes before anybody is named, and asks for nothing. */
+/** "Office called in, so cancel Alice Brandt's visit": a reason, then "so", before anybody is named. "Per month, set ..." is no reason. */
 function isSmallTalk(fields, words) {
   const [said, left, person] = [words, fields.left_over, fields.person].map(norm);
   const [at, name] = [said.indexOf(left), person ? said.indexOf(person) : -1];
-  return Boolean(left) && at === said.indexOf(left.split(' ')[0]) && at >= 0 && at < 20 && (name < 0 || at + left.length <= name) && !ANOTHER_REQUEST.test(left.replace(/\bso$/, '')) && !LIMITS_IT.test(left);
+  const reason = /\bso$/.test(left) || /^ so\b/.test(said.slice(at + left.length));
+  return Boolean(left) && reason && at === said.indexOf(left.split(' ')[0]) && at >= 0 && at < 20 && (name < 0 || at + left.length <= name) && !ANOTHER_REQUEST.test(left.replace(/\bso$/, '')) && !LIMITS_IT.test(left);
 }
 
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */
@@ -633,10 +651,12 @@ const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !AL
 const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|book|schedule|add|text|send|tell|let|set|save|update|assign|put|give|take|drop|remove|order|request|raise|make)';
 const TOLD_NOT_TO = new RegExp(`\\b(?:not|don t|dont|didn t|never|won t|can t|shouldn t|wouldn t|no need to)(?: (?:you|to|ever|even|please|go|going|gonna|ahead|and|want|need|have|like|let|supposed|us|me|him|her|them|anyone)){0,8} ${ACTS}\\b`);
 const ONLY_IF = /\b(?:if|unless|whether)\b/;
+// Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
+const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;
 function notAnOrder(fields, words) {
   const said = [fields.message, fields.pets, fields.access_note].map(norm).filter(Boolean).reduce((left, own) => left.replace(own, ' '), norm(words)).replace(JUST_ASKING, ' ');
-  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && ONLY_IF.test(said));
+  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || WHO_IS_TOLD.test(said)));
 }
 
 // Why the fields alone already send the command to today's path, or null.
@@ -658,6 +678,7 @@ async function ground(heard, { words, screen, now, find = LOOKUPS, technicianId 
   const person = await findCustomer(fields, words, screen, find);
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
+  if (anotherAddress(fields, words, person.customer)) return bar('street_not_matched');
   const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
   if (WITH_A_DAY.has(fields.action)) {
     ctx.said = readSaid(fields, ctx.words, now);
