@@ -167,3 +167,10 @@ test('the Truck page lists each product once, with both applications added up in
   expect(products([line, addOn(null)])).toEqual([expect.objectContaining({ need: null })]);
   expect(products([{ ...line, selected: false }])).toEqual([]);
 });
+
+test('a one-time lawn visit nobody picked a treatment for is red (owner 2026-12-26)', () => {
+  const issuesFor = (oneTimeLawn) => dispatchReadiness({ ...base, lines: [{ ...line, planMix: null }], facts: { serviceId: 'visit', oneTimeLawn } }).issues;
+  expect(issuesFor({ treatment: null })).toEqual([{ kind: 'treatment', status: 'hold', label: 'No treatment picked' }]);
+  expect(issuesFor({ treatment: 'weed' })).toEqual([]);
+  expect(issuesFor(null)).toEqual([]);
+});

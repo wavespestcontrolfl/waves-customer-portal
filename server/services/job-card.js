@@ -78,6 +78,7 @@ const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 const { bandMixRow, bandForRows, bandOfRows, bandWarning } = require('./pest-band-sprayer');
+const { oneTimeLawnVisit, treatmentIssue } = require('./one-time-lawn-visit');
 
 // Office fallback when a property has no coordinates — the same point the
 // day feed's current-conditions call uses (routes/admin-schedule.js).
@@ -611,6 +612,11 @@ function unavailable(message, cause) {
   return err;
 }
 
+function programLine(svc, oneTimeLawn) {
+  const name = oneTimeLawn?.name || svc.service_type;
+  return clean(svc.waveguard_tier ? `${name} · WaveGuard ${svc.waveguard_tier}` : name, 80);
+}
+
 async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext = true } = {}) {
   const svc = await dbh('scheduled_services as ss')
     .join('customers as c', 'ss.customer_id', 'c.id')
@@ -656,13 +662,13 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     ]);
     return { prefs: await loadPrefsForVisit(dbh, effective && !effective.error ? effective.prefs : null), effective, allCodeSources };
   };
-  const [prefsBundle, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
+  const [prefsBundle, lastVisit, { issues, recentComplaints }, addons, oneTimeLawn] = await Promise.all([
     // A failed preferences read is NOT an empty safety profile: the card
     // fails (503) rather than render without sensitivities, pet plan, codes.
     loadVisitPrefs().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
     loadLastVisit(dbh, svc.customer_id, serviceLine, etCalendarDayOf(svc.scheduled_date)),
     loadOpenIssues(dbh, svc.customer_id),
-    loadAddons(dbh, svc.id),
+    loadAddons(dbh, svc.id), oneTimeLawnVisit(svc, dbh),
   ]);
   const { prefs, effective: effectivePrefs, allCodeSources } = prefsBundle;
   const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
@@ -688,7 +694,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     : (alternateAddress ? [] : accessCodes(prefs));
   const lastVisitFact = lastVisit ? (({ startedAt, ...rest }) => rest)(lastVisit) : null;
   const name = clean(`${svc.first_name || ''} ${svc.last_name || ''}`, 80);
-  const program = clean(svc.waveguard_tier ? `${svc.service_type} · WaveGuard ${svc.waveguard_tier}` : svc.service_type, 80);
+  const program = programLine(svc, oneTimeLawn);
   const coords = propertyCoords(svc.latitude, svc.longitude);
 
   return {
@@ -705,7 +711,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     // What the estimate sold for an area add-on that IS this visit (null for any other visit).
     areaAddOnScope: soldScopeOf(svc.area_addon_scope),
     serviceLine,
-    isLawn: serviceLine === 'lawn',
+    isLawn: serviceLine === 'lawn', oneTimeLawn,
     addons,
     strip: { name, program, phone: clean(svc.phone, 24) || null },
     rig: rigAssignment(svc),
@@ -2492,7 +2498,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   const merged = mergeProductLines(lines);
   const selected = merged.filter(line => line.selected !== false);
   const stock = stockIssues(selected);
-  issues.push(...stock, optionalStockIssue(merged));
+  issues.push(...stock, optionalStockIssue(merged), treatmentIssue(facts));
   // Not a rig requirement: only when neither a rig nor the protocol window
   // supplies a carrier does the card withhold tank amounts, and the strip
   // says so rather than reading clean.
