@@ -510,6 +510,7 @@
   "GATE_MONEY_NOTICE_CATCHUP": ["Catch-up for missed money reminders", "Sends customers Auto Pay and invoice reminders that a skipped day missed."],
   "GATE_MOSQUITO_MISTING": ["Mosquito misting system pricing", "Prices mosquito misting systems on estimates and public price ranges, and turns on their records."],
   "GATE_MOSQUITO_OUTLINE": ["Mosquito program overview document", "Lets staff build and send a mosquito program overview from an estimate."],
+  "GATE_MOSQUITO_PLAN_PRICES": ["New mosquito plan prices", "Prices new mosquito plan quotes by lot size, and quotes already made and current customers keep their prices."],
   "GATE_MOVE_NOTICE_EMAIL": ["Backup email for failed visit texts", "Emails the customer when a reschedule or cancellation text could not reach them."],
   "GATE_MOVING_AUTO_APPLY": ["Moving: apply accepted moves", "Moves the customer to the new home after they accept, stopping old-home visits without a customer text."],
   "GATE_MOVING_AUTO_ESTIMATE": ["Moving: draft new-home estimates", "Creates a priced draft estimate for the new home without sending it to the customer."],

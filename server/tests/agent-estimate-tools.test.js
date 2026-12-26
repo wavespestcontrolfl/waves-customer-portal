@@ -793,6 +793,28 @@ describe('Agent Estimate draft tool', () => {
     expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
   });
 
+  test('rebuilding a draft keeps the mosquito price list it was quoted on; mosquito added to it takes the live one', async () => {
+    const { QUOTED_ON_OLD_PRICES } = require('../services/pricing-engine/mosquito-plan-prices');
+    const rule = async (saved, status = 'draft') => {
+      const { database } = makeDatabase({ estimate: {
+        id: 'estimate-mq', status, source: 'estimator_engine',
+        estimate_data: JSON.stringify({ lead_id: 'lead-1', estimatorEngine: { origin: 'manual_agent' }, ...saved }),
+      } });
+      mockDb.mockImplementation(database);
+      mockTransactionDb = database;
+      mockGenerateEstimate.mockClear();
+      await executeEstimateTool('create_agent_estimate_draft', {
+        ...INPUT, estimateId: 'estimate-mq', engineInputs: { homeSqFt: 2000, lotSqFt: 10000, services: { mosquito: { tier: 'monthly12' } } },
+      });
+      return mockGenerateEstimate.mock.calls[0][0][QUOTED_ON_OLD_PRICES];
+    };
+    const priced = (stamp) => ({ engineResult: { lineItems: [{ service: 'mosquito', perApp: 69, ...stamp }] } });
+    expect(await rule(priced({}))).toBe(true);
+    expect(await rule(priced({ legacyMosquitoPlanPrices: true }))).toBe(true);
+    expect(await rule(priced({ legacyMosquitoPlanPrices: false }))).toBe(false);
+    expect(await rule({ engineInputs: { homeSqFt: 2000, services: { pest: { frequency: 'quarterly' } } } })).toBeUndefined();
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',

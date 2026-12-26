@@ -284,7 +284,7 @@ function buildRows() {
       TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.map((features) => ({ lotSqFt, features }))),
       ({ lotSqFt, features }) => sp.priceMosquito({ footprint: MEDIAN_FOOTPRINT, lotSqFt, features }),
       (r) => (r.tiers || []).map((t) => t.perVisit)),
-    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by yard size and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
   }));
 
   add('wasp_hornet_removal', () => rangeRow({
@@ -831,6 +831,7 @@ function gateSignature() {
     String(fg.turfPricingV2Live?.() === true),
     String(fg.palmPricingV2Live?.() === true),
     String(fg.exclusionPricingV2Live?.() === true),
+    String(fg.mosquitoPlanPricesLive() === true),
   ].join('|');
 }
 

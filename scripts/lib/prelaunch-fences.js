@@ -173,7 +173,7 @@ function checkDuplicateStopDurationsInSource(relPath, src) {
         push('duplicate-duration-table', node, `Duplicate ${name} table outside service-time-standards.js.`);
       } else if (ADMIN_FLOOR_CONST_RX.test(name) && (node.init?.type === 'NumericLiteral' || obj)) {
         if (obj) flaggedObjs.add(obj);
-        push('admin-duration-floor', node, `Duplicate admin stop-duration floor (${name}); keep universal 25m pest / 20m lawn in service-time-standards.js.`);
+        push('admin-duration-floor', node, `Duplicate admin stop-duration floor (${name}); every technician plans the same minutes from service-time-standards.js.`);
       }
       return;
     }

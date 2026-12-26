@@ -1119,6 +1119,7 @@ module.exports = {
   upsertStationsForCustomer,
   syncStationsForCompletion,
   loadStationsForPropertyMap,
+  stationRowsOnVisitDay,
   buildStationMapReportContext,
   buildStationMapCurrentContext,
   isStationMapReportEnabled,

@@ -105,7 +105,7 @@ hidden internal anchor; new residential offers expose Enhanced 9x and Premium
 
 **One lawn price lane (new quotes only, owner 2026-11-26):** a `bermuda` or `zoysia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so the three grasses quote one price. `bahia` keeps its own rows. Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). The `bermuda` and `zoysia` tables stay for those quotes.
 
-**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + 20 minutes on site + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
+**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + the owner's minutes for that lawn (`lawnPlanVisitMinutes`: 4 spreader visits a year, the rest with the sprayer; 5,000 sq ft = 25 / 29) + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
 
 **St. Augustine shade handling (PROTOCOL ONLY — not a pricing input):** sun/shade
 affects the agronomic protocol (nitrogen rate / product selection) but NOT price —
@@ -296,6 +296,8 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 | ACRE | $102 | $90 |
 
 **Visits/yr:** seasonal9 = 9 · monthly12 = 12
+
+**New quotes (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25):** priced from the frozen table by LOT size in `mosquito-plan-prices.js` (monthly $76 at 3,000 sq ft, $98 at 10,000, $148 at 20,000, $250 at an acre, $436 at two acres; seasonal is $6 to $15 more), a straight line between rows, times the yard factors below without the lot-size ones. Past two acres it is that price plus $85 an acre. At any size a visit is never above the one-time price for the same lot. The yard factors and the one-time limit read Settings, as they do for every quote. The table and factors above it keep pricing quotes made before (`legacyMosquitoPlanPrices`). Settings does not edit the new table.
 
 **Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping). The year is the planned rotation (`MOSQUITO.productUsage.mixes`): visit 1 is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz a gallon at 1,500 sq ft a gallon; the rest take turns at 1,000 sq ft a gallon, LESCO Crosscheck Plus 1 fl oz first, then PolyZone 0.75 fl oz. 12 visits = 1 / 6 / 5, 9 = 1 / 4 / 4. The figure is the average visit. **Reported visit (`MOSQUITO.visitCost`, owner 2026-12-25):** 10 min + 15 min per 1,600 sprayed sq ft + 5 min per refill of the 14 L tank, rounded up to 5 min, plus 10 min drive at `GLOBAL.LABOR_RATE`, $5 vehicle and equipment, $3 callback reserve. Scheduling minutes are separate. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
 

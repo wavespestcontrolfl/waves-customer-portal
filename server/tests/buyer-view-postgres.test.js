@@ -134,12 +134,12 @@ postgres('buyer view (live Postgres)', () => {
       const grouped = await group(home, '2026-10-05');
       await visit(home, '2026-10-05', { technician_id: owner, labor_hours: 3 }, { visit_id: grouped });
       await visit(home, '2026-10-05', { technician_id: owner, service_type: 'Lawn Care Visit', labor_hours: 3 }, { visit_id: grouped });
-      await visit(home, '2026-10-06', { technician_id: owner, labor_hours: 5 }); // an app span of 5 h is never read: 25 standard
+      await visit(home, '2026-10-06', { technician_id: owner, labor_hours: 5 }); // an app span of 5 h is never read: 30 standard
       await visit(home, '2026-10-07', { technician_id: other }); // someone else's stop
       await visit(home, '2026-10-08', { technician_id: owner, status: 'cancelled' });
       await visit(home, '2026-09-30', { technician_id: owner }); // the day before the month
       await visit(home, '2026-11-01', { technician_id: owner }); // the day after
-      expect(await cols.ownerFieldMinutes(trx, owner, '2026-10-01', '2026-10-31')).toEqual({ minutes: (25 + 20 + 20) + (25 + 20), stops: 2 });
+      expect(await cols.ownerFieldMinutes(trx, owner, '2026-10-01', '2026-10-31')).toEqual({ minutes: (30 + 25 + 20) + (30 + 20), stops: 2 });
     });
 
     it('the drive is the configured Average Drive Time: 30 minutes, not a fixed 20', async () => {
@@ -147,7 +147,7 @@ postgres('buyer view (live Postgres)', () => {
       const home = await customer();
       await visit(home, '2026-10-06', { technician_id: owner });
       await setDrive(30);
-      expect(await cols.ownerFieldMinutes(trx, owner, '2026-10-01', '2026-10-31')).toEqual({ minutes: 25 + 30, stops: 1 });
+      expect(await cols.ownerFieldMinutes(trx, owner, '2026-10-01', '2026-10-31')).toEqual({ minutes: 30 + 30, stops: 1 });
     });
 
     it('hours x the wage in effect on the last day: later rows never change an earlier month', async () => {
@@ -157,7 +157,7 @@ postgres('buyer view (live Postgres)', () => {
       await settings({ owner_field_hourly_rate: '30.00' }, '2026-10-20');
       await settings({ owner_field_hourly_rate: '60.00' }, '2026-11-05');
       const octoberFin = (await trx('company_financials').where('effective_date', '<=', '2026-10-31').orderBy('effective_date', 'desc').first());
-      expect(await cols.ownerFieldTime(trx, octoberFin, '2026-10-01', '2026-10-31')).toEqual({ hours: 6, allowance: 180, onPayroll: false });
+      expect(await cols.ownerFieldTime(trx, octoberFin, '2026-10-01', '2026-10-31')).toEqual({ hours: 6.67, allowance: 200.1, onPayroll: false });
     });
 
     it('two owners, none, an inactive admin or a technician-role row with the owner phone is unavailable; an owner on payroll is flagged', async () => {
@@ -303,14 +303,14 @@ postgres('buyer view (live Postgres)', () => {
       await seedMonth();
       const row = await snapshot.computeMonthSnapshot('2026-10', trx);
       const pnl = await buildPnlReport(trx, '2026-10-01', '2026-10-31');
-      // Owner stops: planOld pest (25 + 20) and the grouped visit pest + lawn (25 + 20 + 20) = 110 minutes = 1.83 h, at $25.
-      expect(row).toMatchObject({ owner_field_hours: 1.83, owner_field_allowance: 45.75, owner_allowance: 300 });
+      // Owner stops: planOld pest (30 + 20) and the grouped visit pest + lawn (30 + 25 + 20) = 125 minutes = 2.08 h, at $25.
+      expect(row).toMatchObject({ owner_field_hours: 2.08, owner_field_allowance: 52, owner_allowance: 300 });
       const ebitda = Math.round((pnl.netIncome + pnl.deductions.depreciation + 100) * 100) / 100;
       expect(row.sde).toBe(ebitda);
-      expect(row.owner_paid_profit).toBe(Math.round((ebitda - 300 - 45.75) * 100) / 100);
+      expect(row.owner_paid_profit).toBe(Math.round((ebitda - 300 - 52) * 100) / 100);
       expect(row.cash_revenue).toBe(5000);
-      expect(row.book_gross_profit).toBe(Math.round((pnl.grossProfit - 45.75) * 100) / 100);
-      expect(row.book_gross_margin_pct).toBe(Math.round(((pnl.grossProfit - 45.75) / 5000) * 10000) / 100);
+      expect(row.book_gross_profit).toBe(Math.round((pnl.grossProfit - 52) * 100) / 100);
+      expect(row.book_gross_margin_pct).toBe(Math.round(((pnl.grossProfit - 52) / 5000) * 10000) / 100);
       expect(pnl.cogs.materials).toBe(1000); // supplies are the cost of goods
       expect(row).toMatchObject({ recurring_revenue: 600, recurring_mature_revenue: 400, autopay_renewing_share: 0.6667, prepaid_owed: 0 });
     });
@@ -318,7 +318,7 @@ postgres('buyer view (live Postgres)', () => {
     it('no field wage set counts 0 allowance but still reports the hours; no single owner login leaves profit blank when a wage is set', async () => {
       await seedMonth();
       await trx('company_financials').update({ owner_field_hourly_rate: null });
-      expect(await snapshot.computeMonthSnapshot('2026-10', trx)).toMatchObject({ owner_field_hours: 1.83, owner_field_allowance: 0 });
+      expect(await snapshot.computeMonthSnapshot('2026-10', trx)).toMatchObject({ owner_field_hours: 2.08, owner_field_allowance: 0 });
       await trx('company_financials').update({ owner_field_hourly_rate: 25 });
       await trx('technicians').where({ phone: OWNER_PHONE }).update({ phone: '+19415550999' });
       const row = await snapshot.computeMonthSnapshot('2026-10', trx);
@@ -330,7 +330,7 @@ postgres('buyer view (live Postgres)', () => {
       await seedMonth();
       await trx('technicians').where({ phone: OWNER_PHONE }).update({ employment_type: 'w2' });
       expect(await snapshot.computeMonthSnapshot('2026-10', trx)).toMatchObject({
-        owner_field_allowance: 0, owner_paid_profit: null, sde: null, book_gross_margin_pct: null, owner_field_hours: 1.83,
+        owner_field_allowance: 0, owner_paid_profit: null, sde: null, book_gross_margin_pct: null, owner_field_hours: 2.08,
       });
     });
 
@@ -338,7 +338,7 @@ postgres('buyer view (live Postgres)', () => {
       await seedMonth();
       await snapshot.upsertMonthSnapshot('2026-10', trx);
       const stored = await trx('monthly_financial_snapshots').where({ month: '2026-10-01' }).first();
-      expect(Number(stored.owner_field_allowance)).toBe(45.75);
+      expect(Number(stored.owner_field_allowance)).toBe(52);
       expect(Number(stored.recurring_revenue)).toBe(600);
       expect(Number(stored.autopay_renewing_share)).toBe(0.6667);
       const payload = await view.getBuyerView({ db: trx, now: NOW });
@@ -594,7 +594,7 @@ postgres('buyer view (live Postgres)', () => {
       const home = await customer();
       for (let day = 1; day <= 8; day += 1) await visit(home, `2026-10-${String(day).padStart(2, '0')}`, { technician_id: owner });
       await visit(home, '2026-09-03', { technician_id: owner }); // before the window (it opens 2026-09-04)
-      expect(await view.ownerHoursPerWeek(trx, NOW)).toEqual({ value: 0.5, available: true, window: { start: '2026-09-04', end: '2026-11-26' } });
+      expect(await view.ownerHoursPerWeek(trx, NOW)).toEqual({ value: 0.6, available: true, window: { start: '2026-09-04', end: '2026-11-26' } });
     });
   });
 
