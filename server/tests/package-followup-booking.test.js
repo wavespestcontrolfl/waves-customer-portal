@@ -34,7 +34,7 @@ const { createScheduledService } = require('../services/booking/create-scheduled
 const { placeMovedVisit } = require('../services/scheduling/arrival-route');
 const logger = require('../services/logger');
 const {
-  ensurePackageFollowUpVisit, bookFollowUpAfterEstimateLink, packageFollowUpDate, isPackageFollowUpServiceKey,
+  ensurePackageFollowUpVisit, bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink, packageFollowUpDate, isPackageFollowUpServiceKey,
   PACKAGE_FOLLOWUP_SOURCE_ACTION, PACKAGE_FOLLOWUP_SERVICE_KEYS,
 } = require('../services/package-followup-booking');
 
@@ -65,6 +65,7 @@ function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, 
       whereIn: (col, vals) => { keyIn = vals; return chain; },
       whereRaw: (sql, bindings) => { if (/lower\(trim\(name\)\)/.test(sql)) [nameEq] = bindings; return chain; },
       whereNotIn: (col, vals) => { notIn = { col, vals }; return chain; },
+      whereNot: () => chain,
       first: async () => {
         log.lookups.push({ table, where: whereArg, notIn });
         if (table === 'services') return catalog.find((r) => r.id === whereArg.id) || null;
@@ -258,21 +259,29 @@ describe('ensurePackageFollowUpVisit', () => {
       expect(raiseAdminAlert).not.toHaveBeenCalled();
     });
 
-    test('a staff booking linked to its estimate only after it saved is asked again once linked', async () => {
+    test('a visit linked to its estimate only after it was booked is asked again, and never beside a visit 2 booked by hand', async () => {
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
+      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2), primary: german });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { existingChild: { id: 'by-hand', status: 'confirmed' } }), primary: german });
+      await bookCleanoutFollowUpOnEstimateLink({ trx: fakeTrx().trx, primary: PRIMARY }); // another package: got its own with visit 1
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+    });
+
+    test('the late link reads visit 1 under a lock, and every late link asks', async () => {
+      const forUpdate = jest.fn(() => ({ first: async () => german }));
       const trx = quoted(2);
-      expect(await ensurePackageFollowUpVisit({ trx, primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
-      const linked = (table) => {
+      const locked = Object.assign((table) => {
         const chain = trx(table);
-        if (table !== 'scheduled_services') return chain;
-        return { ...chain, where: (arg) => (arg.id === german.id ? { first: async () => german } : chain.where(arg)) };
-      };
-      linked.transaction = async (fn) => fn(linked);
-      await bookFollowUpAfterEstimateLink(linked, german.id);
+        return table === 'scheduled_services' ? { ...chain, where: (arg) => (arg.id === german.id ? { forUpdate } : chain.where(arg)) } : chain;
+      }, { transaction: async (fn) => fn(locked) });
+      await bookFollowUpAfterEstimateLink(locked, german.id);
+      expect(forUpdate).toHaveBeenCalledTimes(1);
       expect(createScheduledService).toHaveBeenCalledTimes(1);
       expect(await bookFollowUpAfterEstimateLink({ transaction: async () => { throw new Error('db down'); } }, german.id)).toBeNull();
-      // Every late link in the staff booking route runs this helper, which asks again.
-      const src = require('fs').readFileSync(require.resolve('../routes/admin-schedule'), 'utf8');
-      expect(src).toMatch(/onlyServiceIds: createdAppointments\.map\(\(a\) => a\.id\),\s+\}\);\s+await require\('\.\.\/services\/package-followup-booking'\)\.bookFollowUpAfterEstimateLink\(db, svc\.id\);/);
+      const route = (name) => require('fs').readFileSync(require.resolve(`../routes/${name}`), 'utf8');
+      expect(route('admin-schedule')).toMatch(/onlyServiceIds: createdAppointments\.map\(\(a\) => a\.id\),\s+\}\);\s+await require\('\.\.\/services\/package-followup-booking'\)\.bookFollowUpAfterEstimateLink\(db, svc\.id\);/);
+      expect(route('estimate-public')).toContain('bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } })');
     });
 
     test('a visit 2 that fails to book tells the office; the other packages keep their closeout reminder', async () => {

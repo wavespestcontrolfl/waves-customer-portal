@@ -349,16 +349,28 @@ async function ensurePackageFollowUpVisit({ trx, primary, cols = null } = {}) {
   }
 }
 
-// The same, for a committed visit 1 whose estimate was linked after it was booked (a German roach cleanout owes visit 2 only by
-// its estimate). Safe to repeat: a visit 1 that ever had a visit 2 gets no other. Never throws.
+// A German roach cleanout owes visit 2 only by its estimate, so one linked to its estimate after it was booked is asked again
+// here, in the caller's transaction. The office may have booked visit 2 by hand by then: another open cleanout visit on or after
+// visit 1 stops it. The other packages got theirs with visit 1. Never throws.
+async function bookCleanoutFollowUpOnEstimateLink({ trx, primary }) {
+  const due = await trx.transaction(async (sp) => {
+    const row = await resolvePackageCatalogRow(sp, primary);
+    if (row?.service_key !== 'german_roach') return false;
+    return !(await sp('scheduled_services').where({ customer_id: primary.customer_id, service_id: row.id })
+      .where('scheduled_date', '>=', dateOnly(primary.scheduled_date)).whereNot({ id: primary.id })
+      .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES).first('id'));
+  }).catch((err) => logger.error(`[package-followup] visit 2 check after the estimate link failed for ${primary?.id}: ${errTag(err)}`));
+  return due ? ensurePackageFollowUpVisit({ trx, primary }) : null;
+}
+
+// The same for a visit 1 already saved, locked so a cancel or a move cannot land between the read and visit 2.
 async function bookFollowUpAfterEstimateLink(conn, visitId) {
   try {
-    return await conn.transaction(async (trx) => {
-      const primary = await trx('scheduled_services').where({ id: visitId }).first();
-      return ensurePackageFollowUpVisit({ trx, primary });
-    });
+    return await conn.transaction(async (trx) => bookCleanoutFollowUpOnEstimateLink({
+      trx, primary: await trx('scheduled_services').where({ id: visitId }).forUpdate().first(),
+    }));
   } catch (err) {
-    logger.error(`[package-followup] visit 2 check after the estimate link failed for ${visitId}: ${errTag(err)}`);
+    logger.error(`[package-followup] visit 2 after the estimate link failed for ${visitId}: ${errTag(err)}`);
     return null;
   }
 }
@@ -506,6 +518,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 
 module.exports = {
   ensurePackageFollowUpVisit,
+  bookCleanoutFollowUpOnEstimateLink,
   bookFollowUpAfterEstimateLink,
   hasLivePackageChild,
   assertNoLivePackageChildLocked,

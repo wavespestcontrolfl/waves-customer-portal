@@ -20,8 +20,8 @@ const legacyLevelOf = (value) => LEGACY_LEVELS[String(value || '').trim().toLowe
 const positive = (value) => (Number(value) > 0 ? Number(value) : null);
 // A row saved with no service key is known by its name, as the estimate page knows it.
 const rowName = (row) => [row.name, row.label, row.displayName].filter(Boolean).join(' ');
-const isCleanoutRow = (row) => !!row && (row.service ? row.service === 'german_roach' : /\broach.*cleanout/i.test(rowName(row)));
-const isCommercialRow = (row) => row.isCommercial === true || /\bcommercial\b/i.test(rowName(row));
+const isCleanoutRow = (row) => !!row && (row.service ? row.service === 'german_roach' : /roach.*cleanout|cleanout.*roach/i.test(rowName(row)));
+const isCommercialRow = (row) => row.isCommercial === true || row.commercialPricingMode === 'auto_estimate' || /\bcommercial\b/i.test(rowName(row));
 
 // The visits a stored row was sold with, or null when nothing on it says: its own count, else its level's, else its list price's.
 function provenVisitsOf(row) {
@@ -67,25 +67,20 @@ function legacyTermsFromInputs(estData) {
   return severity ? { ...SPECIALTY.germanRoach.legacyTiers[severity], severity } : null;
 }
 
-// { price, visits, severity } a stored estimate sold its home cleanout at, or null. No home cleanout was ever sold below the
-// lightest level, so a lower stored figure is not a sold price.
+// No home cleanout was ever sold below the lightest level, so a lower stored figure is not a sold price.
+const isSoldHomeRow = (row) => !isCommercialRow(row) && !row.quoteRequired && !row.requiresCustomQuote
+  && soldPriceOf(row) >= SPECIALTY.germanRoach.legacyTiers.light.price;
+
+// { price, visits, severity } a stored estimate sold its home cleanout at, or null.
 function germanRoachSoldTerms(estData) {
   const rows = storedRows(estData, isCleanoutRow);
   if (!rows.length) return legacyTermsFromInputs(estData);
-  const row = rows.find((one) => !isCommercialRow(one) && !one.quoteRequired && !one.requiresCustomQuote);
-  const price = row && soldPriceOf(row);
-  if (!price || price < SPECIALTY.germanRoach.legacyTiers.light.price) return null;
-  return { price, visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) };
+  const row = rows.find(isSoldHomeRow);
+  if (!row) return null;
+  return { price: soldPriceOf(row), visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) };
 }
 
 const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
-
-// The visit count an estimate proves, or null: its cleanout row's, else what its saved inputs ask for. No cleanout, no proof.
-function quotedVisits(estData, rows) {
-  if (rows.length) return provenVisitsOf(rows[0]);
-  if (!cleanoutRequest(estData)) return null;
-  return (legacyTermsFromInputs(estData) || SPECIALTY.germanRoach).visits;
-}
 
 async function atCommercialProperty(conn, visit) {
   const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
@@ -104,10 +99,12 @@ async function soldAsTwoVisitCleanout(conn, visit) {
   if (!visit.source_estimate_id) return false;
   const estimate = await conn('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
   const data = parsed(estimate?.estimate_data);
+  if (require('./estimate-delivery-options').isCommercialEstimateData(data)) return false;
   const rows = storedRows(data, isCleanoutRow);
-  if (rows.some(isCommercialRow) || quotedVisits(data, rows) !== 2) return false;
-  if (rows.length) return true;
-  return !require('./estimate-delivery-options').isCommercialEstimateData(data) && !(await atCommercialProperty(conn, visit));
+  if (rows.length) return !rows.some(isCommercialRow) && provenVisitsOf(rows.find(isSoldHomeRow) || {}) === 2;
+  const request = cleanoutRequest(data);
+  if (!request || (SPECIALTY.germanRoach.legacyTiers[request.severity] || SPECIALTY.germanRoach).visits !== 2) return false;
+  return !(await atCommercialProperty(conn, visit));
 }
 
 module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };

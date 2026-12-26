@@ -92,6 +92,7 @@ describe('a saved German roach quote keeps what it was sold with', () => {
 
   test.each([
     ['no service key', { name: 'German Roach Cleanout Service — 3 Visit Program', price: 450 }, 450, 3],
+    ['the cockroach wording', { name: 'German Cockroach Cleanout — 4 Visit Program', price: 550 }, 550, 4],
     ['its price under amount', { name: 'German Roach Cleanout Service — 4 Visit Program', amount: 550 }, 550, 4],
     ['its visits in the detail', { service: 'german_roach', price: 500, detail: '3 visit program' }, 500, 3],
     ['its visits in the short detail', { service: 'german_roach', price: 500, det: 'Three visits, two weeks apart' }, 500, 3],
@@ -182,6 +183,13 @@ describe('which booked cleanout owes one free visit 2', () => {
     expect(await soldAsTwoVisitCleanout(conn(rows({})), visit)).toBe(true);
     expect(await soldAsTwoVisitCleanout(conn(rows({ isCommercial: true })), visit)).toBe(false);
     expect(await soldAsTwoVisitCleanout(conn(rows({ propertyType: 'commercial' })), visit)).toBe(false);
+  });
+  test('a row with no price yet, or a commercial one by any marker, owes none', async () => {
+    for (const row of [{ quoteRequired: true, price: null }, { requiresCustomQuote: true }, { price: 0 }, { commercialPricingMode: 'auto_estimate' }]) {
+      expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: 350, visits: 2, ...row })), visit)).toBe(false);
+    }
+    const commercial = { estimates: { estimate_data: { isCommercial: true, result: { oneTime: { specItems: [soldRow('light', 350, 2)] } } } } };
+    expect(await soldAsTwoVisitCleanout(conn(commercial), visit)).toBe(false);
   });
   test('a restaurant quote owes none, and neither does a cleanout with no quote, whatever its price', async () => {
     for (const row of [{ isCommercial: true }, { name: 'Commercial German Roach Cleanout — 2 Visit Program' }]) {

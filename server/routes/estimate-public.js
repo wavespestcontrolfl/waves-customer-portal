@@ -13747,6 +13747,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           await writeAdoptedAreaAddOnRows(trx, {
             treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow,
           });
+          await require('../services/package-followup-booking').bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } });
           // The adopted appointment is a REAL booking committed by THIS
           // accept — record the inspection-credit evidence in the same trx
           // (Codex #3178 r25 P1). The post-commit redeemer and the sweep
