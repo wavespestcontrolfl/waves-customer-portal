@@ -10,7 +10,7 @@ const set = (text) => new Set(text.split(/\s+/));
 const TO_CANCEL = set(`a an the this that it its s i m we re us me my you ya your he she they them him her his their and so for of on in at to from with up down is are be do will
   has have had got gotta get gets need needs want wants wanna gonna going go ahead can could would let lets just please thanks thank uh um hey oh okay ok alright yeah yes well man waves actually right now here d ll ve
   customer client one looking know what control care treatment visit visits appointment appt stop service job slot next upcoming coming booked scheduled schedule calendar book books board list lineup screen
-  cancel canceled cancelled canceling cancelling called open come comes off out over take taken taking remove drop dropped scratch kill nix axe yank pull pulled cross knock wipe clear scrap ditch dump strike delete cut rid not happening`);
+  cancel canceled cancelled canceling cancelling called open come comes off out over take taken taking remove drop dropped scratch kill nix axe yank pull pulled cross knock wipe clear scrap ditch dump strike delete cut rid`);
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else
 // "The Venice one on Elm Street": these say which customer, and must be right about the one found. "Palm Drive" is not Palm Avenue.
 const WHERE = set('in at on over the one');

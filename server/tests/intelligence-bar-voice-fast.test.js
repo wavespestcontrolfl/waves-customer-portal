@@ -68,7 +68,7 @@ describe('a visit with no time on file', () => {
   const visit = (id, date, time) => ({ id, customer_id: 'jane', date, time, service_type: 'Quarterly Pest Control Service', property_id: null });
   const said = 'Move Jane Doe\'s three o\'clock visit to Thursday at four';
   const fields = move({ current_time: '15:00', time: '16:00' });
-  const withVisits = (...visits) => VoiceFast.ground({ ...empty, ...fields }, { words: said, screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => visits } });
+  const withVisits = (...visits) => VoiceFast.ground({ ...empty, ...fields }, { words: said, screen: {}, now: World.NOW, find: { ...World.find, comingVisits: async () => visits } });
   test('is not the three o\'clock one', async () => {
     const result = await withVisits(visit('no-time', '2026-12-22', ''), visit('at-three', '2026-12-23', '15:00'));
     expect(result.toolUse.input.appointment_id).toBe('at-three');
@@ -184,7 +184,7 @@ describe('"this visit" is the open one, also when its customer is named', () => 
 test('a day that can mean two days, with a visit on each, is a question', async () => {
   const visits = ['2026-12-24', '2026-12-31'].map((date) => ({ id: date, customer_id: 'jane', date, time: '09:00', service_type: 'Quarterly Pest Control Service', property_id: null }));
   const fields = { ...empty, ...move({ current_day: '2026-12-31', day: '2026-12-25', time: '' }) };
-  const heard = (openVisits) => VoiceFast.ground(fields, { words: "Move Jane Doe's next Thursday visit to Friday", screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => openVisits } });
+  const heard = (openVisits) => VoiceFast.ground(fields, { words: "Move Jane Doe's next Thursday visit to Friday", screen: {}, now: World.NOW, find: { ...World.find, comingVisits: async () => openVisits } });
   expect(await heard(visits)).toMatchObject({ kind: 'ask', reason: 'two_visits', choices: [expect.stringContaining('December 24'), expect.stringContaining('December 31')] });
   expect((await heard(visits.slice(1))).toolUse.input.appointment_id).toBe('2026-12-31');
 });

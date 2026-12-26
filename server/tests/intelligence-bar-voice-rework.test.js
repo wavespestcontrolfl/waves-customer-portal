@@ -125,6 +125,10 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
+    ["please do not delete Jane Doe's visit", cancel],
+    ["cancel Jane Doe's appointment, not the March visit", cancel],
+    ["set Jane Doe's monthly price to $95", { action: 'visit_price', person: 'Jane Doe', amount: 95 }],
+    ['do not add 32 ounces of Demand CS', { action: 'stock_add', product: 'Demand CS', amount: 32, unit: 'fl_oz' }],
     ["Move Jane Doe's pest appointment in Sarasota to Thursday December 31", { action: 'move_visit', person: 'Jane Doe', service: 'pest', day: '2026-12-31' }],
     ['when is Jane Doe due for a chinch bug follow up', { action: 'next_visit', person: 'Jane Doe', service: 'chinch bug follow up' }],
     ["I really should have pushed Jane Doe's visit to Thursday", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
@@ -169,5 +173,26 @@ describe('words that limit what he asks are never lost', () => {
     const asked = await check("cancel Jane Doe's visit tomorrow morning", { ...cancel, current_day: '2026-12-22', current_time: 'morning' }, { find: { ...World.find, comingVisits } });
     expect(asked).toMatchObject({ kind: 'ask', reason: 'two_visits' });
     expect(asked.choices).toHaveLength(2);
+  });
+
+  test('"Jane Doe, cancel this" is the visit that is open, and no other one of hers', async () => {
+    const all = await World.find.comingVisits('jane');
+    const later = all[all.length - 1];
+    for (const [words, over] of [['Jane Doe, cancel this', cancel], ['Jane Doe, move this to Tuesday', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-29' }]]) {
+      const got = await check(words, over, { screen: later.id });
+      if (got.kind === 'action') expect(got.toolUse.input.appointment_id).toBe(later.id);
+    }
+    expect(await check('Jane Doe, cancel this', cancel)).toMatchObject({ kind: 'full_bar' });
+  });
+
+  test('two visits at the same hour are never one', async () => {
+    const comingVisits = async (id) => ['a', 'b'].map((visit) => ({ id: visit, customer_id: id, date: '2026-12-22', time: '09:00', service_type: 'Quarterly Pest Control Service', technician_id: 'adam', service_address_line1: `${visit} Rental Rd` }));
+    for (const words of ["cancel Jane Doe's visit", "cancel Jane Doe's next visit"]) expect(await check(words, cancel, { find: { ...World.find, comingVisits } })).toMatchObject({ kind: 'full_bar' });
+  });
+
+  test('a visit that was moved away is not the next one to move', async () => {
+    const comingVisits = async (id) => (await World.find.openVisits(id)).slice(1);
+    const got = await check("move Jane Doe's next visit to December 29", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-29' }, { find: { ...World.find, comingVisits } });
+    expect(got.toolUse.input.appointment_id).toBe((await comingVisits('jane'))[0].id);
   });
 });

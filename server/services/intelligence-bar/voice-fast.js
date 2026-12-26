@@ -229,6 +229,17 @@ const manyKinds = (service) => new Set((norm(service).match(KIND) || []).map((ki
 // "Her next appointment" is the next one booked, whichever is open.
 const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,6}${VISIT}\\b`);
 
+/** The first visit is the one meant, unless another kind, home or hour fits too: then it is a question. */
+function onlyOne(fits, said) {
+  const kinds = new Map(fits.map((v) => [`${v.service_type}|${v.property_id || homeKey(v.service_address_line1)}`, v]).reverse());
+  // "Tomorrow morning's visit", and there is one at nine and one at ten.
+  const thatDay = fits.filter((v) => v.date === fits[0].date && (!said.next || v.time === fits[0].time));
+  const several = [[...kinds.values()].reverse(), thatDay].find((list) => list.length > 1);
+  if (!several) return null;
+  if (new Set(several.map(visitText)).size < several.length) return bar('visits_look_alike'); // two homes, one hour: his ear cannot choose
+  return ask('two_visits', 'Which visit?', several.map(visitText));
+}
+
 // One visit: the open one, else the next one that fits the service, day and time said. Two kinds of service, or the
 // same service at two homes, is a question.
 function pickVisit(visits, fields, said, screen) {
@@ -245,12 +256,7 @@ function pickVisit(visits, fields, said, screen) {
   // "Next Thursday" or "seven o'clock" can be two days or two hours: a visit on each is a question, not the first one.
   const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
   if (twoWays(said.currentDay, 'date') || twoWays(said.currentTime, 'time')) return ask('two_visits', 'Which visit?', fits.map(visitText));
-  const kinds = new Map(fits.map((v) => [`${v.service_type}|${v.property_id || ''}`, v]).reverse());
-  // "Tomorrow morning's visit", and there is one at nine and one at ten.
-  const thatDay = new Map(fits.filter((v) => !said.next && v.date === fits[0].date).map((v) => [v.time, v]));
-  const several = [[...kinds.values()].reverse(), [...thatDay.values()]].find((list) => list.length > 1);
-  if (several) return ask('two_visits', 'Which visit?', several.map(visitText));
-  return { visit: fits[0] };
+  return onlyOne(fits, said) || { visit: fits[0] };
 }
 
 // ── The values the words say ────────────────────────────────────────
@@ -290,6 +296,7 @@ function readDayAndTime(fields, words, now) {
   return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current };
 }
 
+const PRICE_FOR_A_PERIOD = /\b(?:weekly|monthly|quarterly|annual|yearly) (?:price|pricing|rate|fee|charge|cost|bill|payment|total|amount|plan)\b/;
 const A_PERIOD = /\b(?:months?|monthly|years?|yearly|annual|annually)\b/; // the card changes a price per visit
 const oneAmount = (reason, amounts, format) => ask(reason, 'Which amount?', amounts.map(format));
 
@@ -401,6 +408,8 @@ const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
 const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
+const pricedByPeriod = (fields, words) => PRICE_FOR_A_PERIOD.test(norm(words)) || A_PERIOD.test(norm(words).replace(norm(fields.service), ''));
+
 const BUILD = {
   async cancel_visit(fields, ctx) {
     if (unknownWords({ ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
@@ -434,7 +443,7 @@ const BUILD = {
     const day = Words.daysIn(Words.fold(words), now);
     if (monthOfVisit(words)) return bar('price_of_one_visit');
     if (day.days.length || day.unsupported) return bar('price_from_a_day');
-    if (A_PERIOD.test(norm(words).replace(norm(fields.service), ''))) return bar('price_of_a_period');
+    if (pricedByPeriod(fields, words)) return bar('price_of_a_period');
     const read = readPrice(fields, words, now);
     if (read.kind) return read;
     // "This visit" is one visit; a customer's name alone is every coming visit of that service.
@@ -472,6 +481,8 @@ function atAnotherHome({ customer, visits, exact, words }) {
   return visits.some((v) => norm(v.service_address_line1) && (homeKey(v.service_address_line1) !== homeKey(customer.address) || (v.service_address_city && norm(v.service_address_city) !== customer.city)));
 }
 
+// "Jane Doe, cancel this": the visit that is open, or none.
+const THIS_ALONE = /\bthis(?! (?:week|weekend|month|year|morning|afternoon|evening|coming|customer|client|house|home|place|yard|[a-z]+day)\b)/;
 /** Why the visit found is not the one he means, or null. */
 function notTheVisit({ visit, words, technicianId }) {
   return /\b(?:my|with me)\b/.test(norm(words)) && String(visit.technician_id) !== String(technicianId) ? bar('not_his_visit') : null; // "cancel my next visit with Jane"
@@ -485,12 +496,13 @@ async function addVisits(fields, ctx, find) {
   const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
-  ctx.visits = await (fields.action === 'cancel_visit' ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
+  ctx.visits = await (fields.action === 'visit_price' ? find.openVisits : find.comingVisits)(ctx.customer.id, ctx.now);
   if (ctx.visits.some((v) => v.here)) return bar('visit_under_way'); // is "her next visit" this one or the one after it?
   if (atAnotherHome(ctx)) return bar('visit_at_another_home');
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
+  if (picked.visit && THIS_ALONE.test(norm(ctx.words)) && String(picked.visit.id) !== String(ctx.screen.visitId)) return bar('visit_not_followed');
   return picked.visit ? notTheVisit(ctx) : picked;
 }
 
@@ -602,7 +614,7 @@ const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !AL
 
 // "Do not cancel her visit", "move her if it rains": the model answers with the action all the same. His message, his note
 // and what he said about pets or the way in may hold both; "see if you can" is only how he asks.
-const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|book|schedule|add|text|send|tell|let|set|save|update|assign|put|give|take|drop|remove|order|request|raise|make)';
+const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|book|schedule|add|text|send|tell|let|set|save|update|assign|put|give|take|drop|remove|order|request|raise|make|delete|pull|switch|swap|log|record|mark|count|restock)';
 const TOLD_NOT_TO = new RegExp(`\\b(?:not|don t|dont|didn t|never|won t|can t|shouldn t|wouldn t|no need to)(?: (?:you|to|ever|even|please|go|going|gonna|ahead|and|want|need|have|like|let|supposed|us|me|him|her|them|anyone)){0,8} ${ACTS}\\b`);
 const ONLY_IF = /\b(?:if|unless|whether)\b/;
 // "I should have pushed her visit", "I almost canceled it": told, not asked.
@@ -637,8 +649,8 @@ async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, tech
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
-  if (STOCK[fields.action]) return groundStock(fields, words, now);
   if (notAnOrder(fields, words)) return bar('not_an_order');
+  if (STOCK[fields.action]) return groundStock(fields, words, now);
   const person = await findCustomer(fields, words, screen, find);
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
