@@ -10,7 +10,7 @@
  */
 
 const { LIMITS, REASONS, lineViolations } = require('./checks');
-const { visitLines } = require('./page');
+const { workLines } = require('./page');
 
 const PAGE_LINES = ['headline', 'intro'];
 const CARD_LINES = ['title', 'see', 'could_be'];
@@ -76,11 +76,13 @@ function planCardDraft(contract, body) {
   return refused ? { error: refused } : { draft };
 }
 
+const workShown = ({ visit, fixes }) => ({ visit, fixes: fixes.map(({ when, text }) => ({ when, text })) });
+
 /** What the review screen needs to offer card edits: every card, hidden or not, as the draft words it. */
 function describeCardEdits(contract, raw) {
   const edits = cardEdits(raw) || {};
   const hidden = new Set(edits.hidden_cards);
-  const visitOf = visitLines(contract);
+  const workOf = workLines(contract);
   return {
     kind: 'cards',
     limits: LIMITS,
@@ -89,7 +91,7 @@ function describeCardEdits(contract, raw) {
     cards: storedCards(contract).map((finding) => ({
       id: finding.id,
       ...Object.fromEntries(CARD_LINES.map((field) => [field, edits.cards?.[finding.id]?.[field] || finding[field]])),
-      visit: visitOf(finding),
+      ...workShown(workOf({ ...finding, ...edits.cards?.[finding.id] })),
       hidden: hidden.has(finding.id),
     })),
     // The report's own words, so the screen posts only what staff changed.

@@ -2,7 +2,7 @@
 
 /**
  * The customer's view of the cards (report_contract.cards): an allowlist, built
- * where the page is built. What we do on the first visit, the sod timeline and
+ * where the page is built. What we do on the first visit, the steps and
  * the list for the homeowner print this file's and facts.js' own words, from
  * stored ids and the stored sod date. The model's lines are checked again.
  *
@@ -11,6 +11,7 @@
  */
 
 const { ACTIONS, TIPS, holdsFor, heldBySod, TRACKS } = require('./facts');
+const { FIXES, fixesFor } = require('./fixes');
 const { lineViolations, findingViolations } = require('./checks');
 const { formatETDate, formatETDay, parseETDateTime } = require('../../utils/datetime-et');
 const { validDateOnly } = require('../../utils/date-only');
@@ -35,38 +36,60 @@ function visitLine(ids) {
   return [checks.length ? `We check ${sentenceList(checks)}.` : '', ...known.map((action) => action.say)].filter(Boolean).join(' ') || null;
 }
 
-function weedKillerTile(hold, assessedOn) {
-  if (!hold.held) return { when: 'Now', what: 'Weed control can start', note: 'A technician confirmed the roots are holding.' };
-  const soonest = hold.until ? ` No sooner than ${dayOf(hold.until, assessedOn)}.` : '';
-  return { when: 'Once it has rooted', what: 'Weed control can start', note: `After we confirm the roots are holding and it has been mowed twice.${soonest}` };
-}
+const isOurs = (id, allowed, held) => allowed.includes(id) && !held.includes(id);
 
-/** The first-visit line of each finding as the page prints it: only what allowedFor() offered this lawn (allowed_action_ids, stored with the cards; none stored, nothing printed) and new sod does not hold. */
-function visitLines(contract) {
+/**
+ * What a finding's card says we do, by the finding: { visit, fixes }. Only what allowedFor() offered this lawn
+ * (allowed_action_ids and allowed_fix_ids, stored with the cards; none stored, nothing printed) and new sod does not hold.
+ * With fixes, the visit line only checks: the fixes say what is treated.
+ */
+function workLines(contract) {
   const { cards } = contract;
   const held = heldBySod(holdsFor(contract.new_sod, cards.assessed_on, cards.grass));
-  const allowed = ownIds(cards.allowed_action_ids, ACTIONS).filter((id) => !held.includes(id));
-  return (finding) => visitLine(ownIds(finding.action_ids, ACTIONS).filter((id) => allowed.includes(id)));
+  const allowed = ownIds(cards.allowed_action_ids, ACTIONS);
+  const fixIds = ownIds(cards.allowed_fix_ids, FIXES);
+  return (finding) => {
+    const fixes = fixesFor(finding.could_be, fixIds, held);
+    const ids = ownIds(finding.action_ids, ACTIONS).filter((id) => isOurs(id, allowed, held) && !(fixes.length && /^treat_|^feed$/.test(id)));
+    return { ids, visit: visitLine(ids), fixes };
+  };
 }
 
-/** "What happens when, on new sod", from the program's own holds. Null with no sod date, or nothing left to wait for. */
-function sodTimeline(sod, cards) {
+// The first finding gets a full card, and so does the next one we can treat (the second, when we treat none). The rest are short.
+function fullCards(findings) {
+  const next = findings.findIndex((finding, index) => index > 0 && finding.fixes.some((fix) => fix.treats));
+  return new Set([0, next > 0 ? next : 1]);
+}
+
+function sodSteps(holds, cards) {
+  if (!holds?.active || !TRACKS.has(cards.grass)) return {};
+  const soonest = holds.weedKiller.until ? ` No sooner than ${dayOf(holds.weedKiller.until, cards.assessed_on)}.` : '';
+  return {
+    rooted: holds.weedKiller.held && { when: 'Once the sod has rooted', what: `Weed control can start, after we confirm the roots are holding and it has been mowed twice.${soonest}` },
+    summer: holds.preEmergent.held && { when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start. New sod needs one full summer first.' },
+  };
+}
+
+/** "Your lawn, step by step", from the fixes on the page and the program's own sod holds. Null when a first visit is all there is. */
+function planSteps(sod, cards, findings) {
   const holds = holdsFor(sod, cards.assessed_on, cards.grass);
-  if (!holds?.active) return null;
-  const treated = TRACKS.has(cards.grass);
-  const feeding = holds.fertilizer.held || holds.fertilizerKeepOff.on
+  const shown = new Set(findings.flatMap((finding) => finding.fixes.map((fix) => fix.id)));
+  const feeding = holds && (holds.fertilizer.held || holds.fertilizerKeepOff.on)
     ? ` No fertilizer on the new sod before ${dayOf(holds.fertilizer.until || holds.fertilizerKeepOff.until, cards.assessed_on)}.`
     : '';
-  // A first visit alone is no timeline: the findings already say what we check.
-  if (!treated && !feeding) return null;
+  const next = [shown.has('large_patch') && 'Second fungus treatment if you need one.', shown.has('not_rooted') && 'Check the roots again.'].filter(Boolean).join(' ');
+  const { rooted, summer } = sodSteps(holds, cards);
+  const later = [
+    next && { when: 'Next visit', what: next },
+    rooted,
+    // In season it is part of the first visits, and the card says so.
+    shown.has('bermuda') && { when: 'April, optional', what: 'Treat the finer grass, if it is bermudagrass and you want it. Costs extra.' },
+    summer,
+  ].filter(Boolean);
+  if (!later.length && !feeding) return null;
   return {
-    based_on: `Based on sod laid about ${dayOf(holds.sodLaidOn, cards.assessed_on)}. These dates move if that one is off.${holds.covers === 'part' ? ' They are for the new sod only.' : ''}`,
-    steps: [
-      { when: 'Now', what: 'First visit', note: `We check the roots and soil, and look for insects.${feeding}` },
-      // No weed date for a grass our program does not treat, or one we do not know.
-      ...(treated ? [weedKillerTile(holds.weedKiller, cards.assessed_on)] : []),
-      ...(treated && holds.preEmergent.held ? [{ when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] : []),
-    ],
+    based_on: holds?.active ? `Based on sod laid about ${dayOf(holds.sodLaidOn, cards.assessed_on)}. The steps move if that date is off.${holds.covers === 'part' ? ' Sod steps are for the new sod only.' : ''}` : null,
+    steps: [{ when: 'First visit', what: `${findings.length ? 'Find the cause, and start treatment if it needs one.' : 'Check the roots and soil, and look for insects.'}${feeding}` }, ...later],
   };
 }
 
@@ -86,18 +109,26 @@ function publicCards(contract) {
   const sod = validDateOnly(contract.new_sod?.laid_on) ? contract.new_sod : null;
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);
-  // What the sod timeline below says is held is never promised above it.
-  const visitOf = visitLines(contract);
-  const findings = cards.findings
+  // What the steps below say is held is never promised above them.
+  const workOf = workLines(contract);
+  const kept = cards.findings
     .filter((finding) => Array.isArray(finding?.action_ids) && Array.isArray(finding.photos) && !Object.keys(findingViolations(finding, ctx)).length)
-    .map((finding, index) => ({
-      id: `card-${index + 1}`,
-      title: finding.title,
-      see: finding.see,
-      could_be: finding.could_be,
-      visit: visitOf(finding),
-      photos: finding.photos.filter((index) => Number.isInteger(index) && index >= 0).slice(0, 2),
-    }));
+    .map((finding) => ({ finding, ...workOf(finding) }));
+  const full = fullCards(kept);
+  const told = new Set();
+  // A fix a card above already explained is not told twice.
+  const fixLines = (fixes) => fixes.map(({ id, when, text }) => ({ when, text: told.has(id) ? 'Same as above.' : told.add(id) && text }));
+  const findings = kept.map(({ finding, ids, visit, fixes }, index) => ({
+    id: `card-${index + 1}`,
+    title: finding.title,
+    see: finding.see,
+    could_be: finding.could_be,
+    photos: finding.photos.filter((photo) => Number.isInteger(photo) && photo >= 0).slice(0, 1),
+    ...(full.has(index)
+      ? { short: false, visit, fixes: fixLines(fixes), first: index === 0 && fixes.some((fix) => fix.spreads) ? 'Some causes of this can spread, so it comes first.' : null }
+      : { short: true, visit: visitLine(ids.slice(0, 1)), fixes: [], first: null }),
+  }));
+  const printed = kept.filter((item, index) => full.has(index));
   return {
     headline: lineOr('headline'),
     intro: lineOr('intro'),
@@ -105,7 +136,7 @@ function publicCards(contract) {
     findings,
     // Said only when the read saw a healthy lawn. No finding, or one the checks left off, is not that.
     healthy: cards.healthy === true && !cards.findings.length,
-    sod: sodTimeline(sod, cards),
+    plan: planSteps(sod, cards, printed),
     tips: tipLines(cards.tip_ids, sod, cards),
   };
 }
@@ -144,4 +175,4 @@ async function withCardPhotos(report, { diagnosticId, knex }) {
   return { ...report, cards: { ...report.cards, photo_urls: urls } };
 }
 
-module.exports = { cardFields, recheckCards, withCardPhotos, visitLine, visitLines, sodTimeline };
+module.exports = { cardFields, recheckCards, withCardPhotos, visitLine, workLines };
