@@ -4847,8 +4847,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
-            document keeps the legacy section below instead. */}
-        {/* The lawn layout prints Ask Waves in the page (its "ask" section) instead. */}
+            document keeps the legacy section below, the lawn layout its "ask" section. */}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
