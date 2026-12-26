@@ -7493,8 +7493,8 @@ estimate without termite or unclassifiable work. An estimate with termite work
 states no callback, money-back, satisfaction or no-contract terms for any
 service; its termite work states "no guarantee" except the terms of a
 termite bond, trenching warranty or pre-slab warranty option the customer
-selected. The follow-up emails state the pest and lawn
-money-back guarantee as 90 days (owner 2026-12-26); the page names no day count.
+selected. The page, its proposal document, its service-details PDFs, Ask Waves and
+the follow-up emails all say "90-day money-back guarantee" (owner 2026-12-26).
 Where no estimate-wide terms apply, Ask Waves answers every
 guarantee question with one per-service list under these rules, never infers
 from a question's wording which service is meant, and never serves a model

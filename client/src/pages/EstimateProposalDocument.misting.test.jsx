@@ -91,7 +91,7 @@ describe('EstimateProposalDocument: misting system plan', () => {
     expect(body).toContain('Every month, we check the tank, the timer, the tubing and the spray from each nozzle.');
     expect(body).toContain('Every third visit, we clean every nozzle and replace the filter.');
     expect(body).toContain('Only Waves technicians refill the tank, and the cabinet stays locked.');
-    expect(body).toContain('Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment');
+    expect(body).toContain('90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment');
     expect(body).toContain('No contract, no cancellation fee — cancel online anytime');
     expect(body).not.toContain('Barrier treatment');
     expect(body).not.toContain('fog-and-go');
