@@ -57,12 +57,12 @@ describeOrSkip('Lawn Pricing V2 DB sync', () => {
     // table is the price. The cost-floor math still reports — under Lawn V13
     // 9x ($20.35/1k/yr whole-lawn + $0.75/1k/visit spot reserve -> $122 at 4.5k),
     // the floor (~$506.54 minimum-collected) sits cleanly under the $576/yr
-    // market quote. The reported cost is its own figure: 20 minutes on site,
+    // market quote. The reported cost is its own figure: 25.67 minutes on site,
     // 12 drive and the $2 callback reserve.
     expect(lawn.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
-    expect(lawn.costs.total).toBe(352.22);
+    expect(lawn.costs.total).toBe(381.97);
     expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(506);
     expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(507);
     // Prices here are unchanged by the 2026-08-07 frequency discount: at

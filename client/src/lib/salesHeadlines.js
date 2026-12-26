@@ -23,16 +23,6 @@ export function closeRateHeadline(rows, sub) {
   return { say: top ? `${top.label} closes best` : tied(enough), sub };
 }
 
-export function newsletterHeadline(rates) {
-  const latest = rates.at(-1);
-  const earlier = rates.slice(0, -1);
-  const read = `${Math.round(latest * 100)}%`;
-  const place = (word) => ({ say: `${word} open rate of ${rates.length} sends`, sub: `Newsletter open rate by send, latest ${read}` });
-  if (earlier.length >= 3 && earlier.every((rate) => rate < latest)) return place("Best");
-  if (earlier.length >= 3 && earlier.every((rate) => rate > latest)) return place("Lowest");
-  return { say: `${read} opened the latest newsletter`, sub: `Open rate by send, last ${rates.length} sends` };
-}
-
 export function discountsHeadline({ rows, total }) {
   if (!(total > 0)) return { say: "No discounts given yet", sub: "Discounts by name" };
   const top = soleLeader(rows, (row) => row.given);

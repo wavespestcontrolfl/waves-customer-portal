@@ -290,6 +290,15 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(screen.queryByText('Pick a treatment to get the price.')).not.toBeInTheDocument();
   });
 
+  it('opens an unclear one-time lawn draft on the service with no treatment picked', async () => {
+    currentSource = { ...structuredClone(source), inputs: null, result: null, engineRequest: null, serviceInterest: 'One-Time Lawn Care', draftRequestedServices: { svcOnetimeLawn: true } };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
+    for (const name of ['Weeds', 'Fertilizer', 'Insects', 'Fungus']) expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('Pick a treatment to get the price.')).toBeInTheDocument();
+  });
+
   it('asks for the treatment when the office adds a one-time lawn visit', async () => {
     // The saved form still holds the old Fertilizer default, which nobody picked.
     currentSource = { ...structuredClone(source) };

@@ -7,7 +7,7 @@
  *  1. Owner reliance
  *     a. the owner's field hours per week, last 4 and last 12 weeks. Source: the owner's time-clock shifts
  *        (time_entries, entry_type 'shift') when there are any in the 12 weeks; else the owner's completed stops x the
- *        job-costing standard minutes (JOB_COST_STANDARD: pest 25, lawn 20; other types keep their costed labor_hours)
+ *        job-costing standard minutes (JOB_COST_STANDARD, by service name: quarterly pest 30, lawn 25; other types keep their costed labor_hours)
  *        + the standard drive per stop (20 minutes). The payload carries both figures and names the one it used.
  *     b. the share of completed stops in the last 12 months done by someone other than the owner.
  *     The owner is the ONE assignable field technician with the admin role whose phone is a known owner phone
@@ -211,7 +211,7 @@ async function ownerFieldHours(db, now, ownerId) {
     stopsStandard: estimate,
     basis: 'Each window uses the owner\'s time-clock shifts (completed and edited entries, summed by work date, breaks not taken '
       + 'out) when it has any, divided by its weeks. A window with no owner shift instead uses the owner\'s completed stops x '
-      + 'standard on-site minutes (pest 25, lawn 20; other types use their costed labor hours), every service of a grouped visit '
+      + 'standard on-site minutes (quarterly pest 30, lawn 25; other types use their costed labor hours), every service of a grouped visit '
       + `counted, + the configured Average Drive Time (${driveMinutes} minutes now) once per stop. The card names the source of each window.`,
     windows: { last4Weeks: short, last12Weeks: long },
   };

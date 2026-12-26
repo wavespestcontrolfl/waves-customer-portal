@@ -137,10 +137,6 @@ const LOCK_KEYFRAMES = `
   from { opacity: 0; transform: scale(0.94); }
   to   { opacity: 1; transform: scale(1); }
 }
-@keyframes wavesLockFloat {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-8px); }
-}
 @keyframes wavesLockRise {
   from { opacity: 0; transform: translateY(10px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -157,6 +153,13 @@ const LOCK_LOGO_SRC = '/waves-logo-ui.png';
 // How long a camera / photo picker the app opened may excuse a hidden document if
 // it never reports back (older iOS has no `cancel` event).
 const PICKER_GRACE_MS = 3 * 60 * 1000;
+
+// Why a check left the app locked. A build that cannot run it asks for a text code instead.
+function lockProblem(result) {
+  if (result === true) return '';
+  const check = nativePlatform() === 'android' ? 'Phone unlock' : 'Face ID';
+  return result === NEEDS_PHONE_CODE ? `${check} isn’t working in this version.` : `${check} didn’t work. Try again.`;
+}
 
 /**
  * Face ID / Touch ID app-lock for the native shell.
@@ -178,6 +181,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
   // phone number code sign-in instead (owner 11-26). It never opens without a check.
   const [needsPhoneCode, setNeedsPhoneCode] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [lockMessage, setLockMessage] = useState('');
   const auth = useOptionalAuth();
   useGlassMotion(locked);
   const contentRef = useRef(null);
@@ -232,6 +236,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
     if (suppressTimerRef.current) { clearTimeout(suppressTimerRef.current); suppressTimerRef.current = null; }
     suppressStateRef.current = true;
     setChecking(true);
+    setLockMessage('');
     setLocked(true);
     let ok = false;
     try {
@@ -248,6 +253,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
       setNeedsPhoneCode(phoneCode);
       needsPhoneCodeRef.current = phoneCode;
       const unlocked = ok === true && stillForeground;
+      if (stillForeground) setLockMessage(lockProblem(ok));
       if (unlocked) {
         armUnlockGrace(Date.now(), graceMs, lastUnlockedAtRef, lastUnlockedMonoRef, graceTimerRef);
       } else {
@@ -428,11 +434,9 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
     if (el) {
       try { el.inert = locked; } catch { /* very old webview without inert */ }
     }
-    if (locked) {
-      const id = setTimeout(() => { try { unlockBtnRef.current?.focus(); } catch { /* noop */ } }, 0);
-      return () => clearTimeout(id);
-    }
-    return undefined;
+    if (!locked) return undefined;
+    const id = setTimeout(() => { try { unlockBtnRef.current?.focus(); } catch { /* noop */ } }, 0);
+    return () => clearTimeout(id);
   }, [locked]);
 
   // Activate the shared glass theme (glass-theme.css) so the overlay's
@@ -509,11 +513,9 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
               alt=""
               width={230}
               height={230}
-              className="waves-lock-anim"
               style={{
                 display: 'block', marginBottom: 20,
                 filter: 'drop-shadow(0 16px 28px rgba(4, 57, 94, 0.28))',
-                animation: 'wavesLockFloat 6s ease-in-out 0.5s infinite',
               }}
             />
             {/* entrance animation lives on the wrapper so its fill-mode can't
@@ -522,6 +524,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
               className="waves-lock-anim"
               style={{ animation: 'wavesLockRise 0.5s ease-out 0.5s both', alignSelf: 'stretch' }}
             >
+              <p role="alert" hidden={!lockMessage} style={{ margin: '0 0 16px', fontSize: 16, lineHeight: 1.5, fontWeight: 600, color: COLORS.glassNavy }}>{lockMessage}</p>
               <button
                 type="button"
                 ref={unlockBtnRef}
@@ -531,7 +534,7 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
                 style={{
                   position: 'relative', width: '100%', minHeight: 52,
                   display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                  borderRadius: 999, border: 'none', cursor: 'pointer',
+                  borderRadius: 10, border: 'none', cursor: 'pointer',
                   fontFamily: FONTS.ui, fontSize: 16, fontWeight: 600,
                   // fallbacks only — the data-glass-accent rules repaint these
                   background: COLORS.yellow, color: COLORS.glassNavy,

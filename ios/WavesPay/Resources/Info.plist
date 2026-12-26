@@ -50,9 +50,9 @@
 		<string>$(DEVELOPMENT_TEAM)</string>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal.</string>
+	<string>Connects to your glasses and the card reader.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools.</string>
+	<string>Connects to your glasses and the card reader.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos and videos for service reports.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -84,7 +84,9 @@
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
-		<string></string>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchLogo</string>
 	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>

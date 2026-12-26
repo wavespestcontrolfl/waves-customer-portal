@@ -89,6 +89,11 @@ final class CustomerHandoff: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         super.init()
         let web = makeWebView()
         controller = CustomerHandoffController(webView: web, firstName: firstName) { [weak self] in self?.handBack() }
+        controller?.onRetry = { [weak self] in self?.load() }
+    }
+
+    private func load() {
+        controller?.webView.load(URLRequest(url: url))
     }
 
     // False when the screen could not open (another screen is still animating).
@@ -98,7 +103,7 @@ final class CustomerHandoff: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         top.present(controller, animated: true)
         // Alerts stay off the screen while the customer holds the phone.
         lock.start()
-        controller.webView.load(URLRequest(url: url))
+        load()
         return true
     }
 
@@ -301,7 +306,9 @@ final class CustomerHandoffController: UIViewController {
     let webView: WKWebView
     private let firstName: String
     private let onHandBack: () -> Void
-    private var offlineLabel: UILabel?
+    private var offlineView: UIView?
+    // Loads the customer's page again after a lost signal.
+    var onRetry: () -> Void = {}
     private let titleLabel = UILabel()
     private var barTitle: String { firstName.isEmpty ? "Handed to you" : "Handed to \(firstName)" }
 
@@ -332,13 +339,7 @@ final class CustomerHandoffController: UIViewController {
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.7
 
-        var buttonConfig = UIButton.Configuration.filled()
-        buttonConfig.title = "Hand back"
-        buttonConfig.baseBackgroundColor = UIColor(Color(hex: 0xF5B729))
-        buttonConfig.baseForegroundColor = UIColor(Brand.ink)
-        buttonConfig.cornerStyle = .capsule
-        buttonConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
-        let button = UIButton(configuration: buttonConfig, primaryAction: UIAction { [weak self] _ in self?.onHandBack() })
+        let button = Self.goldButton("Hand back") { [weak self] in self?.onHandBack() }
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let row = UIStackView(arrangedSubviews: [label, button])
@@ -375,26 +376,44 @@ final class CustomerHandoffController: UIViewController {
         }
     }
 
+    private static func goldButton(_ title: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.filled()
+        config.title = title
+        config.baseBackgroundColor = UIColor(Color(hex: 0xF5B729))
+        config.baseForegroundColor = UIColor(Brand.ink)
+        config.cornerStyle = .capsule
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+        return UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+    }
+
     func showOffline() {
-        guard offlineLabel == nil else { return }
+        guard offlineView == nil else { return }
         let label = UILabel()
         label.text = "Can't reach Waves. Check the signal, or hand the phone back."
         label.numberOfLines = 0
         label.textAlignment = .center
         label.textColor = UIColor(Brand.body)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
+        let retry = Self.goldButton("Try again") { [weak self] in
+            self?.hideOffline()
+            self?.onRetry()
+        }
+        let stack = UIStackView(arrangedSubviews: [label, retry])
+        stack.axis = .vertical
+        stack.spacing = 18
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
         NSLayoutConstraint.activate([
-            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
-            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
+            retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
         ])
-        offlineLabel = label
+        offlineView = stack
     }
 
     func hideOffline() {
-        offlineLabel?.removeFromSuperview()
-        offlineLabel = nil
+        offlineView?.removeFromSuperview()
+        offlineView = nil
     }
 }
 
@@ -417,10 +436,6 @@ struct HandoffLockedView: View {
                     Text("Waves Admin is locked")
                         .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(Brand.ink)
-                    Text("Unlock with Face ID or your passcode.")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Brand.body)
-                        .multilineTextAlignment(.center)
                 }
             }
         } actions: {

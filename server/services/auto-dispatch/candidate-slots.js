@@ -967,10 +967,19 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
     || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
 }
 
+// Minutes follow the day and technician being tried (a lawn's spreader months, a bait check beside its pest visit).
+function onCandidateDay(service, siblings, cand, stops) {
+  if (!cand.date) return (visit) => visit;
+  const { baitVisitBeside } = require('../property-sizing-sync');
+  const beside = [service, ...siblings, ...stops.filter((stop) => isSameTechCoVisitPartner(service, cand.technician_id, stop))];
+  return (visit) => baitVisitBeside({ ...visit, scheduled_date: cand.date }, cand.date, beside);
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined, locatedBlocks = []) {
-  const moved = movedSiblings(siblings, placement, cand);
+  const onDay = onCandidateDay(service, siblings, cand, stops);
+  const moved = movedSiblings(siblings, placement, cand).map(onDay);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
-  const visitStop = serviceToRouteStop(
+  const visitStop = onDay(serviceToRouteStop(
     service,
     geo,
     hhmmToMin(cand.start_time),
@@ -978,7 +987,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     candidateRouteOrder(service, cand),
     Boolean(certifiedOrder),
     certifiedOrder,
-  );
+  ));
   const cost = routeCost(stops, visitStop, home, { rampExtraMinutes, locatedBlocks });
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
@@ -1110,7 +1119,7 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     const dayStopList = stopsByTechDay.get(key);
     const sharedCtx = sharedTech
       ? {
-        service, geo, cand, dayStopList,
+        service: onCandidateDay(service, siblings, cand, dayStopList)(service), geo, cand, dayStopList,
         coVisitPairingEnabled: ctx.coVisitPairingEnabled === true,
         home: homeFor(ctx, cand.technician_id),
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,

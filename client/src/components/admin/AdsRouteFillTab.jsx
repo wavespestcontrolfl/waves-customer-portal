@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
 import AdsGapRulePanel from "./AdsGapRulePanel";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
-import { SourceLabel } from "./brandMarks";
+import { ChartGrid } from "../dashboard/ChartsTab";
+import { routeFillSlides } from "./route-fill-slides";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -16,16 +17,14 @@ const STATUS_META = {
   never_ran: { label: "Not run yet", tone: "neutral" },
 };
 const PORTFOLIO_LABELS = { ok: "Under cap", warning_80: "80% warning", tripped: "Cap reached", sync_stale: "Sync stale", awaiting_sync: "Awaiting sync", unavailable: "Unavailable" };
-const PORTFOLIO_TONE = { tripped: "text-alert-fg", sync_stale: "text-alert-fg", warning_80: "text-amber-700", awaiting_sync: "text-amber-700", ok: "text-green-700" };
+const PORTFOLIO_TONE = { tripped: "alert", sync_stale: "alert", warning_80: "warn", awaiting_sync: "warn", ok: "ok" };
 const ROW_TONE = { alert: "text-alert-fg font-medium", ok: "text-green-700 font-medium", warn: "text-amber-700 font-medium", default: "text-ink-primary" };
 const MODE_LABEL = { base: "Normal", spent: "Spent", stop: "1% stop" };
 const TRIGGER_LABEL = { auto: "Auto", manual: "Manual", advisor: "Advisor" };
-const PLATFORMS = [["google_ads", "Google Ads"], ["google_lsa", "Google LSA"], ["facebook", "Meta"]];
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
 const fmtWhen = (iso) => (iso ? formatETDateTime(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Not recorded");
 const fmtDay = (ymd) => (ymd ? formatETDateOnly(ymd, { month: "short", day: "numeric" }) : "");
-const clampPct = (v) => (v != null ? Math.min(100, Math.max(0, v)) : 0);
 
 function fmtDollars(n) {
   if (n == null || !Number.isFinite(Number(n))) return "--";
@@ -81,6 +80,29 @@ function collectCampaignAlerts(campaigns = []) {
   return alerts;
 }
 
+function spendText({ status, error, monthSpend, isFloor }) {
+  const words = error || PORTFOLIO_LABELS[status] || PORTFOLIO_LABELS.unavailable;
+  return monthSpend == null ? words : `${isFloor ? "At least " : ""}${fmtDollars(monthSpend)}, ${words[0].toLowerCase()}${words.slice(1)}`;
+}
+
+function SpendRows({ portfolio }) {
+  const { status, error, warnDollars = 3600 } = portfolio;
+  return <>
+    <CheckRow label="Monthly spend" value={spendText(portfolio)} tone={error ? "alert" : PORTFOLIO_TONE[status]} />
+    <CheckRow label="Warns at" value={`${fmtDollars(warnDollars)} (80%)`} />
+  </>;
+}
+
+// What the crews' open stops do to the budget. Sunday is not staffed, so its openings are not counted.
+function PoolRows({ pool }) {
+  if (!pool?.sharedPool) return null;
+  return <>
+    <CheckRow label="Normal budget" value={`${pool.runThreshold} or more open stops`} />
+    <CheckRow label="Stops ads" value={`${pool.stopThreshold} or fewer, on 2 daytime checks`} />
+    <CheckRow label="Sunday openings, not staffed" value={pool.sundayOpen ?? 0} />
+  </>;
+}
+
 function StatusCard({ data }) {
   const meta = STATUS_META[data.status] || STATUS_META.watch_only;
   const watch = data.watchOnlySummary || { totalChecks: 0, wouldChangeCount: 0 };
@@ -98,64 +120,8 @@ function StatusCard({ data }) {
         <CheckRow label="Google changes" value={changesLabel} />
         <CheckRow label="Last check" value={data.window?.at ? `${fmtWhen(data.window.at)} ET` : "Never ran"} tone={lastTone} />
         <CheckRow label={watchLabel} value={watchValue} />
-      </div>
-    </Card>
-  );
-}
-
-function portfolioSpendText(p) {
-  if (p.monthSpend == null) return "--";
-  return p.isFloor ? `At least ${fmtDollars(p.monthSpend)}` : fmtDollars(p.monthSpend);
-}
-
-function SpendWatchCard({ portfolio }) {
-  const p = portfolio || {};
-  const status = p.status || "unavailable";
-  const pct = clampPct(p.pctOfCap);
-  const platforms = PLATFORMS.map(([key, label]) => ({ key, label, amount: p.byPlatform?.[key] })).filter((item) => item.amount != null && item.amount > 0);
-  const capText = `of ${fmtDollars(p.capDollars ?? 4500)} cap${p.pctOfCap != null ? ` (${p.pctOfCap}%)` : ""}`;
-  return (
-    <Card className="p-4 flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-ui-body font-medium text-ink-primary">Monthly spend watch</h2>
-        <span className={`text-ui-body font-medium ${PORTFOLIO_TONE[status] || "text-ink-secondary"}`}>{PORTFOLIO_LABELS[status] || "Unavailable"}</span>
-      </div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-22 font-medium text-ink-primary u-nums">{portfolioSpendText(p)}</span>
-        <span className="text-ui-body text-ink-secondary u-nums">{capText}</span>
-      </div>
-      <div role="progressbar" aria-label="Monthly ad spend cap usage" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-200">
-        <div className="waves-progress-fill h-full" style={{ width: `${pct > 0 ? Math.max(pct, 2) : 0}%` }} />
-      </div>
-      {platforms.length > 0 && <div className="text-ui-body text-ink-secondary u-nums">{platforms.map((item) => <Fragment key={item.key}><SourceLabel kind={item.key}>{item.label} {fmtDollars(item.amount)}</SourceLabel> · </Fragment>)}Warns at {fmtDollars(p.warnDollars ?? 3600)} (80%)</div>}
-      {p.error && <div className="text-ui-body text-alert-fg">{p.error}</div>}
-    </Card>
-  );
-}
-
-function SharedPoolCard({ pool, win }) {
-  if (!pool?.sharedPool) return null;
-  const range = win?.startDate && win?.endDate ? ` (${fmtDay(win.startDate)} - ${fmtDay(win.endDate)})` : "";
-  return (
-    <Card className="p-4 flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-ui-body font-medium text-ink-primary">Next 14 days openings{range}</h2>
-        <span className="text-ui-body text-ink-secondary">Shared crew pool</span>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div className="waves-surface-tile p-3">
-          <div className="text-ui-body text-ink-secondary">Staffed open stops</div>
-          <div className="text-22 font-medium text-ink-primary u-nums">{pool.openStops}</div>
-          <div className="text-ui-body text-ink-secondary u-nums">of {pool.staffedCapacity} staffed ({pool.bookedStops} booked)</div>
-        </div>
-        <div className="waves-surface-tile p-3">
-          <div className="text-ui-body text-ink-secondary">Unstaffed Sunday</div>
-          <div className="text-22 font-medium text-ink-primary u-nums">{pool.sundayOpen ?? 0}</div>
-          <div className="text-ui-body text-ink-secondary">Excluded from staffed pool</div>
-        </div>
-      </div>
-      <div className="text-ui-body text-ink-secondary">
-        Stops at {pool.stopThreshold} or fewer open (2 daytime checks). Holds {pool.stopThreshold + 1} to {pool.runThreshold - 1}. Allows normal budget at {pool.runThreshold} or more.
+        <SpendRows portfolio={data.portfolio || {}} />
+        <PoolRows pool={data.capacityPool} />
       </div>
     </Card>
   );
@@ -290,11 +256,8 @@ export default function AdsRouteFillTab() {
         </div>
       )}
       <AdsLsaSimulationPanel pool={data.capacityPool} />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <StatusCard data={data} />
-        <SpendWatchCard portfolio={data.portfolio} />
-      </div>
-      <SharedPoolCard pool={data.capacityPool} win={data.window} />
+      <ChartGrid slides={routeFillSlides(data)} fit />
+      <StatusCard data={data} />
       {campaigns.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {campaigns.map((c) => <CampaignCard key={c.id} campaign={c} showPerLineCapacity={showPerLineCapacity} />)}

@@ -4,8 +4,8 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
  * lead magnets (/admin/lawn-assessments), plus admin-run tree & shrub
  * assessments (no public funnel, no customer report page yet).
  *
- * One list over all three assessment types with per-stage funnel tiles
- * (analyzed → unlocked → viewed → booked), a detail sheet (customer report
+ * One list over all three assessment types with a chart of each
+ * public funnel (checked → unlocked → viewed → booked), a detail sheet (customer report
  * preview + tech treatment view + photos), manual send-report, lead/customer
  * linking, and admin-created assessments (phone prospects / existing
  * customers — no public funnel involved).
@@ -20,7 +20,6 @@ import {
   Button,
   Badge,
   Card,
-  CardBody,
   Table,
   THead,
   TBody,
@@ -41,7 +40,8 @@ import {
   TabList,
   Tab,
 } from "../../components/ui";
-import { BarRow, fmtInt } from "../../components/dashboard/chartPrimitives";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { assessmentSlides } from "./assessment-slides";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
 import { etDateString } from "../../lib/timezone";
@@ -117,44 +117,6 @@ async function fileToResizedBase64(file) {
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
   const jpeg = canvas.toDataURL("image/jpeg", 0.85);
   return { data: jpeg.split(",")[1], mimeType: "image/jpeg" };
-}
-
-const FUNNEL_STAGES = [
-  ["Analyzed", "analyzed"],
-  ["Unlocked", "claimed"],
-  ["Viewed", "viewed"],
-  ["Leads", "leads"],
-  ["Booked", "booked"],
-];
-
-// Lead-magnet funnels only — tree & shrub has no public funnel, so it has
-// no tile (the server still reports its admin_created count). Every bar is a
-// share of the photos analyzed, so the drop at each step shows.
-function FunnelTiles({ funnel }) {
-  if (!funnel) return null;
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-      {["lawn", "pest"].map((type) => {
-        const counts = funnel[type] || {};
-        const share = (key) => (counts.analyzed ? Math.round(((counts[key] || 0) / counts.analyzed) * 100) : 0);
-        return (
-          <Card key={type}>
-            <CardBody className="py-3">
-              <div className="text-[14px] font-medium text-zinc-500">
-                {TYPE_LABELS[type]}, {funnel.days ? `last ${funnel.days} days` : "all time"}
-              </div>
-              <ul className="m-0 mt-2 list-none space-y-2 p-0">
-                {FUNNEL_STAGES.map(([label, key]) => (
-                  <BarRow as="li" key={key} label={label} share={share(key)}
-                    value={key === "analyzed" || !counts[key] ? fmtInt(counts[key]) : `${fmtInt(counts[key])} · ${share(key)}%`} />
-                ))}
-              </ul>
-            </CardBody>
-          </Card>
-        );
-      })}
-    </div>
-  );
 }
 
 const customerName = (c) => [c.firstName, c.lastName].filter(Boolean).join(" ") || c.companyName || "Customer";
@@ -361,7 +323,6 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
   const [assessments, setAssessments] = useState([]);
-  const [funnel, setFunnel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
   const [status, setStatus] = useState("all");
@@ -397,17 +358,12 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     if (!background) setLoading(true);
     try {
       const params = new URLSearchParams({ type: typeTab, status });
-      const [listRes, funnelRes] = await Promise.all([
-        adminFetch(`/admin/photo-assessments?${params}`),
-        adminFetch("/admin/photo-assessments/funnel?days=30"),
-      ]);
+      const listRes = await adminFetch(`/admin/photo-assessments?${params}`);
       if (!listRes.ok) throw new Error(`List failed (${listRes.status})`);
       const list = await listRes.json();
-      const nextFunnel = funnelRes.ok ? await funnelRes.json() : null;
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
       setAssessments(list.assessments || []);
-      if (nextFunnel) setFunnel(nextFunnel);
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
     } finally {
@@ -441,7 +397,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
         </div>
       )}
 
-      <FunnelTiles funnel={funnel} />
+      <div className="mb-4"><ChartsTab path="/admin/photo-assessments/charts" usual="30d" slides={assessmentSlides} /></div>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
         <Tabs value={typeTab} onValueChange={setTypeTab} className="min-w-0 max-w-full sm:flex-1">

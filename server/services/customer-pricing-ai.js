@@ -115,6 +115,33 @@ function inferRequestedServices(prompt, currentServiceKeys = new Set()) {
 }
 
 
+// This panel prices the customer's PRIMARY address: a plan active only at a secondary property is not read here (codex #3253 r2).
+// Locality-qualified per #3248: city/zip segments keep two same-named streets in different cities from merging (empty ones wildcard).
+function primaryStreetScope(customer) {
+  const street = require('./estimate-property-linkage').normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
+  return street ? { estimateStreet: street, customerPrimaryStreet: street } : null;
+}
+
+// The price list a mosquito customer's plan here is modeled on: the one its quote was sold from, and the old one with no quote to read
+// (owner 2026-12-25: current customers keep their prices).
+async function currentPlanRules(db, customer, currentServiceKeys) {
+  if (!currentServiceKeys.includes('mosquito')) return {};
+  try {
+    const plans = require('./waveguard-existing-services');
+    const rows = await plans.filterRowsToStreet(db, await plans.loadExistingRecurringQualifyingRows(db, customer.id), primaryStreetScope(customer));
+    const visitIds = rows.filter((row) => plans.qualifyingKeysForRow(row).includes('mosquito')).map((row) => row.id);
+    // A visit added by the yearly extension carries no quote of its own: its series' first visit does.
+    const sold = await db('scheduled_services as visit').leftJoin('scheduled_services as first', 'first.id', 'visit.recurring_parent_id')
+      .joinRaw('join estimates as quote on quote.id = coalesce(visit.source_estimate_id, first.source_estimate_id)')
+      .whereIn('visit.id', visitIds).orderBy('quote.created_at', 'desc').first('quote.estimate_data');
+    const signal = require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(sold?.estimate_data);
+    return { legacyMosquitoPlanPrices: signal.legacyMosquitoPlanPrices ?? true };
+  } catch (err) {
+    logger.warn(`[customer-pricing-ai] sold mosquito price list not read, using the old one: ${err.message}`);
+    return { legacyMosquitoPlanPrices: true };
+  }
+}
+
 function currentServiceObjectsFor(keys, context) {
   const services = {};
   for (const key of keys) {
@@ -280,13 +307,7 @@ async function loadCurrentServiceKeys(db, customer, { strict = false } = {}) {
     // here. Same stamped → creating-estimate → primary-street resolution as
     // estimate scoping (#3244); an empty primary street keeps the
     // conservative account-wide set.
-    const { normalizedStampedStreet } = require('./estimate-property-linkage');
-    // Locality-qualified per #3248: city/zip segments keep two same-named
-    // streets in different cities from merging (empty segments wildcard).
-    const primaryStreet = normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
-    const streetScope = primaryStreet
-      ? { estimateStreet: primaryStreet, customerPrimaryStreet: primaryStreet }
-      : null;
+    const streetScope = primaryStreetScope(customer);
     const mapKey = key => key === 'termite_bait' ? 'termite' : key;
     // Each lookup fails INDEPENDENTLY (codex #3253 r4): a transient failure
     // in the broader ownership query must not discard already-known
@@ -1584,17 +1605,17 @@ async function buildCustomerPricingResponse({
     turf_track_key: turfProfile?.track_key ?? turfProfile?.grass_type ?? null,
   };
 
+  const planRules = await currentPlanRules(db, customer, currentServiceKeys);
+
   // Every engine call of this request, and nothing else, in one synchronous function. The default runs it
   // after the shared refresh. Strict hands it to the bridge, which runs it inside a refresh of its own (rule 2
   // above strictPriceOnOwnSettings).
   const priceOptions = () => {
-    const context = {
-      grassType: propertyContext.grassType,
-      palmCount: propertyContext.palmCount,
-    };
+    const context = { grassType: propertyContext.grassType, palmCount: propertyContext.palmCount };
     const currentServices = currentServiceObjectsFor(currentServiceKeys, context);
+    const pricedProperty = { ...propertyContext.propertyInput, ...planRules };
     const currentEstimate = Object.keys(currentServices).length
-      ? pricingEngine.generateEstimate({ ...propertyContext.propertyInput, services: currentServices })
+      ? pricingEngine.generateEstimate({ ...pricedProperty, services: currentServices })
       : null;
     const actualMonthly = positiveNumber(customer.monthly_rate);
     const modeledCurrentMonthly = positiveNumber(currentEstimate?.summary?.recurringMonthlyAfterDiscount);
@@ -1614,7 +1635,7 @@ async function buildCustomerPricingResponse({
           ...optionServices(option, context),
         };
         const estimate = pricingEngine.generateEstimate({
-          ...propertyContext.propertyInput,
+          ...pricedProperty,
           recurringCustomer: currentServiceKeys.length > 0,
           services: targetServices,
         });

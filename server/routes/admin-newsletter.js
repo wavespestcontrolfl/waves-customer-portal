@@ -24,6 +24,7 @@ const {
 } = require('../services/event-freshness');
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
 const { computeSendRates } = require('../services/newsletter-analytics');
+const { sendCharts } = require('../services/chart-window');
 const { hasQuizToken } = require('../services/newsletter-quiz');
 const { applySubscriberSearch, applyEventSearch, scopeEventsByDate } = require('../services/newsletter-admin-search');
 const { newsletterAutoSendLive } = require('../config/feature-gates');
@@ -323,6 +324,9 @@ router.delete('/subscribers/:subscriberId', async (req, res, next) => {
 });
 
 // ── Sends (campaigns) ────────────────────────────────────────────
+
+// GET /api/admin/newsletter/charts?period= — the charts of the Dashboard tab.
+router.get('/charts', sendCharts('6m', (period) => require('../services/newsletter-charts').newsletterCharts(period)));
 
 // GET /api/admin/newsletter/sends
 router.get('/sends', async (req, res, next) => {

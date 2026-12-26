@@ -7,6 +7,7 @@ const ReviewService = require('../services/review-request');
 const ReviewIncentives = require('../services/review-incentives');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { sendCharts } = require('../services/chart-window');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
 const logger = require('../services/logger');
@@ -1077,6 +1078,9 @@ router.post('/send-request', requireAdmin, async (req, res, next) => {
 });
 
 // ── Review Outreach: analytics, activity, and cadence control ──────────────
+
+// GET /api/admin/reviews/charts?period= — the charts of the Requests page.
+router.get('/charts', sendCharts('6m', (period) => require('../services/review-charts').reviewCharts(period)));
 
 // GET /api/admin/reviews/outreach-analytics — real Sent→Reviewed funnel +
 // per-location/template/channel conversion + Google-review velocity (audit O1).

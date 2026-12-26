@@ -21,6 +21,7 @@ const pushMock = vi.hoisted(() => ({
 
 vi.mock('../native/platform', () => ({
   isNativeApp: () => nativeState.native,
+  isInAppReportViewer: () => false,
   nativePlatform: () => nativeState.platform,
   hasSessionToken: () => false,
 }));

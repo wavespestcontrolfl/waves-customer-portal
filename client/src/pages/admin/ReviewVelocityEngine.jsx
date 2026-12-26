@@ -28,9 +28,10 @@ import {
 } from "../../components/ui";
 import ReviewCatchUpList from "../../components/admin/ReviewCatchUpList";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
-import { BarList, BarRow, ChartFigures } from "../../components/dashboard/chartPrimitives";
+import ChartsTab from "../../components/dashboard/ChartsTab";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useOutreachPipeline from "./useOutreachPipeline";
+import { reviewSlides } from "./review-slides";
 import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -1092,12 +1093,6 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
 
 // Review asks nobody sends: the QR on digital business cards (/l, kind 'card'), and the /rv codes on printed cards,
 // badges and the staff app. Each tile shows only once there is something to count.
-// A stored template key in readable words ("day0_ask_tech_voice" reads "Day 0 ask tech voice"); a stored channel in staff words.
-const templateName = (key) => {
-  const words = String(key || "standard").replace(/_/g, " ").replace(/^day(\d)/, "day $1");
-  return words[0].toUpperCase() + words.slice(1);
-};
-const CHANNEL_WORDS = { sms: "Text", email: "Email" };
 // The server writes the feed's lines with stored words in them ("(sms, manual)", "(promoter)").
 const FEED_WORDS = { sms: "text", email: "email", cadence: "cadence", auto: "automatic", manual: "by staff" };
 const feedLine = (msg) =>
@@ -1138,163 +1133,23 @@ function Dashboard({
   onRetryAnalytics,
   onSelectLocation,
 }) {
-  // Real funnel from /outreach-analytics (audit O1) — no longer derived from the
-  // candidate pool (which structurally never contains a reviewed customer, so
-  // the old "Reviewed" / "Conversion" tiles were permanently zero).
-  const f = analytics?.funnel || {};
-  // No analytics loaded (still loading, or the read failed): "—", never 0.
-  const shown = (value) => (analytics ? value : "—");
-  const reviewsLanded = (analytics?.googleByLocation || []).reduce(
-    (s, r) => s + (Number(r.reviews) || 0),
-    0,
-  );
-  const kpis = [
-    { label: "To ask", value: queue.length },
-    { label: "Reviews, last 90 days", value: shown(reviewsLanded) },
-    ...scanKpis(analytics),
-  ];
-  // The asks of the last 90 days, step by step, on the scale of what was sent.
-  const funnel = [
-    ["Sent", f.sent],
-    ["Opened", f.opened, f.openRate],
-    ["Rated", f.rated],
-    ["Went to Google", f.reviewed, f.conversionRate],
-  ].map(([label, count, rate]) => ({
-    label, amount: count ?? 0, value: shown(`${count ?? 0}${rate == null ? "" : ` · ${rate}%`}`),
-  }));
-  const sentRate = (row) => `${row.sent} sent · ${row.sent > 0 ? Math.round((row.reviewed / row.sent) * 100) : 0}%`;
-  const byTemplate = (analytics?.byTemplate || [])
-    .slice()
-    .sort((a, b) => b.sent - a.sent)
-    .slice(0, 5)
-    .map((t) => ({ label: templateName(t.templateKey), value: sentRate(t), amount: t.sent }));
-  const reviewsAt = (id) => (analytics?.googleByLocation || []).find((r) => r.locationId === id)?.reviews ?? 0;
-  const mostReviews = Math.max(...GBP_LOCATIONS.map((loc) => reviewsAt(loc.id)), 1);
   return (
-    <div>
+    <div className="grid gap-[14px]">
       {analyticsError && (
         <Card
           role="alert"
-          className="mb-[14px] flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
+          className="flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>
-            Outreach numbers could not be loaded: {analyticsError}.
+            Scans could not be loaded: {analyticsError}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
           <Button onClick={onRetryAnalytics}>Retry</Button>
         </Card>
       )}
-      <CompactStatSummary className="mb-[20px]" items={kpis} />
-      <div className="mb-[20px]">
-        <div className="text-ui-body font-medium mb-[10px]">Asks, last 90 days</div>
-        <div className="grid grid-cols-1 gap-3 sm:[grid-template-columns:1.4fr_1fr]">
-          <Card className="p-[16px]">
-            <BarList label="Asks" rows={funnel} max={funnel[0].amount} />
-          </Card>
-          <Card className="grid content-start gap-[14px] p-[16px]">
-            <SectionLabel>Templates</SectionLabel>
-            <BarList label="Templates" rows={byTemplate} />
-            {analytics?.byChannel?.length > 1 && (
-              <ChartFigures items={analytics.byChannel.map((ch) => [CHANNEL_WORDS[ch.channel] || ch.channel, sentRate(ch)])} />
-            )}
-          </Card>
-        </div>
-      </div>
-      <div className="mb-[20px]">
-        <div className="text-ui-body font-medium mb-[10px]">Offices</div>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {GBP_LOCATIONS.map((loc) => {
-            const reviews = reviewsAt(loc.id);
-            const asked = (analytics?.byLocation || []).find((r) => r.locationId === loc.id)?.sent ?? 0;
-            const toAsk = queue.filter((c) => c.gbpId === loc.id).length;
-            return (
-              <Card key={loc.id} onClick={() => onSelectLocation(loc.id)} className="cursor-pointer p-[14px]">
-                <BarRow label={loc.name} value={shown(`${reviews} review${reviews === 1 ? "" : "s"}`)} share={(reviews / mostReviews) * 100}>
-                  <div className="mt-1 text-14 text-ink-secondary u-nums">
-                    {[asked > 0 && `${asked} asked`, toAsk > 0 && `${toAsk} to ask`].filter(Boolean).join(" · ")}
-                  </div>
-                </BarRow>
-              </Card>
-            );
-          })}
-        </div>
-      </div>
-      {/* Review Velocity — actual Google reviews landed per week (90d) */}
-      <div className="mb-[20px]">
-        {" "}
-        <div className="text-ui-body font-medium mb-[10px]">Reviews</div>{" "}
-        {analytics ? (
-          <VelocityChart velocity={analytics.velocity || []} days={analytics.window} />
-        ) : (
-          <Card className="p-[20px] text-ui-body text-zinc-900 text-center">
-            Unavailable
-          </Card>
-        )}
-      </div>
+      <CompactStatSummary items={[{ label: "To ask", value: queue.length }, ...scanKpis(analytics)]} />
+      <ChartsTab path="/admin/reviews/charts" usual="6m" slides={reviewSlides(onSelectLocation)} />
     </div>
-  );
-}
-
-const DAY_MS = 86400000;
-const weekLabel = (day) => new Date(day * DAY_MS).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-// The server sends only the weeks that had a review, each as its Monday in UTC. A week without one is filled in
-// as a zero, from the start of the window through this week, so the bars are always a week apart. Days are
-// counted in UTC to match, and day 0 was a Thursday, which is how a day is taken back to its Monday.
-function weeklyReviews(velocity, days = 90) {
-  const counts = new Map(velocity.filter((v) => v.week).map((v) => [Math.floor(new Date(v.week).getTime() / DAY_MS), Number(v.reviews) || 0]));
-  if (!counts.size) return [];
-  const today = Math.floor(Date.now() / DAY_MS);
-  const monday = (day) => day - ((day + 3) % 7);
-  const last = Math.max(monday(today), ...counts.keys());
-  const weeks = [];
-  for (let day = Math.min(monday(today - days), ...counts.keys()); day <= last; day += 7) weeks.push({ day, reviews: counts.get(day) || 0 });
-  return weeks;
-}
-
-// Weekly Google-review velocity bars (real data from /outreach-analytics).
-function VelocityChart({ velocity, days }) {
-  const weeks = weeklyReviews(velocity, days);
-  if (!weeks.length) return null;
-  const max = Math.max(...weeks.map((v) => v.reviews), 1);
-  return (
-    <Card className="p-[16px]">
-      <div className="flex items-end gap-[3px]">
-        {weeks.map((v) => {
-          // A week with a review keeps a bar tall enough to see; a week without one draws none.
-          const h = v.reviews ? Math.max(Math.round((v.reviews / max) * 70), 3) : 0;
-          return (
-            <div
-              key={v.day}
-              className="flex-[1] min-w-0 flex flex-col items-center justify-end"
-            >
-              <div className="text-ui-body font-medium text-zinc-900 mb-[2px]">
-                {v.reviews}
-              </div>
-              <svg
-                viewBox="0 0 28 72"
-                className="h-[72px] w-full max-w-7"
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={`Week of ${weekLabel(v.day)}: ${v.reviews} review${v.reviews === 1 ? "" : "s"}`}
-              >
-                <rect
-                  x="0"
-                  y={72 - h}
-                  width="28"
-                  height={h}
-                  rx="3"
-                  className="fill-[var(--waves-ocean)]"
-                />
-              </svg>
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-[4px] flex justify-between text-ui-body text-zinc-900">
-        <span>{weekLabel(weeks[0].day)}</span>
-        {weeks.length > 1 && <span>{weekLabel(weeks[weeks.length - 1].day)}</span>}
-      </div>
-    </Card>
   );
 }
 

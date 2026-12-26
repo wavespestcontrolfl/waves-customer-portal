@@ -362,15 +362,14 @@ describe('Newsletter subscriber list reads', () => {
     expect(listReads(fetchMock).at(-1).has('q')).toBe(false);
   });
 
-  it('has no heading, paragraph or row of state buttons, and draws the counts as one bar', async () => {
+  it('has no heading, paragraph or row of state buttons: the counts are on the Dashboard tab', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(response({
       subscribers: [subscriber],
       counts: { active: 630, pending: 582, unsubscribed: 42, bounced: 3, all: 1260 },
     }))));
     render(<SubscribersView />);
     await screen.findByText('reader@example.com');
-    const part = (text) => screen.getByText((_, el) => el.tagName === 'LI' && el.textContent.replace(/\s+/g, ' ').trim() === text);
-    ['Active 630', 'Pending 582', 'Unsubscribed 42', 'Other 6'].forEach((text) => expect(part(text)).toBeInTheDocument());
+    expect(screen.queryByText(/630|582/)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Active|Pending|Unsubscribed|Bounced|All)/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Add', 'Import', 'Export', 'Unsubscribe']);

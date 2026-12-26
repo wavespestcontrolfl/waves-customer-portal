@@ -163,6 +163,8 @@ case) and lockbox or keypad shorthand ("lockbox 42") are masked.
 
 **One finished-visit text per stop (`GATE_ONE_TEXT_PER_STOP`, owner 2026-12-26, ships DARK by default; `server/services/stop-reports.js`):** no route, auth or header changes. `GET /api/reports/:token/data` in live mode may carry `sameStopServices`, an array of `{ name, reportPath }`: the other services of the same customer, saved address, ET day and technician. `reportPath` is that service's own `/report/<token>` link, or `null` while it is still to be finished today, so a holder of one report of a stop can open the stop's other reports. A report kept from the customer (internal only, held) and a visit that was not performed are never listed. The key is absent when there is nothing to list. A visit that sent no text of its own keeps `structured_notes.stopTextOnServiceRecordId`, the record whose text told the customer; reports linked that way stay linked after the gate goes off. PDF, static and text-preview renders never carry the key.
 
+**One report email per stop (`GATE_ONE_REPORT_EMAIL_PER_STOP`, owner 2026-12-26, ships DARK by default; `server/services/service-report/stop-email.js`):** no route, auth, header or payload changes. The `service.report_ready` emails of the services finished at one stop (same customer, saved address, ET day and technician) wait until every one is finished, or 60 minutes after the first, and go out as one email that carries each service's own `/report/<token>` link and PDF. Each address gets only the reports it would have been emailed separately. Off = one email per report, as before.
+
 Symptom and ingestion questions (behavior change to the public route, owner review round 5, 2026-10-05; narrowed by owner option A, 2026-10-05): a question that reports a symptom, an ingestion or eye/skin contact ("the spray made me dizzy", "my dog ate the bait", "got it in my eyes", "I can't breathe", a rash) gets one fixed `answer` on every report (pest, lawn, tree & shrub) **whether `GATE_REPORT_ASK_AI` is on or off**, and never reaches a model. The fixed-rule answers had no medical handling ("the spray made me dizzy" answered "No product applications were recorded"). The answer: call Poison Control at 1-800-222-1222 (free, confidential, 24/7), call 911 in a medical emergency, call a veterinarian or emergency animal hospital for a pet, then text or call Waves at (941) 297-5749. A deterministic cue list (`medicalExposureAnswer`, `report-ask-ai.js`) decides; the reply shape, the recorded event and its `topic` are unchanged. A question that mentions spray plus a person, a pet or a body part from the cue list (`exposureSafetyLine`) and reports no symptom keeps its normal answer, with the fixed line "If anyone or a pet was exposed or feels unwell, call Poison Control at 1-800-222-1222 (free, confidential, 24/7). In an emergency, call 911." in front, gate on or off (owner 2026-10-05, option A); an unlisted word gets no line.
 
 Tips from your tech, aftercare flag (owner 2026-10-09): on the service-report
@@ -6633,6 +6635,12 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
+dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
+monthly mosquito plan from the frozen table by lot size, and the public price
+ranges follow it. Same request and response fields. Estimates already made keep
+their prices through the saved `legacyMosquitoPlanPrices` stamp, on their public
+estimate page too. No route, auth, token or rate-limit change.
 Water proximity and dock inputs (owner 2026-12-01, "mosquito flat 10" + "gis 50ft"):
 `/api/public/quote/calculate` reads optional `waterProximity`, `waterDistance`,
 and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`, backed

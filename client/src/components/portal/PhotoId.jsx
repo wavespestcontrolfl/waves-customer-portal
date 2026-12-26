@@ -7,10 +7,8 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import { captureCameraPhoto } from '../../native/camera';
 import { formatETDateTime } from '../../lib/timezone';
-import CustomerSelect from './CustomerSelect';
-import PhotoIdSubjectChips from './PhotoIdSubjectChips';
 import PhotoIdWorkupCard from './PhotoIdWorkupCard';
-import { buildChipsPayload, GUIDED_SHOT_LABELS, SUBJECT_BODY_VALUE, SUBJECT_ROUTE_TYPE } from './photoIdCopy';
+import { GUIDED_SHOT_LABELS, SUBJECT_BODY_VALUE, SUBJECT_ROUTE_TYPE } from './photoIdCopy';
 import { Chip, ResultPhotos, V2_TIER_LABEL } from './photoIdShared';
 
 // =========================================================================
@@ -47,19 +45,7 @@ export const PHOTO_ID_TYPES = [
   { value: 'palm', label: 'Palm', icon: 'tree', description: 'Fronds, fruit, trunk, or crown.' },
 ];
 
-// Travels with a request started from Photo ID (service_requests.location_on_property).
-export const PHOTO_ID_LOCATION_OPTIONS = [
-  { value: 'front_yard', label: 'Front Yard' },
-  { value: 'back_yard', label: 'Back Yard' },
-  { value: 'side_yard', label: 'Side Yard' },
-  { value: 'inside_home', label: 'Inside Home' },
-  { value: 'garage_lanai', label: 'Garage / Lanai' },
-  { value: 'garden_beds', label: 'Garden Beds' },
-  { value: 'other', label: 'Other' },
-];
-
 const PHOTO_LIMIT = 3;
-const NOTE_LIMIT = 500;
 const NETWORK_ERROR_MESSAGE = "Couldn't reach Waves. Try again.";
 
 const CONFIDENCE_LABEL = { low: 'Unsure', moderate: 'Likely', high: 'High' };
@@ -282,21 +268,10 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
   const [selectedType, setSelectedType] = useState(null);
   const [photos, setPhotos] = useState([]); // [{ preview, data, name }]
   const [busyPhotos, setBusyPhotos] = useState(false);
-  const [note, setNote] = useState('');
-  const [location, setLocation] = useState('');
-  // Lawn / tree_shrub / palm only (photoIdCopy.js CHIP_QUESTIONS) —
-  // { [chipKey]: optionValue | NOT_SURE_VALUE }. Every chip is optional, so
-  // this never gates Identify. Free-text plant name maps to
-  // chips.plant_name (no host-plant search yet — chips.plant_slug stays
-  // null); see buildChipsPayload.
-  const [chipAnswers, setChipAnswers] = useState({});
-  const [plantName, setPlantName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [resultData, setResultData] = useState(null); // { id, type, created_at, result, next_step, photos? }
-  // 'live' (just identified, note/location are this session's own inputs) or
-  // 'history' (opened from a past item — GET returns saved photo references,
-  // but not the original note/location inputs).
+  // 'live' (just identified) or 'history' (opened from a past item).
   const [resultSource, setResultSource] = useState(null);
   const [unavailableHistoryPhotoIds, setUnavailableHistoryPhotoIds] = useState([]);
   const [historyError, setHistoryError] = useState('');
@@ -323,10 +298,6 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
       setStep('picker');
       setSelectedType(null);
       setPhotos([]);
-      setNote('');
-      setLocation('');
-      setChipAnswers({});
-      setPlantName('');
       setSubmitError('');
       setSubmitting(false);
       setBusyPhotos(false);
@@ -350,26 +321,10 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
     // reset it here so Add/Identify don't stay stuck disabled after
     // switching type mid-capture (Codex r2 P1).
     setBusyPhotos(false);
-    setNote('');
-    setLocation('');
-    setChipAnswers({});
-    setPlantName('');
     setSubmitError('');
     setUnavailableHistoryPhotoIds([]);
     setRetakeBanner(null);
     setStep('photos');
-  };
-
-  const onChipAnswerChange = (key, value) => {
-    setChipAnswers((prev) => {
-      if (value === null) {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      }
-      return { ...prev, [key]: value };
-    });
   };
 
   const addFiles = async (fileList) => {
@@ -434,20 +389,9 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
     setStep('analyzing');
     try {
       const payload = { photos: photos.map((p) => p.data) };
-      if (note.trim()) payload.note = note.trim().slice(0, NOTE_LIMIT);
-      if (location) payload.location = location;
-      // Lawn / tree_shrub / palm carry the plant-engine's subject + chips
-      // fields (PLANT-ENGINE-CONTRACT.md §2/§3). `/api/photo-id` parses its
-      // JSON body by named field (server/routes/photo-id.js) and ignores
-      // anything it doesn't read, so sending these today — while the route
-      // still only reads photos/note/location — is inert, not breaking:
-      // today's request/response stay byte-for-byte the same until L4 wires
-      // the route to read them.
+      // The plant engine's subject. Pest carries none.
       const subjectBodyValue = SUBJECT_BODY_VALUE[selectedType];
-      if (subjectBodyValue) {
-        payload.subject = subjectBodyValue;
-        payload.chips = buildChipsPayload(selectedType, { ...chipAnswers, plant_name: plantName });
-      }
+      if (subjectBodyValue) payload.subject = subjectBodyValue;
       const routeType = SUBJECT_ROUTE_TYPE[selectedType] || selectedType;
       const result = await api.createPhotoId(routeType, payload);
       if (genRef.current !== myGen) return; // sheet closed / reset mid-request
@@ -492,8 +436,8 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
       // stored/listed as 'tree_shrub'. A stored workup's own
       // `v2.subject_type` says which subject it actually was; without this,
       // a palm history item's retake-and-resubmit (handleRetakePhoto below)
-      // would reopen with tree/shrub questions and submit
-      // `subject: 'tree_shrub'`, silently losing palm-specific chips and
+      // would reopen with the tree/shrub photo tips and submit
+      // `subject: 'tree_shrub'`, silently losing palm
       // routing (codex round-0 P1).
       setSelectedType(result?.v2?.subject_type === 'palm' ? 'palm' : item.type);
       setStep('result');
@@ -518,13 +462,6 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
   // Respects the existing 3-photo limit: at the limit, the banner tells the
   // customer to remove one first instead of silently doing nothing.
   //
-  // A history-sourced retake also clears note/location: openHistoryItem
-  // never touches them, so a note typed on an EARLIER, unrelated photos-step
-  // visit (picker -> photos -> Back -> a history item) would otherwise still
-  // be sitting in state and ride along into this new submission (Codex
-  // round-0 P1). A live retake is the same identification's own note, so it
-  // stays.
-  //
   // Also resets busyPhotos, same as pickType: openHistoryItem already bumped
   // genRef when the customer opened this history item, so if a photo add
   // was still in flight from an earlier, abandoned photos-step visit, its
@@ -534,12 +471,6 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
   const handleRetakePhoto = (nextPhoto) => {
     setSubmitError('');
     setBusyPhotos(false);
-    if (resultSource === 'history') {
-      setNote('');
-      setLocation('');
-      setChipAnswers({});
-      setPlantName('');
-    }
     setRetakeBanner({ ask: nextPhoto?.ask || '' });
     setStep('photos');
   };
@@ -547,12 +478,9 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
   const handleNextStepRequest = () => {
     const nextStep = resultData?.next_step;
     const prefill = nextStep?.request_prefill || {};
-    // request_prefill is optional on every kind — for a LIVE result (this
-    // session's own identify) missing it, fall back to what the customer
-    // already typed on the photos step rather than blanking the New Request
-    // form out from under them. A HISTORY result has none of that to fall
-    // back to (GET never returns it), so it stays limited to whatever the
-    // server actually sent (Codex r7 P2).
+    // request_prefill is optional on every kind. A live result missing it
+    // still has the type the customer picked; a history result uses only what
+    // the server sent (Codex r7 P2).
     const isLive = resultSource === 'live';
     const historyPhotos = isLive
       ? []
@@ -566,8 +494,8 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
         }));
     onOpenRequest?.({
       category: prefill.category || (isLive ? (TYPE_TO_CATEGORY[selectedType] || '') : ''),
-      location: prefill.location || (isLive ? location : ''),
-      note: prefill.note || (isLive ? note : ''),
+      location: prefill.location || '',
+      note: prefill.note || '',
       // Live captures retain their base64 data. History photos carry only
       // their server-owned id and signed preview URL; the request endpoint
       // validates those ids and copies the private bytes itself.
@@ -662,20 +590,12 @@ export function PhotoIdSheet({ open, onClose, items = [], onRefreshHistory, onOp
             type={selectedType}
             photos={photos}
             busyPhotos={busyPhotos}
-            note={note}
-            location={location}
-            chipAnswers={chipAnswers}
-            onChipAnswerChange={onChipAnswerChange}
-            plantName={plantName}
-            onPlantNameChange={setPlantName}
             submitError={submitError}
             retakeBanner={retakeBanner}
             fileInputRef={fileInputRef}
             onAddFiles={addFiles}
             onCameraTap={handleCameraTap}
             onRemovePhoto={removePhoto}
-            onNoteChange={setNote}
-            onLocationChange={setLocation}
             onSubmit={handleIdentify}
           />
         )}
@@ -791,7 +711,7 @@ function PickerStep({ items, historyError, loadingHistoryId, onPick, onOpenHisto
   );
 }
 
-function PhotosStep({ type, photos, busyPhotos, note, location, chipAnswers, onChipAnswerChange, plantName, onPlantNameChange, submitError, retakeBanner, fileInputRef, onAddFiles, onCameraTap, onRemovePhoto, onNoteChange, onLocationChange, onSubmit }) {
+function PhotosStep({ type, photos, busyPhotos, submitError, retakeBanner, fileInputRef, onAddFiles, onCameraTap, onRemovePhoto, onSubmit }) {
   const remaining = PHOTO_LIMIT - photos.length;
   const canSubmit = photos.length > 0 && !busyPhotos;
   // Guided three shots (lawn-ts-photo-id-scope-20260927.md §5) — role hints
@@ -859,45 +779,6 @@ function PhotosStep({ type, photos, busyPhotos, note, location, chipAnswers, onC
         )}
       </div>
       <div style={{ fontSize: 14, color: SHELL.muted }}>Up to {PHOTO_LIMIT} photos.</div>
-
-      {(type === 'lawn' || type === 'tree_shrub' || type === 'palm') && (
-        <PhotoIdSubjectChips
-          subject={type}
-          answers={chipAnswers}
-          onAnswersChange={onChipAnswerChange}
-          plantName={plantName}
-          onPlantNameChange={onPlantNameChange}
-        />
-      )}
-
-      <label style={{ display: 'block' }}>
-        <span style={{ display: 'block', fontSize: 15, fontWeight: 700, color: SHELL.text, marginBottom: 6 }}>Note (optional)</span>
-        <textarea
-          value={note}
-          onChange={(e) => onNoteChange(e.target.value.slice(0, NOTE_LIMIT))}
-          placeholder="Anything else worth mentioning?"
-          rows={2}
-          style={{
-            width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 8,
-            border: `1px solid ${SHELL.borderStrong}`, background: SHELL.surface, color: SHELL.text,
-            fontSize: 15, fontFamily: FONTS.body, resize: 'vertical', minHeight: 44,
-          }}
-        />
-      </label>
-
-      <label style={{ display: 'block' }}>
-        <span style={{ display: 'block', fontSize: 15, fontWeight: 700, color: SHELL.text, marginBottom: 6 }}>Where on the property (optional)</span>
-        <CustomerSelect
-          value={location}
-          onChange={(e) => onLocationChange(e.target.value)}
-          fullWidth
-        >
-          <option value="">Not sure</option>
-          {PHOTO_ID_LOCATION_OPTIONS.map((l) => (
-            <option key={l.value} value={l.value}>{l.label}</option>
-          ))}
-        </CustomerSelect>
-      </label>
 
       {submitError && <div role="alert" style={{ fontSize: 15, color: B.red }}>{submitError}</div>}
 
