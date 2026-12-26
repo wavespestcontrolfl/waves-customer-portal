@@ -226,10 +226,16 @@ function readStock(fields, words, now) {
 
 const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
-// Nothing but words about the code itself: "driveway gate", "Tom Nguyen's garage code changed". "Tom Nguyen's main entry is the back door" is a way in.
+// "<name>'s garage code changed": the only wording whose name may be dropped. Anything more after the code ("... back door entry") may be a way in.
+const NAMED_CODE = new RegExp(`^(?:\\w+ ){0,3}codes? ?(?:\\b(?:is|are|was|has|now|new|changed|updated?|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b ?)*$`);
+
+// Nothing but words about the code itself: "driveway gate", "Tom Nguyen's garage code changed". "Main entry is the back door" is a way in.
 function onlyTheCode(text, fields) {
   const plain = norm(text);
-  return !(/\bcodes?\b/.test(plain) ? plain.replace(norm(fields.person), '') : plain).replace(CODE_TALK, '').trim();
+  if (/\bentry is (?:now )?(?:the|a|his|her|their)\b/.test(plain)) return false;
+  const name = `${norm(fields.person)} `;
+  const named = plain.startsWith(name) && NAMED_CODE.test(plain.slice(name.length));
+  return !(named ? plain.slice(name.length) : plain).replace(CODE_TALK, '').trim();
 }
 
 function readAccess(fields, words) {

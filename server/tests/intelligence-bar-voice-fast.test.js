@@ -275,6 +275,13 @@ test('how to get in stays a note beside a code', async () => {
   expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', lockbox_code: '4402', access_notes: "for entry it's the side gate" });
   const door = { ...heard, access_note: "Tom Nguyen's main entry is the back door" };
   expect((await check("Tom Nguyen's lockbox code is 4402, Tom Nguyen's main entry is the back door", door)).toolUse.input.access_notes).toContain('back door');
+  // The whole note stays when the words after the code say more than that it changed.
+  const garage = { action: 'save_access', person: 'Tom Nguyen', garage_code: '9035' };
+  for (const note of ["Tom Nguyen's garage code changed, main entry is the back door", "Tom Nguyen's garage code changed, back door entry"]) {
+    expect((await check(`${note}, it's 9035`, { ...garage, access_note: note })).toolUse.input.access_notes).toBe(note);
+  }
+  const unnamed = 'garage code changed, main entry is the back door';
+  expect((await check(`Tom Nguyen's ${unnamed}, it's 9035`, { ...garage, access_note: unnamed })).toolUse.input.access_notes).toBe(unnamed);
   const both = { ...heard, access_note: "lockbox code is new, for entry it's the side gate" };
   expect((await check("Tom Nguyen's lockbox code is new, 4402, for entry it's the side gate", both)).toolUse.input.access_notes).toContain('the side gate');
 });
