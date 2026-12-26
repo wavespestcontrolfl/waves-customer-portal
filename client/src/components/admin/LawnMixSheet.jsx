@@ -120,16 +120,13 @@ function sortProducts({ products, lawnGrass }) {
 }
 
 // A one-time weed visit's own spray leads the sheet (owner 2026-12-26); the rest stay "only if you see it".
-function soldSpots(spots, sheet) {
-  const mix = sheet?.title ? spots.filter((product) => !product.conditional) : [];
-  return { mix, ifSeenSpots: spots.filter((product) => !mix.includes(product)) };
-}
+const soldSpots = (spots) => ({ mix: spots.filter((product) => product.visitMix), ifSeenSpots: spots.filter((product) => !product.visitMix) });
 const lawnText = (lawnGrass) => [lawnGrass?.grassLabel, lawnGrass?.lawnSqft && `${lawnGrass.lawnSqft.toLocaleString("en-US")} sq ft`].filter(Boolean).join(" · ");
 
 export default function LawnMixSheet({ card, colors, lawn, children }) {
   if (!card.products.some((product) => product.lawnDose)) return children;
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
-  const { mix, ifSeenSpots } = soldSpots(spots, card.treatmentSheet);
+  const { mix, ifSeenSpots } = soldSpots(spots);
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (

@@ -1,7 +1,8 @@
 const knex = require('knex');
 
 // The real job card over the migrated catalog and the staged lawn program: what a one-time lawn visit lists and leads with.
-const run = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const run = SKIP ? describe.skip : describe;
 // The first card loads the whole plan engine, which can pass the 5 second default on a busy machine.
 jest.setTimeout(30000);
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES'];
@@ -80,5 +81,37 @@ run('the job card of a one-time lawn visit', () => {
     expect(built.lineNote).toBe('No treatment picked');
     const strip = await card(null, '2026-12-28', { readinessOnly: true });
     expect(strip.issues.map((issue) => issue.label)).toEqual(['No treatment picked']);
+  });
+
+  test('the weed mix still carries this lawn\'s yearly use, like any spot product', async () => {
+    const built = await card('weed');
+    expect(built.products.find((product) => product.name === 'Celsius WG').yearUse).toBeTruthy();
+  });
+});
+
+describe('what a treatment keeps of the plan', () => {
+  const { treatmentLines } = require('../services/one-time-lawn-products');
+  const { LAWN_V13_VERSION } = require('../services/lawn-program');
+  const row = (id, role, gates = {}) => ({ productId: id, productName: id, role, applicationMode: role === 'nutrition' ? 'broadcast' : 'spot', gates });
+  const line = (id, extra) => ({ product: { id }, selectionId: id, selected: false, ...extra });
+  const structured = { version: LAWN_V13_VERSION, products: [row('lead', 'post_emergent_spot'), row('wetter', 'adjuvant_spot', { tankMixWith: 'lead' }), row('food', 'nutrition')] };
+  const plan = (extra = {}, blocks = []) => ({ structured, blocks, lines: [line('food', { selected: true }), line('lead', extra), line('wetter')] });
+  const weed = { treatment: 'weed' };
+
+  test('a mix held until the turf is known stays held, its surfactant too', () => {
+    const { lines } = treatmentLines(weed, plan({ fieldHold: 'fixture_hold' }));
+    expect(lines.map((kept) => [kept.product.id, kept.selected, kept.visitMix])).toEqual([['lead', false, undefined], ['wetter', false, undefined]]);
+    expect(treatmentLines(weed, plan()).lines.every((kept) => kept.visitMix && kept.selected)).toBe(true);
+  });
+
+  test('a block about a product the visit dropped goes with it; every other block stays', () => {
+    const blocks = [{ code: 'inventory_depleted', productId: 'food' }, { code: 'inventory_depleted', productId: 'lead' }, { code: 'nitrogen_blackout' }, { code: 'missing_lawn_area' }];
+    expect(treatmentLines(weed, plan({}, blocks)).blocks).toEqual([blocks[1], blocks[3]]);
+    expect(treatmentLines({ treatment: 'fertilizer' }, plan({}, blocks)).blocks).toEqual([blocks[0], blocks[2], blocks[3]]);
+  });
+
+  test('any other visit is untouched', () => {
+    const resolved = plan();
+    expect(treatmentLines(null, resolved)).toBe(resolved);
   });
 });
