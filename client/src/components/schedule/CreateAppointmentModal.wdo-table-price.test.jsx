@@ -185,7 +185,7 @@ function installFetch({ quote, save = () => json({ id: 'appt-1' }), catalog = [W
 }
 
 async function addLine(search, name) {
-  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
   const box = screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service');
   fireEvent.change(box, { target: { value: search } });
   fireEvent.click(await screen.findByRole('button', { name }));
