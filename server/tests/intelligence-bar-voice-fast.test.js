@@ -219,7 +219,7 @@ test.each([
 
 // The model's own answers to every test command, recorded by ops/agents/ib-voice-eval.js and replayed here: a change to
 // the checks can never bring back a wrong card. "unseen" and
-// "commands-unseen" (texts, cancellations, house notes, questions) are the sets the model and the code passed without having seen them.
+// "commands-unseen" (cancellations and questions; its texts and house notes come with that part) are the sets the model and the code passed without having seen them.
 describe('recorded commands', () => {
   const { score } = require('./fixtures/ib-voice/score');
   const recorded = require('./fixtures/ib-voice/recorded.json');

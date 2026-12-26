@@ -348,8 +348,7 @@ function readAccess(fields, words) {
   if (/\b(?:pound|star|hash|asterisk|double|triple|oh \d+|\d+ oh)\b|[#*]/.test(folded)) return bar('code_not_read');
   const said = Words.digitRuns(folded);
   const input = {};
-  for (const [field, param] of Object.entries(CODES)) {
-    if (!fields[field]) continue;
+  for (const [field, param] of Object.entries(CODES).filter(([name]) => fields[name])) {
     const at = said.indexOf(fields[field]);
     if (at < 0) return ask('code_unclear', 'Say the code again, one digit at a time?');
     said.splice(at, 1);
@@ -361,8 +360,7 @@ function readAccess(fields, words) {
   if (Words.digitRuns(Words.fold(note)).some((run) => saved.includes(run))) return bar('code_in_note');
   // "Texted over her gate code", "use 9931 on the keypad": talk about the code that is no way in: today's path. "For entry it's the side gate" stays.
   if (saved.length && note && !WAY_IN.test(norm(note))) return bar('note_beside_a_code');
-  if (fields.pets) input.pet_details = fields.pets;
-  if (note) input.access_notes = note;
+  Object.assign(input, Object.fromEntries(Object.entries({ pet_details: fields.pets, access_notes: note }).filter(([, value]) => value)));
   const notes = `${fields.pets} ${note}`;
   const added = norm(notes).replace(/\b(?:there|is|are|a|an|the|and|has|have|on|in|do|to)\b/g, ' ').trim();
   if (added && !saidIn(added, words)) return bar('note_not_in_words');
@@ -418,7 +416,8 @@ const BUILD = {
     if (pointed || (screen.visitId && !/\b(?:next|again|upcoming|due)\b/.test(norm(words)))) return bar('another_question'); // "what time is that appointment": the open one
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
-    if (day.days.length || day.unsupported || time.times.length || time.unsupported || unknownWords('next_visit', { words, fields, customer, now }).length) return bar('another_question');
+    const more = [day.days.length, day.unsupported, time.times.length, time.unsupported, unknownWords('next_visit', { words, fields, customer, now }).length];
+    if (more.some(Boolean)) return bar('another_question');
     const next = visits.find((v) => !fields.service || sameService(v, fields.service));
     if (HIS_OWN.test(norm(words)) && next && String(next.technician_id) !== String(technicianId)) return bar('another_question');
     const kinds = norm(fields.service).match(KIND) || [];

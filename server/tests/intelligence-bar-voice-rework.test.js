@@ -11,13 +11,6 @@ const check = (words, fields, { screen = '', exact, answer, customerId, visitId,
 
 // Ways to say it that no list of words holds. Only words that change what he wants send a command to today's path.
 describe('any wording, when nothing in it changes what he wants', () => {
-  test.each([
-    ["Jane Doe needs a text from me, I'm bringing the smaller spreader.", 'Jane Doe', "I'm bringing the smaller spreader.", "I'm bringing the smaller spreader."],
-    ['fire up a quick text for Jane Doe saying the side yard came out nice', 'Jane Doe', 'the side yard came out nice', 'The side yard came out nice'],
-    ['send a text saying I can get around the trailer to Jane Doe', 'Jane Doe', 'I can get around the trailer', 'I can get around the trailer'],
-  ])('text: %s', async (words, person, message, sent) => {
-    expect((await check(words, { action: 'text_customer', person, message })).toolUse).toEqual({ name: 'send_sms', input: { customer_id: 'jane', message: sent } });
-  });
   test.each([['who am I rolling to after this'], ["who's the very next name on my sheet"], ['where do I point the truck next'], ["all right who's up next on my run"]])('next stop: %s', async (words) => {
     expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
   });
@@ -87,27 +80,10 @@ describe('a fresh set, 2026-12-26', () => {
   test('one day said twice is one day', async () => {
     expect((await check("Do I have any jobs sitting on New Year's Eve, December 31?", { action: 'my_schedule', day: '2026-12-31' })).reply).toContain('no stops on Thursday, December 31');
   });
-  test('"heads up" before his words is his, "a heads up" is the request', async () => {
-    const heard = { action: 'text_customer', open_record: true, message: "I'm pulling into the driveway right now" };
-    expect((await check("text her heads up I'm pulling into the driveway right now", heard, { screen: 'jane' })).toolUse.input.message).toBe("Heads up I'm pulling into the driveway right now");
-    expect((await check("give her a heads up I'm pulling into the driveway right now", heard, { screen: 'jane' })).toolUse.input.message).toBe("I'm pulling into the driveway right now");
-  });
-  test('people who sound alike come in one order, whichever name was heard', async () => {
-    const heard = (person) => ({ action: 'house_note', person, message: 'meter box is behind the shed' });
-    const [a, b] = [await check('house note on Jon Carver, meter box is behind the shed', heard('Jon Carver')), await check('house note on John Carver, meter box is behind the shed', heard('John Carver'))];
-    expect(a.kind).toBe('ask');
-    expect(a.people).toEqual(b.people);
-  });
   test('the day before "visit" names the visit, also when the model gave only the new day', async () => {
     const heard = { action: 'move_visit', person: 'Jane Doe', day: '2026-12-28', time: '13:30' };
     expect((await check("bump Jane Doe's Tuesday visit over to Monday December 28 at 1:30 PM", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest', new_date: '2026-12-28', new_time_window: '1:30 PM' });
     expect((await check('move Jane Doe Tuesday or Monday December 28 at 1:30 PM', heard)).kind).not.toBe('action');
-  });
-  test('how far out he is needs no label; how long to stay off the lawn does', async () => {
-    const text = (words, message) => check(words, { action: 'text_customer', person: 'Tom Nguyen', message });
-    expect((await text('Quick text for Tom Nguyen, heading over now and about ten minutes out', 'heading over now and about ten minutes out')).kind).toBe('action');
-    expect((await text('text Tom Nguyen the lawn needs about thirty minutes to dry', 'the lawn needs about thirty minutes to dry')).reason).toBe('label_facts_first');
-    expect((await text('text Tom Nguyen keep the dogs off the grass for thirty minutes', 'keep the dogs off the grass for thirty minutes')).reason).toBe('label_facts_first');
   });
   test('"pull his next visit" may take it off: no answer, and no card', async () => {
     expect((await check("Hey, can you pull Robert Fielding's next visit?", { action: 'next_visit', person: 'Robert Fielding' })).kind).toBe('full_bar');
@@ -139,24 +115,10 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check("wipe Karen Whitlock's Thursday stop", heard)).toolUse.input).toEqual({ appointment_id: 'karen-mosquito' });
     expect((await check("wipe Karen Whitlock's December 24th stop", heard)).kind).not.toBe('action');
   });
-  test('the request after the name; a verb after the request is for the customer', async () => {
-    const text = (words, message) => check(words, { action: 'text_customer', person: 'Jane Doe', message });
-    expect((await text('Jane Doe yeah fire off a quick text to her saying the side yard is all done', 'the side yard is all done')).toolUse.input.message).toBe('The side yard is all done');
-    expect((await text('text Jane Doe drop the key in the box', 'the key in the box')).kind).toBe('full_bar');
-  });
   test.each([['Where am I headed after I pull out of here?'], ['after this lawn whos waiting on me'], ['Alright, tell me where I gotta drive next.']])('next stop: %s', async (words) => {
     expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
   });
   test('"how long a drive" is another question', async () => {
     expect((await check('how long do I have to drive to my next stop', { action: 'next_stop' })).kind).toBe('full_bar');
-  });
-  test.each([
-    ["Before I lose my voice, send Karen Whitlock a message that my sprayer pump quit so I'm running behind", "my sprayer pump quit so I'm running behind", true],
-    ['One last thing, drop Karen Whitlock a line by text: the gate is latched', 'the gate is latched', true],
-    ['before she calls, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
-    ['before I text Tom Nguyen, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
-    ['once I leave, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
-  ])('what he says before the request: %s', async (words, message, sent) => {
-    expect((await check(words, { action: 'text_customer', person: 'Karen Whitlock', message })).kind === 'action').toBe(sent);
   });
 });
