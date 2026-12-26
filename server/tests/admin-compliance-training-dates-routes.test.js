@@ -223,6 +223,24 @@ describe('training dates and training days', () => {
   });
 });
 
+describe('ID card application', () => {
+  const path = `/licenses/${TECH}/id-card-application`;
+  test('an admin gets the filled PDF, kept by no cache', async () => {
+    table('technicians', { id: TECH, name: 'Test Tech', role: 'technician', dob: '1998-03-09' });
+    const res = await fetch(`${base}${path}`, { headers: { Authorization: 'Bearer admin' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch('application/pdf');
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
+  });
+  test('a technician is refused, a bad id is 400 and an unknown person is 404', async () => {
+    table('technicians', undefined);
+    expect((await call('GET', path, undefined, 'tech')).status).toBe(403);
+    expect((await call('GET', '/licenses/nope/id-card-application')).status).toBe(400);
+    expect((await call('GET', path)).status).toBe(404);
+  });
+});
+
 describe('certificates and course hours', () => {
   const DOC = '44444444-4444-4444-8444-444444444444';
   const certificate = (over = {}) => ({ kind: 'certified_operator', county: null, categories: ['GHP'], issued_on: '2026-06-30', expires_on: '2027-06-30', proof_document_id: '', ...over });

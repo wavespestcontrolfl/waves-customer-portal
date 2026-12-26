@@ -520,7 +520,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
-  expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14');
   // An off-hour slot is not prefilled: the form must make the person pick a time, and the agreed time rides in the notes.
   fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[1]);
@@ -551,10 +551,10 @@ it('reads the held visits again by itself when they got no answer', async () => 
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14'));
   await act(async () => {});
-  expect(screen.queryByText('From calls, not on the calendar')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Unbooked' })).toBeNull();
   signal = true;
   act(() => { window.dispatchEvent(new Event('focus')); });
-  expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
 });
 
 it('only the newest Book it click opens the form when an earlier customer lookup is slow', async () => {
@@ -621,8 +621,8 @@ it('Dismiss on a held row tells the server and the row leaves the strip', async 
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Yes, dismiss' }));
-  await waitFor(() => expect(screen.queryByText('From calls, not on the calendar')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Unbooked' })).not.toBeInTheDocument());
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits/call-dismiss/dismiss', { method: 'POST' });
 });
 

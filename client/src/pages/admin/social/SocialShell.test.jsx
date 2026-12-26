@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import SocialMediaPage from "../SocialMediaPage";
 
+vi.mock("./SocialVideos", () => ({ default: () => null }));
+
 const API = "/api/admin/social-media";
 let automation;
 let down;

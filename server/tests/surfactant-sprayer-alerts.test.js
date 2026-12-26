@@ -73,8 +73,7 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
       homeSqftSource: 'estimate_sizing',
       lawnSqft: 4500,
       lawnSqftEstimated: true,
-      mosquitoAreaSqft: 5800,
-      mosquitoAreaEstimated: true,
+      mosquitoAreaSqft: null,
     });
 
     // Stale addressKey from a previous address must be rejected cleanly

@@ -27,7 +27,10 @@ const PHOTO_SLOTS = [
 ];
 
 function mosquitoContext(data) {
-  return { products: (Array.isArray(data?.products) ? data.products : []).filter(Boolean), typed: data?.typed === true, yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null };
+  return {
+    products: (Array.isArray(data?.products) ? data.products : []).filter(Boolean), typed: data?.typed === true,
+    yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null, yardEstimated: data?.yardEstimated === true, mix: data?.mix, mixNote: data?.mixNote || '',
+  };
 }
 
 function addedRow(product) {
@@ -36,7 +39,7 @@ function addedRow(product) {
 }
 
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(() => protocolRows(ctx.products));
+  const [rows, setRows] = useState(() => protocolRows(ctx.products, ctx.mix));
   const updateRow = useCallback((productId, patch) => setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row))), []);
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)
     ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row))
@@ -64,7 +67,7 @@ function MosquitoForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
   const products = useProductRows(ctx);
   const { rows, active } = products;
-  const fromYard = tankGallons(ctx.yardSqft);
+  const fromYard = tankGallons(ctx.yardSqft, ctx.mix);
   const state = useTermiteForm({ service, initial: { gallons: String(fromYard || ''), gallonsTyped: false, dunks: '1' }, readNote: readMosquitoNote });
   const { form, setField, heard } = state;
   const { gallons, gallonsTyped, dunks } = form;
@@ -84,20 +87,22 @@ function MosquitoForm(props) {
       applicationsRecorded={active.length > 0}
       picker={picker}
     >
-      <ProductsSection products={products} form={form} locked={locked} picker={picker} setField={setField} />
+      <ProductsSection products={products} form={form} ctx={ctx} locked={locked} picker={picker} setField={setField} />
     </TermiteVisitForm>
   );
 }
 
-function tileDetail(row, amounts) {
+function tileDetail(row, amounts, estimated) {
   if (!row.active) return `${row.where} · Tap if applied`;
   const amount = rowAmount(row, amounts);
   if (!amount) return 'How much?';
-  return row.kind === 'dunk' ? `${amount.totalAmount} dunk${amount.totalAmount === 1 ? '' : 's'}` : amountText(amount.totalAmount, amount.amountUnit);
+  if (row.kind === 'dunk') return `${amount.totalAmount} dunk${amount.totalAmount === 1 ? '' : 's'}`;
+  return `${amountText(amount.totalAmount, amount.amountUnit)}${row.kind === 'tank' && estimated ? ' · Estimate' : ''}`;
 }
 
-function ProductsSection({ products, form, locked, picker, setField }) {
+function ProductsSection({ products, form, ctx, locked, picker, setField }) {
   const { rows, updateRow, removeRow } = products;
+  const estimated = ctx.yardEstimated && !form.gallonsTyped;
   const shown = useMemo(() => rows.map((row) => ({ ...row, added: row.kind === 'other', toggles: row.kind === 'dunk' })), [rows]);
   const [openId, setOpenId] = useOpenProduct(shown);
   const editor = (row) => {
@@ -108,9 +113,10 @@ function ProductsSection({ products, form, locked, picker, setField }) {
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
+      {ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>}
       <ProductList
         suggested rows={shown} locked={locked} openId={openId} onOpen={setOpenId}
-        detail={(row) => tileDetail(row, form)} onActive={(row, active) => updateRow(row.productId, { active })} editor={editor}
+        detail={(row) => tileDetail(row, form, estimated)} onActive={(row, active) => updateRow(row.productId, { active })} editor={editor}
       />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
