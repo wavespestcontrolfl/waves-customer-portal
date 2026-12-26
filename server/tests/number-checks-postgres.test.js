@@ -1,0 +1,174 @@
+// Real migrated PostgreSQL, made-up people, rolled back after every test. Each number is held against a second record: a day
+// when both agree must say so, and each kind of difference must be named.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const mockLeaks = jest.fn(async () => ({ leaks: [] }));
+jest.mock('../routes/admin-billing-recovery', () => ({ listUninvoicedLeaks: (...args) => mockLeaks(...args) }));
+
+const { randomUUID } = require('node:crypto');
+const { CHECKS, numberSection, runNumberChecks } = require('../services/number-checks');
+
+test('the section names what is off, counts what agrees, and a check that broke is not counted as agreeing', () => {
+  const ran = [{ meta: { number: { off: true, line: 'Stock: 1.' } } }, { meta: { number: { off: false, line: 'Fine.' } } }, { ok: false, meta: {} }];
+  expect(numberSection(ran)).toEqual([{ title: 'DO THE NUMBERS AGREE', lines: ['Stock: 1.', `1 of ${CHECKS.length} numbers agree with their second record.`], need: 'fix' }]);
+  expect(numberSection(ran.slice(1))[0].need).toBeUndefined();
+  expect(numberSection([{ ok: true, meta: {} }])).toEqual([]);
+});
+
+test('one check that throws takes no other down', async () => {
+  const seen = [];
+  const runCheck = async (key, label, fn) => { seen.push(key); return fn().then((out) => ({ key, ok: true, ...out }), () => ({ key, ok: false, meta: {} })); };
+  const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date(), runCheck);
+  expect(ran).toHaveLength(CHECKS.length);
+  expect(ran.filter((check) => !check.ok).length).toBeGreaterThan(5);
+});
+
+postgres('The numbers against migrated PostgreSQL', () => {
+  const NOW = new Date('2003-06-30T09:30:00Z');
+  let database;
+  let trx;
+  let serial = 100;
+
+  beforeAll(() => {
+    const connection = process.env.DATABASE_URL;
+    const url = new URL(connection);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname) || !(url.pathname === '/waves_test' || /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname))) throw new Error('Use the disposable CI database or a dedicated waves_qa_<32 hex> database');
+    database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 2 } });
+  });
+  beforeEach(async () => { trx = await database.transaction(); require('../models/db').connection = trx; });
+  afterEach(async () => { if (trx) await trx.rollback(); });
+  afterAll(async () => { await database?.destroy(); });
+
+  const check = async (key) => CHECKS.find(([name]) => name === key)[2](trx, NOW);
+  const add = async (table, row) => (await trx(table).insert({ id: randomUUID(), ...row }).returning('id'))[0].id;
+  const customer = (first_name, fields = {}) => add('customers', {
+    first_name, last_name: 'Fixture', phone: `+1202555${1000 + serial++}`, active: true, pipeline_stage: 'active_customer', monthly_rate: 40, waveguard_tier: 'Bronze', member_since: '2003-01-01', ...fields,
+  });
+  const visit = (customer_id, scheduled_date, status, fields = {}) => add('scheduled_services', { customer_id, scheduled_date, status, service_type: 'Fixture Service', ...fields });
+  const bill = (customer_id, fields = {}) => add('invoices', { customer_id, token: randomUUID(), invoice_number: `T-${serial++}`, total: 90, subtotal: 90, status: 'sent', created_at: '2003-06-01T12:00:00Z', ...fields });
+  const pay = (customer_id, payment_date, amount, fields = {}) => add('payments', { customer_id, payment_date, amount, status: 'paid', processor: 'stripe', description: 'Synthetic', ...fields });
+  const bank = (txn_date, amount) => add('bank_transactions', { account_label: 'fixture', account_type: 'bank', source: 'plaid', direction: 'credit', description: 'Synthetic', row_hash: randomUUID(), status: 'unmatched', txn_date, amount });
+  const stripe = (created_at_stripe, amount, fields = {}) => add('stripe_payout_transactions', { stripe_txn_id: `txn_${randomUUID()}`, type: 'payment', amount, fee: 0, net: amount, created_at_stripe, ...fields });
+  // The rows of the database under test are not this test's: only the made-up feed counts.
+  const ownFeed = () => trx('bank_transactions').del();
+
+  test('money in: a bank payment that cleared 9 days after Stripe took it agrees; a payment only one side has does not', async () => {
+    await ownFeed();
+    const pat = await customer('Pat');
+    await stripe('2003-06-10T15:00:00Z', 70);
+    await pay(pat, '2003-06-19', 70);
+    await pay(pat, '2003-06-12', 55, { processor: null });
+    await bank('2003-06-16', 55);
+    await bank('2003-06-28', 1);
+    expect(await check('number_money_in')).toMatchObject({ off: false, line: expect.stringContaining('$125') });
+    await pay(pat, '2003-06-19', 33);
+    await stripe('2003-06-20T15:00:00Z', 44);
+    await pay(pat, '2003-06-13', 66, { processor: null });
+    const { off, line } = await check('number_money_in');
+    expect(off).toBe(true);
+    expect(line).toMatch(/1 payment in the portal is not on Stripe's list; 1 Stripe payment is not in the portal; 1 check, Zelle or cash payment with no deposit of that amount \(Pat Fixture\)/);
+  });
+
+  test('money in: a Stripe payout that never reached the bank is named, and an old bank feed breaks the check', async () => {
+    await ownFeed();
+    await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
+    await bank('2003-06-28', 1);
+    expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank/);
+    await ownFeed();
+    await bank('2003-06-20', 500);
+    await expect(check('number_money_in')).rejects.toMatchObject({ code: 'bank feed ends 2003-06-20' });
+  });
+
+  test('money owed: an open bill with a payment of its amount and no other bill to go to', async () => {
+    if (!await trx('gl_accounts').where({ code: require('../services/accounting/coa-seed').SYSTEM_CODES.ACCOUNTS_RECEIVABLE }).first()) return;
+    const [pat, sam] = [await customer('Pat'), await customer('Sam')];
+    await bill(pat, { total: 77.31 });
+    await pay(pat, '2003-06-10', 77.31);
+    await bill(sam, { total: 77.32 });
+    await bill(sam, { total: 77.32, status: 'paid' });
+    await pay(sam, '2003-06-10', 77.32);
+    const { line } = await check('number_money_owed');
+    expect(line).toMatch(/Pat Fixture T-/);
+    expect(line).not.toMatch(/Sam Fixture/);
+  });
+
+  test('arrived, not closed: only past days, and it says when the technician went on to someone else', async () => {
+    const [pat, sam] = [await customer('Pat'), await customer('Sam')];
+    const technician_id = await add('technicians', { name: 'Tech Fixture' });
+    await visit(pat, '2003-06-20', 'on_site', { technician_id, arrived_at: '2003-06-20T14:00:00Z' });
+    await visit(sam, '2003-06-20', 'completed', { technician_id, arrived_at: '2003-06-20T16:00:00Z' });
+    await visit(sam, '2003-06-30', 'on_site', { technician_id, arrived_at: '2003-06-30T09:00:00Z' });
+    await visit(sam, '2003-06-19', 'pending', { technician_id });
+    expect((await check('number_arrived')).line).toBe('Arrived, not closed: 1 visit, and after 1 of them the technician arrived at another customer (Pat Fixture).');
+  });
+
+  test('done, not billed: repeats the Billing recovery list', async () => {
+    expect(await check('number_done')).toMatchObject({ off: false });
+    mockLeaks.mockResolvedValueOnce({ leaks: [{ customer: 'Pat Fixture' }] });
+    expect(await check('number_done')).toEqual({ off: true, line: 'Done, not billed, 60 days: 1 visit (Pat Fixture).' });
+  });
+
+  test('plan customers billed: a void bill is no bill, and a free return visit asks for none', async () => {
+    const [pat, sam, lee] = [await customer('Pat'), await customer('Sam'), await customer('Lee')];
+    for (const id of [pat, sam]) await visit(id, '2003-06-01', 'completed');
+    await visit(lee, '2003-06-01', 'completed', { is_callback: true });
+    await bill(pat, { status: 'void' });
+    await bill(sam);
+    const { off, line } = await check('number_plans');
+    expect(off).toBe(true);
+    expect(line).toMatch(/1 of the 2 we visited; not billed: 1 \(Pat Fixture\)/);
+  });
+
+  test('leads in: a stranger who talked a minute; not voicemail, not the test line, not a customer', async () => {
+    const pat = await customer('Pat');
+    const { phone } = await trx('customers').where({ id: pat }).first('phone');
+    const call = (from_phone, fields = {}) => add('call_log', { direction: 'inbound', from_phone, to_phone: '+12025550999', status: 'completed', answered_by: 'human', duration_seconds: 90, created_at: '2003-06-28T15:00:00Z', ...fields });
+    await call(phone);
+    await call('+12025559001', { answered_by: 'voicemail' });
+    await call('+12025559002', { source: 'voice_relay_sandbox' });
+    await call('+12025559003', { duration_seconds: 20 });
+    expect((await check('number_leads_in')).off).toBe(false);
+    await call('+12025559004');
+    expect((await check('number_leads_in')).line).toMatch(/1 caller talked a minute or more and is not on file \(\+12025559004\)/);
+  });
+
+  test('leads won and customers lost: a win with no visit, and a plan with nothing done or booked', async () => {
+    const [pat, sam] = [await customer('Pat', { member_since: '2002-01-01' }), await customer('Sam', { member_since: '2002-01-01' })];
+    for (const customer_id of [pat, sam]) await add('leads', { customer_id, first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z' });
+    await visit(sam, '2003-05-10', 'completed');
+    await pay(sam, '2003-05-11', 40);
+    await visit(pat, '2003-07-10', 'cancelled');
+    expect((await check('number_won')).line).toBe('Won 1 to 3 months ago: 2. 1 never had a visit (Pat Fixture).');
+    const lost = await check('number_lost');
+    expect(lost.line).toMatch(/1 more on a plan had no visit in 4 months and none booked \(Pat Fixture\)/);
+  });
+
+  test('price billed: the setup fee is not a difference, another amount is', async () => {
+    const pat = await customer('Pat', { monthly_rate: 0 });
+    const done = () => visit(pat, '2003-06-20', 'completed', { estimated_price: 90 });
+    await bill(pat, { scheduled_service_id: await done(), subtotal: 189, line_items: JSON.stringify([{ description: 'WaveGuard Membership — one-time setup fee', amount: 99 }, { description: 'First service application', amount: 90 }]) });
+    expect((await check('number_price')).line).not.toMatch(/differ/);
+    await bill(pat, { scheduled_service_id: await done(), subtotal: 109 });
+    expect((await check('number_price')).line).toMatch(/1 of 2 bills differ from the visit's price \(Pat Fixture T-/);
+  });
+
+  test('stock: a hand change with no record is named, a changed unit is not compared, and it is never called proven', async () => {
+    await trx('product_inventory_movements').del();
+    const product = async (name, inventory_on_hand, unit) => {
+      const product_id = await add('products_catalog', { name, category: 'Fixture', inventory_on_hand, inventory_unit: 'oz' });
+      await add('product_inventory_movements', { product_id, movement_type: 'restock', quantity: 10, unit, stock_before: 0, stock_after: 10 });
+    };
+    await product('Agrees Fixture', 10, 'oz');
+    await product('Unit Fixture', 280, 'lb');
+    expect(await check('number_stock')).toEqual({ off: false, line: 'Stock: 1 of 2 products equal purchases less logged use; 1 changed unit and cannot be compared. Not proven by a shelf count.' });
+    await product('Differs Fixture', 4, 'oz');
+    expect(await check('number_stock')).toMatchObject({ off: true, line: expect.stringMatching(/1 of 3 products below zero or not equal to purchases less logged use \(Differs Fixture\)/) });
+  });
+});

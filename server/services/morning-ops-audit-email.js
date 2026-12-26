@@ -20,6 +20,7 @@ const { etDateString, formatETDayDate, formatETTime } = require('../utils/dateti
 const { runMorningOpsChecks } = require('./morning-ops-audit-checks');
 const { alertAuditLines } = require('./morning-ops-alert-audit');
 const { agentAuditLines } = require('./morning-ops-agent-audit');
+const { numberSection } = require('./number-checks');
 const { emailTitle: lsaTitle } = require('./ads/lsa-simulation');
 const { loadNightWorkerLines } = require('./night-worker-lines');
 const { loadAgentLines } = require('./agent-lines');
@@ -256,8 +257,9 @@ function extractMetaLines(checks, isFriday, nowDate) {
 
 const SEEN_LIST_BROKE = { key: 'seen_items', label: 'What you have already seen', ok: false, error: 'not readable, so everything open is listed', items: [], meta: {} };
 
-function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDispatchNote, nightLines = [], agentLines, nowDate = new Date() }) {
+function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDispatchNote, nightLines = [], agentLines: fromAgents, nowDate = new Date() }) {
   const checks = priorState?.unreadable ? [...ran, SEEN_LIST_BROKE] : ran;
+  const agentLines = [fromAgents, numberSection(ran)].flat().filter(Boolean);
   const allItems = checks.flatMap((c) => c.items || []);
   const brokenChecks = checks.filter((c) => !c.ok);
   const selection = selectSurfacedItems(allItems, priorState);
@@ -271,7 +273,7 @@ function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDi
   const subject = buildSubject({ brokenCount: brokenChecks.length + needs.broken, surfacedCount: shownItems.length + needs.fix, totalDollars, missedAgents: Math.max(missedAgents, needs.missed), nowDate });
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
-  const isQuiet = !nightLines.length && !missedAgents && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
+  const isQuiet = !missedAgents && !oldestHoldLine && ![nightLines, brokenChecks, shownItems, fridaySupplies, fridayHygiene].some((list) => list.length);
   const body = isQuiet
     ? renderQuietBody({ subject, backlogLine, footerLine, agentLines, ...sections })
     : renderFullBody({ subject, nightLines, agentLines, adamAll, officeAll, stillOpen, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine, ...sections });
