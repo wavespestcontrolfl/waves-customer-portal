@@ -456,7 +456,10 @@ it("an untouched date field shows the saved date after a decision save", async (
   await waitFor(() => expect(screen.getByLabelText("Due date (Eastern time)")).toHaveValue("2026-10-28T14:00"));
 });
 
-it("marks an email as a bid by id and opens the bid", async () => {
+it.each([
+  ["its id", " 11111111-2222-4333-8444-555555555555 "],
+  ["its link", "https://portal.example.test/admin/communications?id=11111111-2222-4333-8444-555555555555#tab=email"],
+])("marks an email as a bid by %s and opens the bid", async (_name, pasted) => {
   const post = vi.fn(() => reply({ ok: true, bid_id: "b9", created: true }, { status: 201 }));
   route({
     "GET /admin/bid-desk/": () => reply({ bids: LIST }),
@@ -465,7 +468,7 @@ it("marks an email as a bid by id and opens the bid", async () => {
   });
   renderPage();
   await screen.findByText("Sample Ridge Residences");
-  fireEvent.change(screen.getByLabelText("Email link"), { target: { value: " 11111111-2222-4333-8444-555555555555 " } });
+  fireEvent.change(screen.getByLabelText("Email link"), { target: { value: pasted } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(post).toHaveBeenCalled());
   expect(post.mock.calls[0][0].body).toEqual({ email_id: "11111111-2222-4333-8444-555555555555" });
