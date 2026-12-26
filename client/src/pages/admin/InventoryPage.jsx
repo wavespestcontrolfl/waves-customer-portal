@@ -2838,7 +2838,7 @@ function RegistryTab({ showToast }) {
               </div>
 
               {isEditing && (
-                <div className="mt-3 grid gap-3">
+                <div {...swipeHold(true)} className="mt-3 grid gap-3">
                   <div className="grid gap-3 md:grid-cols-3">
                     <Field label="Visibility">
                       <Select

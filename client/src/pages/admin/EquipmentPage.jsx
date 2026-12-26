@@ -4,6 +4,7 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
@@ -421,7 +422,7 @@ function EquipmentForm({
         : type === "textarea" ? <Textarea {...input(key)} rows={3} /> : <Input type={type} {...input(key)} />}
     </Field>;
   const [title] = useState(e.id ? e.name : "New equipment");
-  return <div ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
+  return <div {...swipeHold(true)} ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
         <h2 className="inv-detail-title">{title}</h2>
         {error && <ActionFeedback error className="mb-4">
             {error}
