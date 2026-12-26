@@ -474,7 +474,7 @@ function CustomersWorkspacePage({
   overlays,
 }) {
   return (
-    <PageSwipe {...swipe} disabled={swipe.disabled || Boolean(selectedId)} sections={CUSTOMER_SECTION_KEYS} className="min-h-full">
+    <PageSwipe {...swipe} disabled={swipe.disabled || Boolean(selectedId)} sections={CUSTOMER_SECTION_KEYS} className={selectedId ? "h-full" : "min-h-[calc(100%-5rem)]"}>
     <UiSurface density="comfortable" className={selectedId ? "c360-workspace-page" : "c360-directory-page"}>
       {selectedId ? (
         <Customer360Workspace

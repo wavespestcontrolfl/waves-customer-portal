@@ -1147,7 +1147,7 @@ export default function AdminInvoicesPage() {
   // Another URL of this page keeps the form mounted, so only leaving the page asks.
   useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
   return (
-    <PageSwipe sections={SECTION_KEYS} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-full">
+    <PageSwipe sections={SECTION_KEYS} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-zinc-900 u-nums"
