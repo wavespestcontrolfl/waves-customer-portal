@@ -139,7 +139,7 @@ module.exports = {
   }),
   send_invoice_reminder_now: onInvoice('send the reminder now', {
     gates: REMINDERS, sends: 1, emails: 1,
-    seed: withReminders,
+    seed: (cast) => withReminders(cast),
     read: (h, s) => h.db('invoice_followup_sequences').where({ invoice_id: s.invoice.id }).first('step_index'), expect: () => ({ step_index: 1 }),
   }),
 };
