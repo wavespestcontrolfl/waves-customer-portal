@@ -309,7 +309,7 @@ const SERVICE_DETAILS_COPY = {
         // customers at a selector that is intentionally absent (codex #2915
         // r1). Env read at request time via the row filter below.
         ['Bond term options', '1-, 5-, or 10-year warranty bond — pick the term on your estimate, priced per application', { requiresTermiteBondGate: true }],
-        ['Transferable', 'Yes \u2014 to a new homeowner ($250 + transfer inspection)'],
+        ['Transferable', 'Yes \u2014 to a new homeowner, after a transfer inspection and a new signed agreement'],
         // Station ownership (owner 2026-07-26): the guide ships to BOTH
         // purchase and rental customers, and the purchase copy below makes
         // hard promises ("they stay your property", "nobody digs them up")
@@ -352,7 +352,7 @@ const SERVICE_DETAILS_COPY = {
         // application, never as a monthly/annual subscription. True for
         // manually-scheduled bonds today and the estimate selector when
         // GATE_TERMITE_BOND_OPTION is live.
-        a: 'You choose a 1-, 5-, or 10-year term, priced per application on the same quarterly station check — longer terms lock a lower per-application rate, fixed for the term you pick. Your agreement is transferable to a new homeowner with a transfer inspection and a $250 transfer fee, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
+        a: 'You choose a 1-, 5-, or 10-year term, priced per application on the same quarterly station check — longer terms lock a lower per-application rate, fixed for the term you pick. Your agreement is transferable to a new homeowner with a transfer inspection and their signature on our current agreement, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
       },
       {
         ownership: 'own',
@@ -411,7 +411,7 @@ const SERVICE_DETAILS_COPY = {
         'The active ingredient is highly toxic to aquatic invertebrates, so stations are never positioned where moving water could carry bait into ponds, streams, or other water containing aquatic life — an explicit label requirement we plan placements around.',
         'Waves Pest Control, LLC operates under Florida pest-control business license JB351547, and every check is documented in your service report — the record of what was inspected, found, and done at your home.',
       ],
-      closing: 'No pesticide should ever be described as risk-free or \u201c100% safe\u201d — no honest company will tell you that, and the EPA does not permit the claim. What we can show you is a below-grade, contained, condition-monitored system with a full paper trail — the same system our technicians choose for their own homes.',
+      closing: 'No pesticide should ever be described as risk-free or \u201c100% safe\u201d — no honest company will tell you that, and the EPA does not permit the claim. What we can show you is a below-grade, contained, condition-monitored system with a full paper trail.',
     },
     // Termite-specific documentation bullets (external review): the report
     // records presence OR absence, station-level detail, and the agreement
@@ -445,7 +445,7 @@ const SERVICE_DETAILS_COPY = {
           ['Standard station checks', '1 standalone annual inspection per year (+ quick visual checks during bundled pest visits)'],
           ['Required for coverage', 'Annual inspection + current payments'],
           ['Retreatment', 'As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair'],
-          ['Transferable', 'Yes \u2014 to a new homeowner ($250 + transfer inspection)'],
+          ['Transferable', 'Yes \u2014 to a new homeowner, after a transfer inspection and a new signed agreement'],
           ['Station ownership', 'Waves-owned \u2014 installed and maintained as part of your annual protection program'],
         ],
         note: 'Your signed termite agreement controls the covered structures, covered organisms, warranty type, renewal, limitations, and exclusions — this guide explains how the program works.',
@@ -474,7 +474,7 @@ const SERVICE_DETAILS_COPY = {
         },
         {
           q: 'What are the term options, and what happens if I sell the house?',
-          a: 'Your annual protection agreement renews yearly and is transferable to a new homeowner with a transfer inspection and a $250 transfer fee, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
+          a: 'Your annual protection agreement renews yearly and is transferable to a new homeowner with a transfer inspection and their signature on our current agreement, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
         },
         {
           q: 'Do I own the bait stations, or am I renting them?',
