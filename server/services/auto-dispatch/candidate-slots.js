@@ -1971,7 +1971,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
     // no other day qualifies), and the arrival search's van leaves at the
     // Settings departure time (ctx.departureMinutes, departure-time.js).
     // A customer who picked Sunday is searched on Sundays either way: every other day is filtered out for them.
-    ...(ctx.dayRules === true || prefs.preferred_day_indexes?.includes(0) ? { includeWeekends: true } : {}),
+    ...([ctx.dayRules === true, [prefs.preferred_day_indexes].flat().includes(0)].includes(true) ? { includeWeekends: true } : {}),
     ...(ctx.arrivalSearch === true && Number.isFinite(ctx.departureMinutes) ? { departureMinutes: ctx.departureMinutes } : {}),
     // HARD time preference must enter slot GENERATION, not just post-filtering:
     // find-time emits only each gap's earliest-feasible start, so an empty day
