@@ -108,6 +108,8 @@
 //            Arborjet (palm / tree injection) visit until he is trained: until the clearance is On for
 //            --to (Staff > Skills), each reads as a line of its own that no run moves. Counted in the
 //            dry run. Once On, it moves with its own line. Other termite work moves.
+//   JOBS     a job the hire is set to Off for while the rest of its line is on (Staff > Skills, "Bed bugs") reads as a
+//            line of its own too: that work stays with --from (other_line, visit_other_line) and the rest moves.
 //   ONE-TIME an open visit of --from in no recurring series (its own parent row, if any, is not
 //            recurring): it moves by the same visit rules, technician only. One on a target day off,
 //            or of a weekend customer, stays; it does not make its customer a weekend customer.
@@ -175,6 +177,7 @@ const { whereVisitRowLive } = require(path.join(root, 'services', 'customer-life
 const { normalizeZip } = require(path.join(root, 'services', 'territory'));
 const { stateOf } = require(path.join(root, 'services', 'technician-capabilities'));
 const { clearanceFor } = require(path.join(root, 'services', 'auto-dispatch', 'service-category'));
+const { JOB_SKILLS, groupOf, skillNeeds } = require(path.join(root, 'services', 'technician-skills'));
 const { addressKey } = require(path.join(root, 'services', 'customer-property-address-keys'));
 const weekendMoves = require('./second-tech-handover-weekend');
 
@@ -946,7 +949,9 @@ async function offCapabilityLines(db, toId, lines) {
  * move, and termite when a series of a bait customer moves). A line with nothing to move does not count.
  */
 async function assertTargetTakesLines(db, toId, plan) {
-  const off = await offCapabilityLines(db, toId, plan.capability_lines);
+  // A bait customer's bait work reaches the hire with any of their series, so the bait job itself must be on.
+  const needs = plan.capability_lines.includes('termite') && plan.bait_customers_moving ? ['termite.bait_stations'] : [];
+  const off = await offCapabilityLines(db, toId, [...plan.capability_lines, ...needs]);
   if (off.length) {
     throw new PlanError('TARGET_CAPABILITY_OFF', `--to is set to Off for ${off.join(', ')} (Team tab, capabilities): turn it on, or leave the line out with --lines. Nothing was changed.`);
   }
@@ -980,18 +985,30 @@ async function clearedLines(db, toId) {
   return new Set(rows.filter((r) => stateOf(r) === 'qualified').map((r) => r.service_category));
 }
 
+/**
+ * The jobs `toId` is set Off for inside a line that is not Off as a whole (Staff > Skills, technician-skills.js). Work of
+ * such a job reads as a line of its own that no run moves; a whole line at Off refuses the run (assertTargetTakesLines).
+ */
+async function offJobs(db, toId) {
+  const off = await offCapabilityLines(db, toId, [...MOVABLE_LINES, ...JOB_SKILLS]);
+  return new Set(off.filter((skill) => skill !== groupOf(skill) && !off.includes(groupOf(skill))));
+}
+
 /** The line of a row, read once per service. */
-function lineReader(db, cleared) {
+function lineReader(db, cleared, jobsOff) {
   const cache = new Map();
   // The line of a row's own service (a series' current template, or one visit), read once per service. Work the hire is not
-  // cleared for reads as its own line (TRAINING_LINES).
+  // cleared for reads as its own line (TRAINING_LINES), and so does a job the hire is Off for.
   return async (row) => {
     const key = [row.service_id || '', row.service_key_snapshot || '', row.service_type || ''].join('|');
     if (!cache.has(key)) {
       const service = { serviceId: row.service_id, serviceKey: row.service_key_snapshot, serviceType: row.service_type };
-      const catalog = row.service_id ? await db('services').where({ id: row.service_id }).first('service_key', 'category') : null;
+      const catalog = row.service_id ? await db('services').where({ id: row.service_id }).first('service_key', 'category', 'name') : null;
       const clearance = clearanceFor({ ...service, catalog });
-      cache.set(key, clearance && !cleared.has(clearance) ? clearance : (await serviceLineFor(db, service)).line || null);
+      const held = clearance && !cleared.has(clearance) ? clearance : null;
+      const line = held || (await serviceLineFor(db, service)).line || null;
+      const job = line && !held && skillNeeds({ ...service, catalog, line })[0];
+      cache.set(key, jobsOff.has(job) ? job : line);
     }
     return cache.get(key);
   };
@@ -1014,7 +1031,7 @@ async function planHandover(db, {
   for (const ids of chunks(serviceIds, 1000)) {
     for (const r of await db('services').whereIn('id', ids).select('id', 'service_key')) catalogKeys.set(r.id, r.service_key);
   }
-  const lineOf = lineReader(db, await clearedLines(db, to));
+  const lineOf = lineReader(db, await clearedLines(db, to), await offJobs(db, to));
   for (const p of parents) {
     p.catalog_key = (p.service_id && catalogKeys.get(p.service_id)) || null;
     p.line = await lineOf(p);

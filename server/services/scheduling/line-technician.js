@@ -56,6 +56,7 @@ const {
 } = require('../auto-dispatch/service-category');
 const { isAssignable, isOffDay, absentTechDays } = require('../technician-eligibility');
 const { stateOf, capabilitiesForServices } = require('../technician-capabilities');
+const { groupOf } = require('../technician-skills');
 const { dateOnlyString } = require('../../utils/datetime-et');
 const { commitPromiseOf } = require('../../utils/trx-commit-promise');
 const { requestedFamiliesIn, unnamedRequestParts } = require('../../utils/lead-service-interest');
@@ -234,12 +235,11 @@ async function unfitReason(db, techId, line, date, { techs, absent, capabilities
 }
 
 /**
- * What the fit tests read for the home and gap technician: their rows, absences that day, capability for the line
- * and for the clearance the service needs (WDO, Arborjet).
+ * What the fit tests read for the home and gap technician: their rows, absences that day, capability for the
+ * service's job in the line (technician-skills.js) or its clearance (WDO, Arborjet).
  */
 async function loadFitContext(db, { ids, line, day, service }) {
-  const [[, ...clearances]] = await capabilitiesForServices(db, [service]);
-  const needs = [line, ...clearances];
+  const [needs] = await capabilitiesForServices(db, [service], { line });
   const techRows = await db('technicians').whereIn('id', ids)
     .select('id', 'name', 'employment_status', 'field_dispatchable', 'work_days');
   const capRows = await db('technician_capabilities').whereIn('technician_id', ids).whereIn('service_category', needs)
@@ -354,7 +354,9 @@ async function loadLineMap(db, lines) {
 /**
  * LIVE (GATE_SERVICE_LINE_MAP=live): how an offer builder ranks each technician's
  * slots for work on `lines` (capability categories: ['general'], or
- * ['general', 'lawn'] for a two-service booking).
+ * ['general', 'lawn'] for a two-service booking). A caller that knows the service names its
+ * job instead ('general.bed_bugs', technician-skills.js): the line is the job's group, and a
+ * technician switched Off for the job is dropped too.
  *
  * null when the gate is not live, or when none of `lines` has a technician set:
  * the builder then offers exactly what it offers today. Otherwise
@@ -371,20 +373,21 @@ async function loadLineMap(db, lines) {
  * the map alone to decide, unless `strict` (a caller that counts openings: the
  * hourly route check's asks, routes/booking.js loadLineOfferRanking): then it throws.
  */
-async function lineOfferRanking(conn, { lines = [], place = null, strict = false } = {}) {
+async function lineOfferRanking(conn, { lines: skills = [], place = null, strict = false } = {}) {
   if (!lineMapLive()) return null;
   const db = conn || defaultDb;
+  const lines = [...new Set((skills || []).map(groupOf))];
   const map = await loadLineMap(db, lines);
   const territoryTechId = await territoryTechnicianOf(db, place, { strict });
-  for (const line of new Set((lines || []).filter((value) => LINES.includes(value)))) {
+  for (const line of lines.filter((value) => LINES.includes(value))) {
     const entry = withTerritory(map.get(line) || null, line, territoryTechId);
     if (entry) map.set(line, entry);
   }
   if (!map.size) return null;
   const ids = [...new Set([...map.values()].flatMap(({ homeId, gapId }) => [homeId, gapId]).filter(Boolean))];
-  const capRows = await db('technician_capabilities').whereIn('technician_id', ids).whereIn('service_category', [...map.keys()])
+  const capRows = await db('technician_capabilities').whereIn('technician_id', ids).whereIn('service_category', [...new Set([...map.keys(), ...(skills || []).filter((skill) => map.has(groupOf(skill)))])])
     .select('technician_id', 'service_category', 'capability_level', 'active');
-  const off = new Set(capRows.filter((row) => stateOf(row) === 'off').map((row) => `${row.technician_id}:${row.service_category}`));
+  const off = new Set(capRows.filter((row) => stateOf(row) === 'off').map((row) => `${row.technician_id}:${groupOf(row.service_category)}`));
   const rankOf = (technicianId) => {
     if (technicianId == null || technicianId === '') return null;
     let rank = 0;

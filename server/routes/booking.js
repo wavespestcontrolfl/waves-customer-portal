@@ -478,7 +478,7 @@ function reserviceCandidateOutranks(candidate, existing) {
 }
 
 // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): the offer ranking for
-// `serviceLines` (capability categories), or null (today's offers). A plain
+// `serviceLines` (jobs or capability categories), or null (today's offers). A plain
 // function so the gate/empty/failure branches stay out of buildBookingAvailability.
 // Fail-open: an unreadable map is logged and offers what today's code offers.
 // `strict` (a caller that counts openings, availabilityForPin `verifiedOnly`) throws
@@ -2977,18 +2977,21 @@ function bookingOfferWindow(config, today) {
   };
 }
 
-// The capability categories ('general', 'lawn', ...) a /book funnel serviceKey
-// ('pest_control', 'pest_control+lawn_care') covers, unique; null unless the line
-// map is LIVE and the key names a line.
+// The jobs ('general.general_pest', 'lawn.lawn_care', ...; technician-skills.js) a /book
+// funnel serviceKey ('pest_control', 'pest_control+lawn_care') covers, unique, or the line
+// itself for a service that fits no job; null unless the line map is LIVE and the key names a line.
 function funnelServiceLines(serviceKey) {
   const { lineMapLive } = require('../services/scheduling/line-technician');
   if (!lineMapLive()) return null;
   const { categoryForCatalogCategory } = require('../services/auto-dispatch/service-category');
+  const { skillNeeds } = require('../services/technician-skills');
+  const lineOf = (key) => (Object.prototype.hasOwnProperty.call(BOOKING_FUNNEL_SERVICE_LINES, key)
+    ? BOOKING_FUNNEL_SERVICE_LINES[key]
+    : categoryForCatalogCategory(BOOKING_FUNNEL_SERVICE_CATEGORIES[key]));
   const lines = normalizeBookingServiceKeys(serviceKey)
-    .map((key) => (Object.prototype.hasOwnProperty.call(BOOKING_FUNNEL_SERVICE_LINES, key)
-      ? BOOKING_FUNNEL_SERVICE_LINES[key]
-      : categoryForCatalogCategory(BOOKING_FUNNEL_SERVICE_CATEGORIES[key])))
-    .filter(Boolean);
+    .map((key) => ({ line: lineOf(key), serviceKey: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS[key], serviceType: BOOKING_FUNNEL_SERVICE_LABELS[key] }))
+    .filter(({ line }) => line)
+    .map((service) => skillNeeds(service)[0]);
   return lines.length ? [...new Set(lines)].sort() : null;
 }
 

@@ -214,7 +214,7 @@ async function revalidateSlot({ offer, durationMinutes = null, serviceLines }) {
 const SLOT_NOT_OPEN = 'That time is no longer open — nothing was booked. Call find_slots again for fresh times '
   + 'and offer the caller a new option. Never promise a time the tools have not just confirmed.';
 
-// The booked service's line as `serviceLines` for the recheck: [line] while the
+// The booked service's job inside its line (technician-skills.js), else the line, as `serviceLines` for the recheck, while the
 // service-line map is LIVE and the catalog row has a line, else undefined (no read at
 // all with the gate off). A Waves Assessment takes the line its lead asked for (liveServiceLine).
 async function bookingServiceLines(db, catalogRow, customerId = null, leadId = null) {
@@ -223,7 +223,9 @@ async function bookingServiceLines(db, catalogRow, customerId = null, leadId = n
   const line = await liveServiceLine(db, {
     serviceId: catalogRow.id || null, serviceKey: catalogRow.service_key || null, serviceType: catalogRow.name || null, customerId, leadId,
   });
-  return line ? [line] : undefined;
+  if (!line) return undefined;
+  const { skillNeeds } = require('../technician-skills');
+  return [skillNeeds({ line, serviceKey: catalogRow.service_key, serviceType: catalogRow.name })[0]];
 }
 
 // The window the booked row will OCCUPY, resolved from the admin-portal

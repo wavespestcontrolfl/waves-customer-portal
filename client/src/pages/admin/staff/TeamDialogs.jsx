@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Radio, Select, UiSurface } from "../../../components/ui";
-import { formatETDate } from "../../../lib/timezone";
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Tab, TabList, Tabs, UiSurface } from "../../../components/ui";
 import { StatList, adminFetch, errMessage, fmt, weekWords } from "./staffShared";
 
 // Hire turns a prospective placeholder into an active staff account that signs in with its linked
@@ -220,29 +219,74 @@ const CLEARANCE_CHOICES = [
   ["off", "Off"],
 ];
 
-// One dispatch category or clearance: its name and who verified it, the choices, and an optional note.
-function CapabilityRow({ row, onChange }) {
-  const name = `capability-${row.service_category}`;
-  const when = row.verified_at && formatETDate(row.verified_at, { month: "short", day: "numeric", year: "numeric" });
-  const unverified = row.source === "system_default" ? "Default, not verified yet" : "Not verified";
+// The six groups, in the order of their tabs: [group, the tab's word].
+const SKILL_TABS = [
+  ["general", "Pest"], ["mosquito", "Mosquito"], ["lawn", "Lawn"], ["rodent", "Rodent"], ["exclusion", "Exclusion"], ["termite", "Termite"],
+];
+
+// One line: the name left, its setting right.
+function SkillLine({ label, strong = false, value, choices, onChange }) {
   return (
-    <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
-      <legend className="p-0 text-ui-body font-medium text-ink-primary">{row.label}</legend>
-      <p className="m-0 text-ui-caption text-ink-secondary">
-        {when ? `Verified ${when}${row.verified_by_name ? ` by ${row.verified_by_name}` : ""}` : unverified}
-      </p>
-      <div className="flex flex-wrap gap-x-5 gap-y-2">
-        {(row.clearance ? CLEARANCE_CHOICES : CAPABILITY_CHOICES).map(([value, label]) => (
-          <Radio key={value} id={`${name}-${value}`} name={name} label={label} checked={row.state === value} onChange={() => onChange({ state: value })} />
-        ))}
+    <div className="flex items-center justify-between gap-3">
+      <span className={`min-w-0 text-ui-body text-ink-primary ${strong ? "font-semibold" : "font-medium"}`}>{label}</span>
+      <div className="w-40 shrink-0">
+        <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+          {choices.map(([key, word]) => <option key={key} value={key} disabled={key === "mixed"}>{word}</option>)}
+        </Select>
       </div>
-      <Input aria-label={`${row.label} note`} placeholder="Note (optional)" maxLength={500} value={row.notes} onChange={(e) => onChange({ notes: e.target.value })} />
-    </fieldset>
+    </div>
   );
 }
 
-// What auto-dispatch may give this person, by category. Saving stamps the signed-in admin as verifier.
-// A category turned Off never moves a visit: the toast counts the upcoming ones to reassign on the
+// The tabs, and the open one: a line that sets every job, a line per job, and the tab's note. A clearance (WDO, Arborjet) keeps its own
+// setting when "All" changes.
+function SkillTabs({ group, setGroup, rows, setRows }) {
+  const word = SKILL_TABS.find(([key]) => key === group)[1];
+  const lines = rows.filter((r) => r.group === group && r.service_category !== group);
+  const jobs = lines.filter((r) => !r.clearance);
+  const note = rows.find((r) => r.service_category === group);
+  const mixed = jobs.some((r) => r.state !== jobs[0].state);
+  const set = (picked, patch) => setRows((prev) => prev.map((r) => (picked.some((p) => p.service_category === r.service_category) ? { ...r, ...patch } : r)));
+  return (
+    <>
+      <Tabs value={group} onValueChange={setGroup} variant="section">
+        <TabList scrollable aria-label="Skill groups">
+          {SKILL_TABS.map(([key, label]) => <Tab key={key} value={key}>{label}</Tab>)}
+        </TabList>
+      </Tabs>
+      <SkillLine
+        strong
+        label={`All ${word.toLowerCase()} jobs`}
+        value={mixed ? "mixed" : jobs[0]?.state}
+        choices={mixed ? [["mixed", "Mixed"], ...CAPABILITY_CHOICES] : CAPABILITY_CHOICES}
+        onChange={(state) => set(jobs, { state })}
+      />
+      <hr className="m-0 w-full border-0 border-t border-hairline border-zinc-200" />
+      <div className="grid gap-2">
+        {lines.map((r) => (
+          <SkillLine key={r.service_category} label={r.label} value={r.state} choices={r.clearance ? CLEARANCE_CHOICES : CAPABILITY_CHOICES} onChange={(state) => set([r], { state })} />
+        ))}
+      </div>
+      {note && <Input aria-label={`${word} note`} placeholder="Note" maxLength={500} value={note.notes} onChange={(e) => set([note], { notes: e.target.value })} />}
+    </>
+  );
+}
+
+// What changed in a row since it was read, as the save sends it, or null. A group's own row carries only the tab's
+// note: the server works out its setting from the jobs. Each entry is pinned to the updated_at it was edited from.
+function changedSkill(row, was) {
+  const notes = row.notes.trim();
+  const isGroup = row.service_category === row.group;
+  if (isGroup ? (was.notes || "") === notes : was.state === row.state) return null;
+  return {
+    service_category: row.service_category,
+    ...(isGroup ? { notes: notes || null } : { state: row.state }),
+    expected_updated_at: was.updated_at ? new Date(was.updated_at).toISOString() : null,
+  };
+}
+
+// What auto-dispatch may give this person, by job. Saving stamps the signed-in admin as verifier.
+// A job turned Off never moves a visit: the toast counts the upcoming ones to reassign on the
 // Schedule.
 export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
   // `loaded` is what the server sent: changed rows and the stale-save check are worked out against it.
@@ -252,6 +296,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
   const [saving, setSaving] = useState(false);
   // A new attempt reads again: Retry, and after a save someone else beat.
   const [attempt, setAttempt] = useState(0);
+  const [tab, setTab] = useState("general");
 
   useEffect(() => {
     let cancelled = false;
@@ -261,7 +306,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
       .then((res) => {
         if (cancelled) return;
         setLoaded(res.capabilities || []);
-        // Every unset category starts at "Needs review", so a save without touching a row still gives
+        // Every unset job starts at "Needs review", so a save without touching a row still gives
         // auto-dispatch a real answer instead of the half credit of unset. An unset clearance blocks
         // nothing, so it shows as cleared.
         setRows((res.capabilities || []).map((c) => ({ ...c, state: c.state !== "unset" ? c.state : c.clearance ? "qualified" : "review_required", notes: c.notes || "" })));
@@ -273,28 +318,20 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
   }, [tech.id, attempt]);
 
   const save = async () => {
-    // Only the rows this admin changed (and categories that had no row yet) are sent, each pinned to
-    // the updated_at it was edited from: a save by someone else on another category is never reverted,
-    // and one on the same category is refused (409) and read again.
-    const byCat = new Map(loaded.map((c) => [c.service_category, c]));
-    const dirty = rows.filter((r) => {
-      const was = byCat.get(r.service_category);
-      return !was || was.state === "unset" || was.state !== r.state || (was.notes || "") !== r.notes.trim();
-    });
-    if (!dirty.length) {
+    // Only the rows this admin changed (and jobs that had no row yet) are sent: a save by someone else on
+    // another job is never reverted, and one on the same job is refused (409) and read again.
+    const byKey = new Map(loaded.map((c) => [c.service_category, c]));
+    const capabilities = rows.map((r) => changedSkill(r, byKey.get(r.service_category))).filter(Boolean);
+    if (!capabilities.length) {
       showToast("No skill changes to save");
       onClose();
       return;
     }
     setSaving(true);
     try {
-      const capabilities = dirty.map((r) => {
-        const stamp = byCat.get(r.service_category)?.updated_at;
-        return { service_category: r.service_category, state: r.state, notes: r.notes.trim() || null, expected_updated_at: stamp ? new Date(stamp).toISOString() : null };
-      });
       const res = await adminFetch(`/admin/timetracking/technicians/${tech.id}/capabilities`, { method: "PUT", body: JSON.stringify({ capabilities }) });
       const count = res?.futureAssignedVisits?.length || 0;
-      showToast(count ? `Skills saved — ${count} upcoming visit${count === 1 ? "" : "s"} in a category now off; reassign on the Schedule` : "Skills saved");
+      showToast(count ? `Skills saved — ${count} upcoming visit${count === 1 ? "" : "s"} for a job now off; reassign on the Schedule` : "Skills saved");
       onSaved();
       onClose();
     } catch (e) {
@@ -312,7 +349,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
         <DialogHeader>
           <DialogTitle>Skills for {tech.name}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="grid gap-6">
+        <DialogBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
           {loadError && (
             <div role="alert" className="grid justify-items-start gap-3">
               <p className="m-0 text-ui-body text-alert-fg">Could not load skills: {loadError}</p>
@@ -320,9 +357,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
             </div>
           )}
           {!loadError && !rows && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading skills…</p>}
-          {rows?.map((r) => (
-            <CapabilityRow key={r.service_category} row={r} onChange={(patch) => setRows((prev) => prev.map((x) => (x.service_category === r.service_category ? { ...x, ...patch } : x)))} />
-          ))}
+          {rows && <SkillTabs group={tab} setGroup={setTab} rows={rows} setRows={setRows} />}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={saving}>Cancel</Button>

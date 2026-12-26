@@ -1902,11 +1902,11 @@ async function putTechnicianCapabilities(req, res, next) {
         if (!target) return { notFound: true };
         const ownerRowGuard = ownerRowRefusal(req, target);
         if (ownerRowGuard) return { ownerRowGuard };
-        await writeCapabilities(trx, target.id, entries, req.technicianId);
-        const turnedOff = new Set(entries.filter((e) => e.state === 'off').map((e) => e.service_category));
+        const written = await writeCapabilities(trx, target.id, entries, req.technicianId);
+        const turnedOff = new Set(written.filter((e) => e.state === 'off').map((e) => e.service_category));
         let futureAssignedVisits = [];
         if (turnedOff.size) {
-          // The same category the capability checks use (catalog first with GATE_TECH_JOB_TYPE_CHECKS).
+          // The same job the capability checks use (catalog first with GATE_TECH_JOB_TYPE_CHECKS).
           const future = await listFutureAssignedVisits(trx, target.id);
           const needed = await capabilitiesForServices(trx, future);
           futureAssignedVisits = future.filter((v, i) => needed[i].some((category) => turnedOff.has(category)));
@@ -1921,7 +1921,7 @@ async function putTechnicianCapabilities(req, res, next) {
     if (outcome.notFound) return res.status(404).json({ error: 'Technician not found' });
     if (outcome.ownerRowGuard) return res.status(403).json(outcome.ownerRowGuard);
 
-    logger.info(`[team] Updated capabilities for technician id=${req.params.id} (${entries.map((e) => `${e.service_category}=${e.state}`).join(', ')}) by staff id=${req.technicianId}`);
+    logger.info(`[team] Updated capabilities for technician id=${req.params.id} (${entries.map((e) => `${e.service_category}=${e.state || 'note'}`).join(', ')}) by staff id=${req.technicianId}`);
     return res.json({
       success: true,
       technicianId: req.params.id,
