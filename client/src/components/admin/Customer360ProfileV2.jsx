@@ -5685,6 +5685,8 @@ const ACCESS_PREFS_PREFERRED_DAY_OPTIONS = [
   ["wednesday", "Wednesday"],
   ["thursday", "Thursday"],
   ["friday", "Friday"],
+  ["saturday", "Saturday"],
+  ["sunday", "Sunday"],
 ];
 const ACCESS_PREFS_PREFERRED_TIME_OPTIONS = [
   ["no_preference", "No preference"],

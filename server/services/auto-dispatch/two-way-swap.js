@@ -49,7 +49,7 @@ const routeModel = require('./route-model');
 const { physicalStops, routeCost, routeOrderCovers } = routeModel;
 const candidateSlots = require('./candidate-slots');
 const {
-  inBlackout, violatesPreferredDay, violatesPreferredTime, DAY_OPEN, DAY_CLOSE,
+  inBlackout, violatesPreferredDay, skipsWeekendDay, violatesPreferredTime, DAY_OPEN, DAY_CLOSE,
 } = candidateSlots;
 
 const cs = () => candidateSlots._internals || {};
@@ -120,6 +120,7 @@ function sundayAllowed(service, targetDate, run) {
 }
 
 function passesPreferenceChecks(service, prefs, targetDate, targetSlot) {
+  if (skipsWeekendDay(service, targetDate, prefs)) return false;
   if (!prefs) return true;
   if (inBlackout(targetDate, prefs.blackout)) return false;
   if (violatesPreferredDay(targetDate, prefs)) return false;
@@ -134,7 +135,6 @@ function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run
   const nowDate = ctx.nowDate || (run && run.nowDate) || new Date();
   if (flexTier.destinationFrozen(service, targetDate, targetSlot.start_time, nowDate, true)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, targetDate)) return false;
-  if (service.skip_weekends === true && cs().isWeekendDay && cs().isWeekendDay(targetDate)) return false;
   if (wetDates && wetDates.has(targetDate)) return false; // rain-term.js wetLandingDates
   return true;
 }
