@@ -112,7 +112,9 @@ describe("lead status 'handled'", () => {
     expect(la).toMatch(/\.modify\(\(q\) => \{ if \(onlyIf\) q\.where\(onlyIf\); \}\)\.update\(\{\s*status: 'lost',/);
     const ui = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
     expect(ui).toMatch(/body: \{ status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}/);
-    expect(ui).toMatch(/updateLeadStatus\(lead\.id, e\.target\.value, lead\.status, lead\.updated_at\)/);
+    // the stage dropdown hands over the lead its row showed
+    expect(ui).toMatch(/updateLeadStatus\(lead, stage\)/);
+    expect(ui).toMatch(/const \{ id: leadId, status: seenStatus, updated_at: seenUpdatedAt \} = lead;/);
     // Lost and Won open their popups from the stage dropdown, with what the page showed.
     expect(ui).toMatch(/openLostModal\(leadId, seenStatus, seenUpdatedAt\)/);
     expect(ui).toMatch(/leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}\);\s*setShowModal\("convert"\)/);
