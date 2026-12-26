@@ -28,6 +28,15 @@ describe('CustomerVisits', () => {
     expect(screen.queryByText('Tuesday, April 13')).not.toBeInTheDocument();
   });
 
+  it('keeps two services apart when one still carries the other\'s old label', async () => {
+    show({ upcoming: [
+      { ...pest, id: 'b1', serviceType: 'Rodent Trapping', serviceDisplayName: 'Rodent Bait Stations', rescheduleUrl: '/reschedule/tok-b1' },
+      { ...pest, id: 't1', serviceType: 'Rodent Trapping', serviceDisplayName: null, rescheduleUrl: '/reschedule/tok-t1' },
+    ] });
+    expect(await screen.findByRole('link', { name: 'Reschedule: Rodent Bait Stations' })).toHaveAttribute('href', '/reschedule/tok-b1');
+    expect(screen.getByRole('link', { name: 'Reschedule: Rodent Trapping' })).toHaveAttribute('href', '/reschedule/tok-t1');
+  });
+
   it.each([
     [['pest'], 'Pests back between visits?'],
     [['lawn'], 'Lawn trouble between visits?'],

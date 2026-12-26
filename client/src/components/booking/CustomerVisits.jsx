@@ -30,12 +30,16 @@ const headingStyle = { color: COLORS.glassNavy, margin: 0 };
 const buttonStyle = { borderRadius: 10, color: COLORS.glassNavy, borderColor: COLORS.glassNavy, fontSize: 14 };
 const metaStyle = { fontSize: 14, color: COLORS.slate600, lineHeight: 1.5 };
 
+// The server sends serviceDisplayName when a visit's old label names a different
+// service than the one it is booked for.
+const serviceName = (visit) => visit.serviceDisplayName || visit.serviceType;
+
 // The list arrives soonest first, so the first row of a service is its next one.
 function nextVisitPerService(visits) {
   const seen = new Set();
   return visits.filter((visit) => {
-    if (seen.has(visit.serviceType)) return false;
-    seen.add(visit.serviceType);
+    if (seen.has(serviceName(visit))) return false;
+    seen.add(serviceName(visit));
     return true;
   });
 }
@@ -70,11 +74,11 @@ function VisitRow({ visit, readOnly, divided }) {
       padding: '12px 0', borderTop: divided ? `1px solid ${COLORS.slate200}` : 'none',
     }}>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 16, color: COLORS.glassNavy, overflowWrap: 'anywhere' }}>{visit.serviceType}</div>
+        <div style={{ fontSize: 16, color: COLORS.glassNavy, overflowWrap: 'anywhere' }}>{serviceName(visit)}</div>
         <VisitWhen visit={visit} />
       </div>
       {!readOnly && (
-        <Button {...target} variant="secondary" aria-label={`${label}: ${visit.serviceType}`} style={{ ...buttonStyle, flexShrink: 0 }}>{label}</Button>
+        <Button {...target} variant="secondary" aria-label={`${label}: ${serviceName(visit)}`} style={{ ...buttonStyle, flexShrink: 0 }}>{label}</Button>
       )}
     </div>
   );
