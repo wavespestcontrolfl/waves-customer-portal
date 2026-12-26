@@ -62,8 +62,8 @@ const tipOf = (library, id) => [...(library?.groups || []).flatMap((group) => gr
 export function TipAndBlogLines({ library, form, locked, tip, blog }) {
   return (
     <>
-      {tip && <TalkLine label="Tip" value={form.customTip || tipOf(library, form.tipId)?.label || 'None'} locked={locked}>{tip}</TalkLine>}
-      {blog && <TalkLine label="Blog post" value={form.blogPost?.title || 'None'} locked={locked}>{blog}</TalkLine>}
+      {tip && <TalkLine label="Tip" value={form.customTip || tipOf(library, form.tipId)?.label || ''} locked={locked}>{tip}</TalkLine>}
+      {blog && <TalkLine label="Blog post" value={form.blogPost?.title || ''} locked={locked}>{blog}</TalkLine>}
     </>
   );
 }

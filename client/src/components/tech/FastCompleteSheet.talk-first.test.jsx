@@ -214,9 +214,9 @@ test('the tip and blog post are one line each, and picking closes the line', asy
   await open(request);
   const tip = () => within(line('Tip')).getAllByRole('button')[0];
   await waitFor(() => expect(line('Tip')).toBeTruthy());
-  expect(line('Blog post').textContent).toBe('Blog postNone');
+  expect(line('Blog post').textContent).toBe('Blog post');
   expect(screen.queryByText('Fewer bugs.')).toBeNull();
-  if (tip().textContent === 'TipNone') {
+  if (tip().textContent === 'Tip') {
     fireEvent.click(tip());
     fireEvent.click(await within(line('Tip')).findByRole('button', { name: /Warm porch bulbs/ }));
   }
