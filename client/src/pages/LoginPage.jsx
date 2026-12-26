@@ -48,26 +48,6 @@ function phoneDigits(raw) {
   return national.slice(0, 10);
 }
 
-function LoginCardHeader({ step, phone }) {
-  return (
-    <div className="portal-login-card-header">
-      <span className="portal-login-icon">
-        <Icon name={step === 'phone' ? 'smartphone' : 'key'} size={20} strokeWidth={2.1} />
-      </span>
-      <div>
-        <h2 className="portal-login-title">
-          {step === 'phone' ? 'Sign in' : 'Enter your code'}
-        </h2>
-        <p className="portal-login-subtitle">
-          {step === 'phone'
-            ? 'We will text a verification code to your account phone.'
-            : `If you receive a code at ${phone}, enter it below.`}
-        </p>
-      </div>
-    </div>
-  );
-}
-
 function SupportLinks({ native }) {
   return (
     <div className="portal-login-help" aria-label="Support links" data-glass="soft" style={{ position: 'relative' }}>
@@ -87,41 +67,6 @@ function SupportLinks({ native }) {
         );
       })}
     </div>
-  );
-}
-
-// Store badges — hidden inside the native apps (isNativeApp),
-// where the customer already has the app.
-function StoreBadges() {
-  if (isNativeApp()) return null;
-  return (
-    <section data-glass="card" aria-label="Get the Waves app" style={{
-      position: 'relative',
-      marginTop: 14,
-      padding: 24,
-      borderRadius: 16,
-      background: '#FFFFFF',
-      border: '1px solid #E7E2D7',
-      textAlign: 'center',
-    }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: CUSTOMER_SURFACE.muted, textTransform: 'uppercase', letterSpacing: 0 }}>
-        The Waves App
-      </div>
-      <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
-        Your home team, one tap away.
-      </div>
-      <div style={{ marginTop: 6, fontSize: 16, color: '#3F4A65', lineHeight: 1.5, maxWidth: 420, marginLeft: 'auto', marginRight: 'auto' }}>
-        See when we're coming, read every report the moment it's ready, and pay in seconds.
-      </div>
-      <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
-        <a href="https://apps.apple.com/us/app/waves-pest-control/id6782775654" target="_blank" rel="noopener noreferrer" aria-label="Download the Waves app on the App Store">
-          <img src="/app-email/apple-app-store-badge.png" alt="Download on the App Store" style={{ height: 44, display: 'block' }} />
-        </a>
-        <a href="https://play.google.com/store/apps/details?id=com.wavespestcontrol.portal" target="_blank" rel="noopener noreferrer" aria-label="Get the Waves app on Google Play">
-          <img src="/app-email/google-play-badge-tight.png" alt="Get it on Google Play" style={{ height: 44, display: 'block' }} />
-        </a>
-      </div>
-    </section>
   );
 }
 
@@ -292,16 +237,8 @@ export default function LoginPage() {
           min-width: 0;
           padding: 8px 0;
         }
-        .portal-login-eyebrow {
-          margin-top: 0;
-          color: var(--login-muted);
-          font-size: 14px;
-          font-weight: 600;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-        }
         .portal-login-brand h1 {
-          margin: 14px 0 12px;
+          margin: 0 0 12px;
           color: var(--login-blue);
           font-size: 40px;
           line-height: 1.08;
@@ -316,50 +253,6 @@ export default function LoginPage() {
           line-height: 1.55;
           font-weight: 500;
         }
-        .portal-login-tools {
-          margin-top: 22px;
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 10px;
-          max-width: 520px;
-        }
-        .portal-login-tool {
-          min-width: 0;
-          border: 1px solid var(--login-border);
-          border-radius: 16px;
-          background: var(--login-card);
-          padding: 12px;
-          box-shadow: none;
-          display: flex;
-          gap: 10px;
-          align-items: flex-start;
-        }
-        .portal-login-tool-icon {
-          width: 34px;
-          height: 34px;
-          border-radius: 10px;
-          background: var(--login-soft);
-          color: var(--login-blue);
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-        .portal-login-tool-title {
-          display: block;
-          color: var(--login-blue);
-          font-family: ${FONTS.body};
-          font-size: 14px;
-          font-weight: 700;
-          line-height: 1.2;
-        }
-        .portal-login-tool-text {
-          display: block;
-          color: var(--login-muted);
-          font-size: 14px;
-          line-height: 1.35;
-          margin-top: 2px;
-        }
         .portal-login-panel {
           min-width: 0;
         }
@@ -372,66 +265,6 @@ export default function LoginPage() {
         }
         .portal-login-card {
           padding: 22px;
-        }
-        .portal-login-card-header {
-          display: flex;
-          gap: 12px;
-          align-items: flex-start;
-          margin-bottom: 20px;
-        }
-        .portal-login-icon {
-          width: 42px;
-          height: 42px;
-          border-radius: 10px;
-          background: var(--login-soft);
-          color: var(--login-blue);
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          flex: 0 0 auto;
-        }
-        .portal-login-title {
-          margin: 0;
-          color: var(--login-blue);
-          font-family: ${FONTS.serif};
-          font-size: 20px;
-          line-height: 1.2;
-          font-weight: 500;
-          letter-spacing: 0;
-        }
-        .portal-login-subtitle {
-          margin: 4px 0 0;
-          color: var(--login-muted);
-          font-size: 14px;
-          line-height: 1.45;
-          font-weight: 500;
-        }
-        .portal-login-step {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 6px;
-          margin-bottom: 18px;
-          padding: 4px;
-          border: 1px solid var(--login-border);
-          border-radius: 12px;
-          background: var(--login-bg);
-        }
-        .portal-login-step-item {
-          min-height: 34px;
-          border-radius: 9px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 7px;
-          color: var(--login-muted);
-          font-family: ${FONTS.body};
-          font-size: 14px;
-          font-weight: 700;
-        }
-        .portal-login-step-item.active {
-          background: var(--login-card);
-          color: var(--login-blue);
-          box-shadow: none;
         }
         .portal-login-field {
           display: grid;
@@ -617,50 +450,26 @@ export default function LoginPage() {
           .portal-login-brand {
             padding-top: 0;
           }
-          .portal-login-eyebrow {
-            margin-top: 20px;
-          }
           .portal-login-brand h1 {
             font-size: 32px;
           }
           .portal-login-brand p {
             font-size: 16px;
           }
-          .portal-login-tools {
-            grid-template-columns: 1fr;
-            margin-top: 16px;
-          }
           .portal-login-card {
             padding: 18px;
-          }
-          .portal-login-help {
-            grid-template-columns: 1fr;
           }
         }
       `}</style>
 
       <div className="portal-login-shell">
         <section className="portal-login-brand" aria-labelledby="portal-login-heading">
-          <div data-gt="eyebrow" className="portal-login-eyebrow">Customer portal</div>
           <h1 id="portal-login-heading">Sign in to Waves</h1>
-          <p>Sign in with the phone number on your Waves account to manage service, billing, documents, and property details.</p>
+          <p>Pay bills, see reports and manage visits.</p>
         </section>
 
         <section className="portal-login-panel" aria-label="Sign in">
           <div className="portal-login-card" data-glass="card" style={{ position: 'relative' }}>
-            <LoginCardHeader step={step} phone={phone} />
-
-            <div className="portal-login-step" aria-label="Sign in progress">
-              <span className={`portal-login-step-item ${step === 'phone' ? 'active' : ''}`}>
-                <Icon name="smartphone" size={14} strokeWidth={2} />
-                Phone
-              </span>
-              <span className={`portal-login-step-item ${step === 'code' ? 'active' : ''}`}>
-                <Icon name="key" size={14} strokeWidth={2} />
-                Code
-              </span>
-            </div>
-
             {loading ? (
               <div className="portal-login-note" role="status">
                 <Icon name="waves" size={16} strokeWidth={2} style={{ marginTop: 1 }} />
@@ -684,7 +493,7 @@ export default function LoginPage() {
                     aria-describedby="waves-login-phone-help"
                   />
                   <span id="waves-login-phone-help" style={{ fontSize: 14, color: 'var(--login-muted)', lineHeight: 1.35 }}>
-                    Use the mobile number linked to your Waves account.
+                    We&rsquo;ll text you a code. Use the mobile number on your Waves account.
                   </span>
                 </div>
               ) : (
@@ -705,7 +514,7 @@ export default function LoginPage() {
                     aria-describedby="waves-login-code-help"
                   />
                   <span id="waves-login-code-help" style={{ fontSize: 14, color: 'var(--login-muted)', lineHeight: 1.35 }}>
-                    Codes are 6 digits and usually arrive within a few seconds.
+                    If you receive a code at {phone}, enter it here.
                   </span>
                 </div>
               )}
@@ -764,8 +573,6 @@ export default function LoginPage() {
           </div>
 
           <SupportLinks native={native} />
-
-          <StoreBadges />
         </section>
       </div>
     </div>
