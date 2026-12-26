@@ -2026,7 +2026,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 am · Talstar P' };
       expect(arg.live).toEqual({ hold: false, issue });
       expect(arg.shadow.issue).toEqual(issue);
-      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: 'rain 85% at 10 am — label: no spraying during rain' })]);
+      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: 'rain 85% at 10 am, label says no spraying during rain' })]);
       expect(arg.serviceInstant.toISOString()).toBe('2026-09-04T14:00:00.000Z');
       // A failed record never takes the poll down.
       const failing = jest.fn(async () => { throw new Error('relation does not exist'); });
@@ -2454,7 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const getHourly = jest.fn(async () => windy);
     const caution = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly }, now });
     expect(getHourly).toHaveBeenCalledWith(27.4, -82.5);
-    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: 'wind 14 mph at 10 am — over the 10 mph limit' });
+    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: 'wind 14 mph at 10 am, over the 10 mph limit' });
     expect(caution.amount).toBe(6.215);
     const calm = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly: async () => windy.map((h) => ({ ...h, windMph: 5 })) }, now });
     expect(calm.sprayCheck.verdict).toBe('ok');

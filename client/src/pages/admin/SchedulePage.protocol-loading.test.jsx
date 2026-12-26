@@ -151,7 +151,7 @@ describe("ProtocolPanel independent request failures", () => {
     };
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, addons: [], planBlocks: [],
-      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning" }],
+      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning", verdictReason: "rain 85% at 2 pm" }],
       sprayCheck: { window: "not_today" }, hideTank: true,
       protocol: { enabled: true, procedure, addons: [] },
     } : fixture(url)));
@@ -162,7 +162,7 @@ describe("ProtocolPanel independent request failures", () => {
     );
     const opener = await screen.findByRole("button", { name: "SOP" });
     expect(opener.closest(".admin-shell-v2")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Spray check.*Warning/i })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Spray check/i })).toBeVisible();
     fireEvent.click(opener);
     const sop = screen.getByRole("dialog", { name: "Service SOP" });
     expect(sop.closest(".admin-shell-v2")).not.toBeNull();
@@ -365,13 +365,13 @@ describe("Job card chemical area add-on", () => {
     expect(screen.getByText(/^Limit:/)).toBeVisible();
   });
 
-  // A rain caution keeps the dose; the chip says Caution, never Unknown.
+  // A rain caution keeps the dose and says why in words, with no tag.
   it("names a rain caution and shows its reason", async () => {
     const body = card();
-    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "rain 65% at 2 pm — label: no spraying during rain" }];
+    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "rain 65% at 2 pm, label says no spraying during rain" }];
     await show(body);
-    expect((await screen.findAllByText("rain 65% at 2 pm — label: no spraying during rain"))[0]).toBeVisible();
-    expect(screen.getAllByText("Caution").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Rain 65% at 2 pm, label says no spraying during rain"))[0]).toBeVisible();
+    expect(screen.queryByText("Caution")).not.toBeInTheDocument();
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   });
 

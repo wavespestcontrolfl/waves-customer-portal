@@ -7136,41 +7136,40 @@ const jobCardRowId = (p) => p.rowId || p.id;
 // A forecast that has not come yet is no issue before the visit day; on the day, a check that could not be made is.
 const sprayIssue = (p, sprayCheck) => p.verdict !== "ok" && !(p.forecastGap && sprayCheck?.window === "not_today");
 
-// Shown only with an issue: `products` are the ones that have one.
+// "Next 4 h: 85 to 88°F, wind 12 mph, rain 5%, partly sunny": only the readings the forecast has.
+function sprayForecastLine({ windowHours, forecast: f }) {
+  const [low, high] = f.tempF || [];
+  const temp = low === high ? `${high}°F` : `${low} to ${high}°F`;
+  const parts = [high != null && temp, f.windMph != null && `wind ${f.windMph} mph`, f.rainPct != null && `rain ${f.rainPct}%`, f.shortForecast?.toLowerCase()];
+  return `Next ${windowHours} h: ${parts.filter(Boolean).join(", ")}`;
+}
+
+const noForecastLine = (sprayCheck) => (sprayCheck.coordsSource === "none" ? "No map pin for this address, so no forecast." : "No forecast right now.");
+const upperFirst = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+// Shown only with an issue: `products` are the ones that have one. Each problem is said once in red words, after the
+// products it is about (No clutter, owner 2026-12-26); a missing forecast is one line, not one per product.
 function JobCardSprayCheck({ sprayCheck, products, D }) {
-  const f = sprayCheck?.forecast;
-  const range = f?.tempF && f.tempF[0] != null ? `${f.tempF[0]}–${f.tempF[1]}°F` : null;
+  const problems = new Map();
+  for (const p of products) {
+    if (p.forecastGap || !p.verdictReason) continue;
+    problems.set(p.verdictReason, [...(problems.get(p.verdictReason) || []), jobCardProductTitle(p)]);
+  }
   return (
-    <JobCardCollapsible
-      title="Spray check"
-      defaultOpen
-      D={D}
-      right={sprayCheck?.hold ? <JobCardChip tone="hold" D={D} /> : products.some((p) => p.verdictLevel === "warning") ? <JobCardChip tone="warning" D={D} /> : null}
-    >
-      <div style={{ fontSize: 13, color: D.text, marginTop: 10 }}>
-        {f ? (
-          <div>
-            Next {sprayCheck.windowHours} h: {range || "temp n/a"}, wind {f.windMph != null ? `${f.windMph} mph` : "n/a"}, rain {f.rainPct != null ? `${f.rainPct}%` : "n/a"}
-            {f.shortForecast ? `, ${f.shortForecast.toLowerCase()}` : ""}
-          </div>
-        ) : (
-          <div style={{ color: D.muted }}>{sprayCheck.window === "not_today" ? "Judged again on the visit day." : sprayCheck.coordsSource === "none" ? "No property pin on file — no forecast, every product unknown." : "No forecast right now."}</div>
-        )}
+    <JobCardCollapsible title="Spray check" defaultOpen D={D}>
+      <div style={{ fontSize: 16, lineHeight: 1.4, color: D.text, marginTop: 10, display: "grid", gap: 8, overflowWrap: "anywhere" }}>
+        {sprayCheck?.forecast && <div style={{ fontSize: 14, color: D.muted }}>{sprayForecastLine(sprayCheck)}</div>}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
-          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
+          <div data-testid="job-card-heat-safety" style={{ color: D.red, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
-        <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
-          {products.map((p) => (
-            <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-              <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
-              <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
-                {p.verdictReason && <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>}
-                <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
-              </span>
-            </div>
-          ))}
-        </div>
+        {products.some((p) => p.forecastGap) && <div style={{ color: D.red }}>{noForecastLine(sprayCheck)}</div>}
+        {[...problems].map(([reason, names]) => (
+          <div key={reason}>
+            <div>{names.join(", ")}</div>
+            <div style={{ color: D.red }}>{upperFirst(reason)}</div>
+          </div>
+        ))}
       </div>
     </JobCardCollapsible>
   );
@@ -7376,7 +7375,6 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
     <>
       {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
       {stock && <JobCardChip tone={stock.tone} label={stock.label} D={D} />}
-      {weatherIssue && <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />}
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
       {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
@@ -7390,8 +7388,8 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
-        {weatherIssue && (
-          <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
+        {weatherIssue && p.verdictReason && (
+          <div style={{ color: D.red }}>{upperFirst(p.verdictReason)}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         <ProductFacts product={p} D={D} />
@@ -7548,12 +7546,9 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
         )}
         {picked && (
           <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
-            <div style={{ fontSize: 14, fontWeight: 500, color: D.heading, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-              <span>{picked.name}</span>
-              {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
-            </div>
+            <div style={{ fontSize: 14, fontWeight: 500, color: D.heading }}>{picked.name}</div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? D.red : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
+              <div style={{ fontSize: 14, color: D.red }}>{upperFirst(mix.sprayCheck.reason)}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
@@ -7711,7 +7706,7 @@ function JobCardWeatherSection({ card, products, D }) {
         padding: "10px 12px",
         marginBottom: 10,
         fontSize: 16,
-        color: D.amber,
+        color: D.red,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
     >
@@ -7806,7 +7801,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
-        <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
           Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
         </div>
       )}

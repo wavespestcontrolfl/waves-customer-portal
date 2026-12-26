@@ -135,10 +135,10 @@ describe('buildSprayCheck with rain rules', () => {
   test('"Do not make applications during rain": the start hour, a caution above 60%, the Warning level above 80%', () => {
     const SPRAY_AROUND = 'Spray before the rain starts, or after it stops.';
     expect(verdict(talak, [60, 0, 0])).toEqual({ productId: 't', verdict: 'ok', reason: null });
-    expect(verdict(talak, [61, 0, 0])).toEqual({ productId: 't', verdict: 'caution', reason: 'rain 61% at 2 pm — label: no spraying during rain', kind: 'rain', source: 'label', at: '2 pm', action: SPRAY_AROUND });
-    expect(verdict(talak, [81, 0, 0])).toEqual({ productId: 't', verdict: 'caution', reason: 'rain 81% at 2 pm — label: no spraying during rain', kind: 'rain', source: 'label', at: '2 pm', level: 'warning', action: SPRAY_AROUND });
+    expect(verdict(talak, [61, 0, 0])).toEqual({ productId: 't', verdict: 'caution', reason: 'rain 61% at 2 pm, label says no spraying during rain', kind: 'rain', source: 'label', at: '2 pm', action: SPRAY_AROUND });
+    expect(verdict(talak, [81, 0, 0])).toEqual({ productId: 't', verdict: 'caution', reason: 'rain 81% at 2 pm, label says no spraying during rain', kind: 'rain', source: 'label', at: '2 pm', level: 'warning', action: SPRAY_AROUND });
     // Rain at 3 pm is not "during" a 2 pm application, but it is inside the Waves rule's 2 dry hours (step 2).
-    expect(verdict(talak, [10, 95, 95])).toMatchObject({ verdict: 'caution', level: 'warning', source: 'Waves rule', reason: 'rain 95% inside 2 h — Waves rule', action: 'Skip it today and note why, or plan a re-treat.' });
+    expect(verdict(talak, [10, 95, 95])).toMatchObject({ verdict: 'caution', level: 'warning', source: 'Waves rule', reason: 'rain 95% inside 2 h, Waves rule', action: 'Skip it today and note why, or plan a re-treat.' });
     expect(verdict(talak, [10, 10, 95]).verdict).toBe('ok');
     // No reading for the start hour is unknown, never a pass.
     expect(verdict(talak, [null, 0, 0])).toEqual({ productId: 't', verdict: 'unknown', reason: 'No rain / rain 2 h forecast', forecastGap: true });
@@ -155,10 +155,10 @@ describe('buildSprayCheck with rain rules', () => {
   });
 
   test('a label dry-before-rain advice is a caution, the Warning level above 80%, and a gap in it is not "unknown"', () => {
-    expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'label advice', reason: 'rain 65% within 4 h — label advises 4 h to dry', action: 'Spray it first.' });
+    expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'label advice', reason: 'rain 65% within 4 h, label says 4 h to dry', action: 'Spray it first.' });
     expect(verdict(sedgehammer, [0, 0, 0, 65, 0])).not.toHaveProperty('level');
     // Label audit 2026-10-30: the label's own dry time warns like the Waves rule does.
-    expect(verdict(sedgehammer, [0, 0, 0, 95, 0])).toMatchObject({ verdict: 'caution', level: 'warning', reason: 'rain 95% within 4 h — label advises 4 h to dry', action: 'Skip it today and note why, or plan a re-treat.' });
+    expect(verdict(sedgehammer, [0, 0, 0, 95, 0])).toMatchObject({ verdict: 'caution', level: 'warning', reason: 'rain 95% within 4 h, label says 4 h to dry', action: 'Skip it today and note why, or plan a re-treat.' });
     expect(verdict(sedgehammer, [0, 0, 0, 0, 95]).verdict).toBe('ok');
     expect(verdict(sedgehammer, [0, null, 0, 0]).verdict).toBe('ok');
   });
@@ -181,8 +181,8 @@ describe('buildSprayCheck with rain rules', () => {
   });
 
   test('a tank spray with no label rain rule gets the Waves rule of the service, on the same tiers', () => {
-    expect(verdict(alpine, [0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'Waves rule', reason: 'rain 65% inside 2 h — Waves rule' });
-    expect(verdict(alpine, [0, 85, 0])).toMatchObject({ verdict: 'caution', source: 'Waves rule', reason: 'rain 85% inside 2 h — Waves rule' });
+    expect(verdict(alpine, [0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'Waves rule', reason: 'rain 65% inside 2 h, Waves rule' });
+    expect(verdict(alpine, [0, 85, 0])).toMatchObject({ verdict: 'caution', source: 'Waves rule', reason: 'rain 85% inside 2 h, Waves rule' });
     // Outside the service's 2 dry hours.
     expect(verdict(alpine, [0, 0, 95]).verdict).toBe('ok');
     // A service with no rain-free need judges nothing.
@@ -207,7 +207,7 @@ describe('buildSprayCheck with rain rules', () => {
   test('wind and temperature are a caution at the start hour and the next one, naming the reading and its hour', () => {
     const windy = { ...catalogOnly, max_wind_mph: 10 };
     const out = buildSprayCheck({ products: [windy], hourly: hours([0, 0, 0], { windMph: 14 }), now: NOW, rainRules: rulesOn([windy], PEST) }).verdicts[0];
-    expect(out).toMatchObject({ verdict: 'caution', kind: 'wind', source: 'product limit', reason: 'wind 14 mph at 2 pm — over the 10 mph limit', action: 'Check the wind at the nozzle. Do not spray if it drifts onto beds.' });
+    expect(out).toMatchObject({ verdict: 'caution', kind: 'wind', source: 'product limit', reason: 'wind 14 mph at 2 pm, over the 10 mph limit', action: 'Check the wind at the nozzle. Do not spray if it drifts onto beds.' });
     expect(out).not.toHaveProperty('level');
     // Wind past the limit at 4 pm is past the tech's two hours on site.
     const later = hours([0, 0, 0, 0]).map((h, i) => (i === 2 ? { ...h, windMph: 20 } : h));
@@ -215,7 +215,7 @@ describe('buildSprayCheck with rain rules', () => {
     // A catalog maximum with no label heat line names its own limit.
     const cooled = { id: 'k', name: 'Catalog Limit Spray', category: 'herbicide', max_temp_f: 95, label_verified_at: '2026-05-28' };
     expect(buildSprayCheck({ products: [cooled], hourly: hours([0, 0, 0, 0], { temperatureF: 97 }), now: NOW, rainRules: rulesOn([cooled], PEST) }).verdicts[0])
-      .toMatchObject({ verdict: 'caution', kind: 'temperature', source: 'product limit', reason: '97°F at 2 pm — over the 95°F limit' });
+      .toMatchObject({ verdict: 'caution', kind: 'temperature', source: 'product limit', reason: '97°F at 2 pm, over the 95°F limit' });
     // One hour of the window has no reading: the known breach is still said, not "unknown".
     const gappy = hours([0, 0, 0], { windMph: 14 }).map((h, i) => (i === 1 ? { ...h, windMph: null } : h));
     expect(buildSprayCheck({ products: [windy], hourly: gappy, now: NOW, rainRules: rulesOn([windy], PEST) }).verdicts[0]).toMatchObject({ verdict: 'caution', kind: 'wind' });
@@ -228,7 +228,7 @@ describe('buildSprayCheck with rain rules', () => {
     const judgeAt = (hourly) => buildSprayCheck({ products: [windy], hourly, now: at201, rainRules: rulesOn([windy], PEST) }).verdicts[0];
     // Wind at 4 pm only: outside the 2 pm and 3 pm periods.
     expect(judgeAt(rows([5, 5, 20, 5])).verdict).toBe('ok');
-    expect(judgeAt(rows([5, 20, 5, 5]))).toMatchObject({ verdict: 'caution', reason: 'wind 20 mph at 3 pm — over the 15 mph limit' });
+    expect(judgeAt(rows([5, 20, 5, 5]))).toMatchObject({ verdict: 'caution', reason: 'wind 20 mph at 3 pm, over the 15 mph limit' });
     // The 2 pm and 3 pm periods are enough; no 4 pm row is needed (Celsius's 3 h rain window is, so it reads 3 rows).
     expect(buildSprayCheck({ products: [{ id: 'w', name: 'Wind Only Spray', category: 'herbicide', max_wind_mph: 15, label_verified_at: '2026-05-28' }],
       hourly: rows([5, 5]), now: at201, rainRules: rulesOn([], 'Interior Pest Treatment') }).verdicts[0].verdict).toBe('ok');
@@ -239,13 +239,13 @@ describe('buildSprayCheck with rain rules', () => {
     const at = (temps) => buildSprayCheck({ products: [hotCelsius], hourly: hours([0, 0, 0, 0]).map((h, i) => ({ ...h, temperatureF: temps[i] ?? 85 })), now: NOW, rainRules: rulesOn([hotCelsius], PEST) }).verdicts[0];
     expect(at([88, 90, 99])).toEqual({ productId: 'c', verdict: 'ok', reason: null });
     expect(at([88, 92])).toEqual({
-      productId: 'c', verdict: 'caution', reason: '92°F at 3 pm — label: no surfactant above 90°F', kind: 'temperature', source: 'label', at: null,
+      productId: 'c', verdict: 'caution', reason: '92°F at 3 pm, label says no surfactant above 90°F', kind: 'temperature', source: 'label', at: null,
       action: 'Leave the NIS out of the tank. Spot sprays on St. Augustine may slow its growth for a while (label).',
     });
     // Above the catalog's 95°F too: one line, the label's.
-    expect(at([97]).reason).toBe('97°F at 2 pm — label: no surfactant above 90°F');
+    expect(at([97]).reason).toBe('97°F at 2 pm, label says no surfactant above 90°F');
     // The catalog minimum still names its own limit.
-    expect(at([45]).reason).toBe('45°F at 2 pm — under the 50°F limit');
+    expect(at([45]).reason).toBe('45°F at 2 pm, under the 50°F limit');
   });
 
   test('label wind lines (owner 2026-10-30): each label\'s own number, at the start hour and the next one', () => {
@@ -257,25 +257,25 @@ describe('buildSprayCheck with rain rules', () => {
     const artavia = { id: 'v', name: 'Artavia 2 SC (Azoxy)', category: 'fungicide', formulation: 'SC', epa_reg_number: '91234-74' };
     expect(windAt(artavia, [15, 15], LAWN).verdict).toBe('ok');
     expect(windAt(artavia, [12, 16], LAWN)).toEqual({
-      productId: 'v', verdict: 'caution', reason: 'wind 16 mph at 3 pm — label: no spraying above 15 mph', kind: 'wind', source: 'label', at: null, action: WIND_ACTION,
+      productId: 'v', verdict: 'caution', reason: 'wind 16 mph at 3 pm, label says no spraying above 15 mph', kind: 'wind', source: 'label', at: null, action: WIND_ACTION,
     });
     // 4 pm is past the tech's two hours on site.
     expect(windAt(artavia, [5, 5, 25], LAWN).verdict).toBe('ok');
     // Scion's line is "15 mph or greater".
     const scion = { id: 'n', name: 'Scion Insecticide', category: 'insecticide', formulation: 'CS', epa_reg_number: '101563-363' };
-    expect(windAt(scion, [15], ['Mosquito Barrier Treatment'])).toMatchObject({ verdict: 'caution', reason: 'wind 15 mph at 2 pm — label: no broadcast spraying at 15 mph or more' });
+    expect(windAt(scion, [15], ['Mosquito Barrier Treatment'])).toMatchObject({ verdict: 'caution', reason: 'wind 15 mph at 2 pm, label says no broadcast spraying at 15 mph or more' });
     // Cyper TC's 10 mph line is for on-grade termite sprays: none on a pest visit, a caution on a termite visit.
     const cyper = { id: 'y', name: 'Cyper TC', category: 'insecticide', formulation: 'EC', epa_reg_number: '53883-92' };
     expect(windAt(cyper, [14, 14], [PEST]).verdict).toBe('ok');
-    expect(windAt(cyper, [14, 14], ['Termite Treatment'])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 14 mph at 2 pm — label: no on-grade spraying above 10 mph' });
+    expect(windAt(cyper, [14, 14], ['Termite Treatment'])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 14 mph at 2 pm, label says no on-grade spraying above 10 mph' });
     // LESCO Crosscheck Plus has a line for each use: 10 mph for on-grade termite work (page 32), 15 mph for the rest (page 5).
     const crosscheck = { id: 'x', name: 'LESCO Crosscheck Plus', category: 'insecticide', formulation: 'SC', epa_reg_number: '10404-120' };
-    expect(windAt(crosscheck, [12, 12], ['Slab Pre-Treat Termite Service'])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 12 mph at 2 pm — label: no on-grade spraying above 10 mph' });
+    expect(windAt(crosscheck, [12, 12], ['Slab Pre-Treat Termite Service'])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 12 mph at 2 pm, label says no on-grade spraying above 10 mph' });
     expect(windAt(crosscheck, [12, 12], [PEST]).verdict).toBe('ok');
-    expect(windAt(crosscheck, [16], [PEST])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 16 mph at 2 pm — label: no spraying above 15 mph' });
+    expect(windAt(crosscheck, [16], [PEST])).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 16 mph at 2 pm, label says no spraying above 15 mph' });
     // A catalog wind limit as well: one line, the label's.
     const bifen = { id: 'b', name: 'Bifen XTS', category: 'insecticide', formulation: 'EC', epa_reg_number: '53883-189', max_wind_mph: 15, label_verified_at: '2026-05-28' };
-    expect(windAt(bifen, [18], [PEST]).reason).toBe('wind 18 mph at 2 pm — label: no spraying above 10 mph');
+    expect(windAt(bifen, [18], [PEST]).reason).toBe('wind 18 mph at 2 pm, label says no spraying above 10 mph');
   });
 
   // The label audit of 2026-12-26 (owner: put the missing limits in; "these are only warnings for the tech, right?").
@@ -289,7 +289,7 @@ describe('buildSprayCheck with rain rules', () => {
     test('Celsius warns above 10 mph, the label number, whatever the catalog says', () => {
       const row = { ...celsius, max_wind_mph: 15 };
       expect(judge(row, { service: LAWN, windMph: 10 }).verdict).toBe('ok');
-      expect(judge(row, { service: LAWN, windMph: 12 })).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 12 mph at 2 pm — label: no spraying above 10 mph' });
+      expect(judge(row, { service: LAWN, windMph: 12 })).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 12 mph at 2 pm, label says no spraying above 10 mph' });
     });
 
     test.each([['Certainty', '59639-226'], ['Drive XLR8', '7969-272'], ['Dismiss NXT', '101563-315'], ['SpeedZone Southern', '2217-1031'], ['Recognition', '100-1658']])('%s warns above 10 mph', (name, epa) => {
@@ -297,7 +297,7 @@ describe('buildSprayCheck with rain rules', () => {
     });
 
     test.each([['Suspend Polyzone', '101563-143'], ['Cyzmic CS', '53883-389'], ['Adjourn SC', '91234-243'], ['Bifen I/T', '53883-118']])('%s reads its own 4 dry hours, not the 2 h Waves rule', (name, epa) => {
-      expect(judge(spray(name, epa), { pops: [0, 0, 0, 70, 0] })).toMatchObject({ verdict: 'caution', reason: 'rain 70% within 4 h — label advises 4 h to dry' });
+      expect(judge(spray(name, epa), { pops: [0, 0, 0, 70, 0] })).toMatchObject({ verdict: 'caution', reason: 'rain 70% within 4 h, label says 4 h to dry' });
     });
 
     test('Bifen I/T: 10 mph on a mosquito visit, 15 mph on the rest', () => {
@@ -307,7 +307,7 @@ describe('buildSprayCheck with rain rules', () => {
     });
 
     test('Advion granules say to use dry grass', () => {
-      expect(judge({ ...spray('Advion Insect Granule', '100-1483'), application_method: 'granular' }, { pops: [70, 0, 0, 0, 0] }).reason).toBe('rain 70% at 2 pm — label: put it on dry grass');
+      expect(judge({ ...spray('Advion Insect Granule', '100-1483'), application_method: 'granular' }, { pops: [70, 0, 0, 0, 0] }).reason).toBe('rain 70% at 2 pm, label says put it on dry grass');
     });
 
     test('no product on the list ever holds, at 100% rain, 40 mph and 110°F', () => {
@@ -332,7 +332,7 @@ describe('buildSprayCheck with rain rules', () => {
     const flud = { id: 'f', name: 'Fludioxonil SC Fungicide', category: 'fungicide', epa_reg_number: '42750-255' };
     const at = (windMph) => buildSprayCheck({ products: [flud], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([flud], 'Every 6 Weeks Lawn Care Service') }).verdicts[0];
     expect(at(10).verdict).toBe('ok');
-    expect(at(14)).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 14 mph at 2 pm — label: no spraying near water above 10 mph' });
+    expect(at(14)).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 14 mph at 2 pm, label says no spraying near water above 10 mph' });
   });
 
   test('Halo heat: no tank mix above 92°F', () => {
@@ -344,8 +344,8 @@ describe('buildSprayCheck with rain rules', () => {
     expect(short([80, 82])).toMatchObject({ verdict: 'unknown', forecastGap: true });
     expect(short([80, 94]).verdict).toBe('caution');
     // The label names the day's high, so an hour after the visit counts.
-    expect(at([80, 82, 88, 95])).toMatchObject({ verdict: 'caution', reason: '95°F at 5 pm — label: no tank mix above 92°F' });
-    expect(at([88, 94])).toMatchObject({ verdict: 'caution', kind: 'temperature', source: 'label', reason: '94°F at 3 pm — label: no tank mix above 92°F' });
+    expect(at([80, 82, 88, 95])).toMatchObject({ verdict: 'caution', reason: '95°F at 5 pm, label says no tank mix above 92°F' });
+    expect(at([88, 94])).toMatchObject({ verdict: 'caution', kind: 'temperature', source: 'label', reason: '94°F at 3 pm, label says no tank mix above 92°F' });
     // Heat and wind together: both are named, and the action never says to spray.
     const both = buildSprayCheck({ products: [halo], hourly: hours([0, 0, 0, 0, 0], { temperatureF: 95, windMph: 15 }), now: NOW, rainRules: rulesOn([halo], PEST) }).verdicts[0];
     expect(both.reason).toMatch(/no tank mix above 92°F.*no spraying above 10 mph/);
@@ -361,7 +361,7 @@ describe('buildSprayCheck with rain rules', () => {
       products: [product], hourly: hours([pop, 0, 0, 0, 0]).map((h, i) => (i === 0 ? { ...h, shortForecast: words } : h)), now: NOW, rainRules: rulesOn([product], ...LAWN),
     }).verdicts[0];
     expect(storm(greenFlo, 70, 'Showers And Thunderstorms Likely')).toEqual({
-      productId: 'g', verdict: 'caution', reason: 'rain 70% at 2 pm, showers and thunderstorms likely — label: do not apply if heavy rain is expected', kind: 'rain', source: 'label', at: '2 pm', action: STORM,
+      productId: 'g', verdict: 'caution', reason: 'rain 70% at 2 pm, showers and thunderstorms likely, label says do not apply if heavy rain is expected', kind: 'rain', source: 'label', at: '2 pm', action: STORM,
     });
     expect(storm(greenFlo, 85, 'Thunderstorms')).toMatchObject({ verdict: 'caution', level: 'warning', source: 'label', action: STORM });
     expect(storm(greenFlo, 60, 'Chance Showers And Thunderstorms').verdict).toBe('ok');
@@ -373,7 +373,7 @@ describe('buildSprayCheck with rain rules', () => {
     // Green Flo's label: not on foliage above 90°F.
     const hot = buildSprayCheck({ products: [greenFlo], hourly: hours([0, 0, 0, 0, 0]).map((h, i) => ({ ...h, temperatureF: i === 1 ? 92 : 88 })), now: NOW, rainRules: rulesOn([greenFlo], ...LAWN) }).verdicts[0];
     expect(hot).toEqual({
-      productId: 'g', verdict: 'caution', reason: '92°F at 3 pm — label: no spraying on leaves above 90°F', kind: 'temperature', source: 'label', at: null, action: 'Spray it in a cooler hour, or on another day.',
+      productId: 'g', verdict: 'caution', reason: '92°F at 3 pm, label says no spraying on leaves above 90°F', kind: 'temperature', source: 'label', at: null, action: 'Spray it in a cooler hour, or on another day.',
     });
   });
 
@@ -456,7 +456,7 @@ describe('inside work gets no wind or rain caution', () => {
   test('a missing forecast is not "unknown" for inside work, and a temperature limit is still judged', () => {
     expect(buildSprayCheck({ products: [tekko], hourly: null, now: NOW, rainRules: rulesOn([tekko], flea) }).verdicts[0]).toEqual(OK);
     const limited = { ...tekko, max_temp_f: 90, max_wind_mph: 10, rainfast_minutes: 60, label_verified_at: '2026-05-28' };
-    expect(stormy(limited, [flea], { temperatureF: 97 })).toMatchObject({ verdict: 'caution', kind: 'temperature', reason: '97°F at 2 pm — over the 90°F limit' });
+    expect(stormy(limited, [flea], { temperatureF: 97 })).toMatchObject({ verdict: 'caution', kind: 'temperature', reason: '97°F at 2 pm, over the 90°F limit' });
   });
 });
 
@@ -513,10 +513,10 @@ describe('the tank search follows the same rule', () => {
 
   test('every reading keeps the dose, above 80% too (owner 2026-10-29)', async () => {
     const caution = await mix(65);
-    expect(caution.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 65% at 2 pm — label: no spraying during rain', action: 'Spray before the rain starts, or after it stops.' });
+    expect(caution.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 65% at 2 pm, label says no spraying during rain', action: 'Spray before the rain starts, or after it stops.' });
     expect(caution.amount).not.toBeNull();
     const likely = await mix(85);
-    expect(likely.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 85% at 2 pm — label: no spraying during rain', level: 'warning', action: 'Spray before the rain starts, or after it stops.' });
+    expect(likely.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 85% at 2 pm, label says no spraying during rain', level: 'warning', action: 'Spray before the rain starts, or after it stops.' });
     expect(likely.amount).not.toBeNull();
   });
 
@@ -535,16 +535,16 @@ describe('the tank search follows the same rule', () => {
     protocols.pest.visits[0] = { visit: 1, month: 'Any', primary: 'Talstar P 1 fl oz/gal' };
     const viaAddon = await search();
     const SKIP = 'Skip it today and note why, or plan a re-treat.';
-    expect(viaAddon.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 95% inside 3 h — Waves rule', level: 'warning', action: SKIP });
+    expect(viaAddon.sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 95% inside 3 h, Waves rule', level: 'warning', action: SKIP });
     expect(viaAddon.amount).not.toBeNull();
     // Named by both, the stricter rule judges it.
     protocols.pest.visits[0] = { visit: 1, month: 'Any', primary: 'Talus IGR 0.5 fl oz/gal' };
-    expect((await search()).sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 95% inside 3 h — Waves rule', level: 'warning', action: SKIP });
+    expect((await search()).sprayCheck).toEqual({ verdict: 'caution', reason: 'rain 95% inside 3 h, Waves rule', level: 'warning', action: SKIP });
   });
 
   test('a rain-OK visit (Bora-Care by its catalog key) gets no Waves dry time in the search', async () => {
     const search = () => jobCard.mixForProduct('p1', 2, { serviceId: 'svc1', dbh, deps: { getHourly: async () => hours([0, 95, 95, 0]) }, now: NOW });
-    expect((await search()).sprayCheck).toMatchObject({ verdict: 'caution', reason: 'rain 95% inside 2 h — Waves rule' });
+    expect((await search()).sprayCheck).toMatchObject({ verdict: 'caution', reason: 'rain 95% inside 2 h, Waves rule' });
     tables.scheduled_services = [{ ...visit, service_type: 'Bora-Care Termite Treatment', service_key: 'bora_care' }];
     expect((await search()).sprayCheck).toEqual({ verdict: 'ok', reason: null });
   });
@@ -552,7 +552,7 @@ describe('the tank search follows the same rule', () => {
   test('a cockroach visit gets no wind caution in the search (owner 2026-12-24)', async () => {
     tables.products_catalog = [{ ...product, name: 'Tekko Pro IGR', epa_reg_number: '53883-335' }];
     const windy = async () => (await jobCard.mixForProduct('p1', 2, { serviceId: 'svc1', dbh, deps: { getHourly: async () => hours([0, 0, 0, 0], { windMph: 18 }) }, now: NOW })).sprayCheck;
-    expect(await windy()).toMatchObject({ verdict: 'caution', reason: 'wind 18 mph at 2 pm — label: no spraying above 15 mph' });
+    expect(await windy()).toMatchObject({ verdict: 'caution', reason: 'wind 18 mph at 2 pm, label says no spraying above 15 mph' });
     tables.scheduled_services = [{ ...visit, service_type: 'Cockroach Treatment Service', service_key: 'cockroach_control' }];
     expect(await windy()).toEqual({ verdict: 'ok', reason: null });
   });
@@ -563,7 +563,7 @@ describe('the tank search follows the same rule', () => {
     const windy = async () => (await jobCard.mixForProduct('p3', 2, { serviceId: 'svc1', dbh, deps: { getHourly: async () => hours([0, 0, 0, 0], { windMph: 14 }) }, now: NOW })).sprayCheck;
     expect(await windy()).toEqual({ verdict: 'ok', reason: null });
     tables.scheduled_services = [{ ...visit, service_type: 'Termite Treatment' }];
-    expect(await windy()).toEqual({ verdict: 'caution', reason: 'wind 14 mph at 2 pm — label: no on-grade spraying above 10 mph', action: 'Check the wind at the nozzle. Do not spray if it drifts onto beds.' });
+    expect(await windy()).toEqual({ verdict: 'caution', reason: 'wind 14 mph at 2 pm, label says no on-grade spraying above 10 mph', action: 'Check the wind at the nozzle. Do not spray if it drifts onto beds.' });
   });
 });
 
@@ -579,16 +579,16 @@ describe('the spray rain record', () => {
 
   test('the row keeps the worst verdict, the start and 4-hour rain chances, and each product', () => {
     const row = shadowTest.shadowRow(input([
-      { productId: 't', verdict: 'caution', reason: 'rain 70% at 2 pm — label: no spraying during rain', source: 'label' },
-      { productId: 'a', verdict: 'hold', reason: 'rain 85% inside 2 h — Waves rule', source: 'Waves rule' },
+      { productId: 't', verdict: 'caution', reason: 'rain 70% at 2 pm, label says no spraying during rain', source: 'label' },
+      { productId: 'a', verdict: 'hold', reason: 'rain 85% inside 2 h, Waves rule', source: 'Waves rule' },
     ], { kind: 'weather', status: 'hold', label: 'Rain hold · Waves rule' }));
     expect(row).toEqual({
       scheduled_service_id: 'svc1', visit_date: '2026-09-04', start_at: NOW.toISOString(), service_type: 'Quarterly Pest Control',
       live_label: 'Weather unknown', live_hold: false, shadow_status: 'hold', shadow_label: 'Rain hold · Waves rule',
       start_pop: 70, max_pop_4h: 85, dose_hidden: true,
       products: JSON.stringify([
-        { name: 'Atticus Talak 7.9 F', verdict: 'caution', reason: 'rain 70% at 2 pm — label: no spraying during rain', source: 'label' },
-        { name: 'Alpine WSG', verdict: 'hold', reason: 'rain 85% inside 2 h — Waves rule', source: 'Waves rule' },
+        { name: 'Atticus Talak 7.9 F', verdict: 'caution', reason: 'rain 70% at 2 pm, label says no spraying during rain', source: 'label' },
+        { name: 'Alpine WSG', verdict: 'hold', reason: 'rain 85% inside 2 h, Waves rule', source: 'Waves rule' },
       ]),
     });
   });
@@ -613,11 +613,11 @@ describe('the spray rain record', () => {
   });
 
   test('a Warning keeps its level in the row, so warnings stay countable', () => {
-    const row = shadowTest.shadowRow(input([{ productId: 'a', verdict: 'caution', level: 'warning', reason: 'rain 85% inside 2 h — Waves rule', source: 'Waves rule' }],
+    const row = shadowTest.shadowRow(input([{ productId: 'a', verdict: 'caution', level: 'warning', reason: 'rain 85% inside 2 h, Waves rule', source: 'Waves rule' }],
       { kind: 'weather', status: 'caution', label: 'Rain warning · Alpine WSG' }));
     expect(row.shadow_status).toBe('caution');
     expect(row.dose_hidden).toBe(false);
-    expect(JSON.parse(row.products)).toEqual([{ name: 'Alpine WSG', verdict: 'caution', level: 'warning', reason: 'rain 85% inside 2 h — Waves rule', source: 'Waves rule' }]);
+    expect(JSON.parse(row.products)).toEqual([{ name: 'Alpine WSG', verdict: 'caution', level: 'warning', reason: 'rain 85% inside 2 h, Waves rule', source: 'Waves rule' }]);
   });
 
   test('no visit id or date writes nothing', async () => {
@@ -636,21 +636,21 @@ describe('wind direction in the wind caution', () => {
   const run = (hourly, products = [windy], rainRules = rain()) => buildSprayCheck({ products, hourly, now: NOW, rainRules }).verdicts[0];
 
   test('product limit: the direction of the max-wind hour, not the first hour', () => {
-    expect(run(withWind([12, 17], ['NE', 'E'])).reason).toBe('wind 17 mph from the E at 3 pm — over the 10 mph limit');
-    expect(run(withWind([17, 12], ['ENE', 'E'])).reason).toBe('wind 17 mph from the ENE at 2 pm — over the 10 mph limit');
+    expect(run(withWind([12, 17], ['NE', 'E'])).reason).toBe('wind 17 mph from the E at 3 pm, over the 10 mph limit');
+    expect(run(withWind([17, 12], ['ENE', 'E'])).reason).toBe('wind 17 mph from the ENE at 2 pm, over the 10 mph limit');
   });
 
   test('unknown direction keeps today\'s exact text', () => {
-    expect(run(withWind([14])).reason).toBe('wind 14 mph at 2 pm — over the 10 mph limit');
-    expect(run(withWind([14], [null])).reason).toBe('wind 14 mph at 2 pm — over the 10 mph limit');
-    expect(run(withWind([12, 17], ['NE', null])).reason).toBe('wind 17 mph at 3 pm — over the 10 mph limit');
+    expect(run(withWind([14])).reason).toBe('wind 14 mph at 2 pm, over the 10 mph limit');
+    expect(run(withWind([14], [null])).reason).toBe('wind 14 mph at 2 pm, over the 10 mph limit');
+    expect(run(withWind([12, 17], ['NE', null])).reason).toBe('wind 17 mph at 3 pm, over the 10 mph limit');
   });
 
   test('label wind line carries the direction too', () => {
     const artavia = { id: 'v', name: 'Artavia 2 SC (Azoxy)', category: 'fungicide', formulation: 'SC', epa_reg_number: '91234-74' };
     const rows = [14, 16].map((windMph, i) => ({ startTime: new Date(NOW.getTime() + i * 3600000).toISOString(), temperatureF: 85, windMph, rainChance: 0, windDirection: i ? 'SSE' : 'S' }));
     const out = buildSprayCheck({ products: [artavia], hourly: rows, now: NOW, rainRules: rulesOn([artavia], 'Every 6 Weeks Lawn Care Service') }).verdicts[0];
-    expect(out.reason).toBe('wind 16 mph from the SSE at 3 pm — label: no spraying above 15 mph');
+    expect(out.reason).toBe('wind 16 mph from the SSE at 3 pm, label says no spraying above 15 mph');
   });
 
   test('the direction changes nothing but the words: same verdict, level, kind, action', () => {
