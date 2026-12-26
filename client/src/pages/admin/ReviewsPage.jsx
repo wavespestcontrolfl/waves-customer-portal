@@ -201,6 +201,7 @@ function LocationCard({ loc, breakdown, onRequestReview }) {
             className={buttonStyles({
               variant: "primary",
               density: "comfortable",
+              className: "max-sm:flex-1",
             })}
           >
             Google
