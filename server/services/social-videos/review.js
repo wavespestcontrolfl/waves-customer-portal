@@ -95,7 +95,18 @@ const claim = (id, { platforms, caption }, knex) => knex.transaction(async (trx)
 // The site answered and said no (a 4xx), or Instagram never got as far as publishing. Anything else may have posted.
 const saidNo = (message) => /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
 
-async function askSite({ id, platform }, { url, caption }, knex) {
+// One history entry a video, saved with the site's answer: a server that stops can not leave one without the other.
+async function addToHistory({ video, caption, platform, postId }, trx) {
+  const entry = { source_type: 'social_video', source_guid: `social-video:${video.id}` };
+  const site = JSON.stringify([{ platform, success: true, postId }]);
+  const added = await trx('social_media_posts').where(entry).update({ platforms_posted: trx.raw('platforms_posted || ?::jsonb', [site]) });
+  if (added) return;
+  await trx('social_media_posts').insert({
+    ...entry, title: video.headline || 'Social video', description: caption, platforms_posted: site, status: 'published', published_at: trx.fn.now(),
+  });
+}
+
+async function askSite({ id, platform }, { video, url, caption }, knex) {
   let change;
   try {
     const { postId } = await SITES[platform](caption, url);
@@ -104,18 +115,12 @@ async function askSite({ id, platform }, { url, caption }, knex) {
     logger.error(`[social-videos] ${platform} post failed: ${err.message}`);
     change = { status: saidNo(err.message) ? 'failed' : 'unsure' };
   }
-  await knex('social_video_posts').where({ id }).update({ ...change, updated_at: knex.fn.now() });
-  return { platform, success: change.status === 'posted', ...(change.post_id ? { postId: change.post_id } : {}) };
-}
-
-async function finishAsk({ video, caption, results }, knex) {
-  const done = results.filter((result) => result.success);
-  if (done.length) {
-    await knex('social_media_posts').insert({
-      title: video.headline || 'Social video', description: caption, source_type: 'social_video', platforms_posted: JSON.stringify(done), status: 'published', published_at: knex.fn.now(),
-    });
-  }
-  await closeDone(knex);
+  await knex.transaction(async (trx) => {
+    // The video first, as claim and reject lock it: two sites answering together take turns.
+    await trx('social_videos').where({ id: video.id }).forUpdate().first('id');
+    await trx('social_video_posts').where({ id }).update({ ...change, updated_at: trx.fn.now() });
+    if (change.status === 'posted') await addToHistory({ video, caption, platform, postId: change.post_id }, trx);
+  });
 }
 
 // Answers once the sites are claimed; `sent` settles when every site has answered (Instagram takes a minute or two).
@@ -125,8 +130,8 @@ async function post(id, ask, knex = db) {
   const caption = ask.caption.trim();
   const sent = (async () => {
     const url = await linkTo(video.video_key);
-    const results = await Promise.all(rows.map((row) => askSite(row, { url, caption }, knex)));
-    await finishAsk({ video, caption, results }, knex);
+    await Promise.all(rows.map((row) => askSite(row, { video, url, caption }, knex)));
+    await closeDone(knex);
   })().catch((err) => logger.error(`[social-videos] posting ${id} did not finish: ${err.message}`));
   return { sent };
 }

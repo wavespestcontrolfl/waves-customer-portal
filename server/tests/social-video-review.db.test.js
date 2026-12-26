@@ -36,6 +36,7 @@ postgres('the office reviewing social videos', () => {
   };
   const status = async () => (await db('social_videos').where({ id }).first('status')).status;
   const sites = async () => Object.fromEntries((await db('social_video_posts').where({ social_video_id: id })).map((row) => [row.platform, row.status]));
+  const history = async () => (await db('social_media_posts').where({ source_type: 'social_video' })).map((row) => row.platforms_posted.map((site) => site.platform));
   const send = async (ask = BOTH) => { const { sent } = await post(id, ask); await sent; };
   const clean = async () => {
     await db('social_videos').del();
@@ -60,8 +61,19 @@ postgres('the office reviewing social videos', () => {
     expect(await status()).toBe('posted');
     const [logged] = await db('social_media_posts').where({ source_type: 'social_video' });
     expect(logged).toMatchObject({ title: 'Wasps', description: BOTH.caption, status: 'published' });
-    expect(logged.platforms_posted.map((site) => site.postId)).toEqual(['ig1', 'fb1']);
+    expect(logged.platforms_posted.map((site) => site.postId).sort()).toEqual(['fb1', 'ig1']);
     expect((await waiting()).videos).toEqual([]);
+  });
+
+  it('has a site in the post history as soon as it answers, while the other is still at work', async () => {
+    let answer;
+    mockReel.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const { sent } = await post(id, BOTH);
+    while ((await sites()).facebook !== 'posted') await new Promise((resolve) => { setTimeout(resolve, 10); });
+    expect(await history()).toEqual([['facebook']]);
+    answer({ postId: 'ig1' });
+    await sent;
+    expect(await history()).toEqual([['facebook', 'instagram']]);
   });
 
   it('posts once when Post is pressed twice at the same moment', async () => {
@@ -81,6 +93,7 @@ postgres('the office reviewing social videos', () => {
     expect(await sites()).toEqual({ instagram: 'failed', facebook: 'posted' });
     await send({ ...BOTH, platforms: ['instagram'] });
     expect(await status()).toBe('posted');
+    expect(await history()).toEqual([['facebook', 'instagram']]);
     expect(mockFacebook).toHaveBeenCalledTimes(1);
   });
 
