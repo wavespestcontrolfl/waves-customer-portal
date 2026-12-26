@@ -994,6 +994,12 @@ function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
     for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    // The name of a duplicate merged into this product still finds it.
+    this.orWhereExists(function mergedName() {
+      this.select(db.raw('1')).from('products_catalog as merged')
+        .whereRaw('merged.merged_into_id = products_catalog.id')
+        .where((row) => row.whereILike('merged.name', like).orWhereILike('merged.display_name', like));
+    });
     if (!isAdminRequest) return;
     this.orWhereILike('sku', like).orWhereExists(function soldByVendor() {
       this.select(db.raw('1')).from('vendor_pricing')

@@ -16,6 +16,8 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 const migration = require('../models/migrations/20261226010000_merge_duplicate_products');
 
+const priceFollowUp = require('../models/migrations/20261226011000_keep_duplicates_with_the_only_usable_price');
+
 const KEEP = 'Heritage TL';
 const DUPLICATE = 'Heritage TL Fungicide';
 
@@ -47,17 +49,17 @@ postgres('merge duplicate products (live Postgres)', () => {
   });
   const mergedInto = async (row) => (await trx('products_catalog').where({ id: row.id }).first()).merged_into_id;
   const auditOf = async (row) => (await trx('audit_log').where({ resource_id: String(row.id) }).orderBy('created_at', 'desc').first());
-  const priceFor = async (product, vendorName, price = 600) => {
+  const priceFor = async (product, vendorName, price = 600, fields = {}) => {
     const vendor = await trx('vendors').where({ name: vendorName }).first()
       || (await trx('vendors').insert({ name: vendorName, active: true }).returning('*'))[0];
-    await trx('vendor_pricing').insert({ product_id: product.id, vendor_id: vendor.id, price, quantity: '1 gal' });
+    await trx('vendor_pricing').insert({ product_id: product.id, vendor_id: vendor.id, price, quantity: '1 gal', approval_status: 'approved', ...fields });
   };
-  async function get(path, query = {}) {
+  async function get(path, query = {}, techRole = 'admin') {
     const router = require('../routes/admin-inventory');
     const layer = router.stack.find((l) => l.route?.path === path && l.route.methods.get);
     const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
     const next = jest.fn();
-    await layer.route.stack.at(-1).handle({ params: {}, query, body: {}, techRole: 'admin' }, res, next);
+    await layer.route.stack.at(-1).handle({ params: {}, query, body: {}, techRole }, res, next);
     if (next.mock.calls[0]?.[0]) throw next.mock.calls[0][0];
     return res.json.mock.calls[0][0];
   }
@@ -66,6 +68,7 @@ postgres('merge duplicate products (live Postgres)', () => {
     const { keep, duplicate } = await pair();
     const before = (await get('/stats')).products.total;
     await migration.up(trx);
+    await priceFollowUp.up(trx);
     expect(await mergedInto(duplicate)).toBe(keep.id);
     expect(await mergedInto(keep)).toBeNull();
     const listed = await get('/', { search: 'Heritage TL', limit: 200 });
@@ -116,6 +119,38 @@ postgres('merge duplicate products (live Postgres)', () => {
     await priceFor(keep, 'Synthetic Turf Supply', 570);
     await migration.up(trx);
     expect(await mergedInto(duplicate)).toBe(keep.id);
+  });
+
+  test.each([
+    ['expired', { expires_at: new Date('2026-01-01T12:00:00Z') }],
+    ['rejected', { approval_status: 'rejected' }],
+  ])('a duplicate with the only usable price stays listed when the kept price is %s', async (_label, keptPrice) => {
+    const { keep, duplicate } = await pair();
+    await priceFor(duplicate, 'Synthetic Turf Supply');
+    await priceFor(keep, 'Synthetic Turf Supply', 570, keptPrice);
+    await migration.up(trx);
+    await priceFollowUp.up(trx);
+    expect(await mergedInto(duplicate)).toBeNull();
+    const audits = await trx('audit_log').where({ resource_id: String(duplicate.id) });
+    expect(audits.map((row) => row.metadata.problems)).toContainEqual(['the only usable price from a vendor']);
+  });
+
+  test('two usable prices from the same vendor stay merged', async () => {
+    const { keep, duplicate } = await pair();
+    await priceFor(duplicate, 'Synthetic Turf Supply');
+    await priceFor(keep, 'Synthetic Turf Supply', 570);
+    await migration.up(trx);
+    await priceFollowUp.up(trx);
+    expect(await mergedInto(duplicate)).toBe(keep.id);
+  });
+
+  test.each(['admin', 'technician'])('the merged name still finds the kept product for %s', async (role) => {
+    const { keep } = await pair({ tech_selectable: true });
+    await migration.up(trx);
+    const found = await get('/', { search: 'heritage fungicide tl', limit: 200 }, role);
+    expect(found.products.map((p) => p.id)).toContain(keep.id);
+    await trx('products_catalog').where({ id: keep.id }).update({ category: 'other' });
+    expect((await get('/', { search: DUPLICATE, limit: 200 }, role)).products.map((p) => p.id)).toEqual([keep.id]);
   });
 
   test.each([
