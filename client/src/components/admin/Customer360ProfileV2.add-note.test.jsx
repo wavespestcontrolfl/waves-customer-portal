@@ -80,8 +80,9 @@ describe.each([
     expect(screen.queryByText(/add note/i)).toBeNull();
   });
 
-  it.each([['admin', 1], ['technician', 0]])('offers Edit to the office only (%s)', async (role, count) => {
+  it.each([['admin', 'Edit customer'], ['technician', 'Edit contact']])('opens the whole record for the office and the phone and email for a technician (%s)', async (role, title) => {
     await mount(role, props);
-    expect(screen.queryAllByRole('button', { name: 'Edit' })).toHaveLength(count);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument();
   });
 });
