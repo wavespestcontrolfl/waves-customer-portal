@@ -10,6 +10,7 @@
  * The email prints; it never acts on a line.
  */
 const logger = require('./logger');
+const { validDateOnly } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
 const PREFIX = 'agent_lines.';
@@ -19,7 +20,7 @@ const MAX_CHARS = 300;
 const clean = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 const flag = (value) => value === undefined || typeof value === 'boolean';
-const readable = (saved) => /^\d{4}-\d{2}-\d{2}$/.test(saved?.day) && flag(saved.on) && flag(saved.fix)
+const readable = (saved) => validDateOnly(saved?.day) && flag(saved.on) && flag(saved.fix)
   && Array.isArray(saved.lines) && saved.lines.every((line) => typeof line === 'string');
 
 function sectionOf(row, today) {
