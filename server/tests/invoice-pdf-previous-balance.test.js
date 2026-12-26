@@ -43,7 +43,7 @@ async function renderedText(inv) {
 describe('invoice PDF previous balance', () => {
   test('an open invoice lists each earlier invoice, the previous balance, and the account total; TOTAL stays its own', async () => {
     const text = await renderedText(invoice({ previous_balance: previousBalance }));
-    expect(text).toContain('PREVIOUS BALANCE');
+    expect(text).toContain('Previous balance');
     expect(text).toContain('Invoice INV-OLD-1 · Quarterly Pest Control');
     expect(text).toContain('$200.10');
     expect(text).toContain('Invoice INV-OLD-2');
@@ -59,7 +59,7 @@ describe('invoice PDF previous balance', () => {
     expect(text).toContain('Total account balance');
     expect(text).toContain('$495.10');
     // This invoice's own TOTAL is unchanged.
-    expect(text).toMatch(/TOTAL\n\$150\.00/);
+    expect(text).toMatch(/\nTotal\n\$150\.00/);
   });
 
   test('the pay-page download labels its total as what the Pay button charges', async () => {
@@ -76,13 +76,13 @@ describe('invoice PDF previous balance', () => {
 
   test('no previous_balance: no block', async () => {
     const text = await renderedText(invoice());
-    expect(text).not.toContain('PREVIOUS BALANCE');
+    expect(text).not.toContain('Previous balance');
     expect(text).not.toContain('Total account balance');
   });
 
   test('a paid invoice never prints a previous balance', async () => {
     const text = await renderedText(invoice({ status: 'paid', paid_at: new Date(), previous_balance: previousBalance }));
-    expect(text).not.toContain('PREVIOUS BALANCE');
+    expect(text).not.toContain('Previous balance');
     expect(text).not.toContain('INV-OLD-1');
   });
 });

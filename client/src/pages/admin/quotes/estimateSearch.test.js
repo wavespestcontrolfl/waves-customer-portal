@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./estimateSearch";
+import { estimateListWords, estimateSearchFinds, readEstimateSearch, leadInPeriod, leadSearchWords } from "./estimateSearch";
 
 const LISTS = ["call_today", "follow_up_overdue", "going_cold", "pricing_warning", "pricing_risk", "missing_cogs",
   "low_margin", "pick_reason", "awaiting_approval", "drafts", "won", "lost", "archived", "sent_group"];
@@ -66,5 +66,16 @@ describe("estimateSearchFinds", () => {
     expect(finds(e, "avery")).toBe(false);
     expect(finds(e, "avery this month")).toBe(false);
     expect(finds(e, "archived avery")).toBe(true);
+  });
+
+  it("leaves the leads' search its names only", () => {
+    expect(["Oldest", "Ann this month", "last week ANN newest first", "call today", "9415550123"].map(leadSearchWords)).toEqual(["", "Ann", "ANN", "call today", "9415550123"]);
+  });
+
+  it("finds a lead by when it came in, and always by its own name", () => {
+    const now = Date.parse("2026-12-20T17:00:00Z");
+    const week = { first_name: "Ann", last_name: "Week", first_contact_at: "2026-11-01T17:00:00Z" };
+    const finds = (lead, text) => leadInPeriod(lead, readEstimateSearch(text), text, now);
+    expect([finds(week, "ann week"), finds(week, "bea week"), finds({ first_contact_at: "2026-12-19T17:00:00Z" }, "yesterday"), finds(week, "ann")]).toEqual([true, false, true, true]);
   });
 });

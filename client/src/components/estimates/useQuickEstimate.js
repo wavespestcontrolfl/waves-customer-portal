@@ -66,6 +66,20 @@ function useAutoPrice(tool, ready) {
   };
 }
 
+const previewUrl = (viewUrl) => `${viewUrl}${viewUrl.includes('?') ? '&' : '?'}adminPreview=1`;
+
+// The page Preview shows while it saves: our logo, never a blank page. From a blank page an iPhone hands our estimate
+// link to the customer app, which has no staff sign-in and says "Estimate unavailable". From a page already on our
+// site, the link stays in Waves Admin.
+const PREVIEW_WAIT_PAGE = '/waves-logo-ui.png';
+async function onOurSite(page) {
+  for (let tries = 0; tries < 100 && !page.closed; tries += 1) {
+    if (page.location.host === window.location.host) return true;
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  return false;
+}
+
 // Preview and Send both save first. Send then waits one render, for the saved version to be the one on screen.
 function useFinish(tool) {
   const [sendNext, setSendNext] = useState(false);
@@ -87,12 +101,15 @@ function useFinish(tool) {
     },
     preview: async () => {
       if (!tool.savedId && tool.isLive && !(await tool.ask('The customer already has this estimate. Preview saves your changes to it.', { confirmLabel: 'Save and preview' }))) return;
+      if (tool.savedId) { window.open(previewUrl(tool.savedViewUrl), '_blank', 'noopener,noreferrer'); return; }
       // Opened before the save: a phone blocks a page that opens later than the tap.
-      const page = window.open('', '_blank');
-      const viewUrl = tool.savedId ? tool.savedViewUrl : (await tool.save())?.viewUrl;
+      const page = window.open(PREVIEW_WAIT_PAGE, '_blank');
+      if (page) page.opener = null;
+      const viewUrl = (await tool.save())?.viewUrl;
       if (!viewUrl) { page?.close(); return; }
-      const url = `${viewUrl}${viewUrl.includes('?') ? '&' : '?'}adminPreview=1`;
-      if (page) { page.opener = null; page.location.replace(url); } else window.open(url, '_blank', 'noopener,noreferrer');
+      if (!page) { window.open(previewUrl(viewUrl), '_blank', 'noopener,noreferrer'); return; }
+      // Still blank after the wait: close it. The estimate is saved, so the next tap opens it directly.
+      if (await onOurSite(page)) page.location.replace(previewUrl(viewUrl)); else page.close();
     },
   };
 }

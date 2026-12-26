@@ -650,7 +650,6 @@ function AdvisorHeader({ report, generating, onGenerate }) {
         <div className="text-ink-primary">
           AI campaign advisor{report?.date ? ` · Last run ${formatAdvisorDate(report.date, "long")}` : ""}
         </div>
-        <div>Runs only when you press the button.</div>
       </div>
       <Button onClick={onGenerate} disabled={generating}>
         {generating ? "Regenerating..." : "Regenerate"}

@@ -994,6 +994,12 @@ function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
     for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    // The name of a duplicate merged into this product still finds it.
+    this.orWhereExists(function mergedName() {
+      this.select(db.raw('1')).from('products_catalog as merged')
+        .whereRaw('merged.merged_into_id = products_catalog.id')
+        .where((row) => row.whereILike('merged.name', like).orWhereILike('merged.display_name', like));
+    });
     if (!isAdminRequest) return;
     this.orWhereILike('sku', like).orWhereExists(function soldByVendor() {
       this.select(db.raw('1')).from('vendor_pricing')
@@ -1033,7 +1039,8 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
   if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
-  return query;
+  // A duplicate merged into another product is that product now, so it is not listed on its own.
+  return query.whereNull('merged_into_id');
 }
 
 // =========================================================================
@@ -2981,7 +2988,7 @@ router.post('/aliases', async (req, res, next) => {
 router.get('/stats', async (req, res, next) => {
   try {
     const [productStats] = await db('products_catalog')
-      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).select(
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),

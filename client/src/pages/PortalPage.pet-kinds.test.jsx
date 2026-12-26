@@ -24,13 +24,14 @@ const customer = { id: 'cust-1', firstName: 'Pat', lastName: 'Customer', phone: 
 const blankPet = { name: '', type: '', breed: '', indoor: '', temperament: '' };
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/?tab=property#pets'); // opens that section
   vi.clearAllMocks();
   api.getWateringPlan.mockResolvedValue({ available: false });
   api.getServicePreferences.mockResolvedValue({ preferences: {} });
   api.updatePropertyPreferences.mockResolvedValue({ preferences: {}, saved: true });
   api.getPropertyPreferences.mockResolvedValue({ preferences: { petCount: 1, petsStructured: [{ ...blankPet }] }, hasLawnCare: false });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {  window.history.replaceState(null, '', '/'); cleanup(); vi.restoreAllMocks(); });
 
 const TOP_KINDS = [
   ['Dog', 'Dog'],

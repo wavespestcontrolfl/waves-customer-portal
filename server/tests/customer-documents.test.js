@@ -417,7 +417,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     const sent = mockSendOne.mock.calls[0][0];
     expect(sent.to).toBe('alex@example.com');
     expect(sent.fromEmail).toBe('contact@wavespestcontrol.com');
-    expect(sent.html).toContain('Open Customer Portal');
+    expect(sent.html).toContain('Open customer portal');
     expect(sent.html).toContain('/?tab=documents');
     expect(sent.html).toContain('(941) 297-5749');
     expect(sent.attachments).toHaveLength(1);

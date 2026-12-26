@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Utensils } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface,
+  ActionFeedback, Badge, Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface, cn,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
@@ -51,12 +51,6 @@ export function summaryText(data) {
 
 // The area note's last sentence. Until any inspection report has been read (reportsRead), the list can show no pest
 // findings at all, and the note says so.
-export function reportNote(data) {
-  return data.reportsRead
-    ? "An inspection shows once its report has been read."
-    : "No inspection report has been read yet, so the list shows no pest findings.";
-}
-
 // What the weekly job's state lets the page claim: a sentence when it limits what the rows prove, or null when the
 // counts and an empty list may show. The job commits each state file on its own, so the rows prove a period only
 // after a full read (readAt) that reached the period and that no unfinished (readUnfinishedSince) or failed
@@ -65,12 +59,12 @@ export function reportNote(data) {
 export function statusText(data) {
   const lastFull = data.readAt
     ? `The state files were last read in full on ${readDay(data.readAt)}.`
-    : "No weekly read has read every state file yet.";
+    : "No weekly read has finished yet.";
   if (data.readUnfinishedSince) {
     return `The weekly read that started on ${readDay(data.readUnfinishedSince)} has not finished, so this list may be missing restaurants. ${lastFull}`;
   }
   if (data.readFailedAt) return `The weekly read on ${readDay(data.readFailedAt)} failed, so this list may be missing restaurants. ${lastFull}`;
-  if (!data.readAt) return "No weekly read has read every state file yet, so this list may be missing restaurants.";
+  if (!data.readAt) return "State files not read yet. Restaurants may be missing.";
   if (etDateString(new Date(data.readAt)) < data.from) {
     return `The state files were last read on ${readDay(data.readAt)}, before this period began, so this list may be missing restaurants.`;
   }
@@ -154,14 +148,8 @@ export default function RestaurantProspectsPage({ embedded = false }) {
   const { loading, error, data, load } = useRestaurants(days);
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       {!embedded && <AdminCommandHeader variant="workspace" title="Restaurants" icon={Utensils} />}
-
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        New restaurants, new owners and inspections that found pests, from the state&apos;s public restaurant files. Manatee,
-        Sarasota and Charlotte counties, without Punta Gorda. Food trucks are left out. The state files are read each Monday.
-        {data && ` ${reportNote(data)}`}
-      </div>
 
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Period">
         {PERIODS.map((entry) => (
@@ -177,7 +165,8 @@ export default function RestaurantProspectsPage({ embedded = false }) {
           counts show too. */}
       {data && (
         <>
-          <p className="mb-3 text-ui-body text-zinc-900">{headlineText(data)}</p>
+          <p className={cn("mb-3 text-ui-body", statusText(data) ? "text-alert-fg" : "text-zinc-900")}>{headlineText(data)}</p>
+          {data.readAt && !data.reportsRead && <p className="mb-3 text-ui-body text-alert-fg">No inspection report read yet. Pest findings are missing.</p>}
           {data.rows.length > 0 && <RestaurantTable rows={data.rows} />}
           {data.rows.length === 0 && !statusText(data) && (
             <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No restaurants to show for the {period.label.toLowerCase()}.</div>

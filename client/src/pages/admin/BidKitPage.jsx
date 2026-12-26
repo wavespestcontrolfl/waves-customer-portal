@@ -197,14 +197,14 @@ function FactsSheet() {
       <Card>
         <CardBody>
           <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Company facts</h2>
-          <ul className="grid gap-2">{facts.map((fact, index) => <FactLine key={`${fact.key}-${index}`} fact={fact} />)}</ul>
+          <ul className="m-0 grid list-none gap-2 p-0">{facts.map((fact, index) => <FactLine key={`${fact.key}-${index}`} fact={fact} />)}</ul>
         </CardBody>
       </Card>
       <Card>
         <CardBody>
           <h2 className="mb-2 text-ui-body font-medium text-zinc-900">Document numbers and expiry dates</h2>
           {documents.length === 0 && <div className="text-ui-body text-ink-secondary">No document numbers or dates saved yet.</div>}
-          <ul className="grid gap-2">{documents.map((doc, index) => <DocumentLine key={`${doc.key}-${index}`} doc={doc} />)}</ul>
+          <ul className="m-0 grid list-none gap-2 p-0">{documents.map((doc, index) => <DocumentLine key={`${doc.key}-${index}`} doc={doc} />)}</ul>
         </CardBody>
       </Card>
     </div>
@@ -489,7 +489,7 @@ function Row({ entry, busy, editing, highlighted, handlers }) {
         <RowTitle entry={entry} />
         <div className="flex flex-wrap gap-2">
           {item.kind !== "fact" && <FileButtons entry={entry} busy={busy} onOpenFile={handlers.openFile} onUpload={handlers.upload} />}
-          <Button size="sm" disabled={busy} onClick={() => handlers.edit(entry)}>{row ? "Edit" : "Add details"}</Button>
+          <Button size="sm" disabled={busy} onClick={() => handlers.edit(entry)}>{row ? "Edit" : "Details"}</Button>
           {row && <SignOffButton entry={entry} busy={busy} onSignOff={handlers.signOff} />}
         </div>
       </div>
@@ -511,7 +511,7 @@ function Section({ section, counts, editing, busy, focusId, handlers }) {
         {section.label}
         {counts && <span className="ml-2 font-normal text-ink-secondary">{counts.ready} of {counts.total} ready</span>}
       </h2>
-      <ul className="grid gap-2">
+      <ul className="m-0 grid list-none gap-2 p-0">
         {section.entries.map((entry) => {
           const id = entry.row ? entry.row.id : `new:${entry.item.key}`;
           return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={!!entry.row && entry.row.id === focusId} handlers={handlers} />;
@@ -687,14 +687,9 @@ export default function BidKitPage({ embedded = false }) {
   const sectionCounts = (data && data.summary.sections) || {};
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+    <UiSurface density="comfortable" className="ui-tags-plain mx-auto max-w-[1300px]">
       {dialog}
       {!embedded && <AdminCommandHeader variant="workspace" title="Bid kit" icon={ClipboardCheck} />}
-
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        The papers and facts every government bid asks for. Files are private and open only through a short link. Nothing here is public or sent to
-        anyone. A sign-off covers the item as you saw it; any change clears it.
-      </div>
 
       <div className="mb-3 grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap" role="group" aria-label="View">
         <Button size="sm" aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>

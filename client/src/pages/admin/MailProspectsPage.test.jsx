@@ -63,11 +63,10 @@ const rowOf = (table, text) => within(table).getByText(text).closest("tr");
 beforeEach(() => adminFetch.mockReset());
 afterEach(() => cleanup());
 
-it("opens on Homes with the intro, the four counts, the run line and one row per home", async () => {
+it("opens on Homes with the four counts, the run line and one row per home", async () => {
   route({ "/admin/prospects/mail?view=live": () => reply(LIVE) });
   renderPage();
   expect(await screen.findByText("TESTER ALEX J, TESTER BEA K")).toBeInTheDocument();
-  expect(screen.getByText("New-home buyers from the county deed list. The prices are shadow prices until a home is marked as mailed; a mailed home's price is frozen.")).toBeInTheDocument();
   expect(screen.getByText("Get a card").nextSibling).toHaveTextContent("2");
   expect(screen.getByText("Held back", { selector: "div" }).nextSibling).toHaveTextContent("1");
   expect(screen.getByText("No card: the comparison group")).toBeInTheDocument();
@@ -147,10 +146,10 @@ it("an empty view says nothing is here yet, and counts still show", async () => 
   expect(screen.getByText("Get a card")).toBeInTheDocument();
 });
 
-it("before the first run it says no run yet", async () => {
+it("before the first run it says not run yet and shows no counts", async () => {
   route({ "/admin/prospects/mail?view=live": () => reply({ ...LIVE, counts: { eligible: 0, heldBack: 0, notEligible: 0, unmatched: 0 }, reasons: [], newestRecordedDate: null, lastCheckedAt: null, rows: [] }) });
   renderPage();
-  expect(await screen.findByText("No run yet.")).toBeInTheDocument();
+  expect(await screen.findByText("Not run yet")).toBeInTheDocument();
   expect(screen.getByText("Nothing here yet.")).toBeInTheDocument();
 });
 
@@ -197,7 +196,7 @@ it("runText names the Eastern day and time, and either half can be missing", () 
     .toBe("Newest deed: Nov 20, 2026 · Last checked: Nov 21, 2026, 11:30 PM");
   expect(runText({ newestRecordedDate: null, lastCheckedAt: CHECKED })).toBe("Newest deed: none · Last checked: Nov 21, 2026, 4:30 PM");
   expect(runText({ newestRecordedDate: "2026-11-20", lastCheckedAt: null })).toBe("Newest deed: Nov 20, 2026 · Last checked: never");
-  expect(runText({ newestRecordedDate: null, lastCheckedAt: null })).toBe("No run yet.");
+  expect(runText({ newestRecordedDate: null, lastCheckedAt: null })).toBe("Not run yet");
 });
 
 it("a mailed home that is no longer eligible still shows its mailing record in the other views", async () => {

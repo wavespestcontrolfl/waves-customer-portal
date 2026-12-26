@@ -22,6 +22,8 @@ function fieldVars() {
     '--field-warm': FIELD_DOCUMENT.warm,
     '--field-paper': FIELD_DOCUMENT.paper,
     '--field-canvas': FIELD_DOCUMENT.canvas,
+    '--field-print-canvas': FIELD_DOCUMENT.printCanvas,
+    '--field-print-band': FIELD_DOCUMENT.printBand,
     '--field-prose-size': `${FIELD_DOCUMENT.screen.prose}px`,
     '--field-meta-size': `${FIELD_DOCUMENT.screen.meta}px`,
     '--field-section-size': `${FIELD_DOCUMENT.screen.section}px`,

@@ -21,14 +21,22 @@ const FIELD_PDF_LAYOUT = Object.freeze({
   bodyTop: 150,
   footerTop: 748,
   contentBottom: 730,
-  accentWidth: 5,
+  cardLeft: 22,
+  cardWidth: 568,
+  cardBottom: 738,
 });
 
-function drawFieldPageAccent(doc) {
+// The page behind the content: pale blue, a white card for the header and one
+// for the body. Returns the top of the body card.
+function drawFieldPageCards(doc, headerHeight) {
+  const { pageWidth, pageHeight, cardLeft, cardWidth, cardBottom } = FIELD_PDF_LAYOUT;
+  const bodyCardTop = 12 + headerHeight + 10;
   doc.save();
-  doc.rect(0, 0, FIELD_PDF_LAYOUT.accentWidth, FIELD_PDF_LAYOUT.pageHeight)
-    .fill(PDF_COLORS.blue);
+  doc.rect(0, 0, pageWidth, pageHeight).fill(PDF_COLORS.canvas);
+  doc.roundedRect(cardLeft, 12, cardWidth, headerHeight, 12).fill(PDF_COLORS.white);
+  doc.roundedRect(cardLeft, bodyCardTop, cardWidth, cardBottom - bodyCardTop, 14).fill(PDF_COLORS.white);
   doc.restore();
+  return bodyCardTop;
 }
 
 function drawFieldMasthead(doc, {
@@ -41,7 +49,7 @@ function drawFieldMasthead(doc, {
   addressLine = WAVES_ADDRESS_LINE,
 } = {}) {
   const { left: L, right: R, contentWidth: W } = FIELD_PDF_LAYOUT;
-  drawFieldPageAccent(doc);
+  drawFieldPageCards(doc, 64);
 
   doc.save();
   const logo = getLogoBuffer();
@@ -63,15 +71,10 @@ function drawFieldMasthead(doc, {
     .text(WAVES_WEBSITE_HOST, R - 220, 34, { width: 220, align: 'right' })
     .text(addressLine, R - 250, 47, { width: 250, align: 'right' });
 
-  doc.moveTo(L, 80).lineTo(R, 80).lineWidth(2).strokeColor(PDF_COLORS.navy).stroke();
-
   const refText = String(reference || statusLabel || '').trim();
   const titleWidth = refText ? W - 150 : W;
   doc.font('Helvetica-Bold').fontSize(PDF_TYPE.micro).fillColor(PDF_COLORS.muted)
-    .text(String(eyebrow || '').toUpperCase(), L, 94, {
-      width: titleWidth,
-      characterSpacing: 0.8,
-    });
+    .text(String(eyebrow || ''), L, 94, { width: titleWidth });
   const titleTop = Math.max(107, doc.y + 4);
   const titleText = String(title || 'Document');
   let titleSize = 19;
@@ -97,17 +100,16 @@ function drawFieldMasthead(doc, {
 
 function drawFieldContinuationMasthead(doc, { title = 'Document · continued' } = {}) {
   const { left: L, right: R } = FIELD_PDF_LAYOUT;
-  drawFieldPageAccent(doc);
+  const titleOptions = { width: R - L - 200, align: 'right' };
+  doc.font('Helvetica').fontSize(PDF_TYPE.caption);
+  const bodyCardTop = drawFieldPageCards(doc, Math.max(34, doc.heightOfString(title, titleOptions) + 22));
   doc.save();
   doc.font('Helvetica-Bold').fontSize(PDF_TYPE.lead).fillColor(PDF_COLORS.navy)
     .text(WAVES_BRAND_NAME, L, 24, { width: 190 });
-  const titleOptions = { width: R - L - 200, align: 'right' };
-  doc.font('Helvetica').fontSize(PDF_TYPE.caption).fillColor(PDF_COLORS.muted);
-  const ruleY = Math.max(44, 25 + doc.heightOfString(title, titleOptions) + 6);
-  doc.text(title, L + 200, 25, titleOptions);
-  doc.moveTo(L, ruleY).lineTo(R, ruleY).lineWidth(2).strokeColor(PDF_COLORS.navy).stroke();
+  doc.font('Helvetica').fontSize(PDF_TYPE.caption).fillColor(PDF_COLORS.muted)
+    .text(title, L + 200, 25, titleOptions);
   doc.restore();
-  doc.y = ruleY + 12;
+  doc.y = bodyCardTop + 16;
   return doc.y;
 }
 
@@ -117,9 +119,7 @@ function drawFieldSectionHeading(doc, text, x, y, width) {
   doc.font('Helvetica-Bold').fontSize(PDF_TYPE.lead);
   const headingOptions = { width: w - 20 };
   const headingHeight = Math.max(24, doc.heightOfString(text, headingOptions) + 14);
-  doc.rect(x, y, w, headingHeight).fill(PDF_COLORS.soft);
-  doc.moveTo(x, y).lineTo(x + w, y).lineWidth(0.75).strokeColor(PDF_COLORS.rule).stroke();
-  doc.moveTo(x, y + headingHeight).lineTo(x + w, y + headingHeight).stroke();
+  doc.roundedRect(x, y, w, headingHeight, 8).fill(PDF_COLORS.band);
   doc.fillColor(PDF_COLORS.navy).text(text, x + 10, y + 7, headingOptions);
   doc.restore();
   return y + headingHeight + 8;
@@ -136,8 +136,6 @@ function drawFieldFooter(doc, {
   const previousY = doc.y;
   doc.save();
   doc.page.margins.bottom = 0;
-  doc.moveTo(L, footerTop).lineTo(R, footerTop)
-    .lineWidth(0.75).strokeColor(PDF_COLORS.rule).stroke();
   doc.font('Helvetica-Bold').fontSize(PDF_TYPE.micro).fillColor(PDF_COLORS.navy)
     .text(WAVES_BUSINESS_NAME, L, footerTop + 9, { width: 190 });
   doc.font('Helvetica').fontSize(7).fillColor(PDF_COLORS.muted)
@@ -162,6 +160,5 @@ module.exports = {
   drawFieldContinuationMasthead,
   drawFieldFooter,
   drawFieldMasthead,
-  drawFieldPageAccent,
   drawFieldSectionHeading,
 };

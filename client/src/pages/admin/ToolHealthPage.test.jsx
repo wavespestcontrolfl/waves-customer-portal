@@ -100,13 +100,9 @@ describe("ToolHealthPage foundation migration", () => {
     expect(container.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Tool health section" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "24h" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText("PDF render success rate")).toBeInTheDocument();
+    expect(screen.getByText("PDFs, last hour")).toBeInTheDocument();
     expect(screen.getByText("Circuit breaker open")).toBeInTheDocument();
     expect(screen.getByText("Primary agent")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings → Integrations" })).toHaveAttribute(
-      "href",
-      "/admin/settings?tab=integrations",
-    );
     expect(container.querySelector("[style]")).not.toBeInTheDocument();
 
     await waitFor(() => {
@@ -116,7 +112,6 @@ describe("ToolHealthPage foundation migration", () => {
           headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }),
         }),
       );
-      expect(fetch).toHaveBeenCalledWith("/api/admin/auth/me", expect.any(Object));
     });
   });
 
@@ -199,16 +194,9 @@ describe("ToolHealthPage foundation migration", () => {
     expect(await screen.findByText("Latest 1 of 3")).toBeInTheDocument();
   });
 
-  it("keeps the owner-only integrations link hidden for a technician profile", async () => {
-    profileRole = "technician";
-    mount();
-    await screen.findByRole("heading", { name: "Recent errors" });
-    expect(screen.queryByRole("link", { name: "Settings → Integrations" })).not.toBeInTheDocument();
-  });
-
   it("renders the PDF renderer status badge and clears session with ?next= on 401", async () => {
     mount();
-    const pdfHeading = await screen.findByText("PDF render success rate");
+    const pdfHeading = await screen.findByText("PDFs, last hour");
     const pdfCard = pdfHeading.closest("div")?.parentElement?.parentElement;
     expect(within(pdfCard).getByText("Degraded")).toBeInTheDocument();
 

@@ -2,7 +2,7 @@ const { reportPdfStorageKey } = require('../services/service-report/pdf-storage'
 
 describe('reportPdfStorageKey', () => {
   test('carries the content version, so older stored PDFs re-render', () => {
-    expect(reportPdfStorageKey('svc-1')).toContain('p16-no-status-or-next-step-20261224');
+    expect(reportPdfStorageKey('svc-1')).toContain('p17-page-cards-20261225');
   });
 
   test('no signature: no suffix', () => {

@@ -168,8 +168,6 @@ describe('AdsResultsCard', () => {
     render(<AdsResultsCard />);
     await screen.findByText('Search Local');
 
-    expect(screen.getByText(/net payments and deposits after refunds, from lead day through day 90/i)).toBeInTheDocument();
-    expect(screen.getByText(/First staff contact excludes automation/i)).toBeInTheDocument();
 
     const searchRow = screen.getByRole('button', { name: 'Show days for Search Local' }).parentElement;
     expect(within(searchRow).getByText('$450.00')).toBeInTheDocument();

@@ -23,7 +23,6 @@ export const LINE_LABELS = {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 export const YARD_WRAPPED_COPY = {
-  kicker: 'Yard Wrapped',
   title: (year) => `Your ${year} with Waves`,
   visitsValue: (n) => plural(n, 'visit', 'visits'),
   visitsNote: (year) => `at your home in ${year}`,

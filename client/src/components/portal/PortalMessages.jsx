@@ -22,8 +22,7 @@ export const MAX_PHOTOS = 3;
 
 export const MESSAGES_COPY = {
   title: 'Messages',
-  subtitle: 'Past portal messages with the Waves team. Text us anytime for the fastest reply.',
-  empty: 'No past portal messages on file. Text or call our local team anytime — we handle all questions through one fast thread.',
+  empty: 'No messages yet.',
   loadError: 'Messages couldn’t be loaded.',
   placeholder: 'Write a message to the Waves team',
   help: 'We answer between 8 AM and 8 PM, usually within one business hour.',
@@ -40,8 +39,7 @@ export const MESSAGES_COPY = {
   chatIntro: 'For the fastest reply, text or call our local team directly. Any past portal messages stay readable below.',
   chatReceived: 'We got your message',
   chatReceivedDetail: 'Our team answers between 8 AM and 8 PM. The reply will show up here after we open.',
-  smsRedirectTitle: 'Text our local team for the fastest reply',
-  smsRedirectBody: 'We moved customer messaging to direct text so you get one thread with our office and field team.',
+  smsRedirectTitle: 'Texting us is fastest',
   smsRedirectFallback: 'On a computer, iPad, or texting from Canada? Call (941) 297-5749 or email contact@wavespestcontrol.com.',
 };
 
@@ -368,7 +366,7 @@ function Thread({ thread }) {
     <div>
       {hasMore && (
         <div style={{ textAlign: 'center', marginBottom: 12 }}>
-          <button data-glass-accent="" type="button" onClick={loadEarlier} disabled={loadingEarlier} style={secondaryButton}>
+          <button type="button" onClick={loadEarlier} disabled={loadingEarlier} style={secondaryButton}>
             {loadingEarlier ? 'Loading…' : 'Show earlier messages'}
           </button>
           {earlierError && (
@@ -405,7 +403,6 @@ function SmsRedirectCard({ compact = false } = {}) {
     >
       <div>
         <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{MESSAGES_COPY.smsRedirectTitle}</div>
-        <div style={{ fontSize: 14, lineHeight: 1.5, color: SHELL.body, marginTop: 4 }}>{MESSAGES_COPY.smsRedirectBody}</div>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
         <a
@@ -426,7 +423,7 @@ function SmsRedirectCard({ compact = false } = {}) {
           href={`mailto:${WAVES_SUPPORT_EMAIL}`}
           style={{ ...secondaryButton, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
-          Email Us
+          Email us
         </a>
       </div>
       <div style={{ fontSize: 14, lineHeight: 1.5, color: SHELL.muted }}>
@@ -497,7 +494,7 @@ export function PortalChat({ onUnread, firstName = '', closeButton = null } = {}
         {thread.status === 'error' && (
           <div role="alert">
             <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{MESSAGES_COPY.loadError}</div>
-            <button data-glass-accent="" type="button" onClick={thread.load} style={{ ...secondaryButton, marginTop: 10 }}>Try again</button>
+            <button type="button" onClick={thread.load} style={{ ...secondaryButton, marginTop: 10 }}>Try again</button>
           </div>
         )}
         {fresh && (
@@ -535,7 +532,6 @@ export default function PortalMessages({ onUnread } = {}) {
         </span>
         <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: B.glassNavy, lineHeight: 1.2 }}>{MESSAGES_COPY.title}</h1>
-          <div style={{ fontSize: 14, color: SHELL.muted, marginTop: 4 }}>{MESSAGES_COPY.subtitle}</div>
         </div>
       </div>
 
@@ -545,7 +541,7 @@ export default function PortalMessages({ onUnread } = {}) {
       {thread.status === 'error' && (
         <div role="alert">
           <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{MESSAGES_COPY.loadError}</div>
-          <button data-glass-accent="" type="button" onClick={thread.load} style={{ ...secondaryButton, marginTop: 10 }}>Try again</button>
+          <button type="button" onClick={thread.load} style={{ ...secondaryButton, marginTop: 10 }}>Try again</button>
         </div>
       )}
       {thread.status === 'ready' && (

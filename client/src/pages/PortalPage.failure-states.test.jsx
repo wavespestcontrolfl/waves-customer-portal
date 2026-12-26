@@ -98,9 +98,9 @@ describe('authenticated portal partial failures', () => {
     render(<BillingTab customer={customer} />);
 
     expect(await screen.findByText(/notification preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.getByText('Payment Methods')).toBeInTheDocument();
+    expect(screen.getByText('Payment methods')).toBeInTheDocument();
     expect(screen.queryByText(/could not load billing/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /save billing preferences/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^save$/i })).not.toBeInTheDocument();
   });
 
   it('shows a truthful retry state instead of an empty plan', async () => {

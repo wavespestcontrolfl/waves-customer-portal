@@ -916,7 +916,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
     mockTables.review_requests = [{ sequence_step: 1, channel: 'email', custom_body: null, template_key: 'review_request_email' }];
     mockDispatch.mockResolvedValueOnce(reply(GOOD));
     await Drafter.draftTechVoice({ ...INPUT, sequenceStep: 2 });
-    expect(mockDispatch.mock.calls[0][1].text).toContain('word of mouth is how neighbors find us');
+    expect(mockDispatch.mock.calls[0][1].text).toContain('Would you leave a Google review of your recent service?');
   });
 
   test('Codex r1: the customer email evidence drops quoted Waves history', async () => {
