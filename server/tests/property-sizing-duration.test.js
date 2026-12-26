@@ -603,7 +603,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
     expect(aloneCtx.grouped).toBe(false);
     expect(aloneCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
-    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
+    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000, lawnDate: '2035-03-08' });
   });
 
   test('engine keys and display labels resolve identical sized minutes across all 8 combined keys', async () => {

@@ -122,7 +122,7 @@ const SKIP = !process.env.DATABASE_URL;
     const { visit } = await home({ property: { property_sqft: 5000 } });
     const lawn = { ...visit('Lawn Care Service'), scheduled_date: '2040-03-20' };
     await trx('scheduled_services').insert({ ...lawn, recurring_pattern: 'lawn_rounds_9' });
-    expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'lawn_rounds_9' });
+    expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'lawn_rounds_9', lawnDate: '2040-03-20' });
     await trx('scheduled_services').where({ id: lawn.id }).update({ recurring_pattern: 'monthly' });
     expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'monthly' });
   });
@@ -146,5 +146,16 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('property_lookups').where({ address_hash: addressKey(`${HOME.address_line1}, ${HOME.city}, ${HOME.state}, ${HOME.zip}`).hash })
       .update({ enriched_snapshot: JSON.stringify({ ...snapshot, storiesSource: 'verified' }) });
     expect(await sized(guessed.visit('Quarterly Pest Control Service'))).toMatchObject({ groundSqFt: 6000 });
+  });
+
+  test('the first bait visit at a home with no station on its map installs them, quoted or not', async () => {
+    const { customerId, visit } = await home();
+    const first = visit('Quarterly Rodent Bait Station Service');
+    const next = { ...visit('Quarterly Rodent Bait Station Service'), scheduled_date: '2040-06-15' };
+    await trx('scheduled_services').insert([first, next]);
+    expect(await sized({ ...first })).toMatchObject({ baitInstall: true });
+    expect((await sized({ ...next })).baitInstall).toBeUndefined();
+    await trx('termite_stations').insert({ customer_id: customerId, station_number: 1, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }) });
+    expect((await sized({ ...first })).baitInstall).toBeUndefined();
   });
 });

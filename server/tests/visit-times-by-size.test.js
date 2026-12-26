@@ -73,6 +73,8 @@ describe('which size a pest visit uses', () => {
       .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
     expect([labor({}), labor({ stories: 1, storiesSource: 'default' })]).toEqual([17.5, 17.5]); // the flat 30 minutes at $35/hr
     expect(labor({ stories: 1, storiesSource: 'verified' })).toBeGreaterThan(17.5);
+    const counted = generateEstimate({ homeSqFt: 5500, stories: 1, lotSqFt: 12000, services: { pest: { frequency: 'quarterly' } } });
+    expect(ground({ result: counted })).toBe(5500);
     const stated = generateEstimate({ homeSqFt: 6000, stories: 2, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
     expect(ground({ inputs: { homeSqFt: 6000, stories: 2 }, result: { property: stated } })).toBe(3000);
   });

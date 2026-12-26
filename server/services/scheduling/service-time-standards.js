@@ -179,9 +179,9 @@ const BAIT_STATIONS_DEFAULT = 5;
 
 /** Rodent bait stations (owner 2026-12-25): the first visit installs them; a check added to a same-day pest visit skips the setup. */
 function rodentBaitMinutes(sizing, { install = false } = {}) {
-  const { baitStations, baitWithPest } = sizing || {};
+  const { baitStations, baitWithPest, baitInstall } = sizing || {};
   const n = positiveMeasure(baitStations) ?? BAIT_STATIONS_DEFAULT;
-  if (install) return 10 + 4 * n;
+  if (install || baitInstall) return 10 + 4 * n;
   return (baitWithPest ? 2 : 6) + 2 * n;
 }
 

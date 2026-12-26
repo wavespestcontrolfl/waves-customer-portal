@@ -166,7 +166,7 @@ function foldVisitUnit(target, stored, siblings) {
     // owner planning minutes apply to the siblings without pre-baking
     // per-member ramp (evaluateArrivalPlacement attaches ramp once per stop);
     // only the tapped row is exempt, as every target is.
-    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(row), 0),
+    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration({ ...row, scheduled_date: target.scheduled_date }), 0),
     memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id, ...(row.service_key_snapshot ? { service_key_snapshot: row.service_key_snapshot } : {}) })),
   };
 }
