@@ -26373,6 +26373,7 @@ router.get('/card-request-availability', async (req, res, next) => {
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
     const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
     if (stations.length) payload.stationsWithPest = stations;
+    if (gates.bookEachServiceLive()) payload.visitPerService = require('../services/stop-reports').SHARED.map(({ source }) => source);
     res.json(payload);
   } catch (err) { next(err); }
 });

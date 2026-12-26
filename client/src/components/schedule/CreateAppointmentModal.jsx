@@ -2016,39 +2016,44 @@ function slotCustomerContext(selectedCustomer, selectedBookingProperty) {
   };
 }
 
-// One submit group's identity: its cadence plus that cadence's own settings.
-// A station service booked with a pest service is its own appointment at the same time: the pest visit's Complete
-// service sheet finishes both (lib/finish-with-pest.js), each with its own record and bill.
-const STATION_KEYS = { termite: /^termite_(active_)?bait/, rodent: /^rodent_bait/ };
+// A service booked with others is its own appointment at the same time, with its own record, report and bill. The server
+// names the kinds: every service that shares a stop's text (services/stop-reports.js), or only the bait stations a pest
+// visit's Complete service sheet also finishes (lib/finish-with-pest.js).
+const STATION_KEYS = { termite: '^termite_(active_)?bait', rodent: '^rodent_bait' };
+export const ownVisitKinds = (ready) => (ready?.visitPerService
+  ? { kinds: ready.visitPerService } : { kinds: (ready?.stationsWithPest || []).map((kind) => STATION_KEYS[kind]), pestOnly: true });
 const lineKeyOf = (line) => String(line?.service_key ?? line?.serviceKey ?? '');
-const stationOf = (line, live) => live.find((kind) => STATION_KEYS[kind].test(lineKeyOf(line)));
+// An area add-on stays with the service it was added to.
+const kindOf = (line, kinds) => (/^area_addon_/.test(lineKeyOf(line)) ? undefined : kinds.find((kind) => new RegExp(kind).test(lineKeyOf(line))));
 // The pest visits that open the sheet: a plan, a one-time treatment or a first visit.
 const isPestVisit = (line) => /^(pest_(general|control|recurring|onetime|initial)|one_time_pest_control$)/.test(lineKeyOf(line));
 
 /**
- * The termite and rodent station services as groups of their own, or none when no pest visit of this booking would
- * finish them. A kind on two schedules stays as it was: the sheet finishes one visit of a kind, and a second plan of it
- * is refused.
+ * Each kind of service as a group of its own beside the lead one: the pest visit, else the service added first. A kind on
+ * two schedules stays as it was, because the server refuses a second plan of it, and so does anything not listed.
  */
-export function splitStationLines(rows, live, groupLines) {
-  const stations = live.map((station) => ({ station, groups: groupLines(rows.filter((line) => stationOf(line, live) === station)) }))
-    .filter(({ groups }) => groups.length === 1).map(({ station, groups: [group] }) => ({ ...group, station }));
-  const kinds = stations.map(({ station }) => station);
-  const rest = groupLines(rows.filter((line) => !stationOf(line, kinds)));
-  return stations.length && rest.some((group) => isPestVisit(group.lines[0])) ? [...rest, ...stations] : groupLines(rows);
+export function splitServiceLines(rows, { kinds, pestOnly }, groupLines) {
+  const lead = rows.find(isPestVisit) || (pestOnly ? null : rows.find((line) => kindOf(line, kinds)));
+  if (!lead) return groupLines(rows);
+  const own = kinds.filter((kind) => kind !== kindOf(lead, kinds))
+    .map((kind) => ({ kind, groups: groupLines(rows.filter((line) => kindOf(line, kinds) === kind)) }))
+    .filter(({ groups }) => groups.length === 1).map(({ kind, groups: [group] }) => ({ ...group, station: kind }));
+  const split = own.map(({ station }) => station);
+  const rest = groupLines(rows.filter((line) => !split.includes(kindOf(line, kinds))));
+  const first = rest.find(({ lines }) => (pestOnly ? isPestVisit(lines[0]) : lines.includes(lead)));
+  return own.length && first ? [...rest.map((group) => ({ ...group, lead: group === first })), ...own] : groupLines(rows);
 }
 
 /**
- * One technician for the pest visit and its stations. Auto picks for the pest visit among those who may do them all;
- * the stations then go to that person, whom Auto would find busy at that time.
+ * One technician for the whole stop. Auto picks for the lead visit among those who may do every service; the others
+ * then go to that person, whom Auto would find busy at that time.
  */
 export function stationTechnician(group, groups, savedOf) {
-  const stations = groups.filter((one) => one.station);
-  const pest = stations.length && groups.find((one) => !one.station && isPestVisit(one.lines[0]));
-  if (group === pest) {
-    return { sameTechnicianServices: stations.flatMap((one) => one.lines).map((line) => ({ serviceId: line.id || null, serviceName: line.name, name: line.name })) };
+  const lead = groups.find((one) => one.lead);
+  if (group === lead) {
+    return { sameTechnicianServices: groups.filter((one) => one.station).flatMap((one) => one.lines).map((line) => ({ serviceId: line.id || null, serviceName: line.name, name: line.name })) };
   }
-  const auto = group.station && pest && savedOf(pest)?.autoAssign;
+  const auto = group.station && lead && savedOf(lead)?.autoAssign;
   if (!auto) return {};
   return auto.technicianId ? { technicianId: auto.technicianId } : { assignmentMode: 'unassigned' };
 }
@@ -2059,6 +2064,11 @@ function nextVisitLines(preview, labelOf) {
   return rows.every(([, dates]) => dates === rows[0][1]) ? [`Next: ${rows[0][1]}`] : rows.map(([label, dates]) => `${label}: ${dates}`);
 }
 
+const lineMinutes = (lines) => lines.reduce((sum, line) => sum + (line.duration ?? line.default_duration_minutes ?? 30), 0);
+// The time an appointment holds on the day: the lead visit holds the whole stop, so nobody is booked over the services after it.
+const heldMinutes = (group, groups) => lineMinutes(group.lead ? groups.filter((one) => one === group || one.station).flatMap((one) => one.lines) : group.lines);
+
+// One submit group's identity: its cadence plus that cadence's own settings.
 function groupKey(group) {
   if (group.station) return `station:${group.station}`;
   if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
@@ -2771,8 +2781,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // read keeps today's checkbox.
   const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
-  // The bait station visits a pest visit's sheet also finishes (GATE_FINISH_PEST_AND_TERMITE / _BAIT).
-  const [stationsWithPest, setStationsWithPest] = useState([]);
+  // The services this form books as appointments of their own (GATE_BOOK_EACH_SERVICE, GATE_FINISH_PEST_AND_TERMITE / _BAIT).
+  const [ownVisits, setOwnVisits] = useState(() => ownVisitKinds());
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
   useEffect(() => {
@@ -2782,7 +2792,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         if (cancelled) return;
         setCardLinkAvailable(!!r?.enabled);
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
-        setStationsWithPest(r?.stationsWithPest || []);
+        setOwnVisits(ownVisitKinds(r));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -3868,7 +3878,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   }
   function groupServicesForAppointmentSubmit(rows) {
     // A quote's booking is priced and prepaid as one appointment.
-    return linkedEstimate ? groupLinesByCadence(rows) : splitStationLines(rows, stationsWithPest, groupLinesByCadence);
+    return linkedEstimate ? groupLinesByCadence(rows) : splitServiceLines(rows, ownVisits, groupLinesByCadence);
   }
   function groupLinesByCadence(rows) {
     const buildGroup = (subset) => {
@@ -4626,7 +4636,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return { group, dates };
     });
     // Deliberately keyed on the scheduling inputs only.
-  }, [services, apptDate, recurringCount, skipWeekends, weekendShift, linkedEstimate, stationsWithPest]);
+  }, [services, apptDate, recurringCount, skipWeekends, weekendShift, linkedEstimate, ownVisits]);
 
   // The booking shape the annual-prepay preview prices, plus the reasons the
   // CLIENT already knows make it unsellable (no server round-trip needed).
@@ -4706,7 +4716,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // committedGroupPricesRef check, and nothing else in this list changes
     // on a bare commit, so this memo would otherwise keep the pre-commit
     // (possibly now-stale) price until an unrelated edit forced a recompute.
-  }, [services, selectedCustomer, mosquitoQuote, wdoQuote, wdoQuoteKey, apptDate, windowStart, skipWeekends, recurringCount, appointmentDiscount, appointmentDiscountGroup, appointmentDiscountCompound, percentExcludedKeys, stackingEnabled, serverPreview, previewRequestKey, committedGroupKeysVersion, linkedEstimate, stationsWithPest]);
+  }, [services, selectedCustomer, mosquitoQuote, wdoQuote, wdoQuoteKey, apptDate, windowStart, skipWeekends, recurringCount, appointmentDiscount, appointmentDiscountGroup, appointmentDiscountCompound, percentExcludedKeys, stackingEnabled, serverPreview, previewRequestKey, committedGroupKeysVersion, linkedEstimate, ownVisits]);
   const manualPrepayQuery = manualPrepayPlan.query;
 
   // Preview fetch. Runs whenever the control is on screen — NOT only once
@@ -4767,14 +4777,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // when applySlot writes apptDate/windowStart). Warn-only — Book never
   // keys off it. Span mirrors the submit: groups all POST the same
   // scheduledDate + windowStart with their own summed duration, so the
-  // union of booked windows is start + the LARGEST group's duration —
-  // summing across groups would warn about time never booked.
-  const slotCheckDuration = groupServicesForAppointmentSubmit(services).reduce(
-    (max, group) => Math.max(
-      max,
-      group.lines.reduce((sum, s) => sum + (s.duration ?? s.default_duration_minutes ?? 30), 0),
-    ), 0,
-  );
+  // union of booked windows is start + the longest time any group holds.
+  const slotCheckDuration = groupServicesForAppointmentSubmit(services).reduce((max, group, _i, groups) => Math.max(max, heldMinutes(group, groups)), 0);
   const { conflicts: slotConflicts, shiftWarning: slotShiftWarning } = useSlotConflicts({
     date: apptDate ? String(apptDate).split('T')[0] : null,
     // The chosen technician scopes the overlap warning to that route (server
@@ -5032,7 +5036,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               primaryDiscountDollars: lineDiscountAmount(primary),
               serviceAddons: addons,
               windowStart,
-              windowEnd: computeWindowEnd(windowStart, groupDuration),
+              windowEnd: computeWindowEnd(windowStart, heldMinutes(group, groups)),
               techMode,
               techId,
               groupSubtotal,
@@ -7243,8 +7247,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               )}
               {appointmentDiscountGroup?.split && (
                 <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                  These cadences book as separate appointments — this discount
-                  applies to {appointmentDiscountGroup.lines.map((svc) => svc.name).join(' + ')} only.
+                  This discount applies to {appointmentDiscountGroup.lines.map((svc) => svc.name).join(' + ')} only.
                 </div>
               )}
             </div>

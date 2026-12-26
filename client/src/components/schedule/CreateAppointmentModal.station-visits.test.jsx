@@ -9,6 +9,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: false, known: true })),
 }));
 import CreateAppointmentModal from './CreateAppointmentModal.jsx';
+import { SHARED } from '../../../../server/services/stop-reports.js';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -18,9 +19,12 @@ const CATALOG = [
   service('p', 'pest_general_quarterly', 'Pest plan', 117), service('t', 'termite_bait_quarterly', 'Termite stations', 99),
   { ...service('s', 'termite_bait_quarterly', 'Seasonal stations', 60), frequency: 'seasonal_feb_oct' },
   service('r', 'rodent_bait_quarterly', 'Rodent stations', 89), service('l', 'lawn_care_recurring', 'Lawn plan', 70),
+  { ...service('s2', 'tree_shrub_program', 'Shrub plan', 85), default_duration_minutes: 45 }, service('m', 'mosquito_monthly', 'Mosquito plan', 75),
+  service('x', 'rodent_trapping', 'Trapping job', 350), service('e', 'rodent_exclusion', 'Exclusion job', 495),
+  service('w', 'lawn_soil_test', 'Soil test', 125), service('a', 'area_addon_fire_ant_yard', 'Ant yard', 60),
 ];
 
-async function book(names, { live = ['termite', 'rodent'], replies = [] } = {}) {
+async function book(names, { live = ['termite', 'rodent'], replies = [], visitPerService } = {}) {
   const posts = [];
   vi.stubGlobal('fetch', vi.fn(async (input, options = {}) => {
     const url = String(input);
@@ -29,7 +33,7 @@ async function book(names, { live = ['termite', 'rodent'], replies = [] } = {}) 
       posts.push(JSON.parse(options.body));
       return replies[posts.length - 1] || json({ id: `visit-${posts.length}` });
     }
-    if (url.endsWith('/card-request-availability')) return json({ enabled: false, stationsWithPest: live });
+    if (url.endsWith('/card-request-availability')) return json({ enabled: false, stationsWithPest: live, visitPerService });
     if (url.endsWith('/admin/discounts')) return json([]);
     if (url.endsWith('/slot-check')) return json({ results: [{ conflicts: [] }] });
     return json({ items: [], properties: [], estimates: [], technicians: [], enabled: false, gated: true });
@@ -95,4 +99,30 @@ it.each([
   const { posts, save } = await book(names, { live });
   await save(1);
   expect(posts.map(booked)).toEqual([[names[0], 1, expect.any(Number)]]);
+});
+
+// The list the server sends while GATE_BOOK_EACH_SERVICE is on.
+const visitPerService = SHARED.map(({ source }) => source);
+const services = (posts) => posts.map(({ serviceType, serviceAddons }) => [serviceType, ...serviceAddons.map(({ name }) => name)]);
+it.each([
+  [['Lawn plan', 'Pest plan', 'Shrub plan'], [['Pest plan'], ['Lawn plan'], ['Shrub plan']]],
+  [['Lawn plan', 'Shrub plan'], [['Lawn plan'], ['Shrub plan']]],
+  [['Pest plan', 'Mosquito plan', 'Termite stations'], [['Pest plan'], ['Mosquito plan'], ['Termite stations']]],
+  [['Trapping job', 'Exclusion job'], [['Trapping job'], ['Exclusion job']]],
+  [['Lawn plan', 'Termite stations', 'Seasonal stations'], [['Lawn plan', 'Termite stations'], ['Seasonal stations']]],
+  [['Pest plan', 'Soil test', 'Ant yard', 'Lawn plan'], [['Pest plan', 'Soil test', 'Ant yard'], ['Lawn plan']]],
+])('books %j as %j', async (names, expected) => {
+  const { posts, save } = await book(names, { visitPerService });
+  await save(expected.length);
+  expect(services(posts)).toEqual(expected);
+  expect(posts.map(({ sendConfirmationSms }) => sendConfirmationSms)).toEqual(expected.map((_, i) => i === 0));
+});
+
+it('keeps each price, one start and one technician, and the first visit holds the whole stop', async () => {
+  const { posts, save } = await book(['Pest plan', 'Lawn plan', 'Shrub plan'], { visitPerService, replies: [json({ id: 'visit-1', autoAssign: { technicianId: 'tech-1' } })] });
+  await save(3);
+  expect(posts.map(({ estimatedPrice }) => estimatedPrice)).toEqual([117, 70, 85]);
+  expect(posts.map(({ windowStart, windowEnd }) => [windowStart, windowEnd])).toEqual([['09:00', '10:45'], ['09:00', '09:30'], ['09:00', '09:45']]);
+  expect(posts[0].sameTechnicianServices.map(({ name }) => name)).toEqual(['Lawn plan', 'Shrub plan']);
+  expect(posts.slice(1).map(({ technicianId }) => technicianId)).toEqual(['tech-1', 'tech-1']);
 });
