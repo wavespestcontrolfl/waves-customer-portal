@@ -138,15 +138,11 @@ function sidebarMessagesHref(phone, customerId, officeActions) {
     : `${base}&customerId=${encodeURIComponent(customerId)}&thread=${encodeURIComponent(customerId)}`;
 }
 
-function sidebarCancelScopes(officeActions) {
-  return officeActions
-    ? [
-      ['this_only', 'This appointment only'],
-      ['following', 'This and following appointments'],
-      ['series', 'All appointments in series'],
-    ]
-    : [['this_only', 'This appointment only']];
-}
+const CANCEL_SCOPES = [
+  ['this_only', 'This appointment only'],
+  ['following', 'This and following appointments'],
+  ['series', 'All appointments in series'],
+];
 
 function SidebarPaymentOnFileSection({ show, cards }) {
   if (!show) return null;
@@ -184,6 +180,8 @@ export default function ScheduleCustomerSidebar({
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
   // dates). Button renders only when the host page wires it.
   onReschedule, onMessageOnSite,
+  // A technician while GATE_TECH_CANCEL_VISITS is on. The office always has Cancel.
+  canCancel = false,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -196,7 +194,7 @@ export default function ScheduleCustomerSidebar({
   const [notificationType, setNotificationType] = useState('text');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [cancelling, setCancelling] = useState(false);
-  // Book next, Edit, Take payment, Payment on file, and series cancel scopes
+  // Book next, Edit, Take payment and Payment on file
   // are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
@@ -395,7 +393,7 @@ export default function ScheduleCustomerSidebar({
             {canCancelAppointment && canRescheduleAppointment && typeof onReschedule === 'function' && (
               <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule appointment</Button>
             )}
-            {canCancelAppointment && (
+            {canCancelAppointment && (officeActions || canCancel) && (
               <Button density="comfortable" variant="ghost" onClick={() => setShowCancelModal(true)}>Cancel appointment</Button>
             )}
           </div>
@@ -604,7 +602,7 @@ export default function ScheduleCustomerSidebar({
               <div className="mt-6">
                 <div className="text-14 font-medium text-zinc-900 mb-3">Apply changes to</div>
                 <div className="space-y-2">
-                  {sidebarCancelScopes(officeActions).map(([value, label]) => {
+                  {CANCEL_SCOPES.map(([value, label]) => {
                     const disabled = value !== 'this_only' && !canCancelSeries;
                     return (
                       <label
@@ -625,10 +623,10 @@ export default function ScheduleCustomerSidebar({
                     );
                   })}
                 </div>
-                {officeActions && !canCancelSeries && (
+                {!canCancelSeries && (
                   <div className="mt-2 text-14 text-ink-tertiary">Series options are available for recurring appointments.</div>
                 )}
-                <SkipVisitOption key={service.id} service={service} enabled={officeActions} origin="appointment sidebar" onSkipped={onCancel} />
+                <SkipVisitOption key={service.id} service={service} enabled origin="appointment sidebar" onSkipped={onCancel} />
               </div>
 
               <div className="mt-6">

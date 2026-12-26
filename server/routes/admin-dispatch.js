@@ -75,6 +75,7 @@ function buildDispatchPropertyAlerts(prefs, rawNotes, { redactNotes = false, kno
   return alerts;
 }
 
+const techCancel = require('../services/tech-cancel-visit');
 const smsTemplatesRouter = require('./admin-sms-templates');
 const logger = require('../services/logger');
 const { VISIT_NO_CUSTOMER_CODE, VISIT_NO_CUSTOMER_MESSAGE } = require('../services/invoice-helpers');
@@ -2765,7 +2766,11 @@ function apptShape(apptPreview) {
     rule: apptPreview.rule,
   };
 }
-router.get('/:serviceId/card-hold', requireAdmin, async (req, res, next) => {
+// The office, and a technician who may cancel their own visits (router.param pins the visit).
+function requireVisitCancel(req, res, next) {
+  return techCancel.mayCancelVisits(req) ? next() : requireAdmin(req, res, next);
+}
+router.get('/:serviceId/card-hold', requireVisitCancel, async (req, res, next) => {
   try {
     const CardHolds = require('../services/estimate-card-holds');
     const holdPreview = await CardHolds.cardHoldCancelPreview(req.params.serviceId);
@@ -2782,7 +2787,7 @@ router.get('/:serviceId/card-hold', requireAdmin, async (req, res, next) => {
 async function skipPreviewForCancelWindow(req) {
   try {
     return await require('../services/visit-skip').skipPreview(req.params.serviceId, {
-      isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
+      allowed: techCancel.mayCancelVisits(req), actorId: req.technicianId || null,
     });
   } catch (e) {
     logger.warn(`[admin-dispatch] skip preview failed for ${req.params.serviceId}: ${e.message}`);
@@ -2846,7 +2851,7 @@ async function runCancelPostCommitEffects({ req, svc, notifyCustomer, notes, can
   await require('../services/visit-cancellation-followthrough').runVisitCancellationFollowThrough({
     targetIds: [svc.id],
     actorId: req.technicianId,
-    waiveFee: req.techRole === 'admin' && req.body?.waiveCardHoldFee === true,
+    waiveFee: techCancel.waivesFee(req),
     reason: notes || null,
     source: 'admin-dispatch',
     // Set only by cancelServiceFromBar: the linked visits the card approved (each re-checked under its lock).
@@ -2892,7 +2897,8 @@ function notifyTechOfSkippedVisit({ req, svc, transition, fromStatus }) {
 
 function techForbiddenStatusAction(req, _svc, toStatus) {
   if (req.techRole === 'admin') return false;
-  return toStatus === 'no_show' || toStatus === 'skipped' || toStatus === 'cancelled';
+  if (toStatus === 'skipped' || toStatus === 'cancelled') return !techCancel.mayCancelVisits(req);
+  return toStatus === 'no_show';
 }
 
 async function serviceStatusHandler(req, res, next) {
@@ -2932,10 +2938,8 @@ async function serviceStatusHandler(req, res, next) {
       });
       if (ownershipError) return res.status(ownershipError.status).json(ownershipError.payload);
     }
-    // Blast-radius actions that carry money or customer comms — cancelling any
-    // visit (even this_only — P0-5), no_show (invoice void + card-on-file fee
-    // charge), and skipped (removing a plan visit with no make-up) — stay
-    // admin-only even on the tech's own visit.
+    // no_show (invoice void + card-on-file fee charge) stays admin-only even on the tech's own visit. Cancel and
+    // skip open to that technician with GATE_TECH_CANCEL_VISITS (services/tech-cancel-visit.js).
     if (techForbiddenStatusAction(req, svc, toStatus)) {
       return res.status(403).json({ error: 'Admin access required for this action', code: 'admin_required' });
     }
@@ -3086,15 +3090,17 @@ async function serviceStatusHandler(req, res, next) {
           lat,
           lng,
           actorId: req.technicianId,
-          waiveFee: req.techRole === 'admin' && req.body?.waiveCardHoldFee === true,
+          waiveFee: techCancel.waivesFee(req),
           source: 'admin-dispatch',
+          checkTargets: (_targets, trx) => techCancel.lostVisit(req, svc.id, trx),
         });
       } catch (err) {
-        if (err instanceof SeriesCancelError) return res.status(err.status).json(err.body);
+        if (err instanceof SeriesCancelError) return res.status(err.status).json(techCancel.planRefusal(req, err.body));
         throw err;
       }
       const { targets, ongoingStopped } = outcome;
       cancelNoticeOutcome = outcome.cancelNoticeOutcome;
+      await techCancel.tellOfficeOfCancel(req, svc, { toStatus, planVisits: targets.length });
 
       await db('activity_log').insert({
         admin_user_id: req.technicianId,
@@ -3171,7 +3177,7 @@ async function serviceStatusHandler(req, res, next) {
     let skipPiCache = null;
     if (toStatus === 'skipped' && fromStatus !== 'skipped') {
       skipPiCache = new Map();
-      const skip = await require('../services/visit-skip').skipVerdict(svc, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null, piCache: skipPiCache });
+      const skip = await require('../services/visit-skip').skipVerdict(svc, { allowed: techCancel.mayCancelVisits(req), actorId: req.technicianId || null, piCache: skipPiCache });
       if (!skip.eligible) return res.status(409).json({ error: skip.message, code: `skip_${skip.code}` });
     }
     // Hoisted: the post-commit activation below must key skipCardRequest on
@@ -3252,7 +3258,7 @@ async function serviceStatusHandler(req, res, next) {
         // The skip rule again, under the row lock: an invoice, a card or a change to the visit that landed since the
         // check above refuses the skip. It reads PaymentIntents from that check's cache, never from Stripe.
         if (skipPiCache) {
-          await require('../services/visit-skip').assertSkippable(trx, svc.id, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null, piCache: skipPiCache });
+          await require('../services/visit-skip').assertSkippable(trx, svc.id, { allowed: techCancel.mayCancelVisits(req), actorId: req.technicianId || null, piCache: skipPiCache });
         }
         // Set only by cancelServiceFromBar: the Intelligence Bar cancel card re-checks what it showed, under this lock.
         if (typeof req.ibBeforeCancelCommit === 'function') await req.ibBeforeCancelCommit(trx);
@@ -3346,6 +3352,7 @@ async function serviceStatusHandler(req, res, next) {
     // The status change is committed from here on. Only the Intelligence Bar replay (cancelServiceFromBar) reads this:
     // a failure after this point must not make it record the action as failed (see there).
     req.ibCommitted = true;
+    await techCancel.tellOfficeOfCancel(req, svc, { toStatus });
 
     // Office confirmation of a pending outbound-review booking from THIS route
     // must run the same side effects as the admin-schedule confirm path (arm

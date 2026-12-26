@@ -358,6 +358,8 @@ export default function MobileAppointmentDetailSheet({
   // /admin/schedule answer with 403 for a non-admin.
   // canEditPrice (GATE_TECH_PRICE_CHANGES): Edit opens the price for a technician.
   adminActions = true, canEditPrice,
+  // The office, or a technician while GATE_TECH_CANCEL_VISITS is on (the day view's techCancelVisits).
+  canCancel = adminActions,
   // GATE_NEW_CALLER_BOOKING (the day view's newCallerBooking): a visit booked by
   // address offers Link customer; onCustomerLinked refetches the day.
   newCallerBooking = false,
@@ -483,7 +485,7 @@ export default function MobileAppointmentDetailSheet({
     rainOutCommitted.current = false;
   }, [serviceId]);
 
-  const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions);
+  const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, canCancel);
   // Runs after the reset above, so the stop menu's panel survives it. The panel's controls stay off for a moment,
   // so a second tap on the menu row cannot land on Confirm cancellation (its default is to text the customer).
   useEffect(() => {
@@ -1266,7 +1268,7 @@ export default function MobileAppointmentDetailSheet({
                       </div>
                     </div>
                   )}
-                  <SkipVisitOption key={service.id} service={service} enabled={adminActions} origin="appointment sheet" onSkipped={afterSkip} />
+                  <SkipVisitOption key={service.id} service={service} enabled={canCancel} origin="appointment sheet" onSkipped={afterSkip} />
                   <div className="mt-4">
                     <div className="text-14 font-bold text-zinc-900 mb-2">Client booking notifications</div>
                     <div className="space-y-2">

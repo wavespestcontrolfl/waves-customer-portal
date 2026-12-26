@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Skip one recurring plan visit (owner decision 2026-11-13: the office only, and a paid visit is moved, never skipped).
+ * Skip one recurring plan visit (owner decision 2026-11-13: the office only, and a paid visit is moved, never skipped;
+ * a technician on their own route too with GATE_TECH_CANCEL_VISITS, owner 2026-12-26).
  *
  * A skip is not a cancel. A single-visit cancel of a plan visit books a make-up visit (owner rulings 2026-09-24 and
  * 2026-09-30, recurring-series-cancel-reseed.js); a skip marks the visit `skipped`, books nothing and texts nobody.
@@ -62,8 +63,8 @@ function rowRefusal(row) {
  * made before the lock fills the cache with any PaymentIntent it had to look up, and the check under the lock reads
  * from that cache alone, so no Stripe call is made while a row lock is held.
  */
-async function skipVerdict(row, { conn = db, isAdmin = false, actorId = null, piCache = null, piCacheOnly = false } = {}) {
-  if (!isAdmin) return verdict('admin_only');
+async function skipVerdict(row, { conn = db, allowed = false, actorId = null, piCache = null, piCacheOnly = false } = {}) {
+  if (!allowed) return verdict('admin_only');
   const refusal = rowRefusal(row);
   if (refusal) return verdict(refusal);
   const { computeCancelAppointmentImpact } = require('./appointment-cancel-impact');
@@ -82,9 +83,9 @@ const VERDICT_COLUMNS = ['id', 'status', 'track_state', 'is_recurring', 'recurri
  * cache the caller's check before the lock filled: with it, this check makes no Stripe call (a PaymentIntent that
  * appeared since is a throw, so the skip fails closed).
  */
-async function assertSkippable(trx, serviceId, { isAdmin = false, actorId = null, piCache = null } = {}) {
+async function assertSkippable(trx, serviceId, { allowed = false, actorId = null, piCache = null } = {}) {
   const row = await trx('scheduled_services').where({ id: serviceId }).first(...VERDICT_COLUMNS);
-  const result = await skipVerdict(row, { conn: trx, isAdmin, actorId, piCache, piCacheOnly: !!piCache });
+  const result = await skipVerdict(row, { conn: trx, allowed, actorId, piCache, piCacheOnly: !!piCache });
   if (!result.eligible) {
     throw Object.assign(new Error(result.message), { status: result.code === 'admin_only' ? 403 : 409, code: `skip_${result.code}` });
   }
@@ -149,11 +150,11 @@ function lawnRoundFor(row, date) {
  * round the skip drops. Returns null when the visit does not exist. A read for display: the status route judges the
  * visit again when the office confirms.
  */
-async function skipPreview(serviceId, { isAdmin = false, actorId = null, conn = db } = {}) {
+async function skipPreview(serviceId, { allowed = false, actorId = null, conn = db } = {}) {
   const row = await conn('scheduled_services').where({ id: serviceId })
     .first(...VERDICT_COLUMNS, 'scheduled_date', 'recurring_pattern');
   if (!row) return null;
-  const result = await skipVerdict(row, { conn, isAdmin, actorId });
+  const result = await skipVerdict(row, { conn, allowed, actorId });
   if (!result.eligible) return { ...result, nextVisitDate: null, lawnRound: null };
   const date = dateOnlyString(row.scheduled_date);
   return { ...result, nextVisitDate: await nextPlanVisitDate(conn, row, date), lawnRound: lawnRoundFor(row, date) };
