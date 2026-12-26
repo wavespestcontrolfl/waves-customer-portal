@@ -350,23 +350,12 @@ describe('adResults', () => {
   });
 });
 
-test('a missing response source leaves the campaign results available and timing unavailable', async () => {
-  const conn = fakeConn({ ad_service_attribution: [lead({ lead_id: 'a', funnel_stage: 'booked' })] });
-  const fail = name => {
-    if (name === 'leads') throw new Error('fixture outage');
-    return conn(name);
-  };
-  fail.raw = conn.raw;
-  const result = await adResults({ ...WINDOW, conn: fail, includeResponse: true });
-  expect(result.rows[0]).toMatchObject({ leads: 1, booked: 1, response: null });
-  expect(result.totals).toMatchObject({ leads: 1, booked: 1, response: null });
-});
-
-test('unlinked leads have unknown timing, repeat bookings do not add response observations', async () => {
+test('counts the leads by service line, a repeat booking left out and one with no line kept', async () => {
   const conn = fakeConn({ ad_service_attribution: [
-    lead({ lead_id: null }),
-    lead({ id: 'repeat', lead_id: null, self_booked_appointment_id: 'again', gclid: 'click', funnel_stage: 'booked' }),
+    lead({ service_line: 'lawn' }), lead({ id: 'l2', service_line: 'pest' }), lead({ id: 'l3', service_line: 'pest' }), lead({ id: 'l4' }),
+    lead({ id: 'repeat', service_line: 'pest', self_booked_appointment_id: 'again', gclid: 'click', funnel_stage: 'booked' }),
   ] });
-  const out = await adResults({ ...WINDOW, conn, includeResponse: true });
-  expect(out.totals).toMatchObject({ leads: 1, booked: 1, response: { unknown: 1, noContact: 0, within: 0, later: 0 } });
+  const out = await adResults({ ...WINDOW, conn });
+  expect(out.totals.leads).toBe(4);
+  expect(out.services.sort((a, b) => a.line.localeCompare(b.line))).toEqual([{ line: '', leads: 1 }, { line: 'lawn', leads: 1 }, { line: 'pest', leads: 2 }]);
 });

@@ -80,7 +80,8 @@ async function main() {
       else if (api === '/admin/agents/control/hub') body = { features: {}, areas: [] };
       else if (api === '/admin/agents/activity') body = { available: true, items: [], summary: { total: 0 } };
       else if (api === '/admin/ads/campaigns') body = { campaigns: [] };
-      else if (api === '/admin/ads/results') body = { rows: [], totals: {} };
+      else if (api === '/admin/ads/charts') body = { unit: 'week', unfinished: false, buckets: [], campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [] };
+      else if (api === '/admin/banking/charts') body = { unit: 'month', unfinished: true, buckets: [], categories: [], stripeFees: 0 };
       else if (api === '/admin/ads/negatives') body = { words: [], pending: [], log: [] };
       else if (api === '/tech/dictation/availability') body = { available: false };
       else if (api === '/admin/ads/funnel' || api === '/admin/ads/revenue-attribution') body = {};
