@@ -788,7 +788,7 @@ async function collectPeopleAlerts(alerts, failures) {
 const waitingRows = async () => (await peopleWaiting()).flatMap((person) => person.leads.map((lead) => ({ ...lead, person })));
 
 function leadsAwaitingContactAlert(rows) {
-  const waiting = [...new Set(rows.map((row) => row.person))];
+  const waiting = [...new Map(rows.map((row) => [row.who, row.person])).values()];
   const count = waiting.length;
   return {
     severity: 'critical',

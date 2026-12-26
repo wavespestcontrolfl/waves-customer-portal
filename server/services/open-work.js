@@ -49,15 +49,16 @@ async function peopleWaiting({ conn = db, now = new Date() } = {}) {
 }
 
 /** `queues` (lists of rows with phone, email, customer_id; most urgent first) with each person only in the first that holds
- * them, once. Rows that share a contact in any queue are one person. The first queue comes grouped and stays whole. */
+ * them, once. Rows that share a contact in any queue are one person. The first queue keeps every row.
+ * Each kept row gets `who`, the same for all rows of one person. */
 function oncePerPerson(queues) {
   const tagged = queues.flatMap((rows, queue) => rows.map((row, i) => ({ ...row, queue, i })));
-  const kept = new Set(groupByPerson(tagged).flatMap(({ leads }) => {
+  const kept = new Map(groupByPerson(tagged).flatMap(({ leads }, who) => {
     const queue = Math.min(...leads.map((row) => row.queue));
     const theirs = leads.filter((row) => row.queue === queue).sort((a, b) => a.i - b.i);
-    return (queue ? theirs.slice(0, 1) : theirs).map((row) => `${row.queue}:${row.i}`);
+    return (queue ? theirs.slice(0, 1) : theirs).map((row) => [`${row.queue}:${row.i}`, who]);
   }));
-  return queues.map((rows, queue) => rows.filter((_, i) => kept.has(`${queue}:${i}`)));
+  return queues.map((rows, queue) => rows.map((row, i) => ({ ...row, who: kept.get(`${queue}:${i}`) })).filter((row) => row.who !== undefined));
 }
 
 const OLD_BILL_DAYS = 30;

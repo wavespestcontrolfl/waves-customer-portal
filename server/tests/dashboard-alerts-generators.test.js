@@ -162,8 +162,22 @@ describe('Action Inbox generators', () => {
     mockQuietCallers.mockResolvedValue([{ leadId: 'lead-b', name: 'Pat', phone: '9415550002', email: 'pat@example.invalid' }]);
     const ids = (await computeDashboardAlertsUncached()).alerts.map((a) => a.id);
     expect(ids).toContain('leads_awaiting_contact');
-    expect(ids).not.toEqual(expect.arrayContaining(['estimate_drafts_unsent']));
-    expect(ids).not.toEqual(expect.arrayContaining(['quiet_callers']));
+    expect(ids).not.toContain('estimate_drafts_unsent');
+    expect(ids).not.toContain('quiet_callers');
+  });
+
+  test('two waiting requests that only a draft links are one person, and both stay members', async () => {
+    mockPeopleWaiting.mockResolvedValue([
+      { name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-a', phone: '9415551234' }] },
+      { name: 'P Fixture', next: 'call or text them back', leads: [{ id: 'lead-b', email: 'pat@example.invalid' }] },
+    ]);
+    primeDb({ 'estimates as d': [{ id: 'draft-a', first_name: 'Pat', phone: '9415551234', email: 'pat@example.invalid' }] });
+    const { alerts } = await computeDashboardAlertsUncached();
+    const waiting = alerts.find((a) => a.id === 'leads_awaiting_contact');
+    expect(waiting.count).toBe(1);
+    expect(waiting.label).toBe('1 person waiting for a first answer');
+    expect(waiting.members).toHaveLength(2);
+    expect(alerts.map((a) => a.id)).not.toContain('estimate_drafts_unsent');
   });
 
   test('one person is in one count: waiting before drafts, drafts before quiet callers', async () => {
