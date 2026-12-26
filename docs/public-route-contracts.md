@@ -6230,10 +6230,10 @@ a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
 photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
-[{ id, title, see, could_be, visit, photos }], healthy,
-sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
-`sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
-ids; the written lines are screened again at egress and one that fails is left
+[{ id, title, see, could_be, short, visit, fixes: [{ when, text }], first, photos }],
+healthy, plan: { based_on, steps: [{ when, what }] } | null, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
+`fixes`, `first`, `plan` and `tips` are fixed copy in `server/services/lawn-cards/`
+picked by stored ids and the causes `could_be` names; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible
 photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
 key),

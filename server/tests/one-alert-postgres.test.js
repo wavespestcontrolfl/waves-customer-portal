@@ -19,7 +19,7 @@ jest.mock('../models/db', () => {
 });
 const mockPushed = [];
 jest.mock('../services/notification-triggers', () => ({
-  triggerNotification: jest.fn(async (_key, payload, opts) => { mockPushed.push({ id: payload.alertRowId, prefix: payload.reminderPrefix, until: payload.expiresAt, go: await opts.beforePush() }); }),
+  triggerNotification: jest.fn(async (_key, payload, opts) => { mockPushed.push({ id: payload.alertRowId, title: payload.alertTitle, prefix: payload.reminderPrefix, until: payload.expiresAt, go: await opts.beforePush() }); }),
 }));
 
 const SKIP = !process.env.DATABASE_URL;
@@ -107,6 +107,12 @@ maybeDescribe('one alert (live Postgres)', () => {
     expect((await leads.leadsWithOwnAlert(db, NOW)).has(lead)).toBe(false);
   });
 
+  test('the last reminder day counts Eastern calendar days across a clock change', () => {
+    const day = (at) => promises.lastReminderDay({ metadata: {}, created_at: new Date(at) });
+    expect(day('2026-03-06T23:30:00-05:00')).toBe('2026-03-09');
+    expect(day('2026-10-30T00:30:00-04:00')).toBe('2026-11-02');
+  });
+
   test('a promised quote with its own open alert is pushed again there once a day, and marked unread', async () => {
     const sid = `CA${randomUUID().replace(/-/g, '')}`;
     const [call] = await db('call_log').insert({ twilio_call_sid: sid, direction: 'inbound', status: 'completed', from_phone: '+15555550101', to_phone: '+15555550102' }).returning('id');
@@ -119,7 +125,7 @@ maybeDescribe('one alert (live Postgres)', () => {
     expect([...found.keys()]).toEqual([quote.id]);
     expect((await row(own.id)).read_at).toBeNull();
     await remind(new Date(NOW.getTime() + 3600000));
-    expect(mockPushed).toEqual([{ id: own.id, prefix: 'Reminder: this promise is still owed.', until: '2026-11-05T22:00:00.000Z', go: true }]);
+    expect(mockPushed).toEqual([{ id: own.id, title: 'Reminder: Sample alert', prefix: 'Reminder: this promise is still owed.', until: '2026-11-05T22:00:00.000Z', go: true }]);
     await remind(new Date(NOW.getTime() + 24 * 3600000));
     expect(mockPushed).toHaveLength(2);
     // 12:05 AM: the phone stays quiet and the day's reminder is not used up; 7 AM sends it.
@@ -129,7 +135,17 @@ maybeDescribe('one alert (live Postgres)', () => {
     expect(mockPushed).toHaveLength(3);
     // Sent at 8:30 PM: it is dropped at 9 PM.
     await remind(new Date('2026-11-08T20:30:00-05:00'));
-    expect(mockPushed.at(-1).until).toBe('2026-11-09T02:00:00.000Z');
+    expect(mockPushed.at(-1)).toMatchObject({ until: '2026-11-09T02:00:00.000Z', prefix: 'Last reminder: this promise is still owed.' });
+    // The third day was the last: no more pushes, not marked unread again, and still open.
+    await db('notifications').where({ id: own.id }).update({ read_at: NOW });
+    await remind(new Date('2026-11-09T07:00:00-05:00'));
+    expect(mockPushed).toHaveLength(4);
+    expect((await row(own.id)).read_at).not.toBeNull();
+    expect(await isOpen(own)).toBe(true);
+    // Rung again later: its three days start over.
+    await db('notifications').where({ id: own.id }).update({ metadata: JSON.stringify({ ...(await row(own.id)).metadata, rungAt: '2026-11-10T10:00:00-05:00' }) });
+    await remind(new Date('2026-11-11T07:00:00-05:00'));
+    expect(mockPushed).toHaveLength(5);
     // Marked done with the quote still owed: the lists take the promise over.
     await db('notifications').where({ id: own.id }).update({ done_at: NOW });
     expect((await promises.ownAlertsFor([quote])).size).toBe(0);

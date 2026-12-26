@@ -90,7 +90,7 @@ import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
-import PhotoAssessmentSection from '../components/estimate/PhotoAssessmentSection';
+import PhotoAssessmentSection, { PRICE_SECTION_ID } from '../components/estimate/PhotoAssessmentSection';
 import CustomerNoteCard from '../components/estimate/CustomerNoteCard';
 import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
@@ -272,7 +272,6 @@ const TERMINAL_HERO = {
 };
 
 const BOOKING_SECTION_ID = 'estimate-booking-section';
-const PRICE_SECTION_ID = 'estimate-price-section';
 const PAYMENT_SECTION_ID = 'estimate-payment-section';
 const REVIEW_SECTION_ID = 'estimate-review-section';
 const SLOT_ISSUE_SECTION_ID = 'estimate-slot-issue';
