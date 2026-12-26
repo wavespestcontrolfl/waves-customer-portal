@@ -6,6 +6,8 @@
 
 const mockDb = jest.fn();
 mockDb.schema = { hasTable: jest.fn(async () => true) };
+// This visit is the only one at its time (same-slot-visits-postgres.test.js covers several).
+jest.mock('../services/same-slot-visits', () => ({ ...jest.requireActual('../services/same-slot-visits'), sameSlotVisits: jest.fn(async () => []) }));
 jest.mock('../models/db', () => mockDb);
 jest.mock('../services/weather-forecast', () => ({
   getDailyRainOutlookBounded: jest.fn().mockResolvedValue(null),

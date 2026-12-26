@@ -238,11 +238,12 @@ describe('AppointmentPage upcoming visit', () => {
 
   it('a grouped visit (no reschedule token) lists its services and offers the call/text path instead of a slot picker', async () => {
     stubFetch({ get: jsonResponse(upcomingPayload({
-      service: { type: 'Quarterly Pest Control', visit: { serviceCount: 2, services: ['Quarterly Pest Control', 'Lawn Fertilization'] } },
+      service: { type: 'Quarterly Pest Control', names: ['Quarterly Pest Control', 'Lawn Fertilization'], visit: { serviceCount: 2 } },
       rescheduleToken: null,
     })) });
     renderPage();
-    expect(await screen.findByTestId('visit-services')).toHaveTextContent('This visit includes Quarterly Pest Control · Lawn Fertilization.');
+    expect([...(await screen.findByTestId('visit-services')).children].map((li) => li.textContent)).toEqual(['Quarterly Pest Control', 'Lawn Fertilization']);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Your services are (booked|tomorrow)\.$/);
     expect(screen.getByTestId('visit-grouped-reschedule')).toHaveTextContent("we'll move the whole visit together");
     expect(screen.queryByText('See open times')).toBeNull();
   });

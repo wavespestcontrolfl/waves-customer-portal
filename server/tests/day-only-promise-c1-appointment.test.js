@@ -3,6 +3,8 @@
  * (routes/appointment-public.js). loadTimeDisplay (part B1) is mocked: it is the one decision.
  */
 const mockLoadTimeDisplay = jest.fn();
+// This visit is the only one at its time (same-slot-visits-postgres.test.js covers several).
+jest.mock('../services/same-slot-visits', () => ({ ...jest.requireActual('../services/same-slot-visits'), sameSlotVisits: jest.fn(async () => []) }));
 jest.mock('../services/time-promise', () => ({ loadTimeDisplay: (...args) => mockLoadTimeDisplay(...args) }));
 jest.mock('../services/customer-page-views', () => ({ recordPageView: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));

@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const EmailTemplateLibrary = require('./email-template-library');
+const { servicesForVisitSentence } = require('./service-phrase');
 const {
   getPrimaryContact,
   getAppointmentContacts,
@@ -599,7 +600,7 @@ async function sendConfirmationVariant({ customerId, scheduledServiceId, appoint
       // Stamped visit address overrides the customer-derived property label
       // (finalPayload spreads payload last).
       ...(stampedLabel ? { property_label: stampedLabel } : {}),
-      service_type: clean(serviceLabel) || 'service',
+      service_type: servicesForVisitSentence(clean(serviceLabel)) || 'service',
       appointment_day: apptTime ? formatETDay(apptTime) : '',
       appointment_date: apptTime ? formatETDate(apptTime) : '',
       // A day-only email carries no hour at all.
@@ -686,7 +687,7 @@ async function sendReminderVariant({ customerId, scheduledServiceId, appointment
   const payload = is72
     ? {
       ...(stampedLabel ? { property_label: stampedLabel } : {}),
-      service_type: clean(serviceLabel) || 'service',
+      service_type: servicesForVisitSentence(clean(serviceLabel)) || 'service',
       appointment_day: apptTime ? formatETDay(apptTime) : '',
       appointment_date: apptTime ? formatETDate(apptTime) : '',
       ...hourPayload(apptTime, templateKey !== eventKey),
@@ -696,7 +697,7 @@ async function sendReminderVariant({ customerId, scheduledServiceId, appointment
     }
     : {
       ...(stampedLabel ? { property_label: stampedLabel } : {}),
-      service_type: clean(serviceLabel) || 'service',
+      service_type: servicesForVisitSentence(clean(serviceLabel)) || 'service',
       appointment_time: apptTime ? formatETTime(apptTime) : '',
       // The details card lists Date above Scheduled start (owner call
       // 2026-07-06 — if we show the start time, show the date too).

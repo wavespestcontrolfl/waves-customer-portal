@@ -470,13 +470,13 @@ describe('source guards — booking hook and client defaults', () => {
     // definition, the card flag that rides on it, and the call-site wiring, so the
     // guard still proves only the first created group carries the link.
     expect(createModalSrc).toContain(
-      'const firstGroupOfBooking = resultsCount === 0 && createdCount === 0;',
+      'const firstGroupOfBooking = resultsCount === 0 && saved.size === 0;',
     );
     expect(createModalSrc).toContain(
       'sendCardOnFileLink: (cardLinkAvailable && sendCardLink && firstGroupOfBooking) ? true : undefined,',
     );
     expect(createModalSrc).toContain('resultsCount: results.length,');
-    expect(createModalSrc).toContain('createdCount: createdGroupKeysRef.current.size,');
+    expect(createModalSrc).toContain('saved: createdGroupKeysRef.current, last: group === groups.at(-1),');
     // The checkbox must not render while the lane is dark (Codex #2921 P2).
     expect(createModalSrc).toContain("adminFetch('/admin/schedule/card-request-availability')");
     expect(createModalSrc).toContain('{cardLinkAvailable && (');
