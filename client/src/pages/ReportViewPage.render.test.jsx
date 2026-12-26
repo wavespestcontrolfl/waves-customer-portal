@@ -1896,6 +1896,11 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
     for (const card of cards) expect(card.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('report paragraphs print at the 16px reading size', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/components/report/reportTemplate.css'), 'utf8');
+    expect(css).toMatch(/^html\[data-glass-theme\] \.customer-report-template p \{ font-size: 16px;/m);
+  });
+
   it('the ask input and button keep the 44px touch floor', () => {
     const glassThemeCss = fs.readFileSync(path.resolve(process.cwd(), 'src/glass/glass-theme.css'), 'utf8');
     const slim = glassThemeCss.split('\n').filter((line) => line.includes('.waves-ask-form') && line.includes('min-height'));

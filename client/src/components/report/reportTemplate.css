@@ -79,7 +79,7 @@ html[data-glass-theme] .customer-report-template :is(button, a)[data-glass-accen
 }
 html[data-glass-theme] .customer-report-template .waves-ask-form button { min-height: 48px !important; font-size: 14px !important; }
 .customer-report-template .plan-visit-row > .plan-visit-reschedule { align-self: stretch; }
-html[data-glass-theme] html[data-glass-theme] .customer-report-template p { font-size: 16px; line-height: 1.5; }
+html[data-glass-theme] .customer-report-template p { font-size: 16px; line-height: 1.5; }
 @media (max-width: 600px) {
   .customer-report-template .report-header { padding-bottom: 20px; }
 }
