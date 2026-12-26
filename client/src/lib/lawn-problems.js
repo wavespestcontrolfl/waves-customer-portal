@@ -7,9 +7,13 @@ const PROBLEMS = [
 ];
 const wordsOf = ({ lawnDose: { reason, conditions = [] } }) => reason || conditions[0] || "";
 
-export function problemOf(product) {
+const nameOf = (words) => PROBLEMS.find(([, test]) => test.test(words))?.[0];
+/** Every problem a product's line names: "Grubs or mole crickets" is both. */
+export function problemsOf(product) {
   const words = wordsOf(product);
-  return PROBLEMS.find(([, test]) => test.test(words))?.[0] || words || product.name;
+  const each = words.split(/ or /i).map(nameOf);
+  const named = each.every(Boolean) ? each : [nameOf(words)];
+  return [...new Set(named)].map((name) => name || words || product.name);
 }
 
 // A pass made before anything shows is not something to see.
@@ -19,8 +23,7 @@ const isPrevention = (product) => /prevention/i.test(wordsOf(product));
 export function byProblem(mixes) {
   const groups = new Map();
   for (const mix of mixes.filter(([lead]) => !isPrevention(lead))) {
-    const problem = problemOf(mix[0]);
-    groups.set(problem, [...(groups.get(problem) || []), mix]);
+    for (const problem of problemsOf(mix[0])) groups.set(problem, [...(groups.get(problem) || []), mix]);
   }
   const place = (problem) => { const i = PROBLEMS.findIndex(([name]) => name === problem); return i < 0 ? PROBLEMS.length : i; };
   return [...groups].map(([problem, list]) => ({ problem, mixes: list })).sort((a, b) => place(a.problem) - place(b.problem));

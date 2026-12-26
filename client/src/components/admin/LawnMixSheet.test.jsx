@@ -72,6 +72,17 @@ describe("the lawn mix sheet", () => {
     expect(spread.getByRole("alert")).toHaveTextContent("tropical storm");
   });
 
+  it("gives a spot granule by the area it is spread on, with its dial, and no tank", () => {
+    const dylox = { id: "d", name: "Dylox 6.2 G", verdict: "ok", conditional: true, planOption: true, planned: null, spreader: { setting: 14, basis: "label_number", text: "" },
+      lawnDose: dose({ dry: true, sqft: null, waterGal: null, reason: "Grubs or mole crickets", rate: { ratePer1000: 3, unit: "lb", galPer1000: null } }) };
+    show([dylox], { lawnGrass: { lawnSqft: 6000 } });
+    const spots = section("Only if you see it");
+    expect(spots.getAllByText("Spread 3 lb")).toHaveLength(2); // under mole crickets and under grubs
+    expect(spots.getAllByText("Dial 14. Weigh test at first use.")).toHaveLength(2);
+    fireEvent.click(spots.getAllByRole("button", { name: "6,000 sq ft" })[0]);
+    expect(spots.getByText("Spread 18 lb")).toBeInTheDocument();
+  });
+
   it("says under a spot product how much of its year is used, in red once a warning comes with it", () => {
     const yearUse = (text, alert = null) => ({ text, alert, details: [] });
     show([MICROS, { ...ARENA, yearUse: yearUse("1 of 2 used this year") }, { ...ARENA, id: "c", name: "Certainty", yearUse: yearUse("2 of 2 used", "Yearly limit reached.") }]);

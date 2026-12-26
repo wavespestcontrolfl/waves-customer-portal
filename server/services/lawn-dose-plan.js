@@ -5,6 +5,7 @@
  */
 // Notes that only repeat the rate.
 const { rateSteps, STEP_WORDS } = require('../config/label-rate-steps');
+const { lineLbRate } = require('./spreader-settings');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
 // "Arena 50 WDG — chinch bugs found at the edge (count first), 6.2 g per 1,000 sq ft in 4 gal into the thatch, recheck at
@@ -27,6 +28,15 @@ function clausesOf(raw) {
   };
 }
 
+// A granule the program names with no rate of its own (Dylox for grubs) goes down at its line's pounds, else the catalog's: the rate
+// its spreader number is read at. A line with a range gets none.
+function granuleRate({ raw, product, unavailable }) {
+  if (unavailable) return null;
+  const stated = lineLbRate(raw);
+  const ratePer1000 = stated ? stated.rate : /^lbs?$/i.test(product?.rate_unit || '') && Number(product.default_rate_per_1000);
+  return ratePer1000 > 0 ? { ratePer1000, unit: 'lb', galPer1000: null } : null;
+}
+
 function rateOf({ planMix, planSpot }) {
   if (planSpot) {
     const percent = Number(String(planSpot.reference || '').match(/concentration (\d+(?:\.\d+)?)\s*%/i)?.[1]) || null;
@@ -41,7 +51,7 @@ function rateOf({ planMix, planSpot }) {
 function lawnDoseForCard(facts, line, isTankMixable) {
   if (!facts.isLawn || line.source) return {};
   const dry = !isTankMixable({ ...line.product, rate_unit: line.planMix?.rateUnit || line.product.rate_unit });
-  const rate = rateOf(line);
+  const rate = rateOf(line) || (dry ? granuleRate(line) : null);
   const slides = line.planSpot && !dry && rate?.ratePer1000 > 0;
   const { reason, conditions } = (slides && STEP_WORDS[line.product?.name]) || clausesOf(line.raw);
   const notes = (line.gateNotes || []).filter((note) => !RATE_NOTES.has(note.key));

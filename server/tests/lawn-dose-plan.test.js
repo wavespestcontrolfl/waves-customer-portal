@@ -17,6 +17,16 @@ describe('the lawn dose on a visit card', () => {
     expect(dose({ raw: 'Bag', planMix: { ...planMix, rateUnit: 'lb' } }, true)).toMatchObject({ dry: true, waterGal: null, rate: { galPer1000: null } });
   });
 
+  test('a granule with no rate in its line gets the catalog\'s pounds; a range, a held line or a spray gets none', () => {
+    const product = { name: 'Dylox 6.2 G Granular Insecticide', default_rate_per_1000: '3.0000', rate_unit: 'lb' };
+    const raw = lineFor('Oct', 'Dylox');
+    expect(dose({ raw, product }, true).rate).toEqual({ ratePer1000: 3, unit: 'lb', galPer1000: null });
+    expect(dose({ raw: 'Bait \u2014 2.5 lb per 1,000 sq ft', product }, true).rate.ratePer1000).toBe(2.5);
+    expect(dose({ raw: 'Bait \u2014 1 to 2 lb per 1,000 sq ft', product }, true).rate).toBeNull();
+    expect(dose({ raw, product, unavailable: { reason: 'Held' } }, true).rate).toBeNull();
+    expect(dose({ raw, product }).rate).toBeNull();
+  });
+
   test('a spot product gets its rate and what it is for, never a whole-lawn amount', () => {
     const planSpot = { ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, reference: 'Label rate 0.147 oz per 1,000 sq ft' };
     const arena = dose({ raw: lineFor('Apr', 'Arena 50 WDG'), planMix: null, planSpot });

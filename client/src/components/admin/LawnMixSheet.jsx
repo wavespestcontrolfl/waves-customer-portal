@@ -28,7 +28,7 @@ function SpreadRow({ product }) {
   return (
     <Row>
       <ProductName product={product} amount={product.planned && `Spread ${amountText(product.planned)}`} />
-      {product.spreader?.text && <div style={MUTED}>{product.spreader.text}</div>}
+      {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
       {!product.planned && <div role="alert" style={RED}>No amount planned. Check the warnings above.</div>}
       <Notes products={[product]} />
     </Row>
@@ -96,7 +96,31 @@ const atStep = (product, step) => {
 // The slider starts at the program's own rate for the mix's first product: medium for the Celsius mix (owner 2026-12-26).
 const startStep = (lead) => Math.max(0, (lead?.lawnDose.rateSteps || []).findIndex(({ ratePer1000 }) => ratePer1000 === lead.lawnDose.rate?.ratePer1000));
 
-function SpotMix({ mix, gallons, when }) {
+const SPREAD_AREAS = [500, 1000];
+const inPounds = ({ dry, rate }) => dry && /^lbs?$/i.test(rate?.unit || "") && rate.ratePer1000 > 0;
+
+const dialText = ({ setting, basis, text }) => (setting ? `Dial ${setting}${/tested/.test(basis) ? "" : ". Weigh test at first use."}` : text);
+// A granule goes by the area it is spread on, never by a tank.
+function SpreadMix({ product, lawnSqft, when }) {
+  const areas = [...SPREAD_AREAS, lawnSqft].filter(Boolean);
+  const [area, setArea] = useState(areas[1]);
+  const { rate, required } = product.lawnDose;
+  return (
+    <div>
+      {when && <div style={MUTED}>{when}</div>}
+      <TankPicker label="Area" unit="sq ft" tanks={areas} gallons={area} onPick={setArea} />
+      <ProductName product={product} amount={`Spread ${amountText({ amount: (rate.ratePer1000 * area) / 1000, unit: "lb" })}`} />
+      {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
+      <Used product={product} />
+      {[product.amountNote, ...required].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Instructions {...instructionsOf([product])} />
+    </div>
+  );
+}
+
+const SpotMix = ({ lawnSqft, ...spot }) => (spot.mix.length === 1 && inPounds(spot.mix[0].lawnDose) ? <SpreadMix product={spot.mix[0]} lawnSqft={lawnSqft} when={spot.when} /> : <TankMix {...spot} />);
+
+function TankMix({ mix, gallons, when }) {
   const lead = mix.find(({ lawnDose }) => lawnDose.rateSteps);
   const steps = lead?.lawnDose.rateSteps;
   const [step, setStep] = useState(() => startStep(lead));
@@ -121,7 +145,7 @@ function SpotMix({ mix, gallons, when }) {
 }
 
 // `byName`: the problems as a list of names. Else the mixes stay open (the spray a one-time weed visit was booked for).
-function SpotSection({ title, aside, note, mixes, others = [], protocol, byName = false }) {
+function SpotSection({ title, aside, note, mixes, others = [], protocol, lawnSqft, byName = false }) {
   const [gallons, setGallons] = useState(SPOT_TANKS[1]);
   const byTank = mixes.flat().some(({ lawnDose }) => spotText(lawnDose, 1) !== spotText(lawnDose, 4));
   if (!mixes.length && !others.length) return null;
@@ -130,10 +154,10 @@ function SpotSection({ title, aside, note, mixes, others = [], protocol, byName 
       {byName
         ? byProblem(mixes).map(({ problem, mixes: list }) => (
           <ProblemRow key={problem} problem={problem}>
-            {list.map((mix) => <SpotMix key={mix[0].id} mix={mix} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
+            {list.map((mix) => <SpotMix key={mix[0].id} lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
           </ProblemRow>
         ))
-        : mixes.map((mix) => <Row key={mix[0].id}><SpotMix mix={mix} gallons={gallons} when={mix[0].lawnDose.reason} /></Row>)}
+        : mixes.map((mix) => <Row key={mix[0].id}><SpotMix lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={mix[0].lawnDose.reason} /></Row>)}
       {others.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} gallons={gallons} />)}
       {note && <Row>{note}</Row>}
     </Section>
@@ -162,7 +186,7 @@ function sortProducts({ products, lawnGrass }) {
 /** The lawn's own mixes for what a photo showed, or null. */
 export function LawnFor({ card, names }) {
   const found = forFindings(byProblem(spotMixes(sortProducts(card).spots)), names);
-  return found.length ? found.map(({ problem, mixes }) => <SpotSection key={problem} title={`Use for ${problem.toLowerCase()}`} mixes={mixes} />) : null;
+  return found.length ? found.map(({ problem, mixes }) => <SpotSection key={problem} title={`Use for ${problem.toLowerCase()}`} lawnSqft={card.lawnGrass?.lawnSqft} mixes={mixes} />) : null;
 }
 
 // A one-time weed visit's own spray leads the sheet (owner 2026-12-26); the rest stay "only if you see it".
@@ -177,7 +201,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (
         <>
-          <SpotSection title={card.treatmentSheet?.title} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} />
+          <SpotSection title={card.treatmentSheet?.title} lawnSqft={card.lawnGrass?.lawnSqft} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} />
           {spread.length > 0 && (
             <Section title="Spread" aside={spread[0].lawnDose.sqft && `${Math.round(spread[0].lawnDose.sqft).toLocaleString("en-US")} sq ft`}>
               {spread.map((product) => <SpreadRow key={product.id} product={product} />)}
@@ -198,7 +222,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
               {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
             </Section>
           )}
-          <SpotSection byName title="Only if you see it" mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
+          <SpotSection byName title="Only if you see it" lawnSqft={card.lawnGrass?.lawnSqft} mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}

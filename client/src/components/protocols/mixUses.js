@@ -44,6 +44,16 @@ export const hasRate = (use) => !use.chart && (sizeOf(use) !== "" || use.default
 /** A number with its unit: 1 block, not 1 blocks. */
 export const counted = (number, unit) => `${number} ${Number(number) === 1 ? unit.replace(/s$/, "") : unit}`;
 
+const ACRE = 43560;
+/** A pest's rate per gallon, moved to stay inside the label's amount per acre once the area it covers is known. In mL. */
+export function acreMix({ defaultRate, perAcre }, gallons, covers) {
+  if (!(Number(gallons) > 0)) return {};
+  const label = defaultRate * Number(gallons);
+  const acres = Number(covers) / ACRE;
+  const amount = acres > 0 ? Math.min(Math.max(label, perAcre.min * acres), perAcre.max * acres) : label;
+  return { formatted: `${Math.round(amount * 100) / 100} mL` };
+}
+
 /** The amount, once every number it needs is there. */
 export function mixOf({ product, use, rate, carrier, sizes }) {
   const size = sizeOf(use);
@@ -57,7 +67,7 @@ export function mixOf({ product, use, rate, carrier, sizes }) {
 /** The label's limits for a rate, and what is wrong with this one. */
 export function rateLimits({ rateMin, rateMax }, rate) {
   if (!(rateMax > 0)) return {};
-  const help = `Label ${rateMin > 0 && rateMin !== rateMax ? `${rateMin} to ` : ""}${rateMax}`;
+  const help = rateMin !== rateMax && `Label ${rateMin > 0 ? `${rateMin} to ` : ""}${rateMax}`; // a fixed rate is said once
   if (rate > rateMax + 1e-6) return { help, error: "Above the label" };
   return { help, error: rate > 0 && rate < rateMin - 1e-6 && "Below the label" };
 }

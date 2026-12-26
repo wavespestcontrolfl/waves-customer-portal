@@ -6,12 +6,12 @@ import useSavedAnswer from "../../hooks/useSavedAnswer";
 import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
-import { ActionFeedback, Button, Input, Select } from "../ui";
+import { ActionFeedback, Button, Input, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
 import MixWith from "./MixWith";
 import { ProductLinks } from "./ServiceSopSheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
-import { byWater, counted, dialFor, firstUse, fits, hasRate, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+import { byWater, counted, dialFor, firstUse, fits, hasRate, acreMix, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
 import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
@@ -50,17 +50,33 @@ function RateRow({ use, rate, carrier, onRate, onCarrier }) {
   );
 }
 
-// The dial for this rate, or why there is none and the rates that have one.
-function Dial({ spreader, rate }) {
+// The dial number for this rate and how to check it. A rate with no number is weighed.
+function DialRows({ spreader, rate }) {
+  const [open, setOpen] = useState("");
   const hit = dialFor(spreader.rows, rate);
-  return (
-    <RowCard title={`${spreader.spreader} spreader`}>
-      {!hit && <OpenRow name={noDial(spreader) || "No dial number at this rate. Weigh test."} />}
-      {(hit ? [hit] : spreader.rows).map((row) => (
-        <OpenRow key={row.lbPer1000} name={`${row.lbPer1000} lb per 1,000 sq ft`} note={[row.basisLabel, row.note].filter(Boolean).join(". ")} value={row.settingLabel} />
-      ))}
-    </RowCard>
-  );
+  const more = (name, text) => text && <OpenRow name={name} expanded={open === name} onOpen={() => setOpen(open === name ? "" : name)}><p className="m-0 px-4 pb-4">{text}</p></OpenRow>;
+  return <>
+    <OpenRow name="Dial" note={!hit && noDial(spreader)} value={hit ? hit.settingLabel.replace("#", "") : "Weigh test"} />
+    {more("Weigh test", [hit?.note, spreader.firstUseRule].filter(Boolean).join(" "))}
+    {more("Hand spreader", spreader.handheldRule)}
+  </>;
+}
+
+const RIG_GAL = 110;
+const WAYS = { spots: "Spots", lawn: "Whole lawn" };
+// A lawn spray goes on spots, by the backpack, or on the whole lawn, by its size (owner 2026-12-26).
+const WayPicker = ({ way, onPick }) => (
+  <div role="group" aria-label="Where" className="grid grid-cols-2 gap-2">
+    {Object.entries(WAYS).map(([key, name]) => <Button key={key} variant="secondary" className={cn(key === way && "border-[var(--waves-ocean)] bg-[var(--waves-ice)]")} aria-pressed={key === way} onClick={() => onPick(key)}>{name}</Button>)}
+  </div>
+);
+// The water for the whole lawn, in equal fills of the rig.
+function lawnWater(sqft, carrier) {
+  const water = (Number(sqft) / 1000) * Number(carrier);
+  if (!(water > 0)) return null;
+  const fills = Math.ceil(water / RIG_GAL);
+  const gallons = Math.max(0.1, Math.round((water / fills) * 10) / 10);
+  return { gallons, text: `${gallons} gal${fills > 1 ? `, ${fills} times` : ""}` };
 }
 
 const PLAIN = { "--mix-text": "inherit", "--mix-muted": "inherit" };
@@ -71,33 +87,38 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
   const [rate, setRate] = useState(String(use.defaultRate ?? ""));
   const [carrier, setCarrier] = useState(String(use.carrierGalPer1000 || 2));
   const size = sizeOf(use);
-  const mix = mixOf({ product, use, rate, carrier, sizes });
+  const either = byWater(use) && use.serviceLines?.includes("lawn");
+  const way = sizes.way || use.way || "spots";
+  const whole = either && way === "lawn";
+  const water = whole ? lawnWater(sizes.sqft, carrier) : null;
+  const mix = use.perAcre ? acreMix(use, sizes.gallons, sizes.covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
   const spreader = size === "sqft" && product.spreader;
-  const rules = spreader && !spreader.noNumber ? spreader : {};
   const step = use.steps ? nearestStep(use.steps, Number(rate)) : -1;
   const slide = (to) => { setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
   return <>
-    <Size size={size} sizes={sizes} onSizes={onSizes} />
+    {either && <WayPicker way={way} onPick={(way) => onSizes({ way })} />}
+    <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />
+    {use.perAcre && <NumberField label="Area covered (sq ft)" value={sizes.covers} onChange={(covers) => onSizes({ covers })} />}
     {use.steps && <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
       {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
     </div>}
-    <RowCard title={size === "gallons" ? "Add to tank" : "Use"}>
+    <RowCard title={(size === "gallons" && "Add to tank") || (size === "sqft" ? "Spread" : "Use")}>
+      {water && <OpenRow name="Water" value={water.text} />}
       <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
         value={<output>{mix.formatted}</output>} />
+      {spreader && <DialRows spreader={spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
-      {hasRate(use) && <RateRow use={use} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
-      {mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
+      {use.rateText && <OpenRow name="Rate" value={use.rateText} />}
+      {!use.rateText && hasRate(use) && <RateRow use={use} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
+      {!whole && mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
       <OpenRow name={<ProductLinks product={product} />} />
     </RowCard>
-    {spreader && <Dial spreader={spreader} rate={Number(rate)} />}
     <SheetRows title="Safety" lines={[
       ...cautions(product),
       product.labelVerified === false && "Label not verified. Check the rate on the container before mixing.",
       !fits(use, lines) && "This rate is for another service.",
       use.note,
-      rules.firstUseRule,
-      rules.handheldRule,
     ]} />
   </>;
 }
@@ -164,11 +185,11 @@ function useMix(asked, visit) {
   return { products: products.data, rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
-/** `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines: asked = [], visit, layer, onClose }) {
+/** `lawnSqft`: the visit's own lawn. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, onClose }) {
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
-  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", sqft: "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
+  const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", covers: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
   const product = products?.find(({ id }) => id === productId);
   return (
     <InfoSheet title="Mix" layer={layer} onClose={onClose}>

@@ -75,30 +75,54 @@ function rateSteps(name, raw) {
   return between(Number(range[1]), Number(range[2]));
 }
 
+const near = (a, b) => Math.abs(a - b) < 1e-4;
+const GRAMS = 28.3495;
+// A small weight keeps its second decimal: 1.06 g is not 1.1 g in a full tank.
+const inGrams = (ounces) => { const each = ounces * GRAMS >= 5 ? 10 : 100; return Math.round(ounces * GRAMS * each) / each; };
+
+// In the program with a range in its own line, and no rate of its own in the catalog.
+const PROGRAM_ONLY = { 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide': between(0.37, 0.73).map((step, i) => (i === 1 ? { ...step, start: true } : step)), // the program's 0.5 is nearest medium
+  'Dismiss 64 oz': between(0.18, 0.275), 'Acelepryn Insecticide': between(0.046, 0.092), Velista: between(0.3, 0.7) };
+const DRY = /WDG|WG|^Velista$|(?<!Liquid )Herbicide$/;
+function programUse(name) {
+  const steps = LABEL_RATE_STEPS[name] || PROGRAM_ONLY[name];
+  if (!steps) return [];
+  const high = steps[steps.length - 1].ratePer1000;
+  return [{ site: 'lawn_program', siteLabel: 'Lawn', serviceLines: ['lawn'], ...(/Pre-Emergent/.test(name) && { way: 'lawn' }), basis: 'per_1000', unit: DRY.test(name) ? 'oz' : 'fl oz', rateMin: steps[0].ratePer1000, defaultRate: (steps.find((step) => step.start) || steps[0]).ratePer1000, rateMax: high, carrierGalPer1000: 2 }];
+}
+
 // Antapex's label rates by target, in grams per gallon (owner 2026-12-26). It comes with a cup marked at 10, 20 and 30 g, so a target
 // shows only the marks its rate allows: ants are locked at 10 g, and bed bugs at the program's 20 g.
 const CUP_MARKS = [{ label: 'Low', rate: 10 }, { label: 'Medium', rate: 20 }, { label: 'High', rate: 30 }];
 const target = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['pest'], basis: 'per_gallon', unit: 'g', rateMin: low, defaultRate: low, rateMax: high,
   ...(high > low && { steps: CUP_MARKS.filter(({ rate }) => rate >= low && rate <= high) }) });
+// Dylox 6.2 G (EPA 432-1308), pounds per 1,000 sq ft (owner 2026-12-26). The visit's program keeps it to grubs, mole crickets and chinch bugs.
+const onLawn = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'lb', rateMin: low, defaultRate: low, rateMax: high,
+  ...(high > low && { steps: between(low, high).map(({ label, ratePer1000 }) => ({ label, rate: ratePer1000 })) }) });
+// Recognition, weighed in grams, in 2 gal per 1,000 sq ft: 0.03 to 0.045 oz, and the high rate only for the label's Group B weeds.
+const recognition = (site, siteLabel, steps) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, note: 'Add nonionic surfactant, 0.25%.',
+  rateMin: steps[0].rate, defaultRate: steps[0].rate, rateMax: steps[steps.length - 1].rate, ...(steps.length > 1 && { steps }) });
+const RECOGNITION = between(0.03, 0.045).map(({ label, ratePer1000 }) => ({ label, rate: inGrams(ratePer1000) }));
+// Abamectin 0.15 EC, ornamentals only: 4 or 8 fl oz per 100 gallons by pest, and always 8 to 16 fl oz per acre, so the area covered sets the amount (no slider).
+const ML = 29.5735;
+const abamectin = (site, siteLabel, per100) => ({ site, siteLabel, serviceLines: ['tree_shrub'], basis: 'per_gallon', unit: 'mL', defaultRate: (per100 / 100) * ML, rateText: `${per100} fl oz per 100 gal`,
+  perAcre: { min: 8 * ML, max: 16 * ML }, note: 'Not for lawns.' });
 const TARGET_USES = {
+  'Recognition Post Emergent Herbicide': [
+    recognition('weeds', 'Other weeds on the label', RECOGNITION), recognition('group_b', 'Purple nutsedge, torpedograss, buttonweed seedlings', RECOGNITION.slice(2)),
+  ],
+  'Quali-Pro Abamectin 0.15 EC': [
+    abamectin('mites', 'Mites', 4), abamectin('leafminers', 'Leafminers', 8), abamectin('sucking', 'Aphids, thrips, whiteflies', 8),
+  ],
+  'Dylox 6.2 G Granular Insecticide': [
+    onLawn('chinch_bugs', 'Chinch bugs', 3), onLawn('grubs', 'White grubs', 3), onLawn('mole_crickets', 'Mole crickets', 3), onLawn('billbugs', 'Billbug larvae', 3),
+    onLawn('webworms', 'Sod webworms', 2, 3), onLawn('armyworms', 'Armyworms', 2, 3), onLawn('cutworms', 'Cutworms', 2, 3),
+  ],
   'Atticus Antapex WSG': [
     target('ants', 'Ants (not Pharaoh ants)', 10), target('carpenter_ants', 'Carpenter ants', 10, 20), target('roaches', 'German and American roaches, inside', 10, 30),
     target('fleas', 'Fleas', 10), target('spiders', 'Spiders (not brown recluse)', 30), target('wasps', 'Paper wasps and yellowjackets', 30), target('bed_bugs', 'Bed bugs', 20),
   ],
 };
-const near = (a, b) => Math.abs(a - b) < 1e-4;
-const GRAMS = 28.3495;
-const inGrams = (ounces) => (ounces * GRAMS >= 1 ? Math.round(ounces * GRAMS * 10) / 10 : Math.round(ounces * GRAMS * 100) / 100);
-
-// In the program with a range in its own line, and no rate of its own in the catalog.
-const PROGRAM_ONLY = { 'Dismiss 64 oz': between(0.18, 0.275), 'Acelepryn Insecticide': between(0.046, 0.092), Velista: between(0.3, 0.7) };
-const DRY = /WDG|WG|Herbicide$|^Velista$/;
-function programUse(name) {
-  const steps = LABEL_RATE_STEPS[name] || PROGRAM_ONLY[name];
-  if (!steps) return [];
-  const high = steps[steps.length - 1].ratePer1000;
-  return [{ site: 'lawn_program', siteLabel: 'Lawn', serviceLines: ['lawn'], basis: 'per_1000', unit: DRY.test(name) ? 'oz' : 'fl oz', rateMin: steps[0].ratePer1000, defaultRate: (steps.find((step) => step.start) || steps[0]).ratePer1000, rateMax: high, carrierGalPer1000: 2 }];
-}
 
 // The rate steps of one of the calculator's uses: the label's named ones above, else its own range with the house rate as medium.
 function stepsOfUse(name, use, only) {
