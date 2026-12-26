@@ -86,6 +86,14 @@ export const GLASS_COPY = {
   // (glassPestHighlights), so there the line is ctaMicroShort.
   ctaMicro: 'Cancel online anytime · Unlimited free callbacks · 90-day money-back guarantee',
   ctaMicroShort: 'Cancel online anytime',
+  ctaBook: 'Book my first visit',
+  askTitle: 'Still deciding? Ask anything — instant answers',
+  askExcerpt: 'Ask about pricing, treatments, scheduling, pets, kids, or what happens after approval — straight answers in seconds.',
+  appTitle: 'Stop waiting around for service windows — watch your tech drive to your door, live',
+  appExcerpt: 'Where’s the tech? Check your phone. What did we treat? Check your phone. Live GPS, photo reports, alerts you control.',
+  appHouseholdLine: 'One login for the whole household — everyone in the loop, nobody playing messenger.',
+  reviewsTitle: 'See why your neighbors switched to Waves',
+  reviewsExcerpt: 'Real Google reviews — unedited, unfiltered, from people whose backyards look like yours.',
   textButton: 'Text us — fast answers',
   setupWaivedNote: 'Pay the year up front and we waive it.',
   // Title must hold for ANY plan size (owner 2026-07-10: "both services"
