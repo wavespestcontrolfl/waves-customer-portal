@@ -16,6 +16,7 @@ const { sequencePrepUrl, shortPrepEmail } = require('../services/prep-email');
 const { sendTemplate } = require('../services/email-template-library');
 const sendgrid = require('../services/sendgrid-mail');
 const migration = require('../models/migrations/20261226100000_one_prep_email_per_pest');
+const liveCopy = require('../models/migrations/20261226193000_prep_email_button_live_copy');
 
 (SKIP ? describe.skip : describe)('one prep email per pest', () => {
   const PREP_URL = 'https://portal.wavespestcontrol.com/prep/tok-1';
@@ -64,6 +65,28 @@ const migration = require('../models/migrations/20261226100000_one_prep_email_pe
       await migration.up(trx);
       expect(await step(key)).toMatchObject({ html_body: now.html_body, text_body: now.text_body });
     }
+  });
+
+  test('the live copy, with its 14 px last line, gets the same text; one edited since is left alone', async () => {
+    const KEYS = ['bed_bug', 'cockroach', 'flea'];
+    const approved = {};
+    for (const key of KEYS) approved[key] = await step(key);
+    const setLive = async (extra) => {
+      await migration.down(trx);
+      for (const key of KEYS) {
+        const { id, html_body } = await step(key);
+        await trx('automation_steps').where({ id }).update({ html_body: `${html_body.replace('font-size:12px;', 'font-size:14px;')}${extra}` });
+      }
+    };
+    await setLive('');
+    await migration.up(trx);
+    expect((await step('flea')).html_body).not.toContain('{{prep_button}}');
+    await liveCopy.up(trx);
+    for (const key of KEYS) expect(await step(key)).toMatchObject({ html_body: approved[key].html_body, text_body: approved[key].text_body });
+    await setLive('<p>Ours.</p>');
+    const edited = await step('flea');
+    await liveCopy.up(trx);
+    expect((await step('flea')).html_body).toBe(edited.html_body);
   });
 
   test('the automated email links the next open visit of that pest, never a past, cancelled or other one, or a page that will not open', async () => {
