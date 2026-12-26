@@ -12,24 +12,27 @@ function stripIcon(issues) {
 }
 
 // Two or more products with a caution scroll past in the Day ticker's own loop (owner 2026-12-26). It stops while pressed or
-// hovered, and is a swipe under prefers-reduced-motion. Words they all share stay still below; else each carries its own.
+// hovered, and is a swipe under prefers-reduced-motion. Words they all share follow the last name in the same type (owner
+// 2026-12-26); else each carries its own.
 function ScrollingProducts({ several, words }) {
   const shared = several.every((item) => item.words === words);
-  const group = several.map((item) => (
-    <span key={item.product} className="shrink-0 whitespace-nowrap">
-      <span className="phone-gauge-title block">{fieldName(item.product)}</span>
-      {!shared && <span className="block text-14 text-alert-fg">{item.words}</span>}
-    </span>
-  ));
-  return <>
+  const group = <>
+    {several.map((item) => (
+      <span key={item.product} className="shrink-0 whitespace-nowrap">
+        <span className="phone-gauge-title block">{fieldName(item.product)}</span>
+        {!shared && <span className="block text-14 text-alert-fg">{item.words}</span>}
+      </span>
+    ))}
+    {shared && <span className="phone-gauge-title shrink-0 whitespace-nowrap">{words}</span>}
+  </>;
+  return (
     <span className="schedule-status-ticker block" data-testid="caution-products">
-      <span className="schedule-status-ticker__track" style={{ '--ticker-duration': `${several.length * (shared ? 5 : 8)}s` }}>
+      <span className="schedule-status-ticker__track" style={{ '--ticker-duration': `${shared ? several.length * 5 + 10 : several.length * 8}s` }}>
         <span className="schedule-status-ticker__group">{group}</span>
         <span className="schedule-status-ticker__group schedule-status-ticker__clone" aria-hidden="true">{group}</span>
       </span>
     </span>
-    {shared && <span className="block text-14 text-alert-fg">{words}</span>}
-  </>;
+  );
 }
 
 // The weather's own sentence, in the shape of a low product's row: the short name, then small red words.

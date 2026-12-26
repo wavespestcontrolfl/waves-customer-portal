@@ -50,12 +50,13 @@ describe('dispatch readiness', () => {
     expect(button.querySelector('svg').getAttribute('class')).toContain('cloud-rain');
   });
 
-  it('scrolls every product with a caution, words they share still and differing words beside each name', () => {
+  it('scrolls every product with a caution, words they share after the last name and differing words under each name', () => {
     const issue = (own) => ({ kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG, Blindside Herbicide', product: 'Celsius WG', words: 'Over 10.',
       several: [{ product: 'Celsius WG', words: 'Over 10.' }, { product: 'Blindside Herbicide', words: own }] });
     const open = vi.fn();
     const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} />);
-    expect(screen.getByTestId('caution-products').textContent).toBe('CelsiusBlindside'.repeat(2));
+    expect(screen.getByTestId('caution-products').textContent).toBe('CelsiusBlindsideOver 10.'.repeat(2));
+    expect(screen.getAllByText('Over 10.')[0].className).toContain('phone-gauge-title');
     fireEvent.click(screen.getByRole('button', { name: /Celsius.*Blindside.*Over 10\./ }));
     expect(open).toHaveBeenCalledOnce();
     rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 15.')] }} onOpen={open} />);
