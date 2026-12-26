@@ -7016,7 +7016,7 @@ function CardCorner({ right, children }) {
 }
 
 // `corner`: a control for the open card's top right corner, beside `right`; `cornerShut` keeps it there on a closed card too.
-function JobCardCollapsible({ title, right = null, corner = null, cornerShut = false, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
+function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, defaultOpen = false, children, D, domId }) {
   const [open, setOpen] = useState(defaultOpen);
   const cornered = (open || cornerShut) && corner;
   const header = (
