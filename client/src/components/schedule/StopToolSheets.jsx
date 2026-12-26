@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Screens of the stop's More menu: visual notes, recap clips and the switch that offers treatment today.
+// Screens of the stop's More menu: visual notes, recap clips, the switch that offers treatment today and the no-show report.
 import { useState } from 'react';
 import { ActionFeedback, Button, Sheet, SheetBody, SheetHeader, Switch, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -61,6 +61,36 @@ export function TreatTodaySheet({ service, onChanged, onClose }) {
   return (
     <ToolSheet label="Treat today" service={service} busy={busy} onClose={onClose}>
       <Switch id="treat-today" label="Offer treatment today" checked={on} disabled={busy} onChange={change} />
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+    </ToolSheet>
+  );
+}
+
+// Tells the office that nobody was home. The visit, the card on file and the customer are untouched.
+export function NoShowSheet({ service, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [told, setTold] = useState(false);
+  const [error, setError] = useState('');
+  const tell = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await adminFetch(`/admin/schedule/${encodeURIComponent(service.id)}/no-show-report`, { method: 'POST' });
+      setTold(true);
+    } catch (err) {
+      setError(err.message || 'That did not reach the office. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ToolSheet label="No-show" service={service} busy={busy} onClose={onClose}>
+      {told ? <ActionFeedback>The office knows. They decide what happens next.</ActionFeedback> : (
+        <>
+          <p className="m-0 mb-4 text-16 text-ink-primary">Nobody home? The customer is not told or charged.</p>
+          <Button variant="primary" className="w-full !min-h-12" loading={busy} disabled={busy} onClick={tell}>Tell the office</Button>
+        </>
+      )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
     </ToolSheet>
   );
