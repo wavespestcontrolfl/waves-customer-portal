@@ -205,7 +205,6 @@ export default function CustomerEstimatesPanel({
           type="button"
           variant="ghost"
           onClick={onClose}
-          aria-label="Back to estimates"
           className="-ml-1 gap-1 px-2"
         >
           {" "}
