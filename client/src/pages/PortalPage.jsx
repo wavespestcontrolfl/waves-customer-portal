@@ -83,6 +83,8 @@ import ProgramGuideAction from '../components/portal/ProgramGuideAction';
 import { PortalHeading } from '../components/portal/PortalHeading';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
+import { CALENDAR_STATUS, CalendarDot, CalendarKey, PlanFacts, calendarState, planServicesLine } from '../components/portal/PlanParts';
+import { WeedTreatments } from '../components/portal/WeedTreatments';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
 import { scrollBehavior } from '../lib/scrollMotion';
 
@@ -466,15 +468,15 @@ function PendingBankVerifyAction({ card, verifyUrl, onResume }) {
   );
 }
 
-function resolvePlanBillingSummary({ activeTierName, annualPrepay, annualPrepayLabel, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate }) {
-  if (!activeTierName) return { label: 'No active plan', value: '—', sub: 'No WaveGuard plan on file' };
+function resolvePlanBillingSummary({ activeTierName, annualPrepay, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate }) {
+  if (!activeTierName) return null;
   if (annualPrepay) {
-    return { label: annualPrepayLabel || 'Active plan', value: annualPrepay.status === 'payment_pending' ? 'Pending' : 'Prepaid', sub: annualPrepayLine };
+    return { label: 'Billing', value: annualPrepayStatusLabel(annualPrepay), sub: annualPrepayLine };
   }
-  if (billingMode === 'per_application') return { label: 'Active plan', value: 'Per application', sub: 'Charged per application' };
+  if (billingMode === 'per_application') return { label: 'Billing', value: 'After each application' };
   const perVisit = billingMode === 'per_visit' || billingMode === 'one_time' || (billingMode === null && resolvedNonMonthly);
-  if (perVisit) return { label: 'Active plan', value: 'Per visit', sub: 'Billed per completed visit' };
-  return { label: 'Active plan', value: formatPortalMoney(monthlyRate), sub: 'per month' };
+  if (perVisit) return { label: 'Billing', value: 'After each visit' };
+  return { label: 'Billing', value: `${formatPortalMoney(monthlyRate)} per month` };
 }
 
 function useTrackerPolling(trackerPhase, fetchTracker) {
@@ -11111,8 +11113,8 @@ function PricingActionButton({ onClick, busy, disabled = false, label, busyLabel
 // delivery_in_flight, a quote staff are sending this customer right now (codex pre-push P1).
 const PLAN_START_REQUEST_CODES = ['pricing_unavailable', 'not_eligible', 'offer_changed'];
 
-function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secondaryButton, onExploreTiers }) {
-  const [prompt, setPrompt] = useState("I'm interested in adding lawn care");
+function WavesAiPricingPanel({ compact, card, primaryButton, secondaryButton, onExploreTiers }) {
+  const [prompt, setPrompt] = useState('');
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(false);
@@ -11286,11 +11288,7 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
     <section data-glass="card" style={{ ...card, padding: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="sparkles" size={14} strokeWidth={2} />WAVES AI</div>
-          <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>Property-aware pricing</div>
-          <div style={{ marginTop: 4, color: '#475569', fontSize: 14, lineHeight: 1.5 }}>
-            Pricing is calculated from this property profile and your current Waves services.
-          </div>
+          <PortalHeading>Add a service</PortalHeading>
         </div>
         {result?.currentServices?.length ? (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -11319,28 +11317,28 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
         style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'minmax(0, 1fr) auto', gap: 10, marginTop: 16 }}
       >
         <div style={{ position: 'relative' }}>
-          <Icon name="sparkles" size={16} strokeWidth={2} style={{ position: 'absolute', left: 12, top: 13, color: B.wavesBlue }} />
           <input
             id="portal-waves-ai-pricing"
+            aria-label="What would you like to add?"
             name="wavesAiPricing"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="I'm interested in adding lawn care"
+            placeholder="What would you like to add?"
             className="waves-focus-ring"
             style={{
               width: '100%',
               minHeight: 44,
               borderRadius: 8,
               border: '1px solid #D8D0C0',
-              padding: '10px 12px 10px 38px',
-              fontSize: 14,
+              padding: '10px 12px',
+              fontSize: 16,
               color: B.glassNavy,
               fontFamily: FONTS.body,
               boxSizing: 'border-box',
             }}
           />
         </div>
-        <button type="submit" disabled={loading} data-glass-accent="" data-glass-size="primary" style={{
+        <button type="submit" disabled={loading || !prompt.trim()} data-glass-accent="" data-glass-size="primary" style={{
           ...primaryButton,
           display: 'inline-flex',
           alignItems: 'center',
@@ -11349,7 +11347,7 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
           opacity: loading ? 0.65 : 1,
           cursor: loading ? 'wait' : 'pointer',
         }}>
-          {loading ? 'Pricing...' : 'Get Pricing'}
+          {loading ? 'Pricing...' : 'Get price'}
         </button>
       </form>
 
@@ -11369,16 +11367,13 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
           </button>
         ))}
       </div>
-      {onExploreTiers && (
-        <button
-          type="button"
-          onClick={onExploreTiers}
-          data-glass-accent=""
-          style={{ ...secondaryButton, width: '100%', marginTop: 10, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, position: 'relative' }}
-        >
-          Explore WaveGuard tiers
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onExploreTiers}
+        style={{ border: 'none', background: 'none', padding: 0, marginTop: 6, minHeight: 44, color: B.glassNavy, fontFamily: FONTS.body, fontSize: 14, fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}
+      >
+        Compare WaveGuard plans
+      </button>
 
       {error && (
         <div style={{ marginTop: 14 }}>
@@ -11412,7 +11407,7 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
           {options.length > 0 && (
             <>
               <label style={{ display: 'grid', gap: 6 }}>
-                <span style={{ fontSize: 14, color: '#475569', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>Pricing option</span>
+                <span style={{ fontSize: 14, color: '#475569', fontWeight: 700}}>Pricing option</span>
                 <select
                   value={selected?.id || ''}
                   onChange={(e) => {
@@ -11476,7 +11471,7 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
                       selected.waveguardTier ? { label: 'Tier', value: selected.waveguardTier } : null,
                     ].filter(Boolean).slice(0, 3).map((item) => (
                       <div key={item.label} style={{ padding: 10, borderRadius: 8, background: GLASS_SUBTLE, border: '1px solid rgba(255,255,255,0.65)' }}>
-                        <div style={{ color: '#475569', fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>{item.label}</div>
+                        <div style={{ color: '#475569', fontSize: 14, fontWeight: 700}}>{item.label}</div>
                         <div style={{ marginTop: 4, color: B.glassNavy, fontSize: 15, fontWeight: 700 }}>{item.value}</div>
                       </div>
                     ))}
@@ -11512,7 +11507,7 @@ function WavesAiPricingPanel({ compact, card, sectionTitle, primaryButton, secon
           )}
 
           {options.length === 0 && result && (
-            <button data-glass-accent="" type="button" onClick={submitRequest} disabled={requesting || requested || loading} style={{
+            <button type="button" onClick={submitRequest} disabled={requesting || requested || loading} style={{
               ...secondaryButton,
               width: compact ? '100%' : 'fit-content',
               display: 'inline-flex',
@@ -11636,7 +11631,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start' }}>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
+            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, fontWeight: 700}}>
               WaveGuard tiers
             </div>
             <div style={{ marginTop: 5, color: B.glassNavy, fontSize: compact ? 22 : 26, fontWeight: 700, lineHeight: 1.15 }}>
@@ -11659,7 +11654,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div>
-              <div style={{ color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>Current plan</div>
+              <div style={{ color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 700}}>Current plan</div>
               <div style={{ marginTop: 4, color: B.glassNavy, fontSize: 18, fontWeight: 700 }}>WaveGuard {currentTier}</div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: compact ? 'flex-start' : 'flex-end' }}>
@@ -11713,7 +11708,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
               >
                 <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: narrowGrid ? 'wrap' : 'nowrap' }}>
                   <span style={{ fontSize: 16, color: B.glassNavy, fontWeight: 700 }}>WaveGuard {tierName}</span>
-                  {isCurrent && <span style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>Current</span>}
+                  {isCurrent && <span style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700}}>Current</span>}
                 </span>
                 <span style={{ display: 'block', marginTop: 6, color: disc > 0 ? B.glassNavy : PORTAL_SHELL.muted, fontSize: 14, fontWeight: 700 }}>
                   {disc > 0 ? `${Math.round(disc * 100)}% bundle discount` : 'Base plan'}
@@ -11767,7 +11762,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
                 {loading ? 'Pricing...' : 'Check My Price'}
               </button>
             ) : (
-              <button data-glass-accent="" type="button" onClick={submitRequest} disabled={requesting || requested} style={{
+              <button type="button" onClick={submitRequest} disabled={requesting || requested} style={{
                 ...secondaryButton,
                 minHeight: 44,
                 fontSize: 16,
@@ -11801,7 +11796,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
               {options.length > 0 ? (
                 <>
                   <label style={{ display: 'grid', gap: 6 }}>
-                    <span style={{ fontSize: 14, color: PORTAL_SHELL.muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>Pricing option</span>
+                    <span style={{ fontSize: 14, color: PORTAL_SHELL.muted, fontWeight: 700}}>Pricing option</span>
                     <select
                       value={selected?.id || ''}
                       onChange={(e) => {
@@ -11852,7 +11847,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
                           selected.waveguardTier ? { label: 'Tier', value: selected.waveguardTier } : null,
                         ].filter(Boolean).map(item => (
                           <div key={item.label} style={{ padding: 10, borderRadius: 8, background: GLASS_SUBTLE, border: '1px solid rgba(255,255,255,0.65)' }}>
-                            <div style={{ color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>{item.label}</div>
+                            <div style={{ color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 700}}>{item.label}</div>
                             <div style={{ marginTop: 4, color: B.glassNavy, fontSize: 15, fontWeight: 700 }}>{item.value}</div>
                           </div>
                         ))}
@@ -11886,7 +11881,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
                   )}
                 </>
               ) : (
-                <button data-glass-accent="" type="button" onClick={submitRequest} disabled={requesting || requested} style={{
+                <button type="button" onClick={submitRequest} disabled={requesting || requested} style={{
                   ...secondaryButton,
                   width: compact ? '100%' : 'fit-content',
                   minHeight: 44,
@@ -11966,10 +11961,7 @@ function PlanStationMap({ map, onOpen = null, onImageError = null }) {
           position: 'relative',
         }}
       >
-        <span data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, marginLeft: 0, minWidth: 0 }}>
-          <Icon name="property" size={16} strokeWidth={1.9} />
-          <span>{meta.title}</span>
-        </span>
+        <span style={{ minWidth: 0 }}>{meta.title}</span>
         <Icon
           name="chevronDown"
           size={16}
@@ -12017,6 +12009,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   const [upcomingServices, setUpcomingServices] = useState([]);
   const [serviceHistory, setServiceHistory] = useState([]);
   const [showTierExplorer, setShowTierExplorer] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   // C4: /api/lawn-health is deliberately NOT a cancelled read — a null id
   // disables the hook so the default Plan tab mount doesn't 401 into the
   // API client's retry traffic for data the cancelled panel never renders
@@ -12170,9 +12163,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   const tierName = activeTierName || 'No Plan';
   const tierIdx = activeTierName ? TIER_ORDER.indexOf(activeTierName) : -1;
   const discount = activeTierName ? (TIER_DISCOUNTS[activeTierName] || 0) : 0;
-  const memberMonths = customer.memberSince
-    ? Math.max(1, Math.round((new Date() - parseDate(customer.memberSince)) / (1000 * 60 * 60 * 24 * 30)))
-    : 0;
   const tierServiceLimit = activeTierName ? (TIER_SERVICES[activeTierName] || 1) : 0;
   // Pause/Cancel are only offered when there is something to pause or cancel.
   // When the schedule payload carries the server's nothing_to_cancel verdict
@@ -12273,7 +12263,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   const includedServices = includedServiceIds
     .map(id => SERVICE_CATALOG.find(svc => svc.id === id))
     .filter(Boolean);
-  const numServices = includedServices.length;
 
   // Rodent bait stations joined WaveGuard 2026-08-29 (owner directive) —
   // bait rows flow through the normal plan-coverage detection above like
@@ -12282,16 +12271,10 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 
   const monthlyRate = customer.monthlyRate || 0;
   const annualPrepay = customer.annualPrepay || null;
-  const annualPrepayLabel = annualPrepayStatusLabel(annualPrepay);
   const annualPrepayLine = annualPrepayTermLine(annualPrepay);
-  const { label: planBillingLabel, value: planBillingValue, sub: planBillingSub } = resolvePlanBillingSummary({
-    activeTierName, annualPrepay, annualPrepayLabel, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate,
+  const planBilling = resolvePlanBillingSummary({
+    activeTierName, annualPrepay, annualPrepayLine, billingMode, resolvedNonMonthly, monthlyRate,
   });
-
-  // Build bundled services one-liner
-  const bundleSummary = includedServices.map(s => s.name.replace(/ Program| Barrier Treatment| Control/g, '').replace('Quarterly ', '')).join(' + ');
-
-  // Build plan history timeline from member data
 
   // Current month for calendar
   const now = parseDate(etDateString());
@@ -12377,7 +12360,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
     };
   };
 
-  const money = (n, digits = 2) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
   const nextDate = nextService ? parseDate(nextService.date) : null;
   const nextVisitLabel = nextService?.customerPickBy
     ? PICK_DAY_LABEL
@@ -12397,7 +12379,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const primaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: B.glassNavy,
@@ -12455,7 +12436,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       <CancelledPlanPanel
         customer={customer}
         compact={compact}
-        styles={{ card, muted, subtle, sectionTitle, primaryButton, secondaryButton }}
+        styles={{ card, muted, subtle, primaryButton, secondaryButton }}
       />
     );
   }
@@ -12469,7 +12450,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
         {planStatus === 'error' && (
           <>
             <div style={{ marginTop: 6, color: muted, fontSize: 14 }}>Your plan is still on file. This looks temporary.</div>
-            <button data-glass-accent="" type="button" onClick={loadPlan} style={{ ...secondaryButton, marginTop: 14 }}>Try again</button>
+            <button type="button" onClick={loadPlan} style={{ ...secondaryButton, marginTop: 14 }}>Try again</button>
           </>
         )}
       </section>
@@ -12479,88 +12460,24 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0 }}>
-            {/* Same hero pill as Billing & Payments (owner 08-28) — the
-                tier-tinted pill was the one hero that didn't match. */}
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
-              <Icon name="shield" size={14} strokeWidth={2} />
-              {activeTierName ? `WaveGuard ${tierName}` : 'No active WaveGuard plan'}
-            </div>
-            <h1 style={{
-              margin: '12px 0 8px',
-              color: B.glassNavy,
-              fontSize: compact ? 28 : 34,
-              lineHeight: 1.1,
-              letterSpacing: 0,
-            }}>
-              {customer.firstName ? `${customer.firstName}'s plan` : 'Your plan'}
-            </h1>
-            <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-              {/* A rodent-only customer has no WaveGuard plan but DOES have a
-                  recurring service on the schedule — "no recurring plan"
-                  would contradict the row rendered below (codex P2). */}
-              {activeTierName
-                ? `${bundleSummary || 'Recurring service'} — ${numServices} service${numServices > 1 ? 's' : ''} bundled under WaveGuard ${tierName}.`
-                : displayedServices.length
-                  ? `${displayedServices.length} recurring service${displayedServices.length > 1 ? 's' : ''} on your schedule, no WaveGuard plan yet.`
-                  : 'No recurring plan on file yet.'}
-            </div>
-          </div>
-          <div style={{
-            minWidth: compact ? '100%' : 190,
-            padding: '14px 16px',
-            borderRadius: 8,
-            background: activeTierName ? GLASS_SUBTLE : '#F8FAFC',
-            border: `1px solid ${activeTierName ? '#E7E2D7' : '#E2E8F0'}`,
-            boxSizing: 'border-box',
-          }}>
-            <div style={{ fontSize: 14, color: activeTierName ? B.glassNavy : muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
-              {planBillingLabel}
-            </div>
-            <div style={{ marginTop: 3, fontSize: 24, fontWeight: 700, color: B.glassNavy }}>
-              {planBillingValue}
-            </div>
-            <div style={{ marginTop: 2, fontSize: 14, color: muted }}>{planBillingSub}</div>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: muted, fontSize: 14, fontWeight: 600 }}>
+          <Icon name="shield" size={14} strokeWidth={2} />
+          {activeTierName ? `WaveGuard ${tierName}` : 'No active WaveGuard plan'}
         </div>
-
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(4, 1fr)',
-          gap: 10,
-          marginTop: 22,
-        }}>
-          {[
-            { label: 'Next visit', value: nextVisitLabel, sub: nextService?.serviceType || 'Schedule' },
-            // 0% is not a perk — hide the discount tile entirely at zero
-            // (eyeball 07-12 finding 6).
-            // Not "every plan service": a pre-realignment rodent bait plan
-            // keeps its snapshotted rate and never received the tier %
-            // (codex #3591 r10 P2) — the tile speaks to plan pricing; the
-            // rows below carry the label only where the % applies.
-            discount > 0 && { label: 'Bundle discount', value: `${Math.round(discount * 100)}%`, sub: 'on WaveGuard plan pricing' },
-            { label: 'Member since', value: memberSinceLabel, sub: `${memberMonths} month${memberMonths === 1 ? '' : 's'}` },
-          ].filter(Boolean).map((item, idx, arr) => (
-            <div key={item.label} style={{
-              border: '1px solid #E7E2D7',
-              borderRadius: 8,
-              background: subtle,
-              padding: 14,
-              minHeight: compact ? 0 : 74,
-              // Odd tile count on a two-column phone grid left an orphan
-              // half-width tile (owner 08-28) — the last one spans the row.
-              gridColumn: compact && arr.length % 2 === 1 && idx === arr.length - 1 ? '1 / -1' : 'auto',
-            }}>
-              <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{item.label}</div>
-              <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 18, fontWeight: 700, lineHeight: 1.1 }}>{item.value}</div>
-              <div style={{ marginTop: 3, color: muted, fontSize: 14 }}>{item.sub}</div>
-            </div>
-          ))}
-        </div>
+        <h1 style={{ margin: '6px 0 0', color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>
+          {customer.firstName ? `${customer.firstName}'s plan` : 'Your plan'}
+        </h1>
+        {displayedServices.length > 0 && (
+          <div style={{ marginTop: 6, fontSize: 16, color: B.grayDark, lineHeight: 1.5 }}>{planServicesLine(displayedServices.map((s) => s.id))}</div>
+        )}
+        <PlanFacts rows={[
+          { label: 'Next visit', sub: nextService?.serviceType, value: nextVisitLabel },
+          planBilling,
+          // Hidden at 0%, which is not a perk (owner 07-12). It speaks to plan
+          // pricing only: an older rodent bait plan keeps its own rate.
+          discount > 0 && { label: 'Plan discount', value: `${Math.round(discount * 100)}%` },
+          customer.memberSince && { label: 'Member since', value: memberSinceLabel },
+        ]} />
       </section>
 
       <RecommendationsCard
@@ -12580,18 +12497,9 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
-            <div style={{ padding: 20, borderBottom: '1px solid #E7E2D7' }}>
-              <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Included Services</div>
-              <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>
-                {activeTierName
-                  ? `${numServices} recurring service${numServices > 1 ? 's' : ''}`
-                  : displayedServices.length
-                    ? `${displayedServices.length} recurring service${displayedServices.length > 1 ? 's' : ''}`
-                    : 'No recurring services'}
-              </div>
-              <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-                {activeTierName ? `Covered by WaveGuard ${tierName} — every visit below is part of your plan.` : displayedServices.length ? 'On your schedule, outside a WaveGuard plan.' : 'Nothing recurring is on file yet.'}
-              </div>
+            <div style={{ padding: '20px 20px 4px' }}>
+              <PortalHeading>Services</PortalHeading>
+              {!displayedServices.length && <div style={{ margin: '6px 0 16px', fontSize: 16, color: muted }}>Nothing recurring is on file yet.</div>}
             </div>
 
             <div>
@@ -12628,7 +12536,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'flex-start' }}>
                         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
                           <span style={{ minWidth: 0 }}>
-                            <span data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, marginLeft: 0 }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 16, fontWeight: 700, color: B.glassNavy, lineHeight: 1.3 }}>
                               <Icon name={iconName(svc.icon)} size={15} strokeWidth={1.8} />
                               {(svc.id === 'pest_control' && pestPlanName) || detectedServiceNames[svc.id] || svc.name}
                             </span>
@@ -12642,22 +12550,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                               frequency label beside it (owner rule 07-12:
                               per-application wording everywhere). */}
                           <div style={{ fontSize: 14, color: muted }}>{completedVisits}/{totalVisits || 0} applications</div>
-                          {/* Percentage framing only — the old $/yr figures were
-                              static catalog basePrice math, not real billing
-                              (owner 2026-07-11: no per-year totals). Rodent bait
-                              joined WaveGuard 2026-08-29, but only plans priced
-                              on/after that date receive the tier % — a
-                              grandfathered bait plan keeps its snapshotted rate.
-                              The portal payload carries no pricing provenance
-                              (service type + price only), so the rodent row
-                              makes NO discount claim rather than promising a
-                              percentage it may never have received (codex
-                              #3591 r10 P2). */}
-                          {discount > 0 && svc.id !== 'rodent_bait' ? (
-                            <div style={{ marginTop: 4, fontSize: 14, color: B.glassNavy, fontWeight: 700 }}>
-                              WaveGuard {tierName}
-                            </div>
-                          ) : null}
                         </div>
                       </div>
                     </button>
@@ -12677,7 +12569,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 
                     {expanded && (
                       <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #E7E2D7' }}>
-                        <div style={{ fontSize: 14, color: B.grayDark, lineHeight: 1.55 }}>{svc.description}</div>
+                        <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>{svc.description}</div>
+                        {svc.id === 'lawn_care' && <WeedTreatments />}
                         {coverage && (
                           <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: subtle, border: '1px solid #E7E2D7' }}>
                             <div style={{ fontSize: 14, color: B.glassNavy, fontWeight: 700 }}>{coverage.summary}</div>
@@ -12705,7 +12598,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                             <button
                               type="button"
                               onClick={() => onSwitchTab('documents')}
-                              data-glass-accent=""
                               style={{
                                 ...secondaryButton,
                                 display: 'inline-flex',
@@ -12798,7 +12690,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
           <WavesAiPricingPanel
             compact={compact}
             card={card}
-            sectionTitle={sectionTitle}
             primaryButton={primaryButton}
             secondaryButton={secondaryButton}
             onExploreTiers={() => setShowTierExplorer(true)}
@@ -12807,9 +12698,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section data-glass="card" style={{ ...card, padding: 20 }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="calendar" size={14} strokeWidth={2} />Year At A Glance</div>
-            <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>{currentYear} service calendar</div>
-            <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Scheduled, completed, and overdue visits by month.</div>
+            <PortalHeading>{currentYear} visits</PortalHeading>
+            <CalendarKey />
             <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
               {displayedServices.map((svc) => {
                 const scheduleMonths = getScheduledMonthsForService(svc.id);
@@ -12832,11 +12722,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                         const isScheduled = hasActualEvent || scheduleMonths.includes(mi);
                         const isCompleted = completedMonths.has(mi);
                         const isCurrentMonth = mi === currentMonth;
-                        const isOverdue = isScheduled && !isCompleted && mi < currentMonth;
-                        const isFilled = isCompleted || isOverdue || (isCurrentMonth && isScheduled);
-                        const fill = isCompleted ? B.green : isOverdue ? B.orange : isCurrentMonth && isScheduled ? B.wavesBlue : isScheduled ? 'rgba(255,255,255,0.85)' : 'transparent';
-                        const border = isFilled ? 'rgba(255,255,255,0.55)' : isScheduled ? 'rgba(4,57,94,0.35)' : 'rgba(4,57,94,0.14)';
-                        const statusLabel = isCompleted ? 'Completed' : isOverdue ? 'Pending or missed' : isCurrentMonth && isScheduled ? 'This month' : isScheduled ? 'Scheduled' : 'No service';
+                        const state = calendarState({ isCompleted, hasActualEvent, isScheduled, isPast: mi < currentMonth });
+                        const statusLabel = CALENDAR_STATUS[state];
                         const detail = isScheduled ? getCalendarDetail(svc, mi, statusLabel) : null;
                         const tooltipKey = `${svc.id}-${mi}`;
                         const isHovered = isScheduled && hoveredCalendarItem === tooltipKey;
@@ -12863,19 +12750,10 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                                 cursor: isScheduled ? 'pointer' : 'default',
                               }}
                             >
-                              <span aria-hidden="true" style={{
-                                display: 'block',
-                                boxSizing: 'border-box',
-                                width: 15,
-                                height: 15,
-                                borderRadius: 999,
-                                background: fill,
-                                border: `1.5px solid ${border}`,
-                                boxShadow: isFilled
+                              <CalendarDot state={state} size={15} style={{
+                                boxShadow: isScheduled
                                   ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 2px 6px rgba(4,57,94,0.22)${isCurrentMonth ? `, 0 0 0 3px ${B.wavesBlue}2E` : ''}`
-                                  : isScheduled
-                                    ? 'inset 0 1px 0 rgba(255,255,255,0.8), 0 1px 3px rgba(4,57,94,0.12)'
-                                    : 'none',
+                                  : 'none',
                                 transform: isHovered ? 'scale(1.35)' : 'scale(1)',
                                 transition: 'transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 200ms ease',
                               }} />
@@ -12931,7 +12809,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
               if (typeof refreshCustomer === 'function') Promise.resolve(refreshCustomer()).catch(() => {});
             }}
             card={card}
-            sectionTitle={sectionTitle}
             primaryButton={primaryButton}
             secondaryButton={secondaryButton}
             muted={muted}
@@ -12939,7 +12816,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 
           {tier && tierIdx >= 2 && (
             <section data-glass="card" style={{ ...card, padding: 20 }}>
-              <div data-glass="chip" style={sectionTitle}><Icon name="star" size={14} strokeWidth={2} />Loyalty</div>
+              <PortalHeading>Loyalty</PortalHeading>
               <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
                 {[
                   // Renewal-credit bullet removed: it promised a tenure-
@@ -12960,14 +12837,14 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
           )}
 
           {hasCancellableAccount && holderPlan && (
-          <section data-glass="card" style={{ ...card, padding: 20 }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="wrench" size={14} strokeWidth={2} />Account Options</div>
+          <section data-glass={cancelOpen || movingEntryEnabled ? 'card' : undefined} style={cancelOpen || movingEntryEnabled ? { ...card, padding: 20 } : { textAlign: 'center' }}>
             <MovingEntry enabled={movingEntryEnabled} styles={{ muted, secondaryButton }} />
             {/* C1 three-screen cancel flow (GATE_CANCEL_FLOW_V2); falls back to
                 the H0 single-step form inside the component when the gate is off. */}
             <CancelFlow
               tierName={tierName}
               compact={compact}
+              onOpenChange={setCancelOpen}
               onOpenRequest={onOpenRequest}
               refreshCustomer={refreshCustomer}
               movingEntryEnabled={movingEntryEnabled}
@@ -12995,19 +12872,18 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
 // load-failure state with Retry (never silently hidden — codex round-1 P1),
 // then one renewal card per applicable term.
 function TermiteAnnualPlanSection({
-  status, plans, onRetry, onDeclined, card, sectionTitle, primaryButton, secondaryButton, muted,
+  status, plans, onRetry, onDeclined, card, primaryButton, secondaryButton, muted,
 }) {
   return (
     <>
       {status === 'error' && (
         <section role="alert" data-glass="card" style={{ ...card, padding: 20 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Termite Annual Plan</div>
+          <PortalHeading>Termite annual plan</PortalHeading>
           <div style={{ marginTop: 10, fontSize: 14, color: muted, lineHeight: 1.45 }}>
             Your termite annual plan couldn&rsquo;t be loaded. Your coverage is not affected.
           </div>
           <button
             type="button"
-            data-glass-accent=""
             onClick={onRetry}
             style={{ ...secondaryButton, marginTop: 14, minHeight: 44 }}
           >
@@ -13020,7 +12896,6 @@ function TermiteAnnualPlanSection({
           key={term.id}
           term={term}
           card={card}
-          sectionTitle={sectionTitle}
           primaryButton={primaryButton}
           secondaryButton={secondaryButton}
           muted={muted}
@@ -13043,7 +12918,7 @@ function TermiteAnnualPlanSection({
 // says so before AND after confirming, and never signs off (no signature on
 // customer texts/copy rule).
 function TermiteAnnualRenewalCard({
-  term, card, sectionTitle, primaryButton, secondaryButton, muted, onDeclined,
+  term, card, primaryButton, secondaryButton, muted, onDeclined,
 }) {
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -13097,7 +12972,7 @@ function TermiteAnnualRenewalCard({
 
   return (
     <section data-glass="card" style={{ ...card, padding: 20 }}>
-      <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Termite Annual Plan</div>
+      <PortalHeading>Termite annual plan</PortalHeading>
       {propertyLabel && (
         <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>{propertyLabel}</div>
       )}
@@ -13132,7 +13007,6 @@ function TermiteAnnualRenewalCard({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
                 <button
                   type="button"
-                  data-glass-accent=""
                   onClick={() => { setConfirming(false); setError(''); }}
                   disabled={submitting}
                   style={{ ...secondaryButton, minHeight: 44 }}
@@ -13154,7 +13028,6 @@ function TermiteAnnualRenewalCard({
           ) : (
             <button
               type="button"
-              data-glass-accent=""
               onClick={() => setConfirming(true)}
               style={{ ...secondaryButton, marginTop: 14, minHeight: 44 }}
             >
@@ -18489,7 +18362,7 @@ export default function PortalPage() {
             instead of inside the sticky top bar. Desktop only; the mobile
             shell keeps its bottom nav. data-glass is inert without glass. */}
         {cancelledAccount && (
-          <CancelledBanner cancelledAt={customer.cancelledAt} onOpenBilling={() => switchTab('billing')} />
+          <CancelledBanner tab={activeTab} cancelledAt={customer.cancelledAt} onOpenBilling={() => switchTab('billing')} />
         )}
         {!isMobileShell && (
           <nav aria-label="Customer portal" data-portal-sticky="" data-glass="card" style={{
