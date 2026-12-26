@@ -154,6 +154,7 @@ const Customer360ProfileV2 = lazyPanel(
 import { customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
+import PageSwipe, { SwipeScope, useSwipeHold } from "../../components/admin/PageSwipe";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
@@ -951,6 +952,38 @@ function InboxRowActions({ thread, booking, displayName, children }) {
   );
 }
 
+// A conversation row that slides left to show Call and Book (phone). The browser does the sliding, so an up or down
+// touch still scrolls the list. A tap on a row that is open closes it. The conversation holds the same two buttons.
+function SwipeRow({ thread, displayName, isAdmin, bookShown, children }) {
+  const canCall = useCanAccessCalls();
+  const { callViaBridge, callDialog } = useConversationActions(thread, canCall);
+  // The row's own customer decides, never who the composer is set to.
+  const href = !bookShown && threadBookingHref({ thread, isAdmin });
+  const call = canCall && isFullPhone(thread.contactPhone);
+  if (!href && !call) return children;
+  const close = (event) => {
+    const row = event.currentTarget.parentElement;
+    if (row.scrollLeft < 8) return;
+    event.stopPropagation();
+    row.scrollTo({ left: 0, behavior: "smooth" });
+  };
+  return (
+    <div className="staff-swipe-row" data-own-swipe>
+      {callDialog}
+      <div className="staff-swipe-face" onClickCapture={close}>{children}</div>
+      <div className="staff-swipe-actions" role="group" aria-label={`Actions for ${displayName}`}>
+        {call && (
+          <Button variant={href ? "row" : "primary"} density="comfortable"
+            onClick={() => callViaBridge(thread.contactPhone, thread.customerName, thread.ourNumber, thread.linkedCustomerId || thread.customerId)}>
+            Call
+          </Button>
+        )}
+        {href && <a href={href} className={buttonStyles({ variant: "primary", density: "comfortable", className: "no-underline" })}>Book</a>}
+      </div>
+    </div>
+  );
+}
+
 const PHONE_MESSAGE_BATCH = 24;
 
 function phoneReadingTarget(thread, compact) {
@@ -1319,7 +1352,9 @@ function useInboxThreads(inboxRows, blocked, hiddenReads, officeReplies) {
 }
 
 function OpeningConversation({ thread, active, route, onBack }) {
-  if (!active || route !== thread.route) return null;
+  const shown = active && route === thread.route;
+  useSwipeHold(shown);
+  if (!shown) return null;
   const snippet = thread.lastMessage || "";
   const inbound = thread.lastDirection === "inbound";
   return (
@@ -3986,9 +4021,8 @@ export function SmsTab({
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
                     <InboxSectionStart chat={staffChat} waiting={waiting} index={i} updating={updating} />
-                    <div
-                      data-place-id={t.messages.at(-1).id}
-                      onClick={() => openRow(t)}
+                    <SwipeRow thread={t} displayName={displayName} isAdmin={smsIsAdminRole} bookShown={booking}>
+                    <div data-place-id={t.messages.at(-1).id} onClick={() => openRow(t)}
                       className={cn(
                         "staff-inbox-row w-full text-left px-3.5 py-3.5 md:py-3 border-b border-hairline border-zinc-200 flex items-center gap-3 cursor-pointer",
                         "hover:bg-zinc-50 transition-colors",
@@ -4023,6 +4057,7 @@ export function SmsTab({
                         {hasUnseen && <span className="block w-2 h-2 rounded-full bg-zinc-900" aria-label="Unread" />}
                       </div>
                     </div>
+                    </SwipeRow>
                   </React.Fragment>
                 );
               })
@@ -4158,9 +4193,10 @@ export default function CommunicationsPageV2() {
   };
 
   return (
+    <PageSwipe sections={navigation.sections.map(({ key }) => key)} active={navigation.activeKey} onSelect={navigation.onSectionChange} className="min-h-full">
     <UiSurface density="comfortable" className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
-      <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
+      <div ref={setMobileActionSlot} data-swipe-still className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
           <EmailPage key={staffUser.id} active={activeTab === "email"} navigation={navigation} />
@@ -4169,7 +4205,7 @@ export default function CommunicationsPageV2() {
       {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
-        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SwipeScope open={activeTab === "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></SwipeScope></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
@@ -4178,5 +4214,6 @@ export default function CommunicationsPageV2() {
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
     </UiSurface>
+    </PageSwipe>
   );
 }

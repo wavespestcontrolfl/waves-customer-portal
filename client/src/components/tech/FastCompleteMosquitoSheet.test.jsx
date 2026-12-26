@@ -50,17 +50,38 @@ const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.cl
 
 test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
-  expect(page()).toContain('4.7 fl oz');
+  expect(page()).toContain('4.73 fl oz');
   expect(page()).not.toMatch(/standing water\?|None found/i);
   expect(footer().disabled).toBe(false);
   note('Sprayed the shrubs. Dumped a bucket. Recommend cleaning the gutters.');
   expect(page()).not.toMatch(/From your note|The report will say|How many mosquitoes|Can’t take the photos/);
   await finish();
   const sent = body();
-  expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.7, 6500], ['tekko', 4.3, 6500]]);
+  expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.73, 6500], ['tekko', 4.3, 6500]]);
   expect(sent).toMatchObject({ structuredObservations: ['Removable standing water found'], areasServiced: ['Shrubs / landscape beds'], recommendations: ['Recommend cleaning the gutters.'], completionPhotos: [] });
   expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: sent.structuredObservations, actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
   expect(closeouts.validateSpecialtyAreas('mosquito_monthly', [...sent.areasServiced, ...sent.products.map((row) => row.applicationArea)])).toBeNull();
+});
+
+test('the bifenthrin visit of a plan: one product, sized as an estimate until the tech types the gallons', async () => {
+  const { body } = await open({ products: [...PRODUCTS, { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'insecticide' }], mix: 'bifenthrin', yardSqft: 1600, yardEstimated: true });
+  expect(page()).toContain('1.6 fl oz · Estimate');
+  expect(screen.queryByRole('group', { name: 'Tekko Pro IGR' })).toBeNull();
+  tap(/^LESCO Crosscheck Plus/);
+  type('Gallons sprayed', '2');
+  expect(page()).toContain('2 fl oz');
+  expect(page()).not.toContain('Estimate');
+  note('Sprayed the shrubs.');
+  await finish();
+  expect(body().products.map((row) => [row.productId, row.totalAmount, row.rate, row.sprayedGallons])).toEqual([['cross', 2, 1, 2]]);
+});
+
+test('a visit with no spray says why and completes with nothing applied', async () => {
+  const { body } = await open({ mix: 'none', mixNote: 'Bifenthrin went down here on Mar 4, so none before Apr 1.' });
+  expect(page()).toContain('Bifenthrin went down here on Mar 4, so none before Apr 1.');
+  expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
+  await finish();
+  expect(body().products).toEqual([]);
 });
 
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {

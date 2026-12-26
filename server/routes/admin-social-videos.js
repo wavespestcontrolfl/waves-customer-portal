@@ -6,14 +6,22 @@
  * POST   /visits/:visitId/clip       the video itself as the body -> { clip }
  * DELETE /visits/:visitId/clip/:id   take the clip off the visit
  *
- * A technician reaches only a visit assigned to them; the office reaches any visit.
+ * GET    /                 { videos, platforms }: videos waiting for the office, and the sites open for posting
+ * POST   /:id/post         { platforms, caption }; also posts again to a site that failed
+ * POST   /:id/blur         smear what the check saw and check again
+ * POST   /:id/retry        make a failed video again
+ * POST   /:id/reject       off the list
+ *
+ * The office only for the last five. A technician reaches only a visit assigned to them; the office reaches any visit.
  */
 const express = require('express');
 const db = require('../models/db');
-const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { socialVideosLive } = require('../config/feature-gates');
 const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
 const clips = require('../services/social-videos/clips');
+const { blurProblems } = require('../services/social-videos/edit');
+const review = require('../services/social-videos/review');
 
 const router = express.Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -56,6 +64,18 @@ router.post('/visits/:visitId/clip', answer(async (req) => ({ clip: await clips.
 router.delete('/visits/:visitId/clip/:id', answer(async (req) => {
   await clips.removeClip({ visitId: req.visit.id, id: req.params.id });
   return { ok: true };
+}));
+
+router.get('/', requireAdmin, answer(() => review.waiting()));
+const act = (work) => answer(async (req) => {
+  await work(req.params.id, req.body);
+  return { ok: true };
+});
+router.post('/:id/post', requireAdmin, act((id, body) => review.post(id, { platforms: body?.platforms, caption: body?.caption })));
+router.post('/:id/retry', requireAdmin, act((id) => review.retry(id)));
+router.post('/:id/reject', requireAdmin, act((id) => review.reject(id)));
+router.post('/:id/blur', requireAdmin, act(async (id) => {
+  if (!(await blurProblems(id))) throw new clips.ClipError(409, 'There is nothing to blur.');
 }));
 
 module.exports = router;

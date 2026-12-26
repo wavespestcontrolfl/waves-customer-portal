@@ -9,6 +9,8 @@ const { buildBoraCareDosageHints } = require('./boracare-closeout');
 const { pestBandForVisit } = require('./pest-band-sprayer');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { countyWallsForVisit } = require('./property-lookup/termite-bait-walls');
+const { MOSQUITO } = require('./pricing-engine/constants');
+const { mosquitoMixFor } = require('./mosquito-rotation');
 
 const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
 const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
@@ -64,25 +66,6 @@ function estimatePropertyType(inp) {
   return null;
 }
 
-function deriveMosquitoEstimateSqft(data, inp, lotSqFt, footprintSqFt) {
-  const lines = data.engineResult?.lineItems || data.result?.lineItems || [];
-  const mosqLine = Array.isArray(lines)
-    ? lines.find((l) => ['mosquito_control', 'mosquito', 'commercial_mosquito'].includes(l?.service))
-    : null;
-  const explicit = firstPos(
-    mosqLine?.mosquitoTreatableSqFt,
-    mosqLine?.areaSqFt,
-    data.engineResult?.property?.mosquitoTreatableSqFt,
-    inp.mosquitoTreatableSqFt,
-    data.mosquitoTreatableSqFt,
-  );
-  if (explicit) return explicit;
-  if (!lotSqFt || footprintSqFt == null) return null;
-  const hardscape = Math.max(0, Number(inp.hardscapeSqFt ?? inp.hardscape ?? 0) || 0);
-  const derived = Math.round(lotSqFt - footprintSqFt - hardscape);
-  return derived > 0 ? derived : null;
-}
-
 function dimsFromEstimateData(raw) {
   const data = parseJson(raw);
   if (!data || typeof data !== 'object') return null;
@@ -96,7 +79,6 @@ function dimsFromEstimateData(raw) {
     lotSqFt,
     footprintSqFt,
     lawnSqFt: firstPos(inp.measuredTurfSf, inp.lawnSqFt, reqProfile.turfSqFt, reqProfile.lawnSqFt),
-    mosquitoSqFt: deriveMosquitoEstimateSqft(data, inp, lotSqFt, footprintSqFt) || firstPos(reqProfile.mosquitoSqFt, reqProfile.mosquitoTreatableSqFt),
     propertyType: estimatePropertyType(inp) || estimatePropertyType(reqProfile),
   };
 }
@@ -110,7 +92,6 @@ function dimsFromEstimateSizing(property) {
     homeSqFt: firstPos(sizing.homeSqFt, sizing.livingAreaSqFt),
     linearFtPerimeter: firstPos(sizing.linearFtPerimeter, sizing.perimeterFt),
     lawnSqFt: firstPos(sizing.turfSqFt, sizing.lawnSqFt),
-    mosquitoSqFt: firstPos(sizing.mosquitoSqFt, sizing.mosquitoTreatableSqFt),
   };
 }
 
@@ -133,7 +114,7 @@ async function loadScopedEstimateDims(db, svc, scope) {
     scopedRows.push(row);
     const dims = dimsFromEstimateData(row.estimate_data);
     if (!dims) continue;
-    for (const k of ['homeSqFt', 'linearFtPerimeter', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'mosquitoSqFt', 'propertyType']) {
+    for (const k of ['homeSqFt', 'linearFtPerimeter', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'propertyType']) {
       if (merged[k] == null && dims[k] != null) merged[k] = dims[k];
     }
   }
@@ -249,14 +230,12 @@ function resolveStationBait({ profile, propertyType, catalog }) {
   return null;
 }
 
-function resolveMosquitoArea({ areas, estimateDims, estimateSizing = {}, lookupDims, property, customer, isPrimary }) {
+function resolveMosquitoArea({ areas, estimateDims, lookupDims, property, customer, isPrimary }) {
   if (areas.mosquito?.sqft > 0) return { mosquitoAreaSqft: areas.mosquito.sqft, mosquitoAreaEstimated: false };
-  const estMosquito = firstPos(estimateDims.mosquitoSqFt, estimateSizing.mosquitoSqFt);
-  if (estMosquito) return { mosquitoAreaSqft: estMosquito, mosquitoAreaEstimated: true };
+  // The share of a lot the barrier spray covers, as the quote's cost counts it. An estimate's mosquito area is the whole yard, not what is sprayed.
   const lot = firstPos(estimateDims.lotSqFt, property?.lot_sqft, isPrimary ? customer?.lot_sqft : null, lookupDims.lotSqFt);
-  const footprint = firstPos(estimateDims.footprintSqFt, lookupDims.footprintSqFt);
-  return (lot && footprint && lot > footprint)
-    ? { mosquitoAreaSqft: Math.round(lot - footprint), mosquitoAreaEstimated: true }
+  return lot
+    ? { mosquitoAreaSqft: Math.round(lot * MOSQUITO.productUsage.sprayedLotShare), mosquitoAreaEstimated: true }
     : { mosquitoAreaSqft: null, mosquitoAreaEstimated: false };
 }
 
@@ -374,7 +353,7 @@ function boraCareDosageSpread(args) {
 function buildDosageHints({ areas, estimateDims, estimateSizing = {}, lookupDims, footprintDims = {}, turf, property, customer, isPrimary, profile, catalog, svc = null }) {
   const homeSqft = firstPos(estimateDims.homeSqFt, estimateSizing.homeSqFt, lookupDims.homeSqFt, footprintDims.footprintSqft);
   const { mosquitoAreaSqft, mosquitoAreaEstimated } = resolveMosquitoArea({
-    areas, estimateDims, estimateSizing, lookupDims, property, customer, isPrimary,
+    areas, estimateDims, lookupDims, property, customer, isPrimary,
   });
   const exactLawn = firstPos(areas.lawn?.sqft, turf?.lawn_sqft, property?.property_sqft, isPrimary ? customer?.property_sqft : null);
   const fallbackLawn = firstPos(estimateDims.lawnSqFt, estimateSizing.lawnSqFt);
@@ -418,7 +397,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
     ]);
     const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
     const footprintDims = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
-    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand };
+    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile) };
   } catch { return null; }
 }
 

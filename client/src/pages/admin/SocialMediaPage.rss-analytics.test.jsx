@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
+vi.mock("./social/SocialVideos", () => ({ default: () => null }));
 vi.mock("./ContentCalendar", () => ({ default: () => <div>Calendar fixture</div> }));
 
 import SocialMediaPage from "./SocialMediaPage";
