@@ -66,7 +66,7 @@ const {
   TYPES,
   TYPE_KEYS,
   UUID_RE,
-  MAX_PHOTOS,
+  maxPhotosFor,
   cleanString,
   configFor,
   createAdminAssessment,
@@ -175,6 +175,7 @@ router.get('/', async (req, res, next) => {
       gates: {
         lawn: require('../config/feature-gates').isEnabled('lawnAssessmentMagnet'),
         pest: require('../config/feature-gates').isEnabled('pestIdentifier'),
+        photo_cards: featureGates.lawnAssessmentCardsLive?.() === true,
       },
     });
   } catch (err) {
@@ -744,7 +745,7 @@ router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
       { id: photo.id, caption: photo.caption || null, url: await signedViewUrl(photo.s3_key) }
     )));
     return res.json({
-      enabled: true, photos, max_photos: MAX_PHOTOS, on_site: loaded.visit.status === 'on_site', built: await builtFromVisit(loaded.visit),
+      enabled: true, photos, max_photos: maxPhotosFor('lawn', 'visit'), on_site: loaded.visit.status === 'on_site', built: await builtFromVisit(loaded.visit),
     });
   } catch (err) {
     return next(err);
