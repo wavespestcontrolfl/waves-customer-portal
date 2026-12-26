@@ -9,15 +9,23 @@ const rules = (note, { products = [], unclear = [], usualIds = ALL, rows = [] } 
 const ids = (fill) => fill.products.map((p) => p.productId);
 
 describe('the usual', () => {
-  test.each(['Did the usual outside.', 'Sprayed the usual mix.', 'We put down the house mix, ants by the door.', 'Our usual around the home', 'No ants. Did the usual.'])('"%s" is the usual', (note) => {
+  test.each(['Did the usual outside.', 'Sprayed the usual mix.', 'We put down the house mix, ants by the door.', 'Our usual around the home', 'No ants. Did the usual.', 'Same as last time, did the usual.', 'The usual, no ants seen.'])('"%s" is the usual', (note) => {
     expect(saysUsualMix(note)).toBe(true);
   });
-  test.each(['', 'Sprayed Taurus outside.', "Didn't do the usual today.", 'Skipped the usual spray, it was raining.', 'Used gel instead of the usual.', 'More ants than usual.', 'As usual the dog was out.'])('"%s" is not', (note) => {
+  test.each(['', 'Sprayed Taurus outside.', "Didn't do the usual today.", 'Skipped the usual spray, it was raining.', 'Used gel instead of the usual.', 'More ants than usual.', 'As usual the dog was out.', 'Last time I did the usual. Today only Advion.', 'The usual was not used.', "The usual mix wasn't needed today.", 'Will do the usual next visit.', 'If it dries up do the usual.', 'We usually put down the house mix.', 'Need to do the usual tomorrow.'])('"%s" is not', (note) => {
     expect(saysUsualMix(note)).toBe(false);
   });
   test('brings the whole mix, less Taurus at its yearly limit', () => {
     expect(ids(rules('Did the usual.'))).toEqual(['t', 'c', 's']);
     expect(ids(rules('Did the usual.', { usualIds: new Set(['c', 's']) }))).toEqual(['c', 's']);
+  });
+  test.each([
+    ['The usual, but no Taurus today.', ['c', 's']], ['Did the usual without the Crosscheck.', ['t']], ['The usual except Taurus.', ['c', 's']],
+    ['Did the usual, skipped the surfactant.', ['t', 'c']], ['Did the usual. No Taurus this time.', ['c', 's']],
+    ['Did the usual except the back yard.', ['t', 'c', 's']], ['The usual minus the pink stuff.', []],
+  ])('"%s" leaves out what it says to', (note, want) => { expect(ids(rules(note))).toEqual(want); });
+  test('Crosscheck named with "no surfactant" comes alone', () => {
+    expect(ids(rules('Sprayed Crosscheck, no surfactant.', { products: [{ productId: 'c' }] }))).toEqual(['c']);
   });
   test('keeps an amount said for one of its products', () => {
     const fill = rules('The usual, and 2 ounces of Taurus.', { products: [{ productId: 't', amount: 2, unit: 'fl_oz' }] });
