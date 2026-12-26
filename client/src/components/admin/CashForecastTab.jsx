@@ -7,12 +7,13 @@
 // only). Read-only apart from those inputs.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import ActionSlider from "./ActionSlider";
 import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionSlot";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { ChartGrid } from "../dashboard/ChartsTab";
+import { LINE_WORDS, forecastSlides } from "./forecast-slides";
 
 // Is the tab available? Owner only: the Banking page asks once per load, and the forecast inputs read
 // answers 200 (other staff get 403).
@@ -41,7 +42,6 @@ async function readJson(path, options) {
 }
 
 const usd = (n) => (n == null ? "—" : `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`);
-const usdAxis = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n) >= 1000 ? `${Math.round(Math.abs(n) / 100) / 10}K` : Math.round(Math.abs(n))}`;
 const day = (d) => formatETDateOnly(d, { month: "short", day: "numeric" });
 // "$1,234.56" and "1234.5" are amounts. "$" alone, "1,5" and "12,50" are not: a comma only groups thousands,
 // so a slip of the thumb is refused instead of being saved as another amount.
@@ -52,25 +52,6 @@ const dollarsToCents = (text) => {
 };
 const centsToDollars = (c) => (c == null ? "" : String(c / 100));
 
-const LINE_WORDS = {
-  stripe: "Stripe money on its way",
-  visits: "Booked visits",
-  invoices: "Open invoices",
-  dues: "Monthly dues",
-  new_work: "Expected new work",
-  prepay_sales: "Expected prepay sales",
-  products_fuel: "Products and fuel",
-  products_fuel_extra: "Products and fuel for expected work",
-  ai_software: "AI and software",
-  card_payments_off_feed: "Payments to cards outside the feed",
-  other_spending: "Other spending",
-  repeating_bills: "Repeating bills",
-  card_owed: "Spark card owed today",
-  payroll: "Payroll",
-  taxes: "Taxes",
-  planned: "Planned items",
-  hire: "Planned hire",
-};
 const KIND_WORDS = {
   insurance: "Insurance",
   health: "Health plan",
@@ -107,141 +88,8 @@ const missingText = (m) => (MISSING_WORDS[m.kind] ? MISSING_WORDS[m.kind](m) : m
 const muted = { color: "var(--text-secondary)", fontSize: 14 };
 const heading = { fontSize: 16, fontWeight: 500, color: "var(--text-primary)", marginBottom: 8 };
 
-function Tile({ label, value, note }) {
-  return (
-    <Card style={{ padding: "12px 16px" }}>
-      <div style={muted}>{label}</div>
-      <div className="u-nums" style={{ fontSize: 20, fontWeight: 600, color: "var(--text-primary)" }}>{value}</div>
-      {note && <div style={muted}>{note}</div>}
-    </Card>
-  );
-}
-
-function ForecastSummary({ forecast, floorCents, hasHire }) {
-  const { opening, lowest } = forecast;
-  const low = (l) => (l ? `${usd(l.usd)} · week of ${day(l.week_start)}` : "—");
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 16 }}>
-      <Tile label="Cash today (both checking accounts)" value={usd(opening.bank_usd)}
-        note={opening.bank_usd == null ? "No live balance: end balances are changes from today" : opening.partial ? "Partial: see What the forecast cannot see" : null} />
-      <Tile label="Lowest week, booked work only" value={low(lowest.booked)} />
-      <Tile label="Lowest week, with expected new money" value={forecast.expected_available ? low(lowest.expected) : "Needs last year's months"} />
-      {hasHire && <Tile label="Lowest week with the planned hire" value={low(lowest[forecast.expected_available ? "expected_with_hire" : "booked_with_hire"])} />}
-      <Tile label="Your floor" value={floorCents == null ? "Not set" : usd(floorCents / 100)} />
-    </div>
-  );
-}
-
-// The line the owner reads first: with expected new money when last year's months are set, else booked
-// work only. A planned hire adds its own line on that same base.
-const primaryKey = (forecast) => (forecast.expected_available ? "end_expected" : "end_booked");
+// A planned hire adds its own balance on the same base as the chart: expected new money when it is known.
 const hireKey = (forecast) => (forecast.expected_available ? "end_expected_with_hire" : "end_booked_with_hire");
-
-const INK = "var(--text-primary)";
-const CONTEXT = "var(--text-tertiary)";
-const axisText = { fill: "var(--text-secondary)", fontSize: 14 };
-
-// The lines, in the order the legend and the tooltip list them: the line the owner reads first, booked
-// work only as context (when the expected line shows), and the planned hire on the first line's base.
-function chartSeries(forecast, hasHire) {
-  const expected = forecast.expected_available;
-  return [
-    { key: "main", name: expected ? "With expected new money" : "Booked work only", stroke: INK },
-    ...(expected ? [{ key: "booked", name: "Booked work only", stroke: CONTEXT }] : []),
-    ...(hasHire ? [{ key: "hire", name: "With the planned hire", stroke: INK, dash: "2 4" }] : []),
-  ];
-}
-
-// A short stroke of the line's own color and dash: the key for a line, in the legend and the tooltip.
-function LineKey({ s }) {
-  return (
-    <svg width="20" height="8" aria-hidden="true" style={{ flex: "none" }}>
-      <line x1="1" y1="4" x2="19" y2="4" stroke={s.stroke} strokeWidth="2" strokeDasharray={s.dash} strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function SeriesLegend({ series }) {
-  return (
-    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "4px 16px", fontSize: 14, color: "var(--text-secondary)", paddingTop: 8 }}>
-      {series.map((s) => (
-        <span key={s.key} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <LineKey s={s} />
-          {s.name}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-// One readout for every line at the week under the pointer: the value leads, the line's key names it.
-function ChartTooltip({ active, payload, label, series }) {
-  if (!active || !payload?.length) return null;
-  const valueOf = new Map(payload.map((p) => [p.dataKey, p.value]));
-  return (
-    <Card style={{ padding: "10px 14px", fontSize: 14 }}>
-      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>Week of {label}</div>
-      {series.filter((s) => valueOf.has(s.key)).map((s) => (
-        <div key={s.key} style={{ display: "flex", alignItems: "center", gap: 8, color: INK }}>
-          <LineKey s={s} />
-          <span className="u-nums" style={{ fontWeight: 600 }}>{usd(valueOf.get(s.key))}</span>
-          <span style={{ color: "var(--text-secondary)" }}>{s.name}</span>
-        </div>
-      ))}
-    </Card>
-  );
-}
-
-const lineShape = { strokeWidth: 2, dot: false, strokeLinecap: "round", strokeLinejoin: "round", isAnimationActive: false };
-
-function ForecastChart({ forecast, floorCents, hasHire }) {
-  const main = primaryKey(forecast);
-  const series = chartSeries(forecast, hasHire);
-  const data = forecast.weeks.map((w) => ({
-    week: day(w.week_start),
-    main: w[main],
-    booked: w.end_booked,
-    hire: hasHire ? w[hireKey(forecast)] : null,
-  }));
-  return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Cash at the end of each week</div>
-      <div style={{ width: "100%", height: 320 }}>
-        <ResponsiveContainer>
-          <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--border-default)" vertical={false} />
-            <XAxis dataKey="week" tick={axisText} axisLine={{ stroke: "var(--border-default)" }} tickLine={false} minTickGap={16} />
-            <YAxis className="u-nums" tickFormatter={usdAxis} tick={axisText} axisLine={false} tickLine={false} width={64} />
-            <Tooltip content={<ChartTooltip series={series} />} cursor={{ stroke: "var(--text-tertiary)", strokeWidth: 1 }} />
-            <Legend content={<SeriesLegend series={series} />} />
-            {floorCents != null && (
-              <ReferenceLine
-                y={floorCents / 100}
-                stroke="var(--text-secondary)"
-                strokeDasharray="4 4"
-                ifOverflow="extendDomain"
-                label={{ value: `Floor ${usd(floorCents / 100)}`, position: "insideBottomRight", fill: "var(--text-secondary)", fontSize: 14 }}
-              />
-            )}
-            {/* drawn last to first, so the line the owner reads first sits on top */}
-            {[...series].reverse().map((s) => (
-              <Line
-                key={s.key}
-                type="monotone"
-                dataKey={s.key}
-                name={s.name}
-                stroke={s.stroke}
-                strokeDasharray={s.dash}
-                activeDot={s.key === "main" ? { r: 4, strokeWidth: 2, stroke: "var(--surface-primary)" } : false}
-                {...lineShape}
-              />
-            ))}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-    </Card>
-  );
-}
 
 const total = (lines) => Object.values(lines).reduce((s, v) => s + v, 0);
 const shownLines = (lines) => Object.entries(lines).filter(([, v]) => Math.abs(v) >= 0.5);
@@ -596,8 +444,7 @@ export default function CashForecastTab() {
       </div>
       {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}
       <div style={{ opacity: loading ? 0.6 : 1 }}>
-        <ForecastSummary forecast={forecast} floorCents={floorCents} hasHire={hasHire} />
-        <ForecastChart forecast={forecast} floorCents={floorCents} hasHire={hasHire} />
+        <div className="mb-4"><ChartGrid slides={forecastSlides(forecast, { floorCents, hasHire })} fit /></div>
         <MissingData missing={forecast.missing} />
         <ForecastWeeks forecast={forecast} hasHire={hasHire} />
         <RepeatingBills bills={forecast.repeating || []} onChanged={load} />

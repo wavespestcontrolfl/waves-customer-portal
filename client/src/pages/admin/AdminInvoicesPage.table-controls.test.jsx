@@ -9,7 +9,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 
@@ -153,6 +153,21 @@ describe("invoice list paging", () => {
     section("Unpaid");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "needle" } });
     await waitFor(() => expect([latest().get("status"), latest().get("search"), latest().get("page")]).toEqual(["unpaid", "needle", "1"]));
+  });
+
+  it("opens the charts in place of the list, and a link to an invoice goes back to the list", async () => {
+    const aging = { current: 0, days_30: 80, days_60: 0, days_90: 0, over_90: 0 };
+    detailResponse = (url) => json(url.pathname.endsWith("/charts") ? { unit: "month", unfinished: true, buckets: [], aging } : invoice("deep"));
+    render(<MemoryRouter initialEntries={["/admin/invoices"]}><AdminInvoicesPage /><Link to="/admin/invoices?invoice=invoice-1">Alert</Link></MemoryRouter>);
+    const row = { name: /Customer 1.*INV-1/ };
+    await screen.findByRole("button", row);
+    section("Dashboard");
+    expect(await screen.findByText("$80 is late")).toBeInTheDocument();
+    expect(screen.queryByRole("button", row)).not.toBeInTheDocument();
+    expect(invoiceRequests()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("link", { name: "Alert" }));
+    expect(await screen.findByRole("button", row)).toBeInTheDocument();
+    expect(screen.queryByText("$80 is late")).not.toBeInTheDocument();
   });
 
   it("filters by a status word typed in the search, whatever section is open", async () => {
