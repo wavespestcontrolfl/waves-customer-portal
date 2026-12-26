@@ -1022,12 +1022,11 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
       displayedBaseRef.current = data.base;
       setDisplayedSurcharge(data.surcharge);
       setDisplayedTotal(data.total);
-      // Server-authoritative combined verdict (codex r8 P1): when the
-      // update dropped the allocation (kill switch flipped, sibling paid or
-      // stopped elsewhere), `combined: null` clears the parent's breakdown
-      // so the summary and "Pay securely" header stop showing a total
-      // Stripe no longer charges. Absent key = older server, leave as-is.
-      // The base goes with it, so the amount in the page heading follows too.
+      // Server-authoritative base and combined verdict (codex r8 P1): when the
+      // update lowers the base or drops the allocation (kill switch flipped,
+      // sibling paid or stopped elsewhere), the heading and the summary stop
+      // showing a total Stripe no longer charges. An absent `combined` key
+      // means an older server: leave the breakdown as it is.
       onCombinedUpdate?.({
         baseAmount: data.base,
         ...(Object.prototype.hasOwnProperty.call(data, 'combined') ? { combined: data.combined || null } : {}),
