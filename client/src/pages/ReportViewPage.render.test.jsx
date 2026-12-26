@@ -103,7 +103,7 @@ describe('ReportViewPage — shared customer header', () => {
     expect(container.querySelector('.customer-report-template')).toBeNull();
   });
 
-  it('an older report payload takes the shared header with its name and city, and keeps its stored content', async () => {
+  it('an older report payload takes the shared header with its service, name and city, and keeps its stored content', async () => {
     const { container } = renderReport({
       reportVersion: null,
       customerName: 'SAMPLE CUSTOMER',
@@ -114,7 +114,7 @@ describe('ReportViewPage — shared customer header', () => {
     });
     await screen.findByRole('heading', { level: 1 });
     expect(container.querySelector('.customer-report-template .report-header')).not.toBeNull();
-    expect(contactLines(container)).toEqual(['Sample Customer', 'Testville, FL']);
+    expect(contactLines(container)).toEqual(['Pest Control', 'Sample Customer', 'Testville, FL']);
     expect(screen.getByText('Stored visit summary.')).toBeInTheDocument();
   });
 });
@@ -1874,8 +1874,7 @@ describe('ReportViewPage — Ask Waves request carries the staff JWT only for st
   });
 });
 
-// Owner pick B (2026-10-03): on phones Ask Waves starts as the slim ask row
-// and opens to the full card on first tap; the tools keep their full names
+// On phones the example questions open on the first tap; the tools keep their full names
 // as accessible names while phones show the short labels.
 describe('ReportViewPage — phone first screen (pick B)', () => {
   it('Ask Waves starts slim and stays open after the first tap', async () => {
@@ -1889,9 +1888,22 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
     expect(card).not.toHaveAttribute('data-report-ask-slim');
   });
 
-  it('the slim ask row keeps the 44px touch floor on phones', () => {
+  it('questions come after the report cards', async () => {
+    const { container } = renderReport(structuredClone(pestReportV2));
+    const ask = (await screen.findByLabelText('Ask Waves about this service report')).closest('.waves-ask-card');
+    const cards = [...container.querySelectorAll('.service-report-v1 [data-glass="card"]')].filter((card) => !ask.contains(card));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) expect(card.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('report paragraphs print at the 16px reading size', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/components/report/reportTemplate.css'), 'utf8');
+    expect(css).toMatch(/^html\[data-glass-theme\] \.customer-report-template p \{ font-size: 16px;/m);
+  });
+
+  it('the ask input and button keep the 44px touch floor', () => {
     const glassThemeCss = fs.readFileSync(path.resolve(process.cwd(), 'src/glass/glass-theme.css'), 'utf8');
-    const slim = glassThemeCss.split('\n').filter((line) => line.includes('[data-report-ask-slim]') && line.includes('min-height'));
+    const slim = glassThemeCss.split('\n').filter((line) => line.includes('.waves-ask-form') && line.includes('min-height'));
     expect(slim.length).toBeGreaterThan(0);
     for (const line of slim) {
       for (const [, px] of line.matchAll(/min-height:\s*(\d+)px/g)) expect(Number(px)).toBeGreaterThanOrEqual(44);

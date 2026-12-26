@@ -64,15 +64,10 @@ export function ProjectAskWaves({ token }) {
     }
   };
 
-  // The estimate's Ask Waves card (owner 2026-09-03), the same markup and
-  // glass-theme classes as the service report: eyebrow, heading, input +
-  // Ask, the prompts as stacked rows, the answer in flow. The sticky
-  // marquee bar this replaced is gone with its CSS.
+  // The same card as the service report's, last on the page (owner 2026-12-26).
   return (
     <section className="waves-ask-card" data-glass="card" aria-label="Waves AI — ask about this report">
-      <div className="waves-ask-eyebrow" data-gt="eyebrow">Ask Waves</div>
-      <h2 className="waves-ask-title">Questions about this project?</h2>
-      <p className="waves-ask-intro">What we found, what was treated, what to do next, or when the next visit is.</p>
+      <h2 className="waves-ask-title">Questions?</h2>
       <form
         className="waves-ask-form"
         onSubmit={(event) => { event.preventDefault(); ask(); }}
@@ -85,7 +80,7 @@ export function ProjectAskWaves({ token }) {
           placeholder="Ask about this project"
           aria-label="Ask Waves about this project report"
         />
-        <button data-glass-accent="" type="submit" disabled={asking || !question.trim()}>
+        <button data-glass="chip" type="submit" disabled={asking || !question.trim()}>
           {asking ? 'Checking…' : 'Ask'}
         </button>
       </form>
@@ -154,7 +149,7 @@ export function ProjectReviewAsk({ data }) {
         rel="noreferrer"
         style={{
           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-          minHeight: 44, padding: '0 18px', borderRadius: 999,
+          minHeight: 44, padding: '0 18px', borderRadius: 10,
           background: B.yellow, color: B.glassNavy, fontWeight: 700,
           fontSize: 14, textDecoration: 'none', border: `1px solid ${B.glassNavy}`,
         }}

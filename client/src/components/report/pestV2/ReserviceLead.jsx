@@ -77,7 +77,7 @@ export default function ReserviceLead({ data, view, firstName, serviceLabel, dat
       <section className="service-report-hero" id="service-status">
         <CustomerReportHeader
           className="service-report-hero-copy"
-          eyebrow={`Service report · ${serviceLabel}`}
+          serviceName={serviceLabel}
           title={`Hi ${firstName}, ${view.headline}`}
           customerName={data.customerName}
           customerEmail={data.customerEmail}

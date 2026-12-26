@@ -1,11 +1,10 @@
-import { COLORS, FONTS } from '../../theme-brand';
+import { FONTS } from '../../theme-brand';
 import { DOC_EYEBROW } from '../../theme-doc';
 import { estimateInnerBox, ESTIMATE_CARD_BORDER } from '../estimate/cardStyles';
 import { SectionCard, SectionTitle, TEXT, BODY } from './photoReportCard';
 import LawnPhotoCards from './LawnPhotoCards';
 
 const BORDER = ESTIMATE_CARD_BORDER;
-const SEVERITY_DOT = { mild: COLORS.green, moderate: COLORS.orange, severe: COLORS.red };
 
 function OverviewCard({ report, hasFindings }) {
   return (
@@ -37,7 +36,7 @@ function FindingsCard({ findings, basis }) {
       {basis ? <p style={{ margin: '-4px 0 12px', color: BODY, fontSize: 14, lineHeight: 1.5 }}>{basis}</p> : null}
       <div style={{ display: 'grid', gap: 10 }}>
         {findings.map((f, i) => (
-          <div key={`${f.name}-${i}`} style={estimateInnerBox({ borderLeft: `4px solid ${SEVERITY_DOT[f.severity] || COLORS.teal}`, padding: '12px 14px' })}>
+          <div key={`${f.name}-${i}`} style={estimateInnerBox({ padding: '12px 14px' })}>
             <div style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, color: TEXT, marginBottom: f.customer_note ? 4 : 0 }}>{f.name}</div>
             {f.customer_note ? <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5 }}>{f.customer_note}</div> : null}
             {/* Why we think so: fixed server copy for this finding (what it looks like, how sure, what would settle it). */}
@@ -56,12 +55,11 @@ function FindingsCard({ findings, basis }) {
   );
 }
 
-// The plan: watering + expectations + watch items.
+// The plan: watering + expectations.
 function PlanCard({ report }) {
   const watering = report.watering || {};
   const expectationItems = Object.entries(report.expectations || {}).filter(([, v]) => v);
-  const watchItems = (report.watch_items || []).filter(Boolean);
-  if (!(watering.customer_sequence || watering.restriction_summary || expectationItems.length || watchItems.length)) return null;
+  if (!(watering.customer_sequence || watering.restriction_summary || expectationItems.length)) return null;
   return (
     <SectionCard>
       <SectionTitle>Your plan &amp; what to expect</SectionTitle>
@@ -75,14 +73,6 @@ function PlanCard({ report }) {
         <ul style={{ margin: '6px 0 0', padding: '0 0 0 18px', color: BODY, fontSize: 16, lineHeight: 1.6 }}>
           {expectationItems.map(([key, val]) => <li key={key}>{val}</li>)}
         </ul>
-      ) : null}
-      {watchItems.length ? (
-        <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${BORDER}` }}>
-          <div data-gt="eyebrow" style={{ ...DOC_EYEBROW, marginBottom: 6 }}>What we&apos;ll keep an eye on</div>
-          <ul style={{ margin: 0, padding: '0 0 0 18px', color: BODY, fontSize: 16, lineHeight: 1.6 }}>
-            {watchItems.map((w, i) => <li key={i}>{w}</li>)}
-          </ul>
-        </div>
       ) : null}
     </SectionCard>
   );

@@ -33,12 +33,12 @@ const REPORT = {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('LawnReportViewPage', () => {
-  it('the template class and the shared header with the first name and city', async () => {
+  it('the template class and the shared header', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, report: REPORT }) })));
     const { container } = renderAt();
     expect(await screen.findByRole('heading', { level: 1, name: /Here's what we saw at your Venice lawn/i })).toBeInTheDocument();
     expect(container.querySelector('.lawn-report-page')).toHaveClass('customer-report-template');
-    expect([...container.querySelectorAll('.report-header-contact > div')].map(line => line.textContent)).toEqual(['Dana', 'Venice']);
+    expect([...container.querySelectorAll('.report-header-contact > div')].map(line => line.textContent)).toEqual([]);
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 

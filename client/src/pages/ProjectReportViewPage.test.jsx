@@ -50,21 +50,21 @@ afterEach(() => {
 });
 
 describe('ProjectReportViewPage theme', () => {
-  it('WDO inspection reports render as the paper document (no glass scene, no shared template)', async () => {
+  it('WDO inspection reports sit on the glass background and keep their own header (no shared template)', async () => {
     const { container, findAllByText, queryByRole } = renderProjectReport(payload('wdo_inspection'));
     await findAllByText(/wdo inspection/i);
     expect(container.querySelector('.project-report-page')).not.toBeNull();
-    expect(document.documentElement).not.toHaveAttribute('data-glass-theme');
+    expect(document.documentElement).toHaveAttribute('data-glass-theme');
     expect(container.querySelector('.project-report-page')).not.toHaveClass('customer-report-template');
     expect(container.querySelector('.report-header')).toBeNull();
     expect(queryByRole('region', { name: 'Share feedback' })).not.toBeInTheDocument();
   });
 
-  it('the pre-construction certificate stays the paper document (no shared template)', async () => {
+  it('the pre-construction certificate sits on the glass background and keeps its own header (no shared template)', async () => {
     const { container, findAllByText, queryByRole } = renderProjectReport(payload('pre_treatment_termite_certificate'));
     await findAllByText(/Certificate of Compliance/i);
     expect(container.querySelector('.project-report-page')).not.toBeNull();
-    expect(document.documentElement).not.toHaveAttribute('data-glass-theme');
+    expect(document.documentElement).toHaveAttribute('data-glass-theme');
     expect(container.querySelector('.project-report-page')).not.toHaveClass('customer-report-template');
     expect(container.querySelector('.report-header')).toBeNull();
     expect(queryByRole('region', { name: 'Share feedback' })).not.toBeInTheDocument();
@@ -93,10 +93,9 @@ describe('ProjectReportViewPage theme', () => {
     }));
     await findByRole('heading', { level: 1, name: "Hi Test, here's your termite treatment report!" });
     expect(container.querySelector('.project-report-page')).toHaveClass('customer-report-template');
-    expect(container.querySelector('.report-template-stack')).not.toBeNull();
     const header = container.querySelector('.report-header');
     expect(header).not.toBeNull();
-    expect(header).toHaveTextContent('Project report · Perimeter treatment');
+    expect(header).toHaveTextContent('Perimeter treatment');
     expect(header).toHaveTextContent('Test Customer');
     expect(header).toHaveTextContent('test@example.com');
     expect(header).toHaveTextContent('(941) 555-1212');

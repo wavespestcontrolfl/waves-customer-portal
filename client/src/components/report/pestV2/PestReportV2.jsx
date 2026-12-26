@@ -528,7 +528,7 @@ export function PestProtectionMap({ defense, print = false }) {
 export function PestCustomerConcern({ concern }) {
   if (!concern?.concern) return null;
   return (
-    <section data-glass="card" style={{ ...card, borderLeft: `4px solid ${COLORS.glassNavy}` }}>
+    <section data-glass="card" style={card}>
       <div data-gt="eyebrow" style={eyebrow}>{concern.headline || 'We looked into what you flagged'}</div>
       <p style={{ fontSize: 16, color: TEXT, lineHeight: 1.5, margin: '0 0 6px', fontStyle: 'italic' }}>
         “{concern.concern}”
@@ -608,7 +608,7 @@ function Line({ label, value }) {
 export function PestSpiderExpectation({ spiders }) {
   if (!spiders?.expectation) return null;
   return (
-    <section data-glass="card" style={{ ...card, borderLeft: `4px solid ${COLORS.glassNavy}` }}>
+    <section data-glass="card" style={card}>
       <div data-gt="eyebrow" style={eyebrow}>{spiders.headline || 'Spiders'}</div>
       {spiders.whatWeDid ? <p style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{spiders.whatWeDid}</p> : null}
       <p style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{spiders.expectation}</p>

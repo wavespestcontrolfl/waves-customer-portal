@@ -2,18 +2,14 @@ import { useState } from 'react';
 import Icon from '../../Icon';
 import { API_BASE, PREVIEW_REPORT_TOKEN } from './reportPanelUtils';
 
-// Floating Ask Waves — the report's AI helper as a slim bar pinned under the
-// shell header while the customer scrolls (owner ask 2026-07-09: inline, sleek —
-// small header, contextual prompt pills, chat input + button). Live mode only;
-// pdf/static keep the legacy "Need help with this report?" section untouched.
+// The report's AI helper, the last card on the page (owner 2026-12-26: the report
+// comes first and questions last). Live mode only.
 export default function FloatingAskWaves({ mode, token, prompts = [] }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [asking, setAsking] = useState(false);
-  // On phones the card starts as the slim ask row — label, input, Ask —
-  // and opens to the heading and example questions once the customer taps
-  // into it (owner pick B, 2026-10-03). It stays open after that: closing
-  // on blur would pull the questions away mid-tap. Desktop ignores this.
+  // On phones the example questions open once the customer taps into the card.
+  // It stays open after that: closing on blur would pull them away mid-tap.
   const [opened, setOpened] = useState(false);
 
   const ask = async (text) => {
@@ -53,8 +49,6 @@ export default function FloatingAskWaves({ mode, token, prompts = [] }) {
 
   if (mode !== 'live') return null;
 
-  // Estimate = the template (owner 2026-09-03): the bar is the estimate's
-  // Ask Waves card — eyebrow, heading, intro, input + Ask, stacked questions.
   return (
     <section
       data-glass="card"
@@ -63,9 +57,7 @@ export default function FloatingAskWaves({ mode, token, prompts = [] }) {
       onFocus={() => setOpened(true)}
       aria-label="Waves AI — ask about this report"
     >
-      <div data-gt="eyebrow" className="section-eyebrow waves-ask-eyebrow">Ask Waves</div>
-      <h2 className="waves-ask-title">Questions about today&apos;s service? Ask anything</h2>
-      <p className="waves-ask-intro">What was applied, when you can go back in, what to watch for, or your next visit — straight answers in seconds.</p>
+      <h2 className="waves-ask-title">Questions?</h2>
       <div className="waves-ask-form">
         <input
           id="floating-report-question"
@@ -81,7 +73,7 @@ export default function FloatingAskWaves({ mode, token, prompts = [] }) {
           placeholder="Ask about today's service"
           aria-label="Ask Waves about this service report"
         />
-        <button data-glass-accent="" type="button" onClick={() => ask()} disabled={asking || !question.trim()}>
+        <button data-glass="chip" type="button" onClick={() => ask()} disabled={asking || !question.trim()}>
           {asking ? 'Checking…' : 'Ask'}
         </button>
       </div>
