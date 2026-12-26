@@ -2056,8 +2056,7 @@ function generateEstimate(rawInput, opts) {
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
-    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
-    legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -2458,8 +2457,7 @@ function generateEstimate(rawInput, opts) {
         // A quote priced before the specialty prices keeps the flat curve and the hand-price hold above 2 acres.
         legacySpecialty1126: legacySpecialty1126(input, 'mosquito'),
         // A quote priced before 2026-12-01 keeps graduated water multipliers and irrigation pressure.
-        legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input, 'mosquito'),
-        legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
+        legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input, 'mosquito'), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
         // A lot above 2 acres is priced from the SAME home at exactly 2 acres (its own hardscape, lot category and treatable area),
         // plus $85 per added acre. Built here because the profile owns those derivations.
         twoAcreProperty: mosquitoTwoAcreProperty(property, propertyProfileInput),

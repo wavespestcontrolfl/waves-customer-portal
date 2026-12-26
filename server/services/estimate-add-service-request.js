@@ -270,8 +270,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   Object.assign(
     updatedInputs,
     require('./estimate-floor-signal-replay').pickBooleanRuleStamps(savedRules, [
-      'legacyBedBugSubcontractFloor',
-      'legacyMosquitoPlanPrices',
+      'legacyBedBugSubcontractFloor', 'legacyMosquitoPlanPrices',
       'pestLargeHomeBracketsReplay',
       'pestPlanLargeHomeBracketsReplay',
       'oneTimePestLargeHomeBracketsReplay',

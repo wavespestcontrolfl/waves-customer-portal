@@ -171,7 +171,7 @@ describe('the price answers in the customer app', () => {
   const db = (serviceType, soldEstimate) => (table) => {
     const rows = { 'scheduled_services as visit': soldEstimate ? [{ estimate_data: soldEstimate }] : [], customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true }] }[table] || [];
     const q = { select: () => rows, limit: () => rows, first: () => rows[0] || null, columnInfo: () => (table === 'scheduled_services' ? { is_recurring: {} } : {}) };
-    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin', 'joinRaw', 'whereIn']) q[chained] = () => q;
+    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin', 'joinRaw', 'whereIn', 'orderBy']) q[chained] = () => q;
     return q;
   };
   const ask = async (owned, prompt, live, soldEstimate) => {

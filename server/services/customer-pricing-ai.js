@@ -133,7 +133,7 @@ async function currentPlanRules(db, customer, currentServiceKeys) {
     // A visit added by the yearly extension carries no quote of its own: its series' first visit does.
     const sold = await db('scheduled_services as visit').leftJoin('scheduled_services as first', 'first.id', 'visit.recurring_parent_id')
       .joinRaw('join estimates as quote on quote.id = coalesce(visit.source_estimate_id, first.source_estimate_id)')
-      .whereIn('visit.id', visitIds).first('quote.estimate_data');
+      .whereIn('visit.id', visitIds).orderBy('quote.created_at', 'desc').first('quote.estimate_data');
     const signal = require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(sold?.estimate_data);
     return { legacyMosquitoPlanPrices: signal.legacyMosquitoPlanPrices ?? true };
   } catch (err) {
@@ -1611,10 +1611,7 @@ async function buildCustomerPricingResponse({
   // after the shared refresh. Strict hands it to the bridge, which runs it inside a refresh of its own (rule 2
   // above strictPriceOnOwnSettings).
   const priceOptions = () => {
-    const context = {
-      grassType: propertyContext.grassType,
-      palmCount: propertyContext.palmCount,
-    };
+    const context = { grassType: propertyContext.grassType, palmCount: propertyContext.palmCount };
     const currentServices = currentServiceObjectsFor(currentServiceKeys, context);
     const pricedProperty = { ...propertyContext.propertyInput, ...planRules };
     const currentEstimate = Object.keys(currentServices).length

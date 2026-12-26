@@ -5369,17 +5369,15 @@ function priceMosquito(property, options = {}) {
       };
     const atTwoAcres = priceMosquito(cappedProperty, { ...options, twoAcreProperty: undefined, legacySpecialty1126: true });
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
-    const seasonalName = MOSQUITO.programs[seasonalIndex];
-    const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
+    const seasonalAbove = twoAcrePv.seasonal9 + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
     listedPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
-      if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
-      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
+      if (programIndex === seasonalIndex || !(twoAcrePv.seasonal9 > 0)) return Math.round(seasonalAbove);
+      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv.seasonal9));
     };
   }
 
-  const visitLimit = mosquitoVisitLimit(property, options);
-  const resolveTierPerVisit = (idx) => Math.min(listedPerVisit(idx), visitLimit);
+  const resolveTierPerVisit = (idx) => Math.min(listedPerVisit(idx), mosquitoVisitLimit(property, options));
   const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
