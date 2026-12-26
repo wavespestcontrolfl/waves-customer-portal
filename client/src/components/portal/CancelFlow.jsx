@@ -54,7 +54,7 @@ const REASONS = [
 const PRIMARY_REASON_COUNT = 10;
 // Scheduler-canonical values (Codex r1 P1): the accept endpoint 409s
 // `preferences_invalid` on anything outside these exact values.
-const DAY_OPTIONS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
+const DAY_OPTIONS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
   .map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
 const TIME_OPTIONS = [
   { value: 'morning', label: 'Morning' },

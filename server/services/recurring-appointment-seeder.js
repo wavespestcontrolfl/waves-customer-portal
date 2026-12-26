@@ -1276,8 +1276,8 @@ async function syncCustomerTierAfterSeeding(conn, customerId, commitScope = conn
   }
 }
 
-// B6 (owner ruling 2026-08-27): property_preferences.preferred_day has no
-// weekend values in its enum — a customer with ANY weekday preference has
+// B6 (owner ruling 2026-08-27): a customer with ANY weekday
+// preference (Monday to Friday; Saturday and Sunday can be picked since 2026-12-26) has
 // said "not weekends", so series generators treat that as skip_weekends
 // unless the caller resolved it explicitly.
 //

@@ -207,7 +207,7 @@ function toSolverStop(row, guards) {
     durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
-    skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row), ...prefFields,
+    skipWeekends: row.skip_weekends === true && !prefFields.allowedWeekdays?.some((day) => day === 0 || day === 6), coVisitKey: coVisitKeyOf(row), ...prefFields,
   };
 }
 

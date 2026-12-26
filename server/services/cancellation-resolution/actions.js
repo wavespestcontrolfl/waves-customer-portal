@@ -184,9 +184,9 @@ async function executeConfigureServices({ customerId, caseRow, action, params })
 /* ------------------------------------------------------------------ */
 /* set_preferences — writes the same allowlisted fields the portal does  */
 /* ------------------------------------------------------------------ */
-// EXACTLY the property_preferences enums (migration 20260401000005): the
+// EXACTLY the property_preferences enums (migrations 20260401000005, 20261226150000): the
 // column rejects anything else, so the card must never offer it (codex r2 P1).
-const PREFERRED_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+const PREFERRED_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const PREFERRED_TIMES = ['early_morning', 'morning', 'midday', 'afternoon'];
 
 async function executeSetPreferences({ customerId, caseRow, params }) {

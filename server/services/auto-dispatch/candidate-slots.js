@@ -1223,6 +1223,13 @@ function isWeekendDay(dateStr) {
   return dow === 0 || dow === 6;
 }
 
+// HARD: a plan that skips weekends stays off Saturday and Sunday, unless this is the weekend day the customer picked as
+// their best day (owner 2026-12-26: the customer's own choice wins, as it does for mowing days).
+function skipsWeekendDay(service, dateStr, prefs) {
+  return service.skip_weekends === true && isWeekendDay(dateStr)
+    && !(prefs?.preferred_day_indexes || []).includes(weekdayOf(dateStr));
+}
+
 // HARD: the customer set an explicit preferred day in the portal and this slot
 // is not on it. preferred_day_indexes is empty when the customer has no day
 // preference (→ no filter; route is free to pick any day).
@@ -1435,7 +1442,7 @@ async function movingUnitIds(service, ctx) {
 //     picker, slot-reservation) also relies on for offer/commit parity at
 //     the real 18:00 close.
 //   blackout, sibling (a same-series occurrence that day), weekend (a
-//     skip_weekends series).
+//     skip_weekends series, unless the customer picked that day).
 //   preferred_day, preferred_time: explicit portal preferences override
 //     route efficiency. Route may only optimize among slots on the
 //     customer's preferred day + time window.
@@ -1462,7 +1469,7 @@ const HARD_FILTERS = [
   ['after_hours', (slot, h) => hhmmToMin(slot.end_time) > (sharedArrivalWindowsLive() && !h.service?.visit_id ? PACK_CLOSE_MIN : DAY_CLOSE)],
   ['blackout', (slot, h) => inBlackout(slot.date, h.prefs.blackout)],
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
-  ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],
+  ['weekend', (slot, h) => skipsWeekendDay(h.service, slot.date, h.prefs)],
   ['preferred_day', (slot, h) => violatesPreferredDay(slot.date, h.prefs)],
   ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
@@ -1963,7 +1970,8 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
     // index.js): Sundays are searched too (move-rules.js takes one only when
     // no other day qualifies), and the arrival search's van leaves at the
     // Settings departure time (ctx.departureMinutes, departure-time.js).
-    ...(ctx.dayRules === true ? { includeWeekends: true } : {}),
+    // A customer who picked Sunday is searched on Sundays either way: every other day is filtered out for them.
+    ...(ctx.dayRules === true || prefs.preferred_day_indexes?.includes(0) ? { includeWeekends: true } : {}),
     ...(ctx.arrivalSearch === true && Number.isFinite(ctx.departureMinutes) ? { departureMinutes: ctx.departureMinutes } : {}),
     // HARD time preference must enter slot GENERATION, not just post-filtering:
     // find-time emits only each gap's earliest-feasible start, so an empty day
@@ -2048,6 +2056,7 @@ module.exports = {
   territoryCoverForVisit,
   inBlackout,
   violatesPreferredDay,
+  skipsWeekendDay,
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,

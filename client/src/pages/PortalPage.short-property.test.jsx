@@ -50,6 +50,13 @@ describe('best day and time', () => {
     await waitFor(() => expect(api.updatePropertyPreferences.mock.calls.at(-1)[0]).toMatchObject({ preferredTime: 'no_preference' }), { timeout: 3000 });
   });
 
+  it('offers all seven days, and a weekend day saves', async () => {
+    await open('best-time', { preferredDay: 'no_preference' });
+    for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) expect(screen.getByRole('button', { name: day })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sat' }));
+    await waitFor(() => expect(api.updatePropertyPreferences).toHaveBeenCalledWith(expect.objectContaining({ preferredDay: 'saturday' })), { timeout: 4000 });
+  });
+
   it.each([['early_morning', 'Morning'], ['midday', 'Afternoon']])('a saved %s shows as %s, and one tap clears it', async (saved, label) => {
     await open('best-time', { preferredTime: saved });
     expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
