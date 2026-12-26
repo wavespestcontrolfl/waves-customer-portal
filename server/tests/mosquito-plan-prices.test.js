@@ -56,6 +56,19 @@ describe('a new quote', () => {
     expect(visits(quote(18000, { features: { trees: 'moderate' } })).monthly12).toBe(137); // 130 x 1.05 = 136.5
   });
 
+  test('a yard is held for staff at the cap on its own factor, not on the lot size the table already prices', () => {
+    const { MOSQUITO } = require('../services/pricing-engine/constants');
+    const kept = MOSQUITO.pressureCap;
+    MOSQUITO.pressureCap = 1.2;
+    try {
+      const held = (extra) => quote(30000, { features: { trees: 'heavy' }, ...extra }).manualReviewReasons || [];
+      expect(held()).not.toContain('pressure_cap_reached');
+      expect(held({ features: { trees: 'heavy', complexity: 'complex' } })).toContain('pressure_cap_reached');
+    } finally {
+      MOSQUITO.pressureCap = kept;
+    }
+  });
+
   test('never under the old price and never over the one-time price', () => {
     for (let lotSqFt = 1500; lotSqFt < 199000; lotSqFt += 1070) { // on past two acres, where $85 an acre starts slower than the one-time price's steps
       for (const features of [{}, { trees: 'heavy', complexity: 'complex', pool: true, nearWater: 'ON_PROPERTY', waterDistance: 'ON_PROPERTY' }]) {
