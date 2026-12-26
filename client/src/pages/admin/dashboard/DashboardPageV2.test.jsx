@@ -353,7 +353,7 @@ describe("DashboardPageV2 sections", () => {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("You keep 35% of revenue after all costs"),
+      screen.getByText("35% of revenue is left after job costs, marketing and overhead"),
     );
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Adjusted EBITDA"),

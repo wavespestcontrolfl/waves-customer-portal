@@ -21,6 +21,11 @@ describe("section headlines", () => {
     expect(secondServiceHead([{ label: "Phone call", count: 6 }, { label: "Website quote", count: 2 }]).title).toBe("Phone call is how most second services came in, 6 of 8");
   });
 
+  it("names the most profitable of every channel the card lists, however few its customers", () => {
+    const channels = [{ source: "Google", planCustomers: 9, profitAfterCost: 1000 }, { source: "Yard sign", planCustomers: 4, profitAfterCost: 10000 }];
+    expect(leadSourceHead({ channels }).title).toBe("Yard sign makes the most profit, $10,000");
+  });
+
   it("names no winner from a few", () => {
     const line = (label, close_rate, resolved) => ({ label, close_rate, resolved });
     expect(serviceLineHead({ lines: [line("WDO", 100, 2), line("Pest Control", 62, 40), line("Lawn Care", 50, 20)] }).title).toBe("Pest Control closes the most often, 62% of the time");
@@ -31,9 +36,9 @@ describe("section headlines", () => {
 
   it("says a loss as a loss, and what the profit is after", () => {
     const bridge = (fields) => ebitdaHead({ rows: [{}], revenue: 1000, contribution: 400, ...fields }).title;
-    expect(bridge({ overheadEntered: true, ebitda: -120 })).toBe("You are losing $120 after all costs");
-    expect(bridge({ overheadEntered: true, overheadBasis: "pricing_defaults", ebitda: 200 })).toBe("You keep 20% of revenue after all costs, some estimated");
-    expect(bridge({ overheadEntered: false })).toBe("You keep 40% of revenue after job costs and marketing");
+    expect(bridge({ overheadEntered: true, ebitda: -120 })).toBe("You are $120 short after job costs, marketing and overhead");
+    expect(bridge({ overheadEntered: true, overheadBasis: "pricing_defaults", ebitda: 200 })).toBe("20% of revenue is left after job costs, marketing and estimated overhead");
+    expect(bridge({ overheadEntered: false })).toBe("40% of revenue is left after job costs and marketing");
   });
 
   it("says which way a number went", () => {

@@ -4,7 +4,6 @@
 import { fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { ENOUGH, leader, pct } from "../../../components/dashboard/slide-parts";
 import { formatETDate } from "../../../lib/timezone";
-import { profitByChannel } from "./growth-cards";
 import { money } from "./key-numbers";
 import { sum } from "./money-cards";
 
@@ -28,8 +27,10 @@ export function serviceLineHead(feed, when) {
   return headed("By service line", top && `${top.label || top.key} closes the most often, ${top.close_rate}% of the time`, when);
 }
 
+// The card under it lists every channel, however few its customers, so any of them can lead.
 export function leadSourceHead(feed) {
-  return headed("Lead sources", feed?.channels?.length > 0 && profitByChannel(feed.channels).say, "Last 90 days");
+  const top = leader(feed?.channels || [], (c) => c.profitAfterCost);
+  return headed("Lead sources", top && `${top.source} makes the most profit, ${money(top.profitAfterCost)}`, "Last 90 days");
 }
 
 // One source can have several numbers, each a row of its own.
@@ -46,13 +47,14 @@ export function funnelHead(feed, when) {
   return headed("Lead funnel", leads >= ENOUGH && `${pct(completed, leads)}% of leads are won, ${completed} of ${leads}`, when);
 }
 
-// With no overhead entered the bridge stops at what is left after job costs and marketing.
+// With no overhead entered the bridge stops at what is left after job costs and marketing. Owner pay, interest and taxes are
+// never in it (server/services/ebitda-bridge.js), so the words name the costs taken off.
 function profitWords({ revenue, overheadEntered, overheadBasis, ebitda, contribution }) {
   const left = overheadEntered ? ebitda : contribution;
-  const overhead = overheadBasis === "pricing_defaults" ? "all costs, some estimated" : "all costs";
-  const costs = overheadEntered ? overhead : "job costs and marketing";
-  if (left < 0) return `You are losing ${money(-left)} after ${costs}`;
-  return `You keep ${pct(left, revenue)}% of revenue after ${costs}`;
+  const overhead = overheadBasis === "pricing_defaults" ? "estimated overhead" : "overhead";
+  const costs = overheadEntered ? `job costs, marketing and ${overhead}` : "job costs and marketing";
+  if (left < 0) return `You are ${money(-left)} short after ${costs}`;
+  return `${pct(left, revenue)}% of revenue is left after ${costs}`;
 }
 export function ebitdaHead(bridge) {
   const month = bridge?.period;

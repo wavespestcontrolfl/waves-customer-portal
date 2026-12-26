@@ -25,7 +25,7 @@ function profitLeader(top, channels) {
   return `No channel with ${FEW} customers made a profit`;
 }
 
-export function profitByChannel(channels) {
+function profitByChannel(channels) {
   const rows = channels.filter((c) => plans(c) >= FEW).sort((a, b) => b.profitAfterCost - a.profitAfterCost);
   return {
     name: "Profit", say: profitLeader(rows[0], channels), sub: "First-year profit by channel, last 90 days",
