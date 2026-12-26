@@ -112,6 +112,7 @@ async function getMessage(messageId) {
 }
 
 const { parseReplyToHeaders, isValidSingleMailbox } = require('./reply-to-parser');
+const { reactionContent, reactionColumns } = require('./email-reaction');
 
 function parseMessage(msg) {
   const headers = msg.payload?.headers || [];
@@ -169,6 +170,7 @@ function parseMessage(msg) {
     message_id: getHeader('Message-ID') || null,
     in_reply_to: getHeader('In-Reply-To'),
     has_references: Boolean(getHeader('References')),
+    reaction: reactionColumns(msg.payload, getHeader('In-Reply-To')),
     reply_to: replyTo,
     reply_to_invalid: replyToInvalid,
     // RFC 8058 one-click consent — POST is only allowed when the sender
@@ -307,10 +309,12 @@ async function runBeforeSend(gmail, options) {
 // The base64url MIME message: our From, the recipients, an encoded subject,
 // HTML body, and In-Reply-To / References when it answers a message. Gmail
 // delivers to the Bcc header and removes it from every copy it sends out.
-function buildRawMessage(to, subject, body, inReplyTo, { cc, bcc } = {}) {
+// options.reaction sends one emoji as a Gmail reaction in place of the body.
+function buildRawMessage(to, subject, body, inReplyTo, { cc, bcc, reaction } = {}) {
   const safeTo = sanitizeHeaderValue(to);
   if (!safeTo) throw new Error('Recipient (to) is required');
   const safeInReplyTo = sanitizeHeaderValue(inReplyTo);
+  const content = reaction ? reactionContent(reaction) : { contentType: 'text/html; charset=utf-8', body };
   const copies = [['Cc', sanitizeHeaderValue(cc)], ['Bcc', sanitizeHeaderValue(bcc)]].filter(([, line]) => line);
   const headers = [
     `From: ${fromHeader()}`,
@@ -318,10 +322,10 @@ function buildRawMessage(to, subject, body, inReplyTo, { cc, bcc } = {}) {
     ...copies.map(([name, line]) => `${name}: ${line}`),
     `Subject: ${encodeHeaderUtf8(subject)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=utf-8',
+    `Content-Type: ${content.contentType}`,
     ...(safeInReplyTo ? [`In-Reply-To: ${safeInReplyTo}`, `References: ${safeInReplyTo}`] : []),
   ];
-  return Buffer.from(headers.join('\r\n') + '\r\n\r\n' + body).toString('base64url');
+  return Buffer.from(headers.join('\r\n') + '\r\n\r\n' + content.body).toString('base64url');
 }
 
 // Marks a messages.send failure that may hide an accepted email

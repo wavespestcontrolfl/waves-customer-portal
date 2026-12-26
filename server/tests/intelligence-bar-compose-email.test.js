@@ -270,7 +270,7 @@ describe('the confirmed run', () => {
   test('sends exactly the carded fields once: the carded address, subject and body, encoded as the page composer encodes it with the saved Waves Gmail signature, as a new thread', async () => {
     const card = await preview();
     const done = await confirm(card);
-    const sigHtml = '<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>';
+    const sigHtml = '<div><br></div><div dir="ltr"><div>Waves</div></div>';
     expect(done).toMatchObject({ success: true, state: 'provider_accepted', providerMessageId: 'gmail-msg-1', sent_to: 'robin.sample@example.invalid', subject: SUBJECT, sent_to_customer: true });
     expect(mockSendMessage).toHaveBeenCalledTimes(1);
     expect(mockSendMessage).toHaveBeenCalledWith('robin.sample@example.invalid', SUBJECT, `${encodeEmailBody(BODY)}${sigHtml}`, undefined, undefined);

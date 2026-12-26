@@ -12,7 +12,8 @@ import { Sheet, SheetBody, SheetHeader } from "../../../components/ui/Sheet";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
-import EmailBody from "./EmailBody";
+import EmailLike from "./EmailLike";
+import MessageBody from "./MessageBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
 import { draftNote, wentOut } from "./replyAddress";
@@ -217,7 +218,7 @@ function ThreadMessage({ message, onDownload, onForward }) {
     </div>
     {[["To", message.to_address], ["Cc", message.cc_address], ["Bcc", message.bcc_address]].map(([label, line]) => line
       && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
-    <EmailBody html={message.body_html} text={message.body_text} />
+    <MessageBody message={message} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
       {message.attachments.map((attachment) => <button type="button" key={attachment.id} disabled={String(message.id).startsWith("sent:")}
         onClick={() => onDownload(message, attachment)}
@@ -226,16 +227,16 @@ function ThreadMessage({ message, onDownload, onForward }) {
       </button>)}
     </div>}
     {/* A reply just sent has no saved copy to forward until the mail sync brings it. */}
-    {!String(message.id).startsWith("sent:") && <Button variant="ghost" className="-ml-4 mt-2" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button>}
+    {!String(message.id).startsWith("sent:") && <EmailLike message={message}><Button variant="ghost" className="-ml-4" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button></EmailLike>}
   </article>;
 }
 
 // The thread opens at the last message from the other side, with our answers
-// under it. Anything older folds away, but never the email that was opened.
+// under it. Anything older folds away, but never the email that was opened, or the one an opened reaction is on.
 function firstShownIndex(thread, openedId) {
   const ours = (message) => String(message.id).startsWith("sent:") || wentOut(message);
   const lastReceived = thread.findLastIndex((message) => !ours(message));
-  const opened = thread.findIndex((message) => message.id === openedId);
+  const opened = thread.findIndex((message) => [message, ...(message.reactions || [])].some(({ id }) => id === openedId));
   const start = lastReceived < 0 ? thread.length - 1 : lastReceived;
   return Math.max(0, opened < 0 ? start : Math.min(start, opened));
 }

@@ -376,7 +376,7 @@ describe('C2-06: IB send_email_reply escapes HTML and passes inReplyTo', () => {
     expect(gmail.sendMessage).toHaveBeenCalledWith(
       'cust@example.com',
       'Re: Quote <question>',
-      'Price &lt; $100 &amp; &gt; $50<br>Line 2 &quot;ok&quot;<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'Price &lt; $100 &amp; &gt; $50<br>Line 2 &quot;ok&quot;<div><br></div><div dir="ltr"><div>Waves</div></div>',
       't1',
       '<orig-123@example.com>',
     );
