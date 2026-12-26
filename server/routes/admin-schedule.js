@@ -15448,13 +15448,13 @@ router.put('/:id/plan', async (req, res, next) => {
     res.status(status).json(json);
   } catch (err) { next(err); }
 });
-// A technician books a visit from a stop on their own route (services/tech-book-visit.js).
-router.get('/:id/next-visit', async (req, res, next) => {
+// A technician books a visit from a stop on their own route, or for a customer they added (services/tech-book-visit.js).
+router.get(['/:id/next-visit', '/new-customer/:customerId/next-visit'], async (req, res, next) => {
   try {
     res.json(await require('../services/tech-book-visit').quoteNextVisit(req, { priceOf: plainVisitPrice }));
   } catch (err) { next(err); }
 });
-router.post('/:id/next-visit', async (req, res, next) => {
+router.post(['/:id/next-visit', '/new-customer/:customerId/next-visit'], async (req, res, next) => {
   try {
     await require('../services/tech-book-visit').bookNextVisit(req, res, next, { priceOf: plainVisitPrice, create: scheduleCreateHandler });
   } catch (err) { next(err); }

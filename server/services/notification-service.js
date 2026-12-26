@@ -76,8 +76,8 @@ function scopeAdminFeedToRole(query, role, technicianId = null) {
     const customerRows = scoped.whereRaw(`${NOTIFICATION_CUSTOMER_ID_SQL} IS NOT NULL`);
     if (!technicianId) return customerRows;
     const { technicianCustomerIdsSubquery } = require('./technician-visit-scope');
-    const ownCustomers = technicianCustomerIdsSubquery({ techRole: 'technician', technicianId }, db)
-      .clearSelect().select(db.raw('scheduled_services.customer_id::text'));
+    const ownCustomers = db.from(technicianCustomerIdsSubquery({ techRole: 'technician', technicianId }, db).as('own'))
+      .select(db.raw('own.customer_id::text'));
     return customerRows.whereIn(db.raw(NOTIFICATION_CUSTOMER_ID_SQL), ownCustomers);
   }
   return scoped;
