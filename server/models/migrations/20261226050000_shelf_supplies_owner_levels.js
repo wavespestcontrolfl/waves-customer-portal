@@ -1,6 +1,6 @@
 /**
  * How full the filmed jugs and bottles are, as the owner said (owner 2026-12-26): vinegar 2/3; Biokleen Bac-Out 2/3; Swan 70% alcohol 1/8;
- * one empty spray bottle. The two low-splash bleaches wait: one is full and one 2/3, but not yet which.
+ * one empty spray bottle.
  *
  * A level is part of one container, written in the row's own unit (Bac-Out is a 128 fl oz jug and may be stocked in fluid ounces).
  * Set only on the one active row of that name, in a unit named here, whose stock has not moved since the owner said it; anything
