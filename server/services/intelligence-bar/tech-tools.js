@@ -17,13 +17,14 @@ const { formatAddress } = require('../../utils/address-normalizer');
 const { fetchPropertyForecast, toCoordinate, SERVICE_AREA_DEFAULT_LOCATION } = require('../service-report/application-conditions');
 const { getProtocol: readProtocol, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../protocol-reader');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
-const { technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
+const { applyTechnicianKbScope, technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
 const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const { searchApprovedSpecies } = require('../species-staff-search');
 const { productRateCard, closeProductNames } = require('./product-rate-card');
+const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
 const { isEnabled } = require('../../config/feature-gates');
 
 const TECH_TOOLS = [
@@ -938,14 +939,15 @@ function formatLiveProductSnippet(product, { forTech, technician }) {
 const PRODUCT_COLUMNS = [
   'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
   'default_rate', 'default_unit', 'signal_word', 'rei_hours',
-  'pollinator_precautions', 'label_verified_at', 'tech_selectable',
+  'pollinator_precautions', 'label_verified_at', ...PRODUCT_LABEL_COLUMNS,
 ];
 
-function productResult(row, { forTech, technician }) {
+function productResult(row, query, { forTech, technician }) {
+  const label = extractProtocolSnippet(technician ? technicianText(productLabelText(row)) : productLabelText(row), query, ARTICLE_SNIPPET_CHARS);
   return {
     title: technician ? technicianText(row.name) : row.name,
     category: row.category || 'chemicals',
-    snippet: formatLiveProductSnippet(row, { forTech, technician }),
+    snippet: [formatLiveProductSnippet(row, { forTech, technician }), label].filter(Boolean).join('\n'),
   };
 }
 
@@ -961,7 +963,7 @@ async function searchLiveProducts(query, { forTech, technician }) {
       .orderBy('name')
       .limit(3)
       .select(...PRODUCT_COLUMNS);
-    return (rows || []).map((row) => productResult(row, { forTech, technician }));
+    return (rows || []).map((row) => productResult(row, query, { forTech, technician }));
   } catch {
     return [];
   }
@@ -1009,23 +1011,37 @@ function articleResult(row, query, { forTech, technician }) {
 }
 
 const MEANING_SOURCES = ['kb', 'protocol', 'product_label'];
+// A slow embedding call gives way to the word search, well inside the bar's 60 seconds for a question.
+const MEANING_WAIT_MS = 5000;
+
+function articlesFor({ technician }) {
+  const active = db('knowledge_base').where({ status: 'active' }).whereRaw('active IS NOT FALSE');
+  return technician ? applyTechnicianKbScope(active) : active;
+}
+
+function productsFor({ forTech }) {
+  const active = db('products_catalog').where({ active: true });
+  return forTech ? active.whereRaw('tech_selectable IS NOT FALSE') : active;
+}
 
 // The office's meaning search, over only what this tool already reads. It finds the record; the words always come from
 // the live row or protocol, so who may see it, mL and price rules hold whatever the index stored overnight.
 async function searchByMeaning(query, reader) {
   if (!isEnabled('hybridKnowledge')) return [];
   try {
-    const found = await require('../knowledge-index/hybrid-search').hybridKnowledgeSearch(query, { limit: 8, sources: MEANING_SOURCES });
+    const found = await require('../knowledge-index/hybrid-search').hybridKnowledgeSearch(query, {
+      limit: 8, sources: MEANING_SOURCES, embedTimeoutMs: MEANING_WAIT_MS, visibleToTechsOnly: reader.technician,
+      eligible: { kb: () => articlesFor(reader).select('slug'), product_label: () => productsFor(reader).select(db.raw('id::text')) },
+    });
     const hits = found?.results || [];
     const ids = (source) => hits.filter((hit) => hit.source === source).map((hit) => hit.sourceId);
     const [articles, products] = await Promise.all([
-      db('knowledge_base').whereIn('slug', ids('kb')).where({ status: 'active' }).whereRaw('active IS NOT FALSE')
-        .select('slug', 'title', 'category', 'path', 'content', 'visible_to_techs', 'status', 'active'),
-      db('products_catalog').whereIn('id', ids('product_label')).where({ active: true }).select(...PRODUCT_COLUMNS),
+      articlesFor(reader).whereIn('slug', ids('kb')).select('slug', 'title', 'category', 'path', 'content', 'visible_to_techs', 'status', 'active'),
+      productsFor(reader).whereIn('id', ids('product_label')).select(...PRODUCT_COLUMNS),
     ]);
     const read = {
       kb: (id) => articles.filter((row) => row.slug === id).map((row) => articleResult(row, query, reader)),
-      product_label: (id) => products.filter((row) => String(row.id) === id && !(reader.forTech && row.tech_selectable === false)).map((row) => productResult(row, reader)),
+      product_label: (id) => products.filter((row) => String(row.id) === id).map((row) => productResult(row, query, reader)),
       protocol: (id) => searchLiveProtocols(query, reader, id),
     };
     return hits.flatMap(({ source, sourceId }) => read[source](sourceId)).filter(Boolean);

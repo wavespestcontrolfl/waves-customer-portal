@@ -68,4 +68,45 @@ const TECH = { techId: '00000000-0000-4000-8000-000000000001', techName: 'Pat', 
     for (const source of ['pricing', 'cogs', 'resolution', 'ops_rule', 'company_facts']) await index(source, 'zz', source, 'quibblefrost');
     expect(await ask('quibblefrost')).toEqual([]);
   });
+
+  test('records a technician may not see never crowd out the one they may', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await article(`zz-office-${i}`, { visible_to_techs: false, content: 'quibblefrost quibblefrost' });
+      await index('kb', `zz-office-${i}`, 'office', 'quibblefrost quibblefrost quibblefrost');
+      const [hidden] = await trx('products_catalog').insert({ name: `Zz Hidden ${i}`, active: true, tech_selectable: false }).returning('id');
+      await index('product_label', hidden.id, 'hidden', 'quibblefrost quibblefrost quibblefrost');
+    }
+    await article('zz-for-techs', { content: 'the answer' });
+    await index('kb', 'zz-for-techs', 'zz-for-techs', `quibblefrost ${'other words '.repeat(60)}`);
+    const [open] = await trx('products_catalog').insert({ name: 'Zz Open', active: true }).returning('id');
+    await index('product_label', open.id, 'Zz Open', `quibblefrost ${'other words '.repeat(60)}`);
+    expect((await ask('quibblefrost')).map(({ title }) => title).sort()).toEqual(['Zz Open', 'zz-for-techs']);
+  });
+
+  test('a product comes with the label words that matched, found by meaning or by name', async () => {
+    const [product] = await trx('products_catalog').insert({ name: 'Zz Label Test', active: true, irrigation_notes: 'quibblefrost: hold water for 24 hours', pet_kid_guidance_text: 'Best Price: $40 (Vendor)' }).returning('id');
+    await index('product_label', product.id, 'Zz Label Test', 'quibblefrost');
+    for (const query of ['quibblefrost', 'Zz Label Test']) {
+      const [{ snippet }] = await ask(query);
+      expect(snippet).toContain('Irrigation: quibblefrost: hold water for 24 hours');
+      expect(snippet).not.toMatch(/\$|Vendor/);
+    }
+  });
+
+  test('a stalled embedding call is given up in 5 seconds and the word results still come', async () => {
+    process.env.OPENAI_API_KEY = 'test';
+    const wait = jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());
+    const call = jest.spyOn(global, 'fetch').mockImplementation(async (_url, { signal }) => { signal.throwIfAborted(); });
+    try {
+      await article('zz-for-techs', { content: 'the answer' });
+      await index('kb', 'zz-for-techs', 'zz-for-techs', 'quibblefrost');
+      expect((await ask('quibblefrost')).map(({ title }) => title)).toEqual(['zz-for-techs']);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(wait).toHaveBeenCalledWith(5000);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      wait.mockRestore();
+      call.mockRestore();
+    }
+  });
 });
