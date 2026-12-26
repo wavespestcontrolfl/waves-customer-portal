@@ -48,8 +48,9 @@ const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
 const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
 
-// The closeout is filled in already: it opens in the sheet it was made in, on the visit's own day.
-const unsentLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day || etDateString(), savedCloseout: id })}`;
+// The closeout is filled in already: it opens in the sheet it was made in. Over today, the day a phone still has with no signal; the
+// visit's own day may not load then.
+const unsentLink = ({ id }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: etDateString(), savedCloseout: id })}`;
 
 // The New appointment form for this customer and property, with the same technician, on the day it is due. For a day that is over: today.
 function bookLink({ customerId, propertyId, due, technicianId }) {

@@ -184,7 +184,7 @@ describe('Follow-ups', () => {
     ]));
     expect(screen.queryByRole('region', { name: 'Older, not closed out' })).toBeNull();
     expect(screen.getByTestId('count')).toHaveTextContent(/^4$/);
-    expect(linkTo('Open Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-24', savedCloseout: 'v1' }]);
+    expect(linkTo('Open Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' }]);
   });
 
   it('still lists and opens an unsent closeout with no signal', async () => {
