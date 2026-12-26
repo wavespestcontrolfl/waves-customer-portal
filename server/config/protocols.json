@@ -2161,10 +2161,10 @@
         "visit_type": "Pest Control Re-Service: spiders",
         "forPest": "spiders",
         "reserviceCard": true,
-        "primary": "Find where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with Onslaught FastCap, Demand CS or Crosscheck",
+        "primary": "Find where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with one of the spider products",
         "secondary": "Point out what feeds them: outdoor lights and the insects they draw, clutter, gaps",
         "lineMeta": {
-          "Treat webbing sites, cracks and crevices with Onslaught FastCap, Demand CS or Crosscheck": {
+          "Treat webbing sites, cracks and crevices with one of the spider products": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -2238,6 +2238,7 @@
             "generic": "Surf-AC 910",
             "oneOf": "spider_spray",
             "mixedWith": "LESCO Crosscheck Plus",
+            "where": "In the Crosscheck tank",
             "perGallon": { "amount": 0.0625, "unit": "fl oz" },
             "sprayers": ["bg_1_gal", "flowzone_4_gal"]
           }

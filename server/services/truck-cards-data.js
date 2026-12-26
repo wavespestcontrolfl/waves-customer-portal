@@ -134,7 +134,7 @@ function formatProgramMixItem(item, label) {
   const where = item.where || '';
   const ov4 = tankTableOverride(item.sprayVolume, 4);
   const ov100 = tankTableOverride(item.sprayVolume, 100);
-  const gal4 = ov4 ? formatMeasure(ov4.amount, ov4.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 4, pg.unit, { allowMl }) : '—');
+  const gal4 = ov4 ? formatMeasure(ov4.amount, ov4.unit, { allowMl }) : (pg ? formatMeasure(item.tankSteps?.[4]?.[0] ?? Number(pg.amount) * 4, pg.unit, { allowMl }) : '—');
   const gal100 = /inside/i.test(where) ? 'Inside / spot' : (ov100 ? formatMeasure(ov100.amount, ov100.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 100, pg.unit, { allowMl }) : '—'));
   return {
     program: label,

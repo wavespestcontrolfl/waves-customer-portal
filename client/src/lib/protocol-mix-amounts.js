@@ -1,4 +1,4 @@
-// Mix amounts for a protocol card. A card's `mixRates` rows (server/config/protocols.json) each hold ONE per-gallon rate;
+// Mix amounts for a protocol card. A card's `mixRates` rows (server/config/protocols.json) each hold ONE per-gallon rate (or `tankSteps`, their own amounts for each tank);
 // the amounts for each sprayer are that rate times the sprayer's gallons, so the three columns can never disagree.
 // A row with `dose` and no `perGallon` is a direct placement (gel, dust, dunk) and has no tank amount.
 
@@ -53,7 +53,9 @@ export function mixTable(mixRates, sprayers = SPRAYERS) {
       for (const sprayer of sprayers) {
         if (!rowSprayers.includes(sprayer.key)) continue;
         used.add(sprayer.key);
-        amounts[sprayer.key] = formatMixAmount(amount, unit, amountMax, sprayer.gallons);
+        // A row with its own amounts for this tank shows those, low to high.
+        const own = row.tankSteps?.[sprayer.gallons];
+        amounts[sprayer.key] = own ? formatMixAmount(own[0], unit, own.at(-1)) : formatMixAmount(amount, unit, amountMax, sprayer.gallons);
       }
     }
     return { ...row, amounts };

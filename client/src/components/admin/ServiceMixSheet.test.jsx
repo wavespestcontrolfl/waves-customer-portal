@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
+import { visitProductRates } from "../../lib/visit-product-rates";
+import { mixTable } from "../../lib/protocol-mix-amounts";
 import protocols from "../../../../server/config/protocols.json";
 
 afterEach(cleanup);
@@ -99,5 +101,12 @@ describe("a pest re-service where the customer mentioned spiders", () => {
     cleanup();
     show("pest", 7, "visit-1");
     expect(amounts("Demand CS")).toEqual(["Add 1.07 fl oz"]);
+  });
+
+  it("the product details, the Ask context and the protocol table give the tank's own amounts too", () => {
+    const [onslaught] = protocols.pest.visits.find(({ visit }) => visit === 7).mixRates;
+    const [{ amounts }] = visitProductRates({ procedure: { mixRates: [{ ...onslaught, productId: "o" }] } }, { id: "o", name: onslaught.product });
+    expect(amounts).toEqual(["0.5 – 1 fl oz in 1 gal", "1.34 – 2.66 fl oz in 4 gal"]);
+    expect(mixTable([onslaught]).rows[0].amounts).toEqual({ bg_1_gal: "0.5 to 1 fl oz", flowzone_4_gal: "1.34 to 2.66 fl oz" });
   });
 });

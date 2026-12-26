@@ -2152,7 +2152,7 @@ function fullTankNeed(line, entries) {
   const tank = NEED_TANKS.find((candidate) => rows.some((row) => rowMixesIn(row, candidate)));
   if (!tank) return null;
   const amounts = rows.filter((row) => rowMixesIn(row, tank))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
+    .map((row) => convertInventoryQuantity(row.tankSteps?.[tank.gallons]?.[0] ?? row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
   return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }

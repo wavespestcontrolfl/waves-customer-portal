@@ -44,7 +44,9 @@ function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer, 
 }
 
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
-function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+// `tankSteps`: the row's own low to high for each tank, never its gallon rate times the gallons.
+function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps }, gallons) {
+  if (tankSteps?.[gallons]) return `${tankSteps[gallons][0]} – ${tankSteps[gallons].at(-1)} ${unit}`;
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
   return formatFlOzRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount });
 }

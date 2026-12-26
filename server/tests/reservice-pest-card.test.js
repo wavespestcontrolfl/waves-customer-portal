@@ -87,6 +87,10 @@ describe('what the truck and the buy list plan for it', () => {
     const idsOf = (cardKey) => plannedVisitUse({ ...facts, cardKey }, { catalog, protocols }).items.map((item) => item.productId);
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['onslaught']);
     expect(idsOf(KEY)).toContain('crosscheck');
+    // 1.5 fl oz is a full tank at Low (1.34), so it is enough: the need is the tank's own amount, not four times the 1 gal one.
+    Object.assign(catalog[0], { inventory_on_hand: 1.5, inventory_unit: 'fl_oz' });
+    catalog[1].inventory_on_hand = 64;
+    expect(plannedVisitUse({ ...facts, cardKey: cardKeyFor(reservice({ notes: 'spiders' }), KEY) }, { catalog, protocols }).items).toEqual([{ productId: 'onslaught', need: 1.34, unit: 'fl_oz' }]);
     // Any one of the three is enough: with no Onslaught on the truck, the next one on hand is planned.
     catalog[0].inventory_on_hand = 0;
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['crosscheck']);
