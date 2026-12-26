@@ -391,6 +391,27 @@ async function getStoredPropertyDimensions(address) {
   }
 }
 
+// The parts of a stored lookup that say how big a home's ground floor is, without the parcel outlines and photo readings beside them.
+const GROUND_SIZE_COLUMNS = `address_hash, verified_overrides,
+  jsonb_build_object('footprintSqFt', enriched_snapshot->'footprintSqFt', 'footprint', enriched_snapshot->'footprint',
+    'propertyType', enriched_snapshot->'propertyType', 'unitCount', enriched_snapshot->'unitCount', 'isMultiUnit', enriched_snapshot->'isMultiUnit',
+    'aggregateParcel', enriched_snapshot->'aggregateParcel', 'unassessedVacantParcel', enriched_snapshot->'unassessedVacantParcel') AS enriched_snapshot,
+  jsonb_build_object('_source', property_record->'_source', '_raw', property_record->'_raw', '_fieldEvidence', property_record->'_fieldEvidence',
+    'unitCount', property_record->'unitCount', 'propertyType', property_record->'propertyType', '_countyWalls', property_record->'_countyWalls',
+    '_parcel', (property_record->'_parcel')::jsonb - 'polygon') AS property_record`;
+
+/** Ground floors and county wall lengths of many homes at once: Map of address hash to { groundSqFt, perimeterFt }. Starts no lookup. */
+async function getStoredGroundSizes(conn, addressHashes) {
+  const rows = await conn('property_lookups').whereIn('address_hash', addressHashes).select(conn.raw(GROUND_SIZE_COLUMNS));
+  return new Map((rows || []).map((row) => {
+    const { _countyWalls: walls, _parcel: parcel } = row.property_record || {};
+    return [row.address_hash, {
+      groundSqFt: extractStoredDimensions(row)?.footprintSqFt ?? null,
+      perimeterFt: walls?.ok && walls.parcelId === String(parcel?.paoParcelId) ? positiveDim(walls.wallsFt) : null,
+    }];
+  }));
+}
+
 // Backfill patch for rows cached BEFORE the FEMA NFHL provider shipped:
 // their stored property_record has no _floodZone key and the default TTL
 // keeps them for 180 days. Attaches the evidence to the stored JSON via an
@@ -933,6 +954,7 @@ module.exports = {
   applyVerifiedOverrides,
   getCachedLookup,
   getStoredPropertyDimensions,
+  getStoredGroundSizes,
   hasVerifiedOverrides,
   getVerifiedOverrides,
   verifiedOverridesOfRow,

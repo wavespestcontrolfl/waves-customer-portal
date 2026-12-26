@@ -39,7 +39,8 @@
  */
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
-const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes } = require('./service-time-standards');
+const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
+const { lawnVisitMethod } = require('./lawn-visit-method');
 
 // Capacity mode plans the table, and so does plan-only mode
 // (GATE_SCHEDULING_CAPACITY=plan): the 2026-11-01 back-test of Adam's
@@ -54,9 +55,8 @@ function planningTableLive() {
 // The legacy default charge. A stored estimate above it is a real long job
 // (e.g. pest + termite bait at 120) and is never planned shorter.
 const LEGACY_DEFAULT_MINUTES = 60;
-// Owner 2026-12-20 ("lets keep these 25 min pest / 20 min lawn., as universal"):
-// Reaffirms the Nov 22 universal 25m recurring pest / 20m recurring lawn standard
-// across all technicians including admin (superseding the Dec 19 admin-only 33/32 floor).
+// Owner 2026-12-25: recurring pest, lawn and rodent bait take his times by property size, the same for every technician
+// including admin (they replace the universal 25 / 20 of 2026-12-20).
 
 const CADENCE = /quarterly|monthly|weekly|annual|every \d+ (weeks?|months?)|every other month/;
 const ONE_TIME = /one[- ]?time/;
@@ -101,7 +101,8 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }
   if (/rodent/.test(name)) {
-    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait\s*station|\brodent[\s_]+bait\b/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/follow[- ]?up|trap check|trap[- ]only|retainer|commercial.*bait/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/bait\s*station|\brodent[\s_]+bait\b/.test(name)) return rodentBaitMinutes(sizing, { install: newVisit });
     if (/trapping/.test(name)) {
       return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
     }
@@ -147,18 +148,19 @@ function lawnTableMinutes(stop, name, opts) {
   const newVisit = opts?.newVisit === true;
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
-    return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+    return sizedServiceMinutes('lawnRound', sizing, { plan: true, lawnMethod: lawnVisitMethod(stop) }) ?? PLANNING_MINUTES.lawnRound;
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
   const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit, lawnMethod: lawnVisitMethod(stop) }) ?? base;
 }
 
-function callbackTableMinutes(stop, name) {
+function callbackTableMinutes(stop, name, sizing) {
   if (/rodent/.test(name) && /follow[- ]?up|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   if (stop.is_callback === true || /re-?service|callback/.test(name)) {
-    return /lawn|turf/.test(name) ? PLANNING_MINUTES.lawnSpot : PLANNING_MINUTES.reService;
+    if (/lawn|turf/.test(name)) return sizedServiceMinutes('lawnSpot', sizing) ?? PLANNING_MINUTES.lawnSpot;
+    return PLANNING_MINUTES.reService;
   }
   return null;
 }
@@ -166,12 +168,12 @@ function callbackTableMinutes(stop, name) {
 function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
   const name = String(stop.service_type || '').toLowerCase();
   if (/\s\+\s/.test(name)) return null;
-  const cb = callbackTableMinutes(stop, name);
+  const sizing = propertySizing || stop.property_sizing || null;
+  const cb = callbackTableMinutes(stop, name, sizing);
   if (cb != null) return cb;
   const misting = mistingMaintenanceMinutes(stop, name);
   if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
-  const sizing = propertySizing || stop.property_sizing || null;
   if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit });
   if (/assessment|inspection/.test(name)) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;

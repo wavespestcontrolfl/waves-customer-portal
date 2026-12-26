@@ -1,0 +1,83 @@
+'use strict';
+
+/**
+ * Visit times against real migrated PostgreSQL: the spreader months are the live lawn program's own, and a visit finds its home's
+ * ground floor, the distance around it, its bait stations and a pest visit on the same stop. Synthetic records, rolled back.
+ */
+const { randomUUID } = require('node:crypto');
+const { SPREADER_MONTHS } = require('../services/scheduling/lawn-visit-method');
+const { attachPropertySizing } = require('../services/property-sizing-sync');
+const { addressKey } = require('../services/property-lookup/lookup-cache');
+
+const SKIP = !process.env.DATABASE_URL;
+
+(SKIP ? describe.skip : describe)('visit times against migrated PostgreSQL', () => {
+  let database;
+  let trx;
+  const DATE = '2040-04-10';
+  const HOME = { address_line1: '100 Sample Pine Way', city: 'Bradenton', state: 'FL', zip: '34205' };
+
+  beforeAll(() => { database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
+  afterAll(() => database.destroy());
+  beforeEach(async () => { trx = await database.transaction(); });
+  afterEach(() => trx.rollback());
+
+  async function home({ property = {}, lookup = null } = {}) {
+    const customerId = randomUUID();
+    const propertyId = randomUUID();
+    await trx('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Home', phone: `+1941555${String(Math.random()).slice(2, 6)}` });
+    await trx('customer_properties').insert({ id: propertyId, customer_id: customerId, is_primary: true, ...HOME, ...property });
+    if (lookup) {
+      const { hash, normalizedAddress } = addressKey(`${HOME.address_line1}, ${HOME.city}, ${HOME.state}, ${HOME.zip}`);
+      await trx('property_lookups').insert({ address_hash: hash, normalized_address: normalizedAddress,
+        enriched_snapshot: JSON.stringify(lookup.snapshot), property_record: JSON.stringify(lookup.record) });
+    }
+    const visit = (service_type) => ({ id: randomUUID(), customer_id: customerId, property_id: propertyId, scheduled_date: DATE, service_type, status: 'pending', is_recurring: true });
+    return { customerId, visit };
+  }
+  const sized = async (row) => { await attachPropertySizing(trx, [row]); return row.property_sizing; };
+  const LOOKUP = {
+    snapshot: { footprintSqFt: 2150, propertyType: 'Single Family' },
+    record: { _source: 'county', propertyType: 'Single Family', _parcel: { paoParcelId: 'P-1', polygon: [[1, 2]] }, _countyWalls: { ok: true, parcelId: 'P-1', wallsFt: 231 } },
+  };
+
+  test('every grass spreads in the same months, the ones the visit times use', async () => {
+    const { V13_VERSION } = require('../models/migrations/20261005120000_lawn_protocol_v13_staged');
+    const rows = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id')
+      .where('p.version', V13_VERSION).where('w.production_mode', 'spreader_plus_spot_backpack').select('p.protocol_key', 'w.month');
+    const months = {};
+    for (const { protocol_key: key, month } of rows) (months[key] ??= new Set()).add(Number(month));
+    expect(Object.keys(months).length).toBeGreaterThanOrEqual(3);
+    for (const [key, found] of Object.entries(months)) expect([key, [...found].sort((a, b) => a - b)]).toEqual([key, SPREADER_MONTHS]);
+  });
+
+  test('a pest visit takes the ground floor and county wall length the property lookup kept', async () => {
+    const { visit } = await home({ lookup: LOOKUP });
+    expect(await sized(visit('Quarterly Pest Control Service'))).toMatchObject({ groundSqFt: 2150, perimeterFt: 231 });
+  });
+
+  test('wall lengths kept for another parcel are not used', async () => {
+    const { visit } = await home({ lookup: { ...LOOKUP, record: { ...LOOKUP.record, _countyWalls: { ok: true, parcelId: 'P-2', wallsFt: 999 } } } });
+    const sizing = await sized(visit('Quarterly Pest Control Service'));
+    expect(sizing.groundSqFt).toBe(2150);
+    expect(sizing.perimeterFt).toBeUndefined();
+  });
+
+  test('a measured distance on the property beats the county one', async () => {
+    const { visit } = await home({ property: { linear_ft_perimeter: 260 }, lookup: LOOKUP });
+    expect(await sized(visit('Quarterly Pest Control Service'))).toMatchObject({ perimeterFt: 260 });
+  });
+
+  test('a bait visit counts the home\'s active rodent stations and sees a pest visit on the same stop', async () => {
+    const { customerId, visit } = await home();
+    const station = (n, extra = {}) => ({ customer_id: customerId, station_number: n, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }), ...extra });
+    await trx('termite_stations').insert([station(1), station(2), station(3), station(4, { is_active: false }), station(5, { program: 'termite' })]);
+    const bait = visit('Quarterly Rodent Bait Station Service');
+    expect(await sized({ ...bait })).toMatchObject({ baitStations: 3, baitWithPest: false });
+    const pest = visit('Quarterly Pest Control Service');
+    await trx('scheduled_services').insert(pest);
+    expect(await sized({ ...bait })).toMatchObject({ baitStations: 3, baitWithPest: true });
+    await trx('scheduled_services').where({ id: pest.id }).update({ status: 'cancelled' });
+    expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
+  });
+});

@@ -1,0 +1,123 @@
+'use strict';
+
+/**
+ * The owner's visit times by property size (2026-12-25): every figure on his lawn, pest and rodent bait pages, and the rules that decide
+ * which figure a visit takes. Planning, job costing and quote cost all read these.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { lawnVisitMinutes, lawnPlanVisitMinutes } = require('../../packages/lawn-cost-floor');
+const { recurringPestMinutes, rodentBaitMinutes, sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
+const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
+const { lawnVisitMethod } = require('../services/scheduling/lawn-visit-method');
+const { standardLaborMinutesFor } = require('../services/job-costing');
+const { extractEstimateSizing } = require('../services/property-sizing-sync');
+const { generateEstimate } = require('../services/pricing-engine');
+
+const GATES = ['GATE_SCHEDULING_CAPACITY', 'GATE_LAWN_V13'];
+const saved = GATES.map((name) => process.env[name]);
+beforeEach(() => { GATES.forEach((name) => { process.env[name] = 'true'; }); });
+afterAll(() => GATES.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; }));
+
+describe('the owner\'s figures', () => {
+  test.each([[2000, 17, 19], [3750, 22, 25], [5000, 25, 29], [8000, 32, 37], [11500, 42, 49]])(
+    '%i sq ft of lawn: %i minutes with the spreader, %i with the sprayer', (turf, spreader, sprayer) => {
+      expect([lawnVisitMinutes(turf, 'granular'), lawnVisitMinutes(turf, 'spray')]).toEqual([spreader, sprayer]);
+    });
+
+  test.each([[1200, 24, 22, 20], [2000, 28, 25, 23], [2500, 30, 27, 25], [4000, 35, 32, 29], [5500, 40, 35, 32]])(
+    '%i sq ft of ground floor: %i quarterly, %i every two months, %i monthly', (groundSqFt, quarterly, twoMonths, monthly) => {
+      expect(['quarterlyPest', 'biMonthlyPest', 'monthlyPest'].map((kind) => recurringPestMinutes(kind, { groundSqFt })))
+        .toEqual([quarterly, twoMonths, monthly]);
+    });
+
+  test.each([[4, 26, 14, 10], [5, 30, 16, 12], [6, 34, 18, 14], [8, 42, 22, 18]])(
+    '%i bait stations: %i to install, %i on its own stop, %i with a pest visit', (baitStations, install, alone, withPest) => {
+      expect([
+        rodentBaitMinutes({ baitStations }, { install: true }), rodentBaitMinutes({ baitStations }), rodentBaitMinutes({ baitStations, baitWithPest: true }),
+      ]).toEqual([install, alone, withPest]);
+    });
+});
+
+describe('which size a pest visit uses', () => {
+  const pest = (property_sizing, extra = {}) => plannedWorkMinutes({
+    service_type: 'Quarterly Pest Control Service', is_recurring: true, estimated_duration_minutes: 60, property_sizing, ...extra,
+  });
+
+  test('a two-story home is walked around its ground floor, not its living area', () => {
+    const twoStory = extractEstimateSizing({ inputs: { homeSqFt: 4000, stories: 2 } });
+    expect(twoStory.groundSqFt).toBe(2000);
+    expect(pest(twoStory)).toBe(28);
+  });
+
+  test('a measured distance around the home beats the estimate from its ground floor', () => {
+    expect(pest({ groundSqFt: 2000, perimeterFt: 240 })).toBe(pest({ groundSqFt: 2500 }));
+  });
+
+  test('no floor count and no ground size: the flat 30, not a guess from the living area', () => {
+    const sizing = extractEstimateSizing({ inputs: { homeSqFt: 6000 } });
+    expect(sizing.groundSqFt).toBeUndefined();
+    expect(pest(sizing)).toBe(30);
+  });
+
+  test('a first visit is never shorter than the home\'s quarterly visit', () => {
+    const wide = { homeSqFt: 2000, perimeterFt: 600 };
+    expect(sizedServiceMinutes('quarterlyPest', wide, { newVisit: true })).toBe(recurringPestMinutes('quarterlyPest', wide));
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2000, groundSqFt: 2000 }, { newVisit: true })).toBe(35);
+  });
+});
+
+describe('spreader or sprayer', () => {
+  const lawn = (service_type, scheduled_date) => ({ service_type, scheduled_date, is_recurring: true, property_sizing: { turfSqFt: 5000 } });
+
+  test('a monthly plan takes its calendar month', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter((month) => (
+      lawnVisitMethod(lawn('Monthly Lawn Care Service', `2027-${String(month).padStart(2, '0')}-10`)) === 'granular'))).toEqual([2, 4, 5, 10]);
+  });
+
+  test('planning and job costing give the same visit the same minutes', () => {
+    for (const [date, minutes] of [['2027-04-10', 25], ['2027-07-10', 29]]) {
+      expect(plannedWorkMinutes(lawn('Monthly Lawn Care Service', date))).toBe(minutes);
+      expect(standardLaborMinutesFor(lawn('Monthly Lawn Care Service', date))).toBe(minutes);
+    }
+  });
+
+  test('with no date, or the older lawn program on, it is the longer sprayer visit', () => {
+    expect(lawnVisitMethod({ service_type: 'Monthly Lawn Care Service' })).toBe('spray');
+    process.env.GATE_LAWN_V13 = 'false';
+    expect(lawnVisitMethod(lawn('Monthly Lawn Care Service', '2027-04-10'))).toBe('spray');
+  });
+
+  test('a year is costed with 4 spreader visits on either plan', () => {
+    const [spreader, sprayer] = [lawnVisitMinutes(5000, 'granular'), lawnVisitMinutes(5000, 'spray')];
+    expect(Math.abs(lawnPlanVisitMinutes(5000, 9) * 9 - (4 * spreader + 5 * sprayer))).toBeLessThan(5);
+    expect(Math.abs(lawnPlanVisitMinutes(5000, 12) * 12 - (4 * spreader + 8 * sprayer))).toBeLessThan(6);
+  });
+});
+
+describe('rodent bait', () => {
+  const bait = (service_type, extra = {}) => ({ service_type, is_recurring: true, estimated_duration_minutes: 60, ...extra });
+
+  test('planning and job costing take the home\'s stations and the pest visit on the same stop', () => {
+    const visit = bait('Quarterly Rodent Bait Station Service', { property_sizing: { baitStations: 8, baitWithPest: true } });
+    expect([plannedWorkMinutes(visit), standardLaborMinutesFor(visit)]).toEqual([18, 18]);
+    const first = { ...visit, is_new_visit: true };
+    expect([plannedWorkMinutes(first), standardLaborMinutesFor(first)]).toEqual([42, 42]);
+  });
+
+  test('commercial bait and termite bait keep their own time', () => {
+    const sizing = { property_sizing: { baitStations: 8 } };
+    expect(plannedWorkMinutes(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
+    expect(standardLaborMinutesFor(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
+    expect(plannedWorkMinutes(bait('Termite Bait Station Service', sizing))).toBe(30);
+  });
+});
+
+test('a condo keeps the flat pest time: its living area is not a building the technician walks around', () => {
+  const labor = (homeSqFt) => generateEstimate({ homeSqFt, stories: 1, lotSqFt: 0, propertyType: 'condo_ground', services: { pest: { frequency: 'quarterly' } } })
+    .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
+  expect(labor(1200)).toBe(17.5); // 30 minutes at $35/hr
+  expect(labor(2400)).toBe(17.5);
+  expect(extractEstimateSizing({ inputs: { homeSqFt: 1200, stories: 1, propertyType: 'Condo Ground' } }).groundSqFt).toBeUndefined();
+});

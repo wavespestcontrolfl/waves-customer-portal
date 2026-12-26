@@ -3,8 +3,8 @@
 /**
  * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
  *
- * Copies saved estimate property measurements (homeSqFt, turfSqFt, bedSqFt,
- * atticSqFt, mosquitoSqFt, palmCount, treeCount) into the JSONB column
+ * Copies saved estimate property measurements (homeSqFt, groundSqFt, turfSqFt, bedSqFt,
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount, baitStations) into the JSONB column
  * `customer_properties.service_area_measurements.estimateSizing` keyed by
  * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
  * reviewed `areas`, or `fertilizerMap`.
@@ -15,9 +15,12 @@ const { addressKey } = require('./customer-properties');
 const { normStreet, normalizeZip } = require('./customer-property-address-keys');
 const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
+const { dateOnlyString } = require('../utils/date-only');
+const { savepointRead } = require('../utils/savepoint-read');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
+  groundSqFt: [200, 200000],
   turfSqFt: [100, 1000000],
   bedSqFt: [50, 500000],
   atticSqFt: [100, 200000],
@@ -25,9 +28,11 @@ const BOUNDS = Object.freeze({
   palmCount: [1, 500],
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
+  baitStations: [1, 80],
 });
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const positiveFeet = (value) => (Number(value) > 0 ? Number(value) : null);
 const errCode = (err) => err?.code || err?.name || 'error';
 
 function parseJsonObject(raw) {
@@ -76,6 +81,19 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
   ], BOUNDS.palmTreatmentCount);
 }
 
+// The ground floor: its own size, else the living area over its floors. Living area with no floor count says nothing about it, and
+// neither does a condo's.
+function groundFloorSizes(sources) {
+  if (sources.some((source) => /condo/i.test(source.propertyType || ''))) return [];
+  const over = (source) => (Number(source.stories) > 0 ? Number(source.homeSqFt ?? source.livingAreaSqFt) / Number(source.stories) : null);
+  return [...sources.flatMap((source) => [source.footprintSqFt, source.footprint]), ...sources.map(over)];
+}
+
+function quotedBaitStations(data) {
+  const lines = [parseJsonObject(data.result).lineItems, parseJsonObject(data.engineResult).lineItems].filter(Array.isArray).flat();
+  return lines.find((line) => line?.service === 'rodent_bait')?.stations;
+}
+
 function setBoundedField(out, key, candidates) {
   const value = firstBoundedInt(candidates, BOUNDS[key]);
   if (value !== null) out[key] = value;
@@ -107,6 +125,8 @@ function extractEstimateSizing(estimateData) {
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
   ]);
+  setBoundedField(out, 'groundSqFt', groundFloorSizes([inp, eng, engSingle, draftEng, reqProf, prop, resProp, engProp]));
+  setBoundedField(out, 'baitStations', [quotedBaitStations(data)]);
   setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
     inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
@@ -169,6 +189,9 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const homeSqFt = boundedInt(est.homeSqFt, BOUNDS.homeSqFt);
   if (homeSqFt !== null) out.homeSqFt = homeSqFt;
+
+  setBoundedField(out, 'groundSqFt', [est.groundSqFt]);
+  setBoundedField(out, 'baitStations', [est.baitStations]);
 
   const atticSqFt = boundedInt(est.atticSqFt, BOUNDS.atticSqFt);
   if (atticSqFt !== null) out.atticSqFt = atticSqFt;
@@ -394,8 +417,8 @@ async function readSizingTables(conn, customerIds) {
       .whereIn('customer_id', customerIds)
       .where({ active: true })
       .select(
-        'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip',
-        'property_sqft', 'bed_sqft', 'palm_count', 'service_area_measurements',
+        'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip',
+        'property_sqft', 'bed_sqft', 'palm_count', 'linear_ft_perimeter', 'service_area_measurements',
       );
     const turfs = await c('customer_turf_profiles')
       .whereIn('customer_id', customerIds)
@@ -541,6 +564,45 @@ async function attachHoldEstimateSizing(conn, fallbackRows, customerById, rowMet
   }
 }
 
+const isRodentBait = (name) => /rodent.*bait/i.test(name) && !/commercial/i.test(name);
+const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name);
+const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
+
+// The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has.
+async function attachGroundSizes(conn, rows, rowMeta) {
+  const { addressKey: lookupKey, getStoredGroundSizes } = require('./property-lookup/lookup-cache');
+  const homes = rows.filter((row) => isPest(row.service_type || '') && rowMeta.get(row)?.prop.address_line1).map((row) => {
+    const { address_line1: street, address_line2: unit, city, state, zip } = rowMeta.get(row).prop;
+    return { row, hash: lookupKey([[street, unit].filter(Boolean).join(' '), city, state || 'FL', zip].filter(Boolean).join(', ')).hash };
+  });
+  if (!homes.length) return;
+  const sizes = await savepointRead(conn, (c) => getStoredGroundSizes(c, [...new Set(homes.map(({ hash }) => hash))]));
+  for (const { row, hash } of homes) {
+    const found = sizes.get(hash) || {};
+    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? found.perimeterFt;
+    const groundSqFt = row.property_sizing?.groundSqFt ?? boundedInt(found.groundSqFt, BOUNDS.groundSqFt);
+    if (perimeterFt || groundSqFt) addFacts(row, { ...(groundSqFt ? { groundSqFt } : {}), ...(perimeterFt ? { perimeterFt } : {}) });
+  }
+}
+
+// A bait visit's minutes: the stations on the home's map (else its quote's), and whether a pest visit stops there the same day.
+async function attachBaitFacts(conn, rows) {
+  const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
+  if (!bait.length) return;
+  const customerIds = [...new Set(bait.map((row) => row.customer_id))];
+  const [stations, pestVisits] = await savepointRead(conn, async (c) => [
+    await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent', is_active: true }).groupBy('customer_id').select('customer_id').count('* as n'),
+    await c('scheduled_services').whereIn('customer_id', customerIds).whereIn('scheduled_date', [...new Set(bait.map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))])
+      .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show']).select('customer_id', 'property_id', 'service_address_line1', 'scheduled_date', 'service_type'),
+  ]);
+  const stopKey = (row) => [row.customer_id, row.property_id, normStreet(row.service_address_line1), dateOnlyString(row.scheduled_date)].join('|');
+  const pestStops = new Set(pestVisits.filter((row) => isPest(row.service_type || '')).map(stopKey));
+  for (const row of bait) {
+    const baitStations = boundedInt(stations.find((s) => String(s.customer_id) === String(row.customer_id))?.n, BOUNDS.baitStations);
+    addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest: pestStops.has(stopKey(row)) });
+  }
+}
+
 /**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
  * Matches `row.property_id` first, then stamped `service_address_*`, else primary;
@@ -567,6 +629,8 @@ async function attachPropertySizing(conn, rows) {
     if (estimateFallbackPending.length) {
       await attachHoldEstimateSizing(conn, estimateFallbackPending, customerById, rowMeta);
     }
+    await attachGroundSizes(conn, customerPending, rowMeta);
+    await attachBaitFacts(conn, customerPending);
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }

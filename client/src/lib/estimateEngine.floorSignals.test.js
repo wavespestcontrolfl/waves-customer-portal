@@ -288,7 +288,8 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
     // floor (selection untouched), but Silver 10% ($518.40) would land below
     // the floor. The armed post-discount guard gives back the overshoot and
     // holds the lawn slice at its floor, matching the server caps and the
-    // public-ladder re-clamp (save == accept). At-floor = no breach warning.
+    // public-ladder re-clamp (save == accept). The floor keeps its own minutes,
+    // so at the owner's 2026-12-25 times the held price still reports under 35%.
     applyServerLawnPricingConfig({ useLawnCostFloor: true });
     const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 4500 }));
     expect(est.error).toBeUndefined();
@@ -300,7 +301,7 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
     const warning = (est.recurring.marginWarnings || []).find(
       (w) => w.type === "waveguard_discount_below_margin_floor",
     );
-    expect(warning).toBeUndefined();
+    expect(warning).toMatchObject({ service: "lawn_care", margin: 0.309, finalAnnual: 562.4 });
     // The resolved arm state rides the result for view/accept parity.
     expect(est.pricingMetadata.lawnCostFloorArmed).toBe(true);
   });

@@ -93,10 +93,11 @@ describe('mosquito', () => {
 });
 
 describe('lawn', () => {
-  test('the reported time is the owner standard: 20 minutes on site and 12 of drive, whatever the size', () => {
-    for (const turfSf of [2500, 4250, 12000]) {
+  test('the reported time grows with the lawn, 4 of the 9 visits with the spreader; the drive stays 12 minutes', () => {
+    // 9 visits at $35/hr: about 20, 26 and 46 minutes each.
+    for (const [turfSf, annualLabor] of [[2500, 105.58], [4250, 134.75], [12000, 240.92]]) {
       const { costs } = priceLawnCare({ turfSf }, LAWN);
-      expect([costs.annualLabor, costs.annualDrive]).toEqual([105, 63]); // 9 visits at $35/hr
+      expect([costs.annualLabor, costs.annualDrive]).toEqual([annualLabor, 63]);
     }
     expect(LAWN_REPORTING_MINUTES).toEqual({
       onSite: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes, drive: constants.GLOBAL.REPORTING_DRIVE_MINUTES,

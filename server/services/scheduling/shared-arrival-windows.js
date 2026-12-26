@@ -47,8 +47,8 @@ const SHARED_WINDOW_MAX_WIDTH_MIN = 60;
 // arrival hour (~12-13 min road on 120d Bouncie GPS; blocks 5-18 mi cross-town pairs).
 const MAX_SHARED_PAIR_STRAIGHT_MILES = 4.0;
 // Owner 2026-12-19: automatic nightly packing allows at most 2 consecutive
-// shared hours before requiring a solo or open breather hour. (Stop times stay
-// universal 25m pest / 20m lawn per owner 2026-12-20 ruling.)
+// shared hours before requiring a solo or open breather hour. (Stop times
+// follow the size of the home for every technician, owner 2026-12-25.)
 const MAX_CONSECUTIVE_SHARED_HOURS = 2;
 const PACK_CLOSE_MIN = 18 * 60;
 const HOME_BY_SIX_MIN = 18 * 60;

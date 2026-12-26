@@ -2,7 +2,7 @@
 
 /**
  * Canonical service on-site duration standards (owner 2026-12-02 GPS calibration;
- * unified 25m recurring pest / 20m recurring lawn base plan times 2026-12-04).
+ * recurring pest, lawn and rodent bait by property size from the owner's service time pages 2026-12-25).
  *
  * Single source of truth for BOTH:
  *   - planMinutes: owner/dispatcher route planning
@@ -12,17 +12,21 @@
  * or 1-hour arrival windows.
  */
 
+const { lawnVisitMinutes, lawnSpotVisitMinutes } = require('@waves/lawn-cost-floor');
+
+// Recurring pest, lawn and rodent bait: the minutes with no size on file (a 2,500 sq ft ground floor, about 3,500 sq ft of
+// lawn, 5 stations). sizedServiceMinutes below has the owner's figures by size.
 const SERVICE_TIME_STANDARDS = Object.freeze({
-  quarterlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
-  biMonthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
-  monthlyPest: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  quarterlyPest: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  biMonthlyPest: Object.freeze({ planMinutes: 27, workMinutes: 27 }),
+  monthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
   semiannualPest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   oneTimePest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   pestReService: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
-  recurringLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
-  monthlyLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
-  lawnRound: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  recurringLawn: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  monthlyLawn: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
+  lawnRound: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
   lawnSpot: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
   treeShrub: Object.freeze({ planMinutes: 25, workMinutes: 25 }),
@@ -42,6 +46,7 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
 
   rodentTrapping: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   rodentCheck: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  rodentBait: Object.freeze({ planMinutes: 16, workMinutes: 16 }),
   rodentTermite: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   termiteTreatment: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
 
@@ -70,6 +75,7 @@ const PLANNING_MINUTES = Object.freeze({
   rodentTermite: SERVICE_TIME_STANDARDS.rodentTermite.planMinutes,
   rodentTrapping: SERVICE_TIME_STANDARDS.rodentTrapping.planMinutes,
   rodentCheck: SERVICE_TIME_STANDARDS.rodentCheck.planMinutes,
+  rodentBait: SERVICE_TIME_STANDARDS.rodentBait.planMinutes,
   termiteTreatment: SERVICE_TIME_STANDARDS.termiteTreatment.planMinutes,
   cockroach: SERVICE_TIME_STANDARDS.cockroach.planMinutes,
   cockroachFollowUp: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
@@ -134,33 +140,48 @@ function positiveMeasure(value) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-const PEST_TALK_OFFSET = Object.freeze({
-  quarterlyPest: SERVICE_TIME_STANDARDS.quarterlyPest.planMinutes - SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes,
-  biMonthlyPest: SERVICE_TIME_STANDARDS.biMonthlyPest.planMinutes - SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes,
-  monthlyPest: SERVICE_TIME_STANDARDS.monthlyPest.planMinutes - SERVICE_TIME_STANDARDS.monthlyPest.workMinutes,
-  semiannualPest: SERVICE_TIME_STANDARDS.semiannualPest.planMinutes - SERVICE_TIME_STANDARDS.semiannualPest.workMinutes,
-  oneTimePest: SERVICE_TIME_STANDARDS.oneTimePest.planMinutes - SERVICE_TIME_STANDARDS.oneTimePest.workMinutes,
-});
+// Recurring pest (owner 2026-12-25, his General Pest Times page): 10 minutes plus field minutes for every 240 ft around the
+// home, never under 20. Web, cage and indoor extras are entered by hand for one visit, never added here.
+const PEST_FIELD_MINUTES = Object.freeze({ quarterlyPest: 20, biMonthlyPest: 17, monthlyPest: 15 });
+const FIRST_OR_ONE_TIME_PEST = new Set(['oneTimePest', 'semiannualPest']);
 
-function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
-  const homeSqFt = positiveMeasure(measurements.homeSqFt);
-  if (!homeSqFt) return null;
-  const baseWork = !newVisit && kind === 'monthlyPest'
-    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
-  const work = baseWork + Math.max(0, homeSqFt - 2500) / 1000 * 5;
-  if (newVisit) return Math.round(work + 10);
-  const offset = plan ? (PEST_TALK_OFFSET[kind] ?? PEST_TALK_OFFSET.quarterlyPest) : 0;
-  return Math.round(work + offset);
+/** Feet around the home: measured, else four sides of a square its GROUND floor's size, a fifth more for corners and offsets. */
+function pestFeetAround({ perimeterFt, groundSqFt } = {}) {
+  const ground = positiveMeasure(groundSqFt);
+  return positiveMeasure(perimeterFt) ?? (ground && 4 * Math.sqrt(ground) * 1.2);
 }
 
-function sizedLawnMinutes(measurements, { newVisit = false } = {}) {
+function recurringPestMinutes(kind, measurements) {
+  const feet = pestFeetAround(measurements);
+  return feet ? Math.max(20, Math.round(10 + PEST_FIELD_MINUTES[kind] * feet / 240)) : null;
+}
+
+// First, one-time and semiannual visits are not on the owner's page and keep their time (25 minutes, 5 more for every 1,000 sq ft
+// past 2,500, and 10 to talk). A first visit is never shorter than the home's quarterly one.
+function firstPestVisitMinutes(measurements, { talk = true } = {}) {
+  const homeSqFt = positiveMeasure(measurements.homeSqFt);
+  return homeSqFt ? Math.round(25 + Math.max(0, homeSqFt - 2500) / 1000 * 5 + (talk ? 10 : 0)) : null;
+}
+
+function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+  if (!newVisit && !FIRST_OR_ONE_TIME_PEST.has(kind)) return recurringPestMinutes(PEST_FIELD_MINUTES[kind] ? kind : 'quarterlyPest', measurements);
+  const minutes = firstPestVisitMinutes(measurements, { talk: plan || newVisit });
+  return newVisit && minutes ? Math.max(minutes, recurringPestMinutes('quarterlyPest', measurements) ?? 0) : minutes;
+}
+
+function sizedLawnMinutes(measurements, { newVisit = false, lawnMethod = 'spray' } = {}) {
   const turfSqFt = positiveMeasure(measurements.turfSqFt);
-  if (!turfSqFt) return null;
-  const under20k = Math.min(20000, turfSqFt);
-  const over20k = Math.max(0, turfSqFt - 20000);
-  const base = 12 + (under20k / 1000) * 2.5 + (over20k / 1000) * 1.25;
-  return Math.max(20, Math.round(base + (newVisit ? 5 : 0)));
+  return turfSqFt ? lawnVisitMinutes(turfSqFt, lawnMethod) + (newVisit ? 5 : 0) : null;
+}
+
+const BAIT_STATIONS_DEFAULT = 5;
+
+/** Rodent bait stations (owner 2026-12-25): the first visit installs them; a check added to a same-day pest visit skips the setup. */
+function rodentBaitMinutes(sizing, { install = false } = {}) {
+  const { baitStations, baitWithPest } = sizing || {};
+  const n = positiveMeasure(baitStations) ?? BAIT_STATIONS_DEFAULT;
+  if (install) return 10 + 4 * n;
+  return (baitWithPest ? 2 : 6) + 2 * n;
 }
 
 function sizedAtticMinutes(kind, measurements) {
@@ -199,6 +220,7 @@ const SIZED_HANDLERS = Object.freeze({
   mosquito: sizedMosquitoMinutes,
 });
 
+const PEST_KINDS = new Set([...Object.keys(PEST_FIELD_MINUTES), ...FIRST_OR_ONE_TIME_PEST, 'pest']);
 const LAWN_KINDS = new Set(['recurringLawn', 'monthlyLawn', 'lawnRound', 'lawn']);
 const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'wdoInspection', 'attic']);
 
@@ -206,15 +228,19 @@ const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'w
  * Property-sized route planning minutes for routine services when property
  * measurements exist. Returns null when no applicable measurement is present
  * so callers fall back to SERVICE_TIME_STANDARDS / PLANNING_MINUTES.
+ * `lawnMethod`: what this lawn visit puts down, 'granular' or 'spray' (lawn-visit-method.js lawnVisitMethod).
  */
-function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false, lawnMethod } = {}) {
   if (!measurements || typeof measurements !== 'object') return null;
-  if (kind === 'reService' || kind === 'pestReService' || kind === 'lawnSpot') return 15;
+  if (kind === 'reService' || kind === 'pestReService') return 15;
   let minutes = null;
-  if (Object.hasOwn(PEST_TALK_OFFSET, kind) || kind === 'pest') {
+  if (PEST_KINDS.has(kind)) {
     minutes = sizedPestMinutes(kind, measurements, { plan, newVisit });
+  } else if (kind === 'lawnSpot') {
+    const turfSqFt = positiveMeasure(measurements.turfSqFt);
+    minutes = turfSqFt && lawnSpotVisitMinutes(turfSqFt);
   } else if (LAWN_KINDS.has(kind)) {
-    minutes = sizedLawnMinutes(measurements, { newVisit });
+    minutes = sizedLawnMinutes(measurements, { newVisit, lawnMethod });
   } else if (ATTIC_KINDS.has(kind)) {
     minutes = sizedAtticMinutes(kind, measurements);
   } else if (Object.hasOwn(SIZED_HANDLERS, kind)) {
@@ -230,4 +256,6 @@ module.exports = {
   isSecondStopFollowUp,
   isBigJobDefaultDuration,
   sizedServiceMinutes,
+  recurringPestMinutes,
+  rodentBaitMinutes,
 };
