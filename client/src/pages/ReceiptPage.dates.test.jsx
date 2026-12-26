@@ -57,6 +57,7 @@ function makePayload(overrides = {}) {
 }
 
 function renderReceipt(payload, search = '') {
+  window.history.replaceState({}, '', `/receipt/tok-b11${search}`);
   global.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => payload }));
   return render(
     <MemoryRouter initialEntries={[`/receipt/tok-b11${search}`]}>

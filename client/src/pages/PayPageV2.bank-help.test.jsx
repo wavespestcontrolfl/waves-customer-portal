@@ -140,7 +140,6 @@ describe('pay page — bank help (owner 2026-11-24)', () => {
 
   it('answers the bank sign-in question in the FAQ', async () => {
     await mount();
-    fireEvent.click(screen.getByRole('button', { name: 'See all questions' }));
     const q = 'My bank won’t let me sign in. How do I pay by bank?';
     fireEvent.click(screen.getByText(q));
     expect(screen.getByText(q).closest('details')).toHaveTextContent('Enter bank details manually');
@@ -154,7 +153,6 @@ describe('pay page — bank help (owner 2026-11-24)', () => {
     stubPayFetch({ base: 150, surcharge: 0, total: 150, funding: 'debit', rateBps: 290 });
     renderPage();
     await screen.findByRole('button', { name: 'Retry' });
-    fireEvent.click(screen.getByRole('button', { name: 'See all questions' }));
     expect(screen.getByText('Payment questions')).toBeInTheDocument();
     expect(screen.queryByText('My bank won’t let me sign in. How do I pay by bank?')).toBeNull();
     expect(screen.queryByText(/enter your bank details manually/)).toBeNull();

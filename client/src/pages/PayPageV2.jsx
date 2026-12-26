@@ -794,15 +794,10 @@ function AmountToPay({ invoice, data, stripeSetup, serviceLabel }) {
   );
 }
 
-const SEE_ALL = {
-  background: 'none', border: 0, minHeight: 44, padding: 0, font: 'inherit', fontSize: FS.bodyLg, fontWeight: FW.semibold,
-  color: DOC.ink, textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer',
-};
+const SEE_ALL = { ...FAQ_SUMMARY, display: 'block', fontSize: FS.bodyLg, textDecoration: 'underline', textUnderlineOffset: 3 };
 // The four questions most customers ask; the rest open from the link (owner 2026-12-26).
 function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bankFormReady = false }) {
-  const [showAll, setShowAll] = useState(false);
-  // Same derivation as PaymentForm's tile: the /setup rate when it has
-  // answered, else the client mirror of the configured rate.
+  // Same derivation as PaymentForm's tile: the /setup rate, else the client mirror.
   const rate = Number(cardSurchargeRate);
   const pct = Number(((Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_CARD_SURCHARGE_RATE) * 100).toFixed(2)).toString();
   return (
@@ -831,69 +826,64 @@ function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bank
           Don’t pay it yet. Email billing@wavespestcontrol.com or call us with the invoice number
           and we’ll review it with you — <HelpPhoneLink tone="dark" inline />.
         </PayFaqItem>
-        {showAll && (
-          <>
-            {zelle && (
-              <PayFaqItem question="Can I pay by Zelle?">
-                Yes — open “Other ways to pay” below for our Zelle details, put the invoice number in
-                the memo, and send it from your own banking app. We mark the invoice paid once the money
-                reaches our account; until then it stays open here.
-              </PayFaqItem>
-            )}
-            {!thirdPartyBilled && (
-              <PayFaqItem question="Is my card saved?">
-                {saveRequired
-                  ? 'A payment method on file is required for recurring service, so this one is saved after you pay. '
-                  : 'Only if you check the box to save it before you pay. '}
-                You can remove a saved method anytime in the Waves app or your customer portal, or by
-                emailing billing@wavespestcontrol.com or calling us.
-              </PayFaqItem>
-            )}
-            {/* Manual-entry steps only while the payment form (with its Bank
-                account tile) is on the page; a setup failure hides the form. */}
-            {bankFormReady && (
-            <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
-              You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
-              in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
-              {microdepositSavedPhrases(null).deposits} to your account in 1–2 business days; follow the
-              email you get to verify your account. The payment then starts processing, and we email
-              your receipt once it clears. Bank payments have no added fee.
+        <details style={{ borderTop: '1px solid rgba(4,57,94,0.12)' }}>
+          <summary style={SEE_ALL}>See all questions</summary>
+          {zelle && (
+            <PayFaqItem question="Can I pay by Zelle?">
+              Yes — open “Other ways to pay” below for our Zelle details, put the invoice number in
+              the memo, and send it from your own banking app. We mark the invoice paid once the money
+              reaches our account; until then it stays open here.
             </PayFaqItem>
-            )}
-            <PayFaqItem question="Will I get a receipt, and where is my invoice copy?">
-              Yes — we email your receipt once the payment goes through (a bank transfer, once it
-              settles). For a copy of this invoice, use PDF or Print at the top of this
-              page.
+          )}
+          {!thirdPartyBilled && (
+            <PayFaqItem question="Is my card saved?">
+              {saveRequired
+                ? 'A payment method on file is required for recurring service, so this one is saved after you pay. '
+                : 'Only if you check the box to save it before you pay. '}
+              You can remove a saved method anytime in the Waves app or your customer portal, or by
+              emailing billing@wavespestcontrol.com or calling us.
             </PayFaqItem>
-            <PayFaqItem question="Why is this the amount? Where is my WaveGuard discount?">
-              Each service is listed above with its price. A WaveGuard membership discount shows on its
-              own line under the subtotal, and “Total due” is what you pay after it.
+          )}
+          {/* Manual-entry steps only while the payment form is on the page. */}
+          {bankFormReady && (
+          <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
+            You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
+            in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
+            {microdepositSavedPhrases(null).deposits} to your account in 1–2 business days; follow the
+            email you get to verify your account. The payment then starts processing, and we email
+            your receipt once it clears. Bank payments have no added fee.
+          </PayFaqItem>
+          )}
+          <PayFaqItem question="Will I get a receipt, and where is my invoice copy?">
+            Yes — we email your receipt once the payment goes through (a bank transfer, once it
+            settles). For a copy of this invoice, use PDF or Print at the top of this
+            page.
+          </PayFaqItem>
+          <PayFaqItem question="Why is this the amount? Where is my WaveGuard discount?">
+            Each service is listed above with its price. A WaveGuard membership discount shows on its
+            own line under the subtotal, and “Total due” is what you pay after it.
+          </PayFaqItem>
+          <PayFaqItem question="Can I pay by check or cash?">
+            Yes. Your technician can take a card, check or cash at the visit, and the office takes
+            checks and cash too. Mail checks to Waves Pest Control, {WAVES_ADDRESS_LINE}, with the
+            invoice number in the memo.
+          </PayFaqItem>
+          <PayFaqItem question="How do I pay from my bank automatically?">
+            Future visits can be billed to a bank account kept on file. Call or email
+            billing@wavespestcontrol.com and we’ll set it up with you.
+          </PayFaqItem>
+          <PayFaqItem question="Can I prepay for the year?">
+            Yes — a year of pest or lawn service can be paid up front. Call us to set it up. If you
+            cancel within 90 days, you’re refunded for the visits not yet done.
+          </PayFaqItem>
+          {!thirdPartyBilled && (
+            <PayFaqItem question="Someone else is paying (a closing or a property manager). How does that work?">
+              Call or email billing@wavespestcontrol.com before you pay and tell us who to bill.
+              We’ll send the invoice to them instead.
             </PayFaqItem>
-            <PayFaqItem question="Can I pay by check or cash?">
-              Yes. Your technician can take a card, check or cash at the visit, and the office takes
-              checks and cash too. Mail checks to Waves Pest Control, {WAVES_ADDRESS_LINE}, with the
-              invoice number in the memo.
-            </PayFaqItem>
-            <PayFaqItem question="How do I pay from my bank automatically?">
-              Future visits can be billed to a bank account kept on file. Call or email
-              billing@wavespestcontrol.com and we’ll set it up with you.
-            </PayFaqItem>
-            <PayFaqItem question="Can I prepay for the year?">
-              Yes — a year of pest or lawn service can be paid up front. Call us to set it up. If you
-              cancel within 90 days, you’re refunded for the visits not yet done.
-            </PayFaqItem>
-            {!thirdPartyBilled && (
-              <PayFaqItem question="Someone else is paying (a closing or a property manager). How does that work?">
-                Call or email billing@wavespestcontrol.com before you pay and tell us who to bill.
-                We’ll send the invoice to them instead.
-              </PayFaqItem>
-            )}
-          </>
-        )}
+          )}
+        </details>
       </div>
-      {!showAll && (
-        <button type="button" onClick={() => setShowAll(true)} style={SEE_ALL}>See all questions</button>
-      )}
     </div>
   );
 }
