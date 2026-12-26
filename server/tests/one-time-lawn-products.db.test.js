@@ -44,13 +44,14 @@ run('the job card of a one-time lawn visit', () => {
   }
   const names = (built, conditional) => built.products.filter((product) => Boolean(product.conditional) === conditional).map((product) => product.name);
 
-  test('weeds in winter: the three-product mix leads, and no feeding', async () => {
+  test('weeds in winter: Celsius and the surfactant lead, Certainty is an add-on, and no feeding', async () => {
     const built = await card('weed');
     expect(built.strip.program).toBe('One-Time Lawn: Weeds');
-    expect(names(built, false)).toEqual(['Celsius WG', 'Certainty Turf Herbicide', 'LESCO 90/10 Nonionic Surfactant']);
+    expect(names(built, false)).toEqual(['Celsius WG', 'LESCO 90/10 Nonionic Surfactant']);
+    expect(built.products.filter((p) => p.visitAddOn).map((p) => [p.name, p.conditional])).toEqual([['Certainty Turf Herbicide', true]]);
     expect(built.treatmentSheet).toEqual({ title: 'Weed mix', note: 'Leave the surfactant out if it is 90°F or hotter.' });
     // The staged rates, as the sheet reads them.
-    expect(built.products.filter((p) => !p.conditional).map((p) => p.lawnDose.rate)).toMatchObject([{ ratePer1000: 0.085, unit: 'oz' }, { ratePer1000: 0.028, unit: 'oz' }, { percent: 0.25 }]);
+    expect(built.products.filter((p) => !p.conditional).map((p) => p.lawnDose.rate)).toMatchObject([{ ratePer1000: 0.085, unit: 'oz' }, { percent: 0.25 }]);
   });
 
   test('weeds in summer: Celsius alone at the summer water, no surfactant', async () => {

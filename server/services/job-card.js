@@ -2306,7 +2306,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       role: line.role || 'base',
       conditional: line.selected === false,
       // The primary lawn plan's "if needed" line (takes a Use tick) and the bermuda removal step (its lines tick together).
-      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix,
+      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix, ...(line.visitAddOn ? { visitAddOn: true } : {}),
       ...(line.bermudaStep ? { bermudaStep: true } : {}),
       line: [line.substitutedFor ? `Substitute for ${line.substitutedFor}` : null, line.source ? `${line.source}: ${describeLine(line.raw)}` : describeLine(line.raw), ...line.extraLines.map(describeLine)].map((r) => clean(r, 120)).filter(Boolean).join(' · '),
       verdict: verdict.verdict,

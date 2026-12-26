@@ -4,7 +4,7 @@
  * out again here: every number is the plan engine's.
  */
 // Notes that only repeat the rate.
-const { rateSteps, STEP_WORDS } = require('../config/label-rate-steps');
+const { rateSteps, granuleSteps, STEP_WORDS } = require('../config/label-rate-steps');
 const { lineLbRate } = require('./spreader-settings');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
@@ -51,7 +51,9 @@ function rateOf({ planMix, planSpot }) {
 function lawnDoseForCard(facts, line, isTankMixable) {
   if (!facts.isLawn || line.source) return {};
   const dry = !isTankMixable({ ...line.product, rate_unit: line.planMix?.rateUnit || line.product.rate_unit });
-  const rate = rateOf(line) || (dry ? granuleRate(line) : null);
+  const planned = rateOf(line) || (dry ? granuleRate(line) : null);
+  const granules = dry && planned && !line.planMix?.amount ? granuleSteps(line.product?.name) : null;
+  const rate = granules ? { ...planned, ratePer1000: granules[0].ratePer1000 } : planned;
   const slides = line.planSpot && !dry && rate?.ratePer1000 > 0;
   const { reason, conditions } = (slides && STEP_WORDS[line.product?.name]) || clausesOf(line.raw);
   const notes = (line.gateNotes || []).filter((note) => !RATE_NOTES.has(note.key));
@@ -62,6 +64,7 @@ function lawnDoseForCard(facts, line, isTankMixable) {
       waterGal: dry ? null : line.planMix?.carrierGallons || null,
       rate: rate && { ...rate, ...(dry ? { galPer1000: null } : {}) },
       ...(slides ? { rateSteps: rateSteps(line.product?.name, line.raw) } : {}),
+      ...(granules && { rateSteps: granules }),
       reason,
       conditions,
       required: notes.filter((note) => note.severity === 'required').map((note) => note.text),

@@ -17,6 +17,14 @@ describe('the lawn dose on a visit card', () => {
     expect(dose({ raw: 'Bag', planMix: { ...planMix, rateUnit: 'lb' } }, true)).toMatchObject({ dry: true, waterGal: null, rate: { galPer1000: null } });
   });
 
+  test('Advion for mole crickets has its slider, starting on low', () => {
+    const product = { name: 'Advion Insect Granule', default_rate_per_1000: '3', rate_unit: 'lb' };
+    const { rate, rateSteps } = dose({ raw: lineFor('Jun', 'Advion'), product }, true);
+    expect(rate.ratePer1000).toBe(1.15);
+    expect(rateSteps.map((step) => step.ratePer1000)).toEqual([1.15, 2.3, 4.6]);
+    expect(rateSteps[2].note).toMatch(/whole year/);
+  });
+
   test('a granule with no rate in its line gets the catalog\'s pounds; a range, a held line or a spray gets none', () => {
     const product = { name: 'Dylox 6.2 G Granular Insecticide', default_rate_per_1000: '3.0000', rate_unit: 'lb' };
     const raw = lineFor('Oct', 'Dylox');

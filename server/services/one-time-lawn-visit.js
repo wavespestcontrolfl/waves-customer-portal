@@ -56,6 +56,12 @@ async function oneTimeLawnNamer(visits, conn = db) {
   return (id, name) => found.get(String(id))?.name || name;
 }
 
+/** Whether a visit is a one-time lawn one. A failed read reads as any other visit. */
+const isOneTimeLawnVisit = (svc, conn = db) => oneTimeLawnVisits([svc.id], conn).then((found) => found.size > 0).catch((err) => {
+  logger.warn(`[one-time-lawn-visit] not read for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
+  return false;
+});
+
 /** The job card's read for one visit (its row carries `service_key`), or null for any other visit or a failed read. */
 async function oneTimeLawnVisit(svc, conn = db) {
   if (!VISIT_KEYS.includes(svc.service_key)) return null;
@@ -71,4 +77,4 @@ async function oneTimeLawnVisit(svc, conn = db) {
 const treatmentIssue = ({ oneTimeLawn }) => (oneTimeLawn && !oneTimeLawn.treatment
   ? { kind: 'treatment', status: 'hold', label: 'No treatment picked' } : null);
 
-module.exports = { oneTimeLawnVisits, oneTimeLawnNamer, oneTimeLawnVisit, treatmentIssue };
+module.exports = { oneTimeLawnVisits, oneTimeLawnNamer, oneTimeLawnVisit, isOneTimeLawnVisit, treatmentIssue };

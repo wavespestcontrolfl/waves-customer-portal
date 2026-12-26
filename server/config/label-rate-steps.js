@@ -81,6 +81,9 @@ function rateSteps(name, raw) {
   return between(Number(range[1]), Number(range[2]));
 }
 
+// A granule with a slider on the visit too: Advion for mole crickets, starting on low (owner 2026-12-26).
+const granuleSteps = (name) => (name === 'Advion Insect Granule' ? require('./target-rates')[name][0].steps.map(({ rate, ...step }) => ({ ...step, ratePer1000: rate })) : null);
+
 const near = (a, b) => Math.abs(a - b) < 1e-4;
 const GRAMS = 28.3495;
 // A small weight keeps its second decimal: 1.06 g is not 1.1 g in a full tank.
@@ -159,4 +162,4 @@ function calculatorUses(name, uses) {
   });
 }
 
-module.exports = { rateSteps, calculatorUses, STEP_WORDS };
+module.exports = { rateSteps, granuleSteps, calculatorUses, STEP_WORDS };

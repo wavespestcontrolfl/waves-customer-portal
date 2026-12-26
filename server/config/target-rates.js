@@ -19,7 +19,7 @@ const each = (names, rates, shape) => names.map((name) => target(name, rates, sh
 const inFlowZone = (names, amounts, shape) => each(names, amounts.map((amount) => amount && round((amount / FOUR_GAL_SQFT[shape.carrierGalPer1000]) * 1000)), shape);
 
 const PRODIAMINE = { ...LAWN, unit: 'g', carrierGalPer1000: 2, way: 'lawn', note: 'Before the weeds come up only. At most 23.5 g per 1,000 sq ft a year, all prodiamine together.' };
-const ADVION = { ...LAWN, unit: 'lb', highNote: 'This is the whole year\'s Advion for this lawn.', note: 'Not for fire ants, carpenter ants, harvester ants or Pharaoh ants.' };
+const ADVION = { ...LAWN, unit: 'lb', highNote: 'This is the whole year\'s Advion for this lawn.', note: 'Not for fire, carpenter, harvester or Pharaoh ants. At most 4.6 lb per 1,000 sq ft a year. A bag named Granular Bait has other rates.' };
 const DEMAND = { serviceLines: ['pest'], basis: 'per_1000', unit: 'fl oz', carrierGalPer1000: 1.5, highNote: 'Heavy infestations only.', note: 'Around the home, never on the lawn. At most 1.2 fl oz per 1,000 sq ft a year.' };
 const TALSTAR_HOME = { serviceLines: ['pest'], basis: 'per_1000', unit: 'fl oz', carrierGalPer1000: 1.5 };
 const TALSTAR_LAWN = { ...LAWN, unit: 'fl oz', carrierGalPer1000: 2 };
@@ -35,7 +35,7 @@ module.exports = {
     ...inFlowZone(['Annual bluegrass (Poa annua)', 'Prostrate spurge', 'Florida pusley', 'Chickweed', 'Yellow woodsorrel from seed'], [15.9, 22.7, 31.1], PRODIAMINE),
   ],
   'Advion Insect Granule': [
-    ...each(['Mole crickets', 'Tawny crazy ants', 'Other nuisance ants', 'House and field crickets', 'Earwigs', 'Silverfish'], [1.15, 2.3, 4.6], ADVION),
+    ...each(['Mole crickets', 'Tawny crazy ants', 'Other nuisance ants', 'House crickets', 'Field crickets', 'Earwigs', 'Silverfish'], [1.15, 2.3, 4.6], ADVION),
     ...each(['Cockroaches'], [2.3, 3.45, 4.6], ADVION),
   ],
   'Demand CS': [

@@ -115,6 +115,32 @@ describe("the lawn mix sheet", () => {
     expect(screen.queryByRole("button", { name: "110 gal" })).toBeNull(); // a regular visit's spots
   });
 
+  it("offers Certainty as an add-on to the one-time weed mix, on the mix's own slider", () => {
+    const steps = [{ label: "Low", ratePer1000: 0.028 }, { label: "Medium", ratePer1000: 0.0373, note: "Not for sedge." }];
+    const spot = (id, name, rate, more) => ({ id, name, verdict: "ok", planned: null, ...more, lawnDose: dose({ sqft: null, waterGal: null, reason: "Weed spots", rate: { ratePer1000: rate, unit: "oz", galPer1000: 2 }, ...more.dose }) });
+    const celsius = spot("c", "Celsius WG", 0.085, { visitMix: true, dose: { rateSteps: [{ label: "Low", ratePer1000: 0.057 }, { label: "Medium", ratePer1000: 0.085 }] } });
+    const certainty = spot("t", "Certainty Turf Herbicide", 0.028, { visitAddOn: true, conditional: true, planOption: true, dose: { rateSteps: steps } });
+    show([celsius, certainty], { treatmentSheet: { title: "Weed mix", note: null }, lawnGrass: { lawnSqft: 6000 } });
+    const mix = section("Weed mix");
+    const addOn = within(mix.getByText(/^Add-on: /).closest("details"));
+    expect(addOn.getByText("Add 6.3 g")).toBeInTheDocument();
+    expect(addOn.getByRole("alert", { hidden: true })).toHaveTextContent("Not for sedge.");
+    expect(screen.queryByRole("heading", { name: "Only if you see it" })).toBeNull();
+    fireEvent.change(mix.getByRole("slider"), { target: { value: "0" } });
+    expect(addOn.getByText("Add 4.8 g")).toBeInTheDocument();
+  });
+
+  it("slides a bait for its spots, never at the lawn's size", () => {
+    const advion = { id: "a", name: "Advion Insect Granule", verdict: "ok", conditional: true, planOption: true, planned: null, spreader: null, line: "bait, not a whole-lawn tool",
+      lawnDose: dose({ dry: true, sqft: null, waterGal: null, reason: "Mole crickets", rate: { ratePer1000: 1.15, unit: "lb", galPer1000: null }, rateSteps: [{ label: "Low", ratePer1000: 1.15 }, { label: "Medium", ratePer1000: 2.3 }] }) };
+    show([advion], { lawnGrass: { lawnSqft: 6000 } });
+    const spots = section("Only if you see it");
+    expect(spots.getByText("Spread 1.15 lb")).toBeInTheDocument();
+    expect(spots.queryByRole("button", { name: "6,000 sq ft" })).toBeNull();
+    fireEvent.change(spots.getByRole("slider"), { target: { value: "1" } });
+    expect(spots.getByText("Spread 2.3 lb")).toBeInTheDocument();
+  });
+
   it("says under a spot product how much of its year is used, in red once a warning comes with it", () => {
     const yearUse = (text, alert = null) => ({ text, alert, details: [] });
     show([MICROS, { ...ARENA, yearUse: yearUse("1 of 2 used this year") }, { ...ARENA, id: "c", name: "Certainty", yearUse: yearUse("2 of 2 used", "Yearly limit reached.") }]);

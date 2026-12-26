@@ -397,3 +397,13 @@ describe('reserviceWeedMix: the month\'s mix for a sheet with no plan', () => {
     expect(await read()).toBeNull();
   });
 });
+
+test('a one-time weed visit taps in the lead and the surfactant; the other member stays its own add-on', () => {
+  const { goToAddOns } = require('../services/lawn-weed-mix');
+  const all = [
+    { product: { id: 'a', name: 'Alpha WG' }, gates: {} }, { product: { id: 'b', name: 'Bravo' }, gates: { tankMixWith: 'Alpha WG' } },
+    { product: { id: 'w', name: 'Wetter' }, gates: { tankMixWith: 'Alpha WG', concentration: '0.25%' } },
+  ];
+  expect(goToAddOns(all).map((item) => item.product.id)).toEqual(['a', 'w']);
+  expect(goToAddOns([all[0]])).toEqual([all[0]]);
+});
