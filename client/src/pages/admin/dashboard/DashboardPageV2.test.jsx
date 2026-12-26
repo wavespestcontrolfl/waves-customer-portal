@@ -16,9 +16,6 @@ vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../../hooks/useFeatureFlag", () => ({
   useFeatureFlag: () => false,
 }));
-vi.mock("../../../components/dashboard/AiChartsPanel", () => ({
-  default: () => null,
-}));
 
 // recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
 class FakeResizeObserver {

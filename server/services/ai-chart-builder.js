@@ -40,6 +40,8 @@ function buildSystemPrompt() {
 Fill "sql" (a single SELECT, may begin with a read-only WITH), "chartType", a short "title", "x" (column alias or null), "y" (column aliases), "yFormat", and a one-sentence "explanation" that STATES the exact time window you used; leave "error" null.
 If the question cannot be answered from the schema below, set "error" to a short reason and leave "sql" null instead.
 
+"title" names what is measured, in sentence case ("Mosquito revenue by month"). It never says what the numbers show: no result, no "best", "up" or "record".
+
 Hard rules for "sql" (queries that break these are rejected):
 - A SINGLE statement: a SELECT, optionally led by a read-only WITH/CTE. No semicolons, no comments, no DDL/DML, no catalog/system functions (pg_*, information_schema, current_setting).
 - Only these tables and columns exist:${SCHEMA_DOC}
@@ -71,10 +73,10 @@ Chart type & format:
 - kpi: ONE row, one numeric column. line/bar: "x" = category/time, "y" = numeric series. donut: "x" = label, y[0] = value. table: list "y" columns in order.
 
 Examples (input → exact JSON output):
-"how many active customers" → {"sql":"SELECT COUNT(*) AS active_customers FROM ai_customers WHERE is_live_customer = true","chartType":"kpi","title":"Active Customers","x":null,"y":["active_customers"],"yFormat":"count","explanation":"Current live customers."}
-"monthly churn count, last 12 months" → {"sql":"SELECT date_trunc('month', churned_at) AS month, COUNT(*) AS churned FROM ai_customers WHERE pipeline_stage IN ('churned','dormant') AND churned_at >= CURRENT_DATE - INTERVAL '12 months' GROUP BY 1 ORDER BY 1 ASC","chartType":"line","title":"Churned Customers by Month","x":"month","y":["churned"],"yFormat":"count","explanation":"Customers in churned/dormant by churned_at month, last 12 months."}
-"lead-to-won conversion rate, last 90 days" → {"sql":"SELECT COALESCE(COUNT(*) FILTER (WHERE status='won'),0)::numeric / NULLIF(COUNT(*),0) AS conversion FROM ai_leads WHERE status NOT IN ('cancelled','spam','duplicate','handled') AND first_contact_at >= CURRENT_DATE - INTERVAL '90 days'","chartType":"kpi","title":"Lead Conversion (90d)","x":null,"y":["conversion"],"yFormat":"percent","explanation":"Won leads / prospect leads (cancelled, spam, duplicate and handled excluded) first contacted in the last 90 days."}
-"collected revenue by month this year" → {"sql":"SELECT date_trunc('month', payment_date) AS month, COALESCE(SUM(amount),0) AS collected FROM ai_payments WHERE status='paid' AND payment_date >= date_trunc('year', CURRENT_DATE) GROUP BY 1 ORDER BY 1 ASC","chartType":"line","title":"Collected Revenue by Month","x":"month","y":["collected"],"yFormat":"currency","explanation":"Sum of paid payments per month, Jan 1 this year to date."}`;
+"how many active customers" → {"sql":"SELECT COUNT(*) AS active_customers FROM ai_customers WHERE is_live_customer = true","chartType":"kpi","title":"Active customers","x":null,"y":["active_customers"],"yFormat":"count","explanation":"Current live customers."}
+"monthly churn count, last 12 months" → {"sql":"SELECT date_trunc('month', churned_at) AS month, COUNT(*) AS churned FROM ai_customers WHERE pipeline_stage IN ('churned','dormant') AND churned_at >= CURRENT_DATE - INTERVAL '12 months' GROUP BY 1 ORDER BY 1 ASC","chartType":"line","title":"Churned customers by month","x":"month","y":["churned"],"yFormat":"count","explanation":"Customers in churned/dormant by churned_at month, last 12 months."}
+"lead-to-won conversion rate, last 90 days" → {"sql":"SELECT COALESCE(COUNT(*) FILTER (WHERE status='won'),0)::numeric / NULLIF(COUNT(*),0) AS conversion FROM ai_leads WHERE status NOT IN ('cancelled','spam','duplicate','handled') AND first_contact_at >= CURRENT_DATE - INTERVAL '90 days'","chartType":"kpi","title":"Lead conversion, last 90 days","x":null,"y":["conversion"],"yFormat":"percent","explanation":"Won leads / prospect leads (cancelled, spam, duplicate and handled excluded) first contacted in the last 90 days."}
+"collected revenue by month this year" → {"sql":"SELECT date_trunc('month', payment_date) AS month, COALESCE(SUM(amount),0) AS collected FROM ai_payments WHERE status='paid' AND payment_date >= date_trunc('year', CURRENT_DATE) GROUP BY 1 ORDER BY 1 ASC","chartType":"line","title":"Collected revenue by month","x":"month","y":["collected"],"yFormat":"currency","explanation":"Sum of paid payments per month, Jan 1 this year to date."}`;
 }
 
 // ── Two-step image path ───────────────────────────────────────────────────

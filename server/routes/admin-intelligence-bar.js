@@ -67,6 +67,7 @@ const { JOB_HEALTH_TOOLS, executeJobHealthTool } = require('../services/intellig
 const { SWITCH_TOOLS, executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
 const { NEEDS_ME_TOOLS, executeNeedsMeTool } = require('../services/intelligence-bar/needs-me-tools');
 const { CHOICE_TOOLS, executeChoiceTool, OFFER_CHOICES_TOOL_NAME } = require('../services/intelligence-bar/choice-tools');
+const ChartTools = require('../services/intelligence-bar/chart-tools');
 const { ADDRESS_TOOLS, executeAddressTool, CHECK_ADDRESS_TOOL_NAME } = require('../services/intelligence-bar/address-tools');
 // Scope 'none' (they read no customer rows) but their inputs or results can
 // carry a customer's name or street address: treated as PII-bearing for logs
@@ -3743,6 +3744,9 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
   }
+  if (toolName === ChartTools.CHART_TOOL_NAME) {
+    return ChartTools.executeChartTool(toolName, input, actionContext);
+  }
   if (toolName === CHECK_ADDRESS_TOOL_NAME) {
     return executeAddressTool(toolName, input);
   }
@@ -4107,7 +4111,9 @@ async function runQuery(req, res, next) {
     // outside-service writes) without it, so a non-full-access admin never
     // sees or can invoke one through initialTools/discover/validateInput
     // either, whatever GATE_IB_PLATFORM is set to.
-    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req) };
+    // This question's chart (chart-tools.js), or null: a technician, or a person whose chart feature is off.
+    const charts = await ChartTools.request({ isAdmin: req.techRole === 'admin', context, technicianId: req.technicianId, images });
+    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req), charts: Boolean(charts) };
     // Owner-direct (owner ruling 2026-10-01, GATE_IB_OWNER_DIRECT): the owner
     // login gets no target refusals, no card on internal edits and short
     // replies. Read from the live request on every run; the isolated tech
@@ -4280,7 +4286,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
     let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, pageData })
-      : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
+      : [...getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req)), ...(charts ? ChartTools.CHART_TOOLS : [])]).map(apiToolDefinition);
 
     // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)
     const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.WORKHORSE) : MODEL;
@@ -4641,6 +4647,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
               // contexts carry full access, so the tech and agent_estimate rails
               // refuse these reads even for a forced call.
               fullAccess: platformEnabled && ibFullAccess(req), ownerAccess: canReadOwnerAlerts(req, context), staffAuthorization: req.headers.authorization,
+              charts,
             });
             // Breaker: faults only. A coded refusal is a decision, not an outage;
             // `failed` below is unchanged (activity line, ledger, model view).
@@ -4718,7 +4725,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       currentMessages = appendRoundMessages(currentMessages, response, results);
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, messages: currentMessages });
-      finalResponse = CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote });
+      finalResponse = CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote })
+        ?? ChartTools.closingWords(limits, charts, toolActivity);
     }
     // Still null only when every round was tool_use and the loop ran out: fail the round that ended it (#4884).
     if (finalResponse === null && limits.stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
@@ -4882,6 +4890,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
+      ...ChartTools.answerField(charts, finalResponse),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the

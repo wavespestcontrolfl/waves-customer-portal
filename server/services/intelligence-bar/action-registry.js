@@ -115,6 +115,7 @@ const MODULES = [
   ['family-link-tools', 'FAMILY_LINK_TOOLS', 'executeFamilyLinkTool'],
   ['unblock-sender-tools', 'UNBLOCK_SENDER_TOOLS', 'executeUnblockSenderTool'],
   ['choice-tools', 'CHOICE_TOOLS', 'executeChoiceTool'],
+  ['chart-tools', 'CHART_TOOLS', 'executeChartTool'],
   ['admin-read-tools', 'ADMIN_READ_TOOLS', 'executeAdminReadTool'],
   ['admin-write-tools', 'ADMIN_WRITE_TOOLS', 'executeAdminWriteTool'],
   ['address-tools', 'ADDRESS_TOOLS', 'executeAddressTool'],
@@ -249,12 +250,14 @@ const GATED_ACTIONS = {
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
 };
 
-function allowed(action, { role, context, fullAccess } = {}) {
+function allowed(action, { role, context, fullAccess, charts } = {}) {
   if (!action) return false;
   if (context === 'agent_estimate' && !AGENT_ESTIMATE_TOOL_NAMES.has(action.id)) return false;
   if (role !== 'admin') return role === 'technician' && action.role === 'technician_or_admin';
   if (context === 'tech') return action.role === 'technician_or_admin';
   if (GATED_ACTIONS[action.id] && !GATED_ACTIONS[action.id]()) return false;
+  // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
+  if (action.id === 'make_chart' && charts !== true) return false;
   // The dedicated lead-drafting rail has its own per-user gate and narrower
   // business contract. The global assistant uses the ordinary estimate path.
   if (action.id === 'create_agent_estimate_draft' && context !== 'agent_estimate') return false;
@@ -369,6 +372,8 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
   // Tap-to-answer buttons for a "which value?" question (choice-tools.js):
   // display only, reads and writes nothing.
   'offer_choices',
+  // A chart in the answer (chart-tools.js), for a person whose chart feature is on: asked for on any page.
+  'make_chart',
   // Google address check (address-tools.js): run before any address write so a
   // dictated street gets Google's spelling and ZIP, never a guessed one.
   'check_address',
@@ -438,7 +443,8 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   // fullAccess travels on actionContext (set by the route from the
   // authenticated request, never from model input) rather than as its own
   // top-level param, so every existing caller of execute() stays unchanged.
-  if (!allowed(action, { role, context, fullAccess: actionContext.fullAccess === true })) {
+  const scope = { role, context, fullAccess: actionContext.fullAccess === true, charts: Boolean(actionContext.charts) };
+  if (!allowed(action, scope)) {
     return Promise.resolve({ error: 'Capability is unavailable to this actor', code: 'permission_denied' });
   }
   if (role === 'technician' && (typeof techContext?.techId !== 'string' || !techContext.techId.trim())) {
@@ -450,7 +456,7 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   if (action.kind !== 'read' && actionContext.confirmed !== true && !WRITE_TWO_STEP_TOOL_NAMES.has(name)) {
     return Promise.resolve({ error: 'Explicit approval is required', code: 'approval_required' });
   }
-  const invalid = validateInput(name, input, { role, context, fullAccess: actionContext.fullAccess === true });
+  const invalid = validateInput(name, input, scope);
   if (invalid) return Promise.resolve(invalid);
   // Server pins travel separately from schema-validated model arguments.
   // No input.confirmed/confirm or model-supplied hidden field can approve a

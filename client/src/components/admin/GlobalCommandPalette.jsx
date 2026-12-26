@@ -35,6 +35,7 @@ import useGlassesAnswer from "../../hooks/useGlassesAnswer";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
 const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
+const AskedChart = lazyPanel(() => import("./AskedChart"));
 
 function PendingActionsCard(props) {
   if (!props.actions?.length) return null;
@@ -385,6 +386,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // recalled task or thread, New chat or a page change drops them, so an old
   // question can never be answered by a tap.
   const [choices, setChoices] = useState(null);
+  // The chart of the reply on screen (payload `chart`, server make_chart). It goes wherever that reply goes.
+  const [chart, setChart] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
   const activeTaskRef = useRef(null);
   activeTaskRef.current = activeTask;
@@ -508,7 +511,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     // clearing it would look like a new conversation while the next prompt
     // silently carried the previous exchange. It is cleared below only when
     // the thread itself is discarded.
-    if (!threadsAvailableRef.current) setResponse(null);
+    if (!threadsAvailableRef.current) { setResponse(null); setChart(null); }
     // Legacy threaded approvals have no task recovery. Keep their bound cards
     // until resolved. A task-backed card belongs to the task it came from
     // (activeTask is cleared just above) and is dropped here regardless of
@@ -540,7 +543,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     resetAttachments();
   }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
   const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, pageResetsRef,
-    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else setResponse(words); });
+    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else { setResponse(words); setChart(null); } });
 
   // Load a server thread into the palette (resume-on-open and the picker
   // share this). The automatic resume keeps the reply folded; the box offers
@@ -563,7 +566,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setConversationHistory(hist);
     holdThread(thread.id, thread.lastSeq, deliberate);
     setPendingActions([]);
-    setChoices(null);
+    setChoices(null); setChart(null);
     setToolActivity([]);
     knowledgeGaps.reset();
     // A thread from History is not the open task: its card (and Confirm
@@ -653,7 +656,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const clearConversationView = useCallback(() => {
     setPendingActions([]);
     setActiveTask(null);
-    setChoices(null);
+    setChoices(null); setChart(null);
     setToolActivity([]);
     knowledgeGaps.reset();
   }, []);
@@ -737,7 +740,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const applyServerReply = useCallback((data, { fallbackTaskId = null } = {}) => {
     if (data.threadRolledOver) startNewConversation();
     const taskId = data.taskId || fallbackTaskId;
-    setResponse(data.response);
+    setResponse(data.response); setChart(data.chart || null);
     // Each card's time left counts from here, however often the box folds and shows it again.
     const cards = (data.pendingActions || []).map(action => ({ ...action, taskId, receivedAt: Date.now() }));
     setPendingActions(previous => [...previous, ...cards.filter(action => !previous.some(old => old.id === action.id))]);
@@ -763,7 +766,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       const epoch = threadEpochRef.current;
       setShowThreads(false); // a query from the History view shows its answer
       setLoading(true);
-      setResponse(null);
+      setResponse(null); setChart(null);
       setChoices(null);
       setToolActivity([]);
       knowledgeGaps.reset();
@@ -863,7 +866,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
-      if (!isStale()) { live.clear(); setResponse(`Status unavailable: ${err.message}`); }
+      if (!isStale()) { live.clear(); setResponse(`Status unavailable: ${err.message}`); setChart(null); }
     } finally {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }
@@ -1075,7 +1078,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
             {taskCard}
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} {...answerLinks} />
+            {!chart?.alone && <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} {...answerLinks} />}
+            {chart && <Suspense fallback={null}><AskedChart chart={chart} /></Suspense>}
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
