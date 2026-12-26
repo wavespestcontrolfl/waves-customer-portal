@@ -164,7 +164,6 @@ function PhotoUploaderPanel({ photos, reading, analyzing, error, fileRef, onCanc
           Cancel
         </button>
       </div>
-      <p style={S.muted}>Add the Front photo (plus Close-up and Problem spot if needed). AI compares against last visit and saves for closeout.</p>
       <input ref={fileRef} type="file" aria-label="Add arrival lawn photos" accept="image/*" multiple onChange={onFiles} style={{ display: 'none' }} />
       <div style={S.wrap}>
         {SLOTS.map((slot) => {
@@ -220,10 +219,10 @@ function resolveIds(service) {
   };
 }
 
-export default function LawnPreSprayPhotoCard({ service, request = null, initialBrief = null, onBusyChange = null, onAssessed = null }) {
+export default function LawnPreSprayPhotoCard({ service, request = null, initialBrief = null, onBusyChange = null, onAssessed = null, startOpen = false }) {
   const { serviceId, customerId } = resolveIds(service);
   const [brief, setBrief] = useState(initialBrief);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen && !initialBrief);
   const [photos, setPhotos] = useState([]);
   const [reading, setReading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -234,7 +233,7 @@ export default function LawnPreSprayPhotoCard({ service, request = null, initial
   onBusyRef.current = onBusyChange;
 
   const initialBriefId = initialBrief?.assessmentId;
-  useEffect(() => { setBrief(initialBrief); setOpen(false); setPhotos([]); setError(''); }, [serviceId, initialBriefId]);
+  useEffect(() => { setBrief(initialBrief); setOpen(startOpen && !initialBrief); setPhotos([]); setError(''); }, [serviceId, initialBriefId]);
   useEffect(() => { onBusyRef.current?.(analyzing); }, [analyzing]);
   useEffect(() => () => { onBusyRef.current?.(false); }, []);
 

@@ -11,7 +11,7 @@ import ServiceRecapModal from './ServiceRecapModal';
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
-const UNKNOWN_LINE = "Taurus left out: this year's count is unavailable. Add it only if this home is still within the label's yearly limit.";
+const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
 
 const FULL = { high: 0, low: 4, count: 4, eligible: false, year: 2026 };
 const ROOM = { high: 0, low: 3, count: 3, eligible: true, year: 2026 };
@@ -132,7 +132,7 @@ describe('ServiceRecapModal Taurus yearly limit', () => {
     await open(FULL);
     fireEvent.click(screen.getByRole('button', { name: 'Taurus SC', pressed: false }));
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
-    expect(screen.queryByText(/Taurus left out/)).toBeNull();
+    expect(screen.queryByText(/Skip Taurus/)).toBeNull();
   });
 
   test('adding Taurus back by hand when the count is unknown keeps a warn-only unknown-history notice', async () => {

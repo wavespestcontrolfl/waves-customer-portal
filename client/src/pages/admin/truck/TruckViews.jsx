@@ -7,6 +7,7 @@ import { Slide } from '../../../components/schedule/SlideRow';
 import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
+import CountControl from './CountControl';
 import StopSlide from './StopSlide';
 import { CHARGED, amountText } from './truckDay';
 import '../../../components/schedule/phoneSchedule.css';
@@ -24,21 +25,24 @@ export function StateTag({ state, short, long = false }) {
 const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product).replace(/ /g, '\u00a0')})`].filter(Boolean).join(' ');
 
 // What the day's visits are low on: out, not enough for them, or not enough for the week's. Once each, and not again under Load.
-function LowSlide({ item, name, isAdmin, stockOrders }) {
+function LowSlide({ item, name, isAdmin, stockOrders, count }) {
   const state = stockOrders.stateOf(item);
   return (
     <Slide picture={<ProductPicture productId={item.productId} />} name={name} error={state.error}
       url={isAdmin ? `/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}` : null}
       bar={<SegmentBar filled={segmentsLeft(item.share)} />} note={state.order?.request ? null : state.order?.onList}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
+      {count}
     </Slide>
   );
 }
 
-function Low({ row, isAdmin }) {
+// Something low that was never counted on this truck is under neither Load nor Stock, so its first Count is here.
+function Low({ row, isAdmin, onCounted }) {
   const stockOrders = useStockOrders();
   const uses = new Map(row.products.map((product) => [product.productId, product]));
-  return <Section title="Low">{row.stock.map((item) => <LowSlide key={item.productId} item={item} name={withAmount(uses.get(item.productId) || { name: item.name })} isAdmin={isAdmin} stockOrders={stockOrders} />)}</Section>;
+  const firstCount = (use) => use && row.onTruck?.every((item) => item.productId !== use.productId) && <CountControl item={{ productId: use.productId, name: use.name, unit: use.unit }} row={row} onSaved={onCounted} />;
+  return <Section title="Low">{row.stock.map((item) => <LowSlide key={item.productId} item={item} name={withAmount(uses.get(item.productId) || { name: item.name })} isAdmin={isAdmin} stockOrders={stockOrders} count={firstCount(uses.get(item.productId))} />)}</Section>;
 }
 
 const customerText = (customer) => customer?.customerPhone
@@ -66,15 +70,28 @@ export function TruckFirst({ row, isAdmin, plan }) {
   return (
     <>
       {row.errands.length > 0 && <Section title="Stops">{row.errands.map((errand) => <StopSlide key={errand.key} errand={errand} technicianId={row.technicianId} plan={plan} />)}</Section>}
-      {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} />}
+      {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} onCounted={plan.onChange} />}
     </>
   );
 }
 
-// Then what is missing, what to bring and what to load.
-export function TruckNeeds({ row, isAdmin, later }) {
-  const low = new Set(row.stock.map((item) => item.productId));
-  const load = row.products.filter((product) => !low.has(product.productId));
+// `onTruck` is null when a count has no truck, or no day, to belong to.
+function ProductSection({ title, items, row, onCounted }) {
+  if (!items?.length) return null;
+  const known = new Map((row.onTruck || []).map((item) => [item.productId, item]));
+  return (
+    <Section title={title}>
+      {items.map((item) => (
+        <Slide key={item.productId} picture={<ProductPicture productId={item.productId} />} name={withAmount(item)}>
+          {row.onTruck && <CountControl item={known.get(item.productId) || { productId: item.productId, name: item.name, unit: item.unit }} row={row} onSaved={onCounted} />}
+        </Slide>
+      ))}
+    </Section>
+  );
+}
+
+// Then what is missing, what to bring, what to load and what is on the truck already.
+export function TruckNeeds({ row, isAdmin, later, onCounted }) {
   return (
     <>
       {!row.stops.length && !row.errands.length && <div className="text-ink-secondary">No stops.</div>}
@@ -85,7 +102,8 @@ export function TruckNeeds({ row, isAdmin, later }) {
         </Section>
       )}
       {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item)} />)}</Section>}
-      {load.length > 0 && <Section title="Load">{load.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} />)}</Section>}
+      <ProductSection title="Load" items={row.load} row={row} onCounted={onCounted} />
+      <ProductSection title="Stock" items={row.onTruck?.map((item) => ({ ...item, need: item.amount }))} row={row} onCounted={onCounted} />
     </>
   );
 }

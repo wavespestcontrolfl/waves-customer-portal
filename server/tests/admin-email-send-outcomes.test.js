@@ -42,7 +42,7 @@ test('reports the exact accepted message id', async () => {
   expect(gmail.sendMessage).toHaveBeenCalledWith(
     payload.to,
     payload.subject,
-    `${payload.body}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>`,
+    `${payload.body}<div><br></div><div dir="ltr"><div>Waves</div></div>`,
     payload.threadId,
     undefined,
   );
@@ -176,5 +176,41 @@ describe('a forward', () => {
     const res = await forward();
     expect(res).toEqual({ status: 502, body: { status: 'failed', error: expect.stringContaining(reason) } });
     expect(gmail.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('the pictures of an email', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const pictures = async (role = 'admin', emailId = id) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/email/message/${emailId}/pictures`, { headers: role ? { Authorization: role } : {} });
+    return { status: res.status, body: await res.json() };
+  };
+  const file = (contentType, extra = {}) => ({ contentType, size: 3, load: async () => Buffer.from('png'), ...extra });
+  const found = (row) => {
+    const query = { where: () => query, whereRaw: () => query, first: async () => row };
+    require('../models/db').mockImplementation(() => query);
+  };
+  beforeEach(() => { found({ gmail_id: 'g1' }); gmail.listMessageFiles = jest.fn(); });
+
+  test('come ready to show, without the other files, and the ones that failed are counted', async () => {
+    gmail.listMessageFiles.mockResolvedValue([file('image/png', { cid: 'logo@x' }), file('image/jpeg', { filename: 'lawn.jpg' }),
+      file('application/pdf'), file('image/png', { load: async () => { throw new Error('down'); } }), file('image/png', { size: 26 * 1024 * 1024 })]);
+    expect(await pictures()).toEqual({ status: 200, body: { missed: 2, pictures: [
+      { cid: 'logo@x', name: 'Picture', src: 'data:image/png;base64,cG5n' }, { cid: null, name: 'lawn.jpg', src: 'data:image/jpeg;base64,cG5n' }] } });
+    expect(gmail.listMessageFiles).toHaveBeenCalledWith('g1');
+  });
+
+  test('a Gmail failure says so without its detail', async () => {
+    gmail.listMessageFiles.mockRejectedValue(new Error('private provider detail'));
+    expect(await pictures()).toEqual({ status: 502, body: { error: 'Could not load the pictures.' } });
+  });
+
+  test('are for admins, on an email that exists', async () => {
+    expect((await pictures(null)).status).toBe(401);
+    expect((await pictures('technician')).status).toBe(403);
+    expect((await pictures('admin', 'nope')).status).toBe(404);
+    found(undefined);
+    expect((await pictures()).status).toBe(404);
+    expect(gmail.listMessageFiles).not.toHaveBeenCalled();
   });
 });

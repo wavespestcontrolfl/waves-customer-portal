@@ -74,6 +74,18 @@ html.admin-app .admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comm
   html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row:hover, html.admin-app[data-admin-theme="dark"] .staff-inbox-sms .staff-inbox-row.bg-zinc-50 { background: var(--surface-hover); }
 }
 
+/* A wide screen shows the inbox and a new text side by side. The last row takes
+   any spare height, so a short list never spreads apart beside the form.
+   An open conversation keeps its reply box underneath. */
+@media (min-width: 1200px) {
+  .staff-inbox-sms:has(> .staff-inbox-composer):not(:has(.staff-conversation-header)) {
+    display: grid; grid-template-columns: minmax(0, 1fr) 380px; column-gap: 20px; align-items: start;
+    grid-template-rows: repeat(15, min-content) 1fr;
+  }
+  .staff-inbox-sms:has(> .staff-inbox-composer):not(:has(.staff-conversation-header)) > * { grid-column: 1; min-width: 0; }
+  .staff-inbox-sms:has(> .staff-inbox-composer):not(:has(.staff-conversation-header)) > .staff-inbox-composer { grid-column: 2; grid-row: 1 / -1; }
+}
+
 /* The list of texts: compact rows from edge to edge. */
 .admin-shell-v2 .staff-inbox-sms .phone-inbox-list { padding: 0; border-radius: 13px; overflow: hidden; }
 .staff-inbox-heading {

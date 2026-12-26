@@ -185,9 +185,9 @@ describe('Gmail saved signature attachment on IB email replies (fail-closed)', (
     expect(res).toMatchObject({ success: true, providerMessageId: 'gmail-msg-1' });
     const sentHtml = gmailClient.sendMessage.mock.calls[0][2];
     expect(sentHtml).toContain('We can visit Thursday at 9 AM.');
-    expect(sentHtml).toContain('class="gmail_signature"');
     expect(sentHtml).toContain('<table><tr><td>Waves Pest Control</td></tr></table>');
-    expect((sentHtml.match(/gmail_signature/g) || []).length).toBe(2);
+    expect(sentHtml.split('Waves Pest Control')).toHaveLength(2);
+    expect(sentHtml).not.toContain('gmail_signature');
 
     const once = await SafetyGuards.appendSavedGmailSignatureHtml(sentHtml, gmailClient, null, 'em-sig-1');
     expect(once).toEqual({ ok: true, html: sentHtml });
@@ -219,7 +219,7 @@ describe('Gmail saved signature attachment on IB email replies (fail-closed)', (
     gmailClient.getSendAsSignature.mockResolvedValueOnce('<table><tr><td>Waves</td></tr></table>');
     const signed = await SafetyGuards.appendSavedGmailSignatureHtml(quotedHtml, gmailClient, null, 'quoted-test');
     expect(signed.ok).toBe(true);
-    expect(signed.html.endsWith('<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><table><tr><td>Waves</td></tr></table></div>')).toBe(true);
+    expect(signed.html.endsWith('<div dir="ltr"><table><tr><td>Waves</td></tr></table></div>')).toBe(true);
   });
 
   test('visually empty HTML signatures fail closed and signature lookup errors never log raw provider messages', async () => {
@@ -267,7 +267,7 @@ describe('Gmail saved signature attachment on IB email replies (fail-closed)', (
     expect(okGmail.sendMessage).toHaveBeenCalledWith(
       'a@example.invalid',
       'Hi',
-      'Scheduled body<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'Scheduled body<div><br></div><div dir="ltr"><div>Waves</div></div>',
       null,
       null,
       expect.any(Object),

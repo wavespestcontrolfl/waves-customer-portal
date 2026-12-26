@@ -147,15 +147,3 @@ export function MessageOfficeSheet({ chat, stopKey }) {
     </div>
   );
 }
-
-// All of it for the pages outside the field shell, where no stop is open. Draws nothing while the gate is off. Messages has
-// a Send button of its own where this one floats, so nothing is read there either.
-export default function MessageOffice({ pathname }) {
-  const chat = useMessageOffice({ active: !pathname.startsWith("/admin/communications") });
-  return (
-    <div className="tech-field tf-page">
-      <MessageOfficeButton chat={chat} />
-      <MessageOfficeSheet chat={chat} stopKey={null} />
-    </div>
-  );
-}

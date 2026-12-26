@@ -81,6 +81,11 @@ function MapDialog({ endpoint, request, close }) {
   </Dialog>;
 }
 
+// The map on its own, opened from a stop's More menu.
+export function FertilizerMapDialog({ endpoint, onClose }) {
+  return <MapDialog endpoint={endpoint} request={adminFetch} close={onClose} />;
+}
+
 export default function PropertyFertilizerMap({ endpoint, request = adminFetch, disabled = false }) {
   const [openFor, setOpenFor] = useState(null);
   return <div className="my-2">

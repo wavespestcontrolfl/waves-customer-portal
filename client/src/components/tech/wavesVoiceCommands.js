@@ -21,7 +21,7 @@ export const WAVES_VOICE_EVENT = 'waves:voice-command';
 export const WAVES_VOICE_COMMANDS = Object.freeze([
   Object.freeze({ id: 'close_stop', label: 'Close stop', answerKind: null }),
   Object.freeze({ id: 'what_remains', label: 'What remains?', answerKind: 'departure_check' }),
-  Object.freeze({ id: 'what_did_we_promise', label: 'What did we promise?', answerKind: null }),
+  Object.freeze({ id: 'what_did_we_promise', label: 'What did we promise?', answerKind: 'promises' }),
   Object.freeze({ id: 'need_office_help', label: 'Need office help', answerKind: null }),
   Object.freeze({ id: 'next_stop', label: 'Next stop', answerKind: 'next_stop' }),
 ]);
@@ -58,6 +58,12 @@ export function dispatchVoiceCommand(rawCommand, source = 'ui') {
   if (command === 'close_stop') pendingCloseStop = true;
   window.dispatchEvent(new CustomEvent(WAVES_VOICE_EVENT, { detail: { command, source } }));
   return command;
+}
+
+// True when a page on screen took it. If not, Schedule takes it when it opens (useCloseStopVoiceCommand).
+export function askToCloseStop() {
+  dispatchVoiceCommand('close_stop', 'voice');
+  return !pendingCloseStop;
 }
 
 export function useGlassesVoiceCommands(onCommand) {
