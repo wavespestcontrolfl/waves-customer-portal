@@ -1205,34 +1205,36 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       })).toMatchObject({ fits: false, reason: 'consecutive_shared_hours_exceeded' });
     });
 
-    it('uses universal 25m pest / 20m lawn for all roles including admin while keeping property sizing and ramp intact', () => {
+    it('plans the same 30m quarterly pest / 25m lawn for all roles including admin while keeping property sizing and ramp intact', () => {
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
       const { findProjectedLateStops, verifyPlannedSharedDay } = sharedWindows;
 
       const pest = { service_type: 'Quarterly Pest Control Service', is_recurring: true, estimated_duration_minutes: 60 };
       const lawn = { service_type: 'Recurring Lawn Care Service', is_recurring: true, estimated_duration_minutes: 60 };
-      expect(plannedWorkMinutes(pest)).toBe(25);
-      expect(plannedWorkMinutes(lawn)).toBe(20);
-      // Even a legacy stop payload carrying admin_truck_plan must stay at universal 25/20
-      expect(plannedWorkMinutes({ ...pest, admin_truck_plan: true })).toBe(25);
-      expect(plannedWorkMinutes({ ...lawn, admin_truck_plan: true })).toBe(20);
+      expect(plannedWorkMinutes(pest)).toBe(30);
+      expect(plannedWorkMinutes(lawn)).toBe(25);
+      // Even a legacy stop payload carrying admin_truck_plan must stay at the shared 30/25
+      expect(plannedWorkMinutes({ ...pest, admin_truck_plan: true })).toBe(30);
+      expect(plannedWorkMinutes({ ...lawn, admin_truck_plan: true })).toBe(25);
       // Large-lot property sizing above 33m remains intact
       const largeLawn = {
         ...lawn,
         property_sizing: { turfSqFt: 25000 },
       };
-      expect(plannedWorkMinutes(largeLawn)).toBeGreaterThan(20);
+      expect(plannedWorkMinutes(largeLawn)).toBeGreaterThan(25);
 
-      // Tight 10-stop stacked day (5 shared hours): admin and hired tech use identical universal 25m planning clock
-      const packedDay = Array.from({ length: 10 }, (_, i) => makeStop(`d${i}`, `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:00`, {
+      // Tight 10-stop stacked day (5 shared hours): admin and hired tech use the same planning clock: 25m monthly pest fits, 30m quarterly pest does not
+      const packedDay = (serviceType) => Array.from({ length: 10 }, (_, i) => makeStop(`d${i}`, `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:00`, {
         lat: 27.4989 + i * 0.015, lng: -82.5748 + i * 0.015, est: 60, routeOrder: i + 1,
-        serviceType: 'Quarterly Pest Control Service',
+        serviceType,
       }));
-      const adminLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'admin' });
-      const techLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'technician' });
-      expect(adminLate).toEqual(techLate);
-      expect(adminLate).toHaveLength(0);
+      const lateFor = (serviceType, role) => findProjectedLateStops(packedDay(serviceType), { origin: HQ, departureMin: 8 * 60, role });
+      expect(lateFor('Monthly Pest Control Service', 'admin')).toHaveLength(0);
+      expect(lateFor('Quarterly Pest Control Service', 'admin').length).toBeGreaterThan(0);
+      for (const name of ['Monthly Pest Control Service', 'Quarterly Pest Control Service']) {
+        expect(lateFor(name, 'admin')).toEqual(lateFor(name, 'technician'));
+      }
 
       // verifyPlannedSharedDay enforces both routeFitsSharedHour and touched consecutive-hour cap
       const threeConsec = [
@@ -1320,8 +1322,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       try {
         const quickFarPair = [
-          makeStop('q1', '10:00', { lat: 27.1500, lng: -82.4500, est: 25, routeOrder: 1 }),
-          makeStop('q2', '10:00', { lat: 27.1520, lng: -82.4510, est: 25, routeOrder: 2 }),
+          makeStop('q1', '10:00', { lat: 27.1500, lng: -82.4500, est: 25, routeOrder: 1, serviceType: 'Monthly Pest Control Service' }),
+          makeStop('q2', '10:00', { lat: 27.1520, lng: -82.4510, est: 25, routeOrder: 2, serviceType: 'Monthly Pest Control Service' }),
         ].map((s) => ({ ...s, scheduled_date: '2026-12-20', customer_name: `Cust ${s.id}`, city: 'Venice' }));
         expect(findScheduledOverlaps(quickFarPair, { dayMetaByKey }).filter((r) => !isApprovedSharedOverlap(r))).toHaveLength(0);
       } finally {

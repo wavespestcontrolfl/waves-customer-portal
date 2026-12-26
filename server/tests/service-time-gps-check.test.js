@@ -38,7 +38,7 @@ describe('monthly GPS service-time drift check', () => {
 
   test('flags real drift when n >= 10, diff >= 8m, and ratio >= 25%', () => {
     const rows = Array.from({ length: 11 }, () => ({
-      service_type: 'Quarterly Pest Control Service', // planned 25m -> median 48m (+23m, +92%)
+      service_type: 'Quarterly Pest Control Service', // planned 30m -> median 48m (+18m, +60%)
       gps_on_site_minutes: 48,
       shared_stop_count: 1,
     }));
@@ -47,17 +47,17 @@ describe('monthly GPS service-time drift check', () => {
     expect(drifts[0]).toMatchObject({
       key: 'quarterly_pest',
       n: 11,
-      planMinutes: 25,
+      planMinutes: 30,
       gpsMedian: 48,
-      diffMinutes: 23,
+      diffMinutes: 18,
     });
     const alert = composeGpsDriftAlert(drifts, '2026-12');
     expect(alert.items).toBe(1);
     expect(alert.spec.area).toBe('Schedule');
-    expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 25m (+23m, n=11)');
+    expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 30m (+18m, n=11)');
   });
 
-  test('separates quarterly pest callbacks (15m) from regular quarterly pest (25m) regardless of row order', () => {
+  test('separates quarterly pest callbacks (15m) from regular quarterly pest (30m) regardless of row order', () => {
     const callbacks = Array.from({ length: 10 }, () => ({
       service_type: 'Quarterly Pest Control Service',
       is_callback: true,
@@ -77,7 +77,7 @@ describe('monthly GPS service-time drift check', () => {
     expect(a.summaries).toEqual(b.summaries);
     expect(a.summaries.map((s) => `${s.key}:${s.planMinutes}`).sort()).toEqual([
       'pest_reservice:15',
-      'quarterly_pest:25',
+      'quarterly_pest:30',
     ]);
   });
 
@@ -119,8 +119,8 @@ describe('monthly GPS service-time drift check', () => {
     expect(drifts).toHaveLength(0);
     expect(summaries.map((s) => [s.key, s.planMinutes, s.n])).toEqual([
       ['misting_plan', 50, 10],
-      ['quarterly_pest', 25, 10],
-      ['recurring_lawn', 20, 10],
+      ['quarterly_pest', 30, 10],
+      ['recurring_lawn', 25, 10],
       ['rodent_check', 20, 10],
     ]);
   });
