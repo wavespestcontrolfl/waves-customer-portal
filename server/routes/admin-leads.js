@@ -230,17 +230,7 @@ const { ensureCustomerAccount } = require('./admin-customers');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { loadLeadReachStats } = require('../services/lead-reach-stats');
-
-// Median of an array of numbers (minutes), or null when empty. Robust to the
-// multi-day response-time outliers that skew a mean.
-function medianMinutes(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[mid]
-    : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-}
+const { answersBetween, usualWait } = require('../services/speed-to-lead');
 
 router.use(adminAuthenticate);
 
@@ -335,20 +325,23 @@ router.get('/analytics/overview', async (req, res, next) => {
     const active = leads.filter(l => !['won', 'lost', 'unresponsive', 'disqualified', 'duplicate', 'handled'].includes(l.status)).length;
     const conversionRate = total > 0 ? Math.round(won / total * 1000) / 10 : 0;
 
-    // Response time headline is the MEDIAN, not the mean: a handful of multi-day
-    // responses (a lead answered a week later) drag the average to an unrepresentative
-    // number, so the median reflects the team's TYPICAL first-response speed. The mean
-    // is still returned (avgResponseTime) for back-compat / anyone who wants it.
-    const respondedMinutes = leads
-      .filter((l) => l.response_time_minutes != null)
-      .map((l) => l.response_time_minutes);
-    const avgResponseTime = respondedMinutes.length > 0
-      ? Math.round(respondedMinutes.reduce((s, v) => s + v, 0) / respondedMinutes.length)
-      : null;
-    const medianResponseTime = medianMinutes(respondedMinutes);
+    // The usual (median) wait for a first answer from one of us, from the contact records (services/speed-to-lead.js) and
+    // counted from the fresh start; a few answers a week late do not move it. The mean stays for anyone who wants it.
+    // Beside it, the answers of the last 7 days, whenever the person asked.
+    const nowMs = Date.now();
+    let [avgResponseTime, medianResponseTime, recentMedianResponseTime] = [null, null, null];
+    try {
+      const [answers, recent] = await Promise.all([answersBetween(start, end), answersBetween(new Date(nowMs - 60 * 86400000))]);
+      const waits = answers.filter((a) => a.at != null && !a.live).map((a) => a.minutes);
+      avgResponseTime = waits.length ? Math.round(waits.reduce((sum, minutes) => sum + minutes, 0) / waits.length) : null;
+      medianResponseTime = usualWait(answers);
+      recentMedianResponseTime = usualWait(recent.filter((a) => a.at >= nowMs - 7 * 86400000));
+    } catch (err) {
+      logger.warn('[leads] response times unavailable', { code: err?.code || 'unknown' });
+    }
 
-    // The median above only sees leads someone recorded a response for, so a lead nobody
-    // contacted drops out of it. Beside it, the same cohort judged by real person contact
+    // The median above only sees people who were answered, so someone nobody contacted
+    // drops out of it. Beside it, the same cohort judged by real person contact
     // (services/lead-reach-stats.js). A secondary figure: a failure leaves it null and never
     // fails the overview.
     let leadReach = null;
@@ -372,32 +365,11 @@ router.get('/analytics/overview', async (req, res, next) => {
     // belt-and-suspenders guard against status/timestamp drift. The fresh-start
     // floor keeps out the pre-reset backlog, and internal / test leads never count.
     const openLeads = await applySpeedToLeadBacklogFilter(db('leads'), db);
-    const nowMs = Date.now();
     const avgSpeedToLead = openLeads.length > 0
       ? Math.round(openLeads.reduce((s, l) =>
           s + (nowMs - new Date(l.first_contact_at).getTime()) / 60000, 0) / openLeads.length)
       : null;
     const openUnansweredCount = openLeads.length;
-
-    // Rolling 7-day median so recent responses show up even when the selected
-    // window's median is still weighed down by earlier slow ones. Windowed on the
-    // RESPONSE moment, not the inbound time: response_time_minutes is logged as
-    // (now - first_contact_at) at first response (services/lead-attribution.js), so
-    // the response happened at first_contact_at + response_time_minutes. Keying on
-    // that (not first_contact_at) means a rep answering an OLD backlog lead THIS week
-    // still counts — the whole point of a "recent performance" gauge. Independent of
-    // the page's date filter.
-    const recentResponded = await db('leads')
-      .whereNull('deleted_at')
-      .modify(scopeToProspects)
-      .whereNotNull('response_time_minutes')
-      .whereNotNull('first_contact_at')
-      .whereRaw(
-        'first_contact_at + make_interval(mins => response_time_minutes) >= ?',
-        [new Date(nowMs - 7 * 24 * 60 * 60 * 1000)],
-      )
-      .pluck('response_time_minutes');
-    const recentMedianResponseTime = medianMinutes(recentResponded);
 
     // Revenue + cost reuse the SAME real-invoice, conversion-bounded, de-duped
     // attribution as the Sources / Channel breakdown (calculateAllSourceROI) so

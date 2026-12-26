@@ -25,6 +25,8 @@
  *     so it bounds the answer and never times it); otherwise it is somewhere between the call's
  *     start and its end, where an outbound call without Twilio's end stamp may have ended up to the
  *     staff ring time after its start plus duration (callTiming);
+ *   - a voicemail a person left: a staff call that ended in voicemail and whose transcript carries our message
+ *     (leftMessage). A call that ended in voicemail with no message is no contact, whatever its extraction says;
  *   - an email a person sent (a Gmail SENT row, personSentFilter) to the lead's address, leaving out
  *     the SEO link outreach job's sends (its stored Gmail thread ref, seo_link_prospects);
  *   - an estimate a person sent: the lead's estimate (leads.estimate_id, or the public-quote mirror
@@ -68,7 +70,7 @@
 
 const db = require('../models/db');
 const { phoneIdentitySql } = require('./sms-response-policy');
-const { operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+const { operatorReplySql, smsDeliveredSql, personCallBackSql, STAFF_CALL_SOURCES, SHORT_HUMAN_RECORDING_MIN_SECONDS } = require('./staff-contact');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { callEndedAtSql, callStartedAtSql } = require('./sms-pending-conversations');
@@ -129,6 +131,20 @@ const MAX_RING_MS = 600 * 1000;
 // call): see callTiming and bucketReach. The phone branch reads every call that may have ENDED after the
 // earliest first contact, so it reaches back MAX_RING_MS: one that rang before a lead's first contact
 // can still reach a person after it.
+const VOICEMAIL_SQL = "(COALESCE(cl.answered_by, '') = 'voicemail' OR COALESCE(cl.call_outcome, '') = 'voicemail')";
+const STAFF_PLACED_SQL = `cl.source IN (${STAFF_CALL_SOURCES.map((source) => `'${source}'`).join(', ')})`;
+// A call whose extraction failed still reached a person when Twilio heard a human answer and the recording is long enough.
+const HEARD_HUMAN_SQL = `(${STAFF_PLACED_SQL} AND cl.v2_extraction_status IS DISTINCT FROM 'valid'
+  AND cl.metadata->'amd'->>'answered_by' = 'human' AND COALESCE(cl.recording_duration_seconds, 0) >= ${SHORT_HUMAN_RECORDING_MIN_SECONDS})`;
+
+// Whether a transcript of a call that ended in voicemail holds a message from us: our side of it says who is calling and more.
+// Most such calls are a few seconds of greeting (90 days to 2026-12-24: 2 of about 50 held a message).
+const MESSAGE_MIN_WORDS = 8;
+function leftMessage(transcript) {
+  const ours = String(transcript || '').split('\n').filter((line) => /^\s*agent\s*:/i.test(line)).map((line) => line.replace(/^\s*agent\s*:/i, '')).join(' ');
+  return /\bwaves\b/i.test(ours) && ours.trim().split(/\s+/).length >= MESSAGE_MIN_WORDS;
+}
+
 async function personCalls(conn, peers, sids, leadIds, since) {
   if (!peers.length && !sids.length && !leadIds.length) return [];
   const started = callStartedAtSql('cl');
@@ -139,7 +155,8 @@ async function personCalls(conn, peers, sids, leadIds, since) {
     .whereIn('cl.direction', ['inbound', 'outbound'])
     .whereRaw(`${ended} IS NOT NULL`)
     .where((spoke) => spoke
-      .where((placed) => placed.where('cl.direction', 'outbound').whereRaw(personCallBackSql('cl')))
+      .where((placed) => placed.where('cl.direction', 'outbound')
+        .whereRaw(`(${personCallBackSql('cl')} OR ${HEARD_HUMAN_SQL} OR (${STAFF_PLACED_SQL} AND ${VOICEMAIL_SQL}))`))
       .orWhere((answered) => answered.where('cl.direction', 'inbound').where('cl.answered_by', 'human')))
     .where((mine) => mine
       .where((onPhone) => onPhone.whereRaw(`${ended} > ?`, [new Date(since.getTime() - MAX_RING_MS)]).whereRaw(`${peerSql} = ANY(?)`, [peers]))
@@ -149,13 +166,14 @@ async function personCalls(conn, peers, sids, leadIds, since) {
       .orWhere((stamped) => stamped.whereRaw("cl.metadata->>'lead_id' = ANY(?)", [leadIds]).whereRaw(SETTLED_CALL_SQL)))
     .select('cl.twilio_call_sid as sid', 'cl.customer_id', conn.raw(`${started} as at`), conn.raw(`${peerSql} as peer`),
       conn.raw("cl.metadata->>'lead_id' as stamp_lead_id"), conn.raw(`${SETTLED_CALL_SQL} as settled`),
-      'cl.direction', conn.raw(`${ended} as ended_at`), conn.raw("cl.metadata->>'ended_at' as end_stamp"),
+      'cl.direction', 'cl.recording_duration_seconds as recorded_seconds', conn.raw(`${ended} as ended_at`),
+      conn.raw(`CASE WHEN cl.direction = 'outbound' AND ${VOICEMAIL_SQL} THEN COALESCE(cl.transcription, '') END as voicemail_transcript`), conn.raw("cl.metadata->>'ended_at' as end_stamp"),
       conn.raw("cl.metadata->'forward_acceptance'->>'accepted' as accepted"),
       conn.raw("cl.metadata->'forward_acceptance'->>'accepted_at' as accepted_at"),
       conn.raw("cl.metadata->'customer_leg'->>'ended_at' as leg_ended_at"),
       conn.raw("cl.metadata->'customer_leg'->>'duration_seconds' as leg_seconds"));
-  return rows.map((row) => ({
-    key: `phone:${row.peer}`, scope: 'phone', customerId: idOrNull(row.customer_id), sid: row.sid ? String(row.sid) : null,
+  return rows.filter((row) => row.voicemail_transcript == null || leftMessage(row.voicemail_transcript)).map((row) => ({
+    key: `phone:${row.peer}`, scope: 'phone', customerId: idOrNull(row.customer_id), inbound: row.direction === 'inbound', sid: row.sid ? String(row.sid) : null,
     ...callTiming(row),
     stampedTo: row.settled && row.stamp_lead_id ? String(row.stamp_lead_id) : null,
   }));
@@ -169,6 +187,14 @@ function legAnsweredBy(row) {
   return Number.isFinite(legEnd) && Number.isFinite(legSeconds) && legSeconds >= 0 ? legEnd - legSeconds * 1000 : NaN;
 }
 
+// The latest a staff call could have been answered by its recording, which runs from the answer to the end of the call
+// (twilio-voice-webhook.js /outbound-connect, record-from-answer-dual). NaN without a recording.
+function recordingAnsweredBy(row, end) {
+  const seconds = Number(row.recorded_seconds);
+  return seconds > 0 ? end - seconds * 1000 : NaN;
+}
+const earliestOf = (times) => Math.min(...times.filter(Number.isFinite));
+
 // When a call reached a person: { at, spanEnd }. `at` is the earliest the contact could have happened;
 // `spanEnd` is the latest (by the call's own end at the latest), or null when `at` is exact.
 //  - The call's end: Twilio's own stamp when /call-status wrote one (metadata.ended_at, from the event's
@@ -180,6 +206,8 @@ function legAnsweredBy(row) {
 //    its duration, or the call's stamped end if sooner. /outbound-dial-complete stamps
 //    customer_leg.ended_at when its callback arrives, after the leg ended, so a late callback moves that
 //    bound later, never earlier: the latest the customer could have answered, not the answer time.
+//    A recording gives the same kind of bound (recordingAnsweredBy) when the end is stamped.
+//  - A voicemail we left: by the end of the call, since the message follows the greeting.
 //  - Inbound call with forward_acceptance: exact, when the staff phone accepted it
 //    (metadata.forward_acceptance.accepted_at, written by /inbound-forward-accept). Twilio waits for
 //    that callback's reply before it bridges the caller, so the caller is reached at the stamp or a
@@ -191,8 +219,9 @@ function callTiming(row) {
   const stamped = end != null && asMs(row.end_stamp) === end;
   const latestEnd = end != null && !stamped && row.direction === 'outbound' ? end + MAX_RING_MS : end;
   const span = { at: start, spanEnd: latestEnd != null && latestEnd > start ? latestEnd : null };
+  if (row.voicemail_transcript != null) return span;
   if (row.direction === 'outbound') {
-    const latest = stamped ? Math.min(legAnsweredBy(row), end) : legAnsweredBy(row);
+    const latest = stamped ? earliestOf([legAnsweredBy(row), recordingAnsweredBy(row, end), end]) : legAnsweredBy(row);
     return latest > start ? { at: start, spanEnd: latest } : span;
   }
   const acceptedAt = row.accepted === 'true' || row.accepted === true ? asMs(row.accepted_at) : null;
@@ -567,26 +596,80 @@ function judgeReach(cohort, evidence, sidOwners = new Map(cohort.filter((l) => l
   return new Map(cohort.map((lead) => [String(lead.id), bucketReach(reachItems(lead, index, owners), asMs(lead.first_contact_at))]));
 }
 
+async function loadWitnesses(conn, cohort) {
+  const since = new Date(Math.min(...cohort.map((l) => asMs(l.first_contact_at))));
+  const peers = uniq(cohort.map((l) => usablePhoneKey(l.phone)));
+  const addresses = uniq(cohort.map((l) => leadEmail(l.email)));
+  const sids = uniq(cohort.map((l) => (l.twilio_call_sid ? String(l.twilio_call_sid) : null)));
+  const [texts, calls, emails, estimates] = await Promise.all([
+    personTexts(conn, peers, since),
+    personCalls(conn, peers, sids, cohort.map((l) => String(l.id)), since),
+    personEmails(conn, addresses, since),
+    estimateSends(conn, cohort),
+  ]);
+  return { texts, calls, emails, estimates, peers, addresses };
+}
+
 // One evidence read per cohort, even when a report breaks the result down by campaign and day.
 // Rows need id, status, phone, email, customer_id, estimate_id, first_contact_at and twilio_call_sid.
 async function loadLeadReachById(leads, { conn = db } = {}) {
   const cohort = reachCohort(leads);
   if (!cohort.length) return new Map();
+  const { peers, addresses, ...witnesses } = await loadWitnesses(conn, cohort);
+  const [owners, sidOwners] = await Promise.all([identityOwners(conn, peers, addresses), sidOwnersOf(conn, witnesses.calls)]);
+  return judgeReach(cohort, { ...witnesses, owners }, sidOwners);
+}
 
-  const since = new Date(Math.min(...cohort.map((l) => asMs(l.first_contact_at))));
-  const peers = uniq(cohort.map((l) => usablePhoneKey(l.phone)));
-  const addresses = uniq(cohort.map((l) => leadEmail(l.email)));
-  const sids = uniq(cohort.map((l) => (l.twilio_call_sid ? String(l.twilio_call_sid) : null)));
-  const [texts, calls, emails, estimates, owners] = await Promise.all([
-    personTexts(conn, peers, since),
-    personCalls(conn, peers, sids, cohort.map((l) => String(l.id)), since),
-    personEmails(conn, addresses, since),
-    estimateSends(conn, cohort),
-    identityOwners(conn, peers, addresses),
-  ]);
+// ---- One person, however many requests -------------------------------------------------------------
 
-  const sidOwners = await sidOwnersOf(conn, calls);
-  return judgeReach(cohort, { texts, calls, emails, estimates, owners }, sidOwners);
+// The first answer one person got, from every request of theirs (oldest first): { askedAt, live, minutes, unclear, at }.
+// The clock starts when they first asked. Their requests share a phone, email or customer, so what several leads share is
+// no doubt here, as it is for one lead: it is this person's either way. A contact filed under another customer is not
+// theirs when we know which customer they are.
+//   live    = their first request was a call a person picked up: answered at once;
+//   minutes = to the first contact that certainly happened, at its latest possible time, so never faster than proven;
+//   unclear = nothing certain, but something may have been a person's.
+function answerOf(leads, index) {
+  const [first] = leads;
+  const askedAt = asMs(first.first_contact_at);
+  const sids = new Set(leads.map((l) => l.twilio_call_sid).filter(Boolean).map(String));
+  const customers = new Set(leads.map((l) => idOrNull(l.customer_id)).filter(Boolean));
+  const theirs = (w) => !w.customerId || (w.customerId !== AMBIGUOUS_CUSTOMER && (!customers.size || customers.has(w.customerId)));
+  const keys = uniq(leads.flatMap((l) => [usablePhoneKey(l.phone) && `phone:${usablePhoneKey(l.phone)}`, leadEmail(l.email) && `email:${leadEmail(l.email)}`]));
+  const isOrigin = (w) => !!w.sid && sids.has(w.sid);
+  const witnesses = [...new Set([
+    ...keys.flatMap((key) => index.byKey.get(key) || []).filter((w) => isOrigin(w) || theirs(w)),
+    ...leads.flatMap((l) => index.owned.get(String(l.id)) || []),
+  ])].filter((w) => isOrigin(w) || (w.spanEnd ?? w.at) > askedAt);
+  if (first.twilio_call_sid && witnesses.some((w) => w.inbound && w.sid === String(first.twilio_call_sid))) {
+    return { askedAt, live: true, minutes: 0, unclear: false, at: askedAt };
+  }
+  const items = [
+    ...witnesses.map((w) => (w.at > askedAt || isOrigin(w) ? { latest: w.spanEnd ?? w.at } : { latest: null })),
+    ...leads.flatMap((l) => index.estimates.get(String(l.id)) || []).flatMap((e) => estimateItems(e, askedAt)),
+  ];
+  const certain = items.filter((item) => item.latest != null).map((item) => item.latest);
+  if (!certain.length) return { askedAt, live: false, minutes: null, unclear: items.length > 0, at: null };
+  const at = Math.max(askedAt, Math.min(...certain));
+  return { askedAt, live: false, minutes: (at - askedAt) / MINUTE_MS, unclear: false, at };
+}
+
+/** Each person's first answer. `people` are lists of one person's leads (the columns loadLeadReachById needs), oldest first. */
+async function loadPersonAnswers(people, { conn = db } = {}) {
+  const cohort = people.flat();
+  if (!cohort.length) return [];
+  const { texts, calls, emails, estimates } = await loadWitnesses(conn, cohort);
+  const index = { byKey: new Map(), owned: new Map(), estimates: new Map() };
+  const push = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);
+  const ownerOfSid = new Map(cohort.filter((l) => l.twilio_call_sid).map((l) => [String(l.twilio_call_sid), String(l.id)]));
+  for (const w of [...texts, ...calls, ...emails]) {
+    if (w.at == null) continue;
+    push(index.byKey, w.key, w);
+    const owner = w.stampedTo || ownerOfSid.get(w.sid);
+    if (owner) push(index.owned, owner, w);
+  }
+  for (const e of estimates) push(index.estimates, e.leadId, e);
+  return people.map((leads) => answerOf(leads, index));
 }
 
 // A missing lead or an inconclusive time must never be reported as an unanswered lead.
@@ -605,4 +688,4 @@ async function loadLeadReachStats(leads, options) {
   return stats;
 }
 
-module.exports = { loadLeadReachStats, loadLeadReachById, responseBucket, judgeReach, reachCohort, estimateSends, estimateItems, REACH_WITHIN_MINUTES, NOT_JUDGED, _test: { usablePhoneKey, leadEmail, bucketReach } };
+module.exports = { loadLeadReachStats, loadLeadReachById, loadPersonAnswers, responseBucket, judgeReach, reachCohort, estimateSends, estimateItems, REACH_WITHIN_MINUTES, NOT_JUDGED, _test: { usablePhoneKey, leadEmail, bucketReach, leftMessage } };

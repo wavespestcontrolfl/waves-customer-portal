@@ -62,16 +62,55 @@ function steps({ steps: { asked, contacted, sent, opened, won } }) {
   };
 }
 
-// A week or month with no first contact has no point: at zero it would read as an instant answer.
-function speed(feed) {
+// How soon each person who asked heard back from one of us, as a share of everyone. Someone we picked up for as they called has a row of their own.
+const SPEED_ROWS = [
+  ["live", "Picked up live"], ["five", "Within 5 min"], ["hour", "Within 1 hour"], ["day", "Same day"], ["later", "Later"],
+  ["booked", "Booked, no contact on record"], ["unclear", "Not clear"], ["none", "Not answered"],
+];
+const RARE = ["booked", "unclear"]; // no row when there is nobody in it
+const startDay = (since) => day(since, { year: "numeric" });
+function speedRows({ people }, counts) {
+  return SPEED_ROWS.filter(([key]) => counts[key] || !RARE.includes(key))
+    .map(([key, label]) => row(key, label, counts[key], { none: CHART_ALERT, live: CHART_BAR_SOFT }[key], `${counts[key]} (${pct(counts[key], people)}%)`));
+}
+const nobodyYet = ({ since }) => ({ say: since ? `Nobody asked since ${startDay(since)}` : "Nobody asked yet" });
+function speed({ speed: all }) {
+  if (!all.people) return nobodyYet(all);
+  return {
+    say: all.real.none ? `${all.real.none} of ${count(all.people, "person").replace("persons", "people")} got no answer` : "Everyone got an answer",
+    rows: speedRows(all, all.real), note: `${all.since ? `Since ${startDay(all.since)}. ` : ""}Calls from a personal phone are not on record`,
+  };
+}
+function officeSpeed({ speed: all }) {
+  if (!all.people) return nobodyYet(all);
+  const { live, five, hour } = all.office;
+  return { say: `In open hours, ${pct(live + five + hour, all.people)}% heard back within 1 hour`, rows: speedRows(all, all.office) };
+}
+
+// A week or month with nobody answered has no point: at zero it would read as an instant answer.
+function usualWait(feed) {
   const known = feed.buckets.filter((b) => b.speed.minutes != null);
-  if (!known.length) return { say: "No first contact yet" };
+  if (!known.length) return { say: "No first answer yet" };
   const [first, now] = [known[0].speed.minutes, known.at(-1).speed.minutes];
   let verb = "takes";
   if (known.length > 1 && first !== now) verb = now < first ? "is down to" : "is up to";
   return {
-    say: `First contact ${verb} ${duration(now)}`, unfinished: feed.unfinished && known.length > 1 && known.at(-1) === feed.buckets.at(-1),
+    say: `First answer ${verb} ${duration(now)}`, unfinished: feed.unfinished && known.length > 1 && known.at(-1) === feed.buckets.at(-1),
     line: known.map((b) => ({ ...timeOf(b, feed), amount: b.speed.minutes, value: duration(b.speed.minutes), text: shortTime(b.speed.minutes) })),
+  };
+}
+
+// Who still waits for a first answer, longest first, whatever the time picked.
+const NAMES = 12;
+function stillWaiting({ waiting }, { onLead }, now = Date.now()) {
+  if (!waiting.length) return { say: "Nobody is waiting" };
+  return {
+    say: waiting.length === 1 ? "1 person is waiting" : `${waiting.length} people are waiting`,
+    rows: waiting.slice(0, NAMES).map(({ leadId, name, askedAt }) => {
+      const minutes = Math.max(0, Math.round((now - Date.parse(askedAt)) / 60000));
+      return { ...row(leadId, name, minutes, CHART_ALERT, duration(minutes)), onPick: () => onLead(leadId) };
+    }),
+    note: waiting.length > NAMES && `And ${waiting.length - NAMES} more`,
   };
 }
 
@@ -105,7 +144,7 @@ function services({ services: lines }) {
 
 // What needs someone now, whatever the time picked. Each row is the list it opens.
 const NEEDS = [["call_today", isCallTodayEstimate], ["follow_up_overdue", isFollowUpOverdueEstimate, CHART_ALERT], ["going_cold", isGoingColdEstimate]];
-function openNow({ estimates, truncated, newLeads }, onList) {
+function openNow({ estimates, truncated, newLeads }, { onList }) {
   const live = estimates.filter((e) => !e.archivedAt);
   const open = live.filter((e) => isSentGroupEstimate({ ...e, _class: classifyEstimateForPipeline(e) })); // what typing "sent" lists
   const needs = NEEDS.map(([list, isOne, color]) => row(list, estimateListWords(list), live.filter((e) => isOne(e)).length, color));
@@ -119,17 +158,20 @@ const CHARTS = [
   ["Won and lost", "estimates accepted declined expired", wonLost],
   ["Value", "money dollars worth", value],
   ["Steps", "funnel leads", steps],
-  ["Speed", "time minutes", speed],
+  ["Speed", "time minutes first contact lead", speed],
+  ["Office hours", "speed time first contact lead", officeSpeed],
+  ["Usual wait", "speed time minutes first contact", usualWait],
+  ["Still waiting", "speed names not answered need today", stillWaiting],
   ["Open", "need today", null],
   ["Lost reasons", "why", lostReasons],
   ["Services", "win rate best", services],
 ];
 
-/** The seven cards. `charts` and `open` are { value, error }; one not read yet, or not readable, says so on its own cards. */
-export const quoteSlides = (charts, open, onList) => CHARTS.map(([name, words, build]) => {
+/** The cards. `charts` and `open` are { value, error }; one not read yet, or not readable, says so on its own cards. */
+export const quoteSlides = (charts, open, go) => CHARTS.map(([name, words, build]) => {
   const feed = build ? charts : open;
   if (!feed.value) return { ...blankSlide(name, feed.value, feed.error), words };
-  return { name, words, ...(build ? build(feed.value) : openNow(feed.value, onList)) };
+  return { name, words, ...(build ? build(feed.value, go) : openNow(feed.value, go)) };
 });
 
 const plain = (text) => text.toLowerCase().replace(/[^a-z0-9$%]+/g, " ").trim();
