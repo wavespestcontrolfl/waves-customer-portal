@@ -229,6 +229,8 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(out.status).toBe(200);
     expect(out.invoices).toHaveLength(1);
     expect(setupLines(out.invoices).map((line) => cents(line.amount))).toEqual([cents(out.setup)]);
+    expect(out.invoices[0].title).toBe('Termite Station Setup + First Application');
+    expect(out.invoices[0].notes).toContain(`$${Number(out.setup).toFixed(2)} termite station setup plus first application`);
     // The page listed the same first bill before the customer accepted.
     expect(out.pricing.termiteStationSetupFee).toMatchObject({ service: 'termite_bait_installation', amount: out.setup });
     const shown = out.pricing.frequencies[0].perServiceTreatments.reduce((sum, row) => sum + row.displayPrice, 0);
@@ -268,6 +270,15 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(booked.pricing.termiteStationSetupFee).toBeUndefined();
     // The page counts only this service in the first bill, takeover home or not.
     expect(booked.pricing.bookedFirstService).toBe('pest_control');
+  });
+
+  test('beside a rodent bait setup the first bill leaves the termite one to its own visit', () => {
+    const { setupForAcceptInvoice } = require('../services/termite-station-setup');
+    const estimateData = quote({ ...YEARLY, ...PEST });
+    const bill = () => setupForAcceptInvoice({ estimateData, rowAmounts: [], recurringServices: [{ service: 'termite_bait' }] });
+    expect(bill()).toBe(setupRowOf(estimateData).price);
+    const rodent = jest.spyOn(require('../services/estimate-converter'), 'frozenRodentBaitSetupAmount').mockReturnValue(99);
+    try { expect(bill()).toBe(0); } finally { rodent.mockRestore(); }
   });
 
   test('a takeover home (setup waived) is never billed one', async () => {
