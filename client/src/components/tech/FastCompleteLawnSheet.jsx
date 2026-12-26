@@ -145,8 +145,8 @@ import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warn
 import { convertAmount, gallonsDose, gallonsOf, isGallonSpot, joinMix, mixKeyOf, mixesOf, weedSpotAsk, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
-import { atLawnSize, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, lawnSizeWarnings, perGallonRate, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
-import SprayGallons from './SprayGallons';
+import { atLawnSize, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
+import SprayGallons, { LawnGallons } from './SprayGallons';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { lastTreatedOfType, troubleAreasOf, troubleTypeOfProduct } from '../../lib/lawn-trouble-places';
 import PropertyServiceAreas from './PropertyServiceAreas';
@@ -856,6 +856,13 @@ function productRow(product, { planned: plan = null, added = false, weedGroup = 
 // method again (Codex #5993 r8).
 // A weed spot row has no area, so no rate per 1,000 sq ft is known for it: only the surfactant's per-gallon rate is recorded.
 const rateOf = (row) => row.derivedRate || (!isWeedSpot(row) && onPlannedMethod(row) && !row.rateChanged ? row.planRate : null);
+
+// A whole-lawn spray by the gallon (lawnTank), or null. Its strength is the plan's or the catalog's, whatever amount was entered.
+function tankOf(row) {
+  if (row.spotRule || !onPlannedMethod(row)) return null;
+  const figured = figuringRate(row);
+  return lawnTank(inUsageUnit(row), rateOf(row) || row.planRate || (figured && { rate: figured.rate, unit: figured.base }));
+}
 
 // Every lawn visit treats the whole lawn (owner 2026-10-04), so nobody types an
 // area. /complete still requires square feet for a sprayed or spread row. Two
@@ -2208,8 +2215,9 @@ function SheetProduct({ row, off, onTap, ctx, lawnSqft, locked, notesOf, updateR
   const gallons = isGallonSpot(row);
   const notes = [notesOf(row).join(' '), ...(row.gateNotes || []), gallons || hasAmount(row) ? '' : 'No amount entered. It is recorded without one.'].filter(Boolean);
   const shown = inUsageUnit(row);
+  const tank = tankOf(row);
   return (
-    <LawnProductLine row={row} state={off ? 'off' : 'on'} detail={gallons ? spotAmountText(shown) : lawnAmountText(shown)} locked={locked} onTap={onTap} onAmountTap={gallons ? () => onChange({ gallonsOther: true }) : undefined}>
+    <LawnProductLine row={row} state={off ? 'off' : 'on'} detail={gallons || tank ? spotAmountText(shown, tank?.gallons) : lawnAmountText(shown)} locked={locked} onTap={onTap} onAmountTap={gallons ? () => onChange({ gallonsOther: true }) : undefined}>
       {(editing) => (
         <>
           <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />
@@ -2511,14 +2519,16 @@ function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
   const shown = inUsageUnit(row);
   // The whole lawn is in the box above; a planned product's own different area is said here.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
-  const rate = lawnRateText(shown, perGallonRate(rateOf(row) || rateWorkedOut(shown, area), row.plannedCarrierGalPer1000));
+  const rate = lawnRateText(shown, rateOf(row) || rateWorkedOut(shown, area));
   const how = (row.added || !row.method) && <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />;
   // A program spray is a spot spray; one added from the search can be moved to the whole lawn.
   if (isGallonSpot(row)) return <><SprayGallons row={row} locked={locked} onChange={onChange} />{!row.fromProtocol && how}</>;
+  const tank = tankOf(row);
+  const asksAmount = editing || (tank ? !hasAmount(row) : !isWorkedOut(row));
   return (
     <>
-      {rate && <p className="tech-visit-muted">{rate}</p>}
-      {(editing || !isWorkedOut(row)) && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
+      {tank ? <LawnGallons row={shown} tank={tank} locked={locked} onChange={onChange} /> : rate && <p className="tech-visit-muted">{rate}</p>}
+      {asksAmount && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
       {how}
       {area && area !== lawnSqft ? <p className="tech-visit-muted">{`Planned area, ${area.toLocaleString('en-US')} sq ft`}</p> : null}
       {row.protocolNote && !row.spotRule && <p className="tech-visit-muted">{row.protocolNote}</p>}

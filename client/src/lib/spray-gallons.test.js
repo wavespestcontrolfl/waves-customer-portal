@@ -1,7 +1,7 @@
 // Gallons to product for the sprays that carry their own strength per gallon (owner 2026-12-26). Synthetic products.
 import { describe, expect, test } from 'vitest';
 import { atSprayedGallons, sprayAsk, tankRateOf } from './spray-gallons';
-import { perGallonRate, spotAmountText } from './lawn-sheet-rows';
+import { lawnTank, spotAmountText } from './lawn-sheet-rows';
 
 const liquid = { id: 'p1', name: 'Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal' };
 
@@ -28,9 +28,14 @@ describe('atSprayedGallons', () => {
   });
 });
 
-test('a rate per 1,000 sq ft reads per gallon of its water; a granule, a rate with no water on file, and one already per gallon stay', () => {
-  expect(perGallonRate({ rate: 0.5, unit: 'oz' }, 2)).toEqual({ rate: 0.25, unit: 'oz/gal' });
-  for (const [rate, carrier] of [[{ rate: 3, unit: 'lb' }, 2], [{ rate: 0.5, unit: 'oz' }, null], [{ rate: 0.5, unit: 'fl_oz/gal' }, 2]]) expect(perGallonRate(rate, carrier)).toBe(rate);
+test('a whole-lawn spray reads by the gallon; a granule and one with no water on file do not', () => {
+  const row = { product: {}, dimension: 'liquid', amountUnit: 'fl_oz', totalAmount: 15.22, plannedCarrierGalPer1000: 1 };
+  expect(lawnTank(row, { rate: 6, unit: 'fl_oz' })).toEqual({ each: 6, gallons: 2.5 });
+  // Picked gallons stand while the amount is theirs; an amount said since then is what counts.
+  expect(lawnTank({ ...row, sprayedGallons: 2, totalAmount: 12 }, { rate: 6, unit: 'fl_oz' }).gallons).toBe(2);
+  expect(lawnTank({ ...row, sprayedGallons: 2, totalAmount: 24 }, { rate: 6, unit: 'fl_oz' }).gallons).toBe(4);
+  expect(lawnTank({ ...row, dimension: 'weight', amountUnit: 'lb' }, { rate: 3, unit: 'lb' })).toBeNull();
+  expect(lawnTank({ ...row, plannedCarrierGalPer1000: null }, { rate: 6, unit: 'fl_oz' })).toBeNull();
 });
 
 test('a spray line reads its gallons and its amount', () => {

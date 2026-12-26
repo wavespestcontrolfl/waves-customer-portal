@@ -7,7 +7,8 @@
 import { hasOunceCup, measureUnit, rowAmount } from './fast-complete-products';
 import { surfactantSpotPlan } from './lawn-tank-warnings';
 
-export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2'], [3, '3'], [4, '4']];
+/** The gallons every spray on every Complete sheet offers, before Other (owner 2026-12-26). */
+export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']];
 // The server keeps nothing above this (lawn-weed-mix.js MAX_SPRAYED_GALLONS).
 export const MAX_GALLONS = 40;
 

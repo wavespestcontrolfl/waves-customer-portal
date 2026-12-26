@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { amountBox, productLine, sprayBothTanks, tapGallons } from './productLinesTestKit';
+import { amountBox, productLine, sprayBothTanks, tapGallons, typeGallons } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -112,7 +112,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2¼ gal · 0.14 fl oz' })).toBeTruthy();
 
     // More gallons at the same mix is still 0.03%.
-    tapGallons('Taurus SC', '8');
+    typeGallons('Taurus SC', '8');
     expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
   });
@@ -121,7 +121,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const svc = { id: 'svc-feet', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
     render(<FastCompleteSheet service={svc} request={mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } })} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
-    tapGallons('LESCO Crosscheck Plus', '6');
+    typeGallons('LESCO Crosscheck Plus', '6');
     fireEvent.change(screen.getByLabelText('Feet around home'), { target: { value: '400' } });
     expect(screen.getByRole('button', { name: 'Taurus SC — 1¼ gal · 0.5 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 6 gal · 3.75 fl oz' })).toBeTruthy();

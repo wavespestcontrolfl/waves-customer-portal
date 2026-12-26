@@ -65,11 +65,22 @@ export function lawnRateText(row, rate) {
   return `${said} per ${/gal/i.test(per || '') ? 'gallon' : '1,000 sq ft'}`;
 }
 
-/** A rate per 1,000 sq ft as what goes in each gallon of the water it is sprayed in; as it was with no water rate, or for a granule. */
-export function perGallonRate(rate, carrier) {
-  const unit = String(rate?.unit || '').split('/')[0];
-  if (!(carrier > 0) || !unit || unit === 'lb' || /\/gal/i.test(rate.unit)) return rate;
-  return { rate: Number((rate.rate / carrier).toFixed(4)), unit: `${unit}/gal` };
+/** More than any lawn takes: anything above is a typing slip. */
+export const MOST_LAWN_GALLONS = 1000;
+
+/**
+ * A whole-lawn spray by the gallon: `{ each, gallons }`, what goes in each gallon (in the row's unit) and the gallons its amount comes to,
+ * to the nearest quarter. Null for a granule, or with no water rate on file. `strength` is its rate per 1,000 sq ft.
+ */
+export function lawnTank(row, strength) {
+  const [unit, per] = String(strength?.unit || '').split('/');
+  const water = row.plannedCarrierGalPer1000;
+  if (!(water > 0) || !unit || unit === 'lb' || /gal/i.test(per || '')) return null;
+  const each = convertAmount(strength.rate / water, unit, row.amountUnit, row.dimension);
+  if (!(each > 0)) return null;
+  const worked = Number(row.totalAmount) / each;
+  const picked = gallonsOf(row, MOST_LAWN_GALLONS);
+  return { each, gallons: picked && Math.abs(picked - worked) < 0.01 * picked ? picked : Math.round(worked * 4) / 4 || null };
 }
 
 /** A line's right side: "17.9 lb", or "How much?". */
@@ -79,4 +90,4 @@ export const lawnAmountText = (row) => (hasAmount(row) ? amountText(row.totalAmo
 export const weedAmountText = (row) => (gallonsOf(row) ? gallonsText(gallonsOf(row)) : 'How much?');
 
 /** A spot spray's right side: "7¾ gal · 54.6 g", or "How much?". Grams to three figures; the record keeps the whole number. */
-export const spotAmountText = (row) => [gallonsOf(row) && gallonsText(gallonsOf(row)), (hasAmount(row) || !gallonsOf(row)) && lawnAmountText(row.amountUnit === 'g' && hasAmount(row) ? { ...row, totalAmount: Number(Number(row.totalAmount).toPrecision(3)) } : row)].filter(Boolean).join(' · ');
+export const spotAmountText = (row, gallons = gallonsOf(row)) => [gallons && gallonsText(gallons), (hasAmount(row) || !gallons) && lawnAmountText(row.amountUnit === 'g' && hasAmount(row) ? { ...row, totalAmount: Number(Number(row.totalAmount).toPrecision(3)) } : row)].filter(Boolean).join(' · ');

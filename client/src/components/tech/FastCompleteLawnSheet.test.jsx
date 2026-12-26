@@ -2534,6 +2534,23 @@ describe('weed spots and the spot area', () => {
     for (const gone of ['areaValue', 'areaUnit', 'areaPlaces', 'areaPlace', 'troubleType']) expect(sentProduct(P_LEAD)[gone]).toBeUndefined();
   });
 
+  test('a whole-lawn spray looks the same: rate per gallon, gallons, amount; other gallons change the amount and never the area', async () => {
+    const whole = { ...PLANNED[0], amount: 5, treatedSqft: 5000, ratePer1000: 1, carrierGalPer1000: 2 };
+    await open(weedContext(MIX(), { plannedProducts: { source: 'plan', items: [whole], month: 10, weedMix: MIX(), addOns: [] } }));
+    const line = editorFor('Talak 7.9%');
+    expect(within(line).getByText('10 gal · 5 fl oz')).toBeTruthy();
+    expect(within(line).getByText('0.5 fl oz per gallon')).toBeTruthy();
+    const names = spotGallons('Talak 7.9%').getAllByRole('button').map((button) => button.textContent.trim());
+    expect(names).toEqual(['10', '¼', '½', '¾', '1', '2', '3', '4', 'Other']);
+    fireEvent.click(spotGallons('Talak 7.9%').getByRole('button', { name: '4' }));
+    expect(within(line).getByText('4 gal · 2 fl oz')).toBeTruthy();
+    expect(within(line).getByText('0.5 fl oz per gallon')).toBeTruthy();
+    await analyzeAndComplete();
+    expect(sentProduct(P_TALAK)).toMatchObject({ applicationMethod: 'broadcast_spray', totalAmount: 2, amountUnit: 'fl_oz', areaValue: 5000 });
+    // The plan's rate no longer describes that amount.
+    expect(sentProduct(P_TALAK).rate).toBeUndefined();
+  });
+
   test('the same product found in the search opens in gallons too, not as an amount in grams', async () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }));
     fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: 'Lead WG' } });

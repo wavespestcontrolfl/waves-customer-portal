@@ -10,10 +10,13 @@ import SlideRow from './SlideRow';
 import { GALLON_CHOICES, MAX_GALLONS, gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 
-// The gallons offered, with the planned ones and any kept from before as buttons too.
+// The gallons offered, with the planned ones and any kept from before as buttons too. More than the list goes to (a whole lawn's) comes
+// first: the row opens on what is picked, and at the end it would slide ¼ to 1 off a phone.
 function choicesWith(options, values) {
   const missing = [...new Set(values)].filter((value) => value && !options.some(([listed]) => listed === value));
-  return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => a[0] - b[0]);
+  const most = Math.max(...options.map(([listed]) => listed));
+  const place = ([value]) => (value > most ? value - Number.MAX_SAFE_INTEGER : value);
+  return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => place(a) - place(b));
 }
 
 export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint, quiet, planned, options = GALLON_CHOICES, showPlan, most = MAX_GALLONS, locked, onChange, children }) {

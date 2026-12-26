@@ -391,7 +391,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 1, amountUnit: 'fl_oz', ...sent }],
         autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput: '0.8' }] } },
     )[0];
-    expect(restored({ sprayedGallons: 1.5 })).toMatchObject({ sprayedGallons: 1.5, gallonsOther: false, mixRate: '0.8' });
+    expect(restored({ sprayedGallons: 3 })).toMatchObject({ sprayedGallons: 3, gallonsOther: false, mixRate: '0.8' });
     expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
     expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
   });

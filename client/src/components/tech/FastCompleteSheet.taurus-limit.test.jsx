@@ -6,7 +6,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { pickProduct, tapGallons } from './productLinesTestKit';
+import { pickProduct, typeGallons } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -69,7 +69,7 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
   test('more gallons at the house mix is still 0.03%: 8 gal after three 0.03% visits says nothing', async () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
     await open(threeLow);
-    tapGallons('Taurus SC', '8');
+    typeGallons('Taurus SC', '8');
     expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
     expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
   });

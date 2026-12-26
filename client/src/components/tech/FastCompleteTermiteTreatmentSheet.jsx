@@ -21,7 +21,6 @@
 // with the termite inspection (FastCompleteTermiteParts.jsx).
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { amountText, productUnits } from '../../lib/fast-complete-products';
-import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 import {
   PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
@@ -255,7 +254,7 @@ function MixAmount({ row, work, editing, locked, onChange }) {
         </SlideRow>
       )}
       {/* Along the foundation the gallons come from the feet and depth, so they are typed only to change them. */}
-      {!soil && <GallonsPicker quiet row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
+      {!soil && <GallonsPicker quiet row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
       {soil && (editing || !(Number(typed) > 0)) && <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" aria-label="Gallons sprayed" placeholder="Gallons" disabled={locked} value={typed} onChange={(e) => onChange({ gallons: e.target.value })} />}
     </>
   );
