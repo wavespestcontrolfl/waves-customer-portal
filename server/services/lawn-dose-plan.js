@@ -4,6 +4,7 @@
  * out again here: every number is the plan engine's.
  */
 // Notes that only repeat the rate.
+const { rateSteps } = require('../config/label-rate-steps');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
 // "Arena 50 WDG — chinch bugs found at the edge (count first), 0.147 oz per 1,000 sq ft in 4 gal into the thatch, recheck at
@@ -49,6 +50,7 @@ function lawnDoseForCard(facts, line, isTankMixable) {
       sqft: line.planMix?.treatedSqft || null,
       waterGal: dry ? null : line.planMix?.carrierGallons || null,
       rate: rate && { ...rate, ...(dry ? { galPer1000: null } : {}) },
+      ...(line.planSpot && !dry && rate?.ratePer1000 > 0 ? { rateSteps: rateSteps(line.product?.name, line.raw) } : {}),
       reason,
       conditions,
       required: notes.filter((note) => note.severity === 'required').map((note) => note.text),

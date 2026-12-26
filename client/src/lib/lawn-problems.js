@@ -1,0 +1,42 @@
+// A lawn visit's "only if you see it" products by the problem a technician sees, not by the program's own wording.
+const PROBLEMS = [
+  ["Weed spots", /weed spots/i], ["Sedge and kyllinga", /kyllinga|sedge/i], ["Chinch bugs", /chinch/i], ["Caterpillars", /caterpillar/i],
+  ["Mole crickets", /mole cricket/i], ["Grubs", /grub/i], ["Dry spots", /dry spots/i], ["Fairy ring", /fairy ring/i],
+  ["Take-all", /take-all/i], ["Large patch", /large patch/i], ["Gray leaf spot", /gray leaf spot/i], ["Root rot", /root rot/i],
+  ["Dollar spot", /dollar spot/i], ["Rust", /\brust\b/i], ["Leaf spot", /leaf spot/i],
+];
+const wordsOf = ({ lawnDose: { reason, conditions = [] } }) => reason || conditions[0] || "";
+
+export function problemOf(product) {
+  const words = wordsOf(product);
+  return PROBLEMS.find(([, test]) => test.test(words))?.[0] || words || product.name;
+}
+
+// A pass made before anything shows is not something to see.
+const isPrevention = (product) => /prevention/i.test(wordsOf(product));
+
+/** [{ problem, mixes }] in the order the problems are listed above. */
+export function byProblem(mixes) {
+  const groups = new Map();
+  for (const mix of mixes.filter(([lead]) => !isPrevention(lead))) {
+    const problem = problemOf(mix[0]);
+    groups.set(problem, [...(groups.get(problem) || []), mix]);
+  }
+  const place = (problem) => { const i = PROBLEMS.findIndex(([name]) => name === problem); return i < 0 ? PROBLEMS.length : i; };
+  return [...groups].map(([problem, list]) => ({ problem, mixes: list })).sort((a, b) => place(a.problem) - place(b.problem));
+}
+
+const FOR_CUSTOMER = /\b(irrigation|watering|watered in|water in|mow|mowing)\b/i;
+const NOTHING_TO_DO = /^no water-in needed$/i;
+const WETTING_AGENT = /wetting agent$/i;
+
+/** What a mix's notes ask of the technician and of the customer. */
+export function instructionsOf(mix) {
+  const all = [...new Set(mix.flatMap(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]))]
+    .filter((text) => !NOTHING_TO_DO.test(text) && !(mix.length > 1 && text.startsWith("Tank mix with")) && !WETTING_AGENT.test(text))
+    .map((text) => (/^mornings$/i.test(text) ? "Spray in the morning" : text));
+  return { tech: all.filter((text) => !FOR_CUSTOMER.test(text)), customer: all.filter((text) => FOR_CUSTOMER.test(text)) };
+}
+
+/** Dispatch is the program's wetting agent. */
+export const needsWettingAgent = (mix) => mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => WETTING_AGENT.test(text)));

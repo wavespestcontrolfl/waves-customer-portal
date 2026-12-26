@@ -728,6 +728,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         instructions: clean(propertyPrefs?.special_instructions, 2000) || null,
         visitNotes: clean(svc.notes, 2000) || null,
         chemicalSensitivity: propertyPrefs?.chemical_sensitivities ? (clean(propertyPrefs.chemical_sensitivity_details, 2000) || 'yes') : null,
+        pets: petLine(propertyPrefs) || null,
         petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
         ...(customerContext ? { customerRequest: customerRequestNote(svc) } : {}),
       }, knownCodes),
@@ -2418,7 +2419,7 @@ function cautionChipLabel(verdict, name) {
 // day has nothing to say (owner 2026-12-21).
 function weatherIssue(sprayCheck, isToday, names = new Map()) {
   const caution = sprayCheck.verdicts.find((v) => v.verdict === 'caution' && v.level === 'warning') || sprayCheck.verdicts.find((v) => v.verdict === 'caution');
-  if (caution) return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, names.get(caution.productId)) };
+  if (caution) return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, names.get(caution.productId)), product: names.get(caution.productId) || null, words: caution.reason };
   if (!isToday) return null;
   if (sprayCheck.verdicts.some((v) => v.verdict === 'unknown')) return { kind: 'weather', status: 'unknown', label: 'Weather unknown' };
   return null;

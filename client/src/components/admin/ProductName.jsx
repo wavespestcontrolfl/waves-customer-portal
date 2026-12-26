@@ -13,26 +13,29 @@ export function stockProblem(product) {
   return product.short || product.lowStock ? "Low stock" : null;
 }
 
-const LINK = { minHeight: 44, padding: 0, border: "none", background: "transparent", font: "inherit", fontWeight: 500, textAlign: "left", color: "var(--waves-ocean)", cursor: "pointer" };
+const LINK = { minHeight: 32, padding: 0, border: "none", background: "transparent", font: "inherit", fontWeight: 500, textAlign: "left", color: "var(--waves-ocean)", cursor: "pointer" };
 
-// A product on a stop's row: its photo and short name, which opens the product, then a stock problem with its Order button.
-export default function ProductName({ product }) {
+// A product on a stop's row: its photo and short name, which opens the product, with `amount` under it in words that say what
+// to do with it ("Add 0.2 fl oz"). A stock problem and its Order button take the
+// right corner (owner 2026-12-26).
+export default function ProductName({ product, amount = null }) {
   const open = useContext(OpenProductContext);
   const order = useContext(OrderProductContext);
   const stock = stockProblem(product);
   const name = fieldName(product.name);
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+    <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
       <ProductPhotoById productId={product.id} size={40} />
       <span>
-        {open ? <button type="button" className="u-focus-ring" style={LINK} onClick={() => open(product)}>{name}</button> : name}
-        {stock && (
-          <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 8, color: "var(--mix-red)", fontWeight: 400 }}>
-            {stock}
-            {product.order && order?.(product)}
-          </span>
-        )}
+        <span style={{ display: "block", fontWeight: 500 }}>{open ? <button type="button" className="u-focus-ring" style={LINK} onClick={() => open(product)}>{name}</button> : name}</span>
+        {amount && <span data-amount style={{ display: "block", fontWeight: 600 }}>{amount}</span>}
       </span>
+      {stock && (
+        <span style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto", fontSize: 14, fontWeight: 400, color: "var(--mix-red)" }}>
+          {stock}
+          {product.order && order?.(product)}
+        </span>
+      )}
     </span>
   );
 }

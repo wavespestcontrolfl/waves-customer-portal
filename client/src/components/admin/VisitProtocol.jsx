@@ -68,7 +68,7 @@ function ProcedureText({ procedure, D, full = false, products = null, mixRates =
   </>;
 }
 
-function SopSheet({ procedure, onClose, D }) {
+function SopSheet({ procedure, products, onJobTab, onClose, D }) {
   function download() {
     const content = [procedure.name, procedure.source, procedure.title, procedure.objective, ...procedure.visitNotes,
       'Steps', ...procedure.steps.map((step, i) => `${i + 1}. ${step}`),
@@ -86,7 +86,9 @@ function SopSheet({ procedure, onClose, D }) {
   }
   return <StopSheet title="Service SOP" onClose={onClose} D={D} footer={<button type="button" onClick={download} style={{ ...D.action, width: '100%' }}>Download text</button>}>
     <p style={{ color: D.muted }}>Check the stop's screen for current product weather clearance and verified mixing amounts.</p>
-    <ProcedureText procedure={procedure} D={D} full />
+    {procedure.fieldGuide
+      ? <TreeShrubFieldGuide guide={{ ...procedure.fieldGuide, mixRates: (procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={procedure.safety} products={products} />
+      : <ProcedureText procedure={procedure} D={D} full products={products} mixRates={(procedure.mixRates || []).filter((row) => !onJobTab(row))} />}
   </StopSheet>;
 }
 
@@ -99,18 +101,14 @@ export default function VisitProtocol({ card, D, action = null, reference = null
   const onJobTab = (row) => isOnJobTab(card, row);
   return <div style={{ fontSize: 16, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
     {lines.map((line, i) => <section key={i} style={{ paddingBottom: 20 }}>
-      <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>
-      {line.procedure
-        ? line.procedure.fieldGuide
-          ? <TreeShrubFieldGuide guide={{ ...line.procedure.fieldGuide, mixRates: (line.procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={line.procedure.safetyRules} products={products} />
-          : <ProcedureText procedure={line.procedure} D={D} products={products} mixRates={(line.procedure.mixRates || []).filter((row) => !onJobTab(row))} />
-        : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
-      {i === 0 && reference}
+      {addons.length > 0 && <h3 style={{ fontSize: 18, fontWeight: 600, margin: '0 0 6px' }}>{line.name}</h3>}
+      {!line.procedure && line.note && <p>{line.note}</p>}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: 1 }}>SOP</button>}
         {i === 0 && action}
       </div>
+      {i === 0 && reference}
     </section>)}
-    {sheet && <SopSheet procedure={sheet} D={D} onClose={() => setSheet(null)} />}
+    {sheet && <SopSheet procedure={sheet} D={D} products={products} onJobTab={onJobTab} onClose={() => setSheet(null)} />}
   </div>;
 }

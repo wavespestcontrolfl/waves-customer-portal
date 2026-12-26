@@ -1,9 +1,11 @@
 import React, { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
+import { byProblem, instructionsOf, needsWettingAgent } from "../../lib/lawn-problems";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
-import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
+import { IfSeenRow, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
 // product's name opens its sheet (tick, limits, label, stock); `children` are the cards of a stop with no plan amounts.
@@ -17,7 +19,7 @@ function Notes({ products }) {
   return (
     <>
       {shown((product) => [product.amountNote, ...product.lawnDose.required]).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
-      {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text}>{text}</div>)}
+      {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text} style={MUTED}>{text}</div>)}
     </>
   );
 }
@@ -25,8 +27,8 @@ function Notes({ products }) {
 function SpreadRow({ product }) {
   return (
     <Row>
-      <Line big product={product} value={product.planned ? amountText(product.planned) : ""} />
-      {product.spreader?.text && <div>{product.spreader.text}</div>}
+      <ProductName product={product} amount={product.planned && `Spread ${amountText(product.planned)}`} />
+      {product.spreader?.text && <div style={MUTED}>{product.spreader.text}</div>}
       {!product.planned && <div role="alert" style={RED}>No amount planned. Check the warnings above.</div>}
       <Notes products={[product]} />
     </Row>
@@ -37,7 +39,7 @@ function SprayRow({ product, water, fills }) {
   const { amount, unit } = product.planned;
   return (
     <Row>
-      <Line big product={product} value={amountText({ amount: amount / fills, unit })} />
+      <ProductName product={product} amount={`Add ${amountText({ amount: amount / fills, unit })}`} />
       {fills === 1 && water > 0 && <div style={MUTED}>In a full {RIG_GAL} gal tank: {amountText({ amount: (amount * RIG_GAL) / water, unit })}</div>}
       <Notes products={[product]} />
     </Row>
@@ -66,34 +68,107 @@ function SprayTank({ waterGal, sqft, products }) {
   );
 }
 
-function SpotRow({ mix, gallons }) {
-  const { reason } = mix[0].lawnDose;
-  const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
-  // The amounts leave the tank out, so it is said once, right above them.
-  const byTank = mix.some(({ lawnDose }) => spotText(lawnDose, gallons) !== spotText(lawnDose, gallons, { bare: true }));
+// A product with the label's own rate steps comes with a cup marked in ounces.
+function cupOunces({ rate, rateSteps }, gallons) {
+  if (!rateSteps || rateSteps.length < 3 || rate?.unit !== "oz" || !(rate.galPer1000 > 0)) return null;
+  return `${Number(((rate.ratePer1000 / rate.galPer1000) * gallons).toPrecision(3))} oz`;
+}
+
+// What goes in the tank is something to add; a rate for the ground ("3 lb per 1,000 sq ft") is said as it is.
+function spotAmount(dose, gallons) {
+  const amount = [cupOunces(dose, gallons), spotText(dose, gallons, { bare: true })].filter(Boolean).join(" or ");
+  if (!amount) return "No rate on file";
+  return spotText(dose, gallons) === spotText(dose, gallons, { bare: true }) ? amount : `Add ${amount}`;
+}
+
+// The label's rates as a slider: the mix's lead product moves, the rest of the mix stays.
+function RateSlider({ steps, step, onStep, name }) {
   return (
-    <Row>
-      {reason && <div style={{ fontWeight: 500 }}>{reason}</div>}
-      {byTank && <div>{mix.length > 1 ? "One mix" : "Amount"} in {gallons} gal</div>}
-      {mix.map((product) => (
-        <React.Fragment key={product.id}>
-          <Line product={product} value={spotText(product.lawnDose, gallons, { bare: true }) || "No rate on file"} />
-          <Used product={product} />
-        </React.Fragment>
-      ))}
-      {covers.map((text) => <div key={text}>{text}</div>)}
-      <Notes products={mix} />
-    </Row>
+    <div style={{ margin: "8px 0" }}>
+      <input type="range" min={0} max={steps.length - 1} step={1} value={step} aria-label={`${name} rate`} aria-valuetext={steps[step].label}
+        onChange={(event) => onStep(Number(event.target.value))} style={{ display: "block", width: "100%", height: 44, margin: 0, accentColor: "var(--waves-ocean)" }} />
+      <div aria-hidden="true" style={{ ...MUTED, display: "flex", justifyContent: "space-between" }}>
+        {steps.map(({ label }, i) => <span key={label} style={i === step ? { fontWeight: 600, color: "var(--mix-text)" } : undefined}>{label}</span>)}
+      </div>
+    </div>
   );
 }
 
-function SpotSection({ title, aside, note, mixes, others = [], protocol }) {
+const SUMMARY = { display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 44, fontWeight: 500, cursor: "pointer", listStyle: "none" };
+const Arrow = () => <ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />;
+
+function Instructions({ mix }) {
+  const { tech, customer } = instructionsOf(mix);
+  if (!tech.length && !customer.length) return null;
+  const list = (title, lines) => lines.length > 0 && (
+    <div style={{ marginBottom: 8 }}>
+      <div style={{ fontWeight: 500 }}>{title}</div>
+      <ul style={{ margin: 0, paddingLeft: 18, listStyle: "disc" }}>{lines.map((text) => <li key={text}>{text}</li>)}</ul>
+    </div>
+  );
+  return (
+    <details style={{ fontSize: 14 }}>
+      <summary className="u-focus-ring" style={SUMMARY}>Instructions<ChevronDown size={18} aria-hidden="true" /></summary>
+      {list("You", tech)}
+      {list("Customer", customer)}
+    </details>
+  );
+}
+
+// "One mix. 4 gal covers 2,000 sq ft." in one line.
+function mixLine(mix, gallons) {
+  const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
+  return covers.map((text) => `${mix.length > 1 ? "One mix. " : ""}${text}.`).join(" ");
+}
+
+function SpotMix({ mix, gallons, when }) {
+  const [lead, ...others] = mix;
+  const steps = lead.lawnDose.rateSteps;
+  const [step, setStep] = useState(() => Math.max(0, (steps || []).findIndex(({ ratePer1000 }) => ratePer1000 === lead.lawnDose.rate?.ratePer1000)));
+  const dosed = steps ? [{ ...lead, lawnDose: { ...lead.lawnDose, rate: { ...lead.lawnDose.rate, ratePer1000: steps[step].ratePer1000 } } }, ...others] : mix;
+  const alerts = [...new Set(mix.flatMap((product) => [product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
+  return (
+    <div>
+      {when && <div style={MUTED}>{when}</div>}
+      <div style={MUTED}>{mixLine(mix, gallons)}</div>
+      {dosed.map((product, i) => (
+        <div key={product.id} style={{ marginTop: 6 }}>
+          <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
+          {i === 0 && steps && <RateSlider steps={steps} step={step} onStep={setStep} name={product.name} />}
+          <Used product={product} />
+        </div>
+      ))}
+      {steps?.[step].note && <div role="alert" style={RED}>{steps[step].note}</div>}
+      {needsWettingAgent(mix) && <div style={MUTED}>Add Dispatch too, the wetting agent.</div>}
+      {alerts.map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Instructions mix={mix} />
+    </div>
+  );
+}
+
+// One problem: its name, and what to use once it is tapped.
+function ProblemRow({ problem, mixes, gallons }) {
+  const whenOf = ([{ lawnDose }]) => (mixes.length > 1 && lawnDose.reason && lawnDose.reason !== problem ? lawnDose.reason : null);
+  return (
+    <details className="group" style={{ padding: "2px 14px", background: "var(--mix-card)" }}>
+      <summary className="u-focus-ring" style={{ ...SUMMARY, minHeight: 48 }}>{problem}<Arrow /></summary>
+      <div style={{ display: "grid", gap: 16, paddingBottom: 12 }}>
+        {mixes.map((mix) => <SpotMix key={mix[0].id} mix={mix} gallons={gallons} when={whenOf(mix)} />)}
+      </div>
+    </details>
+  );
+}
+
+// `byName`: the problems as a list of names. Else the mixes stay open (the spray a one-time weed visit was booked for).
+function SpotSection({ title, aside, note, mixes, others = [], protocol, byName = false }) {
   const [gallons, setGallons] = useState(SPOT_TANKS[1]);
   const byTank = mixes.flat().some(({ lawnDose }) => spotText(lawnDose, 1) !== spotText(lawnDose, 4));
   if (!mixes.length && !others.length) return null;
   return (
     <Section title={title} aside={aside} above={byTank && <TankPicker tanks={SPOT_TANKS} gallons={gallons} onPick={setGallons} />}>
-      {mixes.map((mix) => <SpotRow key={mix[0].id} mix={mix} gallons={gallons} />)}
+      {byName
+        ? byProblem(mixes).map((group) => <ProblemRow key={group.problem} {...group} gallons={gallons} />)
+        : mixes.map((mix) => <Row key={mix[0].id}><SpotMix mix={mix} gallons={gallons} when={mix[0].lawnDose.reason} /></Row>)}
       {others.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} gallons={gallons} />)}
       {note && <Row>{note}</Row>}
     </Section>
@@ -152,7 +227,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
               {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
             </Section>
           )}
-          <SpotSection title="Only if you see it" mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
+          <SpotSection byName title="Only if you see it" mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}

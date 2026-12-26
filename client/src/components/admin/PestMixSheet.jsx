@@ -6,7 +6,7 @@ import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills }
 import useHomeFeetSave from "../../hooks/useHomeFeetSave";
 import { adminFetch } from "../../utils/admin-fetch";
 import ProductName from "./ProductName";
-import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
+import { IfSeenRow, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
 const SPOT_TANKS = [1, 4];
 
@@ -25,7 +25,7 @@ function TankRow({ row, product, protocol, gallons }) {
   const warnings = product ? [product.amountNote, ...visitProductRates(protocol, product).map((rate) => rate.warning)].filter(Boolean) : [];
   return (
     <Row>
-      <Line big product={product} label={row.product} value={first} />
+      <ProductName product={product || { name: row.product }} amount={`Add ${first}`} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
         <span>{row.where}</span>
         {last !== first && <span style={{ whiteSpace: "nowrap" }}>then {last}</span>}

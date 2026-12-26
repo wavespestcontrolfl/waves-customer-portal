@@ -1,4 +1,5 @@
 import { AlertTriangle, CloudRain, HelpCircle, Package } from 'lucide-react';
+import { fieldName } from '../../lib/field-names';
 import { cn } from '../ui';
 
 // Red is for holds only: a rain caution and a low stock reminder stay monochrome, each with its own icon.
@@ -9,7 +10,28 @@ function stripIcon(issues) {
   return has('low') ? Package : HelpCircle;
 }
 
-export default function DispatchReadinessStrip({ readiness, onOpen, compact = false, iconOnly = false, className }) {
+// The weather's own sentence, in the shape of a low product's row: the short name, then small red words.
+function WeatherWords({ issue, onOpen, className }) {
+  return (
+    <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }}
+      className={cn('phone-stock-info block w-full', className)}>
+      {issue.product && <span className="phone-gauge-title block">{fieldName(issue.product)}</span>}
+      <span className="block text-14 text-alert-fg">{issue.words}</span>
+    </button>
+  );
+}
+
+export default function DispatchReadinessStrip({ readiness, onOpen, ...props }) {
+  const said = props.compact || props.iconOnly ? null : (readiness?.issues || []).find((issue) => issue.words);
+  if (!said || !onOpen) return <ReadinessStrip readiness={readiness} onOpen={onOpen} {...props} />;
+  const issues = readiness.issues.filter((issue) => issue !== said);
+  return <>
+    <WeatherWords issue={said} onOpen={onOpen} className={props.className} />
+    {issues.length > 0 && <ReadinessStrip readiness={{ ...readiness, issues }} onOpen={onOpen} {...props} />}
+  </>;
+}
+
+function ReadinessStrip({ readiness, onOpen, compact = false, iconOnly = false, className }) {
   if (!readiness || !onOpen) return null;
   // What makes it red is said first: on the desktop grid the end of a long strip is cut off.
   const issues = [...(readiness.issues || [])].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));

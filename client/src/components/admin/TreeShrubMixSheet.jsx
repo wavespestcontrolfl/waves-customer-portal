@@ -11,18 +11,17 @@ const SCOOP_MAX_LB = 10; // past this the bag is quicker
 export const colorsFrom = (colors) => ({ "--mix-text": colors.text, "--mix-muted": colors.muted, "--mix-card": colors.card, "--mix-border": colors.border, "--mix-red": `var(--waves-ring-alert, var(--status-red, ${colors.red}))` });
 export const MUTED = { fontSize: 14, color: "var(--mix-muted)" };
 export const RED = { fontSize: 14, color: "var(--mix-red)", marginTop: 4 };
-const BIG = { fontSize: 20, fontWeight: 700, whiteSpace: "nowrap" };
 
 const countText = (n) => `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`;
 const scoopText = (n) => `${countText(n)} scoop${n > 1 ? "s" : ""}`;
 const inScoops = ({ lb, scoops }) => scoops > 0 && lb <= SCOOP_MAX_LB;
 
-// One line: a name too long for it gives the whole amount the next line, never half of it.
-export function Line({ label, value, product, big = false }) {
+// A place and its amount on one line; an amount too long for it takes the next line whole.
+export function Line({ label, value }) {
   return (
-    <div data-line style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: product ? "center" : "baseline", columnGap: 12, marginTop: 4 }}>
-      <span style={big ? { fontWeight: 500 } : undefined}>{product ? <ProductName product={product} /> : label}</span>
-      <span style={big ? BIG : { fontWeight: 600, textAlign: "right", marginLeft: "auto" }}>{value}</span>
+    <div data-line style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", gap: "4px 12px", marginTop: 4 }}>
+      <span>{label}</span>
+      <span style={{ fontWeight: 600, textAlign: "right", marginLeft: "auto" }}>{value}</span>
     </div>
   );
 }
@@ -55,7 +54,7 @@ function PutDownRow({ product, dose, plan }) {
   const palms = dose.basis === "palms";
   return (
     <Row>
-      <Line big product={product} value={dose.lb ? amountText(dose) : ""} />
+      <ProductName product={product} amount={dose.lb ? `Spread ${amountText(dose)}` : null} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
         <span>{palms ? "Spread under the whole canopy, not at the trunk. Under 8 ft wide: half a small." : "Spread over all the beds, then water in."}</span>
         <span style={{ whiteSpace: "nowrap" }}>{poundsBeside(dose)}</span>
@@ -77,16 +76,20 @@ export function IfSeenRow({ product, dose, protocol, gallons }) {
   const rates = visitProductRates(protocol, product, gallons);
   const condition = new Set(rates.map((rate) => rate.condition)).size === 1 && rates[0].condition;
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
+  const linesOf = (rate) => (rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines).filter((line) => !(dose?.lb && /^beds\b/i.test(line.label)));
+  // One amount with no place of its own goes beside the name, like every other product's.
+  const only = rates.length === 1 && !(dose?.lb > 0) && linesOf(rates[0]);
+  const beside = only && only.length === 1 && !only[0].label ? only[0].value : null;
   return (
     <Row>
       {condition && <div style={{ fontWeight: 500 }}>{condition}</div>}
-      <ProductName product={product} />
+      <ProductName product={product} amount={beside && (rates[0].tank ? `Add ${beside}` : beside)} />
       {!condition && <div style={MUTED}>{product.line}</div>}
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
       {rates.map((rate, i) => (
         <div key={i}>
           {rates.length > 1 && <div style={{ ...MUTED, marginTop: 6 }}>{rate.where}</div>}
-          {(rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines).filter((line) => !(dose?.lb && /^beds\b/i.test(line.label)))
+          {!beside && linesOf(rate)
             .map((line) => <Line key={line.label + line.value} label={line.label} value={line.value} />)}
         </div>
       ))}
@@ -101,7 +104,7 @@ function CountField({ label, hint, value, onChange }) {
       <span>{label}<span style={{ ...MUTED, display: "block" }}>{hint}</span></span>
       <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
         <Button variant="ghost" aria-label={`One less ${label.toLowerCase()} palm`} disabled={!value} onClick={() => onChange(value - 1)}>−</Button>
-        <span aria-label={`${label} palms`} style={{ ...BIG, minWidth: 28, textAlign: "center" }}>{value}</span>
+        <span aria-label={`${label} palms`} style={{ minWidth: 28, fontWeight: 600, textAlign: "center" }}>{value}</span>
         <Button variant="ghost" aria-label={`One more ${label.toLowerCase()} palm`} onClick={() => onChange(value + 1)}>+</Button>
       </span>
     </div>
@@ -157,7 +160,7 @@ function PropertySizes({ plan, serviceId, request, onSaved }) {
   );
 }
 
-const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 16, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--mix-card)", color: "var(--mix-text)" };
+const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--mix-card)", color: "var(--mix-text)" };
 const PICKED = { border: "2px solid var(--waves-ocean, var(--mix-text))", background: "var(--waves-ice, var(--surface-hover, transparent))", color: "var(--waves-ocean, var(--mix-text))" };
 export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank size", unit = "gal" }) {
   return (

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
 import SecondContactSection from './SecondContactSection';
-import { C, FactRows, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
+import { C, FactRows, SectionButton, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
 
 const PET_KINDS = [
   ['Dog', 'Dog'], ['Cat', 'Cat'], ['Birds', 'Chickens or other birds'], ['Grass eater', 'Grass eater (rabbit, tortoise)'],
@@ -266,16 +266,14 @@ function InfoSection({ name, info, locked, save }) {
   const [notice, setNotice] = useState(null);
   const canEdit = info.editable && !locked && !editing;
   return (
-    <section aria-label={title} style={{ marginTop: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={headingStyle}>{title}</div>
-        {canEdit && <button type="button" aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }} style={primaryBtn}>Edit</button>}
-      </div>
+    <section aria-label={title} style={{ marginTop: 20 }}>
+      <div style={headingStyle}>{title}</div>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
       {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
       {editing
         ? <SectionEditor name={name} info={info} locked={locked} save={save} onClose={(text, warn) => { setEditing(false); setNotice(text ? { text, warn } : null); }} />
         : <FactRows rows={rows(info[name])} />}
+      {canEdit && <SectionButton aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>Edit</SectionButton>}
     </section>
   );
 }
@@ -289,8 +287,9 @@ function viewOf(status, info, customerId) {
 
 // Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
 // the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
+// `bare`: no box or title, under a row that already names it.
 // `customerId` is the customer that screen names: a visit since moved to another customer shows and saves nothing here.
-export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, onChanged, style }) {
+export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, bare = false, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -334,8 +333,8 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
   if (!request || !serviceId || status === 'none') return null;
   const view = viewOf(status, info, customerId);
   return (
-    <div data-testid="customer-info-card" style={{ ...frameStyle, ...style }}>
-      <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>
+    <div data-testid="customer-info-card" style={{ ...(!bare && frameStyle), ...style }}>
+      {!bare && <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>}
       {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {view === 'error' && (
         <p style={{ ...mutedStyle, color: C.amber }}>
