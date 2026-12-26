@@ -47,7 +47,7 @@ const starts = (use) => use.steps.find(({ rate }) => rate === use.defaultRate).l
 test('the 25 answers give the amounts on the owner\'s sheet, starting on medium', () => {
   expect(inTank(usesOf('Cyzmic CS').Spiders)).toEqual([0.53, 1.07, 2.13]);
   expect(inTank(usesOf('Scion Insecticide').Cockroaches)).toEqual([0.43, 0.88, 1.73]);
-  expect(inTank(usesOf('Atticus Talak')['Chinch bugs, lawn'])).toEqual([0.5, 0.75, 1]);
+  expect(inTank(usesOf('LESCO Crosscheck Plus')['Chinch bugs, lawn'])).toEqual([1, 1.5, 2]);
   expect(inTank(usesOf('Bifen I/T')['Chinch bugs, lawn'])).toEqual([1, 1.5, 2]);
   expect(inTank(usesOf('Bifen I/T')['Fire ants, lawn'])).toEqual([2]);
   expect(inTank(usesOf('Talstar P')['Fire ants, lawn'])).toEqual([1.2, 1.6, 2]);
@@ -75,4 +75,14 @@ test('a target the label leaves out says so and has no rate; Bora-Care is its sh
 
 test('every target of a product has its own id', () => {
   for (const [name, uses] of Object.entries(require('../config/target-rates'))) expect([name, new Set(uses.map(({ site }) => site)).size]).toEqual([name, uses.length]);
+});
+
+test('Crosscheck keeps its house mix around the home beside its lawn rates, and Talak is not offered', () => {
+  const { notUsed } = require('../config/label-rate-steps');
+  const home = { site: 'exterior_perimeter', siteLabel: 'Outside the home', serviceLines: ['pest'], basis: 'per_gallon', unit: 'fl oz', rateMin: 0.33, defaultRate: 0.625, rateMax: 1 };
+  const lawn = { ...home, site: 'turf_broadcast', serviceLines: ['lawn'], basis: 'per_1000' };
+  const uses = calculatorUses('LESCO Crosscheck Plus', [home, lawn]);
+  expect(uses.find(({ site }) => site === 'exterior_perimeter')).toMatchObject({ defaultRate: 0.625 });
+  expect(uses.some(({ site }) => site === 'turf_broadcast')).toBe(false);
+  expect([notUsed('Atticus Talak'), notUsed('Atticus Talak 7.9 F'), notUsed('LESCO Crosscheck Plus')]).toEqual([true, true, false]);
 });

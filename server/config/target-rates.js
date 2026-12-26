@@ -37,19 +37,15 @@ const BIFENTHRIN_HOME = [
   ...each(outside(['Cockroaches', 'Spiders', 'Earwigs', 'Centipedes', 'Millipedes', 'Silverfish', 'Crickets', 'Scorpions', 'Springtails']), [0.33, 0.5, 1], TALSTAR_HOME),
   ...each(outside(['Ants and carpenter ants']), [0.5, 0.75, 1], { ...TALSTAR_HOME, note: 'Use the label\'s water for the surface.' }),
 ];
-// The other two bifenthrins: Talstar P's rates, but one rate for fire ants, and Talak's own for chinch bugs.
-const bifenthrin = (chinchBugs) => [
-  ...BIFENTHRIN_HOME,
-  ...inFlowZone(lawnOf(['Armyworms', 'Sod webworms', 'Cutworms']), [0.36, 0.44, 0.5], TALSTAR_LAWN),
-  ...inFlowZone(lawnOf(['Adult fleas', 'Crickets', 'Mites']), [0.5, 0.75, 1], TALSTAR_LAWN),
-  ...chinchBugs,
-  ...inFlowZone(lawnOf(['Mole crickets', 'Ants', 'Ticks']), [1, 1.5, 2], TALSTAR_LAWN),
-  ...inFlowZone(lawnOf(['Fire ants']), [null, null, 2], TALSTAR_LAWN),
+// Bifen I/T and Crosscheck on the lawn: Talstar P's rates, with their own for fire ants.
+const bifenthrinLawn = (fireAnts, shape) => [
+  ...inFlowZone(lawnOf(['Armyworms', 'Sod webworms', 'Cutworms']), [0.36, 0.44, 0.5], shape),
+  ...inFlowZone(lawnOf(['Adult fleas', 'Crickets', 'Mites']), [0.5, 0.75, 1], shape),
+  ...inFlowZone(lawnOf(['Chinch bugs', 'Mole crickets', 'Ants', 'Ticks']), [1, 1.5, 2], shape),
+  ...inFlowZone(lawnOf(['Fire ants']), fireAnts, shape),
 ];
-const TALAK = bifenthrin([
-  ...inFlowZone(lawnOf(['Chinch bugs']), [0.5, 0.75, 1], TALSTAR_LAWN),
-  ...inFlowZone(lawnOf(['Chinch bugs, heavy, young and adult together']), [null, null, 2], TALSTAR_LAWN),
-]);
+// EPA 10404-120, 2025-09-15: 1 fl oz per 1,000 sq ft (44 fl oz an acre) is a year's, all bifenthrin together.
+const CROSSCHECK = bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: 'At most 1 fl oz per 1,000 sq ft a year, all bifenthrin together.' });
 const CYZMIC = { ...DEMAND, note: 'Around the home, never on the lawn.' };
 const SCION = { ...CYZMIC };
 
@@ -88,9 +84,9 @@ module.exports = {
     ...each(['Scorpions'], [null, null, 0.8], CYZMIC),
   ],
   'Scion Insecticide': [...inFlowZone(['Ants'], [0.43, 0.88, null], SCION), ...inFlowZone(['Cockroaches', 'Spiders'], [0.43, 0.88, 1.73], SCION)],
-  'Atticus Talak': TALAK,
-  'Atticus Talak 7.9 F': TALAK, // the same product, on file twice (EPA 91234-145)
-  'Bifen I/T': bifenthrin(inFlowZone(lawnOf(['Chinch bugs']), [1, 1.5, 2], TALSTAR_LAWN)),
+  // The house bifenthrin (EPA 10404-120). Around the home and for mosquitoes it keeps the catalog's own mix.
+  'LESCO Crosscheck Plus': CROSSCHECK,
+  'Bifen I/T': [...BIFENTHRIN_HOME, ...bifenthrinLawn([null, null, 2], TALSTAR_LAWN)],
   'Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide': halosulfuron('Kyllinga spots'),
   'Halo 75WDG Select': halosulfuron('Kyllinga spots, slows it only'),
   'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide': each(['Nutsedge'], [null, null, 13.5], { ...LAWN, unit: 'g', carrierGalPer1000: 1, note: 'The surfactant is already in it.' }),

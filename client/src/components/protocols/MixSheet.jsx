@@ -187,7 +187,7 @@ function useMix(asked, visit) {
   const answers = [products, rules, guides];
   const own = guides.data?.visits?.[visit];
   const failed = answers.some(({ error }) => error) && (answers.every(({ data }) => data) ? "Not up to date." : "Could not load everything.");
-  return { products: products.data, rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
+  return { products: products.data?.filter(({ notUsed }) => !notUsed), rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
 /** `lawnSqft`: the visit's own lawn. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */

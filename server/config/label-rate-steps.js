@@ -152,8 +152,13 @@ function stepsOfUse(name, use, only) {
 
 /** A product's uses for the mix calculator: with their steps, and a dry lawn product in grams, as on the visit (only Celsius has an ounce cup). */
 function calculatorUses(name, uses) {
-  if (TARGET_USES[name]) return TARGET_USES[name];
-  return (uses.length ? uses : programUse(name)).map((use) => {
+  const targets = TARGET_USES[name];
+  // The catalog's own use stays for a service the targets do not cover (Crosscheck around the home).
+  if (targets) return [...targets, ...catalogUses(name, uses.filter((use) => use.site !== 'catalog_default' && !targets.some(({ serviceLines }) => serviceLines.some((line) => use.serviceLines?.includes(line)))))];
+  return catalogUses(name, uses.length ? uses : programUse(name));
+}
+function catalogUses(name, uses) {
+  return uses.map((use) => {
     const steps = stepsOfUse(name, use, uses.length === 1);
     const start = steps && (steps.find(({ rate }) => near(rate, Number(use.defaultRate))) || steps.find((step) => step.start) || steps[0]);
     const sized = steps ? { ...use, rateMin: steps[0].rate, defaultRate: start.rate, rateMax: steps[steps.length - 1].rate, carrierGalPer1000: start.gal || use.carrierGalPer1000, ...(steps.length > 1 && { steps }) } : use;
@@ -162,4 +167,7 @@ function calculatorUses(name, uses) {
   });
 }
 
-module.exports = { rateSteps, granuleSteps, calculatorUses, STEP_WORDS };
+// No longer used (Crosscheck replaced Talak, owner 2026-11-18 and 2026-12-26): not offered in the calculator. Old visits keep it.
+const notUsed = (name) => /^Atticus Talak\b/.test(name);
+
+module.exports = { rateSteps, granuleSteps, calculatorUses, notUsed, STEP_WORDS };

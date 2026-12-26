@@ -15,7 +15,7 @@ const { spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
-const { calculatorUses } = require('../config/label-rate-steps');
+const { calculatorUses, notUsed } = require('../config/label-rate-steps');
 const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
@@ -114,6 +114,7 @@ function formatReferenceProduct(p) {
     netBagWeightLb,
     burnOrSiteWarning: p.burn_or_site_warning ? technicianText(p.burn_or_site_warning) : null,
     techSelectable: p.tech_selectable !== false,
+    ...(notUsed(p.name) ? { notUsed: true } : {}),
     labelVerified: Boolean(p.label_verified_at),
     inStock: Number(p.inventory_on_hand || 0) > 0,
     ...formatReferenceProductSafety(p),
