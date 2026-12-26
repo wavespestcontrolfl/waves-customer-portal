@@ -20,6 +20,15 @@ export function isWavesAdminApp() {
   try { return Boolean(window.webkit?.messageHandlers?.wavesAdmin); } catch { return false; }
 }
 
+/**
+ * True when this page is the report inside the app's own viewer (PortalPage's
+ * DocumentPreviewOverlay). iOS gives Capacitor only to the main page, so
+ * isNativeApp() can be false in here and the frame asks the page around it.
+ */
+export function isInAppReportViewer() {
+  try { return window.parent !== window && window.parent.Capacitor.isNativePlatform(); } catch { return false; }
+}
+
 /** The Capacitor platform: 'ios' | 'android' | 'web'. */
 export function nativePlatform() {
   try { return Capacitor.getPlatform(); } catch { return 'web'; }

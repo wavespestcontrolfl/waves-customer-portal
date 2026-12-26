@@ -788,7 +788,7 @@ describe('lawn pricing production follow-up', () => {
     expect(lawn.selected.costFloorApplied).toBe(false);
     // Cost-floor MATH still runs for reporting and sits below market here.
     expect(lawn.selected.costFloorAnnual).toBeLessThan(lawn.selected.marketAnnual);
-    expect(lawn.margin).toBeCloseTo(0.39, 2); // the reported cost: 20 minutes on site + 12 drive, on the $516 market price
+    expect(lawn.margin).toBeCloseTo(0.373, 3); // the reported cost: about 21 minutes on site + 12 drive, on the $516 market price
   });
 
   test('reviewed 2,870 sqft estimate stays at 9 applications and Silver-discounted market price', () => {
@@ -863,16 +863,16 @@ describe('lawn pricing production follow-up', () => {
     // cell IS the customer price ($64/app, $48/mo). Under Lawn V13 9x
     // ($20.35/1k/yr whole-lawn + $0.75/1k/visit spot reserve -> $122 at 4.5k),
     // the floor (~$506.54 minimum-collected) sits cleanly below the $576
-    // market price. The reported cost is its own figure (20 minutes on site,
-    // 12 drive, $2 callback): $352.22, a 38.9% margin.
+    // market price. The reported cost is its own figure (about 26 minutes on site,
+    // 12 drive, $2 callback): $381.97, a 33.7% margin.
     expect(lawn.selected.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
     expect(lawn.selected.costFloorApplied).toBe(false);
-    expect(lawn.costs.total).toBe(352.22);
+    expect(lawn.costs.total).toBe(381.97);
     expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(506);
     expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(507);
-    expect(lawn.margin).toBeCloseTo(0.389, 3);
+    expect(lawn.margin).toBeCloseTo(0.337, 3);
     expect(lawn.pricingBasis).toBe('TABLE_INTERPOLATION');
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.selected.marketAnnual).toBe(576);

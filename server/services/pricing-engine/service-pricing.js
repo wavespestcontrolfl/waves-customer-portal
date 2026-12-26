@@ -1055,6 +1055,8 @@ function resolvePestFootprint(property = {}, options = {}) {
     if (parsed !== null) {
       return {
         footprint: parsed,
+        // A condo's living area is not a building the technician walks around, nor is a home's over an assumed single floor.
+        groundSqFt: /condo/i.test(property.propertyType) || ((property.storiesAssumed || property.storiesSource === 'default') && parsed === Number(property.homeSqFt)) ? null : parsed,
         source,
         wasDefaulted: false,
         requiresManualReview: false,
@@ -1607,8 +1609,11 @@ function normalizeMosquitoAddOnCount(value, key) {
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
 // Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+// `perimeterFt`, else `groundSqFt` (the home's ground floor) sets the minutes outside; without either (a condo) they are the flat ones.
+const measuredHomeFeet = (property) => (property.perimeterSource === 'property_perimeter' && !property.unitScoped && !/condo/i.test(property.propertyType || '')
+  ? property.perimeter : undefined);
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false, groundSqFt, perimeterFt } = {}) {
+  const { SERVICE_TIME_STANDARDS, recurringPestMinutes } = require('../scheduling/service-time-standards');
   // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
   // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
   // 0.125 fl oz, Antapex 1 g and the sign kit. $2.26 quarterly, $1.94 otherwise.
@@ -1620,9 +1625,8 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
       ? 10
       : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
   const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
-  const onSiteMin = (frequency === 'monthly'
-    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes) + (indoor ? 12 : 0);
+  const kind = { monthly: 'monthlyPest', bimonthly: 'biMonthlyPest' }[frequency] || 'quarterlyPest';
+  const onSiteMin = (recurringPestMinutes(kind, { groundSqFt, perimeterFt }) ?? SERVICE_TIME_STANDARDS[kind].workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -1739,7 +1743,7 @@ function pricePestControl(property, options = {}) {
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
     callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor) });
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor), groundSqFt: footprintResolution.groundSqFt, perimeterFt: measuredHomeFeet(property) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.
@@ -2299,19 +2303,18 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
-// The cost behind the REPORTED lawn margin: the owner's visit minutes and the default callback reserve, never a price input.
+// The cost behind the REPORTED lawn margin: the owner's visit minutes for this lawn and the default callback reserve, never a price input.
 // A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
-function lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus }) {
+function lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus }) {
   if (costPlus) return floorCosts;
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const reported = computeLawnReportedCost({
+    lawnSqFt,
     visits,
     materialCostPerVisit,
     laborRate: tune.laborRate,
     callbackReservePerVisit: tune.callbackReserveDefault,
     equipmentReservePerVisit: tune.equipmentReserve,
     adminAnnual: tune.annualAdmin,
-    onSiteMinutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes,
     driveMinutes: reportingDriveMinutes(),
   });
   return Object.fromEntries(Object.entries(reported).map(([key, value]) => [key, roundMoney(value)]));
@@ -2365,7 +2368,7 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
   };
   return {
     ...floorCosts,
-    reportedCost: lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
+    reportedCost: lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
     minimumCollectedAnnualPrice: floor.minimumCollectedAnnualPrice,
     laborMinutesPerVisit: roundMoney(floor.laborMinutesPerVisit),
     routeDriveMinutes: tune.routeDriveMinutes,
@@ -6444,10 +6447,10 @@ function priceRodentBait(property, options = {}) {
   const annual = Math.round(perVisit * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
 
-  // Cost estimate scales with the station allowance: ~5 min on-site + $1.50
-  // bait material per station per visit, $7.50/station/yr hardware
-  // amortization. Report-only — nothing moves the price.
-  const onSiteMin = stations * 5;
+  // Cost estimate scales with the station allowance: the owner's minutes for a
+  // check on its own stop + $1.50 bait material per station per visit,
+  // $7.50/station/yr hardware amortization. Report-only — nothing moves the price.
+  const onSiteMin = require('../scheduling/service-time-standards').rodentBaitMinutes({ baitStations: stations });
   const materialPerVisit = Math.round(stations * 1.5 * 100) / 100;
   const stationAmortAnnual = Math.round(stations * 7.5 * 100) / 100;
   const laborPerVisitCost = laborCost(onSiteMin);
