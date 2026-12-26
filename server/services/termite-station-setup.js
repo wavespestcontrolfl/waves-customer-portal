@@ -143,7 +143,7 @@ async function termiteSetupClaim(conn, claim) {
   const amount = anchor ? disclosed : besideNoRodentSetup(disclosed, estimate?.estimate_data);
   if (toCents(amount) !== toCents(claim.amount)) return claim; // a recorded claim is never $0
   const { live, all } = anchor ? { live: [claim.scheduled_service_id], all: [] } : await termiteRoots(conn, { estimateId, customerId: estimate.customer_id });
-  return { ...claim, termite: true, estimate: { ...estimate, id: estimateId }, estimate_id: estimateId, scheduled_service_id: live[0] || all[0] || null };
+  return { ...claim, termite: true, estimate: { ...estimate, id: estimateId }, estimate_id: estimateId, scheduled_service_id: [...live, ...all, null][0] };
 }
 
 // A claim is this setup's when it sits on the termite series for the whole amount, or on the estimate with the setup's own line (or, on an
