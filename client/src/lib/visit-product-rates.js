@@ -33,7 +33,9 @@ const STEPS = ["Low", "Medium", "High"];
 // Complete EC3: maintenance, clean-out, severe.
 const LABEL_GALLON_STEPS = { "89459-119": [1.3, 2.6, 5.2] };
 // The label's rates in the picked tank as three amounts for the sheet's slider: its named ones, or a range with medium halfway.
-function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps, startAt, highNote }, gallons) {
+  // The row's own amounts for this tank; a rate the owner did not give is left out.
+  if (tankSteps?.[gallons]) return tankSteps[gallons].map((inTank, i) => inTank && { label: STEPS[i], house: STEPS[i] === startAt, note: i === 2 ? highNote : undefined, each: { label: STEPS[i], amount: inTank / gallons, unit, per: "gallon", tank: gallons }, text: `${inTank.toFixed(2).replace(/0$/, "").replace(/\.0$/, "")} ${unit}` }).filter(Boolean);
   const spread = (low, high) => (high > low ? [low, (low + high) / 2, high] : null);
   const each = LABEL_GALLON_STEPS[epa] || spread(amount, amountMax);
   // Teaspoons are only how it is measured out. The rate kept for the finish screen stays in the label's own unit, a weight for a dry product.
@@ -68,6 +70,10 @@ export function visitProductRates(protocol, product, gallons = null) {
       steps: picked.length === 1 ? rateSteps(row, picked[0]) : null,
       size: picked.length === 1 ? picked[0] : null,
       tanks: allowed,
+      oneOf: row.oneOf || null,
+      product: row.product,
+      mixedWith: row.mixedWith || null,
+      use: row.tankUse?.[gallons] || null,
       volume: row.sprayVolume || null,
       rules: [row.note, row.limit].filter(Boolean),
       dose: row.dose || null,

@@ -554,7 +554,7 @@ describe('pest regular protocol products: the protocol hints', () => {
       [['Advion Ant Gel'], ['Atticus Antapex WSG'], null],
       [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
       [['Topchoice Granular Insecticide']],
-      [['Onslaught Fastcap']],
+      [['Onslaught Fastcap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']],
       [['Atticus Antapex WSG'], ['Taurus SC']],
     ]);
   });
