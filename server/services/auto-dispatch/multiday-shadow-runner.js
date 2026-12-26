@@ -168,12 +168,14 @@ function stopPrefConstraints(row, guards) {
   const primary = guards.prefByCust.get(String(row.customer_id)) || null;
   const override = row.property_id != null ? guards.overrideByProp.get(String(row.property_id)) : null;
   const prefRow = override ? mergeEffectiveSecondary(primary, override, row.customer_id) : primary;
-  if (!prefRow) return { hasTimePref: false, blockedWeekdays: [], allowedWeekdays: null, blackoutStart: null, blackoutEnd: null };
+  if (!prefRow) return { hasTimePref: false, skipWeekends: row.skip_weekends === true, blockedWeekdays: [], allowedWeekdays: null, blackoutStart: null, blackoutEnd: null };
   const norm = normalizePreferences(prefRow, row.service_type);
   const blocked = isLawnCareService(row.service_type) && prefRow.mowing_days
     ? [...blockedWeekdays(prefRow.mowing_days, norm.preferred_day_indexes)] : [];
   return {
     hasTimePref: norm.preferred_time_window != null,
+    // The weekend day the customer picked wins (candidate-slots.js skipsWeekendDay); allowedWeekdays keeps it to that day.
+    skipWeekends: row.skip_weekends === true && !norm.preferred_day_indexes.some((day) => day === 0 || day === 6),
     blockedWeekdays: blocked,
     allowedWeekdays: norm.preferred_day_indexes.length ? norm.preferred_day_indexes : null,
     blackoutStart: norm.blackout ? norm.blackout.start : null,
@@ -207,7 +209,7 @@ function toSolverStop(row, guards) {
     durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
-    skipWeekends: row.skip_weekends === true, coVisitKey: coVisitKeyOf(row), ...prefFields,
+    coVisitKey: coVisitKeyOf(row), ...prefFields,
   };
 }
 

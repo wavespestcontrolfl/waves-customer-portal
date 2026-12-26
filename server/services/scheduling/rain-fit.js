@@ -21,6 +21,7 @@
  * withCatalogKeys reads the catalog.
  */
 const logger = require('../logger');
+const { ONE_TIME_LAWN_KEYS } = require('../../config/one-time-lawn-names');
 const { rainFreeHoursFor } = require('../service-sensitivity');
 const { parseETDateTime, etDateString, etParts } = require('../../utils/datetime-et');
 const RAIN_PCT = 60;
@@ -165,12 +166,11 @@ const LAWN_24H_EXCLUDED_KEYS = new Set([
 const LAWN_24H_KEYS = new Set([
   'lawn_care_6week',
   'lawn_care_monthly',
-  'lawn_care_one_time',
+  ...ONE_TIME_LAWN_KEYS,
   'lawn_care_recurring',
   'lawn_care_quarterly',
   'lawn_re_service',
   'lawn_care',
-  'lawn_pest_knockdown',
   'area_addon_lawn_insect_spot',
   'area_addon_lawn_insect_preventive',
   'area_addon_hardscape_weed',

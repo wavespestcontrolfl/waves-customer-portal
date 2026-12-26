@@ -105,12 +105,12 @@ module.exports = [
   })),
 
   // Reschedule / re-service flow
-  { id: 'flow-reschedule', family: 'flow', surface: 'customer', role: 'public token', route: '/reschedule/:token', url: '/preview-schedule-flow.html', ready: 'Our best times for you', handle: noApi, extraWidths: true,
+  { id: 'flow-reschedule', family: 'flow', surface: 'customer', role: 'public token', route: '/reschedule/:token', url: '/preview-schedule-flow.html', ready: 'Best times for you', handle: noApi, extraWidths: true,
     interactions: [
       { name: 'select-slot', fullPage: true, run: async (page) => { await page.getByRole('button', { name: /^Choose 9:00 AM/ }).first().click(); } },
       { name: 'confirmed', fullPage: true, run: async (page) => { await page.getByRole('button', { name: /^(Confirm|Book).*→/ }).click(); await page.getByText("You're all set", { exact: true }).waitFor(); } },
     ] },
-  { id: 'flow-reschedule-collective', family: 'flow', surface: 'customer', role: 'public token', route: '/reschedule/:token', url: '/preview-schedule-flow.html?scenario=collective', ready: 'Our best times for you', handle: noApi },
+  { id: 'flow-reschedule-collective', family: 'flow', surface: 'customer', role: 'public token', route: '/reschedule/:token', url: '/preview-schedule-flow.html?scenario=collective', ready: 'Best times for you', handle: noApi },
   { id: 'flow-reservice', family: 'flow', surface: 'customer', role: 'public token', route: '/reservice/:token', url: '/preview-schedule-flow.html?flow=reservice', ready: 'pests back between visits', handle: noApi },
 
   // Irrigation / watering plan card (portal)

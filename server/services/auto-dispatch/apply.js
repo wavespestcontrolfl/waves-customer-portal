@@ -26,7 +26,7 @@ const southDayKept = require('./south-day-kept');
 const { classifyServiceCategory } = require('./service-category');
 const { assertCapabilitiesActive } = require('../technician-capabilities');
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
-const { violatesPreferredTime, _internals: { isSaturday, isWeekendDay } } = require('./candidate-slots');
+const { violatesPreferredTime, skipsWeekendDay, _internals: { isSaturday } } = require('./candidate-slots');
 const { isEligibleForAutoDispatch, isRecurringPlanActive, isPersonPlacedVisit } = require('./eligibility');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { assertScoredStartPoints } = require('./start-point-fence');
@@ -996,9 +996,9 @@ function makeMemberGuard({ service, best, config = {}, techChanged = false }) {
     // A grouped unit moves only if every member is under the move limit and clear of bounce cooldown.
     await moveLimit.assertUnderLimit(trx, rows, config, refuse);
     await bounceGuard.assertNotBouncingBack(trx, rows, best.date, config, refuse);
-    if (isWeekendDay(best.date)) {
-      const weekend = rows.find((r) => r.skip_weekends === true);
-      if (weekend) throw refuse(weekend.id, `skips weekends and ${best.date} is a ${isSaturday(best.date) ? 'Saturday' : 'Sunday'}`);
+    for (const row of rows.filter((r) => skipsWeekendDay(r, best.date))) {
+      const picked = await preferences.getCustomerSchedulingPreferences(row.customer_id, row.service_type, trx, { lock: true, propertyId: row.property_id });
+      if (skipsWeekendDay(row, best.date, picked)) throw refuse(row.id, `skips weekends and ${best.date} is a ${isSaturday(best.date) ? 'Saturday' : 'Sunday'}`);
     }
     if (guardMode === 'tiers') {
       await checkTiersSiblingBounds(trx, siblings, rows, best, today, refuse, true);

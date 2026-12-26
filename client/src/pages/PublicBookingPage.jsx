@@ -408,6 +408,7 @@ export default function PublicBookingPage() {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [slotMovedNotice, setSlotMovedNotice] = useState('');
   const appliedSlotParamRef = useRef(false);
+  const timesRef = useRef(null);
   const [contact, setContact] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
@@ -1403,7 +1404,7 @@ export default function PublicBookingPage() {
               Find a time
             </h1>
             <p style={{ fontSize: 16, color: COLORS.slate600, marginBottom: 20, lineHeight: 1.5 }}>
-              Pick a day and we'll show the open 2-hour arrival windows. Days where a tech is already working nearby are marked.
+              We arrive within 2 hours of the time you pick.
             </p>
 
             {loading && (
@@ -1443,6 +1444,7 @@ export default function PublicBookingPage() {
                     {slotMovedNotice}
                   </div>
                 ) : null}
+                <div ref={timesRef} />
                 <SchedulePicker
                   availability={pickedDayObj ? { days: [pickedDayObj] } : searchResult ? { days: searchResult.days } : { days: availability }}
                   rankedSlots={pickedDayObj ? null : searchResult ? searchResult.slots : rankedSlots}
@@ -1450,9 +1452,7 @@ export default function PublicBookingPage() {
                   onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
-                  intro={pickedDayObj && !pickedDayObj.nearby
-                    ? "No route near you that day yet — here's what's close."
-                    : 'Tap a time — each is a 2-hour arrival window.'}
+                  intro={pickedDayObj && !pickedDayObj.nearby ? "No route near you that day yet — here's what's close." : null}
                   slotDetail={(slot) => slot.reason || null}
                   empty={searchResult ? (
                     <div style={{ marginBottom: 16, fontSize: 14, color: COLORS.slate600 }}>
@@ -1540,12 +1540,12 @@ export default function PublicBookingPage() {
                   </div>
                 )}
 
-                {/* Waves AI date/time search */}
                 <div style={{ marginTop: 20 }}>
                   <WavesAIScheduleSearch
                     key={aiSession}
-                    theme={{ accent: COLORS.wavesBlue, accentText: '#fff', text: COLORS.glassNavy, muted: COLORS.slate600, border: '#CFE7F5', surface: COLORS.white, inputBg: '#F8FCFE' }}
+                    theme={{ text: COLORS.glassNavy, muted: COLORS.slate600, border: '#CFE7F5', surface: COLORS.white, inputBg: '#F8FCFE' }}
                     onSearch={runAiSearch}
+                    resultsRef={timesRef}
                   />
                 </div>
 

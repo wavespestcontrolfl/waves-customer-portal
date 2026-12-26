@@ -1,6 +1,7 @@
 'use strict';
 
 const { serviceNameCandidates } = require('./service-completion-profiles');
+const { GENERAL_LAWN_KEYS, UNPICKED_KEY, lawnTreatment, lawnTreatmentKey } = require('../config/one-time-lawn-names');
 const { isMistingSystemIdentity } = require('../utils/mosquito-misting-system');
 
 const LAWN_RECURRING_CADENCE_BY_KEY = {
@@ -10,12 +11,12 @@ const LAWN_RECURRING_CADENCE_BY_KEY = {
   lawn_care_quarterly: 'quarterly',
 };
 const ONE_TIME_KEY_BY_FAMILY = {
-  lawn: 'lawn_care_one_time',
+  lawn: UNPICKED_KEY,
   mosquito: 'mosquito_one_time',
 };
 
 function lawnMosquitoFamily(key) {
-  if (key === 'lawn_care_one_time' || key in LAWN_RECURRING_CADENCE_BY_KEY) return 'lawn';
+  if (GENERAL_LAWN_KEYS.includes(key) || key in LAWN_RECURRING_CADENCE_BY_KEY) return 'lawn';
   if (key === 'mosquito_one_time' || key === 'mosquito_monthly') return 'mosquito';
   return null;
 }
@@ -105,6 +106,12 @@ function isMistingEstimateLine(line) {
   ].some((v) => v && isMistingSystemIdentity(v));
 }
 
+/** The services-list row of a one-time lawn line's own treatment, or null: no treatment, another service, or a key staff picked. */
+function soldLawnTreatmentRow(line, serviceIndex) {
+  if (line?.service !== 'one_time_lawn' || line.serviceKey || line.service_key || !lawnTreatment(line.treatmentType)) return null;
+  return serviceIndex.byKey.get(lawnTreatmentKey(line.treatmentType)) || null;
+}
+
 function reconcileLawnMosquitoMatch(line, matched, serviceIndex, opts = {}, deps) {
   if (isMistingEstimateLine(line)) return resolveMistingIdentity(line, matched, serviceIndex);
   const { cadenceFromEstimateLine } = deps;
@@ -143,6 +150,7 @@ function resolveScheduleCatalogMatch(line, name, isRecurring, serviceIndex, stat
 }
 
 module.exports = {
+  soldLawnTreatmentRow,
   reconcileLawnMosquitoMatch,
   fallbackCadenceFields,
   resolveScheduleCatalogMatch,

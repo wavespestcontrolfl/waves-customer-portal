@@ -113,7 +113,7 @@ function secondaryStyle(light) {
 
 // Exactly one primary per card (style guide §2): the retry when there is one,
 // otherwise Text us.
-function buildActions({ onRetry, mode, light }) {
+function buildActions({ onRetry, mode, light, textHref = WAVES_SUPPORT_SMS_TEL }) {
   const actions = [];
   if (onRetry) {
     actions.push(
@@ -133,7 +133,7 @@ function buildActions({ onRetry, mode, light }) {
   actions.push(
     <a
       key="text"
-      href={WAVES_SUPPORT_SMS_TEL}
+      href={textHref}
       data-glass-accent={!onRetry && !light ? '' : undefined}
       data-glass-size={onRetry ? undefined : 'primary'}
       {...(onRetry ? CHIP_ATTRS : null)}
@@ -146,6 +146,16 @@ function buildActions({ onRetry, mode, light }) {
     </a>
   );
   return actions;
+}
+
+// The same Text us / Call us pair for a card that is not a dead link (an
+// expired or declined estimate). `textHref` texts the line the estimate came from.
+export function SupportActions({ textHref }) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, maxWidth: 420 }}>
+      {buildActions({ mode: 'row', light: false, textHref })}
+    </div>
+  );
 }
 
 export default function PublicStateCard({

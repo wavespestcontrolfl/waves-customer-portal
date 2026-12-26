@@ -8,7 +8,7 @@ export default function LawnStatusFace({ data, title, result, when, badge, detai
     <section className="service-report-hero" id="service-status">
       <CustomerReportHeader
         className="service-report-hero-copy"
-        eyebrow={'Service report \u00B7 Lawn care'}
+        serviceName="Lawn care"
         title={title}
         customerName={data.customerName}
         customerEmail={data.customerEmail}

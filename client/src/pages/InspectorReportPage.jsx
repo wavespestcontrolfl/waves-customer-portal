@@ -36,7 +36,7 @@ export default function InspectorReportPage() {
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  useGlassSurface();
+  useGlassSurface(true);
   useInspectorRobotsMeta();
 
   useEffect(() => {

@@ -153,7 +153,6 @@ export default function CommercialFirstVisitPicker({ token, durationMinutes = nu
             setSubmitError(null);
           }}
           submitError={submitError}
-          intro="Tap a time, then book it. Your technician arrives within a two-hour window of the start time."
           pickedAction
           pickedExtra={() => (
             <button
