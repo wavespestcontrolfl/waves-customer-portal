@@ -29,8 +29,8 @@ const QUOTE_REASON_COPY = {
   commercial_low_confidence_site_confirmation: 'We need a quick site visit to finalize this commercial estimate. Your Waves account manager will confirm the price with you.',
 };
 
-// The address, one sentence and the two ways to reach us. The page title above
-// already says what happened to the estimate.
+// The address, a short line and the two ways to reach us. The line says a declined
+// estimate was declined, because the page title does not.
 function ContactCard({ address, textHref, children }) {
   return (
     <div style={estimateCard()}>
@@ -74,7 +74,7 @@ export default function TerminalStateCard({ state, address, quoteReason, textHre
   if (state === 'declined') {
     return (
       <ContactCard address={address} textHref={textHref}>
-        Changed your mind? Text or call and we’ll put together a new estimate.
+        This estimate was declined. Changed your mind? Text or call and we’ll put together a new estimate.
       </ContactCard>
     );
   }
