@@ -218,13 +218,14 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('office: Cancel opens Details on the cancel panel; Confirm waits a moment; Details opened later is plain', async () => {
+  it('office: Cancel opens Details with the cancel window; its buttons wait a moment; Details opened later is plain', async () => {
     renderDispatch('admin');
     const cancel = within(await openMenu()).getByRole('button', { name: 'Cancel appointment' });
     // Wait for the lazy import before starting the clock. DOM queries on a
     // busy machine can take longer than the whole double-tap guard.
     await import('../../components/schedule/ScheduleVisitSheet');
     let details;
+    let cancelWindow;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await act(async () => {
@@ -232,9 +233,10 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       details = screen.getByRole('dialog', { name: 'Appointment details' });
-      const confirm = within(details).getByRole('button', { name: 'Confirm cancellation' });
+      cancelWindow = screen.getByRole('dialog', { name: 'Cancel appointment' });
+      const confirm = within(cancelWindow).getByRole('button', { name: 'Cancel appointment' });
       expect(confirm).toBeDisabled();
-      expect(within(details).getByRole('radio', { name: 'Text message (preferred)' })).toBeChecked();
+      expect(within(cancelWindow).getByRole('button', { name: 'Text customer' })).toHaveAttribute('aria-pressed', 'true');
       act(() => { vi.advanceTimersByTime(399); });
       expect(confirm).toBeDisabled();
       act(() => { vi.advanceTimersByTime(1); });
@@ -244,7 +246,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     }
     expect(writes()).toEqual([]);
 
-    fireEvent.click(within(details).getByRole('button', { name: 'Keep appointment' }));
+    fireEvent.click(within(cancelWindow).getByRole('button', { name: 'Keep appointment' }));
     fireEvent.click(within(details).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Appointment details' })).not.toBeInTheDocument());
 
@@ -253,7 +255,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View details' }, { timeout: 3000 }));
     const again = await screen.findByRole('dialog', { name: 'Appointment details' }, { timeout: 3000 });
     expect(within(again).getByRole('button', { name: 'Cancel appointment' })).toBeEnabled();
-    expect(within(again).queryByRole('button', { name: 'Confirm cancellation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Cancel appointment' })).not.toBeInTheDocument();
     expect(writes()).toEqual([]);
   });
 
