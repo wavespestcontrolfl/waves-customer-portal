@@ -53,10 +53,10 @@ describe("ScheduleBlockModal", () => {
       />,
     );
 
-    expect(await screen.findByText("No upcoming schedule blocks.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
 
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "CareerSource OJT call" } });
-    fireEvent.click(screen.getByRole("button", { name: "Block Time & Set Alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Block" }));
 
     expect(await screen.findByText("CareerSource OJT call")).toBeTruthy();
     expect(screen.getByText(/Alert 15m before/)).toBeTruthy();
@@ -84,9 +84,9 @@ describe("ScheduleBlockModal", () => {
       </div>,
     );
 
-    await screen.findByText("No upcoming schedule blocks.");
+    await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
 
-    const dialog = screen.getByRole("dialog", { name: "Schedule Block & Reminder" });
+    const dialog = screen.getByRole("dialog", { name: "Block time" });
     // Portaled directly under document.body (outside the scroll container) so iOS WebKit
     // never traps the overlay behind the mobile top bar (z-90) or bottom tab bar (z-95).
     expect(dialog.parentElement).toBe(document.body);
@@ -117,7 +117,7 @@ describe("ScheduleBlockModal", () => {
     render(
       <ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" technicians={STAFF} stop={stop} visits={[stop, ...others]} />,
     );
-    await screen.findByText("No upcoming schedule blocks.");
+    await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
     const typed = ["Who", "Date", "Start (ET)", "End (ET)"].map((label) => screen.getByLabelText(label).value);
     expect(typed).toEqual([STAFF[1].id, "2026-12-15", start, end]);
   });
@@ -143,12 +143,12 @@ describe("ScheduleBlockModal", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T15:20:00Z") }); // 10:20 AM in Florida
     global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [], staff: STAFF }) });
     render(<ScheduleBlockModal open onClose={() => {}} defaultDate="2026-12-15" technicians={STAFF} stop={{ ...STOP, technicianId: "left" }} />);
-    await screen.findByText("No upcoming schedule blocks.");
+    await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
     expect(screen.getByLabelText("Start (ET)").value).toBe("10:30");
     await waitFor(() => expect(screen.getByLabelText("Who").value).toBe(STAFF[0].id));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Meeting" } });
     global.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ block: { id: "b1", title: "Meeting" } }) });
-    fireEvent.click(screen.getByRole("button", { name: "Block Time & Set Alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Block" }));
     await waitFor(() => expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body).technician_id).toBe(STAFF[0].id));
     vi.useRealTimers();
   });
@@ -171,9 +171,9 @@ describe("ScheduleBlockModal", () => {
       />,
     );
 
-    await screen.findByText("No upcoming schedule blocks.");
+    await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Meeting" } });
-    fireEvent.click(screen.getByRole("button", { name: "Block Time & Set Alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Block" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/already has 1 scheduled visit/);

@@ -1,6 +1,6 @@
 # Admin UI consistency contract
 
-**Current standard • December 24, 2026**
+**Current standard • December 26, 2026**
 
 Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason as a new file in [the decisions folder](decisions/README.md).
 
@@ -12,7 +12,9 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 
 **Fewer clicks.** (owner 2026-12-24) Get the technician and the office where they need to be in as few clicks as possible. What people came for shows when the screen opens. Never make someone click to make something appear, such as a closed section, a Show or View button, or a menu that hides an action. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one. ([Decision](decisions/2026-12-24-fewer-clicks.md).)
 
-These two come before every rule below.
+**No clutter.** (owner 2026-12-26) Show no row of zeros: leave counts out until there is something to count. Put no dot, tag or box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero. ([Decision](decisions/2026-12-26-no-clutter.md).)
+
+These three come before every rule below.
 
 1. **Start on the phone.** Check 390 × 844 in light and dark, then 1440px desktop. Use 44px minimum phone targets. Keep essential controls clear of the bottom 140px covered by browser and tab bars. Allow scrolling inside a row without moving the whole page sideways.
 2. **Use one action style.** Use yellow `Button variant="primary"` with navy text. Several actions can appear together. Use the shortest clear label, one word when it is enough: Call, Text, Done, Reply, Book (owner 2026-12-22). "Load more", "Show more" and "Show all" are Load, and [the approved list](decisions/2026-12-23-one-word-buttons-and-a-thumbs-up-like.md) says when a longer label stays (owner 2026-12-23). The like on a customer's text is a thumbs-up icon (owner 2026-12-23). A button that makes something is a plus and one word: + Lead, + Estimate (owner 2026-12-25). Keep labels readable on hover and press. Use `ghost` for Back, Close and Cancel. For destructive actions, use a quiet trigger (the customer profile's Cancel signup, Cancel plan and card Remove are [yellow buttons](decisions/2026-12-23-customer-billing-cancel-buttons.md), owner 2026-12-23) and await `useConfirmDialog` with a yellow button naming the action. Omit red and white fills, `secondary`, `danger` and browser popups. Two exceptions (owner 2026-12-25, [decision](decisions/2026-12-25-one-yellow-button-per-row.md)): a list row that repeats several actions keeps its main one yellow and gives the rest `variant="row"`, and the side menu's Search and Codes look like its other rows. Blue identifies navigation, selection and disclosure.

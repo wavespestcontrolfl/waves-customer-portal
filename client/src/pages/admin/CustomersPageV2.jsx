@@ -116,24 +116,15 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-// The Map and Opportunities views were removed (owner 2026-12-21); their old
-// ?view= links open the Directory (customerRouteSignature).
-const VIEWS = [{ key: "directory", label: "Directory", Icon: Users }];
-
-function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, compact }) {
+function CustomersCommandHeader({ onAddCustomer, isAdmin, compact }) {
   const density = useUiDensity();
   if (compact) return <h1 className="sr-only">Customers</h1>;
-  const activeConfig = VIEWS.find((v) => v.key === view) || VIEWS[0];
 
   return (
     <AdminCommandHeader
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
-      icon={activeConfig.Icon}
-      sections={VIEWS}
-      activeKey={view}
-      onSectionChange={onViewChange}
-      ariaLabel="Customers section"
+      icon={Users}
       action={
         isAdmin
           ? {
@@ -691,13 +682,6 @@ export default function CustomersPageV2() {
     );
   };
 
-  const changeView = (nextView) => {
-    const nextParams = new URLSearchParams(searchParams);
-    if (nextView === "directory") nextParams.delete("view");
-    else nextParams.set("view", nextView);
-    setSearchParams(nextParams);
-  };
-
   // A refetch must never unmount the search field, even after zero results.
   const hasLoadedRef = useRef(false);
 
@@ -914,8 +898,6 @@ export default function CustomersPageV2() {
       {/* ======================= HEADER ======================= */}
       <CustomersCommandHeader
         compact={compactDirectory}
-        view={view}
-        onViewChange={changeView}
         onAddCustomer={openAddCustomer}
         isAdmin={isAdmin}
       />
