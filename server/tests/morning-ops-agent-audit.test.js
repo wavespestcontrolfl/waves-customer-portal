@@ -74,7 +74,7 @@ describe('agents that did not run', () => {
 describe('the section', () => {
   const check = (key, lines, extra = {}) => ({ key, label: key, ok: true, items: [], meta: { lines, ...extra } });
   const all = (over = {}) => [
-    over.missed || check('agents_missed', [], { allRan: true }), check('agents_undone', over.undone || []), check('real_ad', over.ad || []), over.acted || check('agents_acted', []),
+    over.missed || check('agents_missed', [], { missed: 0 }), check('agents_undone', over.undone || []), check('real_ad', over.ad || []), over.acted || check('agents_acted', []),
   ];
   const email = (checks, nowDate = EMAIL) => composeMorningOpsAuditEmail({ checks, isFriday: false, priorState: { seenKeys: [] }, autoDispatchNote: 'x', nowDate });
 
@@ -83,6 +83,13 @@ describe('the section', () => {
     expect(out.isQuiet).toBe(true);
     expect(out.text).toContain('AGENTS:\n- No agent sent or changed anything on its own yesterday.\n- Every daily agent ran on time.');
     expect(out.html).toContain('AGENTS');
+  });
+
+  test('a missed agent is in the subject when nothing else is, so the subject never says OK', () => {
+    const out = email(all({ missed: check('agents_missed', ['DID NOT RUN: X'], { missed: 1 }) }));
+    expect(out.subject).toBe('DID NOT RUN · 1 agent · Sun Dec 27');
+    expect(out.isQuiet).toBe(false);
+    expect(out.text).toContain('AGENTS:\n- DID NOT RUN: X');
   });
 
   test('a read that failed is CHECK BROKE and claims nothing', () => {
@@ -95,7 +102,7 @@ describe('the section', () => {
 
   test('a full day keeps the lines at the limit, warnings first, and names what it left out', () => {
     const did = ['Emailed 1 bill: A.', 'Sent 1 quote: B.', 'Answered 1 text: C.', 'Answered 1 lead email: D.', 'Merged 1 customer: E.', 'Fixed 1 record: F.'];
-    const lines = agentAuditLines(all({ missed: check('agents_missed', ['M1', 'M2'], { allRan: false }), undone: ['U'], ad: ['Ad'], acted: check('agents_acted', did) }));
+    const lines = agentAuditLines(all({ missed: check('agents_missed', ['M1', 'M2'], { missed: 2 }), undone: ['U'], ad: ['Ad'], acted: check('agents_acted', did) }));
     expect(lines).toHaveLength(MAX_LINES);
     expect(lines.slice(0, 4)).toEqual(['M1', 'M2', 'U', 'Ad']);
     expect(lines.at(-1)).toBe('Also: answered 1 lead email; merged 1 customer; fixed 1 record.');
@@ -113,7 +120,7 @@ describe('the section', () => {
 describe('the real ad, yesterday', () => {
   const date = PLAN.start; // Mon Dec 28
   const call = (over) => ({ date, hour: 10, minute: 5, answered: true, won: false, ...over });
-  const line = (spend, calls, status = 'active', day = date) => realAdLine({ status, date: day, ad: { days: [{ date: day, spend }], calls } });
+  const line = (spend, calls, status = 'active', day = date, callsIn = true) => realAdLine({ status, date: day, callsIn, ad: { days: [{ date: day, spend }], calls } });
 
   test('dollars, calls, missed calls and new customers', () => {
     expect(line(121.4, [call({ won: true }), call({ answered: false }), call({ date: '2026-12-27' })]))
@@ -122,6 +129,10 @@ describe('the real ad, yesterday', () => {
 
   test('a cost that is not in is never $0, and a call without a match is never missed', () => {
     expect(line(null, [call({ answered: null })])).toBe('Local Services ad, Mon Dec 28: cost not in from Google yet, 1 paid call, 0 missed (1 not matched to our phone log yet), 0 new customers.');
+  });
+
+  test('calls that are not in are never zero calls', () => {
+    expect(line(60, [], 'active', date, false)).toBe('Local Services ad, Mon Dec 28: $60 spent. Its calls are not all in from Google yet.');
   });
 
   test('an ad that did not start says so; paused after the test weeks it says nothing', () => {

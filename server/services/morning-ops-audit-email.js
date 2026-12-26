@@ -144,12 +144,13 @@ function formatBacklogLine({ isDay1, oldBacklogCount, oldBacklogDollars }) {
   return `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})${dollars}`;
 }
 
-function buildSubject({ brokenCount, surfacedCount, totalDollars, nowDate }) {
+function buildSubject({ brokenCount, surfacedCount, totalDollars, missedAgents = 0, nowDate }) {
   const dayLabel = formatETDayDate(nowDate).replace(',', '');
   let raw;
   if (brokenCount > 0) raw = `CHECK BROKE · ${brokenCount} failed · ${dayLabel}`;
   else if (surfacedCount > 0 && totalDollars > 0) raw = `FIX ${surfacedCount} · ${fmtDollars(totalDollars)} open · ${dayLabel}`;
   else if (surfacedCount > 0) raw = `FIX ${surfacedCount} · ${dayLabel}`;
+  else if (missedAgents > 0) raw = `DID NOT RUN · ${missedAgents} agent${missedAgents === 1 ? '' : 's'} · ${dayLabel}`;
   else raw = `OK · 0 new issues · ${dayLabel}`;
   return raw.length <= 45 ? raw : raw.slice(0, 45);
 }
@@ -250,11 +251,12 @@ function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDi
   const adamAll = surfaced.filter((i) => i.bucket === 'adam');
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
-  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, nowDate });
+  const missedAgents = checks.find((c) => c.key === 'agents_missed')?.meta?.missed || 0;
+  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, missedAgents, nowDate });
   const { oldestHoldLine, fridaySupplies, fridayHygiene, ...sections } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
-  const isQuiet = !nightLines.length && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
+  const isQuiet = !nightLines.length && !missedAgents && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
     ? renderQuietBody({ subject, backlogLine, footerLine, ...sections })
     : renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine, ...sections });

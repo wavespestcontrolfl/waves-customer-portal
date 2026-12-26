@@ -15,7 +15,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES, placedOrLegacySql } = require('../stops-ahead');
 const { heldSqlGuard } = require('../visit-hold');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
-const { ownsCampaign } = require('./google-lsa');
+const { ownsCampaign, _private: { customerId } } = require('./google-lsa');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
@@ -275,24 +275,28 @@ const emailTitle = (now) => (etDateString(now) < PLAN.start ? 'LSA SIMULATION' :
 
 /** Yesterday's real ad in one line, for as long as the ad runs. Pure. Nothing when it is paused and yesterday was empty,
  * except in the weeks it should be running: then it says that no money was spent. */
-function realAdLine({ status, ad, date }) {
+function realAdLine({ status, ad, date, callsIn }) {
   const { spend } = ad.days.find((d) => d.date === date);
   const calls = ad.calls.filter((c) => c.date === date);
   const name = `Local Services ad, ${weekday(date)} ${monthDay(date)}`;
   if (status !== 'active' && !calls.length && !spend) return date <= RUN_END ? `${name}: the ad is paused at Google and ${spend == null ? 'got no paid call' : 'spent nothing'}.` : null;
+  const cost = `${name}: ${spend == null ? 'cost not in from Google yet' : `${usd(spend)} spent`}`;
+  if (!callsIn) return `${cost}. Its calls are not all in from Google yet.`;
   const unmatched = calls.filter((c) => c.answered == null).length;
-  return `${name}: ${spend == null ? 'cost not in from Google yet' : `${usd(spend)} spent`}, ${count(calls.length, 'paid call')}, ${calls.filter((c) => c.answered === false).length} missed`
+  return `${cost}, ${count(calls.length, 'paid call')}, ${calls.filter((c) => c.answered === false).length} missed`
     + `${unmatched ? ` (${unmatched} not matched to our phone log yet)` : ''}, ${count(calls.filter((c) => c.won).length, 'new customer')}.`;
 }
 
-/** That line for the Agents block, or none before the first real day ended. Throws on a failed read: never a false $0. */
+/** That line for the Agents block, or none before the first real day ended and none when the account is turned off
+ * (GOOGLE_LSA_CUSTOMER_ID=off). Throws on a failed read: never a false $0. The calls come from their own hourly job, so a
+ * day's calls count only once that job ran after the day ended. */
 async function loadRealAdYesterday({ conn = db, now = new Date() } = {}) {
   const today = etDateString(now);
-  if (today <= PLAN.start) return [];
-  const campaign = await loadCampaign(conn, today);
+  if (today <= PLAN.start || !customerId()) return [];
+  const [campaign, leads] = await Promise.all([loadCampaign(conn, today), conn('job_health').where({ job_name: 'google-lsa-leads' }).first('last_success_at')]);
   if (!campaign) throw Object.assign(new Error('no synced Local Services campaign'), { code: 'no campaign' });
   const date = P.addDays(today, -1);
-  const line = realAdLine({ status: campaign.status, date, ad: await realAd(conn, campaign, today, date) });
+  const line = realAdLine({ status: campaign.status, date, callsIn: !!leads?.last_success_at && etDateString(new Date(leads.last_success_at)) >= today, ad: await realAd(conn, campaign, today, date) });
   return line ? [line] : [];
 }
 

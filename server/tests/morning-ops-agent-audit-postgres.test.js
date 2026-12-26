@@ -65,8 +65,14 @@ postgres('what agents did, on real tables', () => {
     await quote('Cy Person', 'lead_webhook', null);
     await quote('Di Failed', 'lead_webhook', { attemptedAt: at(0), result: 'not_sent' });
     await quote('Ed Older', 'lead_webhook', { attemptedAt: at(-40), result: 'sent' });
-    await activity('moving_auto_estimate_sent', {}, 2, { customer_id: await customer('Flo') });
-    expect(await lines('agents_acted')).toEqual(['Sent 3 quotes: Ann Web (web lead), Bo Call (promised on a call), Flo Synthetic (new home).']);
+    // The new-home quote goes by email at night and by text the next morning: one quote, on the first day.
+    const move = (name, hours) => trx('estimates').insert({
+      customer_name: name, source: 'moving_auto', status: 'sent', sent_at: at(0), token: randomUUID().replace(/-/g, ''),
+      estimate_data: JSON.stringify({ automation: { moveAutoSend: { attemptedAt: at(hours), result: 'sent', textAttemptedAt: at(2), textResult: 'sent' } } }),
+    });
+    await move('Flo Move', 2);
+    await move('Gus Night Before', -20);
+    expect(await lines('agents_acted')).toEqual(['Sent 3 quotes: Ann Web (web lead), Bo Call (promised on a call), Flo Move (new home).']);
   });
 
   test('a draft bill, a lead email, a text and a Google review, by name', async () => {
@@ -88,6 +94,32 @@ postgres('what agents did, on real tables', () => {
     expect(await lines('agents_acted')).toEqual(['Merged 1 duplicate customer: Pat Synthetic.']);
   });
 
+  test('a promise counts only with the email that carries its id, whoever closed it', async () => {
+    const promise = async (first, email) => {
+      const customerId = await customer(first);
+      const [call] = await trx('call_log').insert({ customer_id: customerId, direction: 'inbound', from_phone: '+12025550166', to_phone: '+12025550199' }).returning('id');
+      const [row] = await trx('call_commitments').insert({ call_log_id: call.id ?? call, kind: 'send_report', status: 'fulfilled', description: 'x', commitment_key: randomUUID(), party: 'waves' }).returning('id');
+      const id = row.id ?? row;
+      await audit('call_promise_auto_fulfill_attempt', {}, 0, { resource_type: 'call_commitment', resource_id: id });
+      await trx('email_messages').insert({
+        recipient_type: 'customer', recipient_id: customerId, recipient_email_snapshot: 'x@example.invalid', template_key: 'service.report', sent_at: at(0), ...email(id),
+      });
+    };
+    await promise('Lee', (id) => ({ status: 'delivered', idempotency_key: `service_report_email:1:call_promise_${id}` }));
+    await promise('Mo', (id) => ({ status: 'failed', idempotency_key: `service_report_email:2:call_promise_${id}` }));
+    await promise('Ned', () => ({ status: 'sent', idempotency_key: 'service_report_email:3' })); // sent by the office
+    expect(await lines('agents_acted')).toEqual(['Emailed what we promised on a call: Lee Synthetic (report).']);
+  });
+
+  test('a duplicates agent that read nothing did not run', async () => {
+    const left = (model) => trx('notifications').insert({ recipient_type: 'admin', category: 'system', title: 'x', body: 'x', metadata: JSON.stringify({ opsJob: 'duplicates-agent', run: { model } }), created_at: at(0) });
+    const isMissed = async () => /Duplicates agent \(Mac\)/.test((await lines('agents_missed')).join(' '));
+    await left('failed');
+    expect(await isMissed()).toBe(true);
+    await left('ok');
+    expect(await isMissed()).toBe(false);
+  });
+
   test('undone by a person counts only within 48 hours of the agent, and only yesterday', async () => {
     expect(await lines('agents_undone')).toEqual([]);
     await autoMerge({ created_at: at(-80), undone_at: at(0) }); // too long after
@@ -98,10 +130,11 @@ postgres('what agents did, on real tables', () => {
     await activity('review_auto_replied', { reviewId: changed, source: 'auto', googlePosted: true }, -5);
     await activity('review_replied', { reviewId: changed, source: 'admin' }, 1);
     await activity('review_replied', { reviewId: kept, source: 'admin' }, 1); // no agent reply before it
-    const fix = { proposal_id: randomUUID(), scope_type: 'customer', scope_id: await customer('Kay') };
+    const fix = { proposal_id: randomUUID(), scope_type: 'customer', scope_id: await customer('Kay'), field: 'email' };
     await audit('data_hygiene.proposal.apply', { ...fix, reviewed_via: 'auto' }, -3);
     await audit('data_hygiene.proposal.revert', { ...fix, reviewed_via: 'ui' }, 1);
     expect(await lines('agents_undone')).toEqual(['A person undid or changed what an agent did: customer merge (Pat Synthetic); review reply (Jo R); record fix (Kay Synthetic).']);
+    expect(await lines('agents_acted')).toContain('Fixed 1 record (email tidied): Kay Synthetic.'); // undone the same day, but it happened
   });
 
   test('the real ad reads yesterday only, and says when the cost is not in', async () => {
@@ -115,11 +148,19 @@ postgres('what agents did, on real tables', () => {
     const lead = (when) => trx('lsa_leads').insert({ google_lead_id: randomUUID(), account_id: account, lead_type: 'calls', charged: true, lead_created_at: when });
     await lead('2026-12-28T15:00:00Z');
     await lead('2026-12-29T15:00:00Z');
-    const synced = (when) => trx('job_health').insert({ job_name: 'google-lsa-sync', last_success_at: when }).onConflict('job_name').merge();
+    const ran = (job, when) => trx('job_health').insert({ job_name: job, last_success_at: when }).onConflict('job_name').merge();
+    const synced = (when) => ran('google-lsa-sync', when);
     await synced('2026-12-29T11:10:00Z');
+    await ran('google-lsa-leads', '2026-12-29T20:12:00Z');
+    expect(await loadRealAdYesterday({ conn: trx, now })).toEqual(['Local Services ad, Tue Dec 29: cost not in from Google yet. Its calls are not all in from Google yet.']);
+    await ran('google-lsa-leads', '2026-12-30T10:12:00Z');
     expect(await loadRealAdYesterday({ conn: trx, now })).toEqual(['Local Services ad, Tue Dec 29: cost not in from Google yet, 1 paid call, 0 missed (1 not matched to our phone log yet), 0 new customers.']);
     await synced('2026-12-30T10:10:00Z');
     expect(await loadRealAdYesterday({ conn: trx, now })).toEqual([expect.stringContaining('Tue Dec 29: $43 spent, 1 paid call')]);
     expect(await loadRealAdYesterday({ conn: trx, now: new Date('2026-12-28T10:30:00Z') })).toEqual([]);
+    process.env.GOOGLE_LSA_CUSTOMER_ID = 'off'; // turned off on purpose is not a broken check
+    try { expect(await loadRealAdYesterday({ conn: trx, now })).toEqual([]); } finally { delete process.env.GOOGLE_LSA_CUSTOMER_ID; }
+    await trx('ad_campaigns').where({ platform: 'google_lsa' }).update({ metadata: '{}' });
+    await expect(loadRealAdYesterday({ conn: trx, now })).rejects.toThrow('no synced Local Services campaign');
   });
 });

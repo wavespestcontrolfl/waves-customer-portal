@@ -24,6 +24,8 @@ const MAX_MISSED = 3;
 const LATE_AFTER_MINUTES = 30; // a run due at 4:40 has to be done by 5:10
 const LATE_AFTER_MINUTES_ROUND_THE_CLOCK = 60; // an all-day job may lose a tick or two to a restart
 const UNDO_WINDOW = "interval '48 hours'";
+const FIXED_CUSTOMER = `LEFT JOIN customers c
+      ON c.id::text = COALESCE(CASE WHEN a.metadata->>'scope_type' = 'customer' THEN a.metadata->>'scope_id' END, CASE WHEN a.resource_type = 'customer' THEN a.resource_id::text END)`;
 const CHECK_KEYS = ['agents_missed', 'agents_undone', 'real_ad', 'agents_acted'];
 
 /**
@@ -38,7 +40,7 @@ const DAILY_AGENTS = [
   { job: 'auto-dispatch-recurring', name: 'Auto-dispatch', at: '04:10' },
   { job: 'day-replan-nightly', name: 'Day planner', at: '04:40' },
   { job: 'customer-dedupe-auto-merge', name: 'Customer merger', at: '04:40', on: () => gates.isEnabled('customerDedupeAutoMerge') || gates.isEnabled('customerDedupeAutoDismissRed') },
-  { job: 'duplicates-agent', name: 'Duplicates agent (Mac)', at: '06:50', lastRun: opsJobLastRun },
+  { job: 'duplicates-agent', name: 'Duplicates agent (Mac)', at: '06:50', lastRun: duplicatesAgentLastRun },
   { job: 'duplicates-agent-email', name: 'Duplicates email', at: '07:15' },
   { job: 'draft_invoice_auto_send', name: 'Draft bill sender', at: '10:15', on: () => gates.draftInvoiceAutoSendLive() },
   { job: 'inbox-hygiene', name: 'Inbox cleaner', at: '20:00' },
@@ -74,8 +76,9 @@ async function nightWorkerLastRun(conn) {
   return day ? parseETDateTime(`${day}T23:59`) : null; // the row says which night, not which minute
 }
 
-async function opsJobLastRun(conn, { job }) {
-  const row = await conn('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'opsJob' = ?", [job])
+// It leaves a row even when its model read nothing (run.model says why): that is no good run.
+async function duplicatesAgentLastRun(conn, { job }) {
+  const row = await conn('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'opsJob' = ? AND metadata->'run'->>'model' = 'ok'", [job])
     .orderBy('created_at', 'desc').first('created_at');
   return row?.created_at || null;
 }
@@ -107,7 +110,7 @@ async function checkMissed(conn, nowDate) {
   const more = missed.length - MAX_MISSED;
   const lines = missed.slice(0, MAX_MISSED).map(missedLine);
   if (more > 0) lines.push(`Also did not run: ${missed.slice(MAX_MISSED).map((m) => m.name).join(', ')}.`);
-  return { meta: { lines, allRan: missed.length === 0 } };
+  return { meta: { lines, missed: missed.length } };
 }
 
 // ── What each agent did on its own ──
@@ -121,16 +124,14 @@ async function billsSent(conn, { start, end }) {
   return rows.length && `Emailed ${plural(rows.length, 'forgotten draft bill')}: ${names(rows.map((r) => `${nameOf(r)} ${usd(r.total)}`))}.`;
 }
 
-// attemptedAt is stamped only by the app's own send, so a quote a person sent is never here.
+// attemptedAt is stamped only by the app's own first send, so a quote a person sent is never here, and the text that follows
+// a new-home quote the next morning is not a second quote.
 async function quotesSent(conn, { start, end }) {
   const rows = rowsOf(await conn.raw(`
-    SELECT customer_name AS name, source, sent.at FROM estimates
-    CROSS JOIN LATERAL (SELECT (estimate_data->'automation'->'autoSend'->>'attemptedAt')::timestamptz AS at) sent
-    WHERE sent_at >= ? AND estimate_data->'automation'->'autoSend'->>'result' = 'sent' AND sent.at >= ? AND sent.at < ?
-    UNION ALL
-    SELECT concat_ws(' ', c.first_name, c.last_name), 'move', a.created_at FROM activity_log a LEFT JOIN customers c ON c.id = a.customer_id
-    WHERE a.action = 'moving_auto_estimate_sent' AND a.created_at >= ? AND a.created_at < ?
-    ORDER BY 3`, [start, start, end, start, end]));
+    SELECT customer_name AS name, CASE WHEN auto.lane = 'moveAutoSend' THEN 'move' ELSE source END AS source FROM estimates
+    CROSS JOIN LATERAL (SELECT key AS lane, value AS send FROM jsonb_each(estimate_data->'automation') WHERE key IN ('autoSend', 'moveAutoSend')) auto
+    WHERE sent_at >= ? AND auto.send->>'result' = 'sent' AND (auto.send->>'attemptedAt')::timestamptz >= ? AND (auto.send->>'attemptedAt')::timestamptz < ?
+    ORDER BY auto.send->>'attemptedAt'`, [start, start, end]));
   const why = { estimator_engine: 'promised on a call', lead_webhook: 'web lead', move: 'new home' };
   return rows.length && `Sent ${plural(rows.length, 'quote')}: ${names(rows.map((r) => `${r.name || 'no name on file'} (${why[r.source] || r.source})`))}.`;
 }
@@ -169,23 +170,26 @@ async function customersMerged(conn, { start, end }) {
   return rows.length && `Merged ${plural(rows.length, 'duplicate customer')}: ${names(rows.map((r) => nameOf(r)))}.`;
 }
 
+// From the audit row, not the proposal: a fix that a person undid the same day still happened.
 const FIX_WORDS = { property_id: 'visit tied to its home', email: 'email tidied', phone: 'phone number tidied' };
 async function recordsFixed(conn, { start, end }) {
   const rows = rowsOf(await conn.raw(`
-    SELECT p.field, c.first_name, c.last_name FROM data_hygiene_proposals p
-    LEFT JOIN customers c ON c.id::text = COALESCE(CASE WHEN p.scope_type = 'customer' THEN p.scope_id::text END, CASE WHEN p.resource_type = 'customer' THEN p.resource_id::text END)
-    WHERE p.status = 'auto_applied' AND p.applied_at >= ? AND p.applied_at < ? ORDER BY p.applied_at`, [start, end]));
+    SELECT a.metadata->>'field' AS field, c.first_name, c.last_name FROM audit_log a ${FIXED_CUSTOMER}
+    WHERE a.action = 'data_hygiene.proposal.apply' AND a.metadata->>'reviewed_via' = 'auto' AND a.created_at >= ? AND a.created_at < ? ORDER BY a.created_at`, [start, end]));
   const kinds = [...new Set(rows.map((r) => FIX_WORDS[r.field] || String(r.field).replace(/_/g, ' ')))];
   return rows.length && `Fixed ${plural(rows.length, 'record')} (${kinds.join(', ')}): ${names(rows.map((r) => nameOf(r)))}.`;
 }
 
-// The job claims a promise before it emails and drops the claim when the email did not go out.
+// The job's own email carries the promise's id in its key. Its claim on the promise is no proof: it stays after a failed send.
 async function promisesKept(conn, { start, end }) {
   const rows = rowsOf(await conn.raw(`
     SELECT cc.kind, c.first_name, c.last_name FROM audit_log a
-    JOIN call_commitments cc ON cc.id = a.resource_id AND cc.status = 'fulfilled'
+    JOIN call_commitments cc ON cc.id = a.resource_id
     JOIN call_log cl ON cl.id = cc.call_log_id LEFT JOIN customers c ON c.id = cl.customer_id
-    WHERE a.action = 'call_promise_auto_fulfill_attempt' AND a.created_at >= ? AND a.created_at < ? ORDER BY a.created_at`, [start, end]));
+    WHERE a.action = 'call_promise_auto_fulfill_attempt' AND a.created_at >= ? AND a.created_at < ?
+      AND EXISTS (SELECT 1 FROM email_messages e WHERE e.recipient_type = 'customer' AND e.recipient_id = cl.customer_id::text
+        AND e.status IN ('sent', 'delivered', 'opened', 'clicked') AND strpos(e.idempotency_key, 'call_promise_' || cc.id) > 0)
+    ORDER BY a.created_at`, [start, end]));
   const what = { send_report: 'report', send_appointment_confirmation: 'visit confirmation' };
   return rows.length && `Emailed what we promised on a call: ${names(rows.map((r) => `${nameOf(r)} (${what[r.kind] || r.kind})`))}.`;
 }
@@ -213,8 +217,7 @@ async function checkUndone(conn, nowDate) {
       AND EXISTS (SELECT 1 FROM activity_log s WHERE s.action = 'review_auto_replied' AND s.metadata->>'reviewId' = a.metadata->>'reviewId'
         AND s.created_at < a.created_at AND s.created_at > a.created_at - ${UNDO_WINDOW})`, [start, end]));
   const fixes = rowsOf(await conn.raw(`
-    SELECT c.first_name, c.last_name FROM audit_log a
-    LEFT JOIN customers c ON c.id::text = COALESCE(CASE WHEN a.metadata->>'scope_type' = 'customer' THEN a.metadata->>'scope_id' END, CASE WHEN a.resource_type = 'customer' THEN a.resource_id::text END)
+    SELECT c.first_name, c.last_name FROM audit_log a ${FIXED_CUSTOMER}
     WHERE a.action = 'data_hygiene.proposal.revert' AND a.created_at >= ? AND a.created_at < ?
       AND EXISTS (SELECT 1 FROM audit_log s WHERE s.action = 'data_hygiene.proposal.apply' AND s.metadata->>'reviewed_via' = 'auto'
         AND s.metadata->>'proposal_id' = a.metadata->>'proposal_id' AND s.created_at > a.created_at - ${UNDO_WINDOW})
@@ -247,7 +250,7 @@ function agentAuditLines(checks) {
   const room = MAX_LINES - 1 - first.length;
   const shown = did.length > room + 1 ? [...did.slice(0, room), `Also: ${did.slice(room).map((l) => l.split(':')[0].toLowerCase()).join('; ')}.`] : did;
   const quiet = acted && !did.length ? ['No agent sent or changed anything on its own yesterday.'] : [];
-  const ran = missed?.allRan && first.length + shown.length + quiet.length < MAX_LINES ? ['Every daily agent ran on time.'] : [];
+  const ran = missed?.missed === 0 && first.length + shown.length + quiet.length < MAX_LINES ? ['Every daily agent ran on time.'] : [];
   return [...first, ...shown, ...quiet, ...ran];
 }
 
