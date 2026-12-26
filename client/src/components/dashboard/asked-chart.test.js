@@ -90,6 +90,21 @@ describe("a comparison", () => {
 });
 
 describe("one number, a table, nothing", () => {
+  it("keeps the format it was given when there is one number column, whatever that is called", () => {
+    expect(one(by([{ city: "Venice", payments: "940.50" }, { city: "Parrish", payments: "120" }], { title: "Payments by city", x: "city", y: ["payments"], yFormat: "currency" })).say).toBe("Venice leads with $940.50");
+  });
+
+  it("says which days a number covers when its title does not, and never twice", () => {
+    const visits = (title, explanation, spec) => one(chart([{ visits: 120 }], { chartType: "kpi", title, x: null, y: ["visits"], yFormat: "count", explanation, ...spec }));
+    expect(visits("Completed visits", "Completed visits in the last 30 days.")).toMatchObject({ say: "Completed visits: 120", note: "Last 30 days" });
+    expect(visits("Completed visits", "Completed visits this month, Oct 1 to today.").note).toBe("This month");
+    expect(visits("Completed visits, last 30 days", "Completed visits in the last 30 days.").note).toBeUndefined();
+    expect(visits("Active customers", "Current live customers.").note).toBeUndefined();
+    const leads = Array.from({ length: 20 }, (_, i) => ({ source: `S${i}`, leads: i }));
+    expect(one(by(leads, { explanation: "Leads in the past 12 months." })).note).toBe("Past 12 months · Top 12 of 20");
+    expect(one(chart(months([10, 30, 20]), { title: "Mosquito revenue", explanation: "Last 12 months." })).note).toBeUndefined();
+  });
+
   it("says the one number", () => {
     expect(one(chart([{ rate: "0.184" }], { chartType: "kpi", title: "Lead conversion, last 90 days", x: null, y: ["rate"], yFormat: "percent" })).say).toBe("Lead conversion, last 90 days: 18.4%");
     expect(one(chart([{ rate: null }], { chartType: "kpi", x: null, y: ["rate"] })).say).toBe("Nothing found");

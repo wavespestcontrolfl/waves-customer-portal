@@ -35,6 +35,17 @@ export function chartName(title, key) {
 // What is measured, without the "by month" and the "last 12 months" the chart itself shows.
 const subject = (title, key) => withoutTime(chartName(title, key)) || columnName(key);
 
+// The days a number covers, from the builder's explanation, when the title does not say. A line shows its own days.
+const SPAN = new RegExp(`\\b(?:(?:last|past|previous|trailing)\\s+(?:\\d+\\s+|\\w+\\s+)?${TIMES}|this\\s+${TIMES}|since\\s+[^.,;]+|(?:year|month|quarter|week) to date|today|yesterday|all time)`, "i");
+function spanOf({ title = "", explanation = "" }) {
+  const span = WINDOW.test(title) ? null : SPAN.exec(explanation);
+  return span ? [span[0].charAt(0).toUpperCase() + span[0].slice(1)] : [];
+}
+const withSpan = (slide, spec) => {
+  const note = [...spanOf(spec), ...(slide.note ? [slide.note] : [])].join(" · ");
+  return slide.line || !note ? slide : { ...slide, note };
+};
+
 // ── Numbers ──
 const fixed = (n, digits) => Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: digits });
 const cents = (n) => (Number.isInteger(n) || Math.abs(n) >= 1000 ? fixed(n, 0) : Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -58,9 +69,10 @@ function shortText(n, format) {
   return `${n < 0 ? "−" : ""}${format === "currency" ? "$" : ""}${fixed(n / size[0], 1)}${size[1]}`;
 }
 
-// One format is given for all the number columns, so a count beside a dollar column would be read as dollars.
+// One format is given for all the number columns, so a count beside a dollar column would be read as dollars. A column on
+// its own has the format it was given, whatever it is called.
 const COUNTED = /(?:^|_)(?:count|visits|customers|leads|jobs|invoices|estimates|reviews|payments|services|callbacks|number|num|qty)$/;
-const formatOf = (key, format) => (COUNTED.test(key) && format !== "count" ? "count" : format);
+const formatOf = (key, format, y) => (y.length > 1 && COUNTED.test(key) ? "count" : format);
 
 // ── Time ──
 const STAMP = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?/;
@@ -175,7 +187,7 @@ function tableSlide(rows, fields, y, { name, format, more }) {
   const columns = readable.length ? readable : fields;
   const cell = (r, key) => {
     if (r[key] == null || r[key] === "") return "—";
-    if (y.includes(key) && known(num(r[key]))) return amountText(r[key], formatOf(key, format));
+    if (y.includes(key) && known(num(r[key]))) return amountText(r[key], formatOf(key, format, y));
     return typeof r[key] === "number" ? amountText(r[key], "number") : labelOf(r[key]);
   };
   const cut = rows.length > MAX_TABLE_ROWS;
@@ -188,12 +200,12 @@ function tableSlide(rows, fields, y, { name, format, more }) {
 
 function seriesSlides(rows, x, y, nameOf, { spec, format, more, today }) {
   const single = y.length === 1;
-  const options = (key, name) => ({ name, format: formatOf(key, format), more, today });
+  const options = (key, name) => ({ name, format: formatOf(key, format, y), more, today });
   const dated = overTime(rows, x);
   if (!dated) return y.map((key) => rowsSlide(rows, x, key, options(key, single ? nameOf(key) : columnName(key))));
   const unit = unitOf(dated.map(({ date }) => date), spec, x);
   // Two of the same kind share a chart; anything else gets a tab each.
-  const pair = y.length === 2 && formatOf(y[0], format) === formatOf(y[1], format) && dated.every(({ r }) => known(num(r[y[0]])));
+  const pair = y.length === 2 && formatOf(y[0], format, y) === formatOf(y[1], format, y) && dated.every(({ r }) => known(num(r[y[0]])));
   if (pair) return [lineSlide(dated, unit, y[0], { ...options(y[0], columnName(y[0])), soft: y[1] })];
   return y.map((key) => {
     const name = single ? nameOf(key, true) : columnName(key);
@@ -220,10 +232,10 @@ export function chartSlides({ spec: given, rows, fields, more = false }, today =
   const cols = fields?.length ? fields : Object.keys(rows[0]);
   const { x, y } = columnsOf(spec, cols);
   const name = chartName(title, y[0]);
-  if (chartType === "table") return [tableSlide(rows, cols, y, { name, format, more })];
+  if (chartType === "table") return [withSpan(tableSlide(rows, cols, y, { name, format, more }), spec)];
   if (!rows.some((r) => y.some((key) => known(num(r[key]))))) return [{ name, say: NOTHING }];
-  if (chartType === "kpi" || cols.length === 1) return [{ name, say: `${name}: ${amountText(rows[0][y[0]], format)}` }];
-  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { spec, format, more, today });
+  if (chartType === "kpi" || cols.length === 1) return [withSpan({ name, say: `${name}: ${amountText(rows[0][y[0]], format)}` }, spec)];
+  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { spec, format, more, today }).map((slide) => withSpan(slide, spec));
 }
 
 // Whether a chart's headline already says what is measured, so its name need not stand over it.
