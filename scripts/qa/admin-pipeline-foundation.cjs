@@ -104,6 +104,8 @@ function bodyFor(url, method) {
   if (p === "/api/admin/dispatch/technicians") return { technicians: [] };
   if (p === "/api/admin/services") return { services: [] };
   if (p === "/api/admin/schedule") return { services: [] };
+  if (p === "/api/admin/communications/log") return { messages: [], total: 0 };
+  if (p === "/api/admin/communications/blocked-numbers") return { numbers: [] };
   if (p === "/api/admin/estimates/source-performance")
     return { drafted: 0, resolved: 0, sources: [] };
   if (method === "GET" && p === `/api/admin/estimates/${estimate.id}/follow-up-draft`)
