@@ -80,7 +80,7 @@ import ProgramGuideAction from '../components/portal/ProgramGuideAction';
 import { PortalHeading } from '../components/portal/PortalHeading';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
-import { CalendarKey, PlanFacts, planServicesLine } from '../components/portal/PlanParts';
+import { CALENDAR_STATUS, CalendarDot, CalendarKey, PlanFacts, calendarState, planServicesLine } from '../components/portal/PlanParts';
 import { WeedTreatments } from '../components/portal/WeedTreatments';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
 import { scrollBehavior } from '../lib/scrollMotion';
@@ -13203,7 +13203,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section data-glass="card" style={{ ...card, padding: 20 }}>
             <PortalHeading>{currentYear} visits</PortalHeading>
-            <CalendarKey colors={{ done: B.green, booked: B.wavesBlue, overdue: B.orange }} />
+            <CalendarKey />
             <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
               {displayedServices.map((svc) => {
                 const scheduleMonths = getScheduledMonthsForService(svc.id);
@@ -13226,10 +13226,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                         const isScheduled = hasActualEvent || scheduleMonths.includes(mi);
                         const isCompleted = completedMonths.has(mi);
                         const isCurrentMonth = mi === currentMonth;
-                        const isOverdue = isScheduled && !isCompleted && mi < currentMonth;
-                        const fill = isCompleted ? B.green : isOverdue ? B.orange : isScheduled ? B.wavesBlue : 'transparent';
-                        const border = isScheduled ? 'rgba(255,255,255,0.55)' : 'rgba(4,57,94,0.14)';
-                        const statusLabel = isCompleted ? 'Completed' : isOverdue ? 'Pending or missed' : isCurrentMonth && isScheduled ? 'This month' : isScheduled ? 'Scheduled' : 'No service';
+                        const state = calendarState({ isCompleted, hasActualEvent, isScheduled, isPast: mi < currentMonth });
+                        const statusLabel = CALENDAR_STATUS[state];
                         const detail = isScheduled ? getCalendarDetail(svc, mi, statusLabel) : null;
                         const tooltipKey = `${svc.id}-${mi}`;
                         const isHovered = isScheduled && hoveredCalendarItem === tooltipKey;
@@ -13256,14 +13254,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                                 cursor: isScheduled ? 'pointer' : 'default',
                               }}
                             >
-                              <span aria-hidden="true" style={{
-                                display: 'block',
-                                boxSizing: 'border-box',
-                                width: 15,
-                                height: 15,
-                                borderRadius: 999,
-                                background: fill,
-                                border: `1.5px solid ${border}`,
+                              <CalendarDot state={state} size={15} style={{
                                 boxShadow: isScheduled
                                   ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 2px 6px rgba(4,57,94,0.22)${isCurrentMonth ? `, 0 0 0 3px ${B.wavesBlue}2E` : ''}`
                                   : 'none',

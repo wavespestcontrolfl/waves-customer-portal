@@ -22,6 +22,7 @@ vi.mock('../utils/api', () => {
 });
 
 import api from '../utils/api';
+import { calendarState } from '../components/portal/PlanParts';
 import { ScheduleTab, ServiceTracker, DashboardTab, MyPlanTab, ReferTab } from './PortalPage';
 
 const customer = {
@@ -82,6 +83,24 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
     // pest_control keeps its quarterly 4-month fallback; lawn_care and tree_shrub
     // show only real scheduled/completed months.
     expect(screen.getAllByText('0/4 applications')).toHaveLength(1);
+  });
+});
+
+describe('My Plan calendar', () => {
+  it('calls a month with no appointment expected, never booked or overdue', async () => {
+    render(<MyPlanTab customer={{ ...customer, tier: 'Bronze' }} />);
+    const months = await screen.findAllByRole('button', { name: /Pest Control.* on .*Scheduling soon/ });
+    expect(months.length).toBeGreaterThan(0);
+    months.forEach((month) => {
+      fireEvent.focus(month);
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Status: Expected');
+    });
+  });
+
+  it('calls a real appointment overdue only when its month is past', () => {
+    const month = { isCompleted: false, hasActualEvent: true, isScheduled: true };
+    expect(calendarState({ ...month, isPast: false })).toBe('booked');
+    expect(calendarState({ ...month, isPast: true })).toBe('overdue');
   });
 });
 
