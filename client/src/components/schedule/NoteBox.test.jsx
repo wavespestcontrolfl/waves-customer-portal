@@ -11,6 +11,7 @@ vi.mock('../../utils/ibImages', () => ({
   MAX_ATTACHMENTS: 4,
   filesToImageParts: vi.fn(async (files) => ({ parts: [...files].map(({ name }) => ({ data: `data-${name}`, name, previewUrl: `blob:${name}` })), failed: [], skipped: 0 })),
 }));
+import { filesToImageParts } from '../../utils/ibImages';
 import { adminFetch } from '../../utils/admin-fetch';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import NoteBox, { useNotePhotos } from './NoteBox';
@@ -18,8 +19,8 @@ import NoteBox, { useNotePhotos } from './NoteBox';
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 let photos;
-function Form() {
-  photos = useNotePhotos();
+function Form({ customer = { id: 'c1' } }) {
+  photos = useNotePhotos(customer);
   const [note, setNote] = React.useState('Side gate.');
   return (
     <>
@@ -58,6 +59,26 @@ it('saves the pictures still in the form to the home, only once asked', async ()
     ['/admin/customers/c1/home-note/photos', { data: 'data-nest.jpg', expectedCustomerId: 'c1' }],
   ]);
   expect(showScheduleSaveNotice).not.toHaveBeenCalled();
+});
+
+it('never carries a picture over to another customer', async () => {
+  const { container, rerender } = render(<Form />);
+  await pick(container, 'gate.jpg');
+  rerender(<Form customer={{ id: 'c2' }} />);
+  expect(screen.queryByAltText('gate.jpg')).toBeNull();
+  await act(() => photos.save('c2'));
+  expect(adminFetch).not.toHaveBeenCalled();
+});
+
+it('waits for a picture still being read when the visit is booked', async () => {
+  let ready;
+  filesToImageParts.mockImplementationOnce(() => new Promise((resolve) => { ready = resolve; }));
+  const { container } = render(<Form />);
+  fireEvent.change([...container.querySelectorAll('input[type=file]')].at(-1), { target: { files: [new File(['x'], 'nest.jpg', { type: 'image/jpeg' })] } });
+  const saving = photos.save('c1');
+  await waitFor(() => expect(ready).toBeTruthy());
+  await act(async () => { ready({ parts: [{ data: 'nest', name: 'nest.jpg', previewUrl: 'blob:n' }], failed: [], skipped: 0 }); await saving; });
+  expect(adminFetch).toHaveBeenCalledTimes(1);
 });
 
 it('says which picture was not saved and still saves the rest', async () => {

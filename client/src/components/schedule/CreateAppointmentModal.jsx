@@ -2759,7 +2759,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Notes & Confirm state
   const [customerNotes, setCustomerNotes] = useState('');
-  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const notePhotos = useNotePhotos(); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
+  const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const notePhotos = useNotePhotos(selectedCustomer); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
   const [sendSms, setSendSms] = useState(true);
   // Secure-card / Auto Pay setup text — OFF by default (owner call): the
   // office opts in per booking; server-side policy (payer exemption,
@@ -7507,7 +7507,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
           )}
           <NoteBox id="new-appt-customer-notes" label="Customer notes" value={customerNotes} onChange={setCustomerNotes} labelStyle={labelStyle} style={inputStyle} disabled={saving} />
-          <NoteBox id="new-appt-internal-notes" label="Internal notes" value={internalNotes} onChange={setInternalNotes} photos={notePhotos} noHome={newCallerBookMode} labelStyle={labelStyle} style={inputStyle} disabled={saving} />
+          <NoteBox id="new-appt-internal-notes" label="Internal notes" value={internalNotes} onChange={setInternalNotes} photos={notePhotos} noHome={!selectedCustomer} labelStyle={labelStyle} style={inputStyle} disabled={saving} />
           <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
