@@ -244,3 +244,14 @@ test('a condo keeps the flat pest time: its living area is not a building the te
   expect(labor(2400)).toBe(17.5);
   expect(extractEstimateSizing({ inputs: { homeSqFt: 1200, stories: 1, propertyType: 'Condo Ground' } }).groundSqFt).toBeUndefined();
 });
+
+test('a tree and shrub visit takes the access its quote was priced with, and no price reads the visit minutes', () => {
+  const { extractEstimateSizing: sizing } = require('../services/property-sizing-sync');
+  const quote = (access) => ({ homeSqFt: 2000, lotSqFt: 8000, services: { treeShrub: { treeCount: 2, ...(access ? { access } : {}) } } });
+  expect(sizing({ engineResult: generateEstimate(quote('difficult')) }).shrubAccessMinutes).toBe(15);
+  expect(sizing({ engineInputs: quote('moderate') }).shrubAccessMinutes).toBe(8);
+  expect(sizing({ inputs: { bedArea: 1500 }, engineRequest: { options: { treeShrubAccess: 'moderate' } } })).toMatchObject({ bedSqFt: 1500, shrubAccessMinutes: 8 });
+  expect(sizing({ engineResult: generateEstimate(quote()) })?.shrubAccessMinutes).toBeUndefined(); // easy adds nothing
+  const line = generateEstimate(quote('moderate')).lineItems.find((row) => row.service === 'tree_shrub');
+  expect(line.onSiteMin).toBeGreaterThanOrEqual(25); // the quote's own formula: one pass, no second application
+});

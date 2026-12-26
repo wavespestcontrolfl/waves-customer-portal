@@ -4,7 +4,7 @@
  * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
  *
  * Copies saved estimate property measurements (homeSqFt, groundSqFt, turfSqFt, bedSqFt,
- * atticSqFt, mosquitoSqFt, palmCount, treeCount, baitStations) into the JSONB column
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount, shrubAccessMinutes, baitStations) into the JSONB column
  * `customer_properties.service_area_measurements.estimateSizing` keyed by
  * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
  * reviewed `areas`, or `fertilizerMap`.
@@ -30,6 +30,7 @@ const BOUNDS = Object.freeze({
   palmCount: [1, 500],
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
+  shrubAccessMinutes: [1, 60],
   baitStations: [1, 80],
   visitPerimeterFt: [40, 20000],
 });
@@ -110,6 +111,13 @@ function measuredPerimeters(inputs, profiles) {
     ...profiles.filter((source) => source.perimeterSource === 'property_perimeter').map((source) => source.perimeter)];
 }
 
+// The extra minutes for getting around the beds that a tree and shrub quote was priced with.
+function quotedShrubAccessMinutes(data, engineInputs) {
+  const line = [data.result?.lineItems, data.engineResult?.lineItems].flatMap((lines) => lines || []).find((row) => row?.service === 'tree_shrub');
+  const access = line?.access || data.engineRequest?.options?.treeShrubAccess || engineInputs.map((input) => input.services?.treeShrub?.access).find(Boolean);
+  return require('./pricing-engine/constants').TREE_SHRUB.accessMinutes[access];
+}
+
 function quotedBaitStations(data) {
   const [result, engineResult] = [data.result, data.engineResult].map(parseJsonObject);
   const lines = [result.lineItems, engineResult.lineItems, result.recurring?.services].filter(Array.isArray).flat();
@@ -182,6 +190,8 @@ function extractEstimateSizing(estimateData) {
     inp.treeCount, eng.treeCount, draftEng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
   ]);
 
+  setBoundedField(out, 'shrubAccessMinutes', [quotedShrubAccessMinutes(data, [eng, engSingle, draftEng])]);
+
   return Object.keys(out).length ? out : null;
 }
 
@@ -230,6 +240,8 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const treeCount = boundedInt(est.treeCount, BOUNDS.treeCount);
   if (treeCount !== null) out.treeCount = treeCount;
+
+  setBoundedField(out, 'shrubAccessMinutes', [est.shrubAccessMinutes]);
 
   return Object.keys(out).length ? out : null;
 }

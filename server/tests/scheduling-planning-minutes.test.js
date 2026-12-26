@@ -88,8 +88,8 @@ describe('planning minutes table', () => {
     ['Flea Control Service', { notes: 'Visit 2 follow-up spray' }, 30],
     ['Mosquito', {}, 30],
     ['Monthly Mosquito Control Service', {}, 30],
-    ['Tree & Shrub Care', {}, 25],
-    ['Bi-Monthly Tree & Shrub Care Service', {}, 25],
+    ['Tree & Shrub Care', {}, 30],
+    ['Bi-Monthly Tree & Shrub Care Service', {}, 30],
   ])('%s %o plans %i minutes', (name, extra, minutes) => {
     expect(plannedWorkMinutes(row(name, extra))).toBe(minutes);
     expect(workDuration(row(name, extra))).toBe(minutes);
@@ -482,7 +482,7 @@ describe('newVisitMinutes (the visit a customer books online; owner 2026-11-09)'
 
   test('null keeps the caller\'s catalog: a service the table does not name, a long allowance, or the table off', () => {
     expect(newVisitMinutes('Mosquito', 60)).toBe(30);
-    expect(newVisitMinutes('tree_shrub', 60)).toBe(25);
+    expect(newVisitMinutes('tree_shrub', 60)).toBe(30);
     expect(newVisitMinutes('Wildlife Trapping Service', 60)).toBeNull();
     expect(newVisitMinutes('bed_bug', 60)).toBeNull();
     expect(newVisitMinutes('Pest & Lawn', 60)).toBeNull();
