@@ -34,7 +34,6 @@ const SURFACE = {
   body: DOC.muted,
   muted: DOC.supporting,
   calloutBg: CUSTOMER_SURFACE.successBg,
-  calloutBorder: CUSTOMER_SURFACE.successBorder,
   detailBg: '#F9F8F5',
 };
 
@@ -55,7 +54,7 @@ function RateRow({ label, value, sub, big, last }) {
       display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: SP.md,
       padding: `${SP.xs}px 0`, borderBottom: last ? 'none' : `1px solid ${SURFACE.border}`,
     }}>
-      <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{label}</span>
+      <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted }}>{label}</span>
       <span style={{ textAlign: 'right', fontSize: big ? FS.h3 : FS.bodyLg, color: SURFACE.text, fontWeight: big ? FW.bold : FW.semibold }}>
         {value}
         {sub && <span style={{ display: 'block', fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted }}>{sub}</span>}
@@ -149,9 +148,8 @@ function RateReviewNotice({ data }) {
       </p>
 
       <div style={{
-        borderLeft: `4px solid ${SURFACE.calloutBorder}`,
         background: SURFACE.calloutBg,
-        borderRadius: `0 ${RADIUS.input}px ${RADIUS.input}px 0`,
+        borderRadius: RADIUS.input,
         padding: `${SP.md}px ${SP.lg}px`,
         margin: `0 0 ${SP.lg}px`,
         fontSize: FS.bodyLg, lineHeight: LH.body, color: SURFACE.body,
@@ -169,7 +167,7 @@ function RateReviewNotice({ data }) {
         style={{
           display: 'block', textAlign: 'center', textDecoration: 'none',
           background: '#F0A500', color: NAVY, fontWeight: FW.bold, fontSize: FS.bodyLg,
-          borderRadius: 999, padding: '14px 20px', minHeight: 48, boxSizing: 'border-box',
+          borderRadius: 10, padding: '14px 20px', minHeight: 48, boxSizing: 'border-box',
         }}
       >
         Open my portal
@@ -278,7 +276,7 @@ export default function PriceChangeNoticePage() {
                   display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
                   padding: `${SP.xs}px 0`, borderBottom: i < arr.length - 1 ? `1px solid ${SURFACE.border}` : 'none',
                 }}>
-                  <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted }}>
                     {label}
                   </span>
                   <span style={{ fontSize: FS.bodyLg, color: SURFACE.text, fontWeight: FW.semibold }}>
@@ -302,9 +300,8 @@ export default function PriceChangeNoticePage() {
             </p>
 
             <div style={{
-              borderLeft: `4px solid ${SURFACE.calloutBorder}`,
               background: SURFACE.calloutBg,
-              borderRadius: `0 ${RADIUS.input}px ${RADIUS.input}px 0`,
+              borderRadius: RADIUS.input,
               padding: `${SP.md}px ${SP.lg}px`,
               margin: `0 0 ${SP.lg}px`,
               fontSize: FS.bodyLg, lineHeight: LH.body, color: SURFACE.body,

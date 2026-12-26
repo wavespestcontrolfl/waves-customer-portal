@@ -357,9 +357,9 @@ function followUsLine() {
 // one). Company, address, phone, license and the ownership line (owner
 // 2026-10-02), each centered on its own row (owner 2026-07-17), then the app
 // links. appPromo:false leaves the app links out.
-function universalWavesFooterHtml(T, { appPromo = true } = {}) {
+function universalWavesFooterHtml(T, { appPromo = true, ownershipLine = WAVES_OWNERSHIP_LINE } = {}) {
   return `<div class="dm-muted" style="font-family:${T.font};font-size:14px;letter-spacing:0.01em;color:${T.muted};line-height:1.65;text-align:center;">
-            <strong class="dm-ink" style="color:${T.ink};">${WAVES_BUSINESS_NAME}</strong><br/>${WAVES_ADDRESS_LINE}<br/><a href="tel:${WAVES_SUPPORT_PHONE_E164}" style="color:${T.muted};text-decoration:none;">${WAVES_SUPPORT_PHONE_DISPLAY}</a><br/>${WAVES_FL_LICENSE_LINE}<br/>${WAVES_OWNERSHIP_LINE}
+            <strong class="dm-ink" style="color:${T.ink};">${WAVES_BUSINESS_NAME}</strong><br/>${WAVES_ADDRESS_LINE}<br/><a href="tel:${WAVES_SUPPORT_PHONE_E164}" style="color:${T.muted};text-decoration:none;">${WAVES_SUPPORT_PHONE_DISPLAY}</a><br/>${WAVES_FL_LICENSE_LINE}<br/>${ownershipLine}
           </div>${appPromo ? appFooterHtml(T) : ''}`;
 }
 
@@ -368,7 +368,7 @@ function universalWavesFooterHtml(T, { appPromo = true } = {}) {
 // pages follow the glass rule (docs/design/DECISIONS.md 2026-07-17)
 // regardless of the email chrome gate.
 function glassUniversalFooterHtml() {
-  return universalWavesFooterHtml(GLASS_THEME);
+  return universalWavesFooterHtml(GLASS_THEME, { ownershipLine: 'Locally owned' });
 }
 
 // Trailing filler after the preheader text: without it, clients that build
