@@ -521,13 +521,44 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
         expect((await row(w.commitment.id)).status).toBe('open');
       }
     });
-    test('the call in later read as spam reopens the promise', async () => {
+    test('the call in later read as spam is found by the periodic scan, and reopens the promise', async () => {
       const w = await world({ kind: 'callback' });
       const back = await inbound(w, { answered_by: 'human' });
       await cc.refreshFulfillment(db, w.call.id);
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
       await db('call_log').where({ id: back.id }).update({ processing_status: 'spam' });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).toContain(w.call.id);
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 1 });
       expect((await row(w.commitment.id)).status).toBe('open');
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
+    });
+    test.each([
+      ['a call in', (w) => inbound(w, { answered_by: 'human' })],
+      ['an email', (w) => staffEmail(w)],
+    ])('%s from or to the first customer stops keeping it once the call is moved to another customer', async (_what, seed) => {
+      const w = await world({ kind: 'callback' });
+      const other = await world({ kind: 'callback' });
+      await seed(w);
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+      await db('call_log').where({ id: w.call.id }).update({ customer_id: other.customerId });
+      expect(await cc.listLapsedEvidenceClosedCallIds(db)).toContain(w.call.id);
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 1 });
+      expect((await row(w.commitment.id)).status).toBe('open');
+    });
+    test('a call that began before the promise is not later contact, though its row was written after it', async () => {
+      const w = await world({ kind: 'callback' });
+      await inbound(w, { answered_by: 'human', duration_seconds: 3 * 60 * 60, created_at: later(30), metadata: JSON.stringify({ source: 'twilio_recording_status_recovered' }) });
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
+    });
+    test('a caller with no customer record: their own number counts, a number two customers share does not', async () => {
+      const alone = await world({ kind: 'callback', customer: false });
+      await inbound(alone, { answered_by: 'human' });
+      expect(await cc.refreshFulfillment(db, alone.call.id)).toMatchObject({ fulfilled: 1 });
+      const shared = await world({ kind: 'callback', customer: false });
+      await inbound(shared, { answered_by: 'human' });
+      const people = await db('customers').insert([1, 2].map((k) => ({ first_name: `Shared${k}`, phone: shared.phone }))).returning('id');
+      made.customerIds.push(...people.map((c) => c.id));
+      expect(await cc.refreshFulfillment(db, shared.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
     });
   });
 

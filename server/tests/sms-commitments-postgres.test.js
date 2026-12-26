@@ -3043,9 +3043,36 @@ postgres('SMS commitments on PostgreSQL', () => {
       const open = await mockPg('call_commitments').first();
       const evidence = await loadSmsFulfillmentEvidence(mockPg, open, message, new Date(after.getTime() + 120000));
       expect(admissibleWitness(evidence.records.find((r) => r.id === short.id), open, evidence.records)).toBe(false);
+      const voicemail = { metadata: { ended_at: new Date(after.getTime() + 90000).toISOString(), conference_path: { hold: { voicemail_at: new Date(after.getTime() + 20000).toISOString() } } } };
+      await callIn(after, { duration_seconds: 90, ...voicemail });
+      await callIn(after, { duration_seconds: 90, processing_status: 'spam' });
+      expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 0 });
       const call = await callIn(after, { duration_seconds: 90 });
       expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
       expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
+    });
+
+    test('a promise Waves texted to call back is kept by an email a person sent, never by one the lead agent sent itself', async () => {
+      const after = await callbackAsk({ basis: 'promise' });
+      const saved = [process.env.GATE_EMAIL_OPERATIONAL_ACTIONS, process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE];
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'true';
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE = new Date(after.getTime() - 86400000).toISOString();
+      try {
+        await mockPg('customers').where({ id: message.customer_id }).update({ email: 'texted@example.invalid' });
+        const [sent] = await mockPg('emails').insert({ gmail_id: 'g-sent', gmail_thread_id: 't-sent', from_address: 'office@wavespestcontrol.com',
+          to_address: 'texted@example.invalid', cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), subject: 'Your question',
+          body_text: 'Here is the answer you were waiting for.', received_at: after }).returning('id');
+        const [inbox] = await mockPg('emails').insert({ gmail_id: 'g-in', gmail_thread_id: 't-sent', from_address: 'texted@example.invalid',
+          label_ids: JSON.stringify(['INBOX']), draft_gmail_id: 'auto_sent:g-sent', received_at: new Date(after.getTime() - 60000) }).returning('id');
+        const now = new Date(after.getTime() + 120000);
+        const auto = await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message, now);
+        expect(auto.records.filter((r) => r.type === 'email_reply')).toHaveLength(0);
+        await mockPg('emails').where({ id: inbox.id }).update({ draft_gmail_id: null });
+        expect(await refreshSmsCommitments({ conn: mockPg, now })).toMatchObject({ fulfilled: 1 });
+        expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'email_reply', record_id: sent.id });
+      } finally {
+        ['GATE_EMAIL_OPERATIONAL_ACTIONS', 'GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE'].forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+      }
     });
 
     test('an email ask for a call back reads no calls in', async () => {

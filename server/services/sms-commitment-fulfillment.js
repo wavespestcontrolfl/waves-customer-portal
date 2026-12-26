@@ -2,7 +2,7 @@
 
 const Ajv = require('ajv/dist/2020');
 const MODELS = require('../config/models');
-const { MIN_TALK_SECONDS } = require('./callback-contact-proof');
+const { answeredTalkSql } = require('./callback-contact-proof');
 const { dispatchWithFallback } = require('./llm/call');
 const { scrubSegments } = require('../utils/pan-scrub');
 const { VERSION, stringifySmsEvidence } = require('./sms-operational-extractor');
@@ -507,7 +507,8 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
           // A callback-card attempt (call-commitments.js cardLegSql) gets its
           // customer leg's result from a later webhook (personCallBackFor).
           ...(callIn ? ['direction', 'answered_by', conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
-            OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`)] : []))
+            OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`)] : []),
+          ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql('call_log')}) IS TRUE as answered_talk`)] : []))
         // Last in the chain, after every call_log reference: the sandbox
         // census (voice-relay-sandbox-dry-run.test.js) reads each one forward.
         .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b));
@@ -555,8 +556,11 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // (internal forwards, mixed-recipient sends) must not crowd out an
         // older valid reply, and raw overflow is reported as truncation.
         .orderBy('er.received_at', 'desc').limit(EMAIL_REPLY_RAW_LIMIT + 1)
-        .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.body_text', 'er.body_html', 'er.subject', 'er.received_at');
-      const resolved = await runQueries(conn, candidates.map((row) => async () => ({
+        .select('er.id', ...(textedCallbackPromise(commitment) ? ['er.gmail_id'] : []), 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.body_text', 'er.body_html', 'er.subject', 'er.received_at');
+      // A reply the lead agent sent by itself is no person's: it never closes a texted callback promise.
+      const autoSent = textedCallbackPromise(commitment)
+        ? await require('./admin-alert-contact-witnesses').loadAutoSentGmailIds(conn, candidates.map((row) => row.gmail_thread_id).filter(Boolean)) : new Set();
+      const resolved = await runQueries(conn, candidates.filter((row) => !autoSent.has(String(row.gmail_id))).map((row) => async () => ({
         row, linkedCustomerId: (await emailCustomerLink(conn, row)).customerId,
       })));
       // The same quote/signature strip intake uses: a reply's own words are
@@ -1072,8 +1076,7 @@ function customerWitness(record, commitment, records = []) {
     // (personCallBackFor, the cardLegSql bar), for the model too.
     call: () => {
       if (record.direction === 'inbound') {
-        return callInCounts(commitment) && personAnsweredCallIn(record)
-          && (textCallbackAsk(commitment) || Number(record.duration_seconds) >= MIN_TALK_SECONDS);
+        return callInCounts(commitment) && personAnsweredCallIn(record) && (textCallbackAsk(commitment) || record.answered_talk === true);
       }
       if (record.status !== 'completed') return false;
       if (textCallbackAsk(commitment)) {
@@ -1293,7 +1296,8 @@ function replyFulfillment(evidence, commitment, { eventOnly = false } = {}) {
   // closed only by a TEXT a person wrote after it (owner 2026-10-01: a
   // promise the office then resolved by text, and the customer thumbed-up,
   // still rang the bell); calls and emails stay with the model for a promise,
-  // which judges whether they delivered it.
+  // which judges whether they delivered it, except a texted callback promise
+  // (textedCallbackPromise): talking to them, or a person's email, keeps it.
   const ask = customerAsk(commitment);
   // A customer's text asking for a call back is closed once a person spoke
   // with them by phone after it (owner 2026-10-03): they phoned in and a

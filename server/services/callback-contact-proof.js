@@ -5,20 +5,33 @@
  * call the AI answered and a pickup under a minute ("can I call you back?") keep nothing.
  */
 const MIN_TALK_SECONDS = 60;
+const CALLED_IN_BASIS = 'callback_customer_called_in_and_talked';
+const EMAILED_BASIS = 'callback_answered_by_person_email';
+const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
 
-/** The first call in, after `after`, on which a person at Waves talked with this caller. */
-async function answeredCallIn(conn, { after, phone, customerId }, { phoneWhere, settled }) {
+/**
+ * SQL: call_log row `t` is a call in on which a person at Waves talked with the caller, and its processing has settled
+ * as not spam. A call held and sent to voicemail does not count: how long a person talked is not on the row.
+ */
+const answeredTalkSql = (t) => `(${t}.direction = 'inbound' AND ${t}.status = 'completed' AND ${t}.answered_by = 'human'
+  AND ${t}.duration_seconds >= ${MIN_TALK_SECONDS}
+  AND COALESCE(${t}.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'
+  AND ${t}.metadata #>> '{conference_path,hold,voicemail_at}' IS NULL
+  AND ${require('./call-commitments').settledNonSpamCallbackSql(t)})`;
+
+/** The first such call from this caller that STARTED after `after` (a row can be inserted after the call ended). */
+async function answeredCallIn(conn, { after, phone, customerId }, phoneWhere) {
   if (!phone) return null;
-  const row = await conn('call_log').where({ direction: 'inbound', status: 'completed', answered_by: 'human' })
-    .where('created_at', '>', after).where('duration_seconds', '>=', MIN_TALK_SECONDS)
-    .whereRaw("COALESCE(ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'")
-    // Put on hold and sent to voicemail: how long a person talked is not on the row.
-    .whereRaw("metadata #>> '{conference_path,hold,voicemail_at}' IS NULL")
-    .modify(settled)
+  // With no customer on the call only the number says who it was, so it must belong to one person.
+  if (!customerId && await require('./call-promise-phone-evidence').sharedPhoneReason(conn, { direction: 'inbound', from_phone: phone })) return null;
+  const started = require('./sms-pending-conversations').callStartedAtSql();
+  const row = await require('./voice-agent/relay-protocol').whereNotSandboxCall(conn('call_log'))
+    .whereRaw(answeredTalkSql('call_log'))
+    .where('created_at', '>', after).whereRaw(`${started} > ?`, [after])
     .modify((b) => { phoneWhere(b, 'from_phone', phone); if (customerId) b.where('customer_id', customerId); })
-    .orderBy('created_at', 'asc').first('id', 'created_at');
-  return row ? { kind: 'inbound_call', record_type: 'call_log', record_id: row.id, matched_at: row.created_at,
-    strength: 'direct', basis: 'callback_customer_called_in_and_talked' } : null;
+    .orderBy('created_at', 'asc').first('id', conn.raw(`${started} as started_at`));
+  return row ? { kind: 'inbound_call', record_type: 'call_log', record_id: row.id, matched_at: row.started_at,
+    strength: 'direct', basis: CALLED_IN_BASIS, judged_customer_id: customerId } : null;
 }
 
 /** An email a person sent this customer after `after` (never an automatic one). */
@@ -28,9 +41,27 @@ async function personEmail(conn, { after, customerId }) {
   const found = await require('./admin-alert-contact-witnesses')
     .personEmailsAfter(conn, [{ id: 'callback', customerId: String(customerId), anchor: new Date(after) }], emailIds);
   return found.has('callback') ? { kind: 'email_sent', record_type: 'email', record_id: emailIds.get('callback'), matched_at: found.get('callback'),
-    strength: 'direct', basis: 'callback_answered_by_person_email' } : null;
+    strength: 'direct', basis: EMAILED_BASIS, judged_customer_id: customerId } : null;
 }
 
-const contactKeepingCallback = async (conn, evidence, helpers) => (await answeredCallIn(conn, evidence, helpers)) || personEmail(conn, evidence);
+const contactKeepingCallback = async (conn, evidence, phoneWhere) => (await answeredCallIn(conn, evidence, phoneWhere)) || personEmail(conn, evidence);
 
-module.exports = { contactKeepingCallback, MIN_TALK_SECONDS };
+/**
+ * Calls whose callback promise was closed since `since` on one of these proofs that may no longer hold: the promise's
+ * call now has another customer, or the call in is gone, belongs to someone else, or no longer reads as a talk.
+ */
+async function lapsedContactCloses(conn, since) {
+  const { rows } = await conn.raw(
+    `SELECT DISTINCT cc.call_log_id FROM call_commitments cc
+       JOIN call_log cl ON cl.id = cc.call_log_id
+       LEFT JOIN call_log ev ON ev.id = (CASE WHEN cc.fulfillment ->> 'basis' = '${CALLED_IN_BASIS}' THEN (cc.fulfillment ->> 'record_id')::uuid END)
+      WHERE cc.kind = 'callback' AND cc.status = 'fulfilled' AND cc.updated_at > ?
+        AND cc.fulfillment ->> 'basis' IN (${CONTACT_BASES.map((b) => `'${b}'`).join(', ')})
+        AND ((cc.fulfillment ->> 'judged_customer_id') IS DISTINCT FROM cl.customer_id::text
+          OR (cc.fulfillment ->> 'basis' = '${CALLED_IN_BASIS}'
+            AND (ev.id IS NULL OR ${answeredTalkSql('ev')} IS NOT TRUE
+              OR (cl.customer_id IS NOT NULL AND ev.customer_id IS DISTINCT FROM cl.customer_id))))`, [since]);
+  return rows.map((r) => r.call_log_id);
+}
+
+module.exports = { contactKeepingCallback, lapsedContactCloses, answeredTalkSql, CONTACT_BASES };
