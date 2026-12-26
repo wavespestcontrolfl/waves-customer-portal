@@ -24,7 +24,7 @@ final class NativeBridge {
         "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
-        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen", "glassesAllowNotes", "glassesSetPass",
+        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen", "glassesAllowNotes", "glassesSetPass", "glassesAlerts",
         "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
@@ -79,6 +79,7 @@ final class NativeBridge {
                 offered.append("glassesOfflineQueue")
                 offered.append("glassesStopPhotos")
                 offered.append("glassesCommands")
+                offered.append("glassesAlerts")
             }
             Self.dispatch(Self.capabilitiesEvent, ["capabilities": offered], requestId: requestId, to: page)
         case "handoffOpen":
@@ -119,6 +120,10 @@ final class NativeBridge {
         case "glassesSetPass":
             glasses.commands.setPass(body["pass"] as? String)
             reply(["status": "ok", "action": type])
+        case "glassesAlerts":
+            let alert = (body["alert"] as? String).flatMap(GlassesAlert.init(rawValue:)), on = body["on"] as? Bool
+            guard body["alert"] == nil || (alert != nil && on != nil) else { return reply(["status": "failed", "action": type]) }
+            reply(["status": "ok", "action": type, "alerts": glasses.alertChoices(turning: alert, on: on ?? true)])
         case "glassesSpeak":
             let privateOnly = (body["privateOnly"] as? Bool) ?? true
             let ok = glasses.speak((body["text"] as? String) ?? "", privateOnly: privateOnly)

@@ -78,7 +78,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
   const go = (key, label, url) => ({ key, label, run: () => navigate(url) });
   const actions = {
     open: (visit) => visit && go('open', 'Open', appointmentUrl(visit.id, visit.date)),
-    finish: (visit) => visit && visit.status !== 'completed' && go('finish', 'Finish', finishVisitUrl(visit.id, visit.date)),
+    finish: (visit, minutes = null) => visit && visit.status !== 'completed' && go('finish', 'Finish', finishVisitUrl(visit.id, visit.date, minutes)),
     closeOut: (visit, minutes) => visit && go('close-out', 'Close out', finishVisitUrl(visit.id, visit.date, minutes)),
     messages: () => go('messages', 'Messages', '/admin/communications'),
     scoreboard: () => go('scoreboard', 'Scoreboard', '/admin/dispatch?tab=scoreboard'),

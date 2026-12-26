@@ -659,6 +659,7 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
       ['a commercial program, raw by name', raw({ name: 'Commercial Mosquito', visits: 9 }), TANK],
       ['a commercial program, raw by key', raw({ service: 'commercial_mosquito', name: 'Mosquito', visits: 9 }), TANK],
       ['misting system service', raw({ service: 'mosquito_misting_service', name: 'Mosquito misting service', visits: 12 }), TANK],
+      ['a one-time package, raw', raw({ service: 'one_time_mosquito', name: 'Mosquito', visits: 9 }), TANK],
       ['a one-time spray', { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } }, TANK],
     ])('%s', async (_label, result, lists) => {
       expect(await listsFor(result)).toEqual(lists);

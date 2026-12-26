@@ -135,26 +135,21 @@ describe('admin banking routes', () => {
     });
   });
 
-  test('a failed cash-flow read is a 500 the page shows as unavailable, never a zero report', async () => {
-    StripeBanking.getCashFlow.mockRejectedValue(new Error('select ... - relation "stripe_payouts" does not exist'));
+  test('a failed read of the charts is a 500, never a zero report', async () => {
+    StripeBanking.getCashFlow.mockRejectedValue(new Error('the read failed'));
 
     await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/banking/cash-flow?start_date=2026-07-01&end_date=2026-07-31&period=daily`, {
-        headers: { Authorization: 'Bearer admin' },
-      });
-      const body = await res.json();
+      const res = await fetch(`${baseUrl}/admin/banking/charts?period=30d`, { headers: { Authorization: 'Bearer admin' } });
       expect(res.status).toBe(500);
-      expect(body).toEqual({ error: 'the cash-flow read failed' });
+      expect(await res.json()).toEqual({ error: 'the read failed' });
     });
   });
 
-  test('a bad cash-flow date is still a 400 with its reason', async () => {
+  test('a time the charts do not have is a 400 with its reason', async () => {
     await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/banking/cash-flow?start_date=07/01/2026`, {
-        headers: { Authorization: 'Bearer admin' },
-      });
+      const res = await fetch(`${baseUrl}/admin/banking/charts?period=decade`, { headers: { Authorization: 'Bearer admin' } });
       expect(res.status).toBe(400);
-      expect((await res.json()).error).toMatch(/start_date/);
+      expect((await res.json()).error).toMatch(/period/);
       expect(StripeBanking.getCashFlow).not.toHaveBeenCalled();
     });
   });
@@ -188,14 +183,11 @@ describe('admin banking routes', () => {
       expect(statsQuery.whereRaw).toHaveBeenCalledWith('DATE(arrival_date) >= ?::date', ['2026-10-01']);
     });
 
-    test('a cash-flow request without dates covers the Eastern month to date', async () => {
-      StripeBanking.getCashFlow.mockResolvedValue({ summary: {}, daily: [] });
+    test('charts without a period cover six Eastern months to date', async () => {
+      StripeBanking.getCashFlow.mockRejectedValue(new Error('only the days asked for matter here'));
 
-      await withServer(async (baseUrl) => {
-        const res = await fetch(`${baseUrl}/admin/banking/cash-flow`, { headers: { Authorization: 'Bearer admin' } });
-        expect(res.status).toBe(200);
-      });
-      expect(StripeBanking.getCashFlow).toHaveBeenCalledWith('2026-10-01', '2026-10-31');
+      await withServer((baseUrl) => fetch(`${baseUrl}/admin/banking/charts`, { headers: { Authorization: 'Bearer admin' } }));
+      expect(StripeBanking.getCashFlow).toHaveBeenCalledWith('2026-05-01', '2026-10-31');
     });
   });
 

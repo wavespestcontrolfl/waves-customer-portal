@@ -169,7 +169,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     </MemoryRouter>,
   );
   async function addService(query, name) {
-    if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+    if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service'), { target: { value: query } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
   }

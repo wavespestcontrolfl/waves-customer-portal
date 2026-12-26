@@ -208,8 +208,8 @@ async function executeSetPreferences({ customerId, caseRow, params }) {
   await timelineNote(customerId, 'Service preferences updated from the cancel flow',
     `Case ${caseRow.id}. Preferred day: ${preferredDay || '—'}; time: ${preferredTime || '—'}.`);
   const dayLabel = preferredDay ? preferredDay.charAt(0).toUpperCase() + preferredDay.slice(1) : '';
-  const timeLabels = { early_morning: '8-10 AM', morning: '9-11 AM', midday: '11 AM-1 PM', afternoon: '1-5 PM' };
-  return { effects: [`Your visits will be scheduled ${[dayLabel ? `on ${dayLabel}s` : '', preferredTime ? timeLabels[preferredTime] : ''].filter(Boolean).join(', ')} from now on. Reply to any reminder if a date does not work.`] };
+  const timeLabels = { early_morning: 'in the morning', morning: 'in the morning', midday: 'between 11 AM and 5 PM', afternoon: 'in the afternoon' };
+  return { effects: [`Your visits will be scheduled ${[dayLabel ? `on ${dayLabel}s` : '', preferredTime ? timeLabels[preferredTime] : ''].filter(Boolean).join(' ')} from now on. Reply to any reminder if a date does not work.`] };
 }
 
 /* ------------------------------------------------------------------ */

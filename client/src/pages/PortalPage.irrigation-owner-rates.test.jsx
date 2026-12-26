@@ -59,7 +59,8 @@ describe('portal derived irrigation line follows the server rate table', () => {
     });
 
     const { unmount } = render(<PropertyTab customer={lawnCustomer} />);
-    const inchesInput = await screen.findByRole('spinbutton', { name: 'Weekly irrigation inches' });
+    fireEvent.click(await screen.findByRole('button', { name: 'I know my weekly inches' }));
+    const inchesInput = screen.getByRole('spinbutton', { name: 'Weekly irrigation inches' });
     const minutesInput = screen.getByRole('spinbutton', { name: /Total minutes each zone runs/ });
 
     expect(inchesInput).toHaveAttribute('step', '0.01');
@@ -99,9 +100,9 @@ describe('water source (phase 2 of "water you saved")', () => {
   it('shows the three answers under Irrigation, the saved one pressed, and the summary names it', async () => {
     api.getPropertyPreferences.mockResolvedValue({ preferences: { ...SPRAY_PREFS, irrigationWaterSource: 'well' }, hasLawnCare: true });
     render(<PropertyTab customer={lawnCustomer} />);
-    const well = await screen.findByRole('button', { name: 'Private well' });
+    const well = await screen.findByRole('button', { name: 'Well' });
     expect(well).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'County water' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'County' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Reclaimed' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText(/well water/)).toBeInTheDocument();
   });
@@ -326,7 +327,7 @@ describe('sprinkler timer on file (step 1 of sprinkler timer connect)', () => {
   ])('a customer with %s: the card shows = %s', async (_case, shown, flags, customerFields) => {
     api.getPropertyPreferences.mockResolvedValue({ preferences: { ...SPRAY_PREFS }, ...flags });
     render(<PropertyTab customer={{ ...lawnCustomer, tier: 'Bronze', ...customerFields }} />);
-    await screen.findByText('Controller location');
+    await screen.findByText('Minutes per zone');
     expect(screen.queryByText('Your sprinkler timer') !== null).toBe(shown);
   });
 });

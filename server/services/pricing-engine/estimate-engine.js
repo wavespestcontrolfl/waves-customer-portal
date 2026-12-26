@@ -2856,7 +2856,7 @@ function generateEstimate(rawInput, opts) {
       // Distinct display name: persistence compacts lines to service + name,
       // so without this a lawn-pest row renders as generic one_time_lawn (and
       // a mixed weed + pest quote loses which row is which).
-      lineItems.push({ ...result, name: 'Lawn Pest Knockdown Service' });
+      lineItems.push({ ...result, name: 'One-Time Lawn Pest Control Service' });
     }
   }
 

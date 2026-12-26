@@ -47,9 +47,7 @@ export const PHOTO_ID_TYPES = [
   { value: 'palm', label: 'Palm', icon: 'tree', description: 'Fronds, fruit, trunk, or crown.' },
 ];
 
-// Same options the New Request form offers for "Where on the property" —
-// kept in step with ReportIssueOverlay's locationOptions in PortalPage.jsx
-// (not exported there, so mirrored here; both feed the same server field).
+// Travels with a request started from Photo ID (service_requests.location_on_property).
 export const PHOTO_ID_LOCATION_OPTIONS = [
   { value: 'front_yard', label: 'Front Yard' },
   { value: 'back_yard', label: 'Back Yard' },

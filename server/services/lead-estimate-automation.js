@@ -245,7 +245,8 @@ function mapServiceInterestToEstimateServices(serviceInterest) {
     return { services, supported: false, unsupportedReason: manualScopeReason, review };
   }
 
-  const pestWanted = wants(/\bpest\b|\bants?\b|\bcockroach(?:es)?\b|\broach(?:es)?\b/);
+  // "One-time lawn pest control" is one lawn treatment, not a house pest visit beside it.
+  const pestWanted = wants(/(?<!\bone time lawn )\bpest\b|\bants?\b|\bcockroach(?:es)?\b|\broach(?:es)?\b/);
   if (pestWanted) {
     if (oneTime) {
       services.oneTimePest = {};

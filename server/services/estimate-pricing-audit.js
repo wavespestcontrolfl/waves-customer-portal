@@ -285,7 +285,7 @@ const MOSQUITO_PLAN_LISTS = { 9: 'Mosquito Treatment - Seasonal Plan', 12: 'Mosq
 // list; a one-time, commercial, misting or unrecognized line costs the PolyZone + Tekko Pro tank.
 function mosquitoCogs(program, addOns = {}, plan = {}) {
   const raw = String(program || '').toLowerCase();
-  const planList = /commercial|misting/i.test(plan.identity) ? null : MOSQUITO_PLAN_LISTS[plan.visits];
+  const planList = /commercial|misting|one[-_ ]?time/i.test(plan.identity) ? null : MOSQUITO_PLAN_LISTS[plan.visits];
   const serviceTypes = raw.includes('precision') || raw.includes('scion') || raw.includes('residual')
     ? ['Mosquito Treatment - Precision Barrier', 'Mosquito Treatment - IGR']
     : [planList || SERVICE_MAP.mosquito.serviceTypes].flat();

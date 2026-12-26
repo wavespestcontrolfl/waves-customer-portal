@@ -169,3 +169,29 @@ it('offers treatment today, and says when that did not save', async () => {
   expect(await screen.findByText('The estimate was accepted.')).toBeInTheDocument();
   expect(offer).toBeChecked();
 });
+
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
+it.each([
+  ['a technician, today', {}, false, true],
+  ['the office, which marks it itself', {}, true, false],
+  ['another day', { scheduledDate: '2020-01-02' }, false, false],
+  ['a finished visit', { status: 'completed' }, false, false],
+])('offers No-show to the right person: %s', (_, visit, office, shows) => {
+  render(menu({ ...VISIT, scheduledDate: today(), ...visit }, { office }));
+  expect(Boolean(screen.queryByRole('button', { name: 'No-show' }))).toBe(shows);
+});
+
+it('tells the office about a no-show only when the button is tapped, and says when it did not arrive', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockRejectedValueOnce(new Error('No signal')).mockResolvedValueOnce({ success: true });
+  const visit = { ...VISIT, scheduledDate: today() };
+  const { rerender } = render(menu(visit));
+  tap('No-show');
+  rerender(menu(null));
+  fireEvent.click(await screen.findByRole('button', { name: 'Tell the office' }));
+  expect(await screen.findByText('No signal')).toBeInTheDocument();
+  tap('Tell the office');
+  expect(await screen.findByText(/The office knows/)).toBeInTheDocument();
+  expect(adminFetch.mock.calls).toEqual(Array(2).fill(['/admin/schedule/v1/no-show-report', { method: 'POST' }]));
+});

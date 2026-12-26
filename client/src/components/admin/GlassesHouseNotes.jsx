@@ -10,7 +10,7 @@ import { subscribeGlassesEvents } from '../../native/wavesAdminGlasses';
 function NoteRow({ note, busy, onUndo, onClose, onRetry, onDelete }) {
   return (
     <div className="border-t border-hairline border-zinc-200 py-2 first:border-t-0">
-      <div className="font-semibold">{note.saved ? 'Saved to the home note' : 'Note not saved'}{note.home && `: ${note.home}`}</div>
+      <div className="font-semibold">{note.saved ? 'Saved to the home note' : note.scratch ? 'Note not scratched' : 'Note not saved'}{note.home && `: ${note.home}`}</div>
       {note.words && <p className="mt-1 whitespace-pre-wrap break-words">{note.words}</p>}
       {(note.reason || note.error) && <p role="alert" className="mt-1 text-alert-fg">{note.error || note.reason}</p>}
       <div className="mt-2 flex justify-end gap-2">
@@ -18,7 +18,7 @@ function NoteRow({ note, busy, onUndo, onClose, onRetry, onDelete }) {
           {note.undo && <Button density="comfortable" variant="ghost" disabled={busy} onClick={onUndo}>Undo</Button>}
           <Button density="comfortable" variant="primary" disabled={busy} onClick={onClose}>OK</Button>
         </> : <>
-          <Button density="comfortable" variant="ghost" disabled={busy} onClick={onDelete}>Discard</Button>
+          <Button density="comfortable" variant="ghost" disabled={busy} onClick={onDelete}>{note.scratch ? 'Keep the note' : 'Discard'}</Button>
           <Button density="comfortable" variant="primary" disabled={busy} onClick={onRetry}>Try again</Button>
         </>}
       </div>
@@ -38,9 +38,11 @@ export default function GlassesHouseNotes({ available }) {
   const drop = useCallback((id) => setNotes((prev) => prev.filter((note) => note.id !== id)), []);
   const run = useCallback(async () => {
     if (document.visibilityState === 'hidden') return;
-    const results = await saveHouseNotes();
+    const all = await saveHouseNotes();
+    const scratched = all.map((note) => note.scratched).filter(Boolean);
+    const results = all.filter((note) => !note.scratched);
     // A saved note stays on screen until he taps; the others are listed as they are on the phone now.
-    setNotes((prev) => onlyLatestUndo([...prev.filter((old) => old.saved && !results.some((note) => note.id === old.id)), ...results]));
+    setNotes((prev) => onlyLatestUndo([...prev.filter((old) => old.saved && !scratched.includes(old.id) && !results.some((note) => note.id === old.id)), ...results]));
   }, []);
   useEffect(() => {
     if (!available) return undefined;
@@ -62,7 +64,7 @@ export default function GlassesHouseNotes({ available }) {
   });
   // The phone holds the only copy of these words.
   const remove = (note) => act(async () => {
-    const sure = await confirm('Discard this note? These words are saved nowhere else.', { confirmLabel: 'Discard' });
+    const sure = note.scratch || await confirm('Discard this note? These words are saved nowhere else.', { confirmLabel: 'Discard' });
     if (sure && await deleteHouseNote(note)) drop(note.id);
   });
 

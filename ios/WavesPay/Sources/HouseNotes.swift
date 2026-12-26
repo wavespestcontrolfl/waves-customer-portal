@@ -85,17 +85,28 @@ struct NoteWords {
 final class HouseNotes {
     // "Note, the dog is in the back yard": the first word only says that it is a note.
     private static let noteWord = #"^((house|home) )?note\b[\s,.:;-]*"#
+    // The glasses can hear "Note" as "No". Before one of these words it says nothing, so it goes: "No the dog is in the back
+    // yard". "No dogs in the yard" stays as it is.
+    private static let noForNote = #"^no\b[\s,.:;-]*(?=(the|there|they|he|she|it|his|her|their|a|an)\b)"#
+    static func startsLikeANote(_ words: String) -> Bool { words.range(of: noForNote, options: [.regularExpression, .caseInsensitive]) != nil }
+    // Said alone, right after a note: the last note is thrown away. "Scratch this stop" is a command.
+    static func throwsAway(_ words: String) -> Bool {
+        words.range(of: #"^(no|oh|oops|wait|um|uh)?[\s,.]*(scratch|delete|erase|undo) (that|it|that note|the (last )?note|my last note)[\s.!]*$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     // With commands on, only a plain "Note, ..." is for the open visit. "House note for Jane Doe" and "note for Jane Doe"
     // can be another home: Waves finds it and asks him.
     static func isForTheOpenVisit(_ words: String) -> Bool {
         words.range(of: #"^note\b(?! (?:for|on|about)\b)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
     static func noteText(_ words: String) -> String {
-        let text = words.replacingOccurrences(of: noteWord, with: "", options: [.regularExpression, .caseInsensitive])
+        let text = [noteWord, noForNote].reduce(words) { $0.replacingOccurrences(of: $1, with: "", options: [.regularExpression, .caseInsensitive]) }
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     static let kind = "house_note"
+    // Takes a note out again: its words, and in `note` the id it had in the queue. The page does it, because the page may have
+    // saved the note already (glasses-house-notes.js).
+    static let scratchKind = "house_note_scratch"
     static let maxCharacters = 1000 // The server's limit (home-note.js).
     var firstWordWithin: TimeInterval = 6
     var silenceEnds: TimeInterval = 2.5

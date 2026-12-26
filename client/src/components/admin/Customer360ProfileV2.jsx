@@ -39,6 +39,7 @@ import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { MakerName } from "./BrandLogo";
 import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
+import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -4990,7 +4991,8 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             )}
           </Button>
         )}
-        {/* The call bridge, booking and billing are office work: a technician reads the number and sends messages. */}
+        {/* The call bridge, booking and billing are office work: a technician corrects the phone or email and sends messages. */}
+        {!isAdmin && <CustomerContactEditor key={c.id} customer={c} onSaved={() => onContactDecided()} />}
         {isAdmin && (
           <>
             {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}

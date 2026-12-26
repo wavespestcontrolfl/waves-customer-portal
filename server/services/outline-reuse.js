@@ -11,6 +11,7 @@ const { isReserviceVisit } = require('./reservice-asks');
 const { addressCanNameProperty, unitKey, streetEmbeddedUnitKey, normalizeZip, normStreet } = require('./customer-properties');
 const { dateOnlyString } = require('../utils/date-only');
 const TREATMENT_AREA_SCOPES = require('../../shared/treatment-area-scopes.json');
+const { isLawnPestName } = require('../config/one-time-lawn-names');
 const INTERIOR_SCOPE_SET = new Set((TREATMENT_AREA_SCOPES.interior || []).map((s) => s.toLowerCase()));
 
 const KEY_TO_FAMILY = new Map([
@@ -37,7 +38,7 @@ const FAMILY_MODES = { pest: new Set(['perimeter']), lawn: new Set(['lawn', 'law
 const OUTLINE_QUERY_COLS = ['tzm.*', 'ss.service_type', 'ss.service_key_snapshot', 'ss.is_callback', 'ss.scheduled_date', 'ss.property_id as source_property_id'];
 
 function classifyByLabel(label) {
-  if (PEST_LABEL_RE.test(label)) return 'pest';
+  if (PEST_LABEL_RE.test(label) && !isLawnPestName(label)) return 'pest';
   if (/\blawn\b|\bturf\b/i.test(label) && !TREE_SHRUB_RE.test(label)) return 'lawn';
   return /\bmosquito\b/i.test(label) ? 'mosquito' : null;
 }

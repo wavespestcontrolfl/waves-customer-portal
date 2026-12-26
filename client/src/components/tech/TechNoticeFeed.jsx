@@ -191,7 +191,7 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   return poll;
 }
 
-export default function TechNoticeFeed({ navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, collapsed, onCount }) {
+export default function TechNoticeFeed({ navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, collapsed, onCount, earlierOnPage = true }) {
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
   // When the tech first saw each card (id → ms). A card with no entry has not
@@ -227,7 +227,7 @@ export default function TechNoticeFeed({ navigationBusy = false, techLine = null
 
   const poll = useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive });
   const { actions, callNote, dialogs } = useNoticeActions({ techLine, request, onVisitMoved, onChanged: poll });
-  const tools = { actions, callNote, techLine, request, onReplyState: setReplyState };
+  const tools = { actions, callNote, techLine, request, onReplyState: setReplyState, earlierOnPage };
 
   // One read on mount. After that the shared hook reads every POLL_MS only while
   // the page is visible and online, and once at once when the tech comes back
