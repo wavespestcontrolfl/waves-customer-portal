@@ -130,7 +130,7 @@ postgres('several services booked at one time', () => {
     await Reminders.sendConfirmation(only.id);
     expect(bodies()[0]).toContain('your Waves Quarterly Pest Control Service is booked for ');
     const shown = await page(only);
-    expect(shown.service).toMatchObject({ names: ['Quarterly Pest Control'] });
+    expect(shown.service).not.toHaveProperty('names');
     expect(shown.service.visit).toBeUndefined();
     expect(shown.rescheduleToken).toBe(only.reschedule_token);
   });
@@ -184,7 +184,7 @@ postgres('several services booked at one time', () => {
   ])('%s is not part of the stop', async (_, over) => {
     const s = await stop(THREE.slice(0, 2), (i) => (i ? over() : {}));
     const shown = await page(s.visits[0]);
-    expect(shown.service.names).toEqual(['Quarterly Pest Control']);
+    expect(shown.service).not.toHaveProperty('names');
     expect(shown.rescheduleToken).toBe(s.visits[0].reschedule_token);
     await confirm(s.visits[0], shown);
     expect((await statuses(s))[1]).toBe(s.visits[1].status);

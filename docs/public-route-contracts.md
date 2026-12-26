@@ -8823,8 +8823,9 @@ appointment from any of their links: `service.visit` (`serviceCount`,
 already had) is present for them, and `POST /:token/confirm` confirms all of
 them under the stop lock when the posted `membershipKey` is the live set, else
 409 `CHANGED`. A failed membership read answers `not_available`. Additive
-`service.names`: string[] of service names only, add-ons included, one entry
-for an ordinary visit.
+`service.names`: string[] of service names only, add-ons included, sent only
+when there is more than one. `dayVisits` is left out when the day holds only this
+stop's services.
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,

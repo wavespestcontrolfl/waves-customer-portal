@@ -469,13 +469,13 @@ describe('grouped confirm + calendar guards (codex #3609 r12)', () => {
   });
 
   test('reschedule CTA keeps inactive-account and unreviewed-dispatch guards, and is off when the stop has several services (owner 2026-12-26)', () => {
-    const src = require('fs').readFileSync(require.resolve('../routes/appointment-public'), 'utf8');
-    const tokenExpr = src.slice(src.indexOf('rescheduleToken: ('), src.indexOf('? null : svc.reschedule_token'));
-    expect(tokenExpr).toMatch(/visitInfo\.visit\b/);
-    expect(tokenExpr).not.toMatch(/frozenVisitVerdict/);
+    const { pageRescheduleToken } = appointmentRouter._test;
+    const svc = { customer_active: true, status: 'pending', source_action: null, reschedule_token: 'tok' };
+    expect(pageRescheduleToken(svc, {})).toBe('tok');
+    expect(pageRescheduleToken(svc, { visit: { serviceCount: 2 } })).toBeNull();
     // Cancelled/inactive accounts get no CTA either (codex GH #3671 r8 P2).
-    expect(tokenExpr).toMatch(/svc\.customer_active !== true/);
-    expect(tokenExpr).toMatch(/dispatchOwnedUnreviewed\(svc\)/);
+    expect(pageRescheduleToken({ ...svc, customer_active: false }, {})).toBeNull();
+    expect(pageRescheduleToken({ ...svc, source_action: 'voice_agent' }, {})).toBeNull();
   });
 
   test('calendar eligibility is the SHARED grouped verdict (appointment-ics-eligibility.groupedIcsVerdict — the same one schedule.js advertises links from): a chained stop stays eligible after an earlier member\'s own window ended; ungrouped keeps the row rule; the token row\'s terminal state outranks (codex r24 P2 + uncapped audit)', () => {

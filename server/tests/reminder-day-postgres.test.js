@@ -183,6 +183,9 @@ postgres('one reminder for a customer\'s day', () => {
       expect(mine).toHaveLength(1);
       expect(mine[0].body).toContain(`your Waves Quarterly Pest Control, Monthly Lawn Care and Quarterly Tree & Shrub Care services are ${day === TOMORROW ? 'tomorrow' : ''}`);
       expect(mine[0].body).not.toContain('/reschedule/');
+      // The page names this stop's services already: no second list of the same three.
+      if (dayGate && day === TOMORROW) expect(await list(rows[0])).toHaveLength(3);
+      expect((await atClock(() => dayVisitsField(rows[0], dayKeyOf(rows[0]), rows))).dayVisits).toBeUndefined();
       const mail = sendAppointmentReminderEmail.mock.calls.map(([m]) => m).filter((m) => rows.some((r) => r.id === m.scheduledServiceId));
       mail.forEach((m) => expect(m.serviceLabel).toMatch(/ and Quarterly Tree & Shrub Care services$/));
     }

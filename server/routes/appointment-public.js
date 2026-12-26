@@ -615,13 +615,28 @@ async function memberServiceLabel(m) {
   }
 }
 
-async function stopNames(visits) {
+// Every service of the stop, add-ons included, when there is more than one: the page lists them, one per line.
+async function stopNames(svc, members = [svc]) {
   try {
-    return await require('../services/appointment-reminders').stopServiceNames(visits);
+    const names = await require('../services/appointment-reminders').stopServiceNames(members);
+    return names.length > 1 ? { names } : {};
   } catch {
-    return [];
+    return {};
   }
 }
+
+// Null = no "See open times" on the page, call/text guidance instead:
+// - an unreviewed dispatch-owned booking's reminder arms before office confirm, and the CTA's destination
+//   deterministically refuses it (codex #3429 r3 P2);
+// - an inactive/cancelled account, refused there too (codex GH r8 P2);
+// - several services at this time: the office moves them together (owner 2026-12-26).
+function pageRescheduleToken(svc, visitInfo) {
+  const refused = svc.customer_active !== true || dispatchOwnedUnreviewed(svc) || visitInfo.visit;
+  return refused ? null : svc.reschedule_token;
+}
+
+// Several services now, or when the page loaded: the tap is for all of them, proven under the stop lock.
+const confirmsStop = (svc, info, shown) => !!(svc.visit_id || info.visit || shown?.membershipKey);
 
 async function resolveServiceLabel(svc) {
   try {
@@ -788,7 +803,8 @@ function dayVisitAddress(v, customer) {
   return formatDigestAddress(v, v) || formatDigestAddress(v, customer) || null;
 }
 
-async function dayVisitsField(svc, dayKey) {
+// `stop`: the services at this visit's own time. A day that holds only those lists nothing: the page names them already.
+async function dayVisitsField(svc, dayKey, stop = [svc]) {
   try {
     const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
     if (!listed) return {};
@@ -797,6 +813,8 @@ async function dayVisitsField(svc, dayKey) {
     // confirm must prove the hour shown.
     const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
     const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
+    const lawnPrep = await dayLawnPrep(svc, listed);
+    if (listed.visits.length <= stop.length) return lawnPrep;
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),
@@ -806,7 +824,7 @@ async function dayVisitsField(svc, dayKey) {
         state: dayVisitState(v),
         thisVisit: String(v.id) === String(svc.id),
       }))),
-      ...(await dayLawnPrep(svc, listed)),
+      ...lawnPrep,
     };
   } catch (err) {
     logger.warn(`[appointment-public] day visits suppressed (code=${err?.code || 'none'})`);
@@ -851,8 +869,7 @@ router.get('/:token', async (req, res, next) => {
       // at this stop, so one reminder link covers the grouped visit.
       // (visitInfo is resolved above the payload so rescheduleToken can key
       // off it too.)
-      // `names`: every service of the stop, add-ons included, one per line on the page.
-      service: { type: await resolveServiceLabel(svc), names: await stopNames(visitMembers || [svc]), ...visitInfo },
+      service: { type: await resolveServiceLabel(svc), ...(await stopNames(svc, visitMembers)), ...visitInfo },
       // A held visit shows no date or window: the old ones would read as booked.
       appointment: state === 'on_hold' ? { date: null } : {
         date: apptDateStr(svc.scheduled_date),
@@ -871,7 +888,7 @@ router.get('/:token', async (req, res, next) => {
       // payload byte-identical to before this lane. Fails soft on any
       // lookup error — never turns a summary read into a 500'd page.
       ...(await prepPhotosField(svc, state, visitUnknown)),
-      ...(await dayVisitsField(svc, req.query.day)),
+      ...(await dayVisitsField(svc, req.query.day, visitMembers)),
     };
     if (state !== 'upcoming') return res.json({ ...base, tech: null, plan: null, weather: null });
 
@@ -929,16 +946,7 @@ router.get('/:token', async (req, res, next) => {
       },
       weather,
       ...(await lawnPrepField(svc, state, visitMembers)),
-      // Mirror the reschedule-link/reschedule-public dispatch-owned guard
-      // (codex #3429 r3 P2): an unreviewed dispatch-owned booking's reminder
-      // now arms before office confirm, and the page must not render a
-      // "See open times" CTA whose destination deterministically refuses.
-      // An inactive/cancelled account also suppresses the token (codex GH
-      // r8 P2): the CTA's destination refuses with account_inactive, so
-      // the page must render call/text guidance instead of a dead link.
-      // Several services at this time: the office moves them together.
-      rescheduleToken: (svc.customer_active !== true || dispatchOwnedUnreviewed(svc) || visitInfo.visit)
-        ? null : svc.reschedule_token,
+      rescheduleToken: pageRescheduleToken(svc, visitInfo),
       // Dead-link guard (C3/C6): the "See open times" CTA's own destination
       // (/reschedule/:token) refuses to MOVE a visit that already starts
       // inside the self-serve move-notice window — the same verdict
@@ -1125,8 +1133,7 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
     // GATE_DAY_ONLY_PROMISE (part C1): a day-only page shows no hour, so the client echoes none. shownSlotFor fills the
     // row's CURRENT start in for that blank echo (the date must still match); every other body is compared as it came.
     const shown = await shownSlotFor(db, svc, req.body, dayOnlyStop(preInfo, preInfo.members));
-    // Several services now, or when the page loaded: the tap is for all of them, proven under the stop lock.
-    const forStop = !!(svc.visit_id || preInfo.visit || shown?.membershipKey);
+    const forStop = confirmsStop(svc, preInfo, shown);
     if (!slotMatchesShown(svc, shown)) {
       return res.status(409).json({
         error: 'This appointment just changed — please refresh.',
@@ -1676,6 +1683,7 @@ router._test = {
   pageState,
   prepPhotosField,
   dayVisitsField,
+  pageRescheduleToken,
   lawnPrepField,
   deriveVisitPrepEligibility,
   reloadEligibleVisitPrepRow,

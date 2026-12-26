@@ -552,9 +552,7 @@ function AppointmentPageInner({ token }) {
 
   const appt = data.appointment || {};
   const serviceLabel = (data.service?.type || 'service').toLowerCase();
-  const names = data.service?.names?.length > 1 ? data.service.names : null;
-  // The day's visits are listed only when the day holds more than this stop's own services.
-  const dayVisits = data.dayVisits?.length > (data.service?.visit?.serviceCount || 1) ? data.dayVisits : null;
+  const names = data.service?.names; // several services at this stop
   // Server-computed in Eastern time — the visit date is an ET calendar day,
   // and the device clock can already disagree with it.
   const isTomorrow = !!data.isTomorrow;
@@ -578,8 +576,8 @@ function AppointmentPageInner({ token }) {
           Your {names ? 'services are' : `${serviceLabel} is`} {isTomorrow ? 'tomorrow' : 'booked'}.
         </h1>
         <ServiceNames names={names} />
-        <DayVisitIntro visits={dayVisits} isTomorrow={isTomorrow} />
-        <ConfirmedLine data={{ ...data, dayVisits }} />
+        <DayVisitIntro visits={data.dayVisits} isTomorrow={isTomorrow} />
+        <ConfirmedLine data={data} />
 
         <div data-glass="soft" style={{
           display: 'flex', alignItems: 'center', gap: 12, marginTop: 16,
@@ -661,7 +659,7 @@ function AppointmentPageInner({ token }) {
         ) : null}
       </Card>
 
-      <DayVisitsCard data={{ ...data, dayVisits }} />
+      <DayVisitsCard data={data} />
 
       {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
           renders nothing — the page is byte-identical to before this lane. */}
@@ -681,7 +679,7 @@ function AppointmentPageInner({ token }) {
           <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, marginBottom: 8 }}>
             Need a different time?
           </div>
-          <MoveNote visits={dayVisits} />
+          <MoveNote visits={data.dayVisits} />
           <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>
