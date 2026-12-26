@@ -149,7 +149,7 @@ function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
       </div>
       {onRun && (
         <Button onClick={onRun} disabled={generating}>
-          {generating ? "Regenerating..." : "Regenerate"}
+          {generating ? "Getting advice..." : "Get advice"}
         </Button>
       )}
     </UiCard>

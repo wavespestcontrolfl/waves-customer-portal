@@ -441,7 +441,7 @@ function useGateList() {
 function GateListError({ error, onRetry }) {
   return (
     <ActionFeedback className="flex flex-wrap items-center justify-between gap-3">
-      <span>Could not load gates: {error}</span>
+      <span>Could not load switches: {error}</span>
       <Button onClick={onRetry}>Retry</Button>
     </ActionFeedback>
   );
@@ -459,7 +459,7 @@ function GateSettingBadge({ gate }) {
   // Stray spaces are shown in quotes: readers that do not trim see another value.
   if (gate.value !== gate.value.trim()) return <Badge tone="alert" dot>{`"${gate.value}"`}</Badge>;
   const off = /^(false|off|0|no)$/i.test(gate.value);
-  return <Badge tone={off ? "neutral" : "strong"} dot>{gate.value}</Badge>;
+  return <Badge tone={off ? "neutral" : "strong"} dot>{{ true: "On", false: "Off" }[gate.value] || gate.value}</Badge>;
 }
 
 // The switch shows the variable as the code reads it (the server applies the
@@ -566,7 +566,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
   return (
     <Dialog open onClose={busy ? undefined : onClose} size="md">
       <DialogHeader>
-        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {request.name}</DialogTitle>
+        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {switchLabel(request.name)}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
         {preview && (
@@ -619,29 +619,44 @@ function GateFlipDialog({ request, onClose, onDone }) {
   );
 }
 
-function filterFeatureGates(gates, query) {
+// Words a stored switch name spells in code or in capitals.
+const SWITCH_WORDS = {
+  sms: "text", ib: "Intelligence Bar", gbp: "Google profile", kb: "knowledge", pnl: "P&L", appt: "appointment",
+  auth: "sign-in", mfa: "two-step sign-in", google: "Google", stripe: "Stripe", twilio: "Twilio", waves: "Waves",
+  facebook: "Facebook", instagram: "Instagram", railway: "Railway",
+};
+const SWITCH_CAPITALS = /^(a2a|ach|aeo|ai|aio|api|crm|cta|dacs|epa|eta|faq|gl|gpt|hoa|id|irs|jev|kpi|llm|lsa|mcp|paf|pdf|ppc|qa|rcs|sds|seo|sla|ui|url|voip|wdo)$/;
+
+// "GATE_LEAD_SMS_REPLY" reads "Lead text reply". The stored name is under Details and still finds the row.
+function switchLabel(name) {
+  const words = name.replace(/^GATE_/, "").toLowerCase().split("_")
+    .map((w) => SWITCH_WORDS[w] || (SWITCH_CAPITALS.test(w) ? w.toUpperCase() : w));
+  const label = words.join(" ");
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+// At rest: every switch that is set, on by default, or was just changed here. Search looks through all of them.
+function filterFeatureGates(gates, query, written) {
   const q = query.trim().toLowerCase();
-  if (!q) return gates;
+  if (!q) return gates.filter((g) => g.set || g.readsOn || g.name in written);
   return gates.filter((g) =>
-    `${g.name || ""} ${g.description || ""}`.toLowerCase().includes(q),
+    `${g.name || ""} ${switchLabel(g.name || "")} ${g.description || ""}`.toLowerCase().includes(q),
   );
 }
 
-// One or two plain sentences, with the full note a tap away. The confirm
-// dialog always shows the full description (GateFlipDialog).
+// One or two plain sentences. The stored name, which Railway needs, and the
+// full note are a tap away. The confirm dialog always shows both (GateFlipDialog).
 function GateDescription({ gate: { name, description, summary } }) {
-  if (!description) return null;
   return (
     <>
-      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
-      {summary && summary !== description && (
-        <details>
-          <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
-            Details
-          </summary>
-          <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>
-        </details>
-      )}
+      {description && <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>}
+      <details>
+        <summary aria-label={`Details for ${switchLabel(name)}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+          Details
+        </summary>
+        <p className="break-all pb-1 text-ui-caption text-ink-secondary u-nums">{name}</p>
+        {summary && summary !== description && <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>}
+      </details>
     </>
   );
 }
@@ -650,7 +665,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
-        <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
+        <div className="break-words font-medium text-ink-primary u-nums">{switchLabel(g.name)}</div>
         <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
@@ -669,7 +684,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
           <Switch
             checked={gateReadsOn(g, written)}
             onChange={(next) => setFlipRequest({ name: g.name, value: next ? "true" : "false" })}
-            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${g.name}`}
+            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${switchLabel(g.name)}`}
           />
         )}
       </div>
@@ -678,23 +693,23 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
 }
 
 function FeatureGatesList({ gates, query, setQuery, flipAvailable, written, setFlipRequest }) {
-  const visibleGates = filterFeatureGates(gates, query);
+  const visibleGates = filterFeatureGates(gates, query, written);
   const hasQuery = query.trim().length > 0;
   return (
     <>
       <SearchInput
         className="mb-3"
-        aria-label="Search feature gates"
+        aria-label="Search switches"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
       {hasQuery && (
         <p className="mb-2 text-ui-caption text-ink-secondary u-nums">
-          Showing {visibleGates.length} of {gates.length} gates.
+          {visibleGates.length} of {gates.length} switches
         </p>
       )}
       {visibleGates.length === 0 ? (
-        <ActionFeedback className="min-h-16">No feature gates match “{query.trim()}”.</ActionFeedback>
+        <ActionFeedback className="min-h-16">{hasQuery ? `No switches match “${query.trim()}”.` : "No switches are set."}</ActionFeedback>
       ) : (
         <div className="divide-y divide-zinc-200">
           {visibleGates.map((g) => (
@@ -735,13 +750,13 @@ function FeatureGatesTab() {
         <CardTitle>Switches</CardTitle>
         {gates && (
           <p className="mt-1 text-ui-body text-ink-secondary u-nums">
-            {`${gates.filter((g) => g.readsOn).length} on, ${gates.filter((g) => !g.set).length} not set`}
+            {`${gates.filter((g) => g.readsOn).length} on. Search finds the ${gates.filter((g) => !g.set && !g.readsOn).length} not set.`}
           </p>
         )}
       </CardHeader>
       <CardBody>
         {error && <GateListError error={error} onRetry={retry} />}
-        {!gates && !error && <ActionFeedback>Loading gates...</ActionFeedback>}
+        {!gates && !error && <ActionFeedback>Loading switches...</ActionFeedback>}
         {gates && (
           <FeatureGatesList
             gates={gates}
@@ -753,10 +768,7 @@ function FeatureGatesTab() {
           />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
-          Shows each feature switch currently set in Railway.
-          {flipAvailable
-            ? " Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."
-            : " To change a switch, update it in Railway Variables; every change restarts the server."}
+          {flipAvailable ? "Every change restarts the portal." : "Change a switch in Railway. Every change restarts the portal."}
         </p>
         {flipRequest && (
         <GateFlipDialog
