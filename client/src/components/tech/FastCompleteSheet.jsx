@@ -88,7 +88,7 @@ import {
   sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, tankOf, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -113,7 +113,7 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import PestProductLines from './PestProductLines';
-import { blankRows, inOneUnit, insideSprayRows } from '../../lib/pest-sheet-rows';
+import { blankRows, inOneUnit, insideSprayRows, pestTankOf } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -3021,11 +3021,11 @@ function ProductsSection({
             if (row.added) return addedEditorFor(row);
             // An add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own.
             if (isChemicalAreaAddOnKey(row.lane)) return null;
-            const tank = tankOf(rows, row);
+            const tank = pestTankOf(rows, row);
             return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
           }}
           // A tank line shows only its gallons, and an added product only its amount: the exact amount and rate are here.
-          more={(row) => (tankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
+          more={(row) => (pestTankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
         />
       )}
       {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}

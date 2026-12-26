@@ -56,9 +56,6 @@ export function plannedAmountText(row) {
   return hasAmount(row) && gallons ? `${gallonsText(gallons)} · ${amountText(row.totalAmount, row.amountUnit)}` : rowAmountText(row);
 }
 
-/** The outside tank a house-mix product is sprayed from, or null. */
-export { pestTankOf as tankOf } from '../../lib/pest-sheet-rows';
-
 /** The gallons buttons for one outside tank. Not answered, the visit still closes on the planned amounts. */
 export function TankGallons({ tank, rows, locked, onScale }) {
   const { row } = pestTankRows(rows, tank)[0];
