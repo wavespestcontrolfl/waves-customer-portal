@@ -14,7 +14,7 @@ const TABLE = Object.freeze([
 const COLUMN = Object.freeze({ seasonal9: 1, monthly12: 2 });
 
 // A lot between two rows is priced on the straight line between them, so no lot size jumps; the ends hold flat.
-function tablePrice(program, lotSqFt) {
+function planTablePrice(program, lotSqFt) {
   const column = COLUMN[program];
   const next = TABLE.findIndex(([lot]) => lotSqFt <= lot);
   if (next === 0) return TABLE[0][column];
@@ -23,10 +23,4 @@ function tablePrice(program, lotSqFt) {
   return from[column] + ((lotSqFt - from[0]) / (to[0] - from[0])) * (to[column] - from[column]);
 }
 
-// `yardFactor` is trees, layout, pool and water; lot size is already in the table. priceMosquito holds the result to the one-time price.
-function planVisitPrice({ program, lotSqFt, yardFactor }) {
-  const cents = Math.round(tablePrice(program, lotSqFt) * Math.round(yardFactor * 100));
-  return Math.round(cents / 100);
-}
-
-module.exports = { TABLE, planVisitPrice };
+module.exports = { TABLE, planTablePrice };

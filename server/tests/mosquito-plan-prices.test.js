@@ -36,6 +36,19 @@ describe('a new quote', () => {
     expect(visits(priceMosquito({ lotSqFt: 1500 }, { tier: 'monthly12' }))).toEqual({ seasonal9: 84, monthly12: 76 });
   });
 
+  test('the line shows the table price and the yard factor it charged, a Settings factor with a fraction included', () => {
+    const { MOSQUITO } = require('../services/pricing-engine/constants');
+    const line = quote(10000, { features: { trees: 'moderate' } });
+    expect([line.tier, line.basePrice, line.pressureMultiplier]).toEqual([line.tier, line.tier === 'monthly12' ? 98 : 106, 1.05]);
+    const kept = MOSQUITO.pressureFactors.trees_moderate;
+    MOSQUITO.pressureFactors.trees_moderate = 0.075;
+    try {
+      expect(visits(quote(20000, { features: { trees: 'moderate' } })).monthly12).toBe(159); // 148 x 1.075 = 159.1
+    } finally {
+      MOSQUITO.pressureFactors.trees_moderate = kept;
+    }
+  });
+
   test('water, trees, layout and pool still add their share, once', () => {
     expect(visits(quote(10000, { features: { nearWater: 'ON_PROPERTY', waterDistance: 'ON_PROPERTY' } }))).toEqual({ seasonal9: 117, monthly12: 108 });
     expect(visits(quote(18000, { features: { trees: 'moderate' } })).monthly12).toBe(137); // 130 x 1.05 = 136.5
@@ -154,9 +167,9 @@ describe('the price answers in the customer app', () => {
     address_line1: '123 Gulf Dr', city: 'Sarasota', state: 'FL', zip: '34236',
   };
   const db = (serviceType, soldEstimate) => (table) => {
-    const rows = { 'scheduled_services as visit': soldEstimate ? [{ estimate_data: soldEstimate }] : [], customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true }] }[table] || [];
+    const rows = { estimates: soldEstimate ? [{ id: 'e1', address: '123 Gulf Dr, Sarasota, FL 34236', estimate_data: soldEstimate }] : [], customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true, source_estimate_id: soldEstimate ? 'e1' : null }] }[table] || [];
     const q = { select: () => rows, limit: () => rows, first: () => rows[0] || null, columnInfo: () => (table === 'scheduled_services' ? { is_recurring: {} } : {}) };
-    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin', 'join', 'orderBy']) q[chained] = () => q;
+    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin', 'whereIn']) q[chained] = () => q;
     return q;
   };
   const ask = async (owned, prompt, live, soldEstimate) => {

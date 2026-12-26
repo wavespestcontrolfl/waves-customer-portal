@@ -115,14 +115,22 @@ function inferRequestedServices(prompt, currentServiceKeys = new Set()) {
 }
 
 
-// The price list a mosquito customer's plan is modeled on: the one its quote was sold from, and the old one with no quote to read
+// This panel prices the customer's PRIMARY address: a plan active only at a secondary property is not read here (codex #3253 r2).
+// Locality-qualified per #3248: city/zip segments keep two same-named streets in different cities from merging (empty ones wildcard).
+function primaryStreetScope(customer) {
+  const street = require('./estimate-property-linkage').normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
+  return street ? { estimateStreet: street, customerPrimaryStreet: street } : null;
+}
+
+// The price list a mosquito customer's plan here is modeled on: the one its quote was sold from, and the old one with no quote to read
 // (owner 2026-12-25: current customers keep their prices).
 async function currentPlanRules(db, customer, currentServiceKeys) {
   if (!currentServiceKeys.includes('mosquito')) return {};
   try {
-    const sold = await db('scheduled_services as visit').join('estimates as quote', 'quote.id', 'visit.source_estimate_id')
-      .where({ 'visit.customer_id': customer.id, 'visit.is_recurring': true }).where('visit.service_type', 'ilike', '%mosquito%')
-      .orderBy('visit.scheduled_date', 'desc').first('quote.estimate_data');
+    const plans = require('./waveguard-existing-services');
+    const rows = await plans.filterRowsToStreet(db, await plans.loadExistingRecurringQualifyingRows(db, customer.id), primaryStreetScope(customer));
+    const quoteId = rows.filter((row) => plans.qualifyingKeysForRow(row).includes('mosquito')).map((row) => row.source_estimate_id).find(Boolean);
+    const sold = quoteId ? await db('estimates').where({ id: quoteId }).first('estimate_data') : null;
     const signal = require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(sold?.estimate_data);
     return { legacyMosquitoPlanPrices: signal.legacyMosquitoPlanPrices ?? true };
   } catch (err) {
@@ -296,13 +304,7 @@ async function loadCurrentServiceKeys(db, customer, { strict = false } = {}) {
     // here. Same stamped → creating-estimate → primary-street resolution as
     // estimate scoping (#3244); an empty primary street keeps the
     // conservative account-wide set.
-    const { normalizedStampedStreet } = require('./estimate-property-linkage');
-    // Locality-qualified per #3248: city/zip segments keep two same-named
-    // streets in different cities from merging (empty segments wildcard).
-    const primaryStreet = normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip);
-    const streetScope = primaryStreet
-      ? { estimateStreet: primaryStreet, customerPrimaryStreet: primaryStreet }
-      : null;
+    const streetScope = primaryStreetScope(customer);
     const mapKey = key => key === 'termite_bait' ? 'termite' : key;
     // Each lookup fails INDEPENDENTLY (codex #3253 r4): a transient failure
     // in the broader ownership query must not discard already-known

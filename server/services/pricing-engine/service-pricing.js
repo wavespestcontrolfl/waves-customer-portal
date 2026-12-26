@@ -5212,12 +5212,14 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
-// Each program's price per visit. Quotes made before the 2026-12-25 prices keep the treatable-area curve; a caller that names no rule
-// (public ranges) follows the live gate.
+// Each program's price per visit is its base times the yard factor. Quotes made before the 2026-12-25 prices keep the treatable-area
+// curve; a caller that names no rule (public ranges) follows the live gate.
 const legacyMosquitoPlanRule = (options) => options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
-function mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor }) {
-  if (legacyMosquitoPlanRule(options)) return (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
-  return (idx) => require('./mosquito-plan-prices').planVisitPrice({ program: MOSQUITO.programs[idx], lotSqFt: lotSqFtUsed, yardFactor });
+function mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, yardFactor }) {
+  if (legacyMosquitoPlanRule(options)) return { base: (idx) => mosquitoBoundedBasePrice(idx, pricingSqFt), factor: pressure };
+  const { planTablePrice } = require('./mosquito-plan-prices');
+  // Lot size is already in the table, so the factor is trees, layout, pool and water alone.
+  return { base: (idx) => planTablePrice(MOSQUITO.programs[idx], lotSqFtUsed), factor: yardFactor };
 }
 
 // At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home. List price against list
@@ -5335,7 +5337,6 @@ function priceMosquito(property, options = {}) {
   if (tierIndex < 0) throw new Error(`Unknown mosquito program: ${tier}`);
   const tierWasForced = !!normalizedRequestedTier && selectedProgram !== recommendedProgram;
   if (tierWasForced) recommendationReasons.push('forced_by_request');
-  const basePrice = mosquitoBoundedBasePrice(tierIndex, pricingSqFt);
 
   // The lot the pricer used: the gross parcel or the treatable area, whichever is larger (an explicit treatable area can stand
   // without a parcel). An unmeasured lot (lotSizeMeasured:false) is not a size: the unverified-area hold below speaks for it.
@@ -5354,7 +5355,8 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let listedPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: Math.min(waterRes.pressure, MOSQUITO.pressureCap) });
+  const basis = mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: Math.min(waterRes.pressure, MOSQUITO.pressureCap) });
+  let listedPerVisit = (idx) => Math.round(basis.base(idx) * basis.factor);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5472,7 +5474,7 @@ function priceMosquito(property, options = {}) {
     ...(addedAcres > 0 ? { mosquitoAddedAcres: Math.round(addedAcres * 1000) / 1000, mosquitoAddedAcreAdder: MOSQUITO_ADDED_ACRE_PER_VISIT } : {}),
     // The lot is the record cap, so the real lot may be larger: staff read MOSQUITO_LOT_AT_RECORD_CAP_TEXT beside the hold.
     ...(lotAtRecordCap ? { mosquitoLotAtRecordCap: true } : {}),
-    basePrice, pressureMultiplier: pressure,
+    basePrice: basis.base(tierIndex), pressureMultiplier: basis.factor,
     pressureBeforeCap,
     perVisit, visits, annual, monthly,
     tiers,
