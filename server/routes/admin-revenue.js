@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { computeMrrBreakdown } = require('../services/mrr-breakdown');
+const { whereLiveCustomer } = require('../services/customer-stages');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('../services/audit-log');
@@ -78,7 +79,7 @@ router.get('/overview', async (req, res, next) => {
     // prepay, internal excluded) — one definition with the dashboard tile and
     // the snapshot (Codex #3669 r3).
     const mrr = await computeMrrBreakdown(db);
-    const custCount = await db('customers').where({ active: true }).whereNull('deleted_at').count('* as count').first();
+    const custCount = await db('customers').modify(whereLiveCustomer).count('* as count').first();
 
     // By service line
     const byLine = serviceLineTotals(services);
