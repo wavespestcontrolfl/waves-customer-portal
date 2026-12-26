@@ -70,6 +70,8 @@ describe("quoteSlides", () => {
     const one = { since: null, people: 1, real: counts({ booked: 1 }), office: counts({ booked: 1 }) };
     expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer", note: "Personal phone calls are not counted" });
     expect(slidesOf({ speed: one }).Speed.rows.map((r) => r.label)).toContain("Booked, no reply on record");
+    const unsure = { since: null, people: 1, real: counts({ unclear: 1 }), office: counts({ unclear: 1 }) };
+    expect(slidesOf({ speed: unsure }).Speed.say).toBe("1 of 1 person may have no answer");
   });
 
   it("names who still waits and for how long", () => {

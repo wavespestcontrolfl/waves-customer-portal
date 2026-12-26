@@ -654,6 +654,18 @@ function answerOf(leads, index) {
   return { askedAt, live: false, minutes: (at - askedAt) / MINUTE_MS, unclear: false, at };
 }
 
+// The lead each call belongs to, Map(call -> { id, line }): the processor's settled stamp first, then the lead its sid
+// started, read from all leads. No entry for a call nobody owns.
+async function callOwners(conn, calls) {
+  const ids = uniq(calls.map((w) => w.stampedTo));
+  const sids = uniq(calls.map((w) => w.sid));
+  if (!ids.length && !sids.length) return new Map();
+  const rows = await conn('leads').whereIn('id', ids).orWhereIn('twilio_call_sid', sids).select('id', 'phone', 'twilio_call_sid');
+  const owners = rows.map((row) => ({ id: String(row.id), sid: row.twilio_call_sid, line: `phone:${usablePhoneKey(row.phone)}` }));
+  const [byId, bySid] = [new Map(owners.map((o) => [o.id, o])), new Map(owners.filter((o) => o.sid).map((o) => [String(o.sid), o]))];
+  return new Map(calls.map((w) => [w, byId.get(w.stampedTo) || bySid.get(w.sid)]).filter(([, owner]) => owner));
+}
+
 /** Each person's first answer. `people` are lists of one person's leads (the columns loadLeadReachById needs), oldest first. */
 async function loadPersonAnswers(people, { conn = db } = {}) {
   const cohort = people.flat();
@@ -661,12 +673,14 @@ async function loadPersonAnswers(people, { conn = db } = {}) {
   const { texts, calls, emails, estimates } = await loadWitnesses(conn, cohort);
   const index = { byKey: new Map(), owned: new Map(), estimates: new Map() };
   const push = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);
-  const ownerOfSid = new Map(cohort.filter((l) => l.twilio_call_sid).map((l) => [String(l.twilio_call_sid), String(l.id)]));
+  const owners = await callOwners(conn, calls);
   for (const w of [...texts, ...calls, ...emails]) {
     if (w.at == null) continue;
-    push(index.byKey, w.key, w);
-    const owner = w.stampedTo || ownerOfSid.get(w.sid);
-    if (owner) push(index.owned, owner, w);
+    const owner = owners.get(w);
+    if (owner) push(index.owned, owner.id, w);
+    // A call that belongs to a lead on another line is that person's, whatever phone it was on. An owner on the same line
+    // may be this person's own other request, so the line still finds it.
+    if (!owner || owner.line === w.key) push(index.byKey, w.key, w);
   }
   for (const e of estimates) push(index.estimates, e.leadId, e);
   return people.map((leads) => answerOf(leads, index));

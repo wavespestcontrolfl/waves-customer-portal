@@ -126,6 +126,29 @@ postgres('Speed to lead against migrated PostgreSQL', () => {
     expect([Math.round(only.minutes), only.leads.length]).toEqual([20, 2]);
   });
 
+  test('a call settled on another person is theirs alone; one settled on their own other request still counts', async () => {
+    const [first, other] = [await ask({ twilio_call_sid: 'CAsynthetic3', lead_type: 'inbound_call' }), await ask({ first_contact_at: after(1) })];
+    const stamped = (lead) => ({ direction: 'inbound', source: null, from_phone: first.phone, to_phone: '+12025550999', twilio_call_sid: 'CAsynthetic3', answered_by: 'human', metadata: JSON.stringify({ lead_id: lead.id, ended_at: after(3).toISOString() }) });
+    await call(first, 2, stamped(other));
+    expect((await buckets()).map((b) => b === 'none')).toEqual([true, false]);
+    // The same call settled on this person's own request, one that left the count as a duplicate.
+    const twin = await ask({ phone: first.phone, status: 'duplicate' });
+    await trx('call_log').where({ twilio_call_sid: 'CAsynthetic3' }).update({ metadata: stamped(twin).metadata });
+    expect((await buckets()).map((b) => b === 'none')).toEqual([false, true]);
+  });
+
+  test('a plan adding its next visit is not a booking: they still wait', async () => {
+    const customer = randomUUID();
+    const parent = randomUUID();
+    await trx('customers').insert({ id: customer, first_name: 'Plan', last_name: 'Fixture', phone: '+12025550778' });
+    const visit = { customer_id: customer, scheduled_date: '2003-07-15', service_type: 'Synthetic', status: 'confirmed' };
+    await trx('scheduled_services').insert({ ...visit, id: parent, created_at: '2003-01-10T15:00:00Z' });
+    await trx('scheduled_services').insert({ ...visit, id: randomUUID(), scheduled_date: '2003-08-15', recurring_parent_id: parent, created_at: after(60) });
+    await ask({ first_name: 'Plan', customer_id: customer });
+    expect(await buckets()).toEqual(['none']);
+    expect((await stillWaiting({ now: NOW })).map(({ name }) => name)).toEqual(['Plan Fixture']);
+  });
+
   test('everyone since the start counts, on both clocks, and nobody from before it', async () => {
     await ask({ first_contact_at: '2003-05-31T15:00:00Z' });
     await ask();

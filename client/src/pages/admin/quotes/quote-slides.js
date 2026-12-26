@@ -74,11 +74,15 @@ function speedRows({ people }, counts) {
     .map(([key, label]) => row(key, label, counts[key], { none: CHART_ALERT, live: CHART_BAR_SOFT }[key], `${counts[key]} (${pct(counts[key], people)}%)`));
 }
 const nobodyYet = ({ since }) => ({ say: since ? `Nobody asked since ${startDay(since)}` : "Nobody asked yet" });
+function speedSays({ people, real: { none, unclear } }) {
+  const of = `of ${people} ${people === 1 ? "person" : "people"}`;
+  if (none) return `${none} ${of} got no answer`;
+  return unclear ? `${unclear} ${of} may have no answer` : "Everyone got an answer";
+}
 function speed({ speed: all, buckets }) {
   if (!all.people) return nobodyYet(all);
   return {
-    say: all.real.none ? `${all.real.none} of ${count(all.people, "person").replace("persons", "people")} got no answer` : "Everyone got an answer",
-    rows: speedRows(all, all.real), whole: all.people,
+    say: speedSays(all), rows: speedRows(all, all.real), whole: all.people,
     note: `${all.since > buckets[0].start ? `Counting from ${startDay(all.since)}. ` : ""}Personal phone calls are not counted`,
   };
 }

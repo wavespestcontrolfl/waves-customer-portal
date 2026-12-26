@@ -68,6 +68,8 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
     try {
       const res = await fetch(`${baseUrl}/admin/leads/analytics/overview`);
       expect(await res.json()).toMatchObject({ medianResponseTime: 30, avgResponseTime: 1020, recentMedianResponseTime: 10 });
+      // Someone who asked months ago and was answered this week counts, so it reads back to the start of the count.
+      expect(mockAnswersBetween.mock.calls.at(-1)[0].toISOString().slice(0, 10)).toBe('2026-07-01');
     } finally {
       await new Promise((r) => server.close(r));
     }

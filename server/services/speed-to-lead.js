@@ -114,12 +114,16 @@ async function stillWaiting({ conn = db, now = new Date() } = {}) {
     }));
 }
 
+// When each customer last booked. A visit of a series is dated by when the series was booked, and a follow-up of another
+// visit is no booking of its own, as in lead-booked-close.js: a plan adding its next visit hides nobody.
 async function lastBooking(conn, unanswered) {
   const ids = [...new Set(unanswered.flatMap((a) => a.leads.map((lead) => lead.customer_id)).filter(Boolean))];
   if (!ids.length) return new Map();
   const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
-  const rows = await conn('scheduled_services').whereIn('customer_id', ids).whereNotIn('status', VISIT_NEVER_RAN_STATUSES)
-    .groupBy('customer_id').select('customer_id').max('created_at as at');
+  const rows = await conn('scheduled_services as ss').leftJoin('scheduled_services as origin', 'origin.id', 'ss.recurring_parent_id')
+    .whereIn('ss.customer_id', ids).whereNotIn('ss.status', VISIT_NEVER_RAN_STATUSES)
+    .whereNull('ss.parent_service_id').whereNull('ss.followup_source_service_id')
+    .groupBy('ss.customer_id').select('ss.customer_id', conn.raw('MAX(COALESCE(origin.created_at, ss.created_at)) as at'));
   return new Map(rows.map((row) => [String(row.customer_id), new Date(row.at).getTime()]));
 }
 

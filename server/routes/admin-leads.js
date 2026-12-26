@@ -301,7 +301,7 @@ const { OPEN_LEAD_STATUSES, scopeToProspects, handledStatusRefusal, unlessHandle
 // Beside it, the answers of the last 7 days, whenever the person asked. No figure when the read fails.
 async function responseTimes(start, end, nowMs) {
   try {
-    const [answers, recent] = await Promise.all([answersBetween(start, end), answersBetween(new Date(nowMs - 60 * 86400000))]);
+    const [answers, recent] = await Promise.all([answersBetween(start, end), answersBetween(SPEED_TO_LEAD_FRESH_START || new Date(nowMs - 365 * 86400000))]);
     const waits = answers.filter((a) => a.at != null && !a.live).map((a) => a.minutes);
     return {
       avgResponseTime: waits.length ? Math.round(waits.reduce((sum, minutes) => sum + minutes, 0) / waits.length) : null,
