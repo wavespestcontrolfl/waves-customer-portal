@@ -49,9 +49,11 @@ const finishedMonths = (now, rows, monthOf, value) => finished(now).map((month) 
 
 async function activeCustomers() {
   const [tile, answer] = [await dashboard('/'), await wavesAi('get_kpi_snapshot')];
+  const list = await require('./intelligence-bar/tools').executeTool('query_customers', { filters: { current_customer: true }, limit: 1 });
   return { screens: {
     Dashboard: tile.kpis.activeCustomers,
     'Waves AI': answer.active_customers,
+    'Waves AI customer list': list.total_matching,
     'Waves AI charts': await aiChart('SELECT COUNT(*) AS n FROM ai_customers WHERE is_live_customer = true'),
   } };
 }
