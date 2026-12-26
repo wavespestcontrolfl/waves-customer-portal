@@ -16,6 +16,7 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
+const { diagnosePhotos } = require('../services/tech-diagnose');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
 // server/services/dictation-upload.js) so a stuck client cannot bill unbounded
@@ -83,6 +84,19 @@ router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
     return res.status(500).json({
       error: 'Could not analyze that photo right now. Try again or text Adam.',
     });
+  }
+});
+
+// POST /api/tech/snap-id/diagnose: one to five photos of one problem, read together. It counts as one read.
+router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
+  try {
+    const { images, line } = req.body || {};
+    const outcome = await diagnosePhotos({ images, line: typeof line === 'string' ? line : '' });
+    if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
+    return res.json({ ok: true, result: outcome.result, meta: outcome.meta });
+  } catch (err) {
+    logger.error(`[tech-snap-id] diagnose failed (${safeErrorCode(err)})`);
+    return res.status(500).json({ error: 'Could not read the photos. Try again.' });
   }
 });
 
