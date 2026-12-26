@@ -155,7 +155,7 @@ describe("the spray check box", () => {
   it("says one problem once, after every product it is about", () => {
     const windy = { verdict: "caution", verdictReason: "12 mph wind at 2 PM. No spraying above 10 mph." };
     show("today", product("Celsius WG", windy), product("Certainty", windy));
-    expect(screen.getByText("Celsius, Certainty")).toBeInTheDocument();
+    expect(screen.getByText("Celsius WG, Certainty")).toBeInTheDocument();
     expect(screen.getAllByText("12 mph wind at 2 PM. No spraying above 10 mph.")).toHaveLength(1);
   });
 
