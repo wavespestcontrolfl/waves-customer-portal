@@ -107,17 +107,19 @@ function annualCostWithProtocolMaterial(track, tier, turfSqft) {
 // areas in July, a quarter reserved as for the other gated insecticides ($0.90 June, $0.45 July). That is the largest clean share that adds NO
 // new below-target cell (5% pushes St. Augustine enhanced 15,000 sq ft under 0.35). Every cell below was already below target; each moves by
 // cents (margin down by at most 0.003).
+// 2026-12-26 (owner: Armada replaces Torque, only where there is large patch): the October whole-lawn fungicide became a spot reserve, a
+// quarter of Armada on the 4,500 sq ft reference lawn ($6.41). Each St. Augustine cell gains at most 0.002 margin; the cells are the same.
 const KNOWN_BELOW_TARGET_EXPOSURE = [
-  { track: 'st_augustine', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 372.21, protocolMaterial: 179.71, margin: 0.3401 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 10000, annual: 648, annualCost: 434.64, protocolMaterial: 224.64, margin: 0.3293 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 12000, annual: 744, annualCost: 497.06, protocolMaterial: 269.56, margin: 0.3319 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 15000, annual: 876, annualCost: 590.7, protocolMaterial: 336.95, margin: 0.3257 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 20000, annual: 1092, annualCost: 746.77, protocolMaterial: 449.27, margin: 0.3161 },
-  { track: 'st_augustine', tier: 'enhanced', turfSqft: 20000, annual: 1572, annualCost: 1038.66, protocolMaterial: 617.91, margin: 0.3393 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 10000, annual: 1188, annualCost: 780.94, protocolMaterial: 411.94, margin: 0.3426 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 12000, annual: 1368, annualCost: 898.33, protocolMaterial: 494.33, margin: 0.3433 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 15000, annual: 1608, annualCost: 1074.41, protocolMaterial: 617.91, margin: 0.3318 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1367.88, protocolMaterial: 823.88, margin: 0.3174 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 371.36, protocolMaterial: 178.86, margin: 0.3416 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 10000, annual: 648, annualCost: 433.57, protocolMaterial: 223.57, margin: 0.3309 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 12000, annual: 744, annualCost: 495.78, protocolMaterial: 268.28, margin: 0.3336 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 15000, annual: 876, annualCost: 589.11, protocolMaterial: 335.36, margin: 0.3275 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 20000, annual: 1092, annualCost: 744.64, protocolMaterial: 447.14, margin: 0.3181 },
+  { track: 'st_augustine', tier: 'enhanced', turfSqft: 20000, annual: 1572, annualCost: 1037.06, protocolMaterial: 616.31, margin: 0.3403 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 10000, annual: 1188, annualCost: 779.87, protocolMaterial: 410.87, margin: 0.3435 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 12000, annual: 1368, annualCost: 897.05, protocolMaterial: 493.05, margin: 0.3443 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 15000, annual: 1608, annualCost: 1072.81, protocolMaterial: 616.31, margin: 0.3328 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1365.75, protocolMaterial: 821.75, margin: 0.3185 },
   { track: 'zoysia', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 405.75, protocolMaterial: 213.25, margin: 0.2806 },
   { track: 'zoysia', tier: 'standard', turfSqft: 10000, annual: 672, annualCost: 476.56, protocolMaterial: 266.56, margin: 0.2908 },
   { track: 'zoysia', tier: 'standard', turfSqft: 12000, annual: 756, annualCost: 547.38, protocolMaterial: 319.88, margin: 0.276 },
@@ -143,17 +145,17 @@ const KNOWN_BELOW_TARGET_EXPOSURE = [
 // 0.2625, was 0.2921; worst overall the unsold standard 20,000 sq ft anchor 0.2394, was 0.2714). Owner-acknowledged in the
 // one-lane PR; any further move needs its own acknowledgment.
 const KNOWN_BELOW_TARGET_EXPOSURE_ONE_LANE = [
-  { track: 'st_augustine', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 372.21, protocolMaterial: 179.71, margin: 0.3401 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 10000, annual: 648, annualCost: 434.64, protocolMaterial: 224.64, margin: 0.3293 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 12000, annual: 744, annualCost: 497.06, protocolMaterial: 269.56, margin: 0.3319 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 15000, annual: 876, annualCost: 590.7, protocolMaterial: 336.95, margin: 0.3257 },
-  { track: 'st_augustine', tier: 'standard', turfSqft: 20000, annual: 1092, annualCost: 746.77, protocolMaterial: 449.27, margin: 0.3161 },
-  { track: 'st_augustine', tier: 'enhanced', turfSqft: 20000, annual: 1572, annualCost: 1038.66, protocolMaterial: 617.91, margin: 0.3393 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 10000, annual: 1188, annualCost: 780.94, protocolMaterial: 411.94, margin: 0.3426 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 12000, annual: 1368, annualCost: 898.33, protocolMaterial: 494.33, margin: 0.3433 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 15000, annual: 1608, annualCost: 1074.41, protocolMaterial: 617.91, margin: 0.3318 },
-  { track: 'st_augustine', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1367.88, protocolMaterial: 823.88, margin: 0.3174 },
-  { track: 'bermuda', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1316.81, protocolMaterial: 772.81, margin: 0.3429 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 371.36, protocolMaterial: 178.86, margin: 0.3416 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 10000, annual: 648, annualCost: 433.57, protocolMaterial: 223.57, margin: 0.3309 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 12000, annual: 744, annualCost: 495.78, protocolMaterial: 268.28, margin: 0.3336 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 15000, annual: 876, annualCost: 589.11, protocolMaterial: 335.36, margin: 0.3275 },
+  { track: 'st_augustine', tier: 'standard', turfSqft: 20000, annual: 1092, annualCost: 744.64, protocolMaterial: 447.14, margin: 0.3181 },
+  { track: 'st_augustine', tier: 'enhanced', turfSqft: 20000, annual: 1572, annualCost: 1037.06, protocolMaterial: 616.31, margin: 0.3403 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 10000, annual: 1188, annualCost: 779.87, protocolMaterial: 410.87, margin: 0.3435 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 12000, annual: 1368, annualCost: 897.05, protocolMaterial: 493.05, margin: 0.3443 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 15000, annual: 1608, annualCost: 1072.81, protocolMaterial: 616.31, margin: 0.3328 },
+  { track: 'st_augustine', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1365.75, protocolMaterial: 821.75, margin: 0.3185 },
+  { track: 'bermuda', tier: 'premium', turfSqft: 20000, annual: 2004, annualCost: 1323.19, protocolMaterial: 779.19, margin: 0.3397 },
   { track: 'zoysia', tier: 'standard', turfSqft: 8000, annual: 564, annualCost: 405.75, protocolMaterial: 213.25, margin: 0.2806 },
   { track: 'zoysia', tier: 'standard', turfSqft: 10000, annual: 648, annualCost: 476.56, protocolMaterial: 266.56, margin: 0.2646 },
   { track: 'zoysia', tier: 'standard', turfSqft: 12000, annual: 744, annualCost: 547.38, protocolMaterial: 319.88, margin: 0.2643 },

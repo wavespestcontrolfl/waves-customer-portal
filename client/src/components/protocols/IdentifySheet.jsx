@@ -130,8 +130,11 @@ function SaveExample({ file, result }) {
   </>;
 }
 
-/** `line` is the service line of the view it was opened from, and starts a label check. */
-export default function IdentifySheet({ line = "", canSaveExample = false, onClose }) {
+// On a visit, what it is and what that visit has for it; off one, how to treat it too.
+const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use([result.name])}</> : <Found result={result} />);
+
+/** `line` is the service line of the view it was opened from, and starts a label check. `use(names)`: on a visit, what that visit has for it. */
+export default function IdentifySheet({ title = "Identify", mode = "auto", line = "", canSaveExample = false, use, layer, onClose }) {
   const { busy, error, retry, photo, result, read } = usePhotoReader();
   const [job, setJob] = useState({ serviceType: line, grassType: "" });
   const [checking, setChecking] = useState(false);
@@ -148,15 +151,15 @@ export default function IdentifySheet({ line = "", canSaveExample = false, onClo
   const labelJob = (onCheck) => <LabelJob job={job} onJob={setJob} busy={busy} onCheck={onCheck} />;
 
   return (
-    <InfoSheet title="Identify" onClose={onClose}>
+    <InfoSheet title={title} layer={layer} onClose={onClose}>
       <input ref={input} type="file" accept="image/*" aria-label="Photo to identify" hidden onChange={onFile} />
-      <Button className="w-full" loading={Boolean(busy)} onClick={() => take({ mode: "auto" })}>{busy ? "Reading" : "Take photo"}</Button>
+      <Button className="w-full" loading={Boolean(busy)} onClick={() => take({ mode })}>{busy ? "Reading" : "Take photo"}</Button>
       {error && <ActionFeedback error onRetry={retry}>{error}</ActionFeedback>}
       {photo && <img src={photo.part.previewUrl} alt="" className="block max-h-[200px] max-w-full rounded-[14px]" />}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Found result={result} />}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Result result={result} use={use} />}</div>
       {result?.category === "label" && <SheetRows title="Check for" lines={[labelJob(() => read(photo, check))]} />}
       {result && canSaveExample && <SaveExample key={result.name} file={photo.file} result={result} />}
-      {!photo && <RowCard title="Reads">
+      {!photo && !use && <RowCard title="Reads">
         <OpenRow name="Pest" onOpen={() => take({ mode: "pest" })} />
         <OpenRow name="Weed or lawn" onOpen={() => take({ mode: "weed_lawn" })} />
         <OpenRow name="Product label" expanded={checking} onOpen={() => setChecking(!checking)}><div className="px-4 pb-4">{labelJob(() => take(check))}</div></OpenRow>

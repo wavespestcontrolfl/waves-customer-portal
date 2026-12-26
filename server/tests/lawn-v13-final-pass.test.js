@@ -95,8 +95,8 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
     expect(migration.BLINDSIDE_UNIT).toBe('oz');
   });
 
-  test('only Blindside has an effectiveCap; every runtime reader uses it (capOf), the frozen migrations still read cap 2', () => {
-    expect(caps.V13_LIMITS.filter((e) => e.effectiveCap != null).map((e) => [e.name, e.cap, e.effectiveCap])).toEqual([['Blindside Herbicide', 2, 1]]);
+  test('only Blindside and Arena have an effectiveCap; every runtime reader uses it (capOf), the frozen migrations still read cap 2', () => {
+    expect(caps.V13_LIMITS.filter((e) => e.effectiveCap != null).map((e) => [e.name, e.cap, e.effectiveCap])).toEqual([['Arena 50 WDG', 2, 1], ['Blindside Herbicide', 2, 1]]);
     const blind = entry('Blindside Herbicide');
     const [count] = caps.withEntryCaps(blind, [], 'p1');
     expect([count.limit_type, count.limit_value, count.description]).toEqual(['annual_max_apps', 1, blind.description]);
@@ -128,11 +128,11 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
     expect(entry('Artavia 2 SC (Azoxy)').cap).toBeUndefined();
   });
 
-  test('the Arena entry is as it was (numbers and wording): the source-wording change is not in this PR', () => {
+  test('the Arena entry: once a year at 6.2 g (owner 2026-12-26), the frozen count of 2, the interval and the yearly amount kept', () => {
     const arena = entry('Arena 50 WDG');
     expect(arena).toMatchObject({ cap: 2, minIntervalDays: 56, annualAmount: { cap: 0.294, unit: 'oz/1000sf/year', fallbackRate: 0.29 } });
-    expect(arena.description).toContain('the low end of the label\'s turf range');
-    expect(arena.effectiveCap).toBeUndefined();
+    expect(arena.description).toContain('at 6.2 g per 1,000 sq ft');
+    expect(arena.effectiveCap).toBe(1);
   });
 
   test.each([
@@ -171,7 +171,7 @@ describe('the limit entries (config/lawn-v13-count-caps.js)', () => {
     expect([clamped.gates.annualMaxApps, clamped.annual_counter.maxApplications]).toEqual([2, 2]);
     const stale = caps.withEntryCapMetadata(entry('Certainty Turf Herbicide'), { gates: { minIntervalDays: 14, annualMaxApps: 2 }, annual_counter: { maxApplications: 2 } });
     expect(stale.gates).toEqual({ minIntervalDays: 28, annualMaxApps: 2 });
-    expect(caps.withEntryCapMetadata(entry('Arena 50 WDG'), { gates: { minIntervalDays: 56, annualMaxApps: 2 } }).gates).toEqual({ minIntervalDays: 56, annualMaxApps: 2 });
+    expect(caps.withEntryCapMetadata(entry('Arena 50 WDG'), { gates: { minIntervalDays: 56, annualMaxApps: 2 } }).gates).toEqual({ minIntervalDays: 56, annualMaxApps: 1 });
   });
 
   test('the Celsius yearly figure the report copy reads is still 2 under v13 and 3 before it', () => {

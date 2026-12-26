@@ -19,6 +19,13 @@ function writeAll(all) {
   try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); unsaved = false; } catch { unsaved = true; }
 }
 
+const watchers = new Set();
+/** Calls `onChange` after any rate is kept, until the returned function is called: one product can be on two open sheets. */
+export function watchVisitRates(onChange) {
+  watchers.add(onChange);
+  return () => { watchers.delete(onChange); };
+}
+
 const unitKey = (unit) => String(unit || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/^lbs$/, 'lb');
 const idKey = (id) => String(id).toLowerCase();
 const isRate = (rate) => Number(rate?.amount) > 0 && Boolean(rate.unit);
@@ -35,6 +42,7 @@ export function keepVisitRates(visitId, rates, moved) {
   const fresh = found.filter(([id]) => moved || !had[idKey(id)]);
   if (!fresh.length) return;
   writeAll({ ...all, [visitId]: { at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
+  watchers.forEach((tell) => tell());
 }
 
 /** The rate kept for one product of the visit, or null. */

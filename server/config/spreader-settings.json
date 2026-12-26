@@ -168,11 +168,11 @@
     {
       "productMatch": "Dylox 6.2 G",
       "lbPer1000": 3,
-      "setting": 10,
+      "setting": 14,
       "bagSetting": 14,
-      "basis": "label_minus_4",
-      "source": "Dylox 6.2 G EPA label Lesco Rotary prints #14 at 3 lb/1k; existing #10 minus-4 start retained untouched (untested).",
-      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use — #10 may run lean."
+      "basis": "label_number",
+      "source": "Dylox 6.2 G EPA label Lesco Rotary setting (#14 at 3 lb/1k; owner 2026-12-26, in place of the minus-4 start #10).",
+      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use."
     },
     {
       "productMatch": "Topchoice",

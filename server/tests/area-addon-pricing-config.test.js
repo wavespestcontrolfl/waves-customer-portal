@@ -19,6 +19,7 @@ const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-map
 const { areaAddOnKnobSignalForReplay } = require('../services/estimate-area-addon-knob-replay');
 const migration = require('../models/migrations/20261010110000_area_addon_pricing_config');
 const arenaMove = require('../models/migrations/20261120201500_arena_spot_material_per_1000');
+const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
 const fireAntTiers = require('../models/migrations/20261130030000_fire_ant_area_addon_tiers_20k');
 
 const HOME = { homeSqFt: 2000, lotSqFt: 7500 };
@@ -49,14 +50,14 @@ afterEach(() => { config.rebaseAreaAddOns(); });
 
 describe('the seed row is the code table, and the code table is the default', () => {
   test('the migration seeds exactly the in-code values (rate, setup, minutes, tiers, margin, admin) and no label-bound field', () => {
-    // The seed is frozen; 20261120201500 moved Arena material and 20261130030000 extended Fire Ant tiers to 20k. Seed + both moves = the code table.
+    // The seed is frozen; 20261120201500 and 20261226110000 moved Arena material, and 20261130030000 extended Fire Ant tiers to 20k. Seed + the moves = the code table.
     expect(migration.SEED.items.lawn_insect_spot.materialPer1000).toBe(arenaMove.OLD_MATERIAL);
     expect(migration.SEED.items.fire_ant_yard.tiers).toEqual(fireAntTiers.OLD_TIERS);
     expect({
       ...migration.SEED,
       items: {
         ...migration.SEED.items,
-        lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaMove.NEW_MATERIAL },
+        lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaOnce.NEW.material },
         fire_ant_yard: { ...migration.SEED.items.fire_ant_yard, tiers: fireAntTiers.NEW_TIERS },
       },
     }).toEqual(seed());
@@ -269,10 +270,10 @@ describe('replay: a sent estimate keeps the knobs it was priced with', () => {
   });
 
   // Codex pre-push P0 on the Arena move (2026-11-20): a row with no stamp was priced with the seed table (Arena material
-  // 1.45), so it replays 1.45, not today's 1.09 default. At $32.50/h, 1,000 sq ft on its own visit, the two sit on either
+  // 1.45), so it replays 1.45, not today's 1.63 default. At $32.50/h, 1,000 sq ft on its own visit, the two sit on either
   // side of a round-up step: $79 at 1.45, $69 at 1.09.
-  test('an unstamped Arena row replays the 1.45 it was priced with, not the 1.09 code default', () => {
-    expect(AREA_ADDONS.items.lawn_insect_spot.materialPer1000).toBe(arenaMove.NEW_MATERIAL);
+  test('an unstamped Arena row replays the 1.45 it was priced with, not the 1.63 code default', () => {
+    expect(AREA_ADDONS.items.lawn_insect_spot.materialPer1000).toBe(arenaOnce.NEW.material);
     const signal = areaAddOnKnobSignalForReplay({ result: { oneTime: { items: [{ service: 'area_addon', addOnKey: 'lawn_insect_spot', price: 79 }] } } });
     expect(signal.items.lawn_insect_spot).toEqual({ materialPer1000: arenaMove.OLD_MATERIAL, setupMin: 8, minPer1000: 6, tiers: [1000, 2000, 3500] });
     const priceWith = (knobs) => priceAreaAddOn('lawn_insect_spot', { areaSqFt: 1000, grassType: 'St. Augustine', pricingKnobs: { ...knobs, laborRate: 32.5, driveMinutes: 20 } }).price;

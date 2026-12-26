@@ -13,6 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+import { keepVisitRates } from '../../lib/visit-rates';
 
 // Each test mounts the whole sheet and taps through it: slow on a busy runner.
 vi.setConfig({ testTimeout: 30000 });
@@ -20,6 +21,7 @@ vi.setConfig({ testTimeout: 30000 });
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -133,8 +135,8 @@ describe('products', () => {
     await openSheet();
     fireEvent.click(tile('Celsius WG'));
     const celsius = editorFor('Celsius WG');
-    expect(within(celsius).getByLabelText('How much?').value).toBe('42.52');
-    expect(within(celsius).getByText('g')).toBeTruthy();
+    expect(within(celsius).getByLabelText('How much?').value).toBe('1.5');
+    expect(within(celsius).getByText('oz')).toBeTruthy();
     expect(within(celsius).queryByRole('group', { name: 'Unit' })).toBeNull();
     expect(within(celsius).getByText('last time')).toBeTruthy();
     // The recorded method is preselected; a spot row asks for no area.
@@ -319,7 +321,7 @@ describe('application method and area', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products[0]).toEqual({
-      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 42.52, amountUnit: 'g', targets: [], areaValue: 3200, areaUnit: 'sqft',
+      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 1.5, amountUnit: 'oz', targets: [], areaValue: 3200, areaUnit: 'sqft',
     });
   });
 
@@ -357,7 +359,7 @@ describe('application method and area', () => {
     expect(areaInput('Celsius WG').value).toBe('6400');
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     const body = await completeBody(request);
-    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] });
+    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', targets: [] });
   });
 
   test('a context with no methods cannot complete a product (nothing is guessed)', async () => {
@@ -376,6 +378,13 @@ describe('rate (mirrors the pest sheet)', () => {
     { id: 'empty', name: 'Empty Jug Surfactant', category: 'adjuvant', default_unit: 'fl_oz', default_rate_per_1000: '0.5' },
   ];
   const withLast = (products, extra = {}) => ({ ...CONTEXT, products: RATED, ...extra, lastVisit: { ...CONTEXT.lastVisit, products } });
+
+  test('the rate a product was mixed at on this visit comes before last time\'s and the label\'s', async () => {
+    keepVisitRates(VISIT.id, { ['celsius']: { label: 'Low', amount: 2, unit: 'g', per: '1000', carrier: 2 } }, true);
+    await openSheet();
+    fireEvent.click(tile('Celsius WG'));
+    expect(within(editorFor('Celsius WG')).getByText('0.0705 oz')).toBeTruthy();
+  });
 
   test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
     const request = makeRequest({ context: withLast([
@@ -486,7 +495,7 @@ describe('the /complete body', () => {
         scheduledDate: '2026-10-04', address: { line1: '123 Main St' },
       },
       products: [
-        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] },
+        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', targets: [] },
         { productId: 'talak', applicationMethod: 'broadcast_spray', totalAmount: 4, amountUnit: 'fl_oz', targets: [], areaValue: 5200, areaUnit: 'sqft' },
       ],
       structuredFindings: {
@@ -704,7 +713,7 @@ describe('the Weed spots card', () => {
     expect(within(ask).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
     expect(completeButton().disabled).toBe(true);
     tap('4');
-    expect(within(cards()[0]).getByText('4.8 g Celsius · 1.28 fl oz surfactant')).toBeTruthy();
+    expect(within(cards()[0]).getByText('0.17 oz Celsius · 1.28 fl oz surfactant')).toBeTruthy();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     const sent = (await completeBody(request)).products;
     expect(sent).toHaveLength(2);
@@ -718,7 +727,7 @@ describe('the Weed spots card', () => {
     await open(MIXES);
     tap('4', cards()[0]);
     tap('½', cards()[1]);
-    expect(within(cards()[0]).getByText(/^4\.8 g Celsius/)).toBeTruthy();
+    expect(within(cards()[0]).getByText(/^0\.17 oz Celsius/)).toBeTruthy();
     expect(within(cards()[1]).getByText('2.1 g Blindside')).toBeTruthy();
     expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
   });

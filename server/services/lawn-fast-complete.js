@@ -594,7 +594,10 @@ const unreadableWeedNote = (weedMix) => (featureGates.lawnTreatmentGuideLive() &
 async function loadWeedMix({ addOns, svc, plan, knex, readFailures }) {
   if (!featureGates.lawnSpotRulesLive()) return {};
   try {
-    const weedMix = await require('./lawn-weed-mix').buildWeedMix({ addOns, svc, structured: plan?.protocol?.structured, knex, places: await limitPlaces(svc, knex) });
+    const mixes = require('./lawn-weed-mix');
+    const { isOneTimeLawnVisit } = require('./one-time-lawn-visit');
+    const oneTime = await isOneTimeLawnVisit(svc, knex);
+    const weedMix = await mixes.buildWeedMix({ addOns: oneTime ? mixes.goToAddOns(addOns) : addOns, svc, structured: plan?.protocol?.structured, knex, places: await limitPlaces(svc, knex) });
     return weedMix ? { weedMix: unreadableWeedNote(weedMix) } : {};
   } catch (err) {
     logger.warn(`[lawn-fast] weed mix unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);

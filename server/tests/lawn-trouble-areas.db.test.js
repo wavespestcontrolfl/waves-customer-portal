@@ -426,11 +426,12 @@ describeDb('places and trouble areas through PostgreSQL', () => {
         await knex('lawn_protocol_products').insert({ lawn_protocol_window_id: window.id, product_id: catalog[ARENA].id, product_name: ARENA, role: 'insecticide_spot', application_mode: 'spot', default_in_plan: false, rate_per_1000: 0.147, rate_unit: 'oz', gates: '{}' });
         expect((await limits.programDose(knex, catalog[ARENA].id)).ratePer1000).toBe(0.147);
         const quantityOnly = typed({ totalAmount: 0.147, areaValue: undefined, areaUnit: undefined });
-        expect(await proposalBlock(await visit(), quantityOnly)).toMatchObject({ type: 'annual_max_rate' });
+        // The place has had its one Arena of the year, so the count is refused as well as the amount.
+        expect(await proposalBlock(await visit(), quantityOnly)).toMatchObject({ type: 'annual_max_apps' });
         expect(await audited(quantityOnly)).toBe(true);
-        // A row the ledger CAN size (a stated rate of 0.147 oz per 1,000, exactly the remaining half): both agree it fits, at 100%.
+        // A row the ledger CAN size (a stated rate of 0.147 oz per 1,000, exactly the remaining half): the amount fits, at 100%, and only the count refuses it.
         const sized = typed({ totalAmount: 1, rate: 0.147, rateUnit: 'oz' });
-        expect(await proposalBlock(await visit(), sized)).toBeNull();
+        expect(await proposalBlock(await visit(), sized)).toMatchObject({ type: 'annual_max_apps' });
         expect(await audited(sized)).toBe(false);
         await knex('lawn_protocol_products').where({ lawn_protocol_window_id: window.id }).del();
         await knex('lawn_protocol_windows').where({ id: window.id }).del();

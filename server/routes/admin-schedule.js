@@ -26190,6 +26190,23 @@ router.get('/:id/visit-texts', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /:id/year-use?productId=&rate=&unit=
+// How much of a product's yearly limit this property has used, for a product opened in Other products; `rate` and `unit` are the
+// picked rate per 1,000 sq ft. Read-only words, never a refusal. Authorization is GET /:id/visit-brief's own model.
+router.get('/:id/year-use', async (req, res, next) => {
+  try {
+    const { productId, rate, unit } = req.query;
+    if (!reserviceOfficeRequest.isUuid(productId)) return res.status(400).json({ error: 'productId is required' });
+    const svc = await db('scheduled_services')
+      .where({ 'scheduled_services.id': req.params.id })
+      .modify((q) => technicianCurrentVisitFilter(req, q))
+      .first('scheduled_services.*');
+    if (!svc) return res.status(404).json({ error: 'Scheduled service not found' });
+    const proposed = Number(rate) > 0 && typeof unit === 'string' ? { ratePer1000: Number(rate), unit } : null;
+    res.json({ yearUse: await require('../services/product-card-facts').yearUseForProduct(db, svc, productId, proposed) });
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/schedule/:id/series-summary
 // What the Edit appointment recurrence panel needs to describe the plan this
 // visit belongs to: how many visits are still ahead of it, and when the last

@@ -55,11 +55,11 @@ describe('dispatch readiness', () => {
       several: [{ product: 'Celsius WG', words: 'Over 10.' }, { product: 'Blindside Herbicide', words: own }] });
     const open = vi.fn();
     const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} />);
-    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGBlindside'.repeat(2));
-    fireEvent.click(screen.getByRole('button', { name: /Celsius WG.*Blindside.*Over 10\./ }));
+    expect(screen.getByTestId('caution-products').textContent).toBe('CelsiusBlindside'.repeat(2));
+    fireEvent.click(screen.getByRole('button', { name: /Celsius.*Blindside.*Over 10\./ }));
     expect(open).toHaveBeenCalledOnce();
     rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 15.')] }} onOpen={open} />);
-    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGOver 10.BlindsideOver 15.'.repeat(2));
+    expect(screen.getByTestId('caution-products').textContent).toBe('CelsiusOver 10.BlindsideOver 15.'.repeat(2));
     rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} compact />);
     expect(screen.queryByTestId('caution-products')).toBeNull();
   });

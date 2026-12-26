@@ -9,7 +9,7 @@
         "⚠ K-FLOW ROTATION: Jun + Sep = K-Flow. Aug = Mg/Ca supplement. Do NOT apply K-Flow every blackout m",
         "★ NEW v4: N RATE CONTROL — Explicit lb N/1,000 per visit in Notes. Annual target: Basic/Std 1.5 lb N, Enh/Prem 3.0 lb N.",
         "★ NEW v4: Soil-test branching — P index >80 skip 24-2-11, K >80 ppm skip K-Flow. Chinch IPM ≥20/sq ft threshold + MOA ro",
-        "★ NEW v4: FRAC rotation — Headway (11+3) Jan → Medallion (12) Feb → Torque (3) Oct.",
+        "★ NEW v4: FRAC rotation — Headway (11+3) Jan → Medallion (12) Feb → Armada (3+11) Oct, only on areas with large patch.",
         "★ NEW v4: Aug drive-by scout + Dec wellness touchpoint for Basic/Std. Thatch measurement V3+V10. Irrigation VWC audit V2",
         "★ ST. AUGUSTINE IS ONE TRACK: Do not split the protocol into full-sun vs shade programs. Use site observations only as condition checks for stress, disease, irrigation, and herbicide safety.",
         "★ APPROVED GENERICS & LABEL WARNINGS: Quali-Pro T-Nex (EPA 53883-353, 12.0% MEC, 1.0 lb ai/gal) is approved beside Primo Maxx — always log the exact applied product and EPA number. LESCO Spectator T&O (41.8%, 3.6 lb ai/gal) runs at ONE-THIRD the fl-oz rate of 14.3% propiconazole — never triple-dose St. Augustine. LESCO Manicure 6FL is ORNAMENTALS ONLY (prohibited on home lawns). Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
@@ -162,9 +162,9 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 75% PolyPlus fert ($8.68)\n★ Torque SC (FRAC 3) fungicide ($7.50)\nChelated Iron Plus ($1.52)",
-          "secondary": "Headway ONLY if severe ($26.13) — resets FRAC 11 clock\nSoil re-test problem props — OPTIONAL on request\n★ THATCH MEASUREMENT #2: compare to Mar",
-          "material_cost": "39.69",
+          "primary": "LESCO 24-0-11 75% PolyPlus fert ($8.68)\nChelated Iron Plus ($1.52)",
+          "secondary": "Armada 50 WDG only on areas with large patch ($25.62)\nHeadway ONLY if severe ($26.13) — resets FRAC 11 clock\nSoil re-test problem props — OPTIONAL on request\n★ THATCH MEASUREMENT #2: compare to Mar",
+          "material_cost": "24.38",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": true,
@@ -172,8 +172,8 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app final @ 0.75 lb N/1K. ★ FRAC FIX: Torque (FRAC 3) replaces T-Storm. ★ Thatch #2: if >0.75\" or +0.25\" since Mar → note it on the visit.",
-          "conditional_cost": "6.53"
+          "notes": "N app final @ 0.75 lb N/1K. Armada (FRAC 3+11) only on areas with large patch. ★ Thatch #2: if >0.75\" or +0.25\" since Mar → note it on the visit.",
+          "conditional_cost": "12.94"
         },
         {
           "visit": 11,
@@ -223,12 +223,11 @@
         "⚠ NO Atrazine on Bermuda — Atrazine is ST. AUGUSTINE ONLY.",
         "⚠ PGR: Primo Maxx (or Quali-Pro T-Nex, EPA 53883-353 — log exact product applied) every 3-4 weeks Mar-Oct. Document growth response each visit. Bermuda grows aggressively.",
         "⚠ N budget: 3.0-4.0 lb N/K/yr. Explicit rates per visit below. Bermuda = high-input track.",
-        "★ NEW v4: SDS preventive fungicide calendar — Armada/Velista (FRAC 7) in Oct+Nov BEFORE soil temps <70°F. T-Storm replac",
+        "Fall fungicide: Armada (FRAC 3+11) or Velista (FRAC 7) in Oct and Nov, only on areas with large patch.",
         "★ NEW v4: Armyworm IPM — soap flush threshold ≥3/sq ft. Curative rotation: Bifen (3A) → chlorantraniliprole (28) → spino",
         "★ NEW v4: Mole cricket curative defined — Dylox 420 SL for adult activity beyond Acelepryn residual.",
         "★ NEW v4: SpeedZone April weather-gated at 85°F. Soil-test branching. Thatch measurement V3+V10. Irrigation VWC audit.",
         "★ NEW v4: PGR response documentation at each PGR visit — calibrate rate per property. Aug/Dec all-tier touchpoints.",
-        "★ NEW v4: FRAC rotation fixed — Armada (7) Oct → Armada (7) Nov → Torque (3) spring SDS followup. No FRAC 11 stacking.",
         "★ SEDGE BUFFER: Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
       ],
       "visits": [
@@ -252,7 +251,7 @@
           "visit": 2,
           "month": "Feb",
           "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nChelated Iron Plus ($1.52)\nHigh Mn Combo ($1.33)",
-          "secondary": "★ Armada 50 WDG if SDS damage documented Jan ($12.41)\nEarly green-up monitoring\n★ IRRIGATION AUDIT #1: probe 3\" VWC >40% = reduce 20%",
+          "secondary": "Early green-up monitoring\n★ IRRIGATION AUDIT #1: probe 3\" VWC >40% = reduce 20%",
           "material_cost": "25.71",
           "labor_cost": "26.96",
           "tiers": {
@@ -261,7 +260,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app 1/4 @ 0.75 lb N/1K. Bermuda greens up later. ★ SDS curative Armada if Jan showed damage. ★ Irrigation VWC audit #1.",
+          "notes": "N app 1/4 @ 0.75 lb N/1K. Bermuda greens up later. ★ Irrigation VWC audit #1.",
           "conditional_cost": "3.10"
         },
         {
@@ -379,9 +378,9 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
-          "secondary": "★ SDS PREVENTION #1 — apply BEFORE soil temps <70°F\n★ THATCH MEASUREMENT #2: compare to Mar\n★ SpeedZone returns — temps <85°F",
-          "material_cost": "44.17",
+          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\nPrimo Maxx PGR LAST ($1.91)",
+          "secondary": "Armada 50 WDG only on areas with large patch ($25.62)\n★ THATCH MEASUREMENT #2: compare to Mar\n★ SpeedZone returns — temps <85°F",
+          "material_cost": "31.52",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": true,
@@ -389,15 +388,15 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app 4 FINAL @ 0.75 lb N/1K. Last PGR. ★ SDS FIX: Armada (FRAC 7) replaces T-Storm. Apply before soil cools. ★ Thatch #2.",
-          "conditional_cost": "0.00"
+          "notes": "N app 4 FINAL @ 0.75 lb N/1K. Last PGR. Armada (FRAC 3+11) only on areas with large patch. ★ Thatch #2.",
+          "conditional_cost": "6.41"
         },
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
-          "secondary": "★ SDS PREVENTION #2 — second fall app 4 weeks after Oct\nHigh Mn Combo ($1.33)\nNO Atrazine ever on Bermuda",
-          "material_cost": "21.53",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)",
+          "secondary": "Armada 50 WDG only on areas with large patch ($25.62)\nHigh Mn Combo ($1.33)\nNO Atrazine ever on Bermuda",
+          "material_cost": "8.88",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": false,
@@ -405,8 +404,8 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "SpeedZone safe Nov. K for winter. ★ SDS prevention #2 — Armada again (FRAC 7). Two fall apps = standard SDS protocol.",
-          "conditional_cost": "0.00"
+          "notes": "SpeedZone safe Nov. K for winter. Armada (FRAC 3+11) only on areas with large patch, at least 28 days after October.",
+          "conditional_cost": "6.41"
         },
         {
           "visit": 12,
@@ -5167,7 +5166,7 @@
         "visit_type": "Lawn insect spot (one-time add-on)",
         "main_goal": "One insect spot treatment of damaged St. Augustine turf and its green edge.",
         "primary": "Spray the damaged area and the green edge into the thatch.",
-        "secondary": "Confirm St. Augustine turf and Florida 2(ee) bulletin on file before spraying\nTreat the active margin beyond damaged grass into the thatch layer",
+        "secondary": "Confirm St. Augustine turf before spraying\nTreat the active margin beyond damaged grass into the thatch layer",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "St. Augustine only. The grass on the estimate must be St. Augustine.",
@@ -5181,19 +5180,20 @@
         "labelFacts": {
           "soldAreaNoun": "of treated lawn",
           "requiresGrass": "st_augustine",
-          "rate": "0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal of water per 1,000 sq ft. St. Augustine only.",
-          "ratePer1000": 0.147,
+          "rate": "6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.",
+          "ratePer1000": 0.2203,
+          "highestPer1000": 0.294,
           "rateUnit": "oz",
           "area": "Treated square feet: the damaged area plus the green edge.",
-          "limit": "Repeat no sooner than 8 weeks. Season limit 12.8 oz per acre (0.29 oz per 1,000 sq ft): 2 applications.",
-          "safety": "Technician instruction: carry the Florida FIFRA 2(ee) sheet when you apply (it expires 2028-12-31 and is on file in Staff documents)."
+          "limit": "Once a year on each lawn. The label's yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).",
+          "safety": "Keep it off blooming plants. Children and pets off until the spray has dried."
         },
         "mixRates": [
           {
             "product": "Arena 50 WDG",
             "where": "Damaged St. Augustine turf plus green margin, sprayed into thatch",
-            "dose": "0.147 oz (4.2 g by weight, never tsp) per 1,000 sq ft in 4 gal water per 1,000 sq ft. St. Augustine only.",
-            "limit": "Repeat no sooner than 8 weeks; max 12.8 oz/acre (0.29 oz/1,000 sq ft) per season (2 apps). Carry FL FIFRA 2(ee) (expires 2028-12-31).",
+            "dose": "6.2 g by weight, never tsp, per 1,000 sq ft in 4 gal water per 1,000 sq ft. St. Augustine only.",
+            "limit": "Once a year; the label's yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).",
             "epa": "59639-152"
           }
         ]
