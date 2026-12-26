@@ -68,8 +68,9 @@ describe("quoteSlides", () => {
       ["Picked up live", "20 (40%)"], ["Within 5 min", "5 (10%)"], ["Within 1 hour", "5 (10%)"], ["Same day", "5 (10%)"], ["Next day or later", "5 (10%)"], ["Not answered", "10 (20%)"],
     ]);
     const one = { since: null, people: 1, real: counts({ booked: 1 }), office: counts({ booked: 1 }) };
-    expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer", note: "Personal phone calls are not counted" });
+    expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer or booked", note: "Personal phone calls are not counted" });
     expect(slidesOf({ speed: one }).Speed.rows.map((r) => r.label)).toContain("Booked, no reply on record");
+    expect(slidesOf({ speed: { ...one, real: counts({ live: 1 }) } }).Speed.say).toBe("Everyone got an answer");
     const unsure = { since: null, people: 1, real: counts({ unclear: 1 }), office: counts({ unclear: 1 }) };
     expect(slidesOf({ speed: unsure }).Speed.say).toBe("1 of 1 person may have no answer");
   });

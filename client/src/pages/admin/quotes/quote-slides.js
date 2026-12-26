@@ -60,10 +60,11 @@ function speedRows({ people }, counts) {
     .map(([key, label]) => row(key, label, counts[key], { none: CHART_ALERT, live: CHART_BAR_SOFT }[key], `${counts[key]} (${pct(counts[key], people)}%)`));
 }
 const nobodyYet = ({ since }) => ({ say: since ? `Nobody asked since ${startDay(since)}` : "Nobody asked yet" });
-function speedSays({ people, real: { none, unclear } }) {
+function speedSays({ people, real: { none, unclear, booked } }) {
   const of = `of ${people} ${people === 1 ? "person" : "people"}`;
   if (none) return `${none} ${of} got no answer`;
-  return unclear ? `${unclear} ${of} may have no answer` : "Everyone got an answer";
+  if (unclear) return `${unclear} ${of} may have no answer`;
+  return booked ? "Everyone got an answer or booked" : "Everyone got an answer";
 }
 function speed({ speed: all, buckets }) {
   if (!all.people) return nobodyYet(all);
