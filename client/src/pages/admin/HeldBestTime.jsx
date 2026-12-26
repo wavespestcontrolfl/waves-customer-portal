@@ -10,6 +10,7 @@ import { addETDays, etDateString, etNowMinutes, formatETDateOnly } from '../../l
 const API = import.meta.env.VITE_API_URL || '';
 const DAYPART_HOURS = { morning: [0, 12], afternoon: [12, 17], evening: [17, 24] };
 const hourOf = (slot) => Number(slot.start_time.slice(0, 2));
+const startsIn = (slot, [fromHour, toHour]) => hourOf(slot) >= fromHour && hourOf(slot) < toHour;
 
 // "Thu, Dec 24, 9:00 AM"
 function slotLabel(slot) {
@@ -18,19 +19,19 @@ function slotLabel(slot) {
   return `${day}, ${hour % 12 || 12}:${slot.start_time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
-// The best-ranked opening that starts in [fromHour, toHour), or undefined.
-async function readSlot({ customerId, lat, lng, service, dateFrom, dateTo }, [fromHour, toHour], signal) {
+// The best-ranked opening that starts in hours ([from, to)), or undefined.
+async function readSlot({ customerId, lat, lng, service, dateFrom, dateTo }, hours, signal) {
   const res = await fetch(`${API}/api/admin/schedule/find-time`, {
     method: 'POST',
     signal,
     headers: { Authorization: `Bearer ${getAdminAuthToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       hint: true, customerId, lat, lng, serviceType: service || undefined, dateFrom, dateTo, topN: 100, slotStepMinutes: 60,
-      sameDayFloorMin: etNowMinutes(), notBeforeMin: fromHour * 60,
+      sameDayFloorMin: etNowMinutes(), notBeforeMin: hours[0] * 60,
     }),
   });
   const data = res.ok ? await res.json() : null;
-  return data?.slots?.find((slot) => hourOf(slot) >= fromHour && hourOf(slot) < toHour);
+  return data?.slots?.find((slot) => startsIn(slot, hours));
 }
 
 // In the part of the day the caller asked for, else the best of all.
@@ -39,7 +40,7 @@ async function readBestSlot(search, daypart, signal) {
   return (asked && await readSlot(search, asked, signal)) || readSlot(search, [0, 24], signal);
 }
 
-export default function HeldBestTime({ row }) {
+export default function HeldBestTime({ row, children }) {
   const [slot, setSlot] = useState(null);
   const { kind, overdue, customer_id: customerId, customer_pin: pin, service, daypart } = row;
   const { lat, lng } = pin || {};
@@ -56,5 +57,9 @@ export default function HeldBestTime({ row }) {
       .then((best) => { if (!request.signal.aborted) setSlot(best); }, () => {});
     return () => request.abort();
   }, [wanted, kind, overdue, customerId, lat, lng, service, daypart, date]);
-  return slot ? <div className="u-nums">Best time: {slotLabel(slot)}</div> : null;
+  if (!slot) return children;
+  // The best time already says that none is set, so it takes the row's own line. That line stays when it says
+  // more: the row is overdue, or the caller asked for a part of the day that this time is not in.
+  const asked = DAYPART_HOURS[daypart];
+  return <>{(overdue || (asked && !startsIn(slot, asked))) && children}<span className="block u-nums">Best time {slotLabel(slot)}</span></>;
 }
