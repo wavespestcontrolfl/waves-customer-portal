@@ -10,7 +10,7 @@
  */
 const db = require('../models/db');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { CARRY_DAYS, SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
 const { groupByPerson } = require('./lead-quote-paths');
 const { loadPersonAnswers, reachCohort } = require('./lead-reach-stats');
 const { excludeInternalTestLeads } = require('./lead-waiting-queue');
@@ -18,8 +18,6 @@ const { OPEN_LEAD_STATUSES, scopeToProspects } = require('./lead-statuses');
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-// Someone who asked in the week before the start and still has no answer stays on the waiting list.
-const CARRY_DAYS = 7;
 const COLUMNS = ['id', 'first_name', 'last_name', 'status', 'phone', 'email', 'customer_id', 'estimate_id', 'first_contact_at', 'twilio_call_sid', 'converted_at'];
 // In the order shown; each person is in exactly one.
 const BUCKETS = ['live', 'five', 'hour', 'day', 'later', 'booked', 'none', 'unclear'];

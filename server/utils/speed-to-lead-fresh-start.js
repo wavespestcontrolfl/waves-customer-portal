@@ -33,4 +33,8 @@ function resolveSpeedToLeadFreshStart(raw = process.env.SPEED_TO_LEAD_FRESH_STAR
 // that change the env re-require through jest.resetModules.
 const SPEED_TO_LEAD_FRESH_START = resolveSpeedToLeadFreshStart();
 
-module.exports = { SPEED_TO_LEAD_FRESH_START, resolveSpeedToLeadFreshStart };
+// A new start drops no one who still waits: people from the week before it stay in every waiting list (owner 2026-12-26).
+const CARRY_DAYS = 7;
+const WAITING_FROM = SPEED_TO_LEAD_FRESH_START && new Date(SPEED_TO_LEAD_FRESH_START.getTime() - CARRY_DAYS * 24 * 60 * 60 * 1000);
+
+module.exports = { CARRY_DAYS, SPEED_TO_LEAD_FRESH_START, WAITING_FROM, resolveSpeedToLeadFreshStart };

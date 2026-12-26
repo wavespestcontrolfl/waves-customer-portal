@@ -16,7 +16,7 @@
  * Column names are unqualified: apply it to an unaliased `leads` query.
  */
 
-const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { WAITING_FROM } = require('../utils/speed-to-lead-fresh-start');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { phoneIdentityKey } = require('../utils/phone');
 
@@ -35,8 +35,8 @@ function applySpeedToLeadBacklogFilter(query, database) {
     .whereNull('deleted_at')
     .whereNull('response_time_minutes')
     .whereNotNull('first_contact_at');
-  if (SPEED_TO_LEAD_FRESH_START) {
-    query.where('first_contact_at', '>=', SPEED_TO_LEAD_FRESH_START);
+  if (WAITING_FROM) {
+    query.where('first_contact_at', '>=', WAITING_FROM);
   }
   return excludeInternalTestLeads(query, database);
 }
