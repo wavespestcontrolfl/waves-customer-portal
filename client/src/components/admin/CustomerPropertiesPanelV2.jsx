@@ -7,6 +7,7 @@ import { ActionFeedback, Field, Input, inputStyles, useUiDensity, Select, Button
 import { OCCUPANCY_OPTIONS, RELATIONSHIP_OPTIONS } from "../../lib/contact-roles";
 import { adminFetch } from "../../utils/admin-fetch";
 import CustomerSameFamilySection from "./CustomerSameFamilySection";
+import { swipeHold } from "./PageSwipe";
 
 // customer_properties column widths (server PROPERTY_FIELD_LIMITS mirrors
 // migration 20260629000001); the server 400s past these too.
@@ -345,7 +346,7 @@ export default function CustomerPropertiesPanelV2({
           )}
         </div>
         {adding && (
-          <form aria-label="Add service address" onSubmit={submitAdd} className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <form {...swipeHold(true)} aria-label="Add service address" onSubmit={submitAdd} className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div className="sm:col-span-2">
               <label className="text-14 font-medium text-ink-secondary block mb-1" htmlFor="cp-line1">
                 Street address

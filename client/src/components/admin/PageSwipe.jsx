@@ -41,6 +41,9 @@ export function useSwipeHold(held) {
   useSwipeRow(held ? { held } : null);
 }
 
+// Spread on an open form inside a page: while it is there, a swipe does nothing, so what is in it is not dropped.
+export const swipeHold = (held) => (held ? { 'data-swipe-hold': '' } : null);
+
 // The page itself slides, so nothing is wrapped around it. `sections`: their keys, in the order of the tabs.
 export default function PageSwipe({ sections, active, onSelect, disabled, children, ...page }) {
   const boxRef = useRef(null);
@@ -79,8 +82,10 @@ export default function PageSwipe({ sections, active, onSelect, disabled, childr
     onTouch: () => {},
     // The visits slide to the next day and a map pans, so a touch there is theirs. So is one in a pop-up, and
     // while someone types, or has work that is not saved, the page stays: leaving it would drop what they wrote.
+    // The page may itself stand in a pop-up, as a customer record does over Schedule.
     ready: (target) => isMobile && !disabled && !row.current?.held && !timer.current && !hasLeaveGuards()
-      && !target.closest('[data-own-swipe], [role="dialog"]') && !document.activeElement?.matches('input, textarea'),
+      && !boxRef.current.querySelector('[data-swipe-hold]')
+      && !boxRef.current.contains(target.closest('[data-own-swipe], [role="dialog"]')) && !document.activeElement?.matches('input, textarea'),
     onDrag: (dx) => slide(opener(dx < 0 ? 1 : -1) ? dx : dx / 4, false),
     onEnd: (step) => {
       const open = step && opener(step);
@@ -96,7 +101,7 @@ export default function PageSwipe({ sections, active, onSelect, disabled, childr
     const step = from.current;
     if (!step) return;
     from.current = 0;
-    document.getElementById('admin-main')?.scrollTo({ top: 0, behavior: 'instant' });
+    boxRef.current.closest('#admin-main')?.scrollTo({ top: 0, behavior: 'instant' });
     at.current = step * boxRef.current.clientWidth;
     slide(0, true);
   }, [slide]);

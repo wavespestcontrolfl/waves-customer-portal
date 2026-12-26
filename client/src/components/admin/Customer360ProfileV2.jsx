@@ -33,8 +33,9 @@ import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessC
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import HomePeopleSection from "./HomePeopleSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
-import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
+import Customer360Sections, { customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
+import PageSwipe, { swipeHold } from "./PageSwipe";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { MakerName } from "./BrandLogo";
 import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
@@ -865,6 +866,7 @@ function ElectronicAuthorizationContractV2({
   });
   const [confirm, confirmDialog] = useConfirmDialog();
   const [creatingContract, setCreatingContract] = useState(false);
+  const [touched, setTouched] = useState(false); // a form here was changed since its last link
   // The answer to the last contract button: { card, action, err, url }. `card`
   // says where it shows: a history contract's id, "document" for the document
   // form, or nothing for the Auto Pay form.
@@ -986,6 +988,7 @@ function ElectronicAuthorizationContractV2({
         url: result.signingUrl || result.contract?.signingUrl || "",
         action: "Signing link created. The template remains off until you send this manually or wire an automation.",
       });
+      setTouched(false);
       await onRefresh?.();
     } catch (err) {
       setAnswer({ err: err.message || "Could not create contract link" });
@@ -1138,6 +1141,7 @@ function ElectronicAuthorizationContractV2({
         },
       );
       setAnswer({ card: "document", url: result.signingUrl || result.contract?.signingUrl || "", action: "Document link created." });
+      setTouched(false);
       await onRefresh?.();
     } catch (err) {
       setAnswer({ card: "document", err: err.message || "Could not create document link" });
@@ -1165,14 +1169,10 @@ function ElectronicAuthorizationContractV2({
   };
 
   return (
-    <div className="c360-contracts-content">
-      <div className="c360-contracts-heading">
-        <h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2>
-      </div>
+    <div {...swipeHold(touched)} onChange={() => setTouched(true)} className="c360-contracts-content">
+      <div className="c360-contracts-heading"><h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2></div>
       <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
       <div className="mt-4">
-        {" "}
-
         {contracts.length > 0 ? (
           <div className="overflow-x-auto mb-4">
             {" "}
@@ -2558,7 +2558,7 @@ function PropertyZonesPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && zones.length > 0 && (
-            <div>
+            <div data-own-swipe {...swipeHold(dirtyRef.current.size)}>
               {lineOptions.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="text-14 text-ink-secondary">Service line</span>
@@ -2876,7 +2876,7 @@ function TermiteStationsPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && (
-            <div>
+            <div data-own-swipe {...swipeHold(dirtyCount)}>
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 <span className="text-14 text-ink-secondary">Program</span>
                 {["termite", "rodent", "trapping"].map((opt) => (
@@ -3397,7 +3397,7 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
         )}
 
         {open && (
-          <div className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
+          <div {...swipeHold(true)} className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
             <div className="grid grid-cols-2 gap-2 mb-2">
               <label className="block">
                 <span className="text-14 text-ink-secondary block mb-1">Direction</span>
@@ -6472,7 +6472,7 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   };
 
   return (
-    <div className="mt-2 grid gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-3">
+    <div {...swipeHold(true)} className="mt-2 grid gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-3">
       <SearchInput
         aria-label="Search neighborhoods"
         value={search}
@@ -7061,7 +7061,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   }
 
   return (
-    <div>
+    <div {...swipeHold(true)}>
       {homeSelectorBar}
       {" "}
       <div className="flex items-center justify-between mb-2">
@@ -8603,15 +8603,14 @@ function CustomerRecordLayout({
           profileContentId={profileContentId}
           workspaceSections={workspaceSections}
         />
-        <div
+        <PageSwipe
+          sections={workspaceSections.map((section) => section.key)}
+          active={activeTab}
+          onSelect={changeWorkspaceTab}
           className="c360-tab-content p-6 flex-1"
           id={profileContentId}
           role="tabpanel"
-          aria-label={
-            CUSTOMER_WORKSPACE_SECTIONS.find(
-              (section) => section.key === activeTab,
-            )?.label
-          }
+          aria-label={workspaceSections.find((section) => section.key === activeTab)?.label}
         >
           <CustomerProfileActionError error={profileActionErr} />
           {activeTab === "overview" && sections.overview}
@@ -8634,7 +8633,7 @@ function CustomerRecordLayout({
           )}
           {activeTab === "contacts" && sections.contacts}
           {activeTab === "contracts" && sections.contracts}
-        </div>
+        </PageSwipe>
       </div>
       {dialogs}
     </CustomerRecordFrame>

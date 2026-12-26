@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+// On a phone, a sideways finger opens the section beside the open one in a customer record (owner 2026-12-26).
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import Customer360ProfileV2 from './Customer360ProfileV2';
+import { CustomerSmsProvider } from './customer360/CustomerSmsPanel';
+
+vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
+vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
+vi.mock('./CallBridgeLink', () => ({
+  default: ({ children }) => <span>{children}</span>,
+  callViaBridge: vi.fn(),
+}));
+vi.mock('../../pages/admin/SchedulePage', () => ({
+  ZoneMarkingStep: () => null,
+  StationMarkingStep: () => null,
+}));
+vi.mock('../../hooks/useFeatureFlag', () => ({
+  useFeatureFlagReady: () => ({ enabled: false, ready: true }),
+}));
+
+function response(body, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  }));
+}
+
+function customerDetail() {
+  return {
+    customer: {
+      id: 'customer-a',
+      firstName: 'Avery',
+      lastName: 'Customer',
+      phone: '+15555550103',
+      address: { line1: '1 Main St', city: 'Naples', state: 'FL', zip: '34102' },
+      active: true,
+    },
+    notificationPrefs: {},
+    preferences: {},
+    healthScore: {},
+    invoices: [], cards: [], paymentMethodConsents: [], contracts: [], photos: [],
+    customerDiscounts: [], complianceRecords: [], nutrientLedger: {}, services: [],
+    payments: [], scheduled: [], upcomingScheduled: [], accountProperties: [], annualPrepayTerms: [],
+  };
+}
+
+beforeEach(() => {
+  Element.prototype.scrollTo = vi.fn();
+  vi.stubGlobal('innerWidth', 390);
+  localStorage.clear();
+  localStorage.setItem('waves_admin_token', 'test-token');
+  vi.stubGlobal('fetch', vi.fn((url) => {
+    const path = String(url).split('?')[0];
+    if (path.endsWith('/customer-a')) return response(customerDetail());
+    if (path.endsWith('/customer-a/properties')) return response({ properties: [] });
+    return response({ comms: [], commitments: [], timeline: [], enabled: true, has_more: false });
+  }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function mount(role, props) {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: `staff-${role}`, role }));
+  const isAdmin = role === 'admin';
+  render(
+    <MemoryRouter>
+      <CustomerSmsProvider isAdmin={isAdmin} markReadOnOpen={isAdmin} userId={`staff-${role}`}>
+        <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} {...props} />
+      </CustomerSmsProvider>
+    </MemoryRouter>,
+  );
+}
+
+const finger = (x) => ({ touches: [{ clientX: x, clientY: 500 }], cancelable: true });
+function swipe(dx) {
+  const page = screen.getByRole('tabpanel');
+  fireEvent.touchStart(page, finger(200));
+  fireEvent.touchMove(page, finger(200 + dx));
+  fireEvent.touchEnd(page, { touches: [] });
+}
+const open = (name) => screen.findByRole('tab', { name, selected: true });
+const settle = () => new Promise((done) => { setTimeout(done, 220); });
+
+it.each([['as its own page', true], ['over another page', false]])('goes to the section beside the open one, %s', async (_where, embedded) => {
+  mount('admin', { embedded });
+  await open('Summary');
+  swipe(-150);
+  await open('Activity');
+  await settle();
+  swipe(-150);
+  await open('Billing');
+  await settle();
+  swipe(150);
+  await open('Activity');
+});
+
+it('ends a technician at Contacts', async () => {
+  mount('technician', { embedded: true, initialTab: 'contacts' });
+  await open('Contacts');
+  swipe(-150);
+  await settle();
+  await open('Contacts');
+});
+
+it('stays while a form is open, and goes on once it is closed', async () => {
+  mount('admin', { embedded: true, initialTab: 'property' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add service address' }));
+  swipe(-150);
+  await settle();
+  await open('Property');
+  expect(screen.getByRole('form', { name: 'Add service address' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  swipe(-150);
+  await open('Contacts');
+});

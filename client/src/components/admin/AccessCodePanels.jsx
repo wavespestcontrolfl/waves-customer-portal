@@ -13,6 +13,7 @@
 import { useState } from "react";
 import { addETDays, etDateString, formatETDateOnly } from "../../lib/timezone";
 import { ActionFeedback, Badge, Button, Input, Select, Textarea, cn } from "../ui";
+import { swipeHold } from "./PageSwipe";
 
 export const ACCESS_KINDS = [
   { value: "neighborhood_gate", label: "Neighborhood gate" },
@@ -264,10 +265,11 @@ export function ActiveCodeRow({ row, homes = [], onRetire }) {
 export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
   const choices = visitChoices(visits, row.sourceAt, undefined, homes);
   const [draft, setDraft] = useState(() => draftFromRow(row, choices));
+  const [touched, setTouched] = useState(false);
   const { busy, error, run } = useGuarded();
   const typed = draft.code.trim() || draft.instructions.trim();
   return (
-    <div className="grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
+    <div {...swipeHold(touched)} onChange={() => setTouched(true)} className="grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
       {row.sourceQuote && (
         <blockquote className="border-l-2 border-zinc-300 pl-2 text-ui-label text-zinc-900 break-words whitespace-pre-line">
           {row.sourceQuote}
@@ -296,6 +298,7 @@ export function AddCodeForm({ visits, homes = [], onSubmit, onCancel }) {
   const typed = draft.code.trim() || draft.instructions.trim();
   return (
     <form
+      {...swipeHold(true)}
       className={cn("grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3")}
       onSubmit={async (event) => {
         event.preventDefault();
