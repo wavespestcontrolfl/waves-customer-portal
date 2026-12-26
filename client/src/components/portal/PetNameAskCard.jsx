@@ -1,5 +1,4 @@
-import Icon from '../Icon';
-import { BUTTON_BASE, COLORS as B, CUSTOMER_SECTION_LABEL } from '../../theme-brand';
+import { BUTTON_BASE, COLORS as B } from '../../theme-brand';
 import { CUSTOMER_SURFACE as SHELL } from '../../theme-customer';
 import { PET_NAME_ASK_COPY as COPY } from './petNameAskCopy';
 
@@ -27,7 +26,6 @@ const notNowStyle = {
 export default function PetNameAskCard({ onAdd, onNotNow, cardStyle = DEFAULT_CARD }) {
   return (
     <section data-glass="card" data-testid="pet-name-ask-card" style={{ ...cardStyle, padding: 20, display: 'grid', gap: 12 }}>
-      <div data-glass="chip" style={CUSTOMER_SECTION_LABEL}><Icon name="paw" size={14} strokeWidth={2} />{COPY.kicker}</div>
       <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: B.glassNavy, lineHeight: 1.25 }}>{COPY.title}</h2>
       <div style={{ fontSize: 16, color: SHELL.body, lineHeight: 1.45 }}>{COPY.body}</div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

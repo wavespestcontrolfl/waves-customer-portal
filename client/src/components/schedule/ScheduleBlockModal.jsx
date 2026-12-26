@@ -38,13 +38,12 @@ function blockAlertSummary(block) {
 }
 
 function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
+  if (!loading && blocks.length === 0) return null;
   return (
     <div className="border-t border-[var(--border-default)] pt-4">
       <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming Blocks</h3>
       {loading ? (
         <p className="text-14 text-ink-secondary">Loading blocks...</p>
-      ) : blocks.length === 0 ? (
-        <p className="text-14 text-ink-secondary">No upcoming schedule blocks.</p>
       ) : (
         <ul className="list-none m-0 p-0 divide-y divide-[var(--border-default)] rounded-[14px] bg-surface-page">
           {blocks.map((b) => (
@@ -220,7 +219,7 @@ export default function ScheduleBlockModal({
       >
         <DialogHeader className="flex items-center justify-between gap-2 px-4 py-3 border-[var(--border-default)]">
           <DialogTitle id="schedule-block-modal-title" className="font-semibold">
-            Schedule Block &amp; Reminder
+            Block time
           </DialogTitle>
           <Button
             type="button"
@@ -234,10 +233,6 @@ export default function ScheduleBlockModal({
         </DialogHeader>
 
         <DialogBody className="p-4 space-y-5 [overflow-wrap:anywhere]">
-          <p className="text-14 text-ink-secondary">
-            Blocks auto-dispatch, day-replan, and capacity-mode scheduling during this window and sends a phone push banner and portal bell before it starts.
-          </p>
-
           {error && (
             <div role="alert" className="text-14 text-alert-fg">
               {error}
@@ -319,7 +314,7 @@ export default function ScheduleBlockModal({
 
             <div>
               <label htmlFor="block-reminder" className="block text-14 font-medium text-ink-primary mb-1">
-                Phone &amp; Bell Alert
+                Alert
               </label>
               <Select
                 id="block-reminder"
@@ -336,7 +331,7 @@ export default function ScheduleBlockModal({
 
             <div>
               <label htmlFor="block-notes" className="block text-14 font-medium text-ink-primary mb-1">
-                Notes (optional)
+                Notes
               </label>
               <Input
                 id="block-notes"
@@ -353,7 +348,7 @@ export default function ScheduleBlockModal({
                 Close
               </Button>
               <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !technicianId}>
-                {saving ? "Saving..." : "Block Time & Set Alert"}
+                {saving ? "Saving..." : "Block"}
               </Button>
             </div>
           </form>

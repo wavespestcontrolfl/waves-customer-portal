@@ -4,7 +4,7 @@
 // label's rate, never a flat 4 fl oz. By EPA number, since names vary. A spray that is not here opens blank: check its label.
 // Tekko Pro and Archer are left out on purpose: their rate and band depend on the pest, which no form has asked by then.
 import { TSP_PER_FL_OZ } from './measure-units';
-import { TARGET_GAL_PER_1000, amountFor, bandGallons } from './pest-tanks';
+import { TARGET_GAL_PER_1000, bandGallons, flOzIn } from './pest-tanks';
 
 // fl oz per 1,000 sq ft: where a visit starts and the most the label allows.
 const perArea = (start, most) => ({ start, most });
@@ -44,7 +44,7 @@ export function outsideSprayFor(product, feet, band = null) {
   const mix = Number(feet) > 0 ? outsideSprayMix(product, band) : null;
   if (!mix) return null;
   const gallons = bandGallons(Number(feet), mix.galPer1000, mix.up);
-  return { gallons, flOz: amountFor(mix.perGal, gallons), perGal: mix.perGal };
+  return { gallons, flOz: flOzIn(mix.perGal, gallons), perGal: mix.perGal };
 }
 
 /**
@@ -69,7 +69,7 @@ export function tracedSprayFill(row, feet, band = null) {
   const inUnit = row.rateUnit === 'fl_oz/gal' && PER_FL_OZ[row.amountUnit];
   const sized = inUnit && Number(row.rate) > 0 ? outsideSprayFor(row, feet, band) : null;
   if (!sized) return {};
-  return { carrierGallons: sized.gallons, totalAmount: Math.round(amountFor(Number(row.rate), sized.gallons) * inUnit * 1000) / 1000 };
+  return { carrierGallons: sized.gallons, totalAmount: Math.round(flOzIn(Number(row.rate), sized.gallons) * inUnit * 1000) / 1000 };
 }
 
 /** Temprid FX on a stinging-insect or fire ant visit goes on the nest itself at its own strength, never by the feet. */

@@ -7,7 +7,7 @@ import { categoryOf, groupCatalog, searchCatalog, serviceStatus } from "./catalo
 
 function CatalogRow({ service, onOpen }) {
   // A switched-off or archived service is listed apart from its category, so its row names it.
-  const category = serviceStatus(service) === "active" ? "" : `${categoryLabel(categoryOf(service))} · `;
+  const category = serviceStatus(service) === "active" ? "" : `${categoryLabel(categoryOf(service))}, `;
   return (
     <button
       type="button"
@@ -39,7 +39,7 @@ export default function CatalogList({ services, loading, failed, search, onSearc
     row?.focus({ preventScroll: true });
   }, []);
   return (
-    <div className="grid gap-4">
+    <div className="ui-tags-plain grid gap-4">
       <SearchInput aria-label="Search" value={search} onChange={(event) => onSearch(event.target.value)} />
       {!failed && !groups.length && (
         <p className="m-0 py-8 text-center text-14 text-ink-secondary" role="status">

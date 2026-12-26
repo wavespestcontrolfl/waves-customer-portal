@@ -541,9 +541,9 @@ describe('photos and the photo read', () => {
     const editor = editorFor('Chelated Iron Plus');
     const units = within(editor).getByRole('group', { name: 'Unit' });
     expect(within(units).queryByRole('button', { name: 'g' })).toBeNull();
-    // 0.5 fl oz reads as 3 tsp, the liquid units stay on offer.
-    expect(within(units).getByRole('button', { name: 'tsp' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(editor).getByLabelText('How much?').value).toBe('3');
+    // The liquid units stay on offer.
+    expect(within(units).getByRole('button', { name: 'fl oz' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(editor).getByLabelText('How much?').value).toBe('0.5');
   });
 
   test('a read that did not cover every photo is not reviewable and sends no review', async () => {

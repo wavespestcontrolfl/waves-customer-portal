@@ -31,6 +31,7 @@ const CATALOG = [
   { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', inventory_on_hand: '300.0000', inventory_unit: 'lb' },
   { id: IDS.taurus, name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.33-1', default_unit: 'fl_oz/gal', inventory_on_hand: '0.0000', inventory_unit: 'fl_oz' },
+  { id: 'antapex', name: 'Atticus Antapex WSG', category: 'Insecticide', formulation: 'WSG', default_rate: '10-30', default_unit: 'g/gal', inventory_unit: 'g' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant', inventory_on_hand: '64.0000', inventory_unit: 'fl_oz' },
 ];
 const ADDRESS = { line1: '100 Sample Street', line2: null, city: 'Bradenton', state: 'FL', zip: '34205' };
@@ -39,9 +40,12 @@ const LAWN_VISIT = {
   scheduledDate: '2026-10-05T13:00:00.000Z', propertyId: 'prop-preview', catalogServiceId: null, address: ADDRESS, hasPhone: true,
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
+// ?visit=reservice opens the free re-service instead.
+const RESERVICE = new URLSearchParams(window.location.search).get('visit') === 'reservice';
 const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
   serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
+  ...(RESERVICE && { serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true }),
 };
 const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
 const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
@@ -164,7 +168,7 @@ function Preview() {
   }
   return (
     <FastCompleteSheet
-      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: 'pest_general_quarterly', noteBoxPhotosEnabled: true }}
+      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true }}
       request={request}
       operatorId="preview-op"
       voiceFillEnabled

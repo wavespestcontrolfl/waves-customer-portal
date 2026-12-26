@@ -284,8 +284,8 @@ function NothingOwed({ ready, count, query, onClear }) {
   );
 }
 
-function OpenSummary({ ready, open, overdue }) {
-  if (!ready) return null;
+function OpenSummary({ ready, counted, open, overdue }) {
+  if (!ready || !counted) return null;
   return <p className="m-0 text-ink-secondary">{`${open} open${overdue ? ` · ${overdue} overdue` : ""}`}</p>;
 }
 
@@ -440,7 +440,7 @@ export default function OwedTabV2({ navigation }) {
     <AdminCommandHeader {...navigation} secondarySections={PARTIES} secondaryActiveKey={party} onSecondaryChange={setParty} secondaryAriaLabel="Whose promises" />
     <UiSurface className="space-y-3 text-14">
       <SearchInput aria-label="Search promises" maxLength={100} value={text} onChange={(e) => setText(e.target.value)} />
-      <OpenSummary ready={state.status === "ready"} open={`${openCount}${moreMark}`} overdue={overdueCount} />
+      <OpenSummary ready={state.status === "ready"} counted={anySet(state.enabled, openCount)} open={`${openCount}${moreMark}`} overdue={overdueCount} />
       {party !== "customer" && <div hidden={Boolean(query)}><AdminFollowThroughCards onSummary={setCardSummary} onProposalCount={setProposalCount} refreshKey={cardRefresh} /></div>}
 
       {state.status === "loading" && rows.length === 0 && (
@@ -449,7 +449,7 @@ export default function OwedTabV2({ navigation }) {
       {state.error && <ActionFeedback error onRetry={() => load({ pageCount: state.loadedPages })}>{state.error}</ActionFeedback>}
       {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
       {state.status === "ready" && state.enabled === false && (
-        <p className="m-0 text-ink-secondary">Promise tracking is off. Rows already on record stay here.</p>
+        <p className="m-0 text-ink-secondary">Promise tracking is off</p>
       )}
       <NothingOwed ready={state.status === "ready"} count={query ? rows.length : openCount + proposalCount} query={query} onClear={() => setText("")} />
 

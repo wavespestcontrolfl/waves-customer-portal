@@ -72,7 +72,7 @@ test('opens with no products, and the words bring them sized for the home, with 
   expect(line('Taurus SC')).toBeNull();
   say(box, 'Sprayed the Taurus and Crosscheck by linear feet, 5 grams of the Advion gel for a spot treatment.');
   await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
-  expect(line('Taurus SC').textContent).toContain('¾ gal · 1¾ tsp');
+  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.3 fl oz');
   expect(line('LESCO Crosscheck Plus')).toBeTruthy();
   expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
   expect(line('Advion Ant Bait Gel').textContent).toContain('5 g');
@@ -154,7 +154,7 @@ test('what was said is what is saved', async () => {
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true), { timeout: 4000 });
   const sent = request.calls.find((c) => c.path.endsWith('/complete')).body.products;
   expect(sent.map((p) => [p.productId, Number(p.totalAmount), p.amountUnit])).toEqual([
-    ['taurus', 0.292, 'fl_oz'], ['cross', 1.25, 'fl_oz'], ['surf', 0.125, 'fl_oz'], ['gel', 5, 'g'],
+    ['taurus', 0.3, 'fl_oz'], ['cross', 1.25, 'fl_oz'], ['surf', 0.125, 'fl_oz'], ['gel', 5, 'g'],
   ]);
 });
 

@@ -69,7 +69,7 @@ describe('Home misting system card', () => {
     api.getMistingSystem.mockResolvedValue({ system: null });
     renderHome();
     await waitFor(() => expect(api.getMistingSystem).toHaveBeenCalled());
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByText('Your misting system')).not.toBeInTheDocument();
   });
 
@@ -77,7 +77,7 @@ describe('Home misting system card', () => {
     api.getMistingSystem.mockRejectedValue(new Error('boom'));
     renderHome();
     await waitFor(() => expect(api.getMistingSystem).toHaveBeenCalled());
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByText('Your misting system')).not.toBeInTheDocument();
     expect(screen.queryByText('boom')).not.toBeInTheDocument();
   });

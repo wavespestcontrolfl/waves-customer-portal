@@ -99,7 +99,7 @@ describe('pest house mix: server copy matches the client close-out', () => {
     ];
     const server = resolveHouseMix(rows);
     expect(server.matched.map((m) => m.product.id)).toEqual(client.pestDefaultMixSelections(rows).map((s) => s.product.id));
-    expect(server.matched.map((m) => m.perVisit)).toEqual([0.292, 1.25 / 128, 0.125]);
+    expect(server.matched.map((m) => m.perVisit)).toEqual([0.3, 1.25 / 128, 0.125]);
     expect(resolveHouseMix([rows[0]]).missing.map((e) => e.key)).toEqual(['taurus_sc', 'surfactant']);
   });
 });

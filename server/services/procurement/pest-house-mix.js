@@ -21,7 +21,7 @@ const { convertInventoryQuantity } = require('../inventory-units');
 // header comments give the unit. `floor`: an everyday liquid the owner keeps one
 // container's worth of (owner 2026-11-27); the surfactant is not one.
 const PEST_HOUSE_MIX = Object.freeze([
-  { key: 'taurus_sc', pattern: /^taurus\s*sc\b/i, totalAmount: 0.292, unit: 'fl_oz', floor: true },
+  { key: 'taurus_sc', pattern: /^taurus\s*sc\b/i, totalAmount: 0.3, unit: 'fl_oz', floor: true },
   { key: 'crosscheck_plus', pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 1.25, unit: 'fl_oz', floor: true },
   { key: 'surfactant', pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.125, unit: 'fl_oz', floor: false },
 ]);

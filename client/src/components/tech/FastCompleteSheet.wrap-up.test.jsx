@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { pickProduct } from './productLinesTestKit';
+import { pickProduct, sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
 
@@ -122,6 +122,7 @@ function makeRequest({ kind = 'regular', wrapUp = true, service, seeds = { exter
 async function openSheet(request, service = SERVICE, props = {}) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
+  sprayBothTanks();
 }
 async function generate(note = NOTE) {
   const box = screen.queryByLabelText('Tell me about the visit');

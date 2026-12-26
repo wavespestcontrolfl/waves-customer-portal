@@ -18,6 +18,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -79,7 +80,7 @@ async function usualMixOn() {
   await screen.findByRole('button', { name: /^(Usual mix|Taurus SC.*)$/ });
   const usual = screen.queryByRole('button', { name: 'Usual mix' });
   if (usual) fireEvent.click(usual);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByText('¾ gal · 0.3 fl oz');
 }
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
@@ -369,6 +370,7 @@ describe('one-tap: a re-service', () => {
   const openReservice = async (request) => {
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Control Re-Service' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByText(/Taurus SC/);
+    sprayBothTanks();
   };
 
   test('gets the one-tap sheet: the note is not read for products, an untraced spray holds nothing and typed feet are optional', async () => {

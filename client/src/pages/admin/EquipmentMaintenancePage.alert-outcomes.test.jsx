@@ -42,7 +42,7 @@ const rowOf = (title) => within(screen.getByText(title).closest('[class*="border
 describe('truck-check alert outcomes', () => {
   it('offers Found / Lost on a missing tool, Repaired / Retired on a damaged one, Dismiss elsewhere', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     expect(rowOf(ALERTS[0].title).getByRole('button', { name: 'Found' })).toBeInTheDocument();
     expect(rowOf(ALERTS[0].title).getByRole('button', { name: 'Lost' })).toBeInTheDocument();
     expect(rowOf(ALERTS[0].title).getByRole('button', { name: 'Replaced' })).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe('truck-check alert outcomes', () => {
 
   it('Lost asks first, then resolves the alert with its outcome and drops it from the banner; Dismiss sends no outcome', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     // Lost sets the item's status on the server: a way out comes first.
     fireEvent.click(rowOf(ALERTS[0].title).getByRole('button', { name: 'Lost' }));
     const question = within(await screen.findByRole('dialog'));
@@ -85,7 +85,7 @@ describe('truck-check alert outcomes', () => {
       return stub(url, options);
     });
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     fireEvent.click(rowOf(ALERTS[0].title).getByRole('button', { name: 'Found' }));
     expect(await screen.findByText(/already closed \(the truck check found the tool\)/)).toBeInTheDocument();
     expect(screen.queryByText(/HTTP 409/)).not.toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('truck-check alert outcomes', () => {
 
   it('Retired asks first; Found, Repaired and Replaced do not', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     fireEvent.click(rowOf(ALERTS[1].title).getByRole('button', { name: 'Retired' }));
     expect(within(await screen.findByRole('dialog')).getByText(/Mark this item as retired\?/)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -112,7 +112,7 @@ describe('truck-check alert outcomes', () => {
       return stub(url, options);
     });
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     const row = rowOf(ALERTS[0].title);
     fireEvent.click(row.getByRole('button', { name: 'Found' }));
     await waitFor(() => expect(row.getByRole('button', { name: 'Found' })).toHaveAttribute('aria-busy', 'true'));
@@ -124,7 +124,7 @@ describe('truck-check alert outcomes', () => {
 
   it('a technician sees the truck-check alerts without any outcome button', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage readOnly /></MemoryRouter>);
-    await screen.findByText(/3 Active Alerts/);
+    await screen.findByText("3 need work");
     expect(screen.queryByRole('button', { name: /Found|Lost|Repaired|Retired|Dismiss/ })).not.toBeInTheDocument();
   });
 });

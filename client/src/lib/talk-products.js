@@ -9,6 +9,7 @@
 //   - nothing else is ever added.
 import { PEST_DEFAULT_MIX, pestDefaultMixSelections } from './pest-default-mix';
 import { applyPropertySizedPestRows } from './fast-complete-dosage';
+import { inOneUnit } from './pest-sheet-rows';
 import { pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 
 const USUAL_RE = /\b(?:the|our|my|did)\s+usual\b|\busual\s+(?:mix|spray|treatment|outside|exterior|perimeter|service|products?)\b|\bhouse\s+mix\b/i;
@@ -82,7 +83,7 @@ const mixKeyOf = (name) => PEST_DEFAULT_MIX.find(({ pattern }) => pattern.test(S
 
 /** The house mix as rows sized for this home. `makeRow(product, totalAmount)` is the sheet's own row. */
 export function sizedHouseMix(ctx, makeRow) {
-  const rows = pestDefaultMixSelections(ctx.products).map(({ product, totalAmount }) => makeRow(product, totalAmount));
+  const rows = pestDefaultMixSelections(ctx.products).map(({ product, totalAmount }) => inOneUnit(makeRow(product, totalAmount)));
   const stop = ctx.visit?.id;
   return applyPropertySizedPestRows(rows, {
     shownFeet: pickedFeetByStop.get(stop) || shownFeetByStop.get(stop),
@@ -108,7 +109,7 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const said = new Set(products.map((product) => id(product.productId)));
   // The surfactant only rides with Crosscheck.
   const without = (key) => leftOut.keys.has(keyOf.get(key)) || (keyOf.get(key) === 'surfactant' && leftOut.keys.has('crosscheck'));
-  const contradicted = rows.filter((row) => !said.has(id(row.productId)) && without(id(row.productId)));
+  const contradicted = rows.filter((row) => row.active !== false && !said.has(id(row.productId)) && without(id(row.productId)));
   // An amount the technician set by hand is theirs: that one is asked about.
   const dropped = contradicted.filter((row) => !row.amountPicked).map((row) => id(row.productId));
   const bring = (row) => {

@@ -429,7 +429,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     border-bottom-color: var(--waves-ocean);
     color: var(--waves-ocean);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon,
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(.ui-command-icon, .money-title-icon),
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon.bg-zinc-900.text-white {
     background-color: var(--waves-ice);
     border: 1px solid var(--waves-ice-border);

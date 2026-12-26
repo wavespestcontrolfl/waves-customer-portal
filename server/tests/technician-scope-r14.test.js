@@ -68,7 +68,9 @@ describe('finding 1: schedule-sms is office-only', () => {
     const ui = fs.readFileSync(path.join(__dirname, '..', '..', 'client/src/pages/admin/CommunicationsPageV2.jsx'), 'utf8');
     expect(ui).toMatch(/const smsIsTechnicianRole = smsOutletContext\?\.user\?\.role === "technician";/);
     expect(ui).toMatch(/if \(smsIsTechnicianRole\) return \{ value: null, error: /);
-    expect(ui).toMatch(/\{!smsIsTechnicianRole && <SmsSendTiming /);
+    // The one place timing renders is the not-a-technician side of the choice.
+    expect(ui).toMatch(/\{smsIsTechnicianRole \? fromNumber && <p [^\n]*<\/p>\n\s*: <SmsSendTiming /);
+    expect(ui.match(/<SmsSendTiming /g)).toHaveLength(1);
   });
 });
 

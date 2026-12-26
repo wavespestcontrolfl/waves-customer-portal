@@ -24,6 +24,7 @@ vi.mock('./TechServicePhotosModal', () => ({
   ),
 }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
 
@@ -81,6 +82,7 @@ const SERVICE = { id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Pest Re-
 async function openSheet(request) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
   await screen.findByRole('button', { name: /Taurus SC/ });
+  sprayBothTanks();
 }
 
 async function completeAndReadBody(request) {
@@ -170,6 +172,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onFullForm={onFullForm} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     const fullForm = screen.getByRole('button', { name: 'Full form' });
     const otherProduct = screen.getByLabelText('Search products');
     // The mic reports the clip from an effect after the form mounts, so the

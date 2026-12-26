@@ -430,7 +430,7 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     expect(screen.getByText('Managed by property payer')).toBeInTheDocument();
   });
 
-  it('MyPlanTab hides Account Options (Cancel/Moving) and termite annual plan decline button for contacts', async () => {
+  it('MyPlanTab hides Cancel plan, Moving and termite annual plan decline button for contacts', async () => {
     api.getNextService.mockResolvedValue({ next: upcomingVisit });
     api.getSchedule.mockResolvedValue({ upcoming: [upcomingVisit], hasCancellableWork: true });
     api.getServices.mockResolvedValue({ services: [] });
@@ -444,8 +444,8 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     api.getPestFrequency.mockResolvedValue({ available: false });
 
     render(<MyPlanTab customer={fullAccessContactCustomer} onOpenRequest={vi.fn()} />);
-    expect(await screen.findByText('Termite Annual Plan')).toBeInTheDocument();
-    expect(screen.queryByText('Account Options')).not.toBeInTheDocument();
+    expect(await screen.findByText('Termite annual plan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel plan' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Don’t renew my plan/i })).not.toBeInTheDocument();
     expect(api.getMovingStatus).not.toHaveBeenCalled();
   });

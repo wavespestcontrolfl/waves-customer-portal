@@ -8,7 +8,6 @@
 // =========================================================================
 
 export const PET_NAME_ASK_COPY = Object.freeze({
-  kicker: 'Your pets',
   title: 'Tell us your pets\' names',
   body: 'Add your dog\'s or cat\'s name, and the text after each visit will say when they can go back to the treated areas.',
   addButton: 'Add pet names',

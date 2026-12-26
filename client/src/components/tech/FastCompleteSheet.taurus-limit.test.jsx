@@ -6,7 +6,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { amountBox, openLine, pickProduct, rateBox } from './productLinesTestKit';
+import { pickProduct, tapGallons } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -66,15 +66,12 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
   });
 
-  test('an edited house Taurus amount drops the inferred 0.4 rate: 3.2 fl oz after three 0.03% visits warns', async () => {
+  test('more gallons at the house mix is still 0.03%: 8 gal after three 0.03% visits says nothing', async () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    const catalog = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '0.8' } : p));
-    await open(threeLow, catalog);
-    openLine('Taurus SC', { mix: true });
-    expect(rateBox('Taurus SC').value).toBe('0.4');
-    fireEvent.change(amountBox('Taurus SC'), { target: { value: '19.2' } }); // 3.2 fl oz: the box reads in tsp
-    expect(rateBox('Taurus SC').value).toBe('');
-    expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
+    await open(threeLow);
+    tapGallons('Taurus SC', '8');
+    expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
+    expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
   });
 
   test('room under the label: Taurus stays on the mix and nothing is said', async () => {

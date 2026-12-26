@@ -14,15 +14,17 @@ export function useTalkSheet({ ctx, service, enabled, makeRow }) {
   const on = enabled && ctx.houseMix === true && ctx.rows.length > 0 && !isEditableOneTapUndoDraft(service?.restoredFromUndo);
   return useMemo(() => {
     if (!on) return { ctx, talk: NO_TALK };
-    const usualIds = new Set(ctx.rows.map((row) => String(row.productId)));
+    const usualIds = new Set(ctx.rows.filter((row) => row.active).map((row) => String(row.productId)));
+    // The indoor spray waits on the sheet elsewhere; here it comes when it is said or picked, at its own rate.
+    const inside = ctx.rows.filter((row) => row.waiting).map((row) => ({ ...row, active: true, waiting: false }));
     const mix = () => sizedHouseMix(ctx, makeRow);
     return {
-      ctx: { ...ctx, rows: [], talkFirst: true },
+      ctx: { ...ctx, rows: [] },
       talk: {
         on: true,
         usual: () => mix().filter((row) => usualIds.has(String(row.productId))),
-        rowFor: (product) => mix().find((row) => String(row.productId) === String(product.id)) || null,
-        pick: (product) => pickedRows(mix(), product),
+        rowFor: (product) => [...mix(), ...inside].find((row) => String(row.productId) === String(product.id)) || null,
+        pick: (product) => pickedRows([...mix(), ...inside], product),
         rules: (fill, note, rows) => withTalkRules(fill, { note, usualIds, mix: mix(), rows }),
         planCtx: (sheetCtx) => ({ ...sheetCtx, rows: mix() }),
       },

@@ -19,9 +19,9 @@ describe('outside sprays open at the label rate for the feet around the home', (
     ['Onslaught Fastcap', '1021-2574', 0.5, 2, 1, 1],
     ['Demand CS', '100-1066', 0.2, 2, 0.4, 0.8],
     ['Cyzmic CS', '53883-389', 0.2, 2, 0.4, 0.8],
-    ['Scion Insecticide', '101563-363', 0.16, 2, 0.31, 0.64],
-    ['Temprid FX', '101563-165', 0.18, 2, 0.35, 0.54],
-    ['Cyper TC', '53883-92', 0.51, 3, 1.5, null], // at least 2 gal per 1,000 sq ft, rounded up
+    ['Scion Insecticide', '101563-363', 0.16, 2, 0.32, 0.64],
+    ['Temprid FX', '101563-165', 0.18, 2, 0.36, 0.54],
+    ['Cyper TC', '53883-92', 0.51, 3, 1.53, null], // at least 2 gal per 1,000 sq ft, rounded up
   ])('%s', (name, epa, perGal, gallons, flOz, most) => {
     const product = spray(name, epa);
     expect(resolveRatePrefill(product, pest)).toMatchObject({ rate: close(perGal), rateUnit: 'fl_oz/gal', amountUnit: 'fl_oz', usePestSprayDefault: false, checkLabel: false, byFeet: true });
@@ -48,8 +48,8 @@ describe('outside sprays open at the label rate for the feet around the home', (
   });
 
   it('leaves the house mix and Termidor SC as they were, and every other kind of work', () => {
-    expect(resolveRatePrefill(spray('Taurus SC', '53883-279'), pest)).toMatchObject({ rate: 0.292, rateUnit: 'oz', usePestSprayDefault: true });
-    expect(resolveRatePrefill(spray('Termidor SC', '7969-210'), pest)).toMatchObject({ rate: 0.292, rateUnit: 'oz' });
+    expect(resolveRatePrefill(spray('Taurus SC', '53883-279'), pest)).toMatchObject({ rate: 0.3, rateUnit: 'oz', usePestSprayDefault: true });
+    expect(resolveRatePrefill(spray('Termidor SC', '7969-210'), pest)).toMatchObject({ rate: 0.3, rateUnit: 'oz' });
     expect(resolveRatePrefill(spray('LESCO Crosscheck Plus', '10404-120'), pest)).toMatchObject({ rate: 1.25, rateUnit: 'oz' });
     expect(resolveRatePrefill(spray('Navigator SC', '93182-23', { default_rate: '0.4-0.8' }), { applicationMethod: 'spot_treatment', serviceLine: 'termite' })).toMatchObject({ rate: 0.4 });
     expect(resolveRatePrefill(spray('Demand CS', '100-1066'), { applicationMethod: 'spot_treatment', serviceLine: 'pest' })).toMatchObject({ rate: 0.2, rateUnit: 'fl_oz/gal' });

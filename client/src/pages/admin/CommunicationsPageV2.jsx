@@ -835,31 +835,11 @@ function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadDat
   void loadData(searchRef.current, { refresh: true });
 }
 
-function ThreadLockNotice({ threadLock, onOverride }) {
-  if (!threadLock) return null;
-  return (
-    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-sm mb-3">
-      <Badge className="justify-self-start">Locked</Badge>
-      <span className="col-span-2 row-start-2 text-ui-label text-zinc-900 flex-1 min-w-0 break-words">
-        Replying from <strong>{threadLock.label}</strong>{" "}to continue
-        thread with {threadLock.contactPhone}
-      </span>
-      <Button
-        variant="ghost"
-        onClick={onOverride}
-        className="text-ui-body md:text-ui-caption min-h-[44px] inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
-      >
-        Override
-      </Button>
-    </div>
-  );
-}
-
 // The number a text leaves from: every Waves number for the office, only their own and the offices for a technician.
 function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disabled }) {
-  return <>
-    <ThreadLockNotice threadLock={threadLock} onOverride={onOverride} />
-    <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
+  return (
+    <div className="mb-3 flex items-end gap-2">
+    <Field label="From" className="min-w-0 flex-1">
     <Select
       aria-label="Send from"
       value={fromNumber}
@@ -885,7 +865,7 @@ function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disab
       ))}
       {/* The From may not be in the client list: a thread-locked line
           resolved from server config (e.g. a GBP tracking line), or a
-          reply-only line (REPLY_LINE_NUMBERS) still set after Override.
+          reply-only line (REPLY_LINE_NUMBERS) still set after Change.
           Render it, so the select always shows the line Send uses and
           never a blank or another line. */}
       {fromNumber
@@ -894,7 +874,9 @@ function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disab
       )}
     </Select>
     </Field>
-  </>;
+    {threadLock && <Button variant="ghost" className="min-h-[44px] shrink-0" onClick={onOverride}>Change</Button>}
+    </div>
+  );
 }
 
 // A phone thread can cover several accounts. Never seed a booking from
@@ -3872,10 +3854,10 @@ export function SmsTab({
               ? `${attachments.length} attached · ${formatBytes(photoBytes(attachments))}`
               : ""}
           </span>{" "}
-          <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}
+          <span>{rewritingSms ? "Rewriting…" : msgBody.length > 0 && `${msgBody.length} chars`}</span>{" "}
         </div>
-        {!smsIsTechnicianRole && <SmsSendTiming timing={sendTiming} customAt={sendCustomAt} onTiming={setSendTiming} onCustomAt={setSendCustomAt} />}
-        {smsIsTechnicianRole && fromNumber && <p className="mb-2 text-14 text-ink-secondary">Sends from {formatPhone(fromNumber)}</p>}
+        {smsIsTechnicianRole ? fromNumber && <p className="mb-2 text-14 text-ink-secondary">Sends from {formatPhone(fromNumber)}</p>
+          : <SmsSendTiming timing={sendTiming} customAt={sendCustomAt} onTiming={setSendTiming} onCustomAt={setSendCustomAt} />}
         <div className="grid grid-cols-2 gap-2">
           <Button
             variant="primary"

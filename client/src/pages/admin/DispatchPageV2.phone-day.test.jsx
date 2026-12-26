@@ -260,7 +260,7 @@ describe('Today on a phone', () => {
     appointments = [{ ...NEXT, scheduledDate: '2030-01-09' }];
     renderPage({ role: 'admin', date: '2030-01-09' });
     fireEvent.click(await screen.findByRole('button', { name: 'Block time near Jordan Brooks' }));
-    const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Block time' }));
     expect(['Who', 'Date', 'Start (ET)', 'End (ET)'].map((label) => form.getByLabelText(label).value)).toEqual(['tech-1', '2030-01-09', '11:00', '11:30']);
     expect(statusWrites()).toEqual([]);
   });
@@ -270,7 +270,7 @@ describe('Today on a phone', () => {
     renderPage({ role: 'admin', date: '2030-01-09' });
     fireEvent.click(await screen.findByRole('button', { name: 'Book open hour 10:00–11:00 AM' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Block' }));
-    const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Block time' }));
     expect(['Who', 'Date', 'Start (ET)', 'End (ET)'].map((label) => form.getByLabelText(label).value)).toEqual(['tech-1', '2030-01-09', '10:00', '10:30']);
     expect(screen.queryByRole('tab', { name: 'Appointment' })).toBeNull();
   });

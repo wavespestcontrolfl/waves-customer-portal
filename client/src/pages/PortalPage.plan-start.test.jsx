@@ -57,7 +57,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 async function priceIt(result) {
   api.queryCustomerPricing.mockResolvedValue(result);
   render(<MyPlanTab customer={{ id: 'fixture-account', firstName: 'Fixture', tier: 'Bronze', property: {} }} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Get Pricing' }));
+  fireEvent.change(await screen.findByPlaceholderText('What would you like to add?'), { target: { value: 'pest control' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Get price' }));
 }
 
 it('swaps the primary button for "See my price and book" when the server offers a plan start', async () => {
@@ -375,7 +376,7 @@ it('turns the button off while a new answer loads: the option on screen is the o
   await priceIt(priced(OFFER));
   const start = await screen.findByRole('button', { name: 'See my price and book' });
   api.queryCustomerPricing.mockReturnValue(new Promise(() => {}));
-  fireEvent.click(screen.getByRole('button', { name: 'Get Pricing' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
   expect(await screen.findByRole('button', { name: 'Pricing...' })).toBeDisabled();
   expect(start).toBeDisabled();
   fireEvent.click(start);
@@ -392,7 +393,7 @@ it.each([
   const request = await screen.findByRole('button', { name });
   const next = {};
   api.queryCustomerPricing.mockReturnValue(new Promise((resolve) => Object.assign(next, { resolve })));
-  fireEvent.click(screen.getByRole('button', { name: 'Get Pricing' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Get price' }));
   expect(await screen.findByRole('button', { name: 'Pricing...' })).toBeDisabled();
   expect(request).toBeDisabled();
   fireEvent.click(request);
@@ -506,7 +507,8 @@ it('an older pricing answer that lands after the customer asked again is dropped
     .mockReturnValueOnce(new Promise((resolve) => Object.assign(first, { resolve })))
     .mockReturnValueOnce(new Promise((resolve) => Object.assign(second, { resolve })));
   render(<MyPlanTab customer={{ id: 'fixture-account', firstName: 'Fixture', tier: 'Bronze', property: {} }} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Get Pricing' }));
+  fireEvent.change(await screen.findByPlaceholderText('What would you like to add?'), { target: { value: 'pest control' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Get price' }));
   // A quick prompt asks again while the first answer is still out.
   fireEvent.click(screen.getByRole('button', { name: 'Mosquito' }));
   await waitFor(() => expect(api.queryCustomerPricing).toHaveBeenCalledTimes(2));

@@ -10,9 +10,7 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
  * linking, and admin-created assessments (phone prospects / existing
  * customers — no public funnel involved).
  *
- * Tier 1 V2 surface — components/ui + Tailwind zinc. The funnel gate state
- * (GATE_LAWN_ASSESSMENT / GATE_PEST_IDENTIFIER) is display-only here; Adam
- * flips gates, the page just shows LIVE/DARK.
+ * Tier 1 V2 surface — components/ui + Tailwind zinc.
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -143,12 +141,12 @@ function FunnelTiles({ funnel }) {
           <Card key={type}>
             <CardBody className="py-3">
               <div className="text-[14px] font-medium text-zinc-500">
-                {TYPE_LABELS[type]} funnel · {funnel.days ? `last ${funnel.days} days` : "all time"}
+                {TYPE_LABELS[type]}, {funnel.days ? `last ${funnel.days} days` : "all time"}
               </div>
               <ul className="m-0 mt-2 list-none space-y-2 p-0">
                 {FUNNEL_STAGES.map(([label, key]) => (
                   <BarRow as="li" key={key} label={label} share={share(key)}
-                    value={key === "analyzed" ? fmtInt(counts[key]) : `${fmtInt(counts[key])} · ${share(key)}%`} />
+                    value={key === "analyzed" || !counts[key] ? fmtInt(counts[key]) : `${fmtInt(counts[key])} · ${share(key)}%`} />
                 ))}
               </ul>
             </CardBody>
@@ -363,7 +361,6 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
   const [assessments, setAssessments] = useState([]);
-  const [gates, setGates] = useState(null);
   const [funnel, setFunnel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
@@ -410,7 +407,6 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
       setAssessments(list.assessments || []);
-      setGates(list.gates || null);
       if (nextFunnel) setFunnel(nextFunnel);
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
@@ -438,22 +434,12 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
 
   return (
     <div className={embedded ? "max-w-[1200px] min-w-0" : "p-4 md:p-6 max-w-[1200px] min-w-0"}>
-      <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
-        <div className="min-w-0">
-          {!embedded && (
-            <h1 className="text-[22px] leading-7 font-semibold text-zinc-900">Photo assessments</h1>
-          )}
-          {gates ? (
-            <div className="flex gap-2 flex-wrap mt-2">
-              <Badge tone={gates.lawn ? "strong" : "neutral"}>Lawn funnel {gates.lawn ? "LIVE" : "DARK"}</Badge>
-              <Badge tone={gates.pest ? "strong" : "neutral"}>Pest funnel {gates.pest ? "LIVE" : "DARK"}</Badge>
-            </div>
-          ) : null}
-        </div>
-        {!hubOwnsHeader && (
+      {!hubOwnsHeader && (
+        <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+          {!embedded && <h1 className="text-[22px] leading-7 font-semibold text-zinc-900">Photo assessments</h1>}
           <Button onClick={() => setShowNew(true)}>New assessment</Button>
-        )}
-      </div>
+        </div>
+      )}
 
       <FunnelTiles funnel={funnel} />
 
@@ -495,7 +481,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
             {loading ? (
               <TR><TD colSpan={7} className="text-zinc-500">Loading…</TD></TR>
             ) : assessments.length === 0 ? (
-              <TR><TD colSpan={7} className="text-zinc-500">No assessments yet. They appear here as prospects use the funnels — or create one for a phone prospect.</TD></TR>
+              <TR><TD colSpan={7} className="text-zinc-500">No assessments yet</TD></TR>
             ) : assessments.map((row) => {
               const stage = stageOf(row);
               const name = [row.contact?.first_name, row.contact?.last_name].filter(Boolean).join(" ");

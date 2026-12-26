@@ -218,7 +218,7 @@ it("works Crosscheck out from a tested sprayer's weaker mix, also when the gallo
   await act(async () => { render(<CompletionPanel service={pestService()} products={products} onClose={() => {}} onSubmit={vi.fn()} />); });
   await screen.findByText('LESCO Crosscheck Plus');
   // A typical home, 240 ft x 6 ft at 2 gal per 1,000 sq ft: 2.75 gal at 0.5 fl oz.
-  expect(screen.getByDisplayValue('1.35')).toBeTruthy();
+  expect(screen.getByDisplayValue('1.375')).toBeTruthy();
   expect(screen.getByDisplayValue('0.5')).toBeTruthy();
   const [gallons] = screen.getAllByPlaceholderText('Gal');
   fireEvent.change(gallons, { target: { value: '4' } });

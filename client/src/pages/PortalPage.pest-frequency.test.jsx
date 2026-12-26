@@ -89,14 +89,14 @@ describe('pest frequency entry', () => {
     api.getPestFrequency.mockRejectedValue(apiError('Not found', { status: 404 }));
     const view = renderPlan();
     await vi.waitFor(() => expect(api.getPestFrequency).toHaveBeenCalledTimes(1));
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
     expect(screen.queryByText('Change how often we visit')).not.toBeInTheDocument();
 
     view.unmount();
     api.getPestFrequency.mockResolvedValue({ available: false });
     renderPlan();
     await vi.waitFor(() => expect(api.getPestFrequency).toHaveBeenCalledTimes(2));
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
     expect(screen.queryByText('Change how often we visit')).not.toBeInTheDocument();
     expect(console.error).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalled();

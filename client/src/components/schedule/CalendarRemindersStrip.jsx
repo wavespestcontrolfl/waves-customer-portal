@@ -491,7 +491,7 @@ export function ReminderModalPanel({
   return (
     <div className="space-y-2">
       <p className="text-[14px] text-ink-secondary">
-        30 min on schedule · timed stops reserve their slot · no customer texts
+        30 minutes each
       </p>
       <AddReminderForm
         date={date}
@@ -620,7 +620,7 @@ function RemindersStripHeader({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-semibold text-ink-primary">Reminders &amp; Drive-Bys</h2>
-        <span className="text-[14px] text-ink-secondary">30 min on schedule · no texts</span>
+        <span className="text-[14px] text-ink-secondary">30 minutes each</span>
         {pendingCount > 0 && (
           <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[14px] font-medium text-amber-900">
             {pendingCount} pending
