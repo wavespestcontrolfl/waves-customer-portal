@@ -1085,6 +1085,8 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 
 // Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
+const lawnNames = require('../config/one-time-lawn-names');
+const ONE_TIME_LAWN_BOOKINGS = ['weed', 'fertilizer', 'fungicide'].map((treatment) => ({ id: lawnNames.lawnTreatmentKey(treatment), label: lawnNames.lawnTreatmentName(treatment) }));
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
   [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal).*sanitation/, { id: 'rodent', label: 'Rodent Control' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
@@ -1092,6 +1094,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
   [/lawn.*knockdown|knockdown.*lawn|time lawn pest control/, { id: 'lawn_pest_knockdown', label: 'One-Time Lawn Pest Control Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  ...ONE_TIME_LAWN_BOOKINGS.map((svc) => [new RegExp(svc.label.toLowerCase().replace(/ service$/, '')), svc]),
   [/lawn|turf|aeration|seed|weed/, { id: 'lawn_care', label: 'Lawn Care' }], [/mosquito/, { id: 'mosquito', label: 'Mosquito Control' }],
   [/tree|shrub|palm|ornamental/, { id: 'tree_shrub', label: 'Tree & Shrub Service' }], [/termite/, { id: 'termite', label: 'Termite Inspection' }], [/rodent|rat|mouse/, { id: 'rodent', label: 'Rodent Control' }],
 ]);
@@ -1117,21 +1120,20 @@ const lineCatalogKeyFor = (lines, svc) => {
 function recoveredOneTimeLawnCatalogKey(estData, src) {
   if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
   const label = String(src.label || src.name || '');
-  if (require('../config/one-time-lawn-names').mentionsLawnPest(label)) return 'lawn_pest_knockdown';
-  const directType = String(src.treatmentType || '').trim().toLowerCase();
-  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  if (lawnNames.mentionsLawnPest(label)) return lawnNames.LAWN_PEST_KEY;
+  if (src.treatmentType) return lawnNames.lawnTreatmentKey(src.treatmentType);
   const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
   if (authRows.length === 1) {
     const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
-    if (authKey) return authKey;
-    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+    return authKey && authKey !== lawnNames.UNPICKED_KEY ? authKey : lawnNames.lawnTreatmentKey(authRows[0].treatmentType);
   }
-  return 'lawn_care_one_time';
+  return lawnNames.UNPICKED_KEY;
 }
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
-  if (knownCatalogKey(direct)) return direct;
+  // An older estimate names the general lawn entry: its treatment picks the entry below.
+  if (knownCatalogKey(direct) && direct !== lawnNames.UNPICKED_KEY) return direct;
   const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
   if (lawnKey) return lawnKey;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();

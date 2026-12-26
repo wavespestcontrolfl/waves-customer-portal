@@ -50,6 +50,9 @@ const FUNNEL_KEY_BY_CATALOG_KEY = Object.freeze({
   lawn_care_quarterly: 'lawn_care',
   lawn_care_recurring: 'lawn_care',
   lawn_care_one_time: 'lawn_care',
+  lawn_weed_one_time: 'lawn_care',
+  lawn_fertilization_one_time: 'lawn_care',
+  lawn_fungus_one_time: 'lawn_care',
   lawn_recurring: 'lawn_care',
   lawn_onetime: 'lawn_care',
   // mosquito: the spray visit (no event spray, no misting system)

@@ -163,7 +163,7 @@ const PLAN_COVERED_PEST_ONE_TIME_KEYS = new Set(['cockroach_control', 'one_time_
 // (fungicide, breakthrough weeds, chinch bugs) get Lawn Care Re-Service, not
 // a paid One-Time Lawn Care row. Specialty lawn add-ons (plugging, dethatching,
 // top dressing, soil test, area addons) stay paid work.
-const PLAN_COVERED_LAWN_ONE_TIME_KEYS = new Set(['lawn_care_one_time']);
+const PLAN_COVERED_LAWN_ONE_TIME_KEYS = new Set(require('../config/one-time-lawn-names').GENERAL_LAWN_KEYS);
 // German roach words come from the species catalog's high-risk indoor roach
 // subgroup: every common name and alias word that is not a generic roach word,
 // plus the scientific species epithet ("german", "germanica"). "croton" (the
