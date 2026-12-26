@@ -5,7 +5,7 @@
  *
  * Single source of truth for: the ask box (its plus, mic and send buttons are the
  * Ask Waves ones, AskBarTools), loading skeleton, markdown
- * response render, Clear, recents. The answer grows with the page: it has no
+ * response render, Clear. The answer grows with the page: it has no
  * scroll area of its own.
  * State/API/keyboard lives in `useIntelligenceBar` hook — this file is chrome.
  *
@@ -21,8 +21,6 @@
  *   responseSlot         — (structuredData) =>ReactNode, rendered under response
  *   skeletonBars         — widths array for loading skeleton bars
  *   bodyClassName        — extra classes on outer container
- *
- * Recents are persisted in localStorage per context by the hook (utils/ibStorage).
  */
 
 import { useRef } from "react";
@@ -143,7 +141,6 @@ export default function IntelligenceBarShell({
     conversationHistory,
     expanded,
     setExpanded,
-    recentPrompts,
     attachments,
     attachmentsLoading,
     addAttachments,
@@ -251,27 +248,6 @@ export default function IntelligenceBarShell({
           ))}
         </div>
       )}
-      {/* Recents */}
-      {expanded && !response && !loading && recentPrompts.length > 0 && (
-        <div className="px-4 pb-3">
-          {" "}
-          <div className="text-14 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">Recent</div>
-          {recentPrompts.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => {
-                setPrompt(p);
-                submit(p);
-              }}
-              className="block w-full !min-h-12 border-0 bg-transparent px-2 text-left text-14 text-ink-secondary rounded-xs hover:bg-zinc-50 hover:text-ink-primary truncate u-focus-ring transition-colors"
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* Loading skeleton */}
       {loading && (
         <div className="px-4 pb-4" role="status" aria-live="polite" aria-label="Thinking">

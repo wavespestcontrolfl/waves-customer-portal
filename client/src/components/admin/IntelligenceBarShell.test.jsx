@@ -146,7 +146,7 @@ it('answer links open records in the app and https pages in a new tab; other tar
   expect(screen.getByTestId('where')).toHaveTextContent('/admin/customers');
 });
 
-it('opens to recent questions only: no suggested or pinned prompt buttons', async () => {
+it('opens to the box and Saved requests only: no suggested, pinned or recent prompts, and saves none', async () => {
   localStorage.clear();
   localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
   localStorage.setItem('ib.pinned.staff-a.dispatch', JSON.stringify(['Fixture pinned question']));
@@ -156,21 +156,21 @@ it('opens to recent questions only: no suggested or pinned prompt buttons', asyn
   renderAs({ id: 'staff-a' });
   fireEvent.focus(screen.getByPlaceholderText(/Questions/));
   await screen.findByText('Saved requests');
-  for (const name of ['Fixture quick action', 'Fixture pinned question', 'Pinned', 'Plan']) expect(screen.queryByText(name)).not.toBeInTheDocument();
+  for (const name of ['Fixture quick action', 'Fixture pinned question', 'Pinned', 'Plan', 'Fixture recent question', 'Recent']) expect(screen.queryByText(name)).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([url]) => url.includes('/quick-actions'))).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Fixture recent question' }));
+  ask('Fixture new question');
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(1));
+  expect(localStorage.getItem('ib.recents.dispatch')).not.toContain('Fixture new question');
 });
 
 it('answer text and controls are at least 14px', async () => {
   localStorage.clear();
-  localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
   vi.stubGlobal('fetch', vi.fn(async url => (url.endsWith('/query')
     ? ok({ response: '## Fixture heading\n1. **Bold** step with `CODE-1`\n- A bullet' })
     : ok({ tasks: [] }))));
   renderAs({ id: 'staff-a' });
   fireEvent.focus(screen.getByPlaceholderText(/Questions/));
-  await screen.findByText('Fixture recent question');
+  await screen.findByText('Saved requests');
   // tokens.css .u-label is 11px; the type scale classes under 14 are text-11/12/13.
   const small = () => [...document.querySelectorAll('[class]')]
     .filter(el => /(^|\s)(text-1[0-3]|sm:text-1[0-3]|u-label)(\s|$)/.test(el.getAttribute('class')));

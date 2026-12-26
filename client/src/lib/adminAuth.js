@@ -21,7 +21,7 @@ export const TECH_OFFLINE_ONSITE_KEY = 'waves_tech_offline_onsite';
 export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
 // Ask (Intelligence Bar) prompt text saved on the device: the retired palette's
 // recent prompts (`${ASK_RECENTS_KEY}:<staff id>`, and the older key shared by
-// every login; no longer written) and the page bar's per-page recents (utils/ibStorage.js). A prompt
+// every login) and the page bar's per-page recents (ib.recents.*). None is written any more. A prompt
 // can name a customer or a private business question. The staff id is gone
 // by the time a session ends, so every login's prompts go, by key prefix.
 // Prompts staff pinned (ib.pinned.<staff id>.*) stay, though nothing shows them

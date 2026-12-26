@@ -8,10 +8,6 @@
  *   onAfterSubmit    — (data) => void, runs after every successful query
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  getRecents,
-  addRecent,
-} from '../utils/ibStorage';
 import { filesToImageParts, MAX_ATTACHMENTS } from '../utils/ibImages';
 import { createRequestIdentity, definitiveFailure, ibSessionId } from '../utils/ibSession';
 import { retainTaskReceipt } from '../utils/ibTaskReceipts';
@@ -72,7 +68,6 @@ export function useIntelligenceBar({
   const [taskHistoryError, setTaskHistoryError] = useState(null);
   const [conversationHistory, setConversationHistory] = useState([]);
   const [expanded, setExpanded] = useState(false);
-  const [recentPrompts, setRecentPrompts] = useState(() => getRecents(context));
   // Attached photos for the next query (vision). Each: {mediaType,data,name,previewUrl}.
   const [attachments, setAttachments] = useState([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
@@ -195,10 +190,6 @@ export function useIntelligenceBar({
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   }, [actionEpoch, activeTaskId, reconcileTask]);
 
-  useEffect(() => {
-    setRecentPrompts(getRecents(context));
-  }, [context]);
-
   const setAttachmentBusy = useCallback((busy) => {
     attachmentsLoadingRef.current = busy;
     setAttachmentsLoading(busy);
@@ -243,8 +234,6 @@ export function useIntelligenceBar({
     setPendingActions([]);
     setActiveTask(null);
     const requestKey = getRequestKeyRef.current?.();
-
-    setRecentPrompts(addRecent(context, q));
 
     const body = { prompt: q, conversationHistory, dictation_used: dictationUsed(text) };
     if (context) body.context = context;
@@ -341,7 +330,6 @@ export function useIntelligenceBar({
     onActionResolved,
     conversationHistory,
     expanded, setExpanded,
-    recentPrompts,
     attachments,
     attachmentsLoading,
     addAttachments,
