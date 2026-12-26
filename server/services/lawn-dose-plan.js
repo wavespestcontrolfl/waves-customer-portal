@@ -51,7 +51,7 @@ function lawnDoseForCard(facts, line, isTankMixable) {
       sqft: line.planMix?.treatedSqft || null,
       waterGal: dry ? null : line.planMix?.carrierGallons || null,
       rate: rate && { ...rate, ...(dry ? { galPer1000: null } : {}) },
-      ...(slides ? { rateSteps: rateSteps(line.product?.name, line.raw) } : {}),
+      ...(slides ? { rateSteps: rateSteps(line.product?.name, line.raw, facts.scheduledDate) } : {}),
       reason,
       conditions,
       required: notes.filter((note) => note.severity === 'required').map((note) => note.text),

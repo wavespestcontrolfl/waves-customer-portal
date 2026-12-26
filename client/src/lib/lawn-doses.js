@@ -38,7 +38,15 @@ const GRASSES = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia:
 const forOtherGrass = (text, own) => Boolean(own) && /\bon (bermuda|zoysia|st\.? augustine)/i.test(text || "") && !own.test(text);
 export const isForGrass = ({ lawnDose, line }, grassType) => !forOtherGrass(lawnDose.reason, GRASSES[grassType]) || GRASSES[grassType].test(line || "");
 // The same for the other uses listed on a product's line.
-export const forThisGrass = (product, grassType) => ({ ...product, lawnDose: { ...product.lawnDose, conditions: product.lawnDose.conditions?.filter((text) => !forOtherGrass(text, GRASSES[grassType])) } });
+// A rate written for one grass (Arena's Florida split) shows on that grass alone.
+export const forThisGrass = (product, grassType) => {
+  const { conditions, rateSteps } = product.lawnDose;
+  return { ...product, lawnDose: {
+    ...product.lawnDose,
+    conditions: conditions?.filter((text) => !forOtherGrass(text, GRASSES[grassType])),
+    ...(rateSteps ? { rateSteps: rateSteps.filter(({ grass }) => !grass || grass === grassType) } : {}),
+  } };
+};
 
 // Spot products the program puts in one mix ("Tank mix with Celsius WG."), each set led by the product the others name.
 export function spotMixes(products) {
