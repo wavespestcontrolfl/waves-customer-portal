@@ -28,6 +28,7 @@ const { outerRing, simplifyRing } = require('../services/property-lookup/parcel-
 const { commercialSuiteSizingLive, lookupBusinessIdentityLive } = require('../config/feature-gates');
 // Own line so gate PRs never conflict on the shared import.
 const { lookupListingSizeLive } = require('../config/feature-gates');
+const { attachSavedPropertyFacts } = require('../services/saved-property-facts');
 const { lookupPermitFactsLive } = require('../config/feature-gates');
 const {
   identifyBusinessAtAddress,
@@ -1510,6 +1511,7 @@ router.post('/property-lookup', async (req, res) => {
     });
     if (wholeProperty === true) callerOptions.commercialSuiteSizing = false;
     const result = await performPropertyLookup(address, callerOptions);
+    await attachSavedPropertyFacts(req, result);
     result.meta.providerStatus ||= buildProviderStatus();
     const addressStatus = await finishAddressStatusAfterLookup(addressStatusPromise, address);
     if (addressStatus) {

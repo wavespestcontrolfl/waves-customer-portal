@@ -23,6 +23,11 @@ const estimate = {
 const pick = (...keys) => keys.map(serviceByKey);
 
 describe('the price rows', () => {
+  it('says the largest area we price for plugging, in the server’s own number', () => {
+    const line = { service: 'plugging', name: 'Lawn Plugging Service', price: null, quoteRequired: true, pricingKnobs: { maxAutoQuoteTrays: 4, plugsPerTray: 64 } };
+    expect(priceRows({ oneTime: { specItems: [line] } }, pick('svcPlugging')).rows[0]).toMatchObject({ quote: true, limit: 'Over 256 sq ft' });
+  });
+
   it('looks for each price under a name the pricing engine really uses', () => {
     const engine = path.resolve(import.meta.dirname, '../../../server/services/pricing-engine');
     const source = fs.readdirSync(engine).filter((file) => file.endsWith('.js')).map((file) => fs.readFileSync(path.join(engine, file), 'utf8')).join('\n');

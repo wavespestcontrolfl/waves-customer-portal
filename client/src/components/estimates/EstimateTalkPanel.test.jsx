@@ -228,6 +228,25 @@ describe('EstimateTalkPanel', () => {
     await waitFor(() => expect(calls.generate).toHaveBeenCalled());
   });
 
+  it('shows the lawn size with the plugging question, and says where it came from', async () => {
+    const plug = { svcPlugging: true };
+    const { rerender } = render(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'on file' }} />);
+    expect(await screen.findByText('Lawn: 4,321 sq ft, on file')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'How many sq ft to plug?' })).toHaveValue('');
+    rerender(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'estimate' }} />);
+    expect(screen.getByText('Lawn: 4,321 sq ft, estimate')).toBeInTheDocument();
+    rerender(<Screen form={plug} over={{ lawnSqFt: 0 }} />);
+    expect(screen.queryByText(/^Lawn:/)).toBeNull();
+  });
+
+  it('prices plugging alone with no lot, and says that the lookup failed', async () => {
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPlugging: true, plugArea: '200' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Property lookup failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
+  });
+
   it('drops a Send that an edit overtook, so a later save cannot open it', async () => {
     const edits = {};
     function Overtaken() {

@@ -125,6 +125,9 @@ function requestLevelCandidates(data) {
  */
 function echoesSavedSize(data) {
   if (isObject(data.propertyFacts?.treatable_lawn_sqft)) return true;
+  // The estimate tool filled in the saved size and nobody edited it (client/src/lib/savedPropertyFacts.js).
+  const filled = data.inputs?._savedFill;
+  if (Array.isArray(filled) && filled.includes('measuredTurfSf') && !data.inputs._manualFields?.includes('measuredTurfSf')) return true;
   const draftInput = data.automation?.draftEstimateAutomation?.engineInput;
   return [data.engineInput, data.engineInputs, draftInput].some((c) => isObject(c) && Object.hasOwn(c, 'measuredTurfUnitVerified'));
 }

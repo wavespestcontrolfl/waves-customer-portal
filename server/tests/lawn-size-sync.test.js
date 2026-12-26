@@ -119,6 +119,11 @@ describe('confirmedLawnSqftFromEstimate', () => {
     const data = { engineInput: { measuredTurfSf: 5200, measuredTurfUnitVerified: true }, engineResult: { lineItems: [pricedLine()] } };
     expect(sync.confirmedLawnSqftFromEstimate(data).reason).toBe('saved_size_echo');
   });
+  test('a size the estimate tool took from the file is an echo until somebody edits it', () => {
+    const inputs = { _savedFill: ['measuredTurfSf'], _manualFields: [] };
+    expect(sync.confirmedLawnSqftFromEstimate({ ...adminEstimate(), inputs }).reason).toBe('saved_size_echo');
+    expect(sync.confirmedLawnSqftFromEstimate({ ...adminEstimate(), inputs: { ...inputs, _manualFields: ['measuredTurfSf'] } }).sqft).toBeGreaterThan(0);
+  });
   test('legacy save with no priced basis falls back to the typed request figure', () => {
     const data = { engineRequest: { profile: { measuredTurfSf: '4800' } }, result: { lineItems: [{ service: 'lawn_care', perApp: 60 }] } };
     expect(sync.confirmedLawnSqftFromEstimate(data)).toEqual({ sqft: 4800, field: 'engineRequest.profile.measuredTurfSf', basis: null, source: 'request_input' });

@@ -274,6 +274,7 @@
  *   GATE_SAME_DAY_REMINDER_DIGEST=true (owner 2026-12-18: combines 2+ eligible SMS-channel 72h or 24h appointment reminders for the same customer_id on the same ET calendar day — both multi-home landlords and same-home multi-service visits at different times or techs — into one GSM-7 list; En Route and On Site stay untouched, never merges across customer accounts, dark by default via sameDayReminderDigestLive(), $0/mo, owner flips; kill = unset)
  *   GATE_STAFF_REVIEW_TEXT=true (owner 2026-12-21 "ok go, build": a technician or the office texts a review link to a known customer from the Review code, and finds that customer by name; off = no search and no send; dark by default via staffReviewTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
+ *   GATE_ESTIMATE_SAVED_SIZES=true (owner 2026-12-26 "Yes." to pricing new estimates from the saved sizes before the satellite estimate: a new estimate starts with the lawn size, grass, beds and palms on the customer's file when the address matches, and the property lookup only fills what is not saved; staff can still change them and saved estimates keep their sizes; it changes a customer price; off = lookup only; dark by default via estimateSavedSizesLive(), owner flips; kill = unset)
  *   GATE_TECH_BOOK_VISIT=true (owner 2026-12-26 "Yes." to technicians booking visits for customers on their route: Book in the stop menu, one one-time visit for themselves at the server's price; the customer gets the usual reminders, no confirmation; off = the office books; dark by default via techBookVisitLive(), owner flips; kill = unset)
  *   GATE_TECH_CANCEL_VISITS=true (owner 2026-12-26 "give him availability to cancel or skip a visit": a technician cancels or skips a visit on their own route, or ends its plan, and decides on the late-cancel fee; the customer gets the office's own cancellation text and the admins a bell each time; off = the office cancels; dark by default via techCancelVisitsLive(), owner flips; kill = unset)
  *   GATE_TECH_BOOK_SERIES=true (owner 2026-12-26 "He should be able to move a whole recurring series or booking one" and "he should be able to do at his prices": Book in a technician's stop menu also offers how often the visit repeats and a price they type; the customer gets the office's own reminders and first-plan welcome text, and the admins a bell each time; needs GATE_TECH_BOOK_VISIT; off = one-time visits at the set price; dark by default via techBookSeriesLive(), owner flips; kill = unset)
@@ -10659,3 +10660,11 @@ function termiteSetupWithFirstYearLive() {
   return process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR === 'true';
 }
 module.exports.termiteSetupWithFirstYearLive = termiteSetupWithFirstYearLive;
+
+// GATE_ESTIMATE_SAVED_SIZES read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. It changes the price
+// of new estimates (services/saved-property-facts.js). Off = sizes come from the property lookup only. Kill = unset.
+function estimateSavedSizesLive(env = process.env) {
+  return env.GATE_ESTIMATE_SAVED_SIZES === 'true';
+}
+// GATE_ESTIMATE_SAVED_SIZES reader, on its own line so gate PRs never conflict.
+module.exports.estimateSavedSizesLive = estimateSavedSizesLive;
