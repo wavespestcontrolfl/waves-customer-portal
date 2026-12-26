@@ -26,7 +26,7 @@ function Screen({ form: start = {}, over = {} }) {
   const [savedId, setSavedId] = useState(null);
   const change = (values) => { setForm((f) => ({ ...f, ...(typeof values === 'function' ? values(f) : values) })); setSavedId(null); };
   const tool = {
-    form, estimate, savedId, lookupStatus: { type: 'ok' }, hasProfile: true, discounts: [SENIOR], discountsReady: true, canPreview: false, flags: {}, lawnSqFt: 4000,
+    form, estimate, savedId, lookupStatus: { type: 'ok' }, hasProfile: true, discounts: [SENIOR], discountsReady: true, flags: {}, lawnSqFt: 4000,
     set: (k, v) => { change({ [k]: v }); if (k !== 'notes' && k !== 'clientNoteShown') setEstimate(null); },
     toggle: (k) => { change((f) => ({ [k]: !f[k] })); setEstimate(null); },
     applyDiscount: (k) => { change({ manualDiscountPreset: k, manualDiscountType: k ? 'PERCENT' : 'NONE' }); setEstimate(null); },
@@ -57,7 +57,7 @@ describe('EstimateTalkPanel', () => {
     const page = { closed: false, close: vi.fn(), location: { host: '', replace: vi.fn() } };
     const open = vi.spyOn(window, 'open').mockReturnValue(page);
     const viewUrl = `${window.location.origin}/estimate/tok-1`;
-    render(<Screen over={{ canPreview: true, save: async () => ({ id: 'est-1', viewUrl }) }} />);
+    render(<Screen over={{ save: async () => ({ id: 'est-1', viewUrl }) }} />);
     say('Pest control.');
     await screen.findByText('$100.00');
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
@@ -71,7 +71,7 @@ describe('EstimateTalkPanel', () => {
 
   it('Preview of a saved estimate opens it directly', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    render(<Screen over={{ canPreview: true, savedId: 'est-1', savedViewUrl: 'https://portal.example/estimate/tok-1' }} />);
+    render(<Screen over={{ savedId: 'est-1', savedViewUrl: 'https://portal.example/estimate/tok-1' }} />);
     say('Pest control.');
     await screen.findByText('$100.00');
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
