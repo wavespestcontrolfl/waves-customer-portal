@@ -101,7 +101,7 @@ function ServiceRow({ row, tool, quick }) {
     <SwipeRow name={service.label} onRemove={() => quick.remove(service.key)}>
       <PricingRow name={service.label} facts={rowFacts(service, row, tool)} figure={rowFigure(row)} open={open} onToggle={() => setOpen(!open)}>
         <div className="space-y-4 px-4 pb-4">
-          {change && (
+          {change && !change.spokenOnly && (
             <div role="group" aria-label={change.label}>
               <div className="mb-2 text-14 text-ink-secondary">{change.label}</div>
               <div className="flex flex-wrap gap-2">

@@ -191,8 +191,8 @@ it("sends a changed type, judging and mandatory flag together", async () => {
 });
 
 it.each([
-  [404, { error: "Email not found" }, "No email has that id"],
-  [400, { error: "email_id required" }, "Enter the id from the email's address bar link (the id= part)"],
+  [404, { error: "Email not found" }, "No email has that link"],
+  [400, { error: "email_id required" }, "Paste the link of an email in Communications"],
   [500, { error: "Database busy" }, "Could not mark it: Database busy. Try again."],
 ])("Mark as bid with a %s answer says: %s", async (status, body, text) => {
   adminFetch.mockImplementation((path, options = {}) => {
@@ -201,9 +201,9 @@ it.each([
     throw new Error(`Unexpected ${path}`);
   });
   renderPage("/");
-  const box = await screen.findByLabelText("Mark an email as a bid");
+  const box = await screen.findByLabelText("Email link");
   fireEvent.change(box, { target: { value: "abc-123" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText(text)).toBeInTheDocument();
   expect(box).toHaveValue("abc-123");
 });
@@ -215,8 +215,8 @@ it("Mark as bid with a dropped connection says it could not mark it, not that th
     throw new Error(`Unexpected ${path}`);
   });
   renderPage("/");
-  fireEvent.change(await screen.findByLabelText("Mark an email as a bid"), { target: { value: "abc-123" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
+  fireEvent.change(await screen.findByLabelText("Email link"), { target: { value: "abc-123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText("Could not mark it: Failed to fetch. Try again.")).toBeInTheDocument();
 });
 

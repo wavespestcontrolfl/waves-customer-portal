@@ -522,7 +522,7 @@ function dedupeEnv(envLists) {
 
 function resolveActivityText(activity) {
   if (!activity || !activity.tracked) return "";
-  if (activity.available && activity.label) return activity.label;
+  if (activity.available && activity.label) return activity.label.replace(/\(30d\)$/, "in 30 days");
   return "No count yet";
 }
 
@@ -533,7 +533,7 @@ function resolveMetaActivityText(metaEntries) {
     .filter((a) => a.available && a.label)
     .map((a) => a.label.replace(/\s*\(30d\)$/, ""));
   if (!labels.length) return "No count yet";
-  return `${labels.join(" · ")} (30d)`;
+  return `${labels.join(" · ")} in 30 days`;
 }
 
 function buildMetaGroupItem(metaEntries) {
@@ -602,6 +602,9 @@ const GBP_LOCATION_TO_CHILD = {
   venice: "gbp_venice",
 };
 
+// Google's own words name the office by its stored key ("bradenton" is Lakewood Ranch).
+const gbpProblem = (loc, text) => (/^No GBP credentials/.test(text) ? `${loc.name} is not signed in to Google` : text);
+
 function mergeGbpLocationWithChild(loc, childById) {
   const childKey = GBP_LOCATION_TO_CHILD[String(loc.id || "").toLowerCase()] || `gbp_${loc.id}`;
   const child = childById.get(childKey);
@@ -609,10 +612,10 @@ function mergeGbpLocationWithChild(loc, childById) {
   const childFailed = childNorm && (childNorm.state === "needs_attention" || childNorm.state === "expiring");
 
   if (loc.authError) {
-    return { id: loc.id, label: loc.name, state: "needs_attention", tone: "alert", statusLabel: "Needs attention", detail: loc.authError, canConnect: true, connected: Boolean(loc.hasCredentials) };
+    return { id: loc.id, label: loc.name, state: "needs_attention", tone: "alert", statusLabel: "Needs attention", detail: gbpProblem(loc, loc.authError), canConnect: true, connected: Boolean(loc.hasCredentials) };
   }
   if (childFailed) {
-    return { id: loc.id, label: loc.name, state: childNorm.state, tone: childNorm.tone, statusLabel: childNorm.label, detail: child.reason || "", canConnect: true, connected: Boolean(loc.hasCredentials) };
+    return { id: loc.id, label: loc.name, state: childNorm.state, tone: childNorm.tone, statusLabel: childNorm.label, detail: gbpProblem(loc, child.reason || ""), canConnect: true, connected: Boolean(loc.hasCredentials) };
   }
   const connected = Boolean(loc.hasCredentials);
   return {
@@ -780,7 +783,7 @@ function mapHealthChild(child) {
 
 function problemTextFor(state, reason) {
   if (state !== "needs_attention" && state !== "expiring") return "";
-  return reason || "";
+  return (reason || "").replace(/^No GBP credentials for location: (\S+)$/, (_, office) => `${office.replace(/-/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase())} is not signed in to Google`);
 }
 
 function resolveItemMeta(integration, gates) {

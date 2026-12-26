@@ -40,9 +40,9 @@ const estimate = {
   id: "estimate-fixture",
   token: "fixture-customer-link",
   customerId: "customer-fixture",
-  customerName: "Avery Example",
-  customerPhone: "+19415550100",
-  customerEmail: "avery@example.test",
+  customerName: "Jordan Sample",
+  customerPhone: "+19415550111",
+  customerEmail: "jordan@example.test",
   address: "100 Example Way, Bradenton, FL 34205",
   status: "viewed",
   createdAt: now,
@@ -63,10 +63,10 @@ const estimate = {
 };
 const customer = {
   id: "customer-fixture",
-  first_name: "Avery",
-  last_name: "Example",
-  phone: "+19415550100",
-  email: "avery@example.test",
+  first_name: "Jordan",
+  last_name: "Sample",
+  phone: "+19415550111",
+  email: "jordan@example.test",
   address_line1: "100 Example Way",
   city: "Bradenton",
   state: "FL",
@@ -103,6 +103,9 @@ function bodyFor(url, method) {
   if (p === "/api/admin/customers") return { customers: [customer], total: 1 };
   if (p === "/api/admin/dispatch/technicians") return { technicians: [] };
   if (p === "/api/admin/services") return { services: [] };
+  if (p === "/api/admin/schedule") return { services: [] };
+  if (p === "/api/admin/communications/log") return { messages: [], total: 0 };
+  if (p === "/api/admin/communications/blocked-numbers") return { numbers: [] };
   if (p === "/api/admin/estimates/source-performance")
     return { drafted: 0, resolved: 0, sources: [] };
   if (method === "GET" && p === `/api/admin/estimates/${estimate.id}/follow-up-draft`)
@@ -314,7 +317,7 @@ async function main() {
       await page.goBack();
       await history.getByText(/Linked record: Robin Example/).waitFor();
       await page.goto(`${server.baseUrl}/admin/pipeline?tab=leads&leadReview=1`);
-      await page.getByText("Quote request + wizard", { exact: true }).first().waitFor();
+      await page.getByRole("button", { name: "Avery Example", exact: true }).waitFor();
       const labelShot = path.join(output, `lead-row-${width}.png`);
       await page.screenshot({ path: labelShot });
       report.screenshots.push(labelShot);
@@ -363,7 +366,7 @@ async function main() {
       const lostRequest = await lostRequestPromise;
       assert.equal(lostRequest.postDataJSON().reason, "no_response");
       await lostDialog.waitFor({ state: "hidden" });
-      await page.getByRole("button", { name: "New lead", exact: true }).click();
+      await page.getByRole("button", { name: "Lead", exact: true }).click();
       const newLead = page.getByRole("dialog", { name: "New lead" });
       await newLead.waitFor();
       await newLead.getByLabel("Phone").fill("+19415550999");
@@ -381,15 +384,13 @@ async function main() {
         assert.equal(await button.getAttribute("aria-current"), "page");
         await page.mouse.move(0, 0);
         await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
-        // Phones underline the selected section; wider screens fill it.
+        // Every width underlines the selected section.
         assert.deepEqual(
           await button.evaluate((node) => {
             const style = getComputedStyle(node);
             return [style.backgroundColor, style.color, style.boxShadow.includes("inset")];
           }),
-          width < 768
-            ? ["rgba(0, 0, 0, 0)", "rgb(6, 90, 140)", true]
-            : ["rgb(227, 245, 253)", "rgb(6, 90, 140)", false],
+          ["rgba(0, 0, 0, 0)", "rgb(6, 90, 140)", true],
           `Selected ${label} tab at ${width}`,
         );
       }
@@ -417,37 +418,19 @@ async function main() {
         continue;
       }
 
-      await page
-        .getByRole("button", { name: "Estimates", exact: true })
-        .click();
-      await page.getByText("Avery Example", { exact: true }).first().waitFor();
-      if (width < 768) {
-        const row = page.locator('[data-estimate-id="estimate-fixture"]');
-        const clipped = await row.evaluate((node) => {
-          const bounds = node.getBoundingClientRect();
-          return [...node.querySelectorAll('button, span')].filter((child) => {
-            const box = child.getBoundingClientRect();
-            return box.height > 0 && (box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1);
-          }).map((child) => child.textContent.trim());
-        });
-        assert.deepEqual(clipped, [], 'Mobile estimate content stays inside its row');
-        // The fixture's long per-application price must not push the status
-        // label past the end of its line (the line clips what overflows).
-        const statusInside = await row
-          .getByText("Viewed", { exact: true })
-          .evaluate((node) => {
-            const line = node.parentElement.getBoundingClientRect();
-            const box = node.getBoundingClientRect();
-            return box.width > 0 && box.left >= line.left - 1 && box.right <= line.right + 1;
-          });
-        assert.ok(statusInside, `Mobile estimate status stays visible beside a long price at ${width}`);
-        const rowShot = path.join(output, `estimate-row-${width}.png`);
-        await row.screenshot({ path: rowShot });
-        report.screenshots.push(rowShot);
-      }
-      const action = page.getByRole("button", {
-        name: "Actions for Avery Example",
-      });
+      // The estimate is its own person's row in the same list, with one line of buttons and the next step in yellow.
+      const row = page.locator('[data-person="customer:customer-fixture"]');
+      await page.goto(`${server.baseUrl}/admin/pipeline`);
+      await row.waitFor();
+      const buttonTops = await row.getByRole("group", { name: "Actions for Jordan Sample" }).getByRole("button")
+        .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+      assert.equal(new Set(buttonTops).size, 1, `Row buttons stay on one line at ${width}`);
+      assert.equal(await row.locator(".ui-btn-primary").count(), 1, `One yellow button on the row at ${width}`);
+      const rowShot = path.join(output, `estimate-row-${width}.png`);
+      await row.screenshot({ path: rowShot });
+      report.screenshots.push(rowShot);
+      await row.getByRole("button", { name: "Jordan Sample", exact: true }).click();
+      const action = row.getByRole("button", { name: /^Actions for estimate / });
       await action.click();
       const actionsDialog = page.getByRole("dialog", { name: "Actions" });
       await actionsDialog.waitFor();
@@ -478,32 +461,21 @@ async function main() {
         !report.requests.some((request) => request.key.endsWith("/archive")),
         `Cancel sent an archive request at ${width}`,
       );
-      if (width >= 768) {
-        await page.getByRole("button", { name: "Follow Up", exact: true }).click();
-        const followUpDialog = page.getByRole("dialog", {
-          name: `Follow Up — ${estimate.customerName}`,
-        });
-        await followUpDialog.getByLabel("SMS Message").waitFor();
-        assert.deepEqual(
-          await followUpDialog.evaluate(visibleTypography),
-          [],
-          `Follow-up dialog text below 14px at ${width}`,
-        );
-        const followUpShot = path.join(output, `follow-up-${width}.png`);
-        await page.screenshot({ path: followUpShot, fullPage: true });
-        report.screenshots.push(followUpShot);
-        await followUpDialog.getByRole("button", { name: "Cancel" }).click();
-      }
-      const customerButton =
-        width < 768
-          ? page.getByRole("button", {
-              name: "Open Avery Example customer estimate history",
-              exact: true,
-            })
-          : page
-              .getByRole("button", { name: "Avery Example", exact: true })
-              .first();
-      await customerButton.click();
+      await row.getByRole("button", { name: "Follow up", exact: true }).click();
+      const followUpDialog = page.getByRole("dialog", {
+        name: `Follow Up — ${estimate.customerName}`,
+      });
+      await followUpDialog.getByLabel("SMS Message").waitFor();
+      assert.deepEqual(
+        await followUpDialog.evaluate(visibleTypography),
+        [],
+        `Follow-up dialog text below 14px at ${width}`,
+      );
+      const followUpShot = path.join(output, `follow-up-${width}.png`);
+      await page.screenshot({ path: followUpShot, fullPage: true });
+      report.screenshots.push(followUpShot);
+      await followUpDialog.getByRole("button", { name: "Cancel" }).click();
+      await row.getByRole("button", { name: "Customer", exact: true }).click();
       const customerSheet = page.getByRole("dialog", {
         name: "Customer + estimate history",
       });
@@ -531,7 +503,7 @@ async function main() {
         leadDialog: true,
         estimates: true,
         actionsDialog: true,
-        followUpDialog: width >= 768,
+        followUpDialog: true,
         customerSheet: true,
       });
       await context.close();

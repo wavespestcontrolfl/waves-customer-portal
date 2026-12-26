@@ -135,7 +135,7 @@ describe('customer-facing text this changes', () => {
     const vars = followupEmailVars(estimate);
     expect(vars.service_label).toBe('service quote');
     expect(vars.category_headline).toBe('Your service quote is ready');
-    expect(vars.category_hook).toBe('One visit, priced from your actual property — not somebody else’s.');
+    expect(vars.category_hook).toBe('One visit, priced from your property.');
     expect(vars.category_process).toBe('Approve online, pick a time, and your tech completes the treatment — documented so you know exactly what was done.');
   });
 });

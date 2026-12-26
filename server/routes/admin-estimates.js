@@ -110,6 +110,7 @@ const {
   lastCallOutcomeByEstimateId,
   stillDecidingByEstimateId,
   handledByEstimateId,
+  leadByEstimateId,
   callTodayFields,
 } = require('../services/estimate-call-list');
 const {
@@ -5259,10 +5260,8 @@ router.get('/', async (req, res, next) => {
       ,
       acceptanceRecordIds,
       soldByById,
-      lastCalledById,
-      lastCallOutcomeById,
-      stillDecidingById,
-      handledById,
+      lastCalledById, lastCallOutcomeById,
+      stillDecidingById, handledById, leadById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5288,6 +5287,7 @@ router.get('/', async (req, res, next) => {
       stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
       // On a failed read nothing reads as handled, so every row and its Follow up stay.
       handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
+      leadByEstimateId(db, ids).catch(noneOnFailedRead('lead')),
     ]);
 
     res.json({
@@ -5355,6 +5355,7 @@ router.get('/', async (req, res, next) => {
           // mint stamp out of sentAt.
           // lastStaffFollowUpAt and visitBooked: what staff already did about it.
           ...handledById.get(e.id),
+          ...leadById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,
             lastCalledAt: lastCalledById.get(e.id),

@@ -539,7 +539,7 @@ export default function AdminMicTestPage() {
         sections={PASS_SECTIONS} activeKey={pass} onSectionChange={(v) => switchTab(setPass, v)} ariaLabel="Mic filter pass"
         secondarySections={SPEAKER_SECTIONS} secondaryActiveKey={speaker} onSecondaryChange={(v) => switchTab(setSpeaker, v)} secondaryAriaLabel="Reader"
       />
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <MicTestAlerts
           storageConfigured={session.storageConfigured} loadError={session.loadError} feedback={feedback} failedMessage={mic.failedClip?.message}
           pendingUploads={actions.pendingUploads} locked={locked}

@@ -29,10 +29,12 @@ vi.mock('../utils/api', () => {
 
 import api from '../utils/api';
 import { ScheduleTab, VisitsTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
+import { openPropertySection } from '../test-property-sections';
 import NotificationBell from '../components/NotificationBell';
 import InstallPrompt from '../components/InstallPrompt';
 import { PortalReadProvider } from '../hooks/usePortalRead';
 import { PortalRefreshArea } from '../components/portal/PortalRefresh';
+import { SAVED_READ_KEYS } from '../lib/homeSnapshot';
 
 const customer = {
   id: 'cust-1', firstName: 'Pat', lastName: 'Customer',
@@ -117,6 +119,49 @@ describe('open service reports', () => {
     expect(screen.getByRole('dialog').querySelector('iframe')).toBe(frame);
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
     expect(document.body.style.position).not.toBe('fixed');
+  });
+});
+
+describe('Home with no signal', () => {
+  const home = <PortalReadProvider enabled><PortalRefreshArea savedKeys={SAVED_READ_KEYS}><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>;
+  const signal = (on) => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: on });
+    fireEvent(window, new Event(on ? 'online' : 'offline'));
+  };
+
+  it('says it once with the oldest saved time, keeps both visits, and updates by itself when the signal is back', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(Date.parse('2026-12-25T23:54:00Z'));
+    api.getNextService.mockResolvedValue({ next: { id: 'visit-next', date: futureDate, serviceType: 'Next fixture treatment' } });
+    let finishLast;
+    api.getServices.mockImplementationOnce(() => new Promise((resolve) => { finishLast = resolve; }));
+    render(home);
+    await screen.findByText('Next fixture treatment');
+    clock.mockReturnValue(Date.parse('2026-12-26T00:30:00Z'));
+    await act(async () => finishLast({ services: [{ id: 'visit-last', date: '2024-01-01', type: 'Completed fixture treatment' }] }));
+    clock.mockRestore();
+    signal(false);
+
+    expect(screen.getByText('No signal. Showing what we saved Dec 25, 6:54 PM. You can change things once you’re back online.')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Next visit' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Last visit' })).toBeInTheDocument();
+    expect(screen.getByText('Next fixture treatment')).toBeInTheDocument();
+    expect(screen.getByText('Completed fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/may have changed|Reconnect to update/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toHaveClass('sr-only');
+
+    api.getNextService.mockResolvedValue({ next: { id: 'visit-new', date: futureDate, serviceType: 'Rebooked fixture treatment' } });
+    signal(true);
+    expect(await screen.findByText('Rebooked fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/^No signal\./)).not.toBeInTheDocument();
+  });
+
+  it('claims no saved time when nothing was saved', async () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    render(home);
+    expect(await screen.findByText('No signal. You can change things once you’re back online.')).toBeVisible();
+    expect(screen.getByText('Open Home while connected to load your next visit.')).toBeInTheDocument();
   });
 });
 
@@ -256,10 +301,11 @@ describe('service preferences fail closed', () => {
     api.getServicePreferences.mockRejectedValue(new Error('unavailable'));
 
     render(<PropertyTab customer={customer} />);
+    await openPropertySection('Pest visit choices');
 
     expect(await screen.findByText(/visit preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.queryByText('Interior spraying')).not.toBeInTheDocument();
-    expect(screen.queryByText('Exterior eave sweep')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inside spraying')).not.toBeInTheDocument();
+    expect(screen.queryByText('Eave sweep')).not.toBeInTheDocument();
   });
 });
 

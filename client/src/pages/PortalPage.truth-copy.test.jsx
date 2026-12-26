@@ -337,7 +337,6 @@ describe('Refer tab Step 2 words', () => {
 
     expect(await screen.findByRole('heading', { name: 'Friends & Neighbors' })).toBeInTheDocument();
     expect(screen.getByText('Share your link. They get a $50 credit after their first plan service. You earn a $25 credit after their first plan service. Up to 10 credits a year.')).toBeInTheDocument();
-    expect(screen.getByText('Your $25 credit is applied after their first plan service.')).toBeInTheDocument();
     expect(screen.queryByText(/Refer and Earn/)).not.toBeInTheDocument();
     expect(await tapText()).toBe('sms:?body=I use Waves and thought you might want their info. You get a $50 credit after your first plan service with my link: https://portal.wavespestcontrol.com/r/PAT123');
   });
@@ -397,7 +396,6 @@ describe('Refer tab Step 2 words', () => {
 
     expect(await screen.findByRole('heading', { name: 'Refer and Earn' })).toBeInTheDocument();
     expect(screen.getByText('Share your Waves link with neighbors. You earn $25 account credit when a referral starts service.')).toBeInTheDocument();
-    expect(screen.getByText('$25 credit is applied after their qualifying first service.')).toBeInTheDocument();
     expect(await tapText()).toBe('sms:?body=I use Waves and thought you might want their info. Here is my referral link: https://portal.wavespestcontrol.com/r/PAT123');
   });
 });

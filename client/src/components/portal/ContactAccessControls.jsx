@@ -127,19 +127,6 @@ export function contactSaveErrorMessage(err, offlineFallback) {
   return offlineFallback;
 }
 
-export function resolveBillingWalletTiles({ payerWalletLocked, cancelledAccount, autopayTile, defaultMethodLabel, cardsCount }) {
-  if (payerWalletLocked) {
-    return [
-      { label: 'Auto Pay', value: 'Managed by payer', sub: 'Third-party billing' },
-      { label: 'Default method', value: '—', sub: 'Managed by payer' },
-    ];
-  }
-  const methodTile = cancelledAccount
-    ? { label: 'Default method', value: '—', sub: 'Not shown' }
-    : { label: 'Default method', value: defaultMethodLabel, sub: cardsCount ? `${cardsCount} saved` : 'None saved' };
-  return [autopayTile, methodTile];
-}
-
 export function HolderOnlySection({ customer, children }) {
   if (isContactSession(customer)) return null;
   return children;

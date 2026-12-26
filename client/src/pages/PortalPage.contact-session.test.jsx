@@ -425,7 +425,7 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     expect(screen.queryByRole('button', { name: /Add payment/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('auto-apply-credit-row')).not.toBeInTheDocument();
     expect(screen.queryByText(/Pay \$89 now/i)).not.toBeInTheDocument();
-    expect(screen.getAllByText('Managed by payer').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Managed by property payer')).toBeInTheDocument();
   });
 
   it('MyPlanTab hides Account Options (Cancel/Moving) and termite annual plan decline button for contacts', async () => {

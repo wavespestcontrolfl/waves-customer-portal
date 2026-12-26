@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadsSection } from './LeadsTabs';
+import { LeadsSection } from './quotes/leads-test-kit';
 import { addETDays, etDateString } from '../../lib/timezone';
 vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
   useCustomerSms: () => vi.fn(),
@@ -144,7 +144,7 @@ describe('saving from an open lead', () => {
     lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
     await openLead();
     const actions = screen.getByRole('group', { name: 'Actions for QA Prospect' });
-    fireEvent.click(within(actions).getByRole('button', { name: 'Add appointment' }));
+    fireEvent.click(within(actions).getByRole('button', { name: 'Book' }));
     fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
     await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
     expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: true, seen_status: 'won', seen_updated_at: lead.updated_at });
@@ -201,7 +201,7 @@ describe('what the popups offer', () => {
       activities: [{ id: 'a1', activity_type: 'ai_triage', metadata: { suggestedReply: 'Hi, when is a good time?' } }] };
     await openLead();
     expect(await screen.findByText('Hi, when is a good time?')).toBeVisible();
-    expect(Boolean(screen.queryByRole('button', { name: 'Review reply' }))).toBe(offered);
+    expect(Boolean(screen.queryByRole('button', { name: 'Review' }))).toBe(offered);
   });
 });
 
@@ -272,8 +272,9 @@ describe('links and load errors', () => {
   it('a link with a search word fills the box and looks at every stage', async () => {
     mount('/admin/leads?search=9415550123');
     expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('9415550123');
-    expect(firstList()).toContain('search=9415550123');
-    expect(firstList()).not.toContain('status=');
+    const searched = calls.map(({ path }) => path).filter((path) => path.includes('search='));
+    expect(searched).toEqual([expect.stringContaining('search=9415550123')]);
+    expect(searched[0]).not.toContain('status=');
   });
 
   it('the plain list still opens on open leads', async () => {

@@ -1,4 +1,5 @@
-const { buildContractPDFBuffer, splitBoldLines } = require('../services/pdf/contract-pdf');
+const { buildContractPDFBuffer } = require('../services/pdf/contract-pdf');
+const { contractBodyBlocks } = require('../services/pdf/contract-body');
 
 describe('contract-pdf', () => {
   const baseContract = {
@@ -23,14 +24,33 @@ describe('contract-pdf', () => {
     expect(buf.slice(0, 5).toString('latin1')).toBe('%PDF-');
   }
 
+  const words = (text) => String(text).replace(/\*\*|^- /gm, ' ').split(/\s+/).filter(Boolean);
+  const printed = (blocks) => blocks.flatMap((block) => words([
+    block.lead, block.text, ...(block.lines || []).map((line) => line.text), ...(block.rows || []).flatMap(([label, value]) => [`${label}:`, value]),
+  ].filter(Boolean).join(' ')));
+
   test('a line wrapped in ** is a bold line (F.S. 482.227 bold statements); others stay as written', () => {
-    expect(splitBoldLines('**RETREATMENT ONLY.**\nPlain line\n\n  **EXCLUSIONS**  ')).toEqual([
-      { text: 'RETREATMENT ONLY.', bold: true },
-      { text: 'Plain line', bold: false },
-      { text: '', bold: false },
-      { text: 'EXCLUSIONS', bold: true },
+    expect(contractBodyBlocks('**RETREATMENT ONLY.**\nPlain line.\n\n**Exclusions apply.**\n\na ** b ** c.')).toEqual([
+      { type: 'lines', lines: [{ kind: 'title', text: 'RETREATMENT ONLY.' }, { kind: 'text', text: 'Plain line.' }] },
+      { type: 'lines', lines: [{ kind: 'bold', text: 'Exclusions apply.' }] },
+      { type: 'paragraph', lead: '', text: 'a ** b ** c.' },
     ]);
-    expect(splitBoldLines('a ** b ** c')).toEqual([{ text: 'a ** b ** c', bold: false }]);
+  });
+
+  test('every word of the agreement prints, in order, except a repeat of the title and the name already above it', () => {
+    const body = [
+      'Termite Bond', '',
+      'Customer: Jane Buyer', 'Start date: January 5, 2027', '',
+      'THIS IS A MONITORING AND BAITING SERVICE AGREEMENT. IT IS NOT A', 'WARRANTY OR BOND. It includes no retreatment guarantee.', '',
+      'Included in the price', '', '- Inspection of every station', '- Bait when the label calls', 'for it', '',
+      'Cancellation: either party may cancel.',
+    ].join('\n');
+    const blocks = contractBodyBlocks(body, { title: 'Termite Bond', recipient: 'Jane Buyer' });
+    expect(printed(blocks)).toEqual(words(body.replace('Termite Bond\n', '').replace('Customer: Jane Buyer\n', '')));
+    // A capitals sentence that wraps mid-sentence is joined, never half bold.
+    expect(blocks[1]).toMatchObject({ type: 'paragraph', text: expect.stringContaining('IT IS NOT A WARRANTY OR BOND.') });
+    // A different name in the body is not the one printed above, so it stays.
+    expect(printed(contractBodyBlocks(body, { title: 'Termite Bond', recipient: 'Sam Manager' }))).toContain('Buyer');
   });
 
   test('builds a PDF for a body with bold lines', async () => {
@@ -105,7 +125,7 @@ describe('contract-pdf', () => {
     } finally {
       spy.mockRestore();
     }
-    const recipient = fragments.find((fragment) => fragment.text === 'PREPARED FOR');
+    const recipient = fragments.find((fragment) => fragment.text === 'Prepared for');
     expect(recipient).toBeDefined();
     const titleFragments = fragments.filter((fragment) => fragment.x === 40 && fragment.y >= 107 && fragment.y < recipient.y);
     expect(titleFragments.map((fragment) => fragment.text).join('').replace(/\s+/g, ' ').trim()).toBe(title);

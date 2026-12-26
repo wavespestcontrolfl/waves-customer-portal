@@ -153,9 +153,9 @@ async function main() {
   }
 
   const leaves = [
-    ['general', 'Signed in as'], ['integrations', 'Synthetic provider'], ['gates', 'Feature gates'],
+    ['general', 'Signed in as'], ['integrations', 'Synthetic provider'], ['gates', 'Switches'],
     ['link-library', 'Link library'], ['service-reports', 'Service coverage'], ['blackout-days', 'Blackout days'],
-    ['kpi-targets', 'KPI targets'], ['operating-costs', 'Operating costs'], ['system', 'System info'], ['usage', 'Portal usage'],
+    ['kpi-targets', 'Targets'], ['operating-costs', 'Operating costs'], ['system', 'System info'], ['usage', 'Portal usage'],
   ];
   // Portal Usage renders a companion-owned descendant (PortalUsageTab).
   const companionOwned = new Set(['usage']);

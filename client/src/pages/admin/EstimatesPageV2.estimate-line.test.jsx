@@ -4,14 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MobileEstimateRow } from "./EstimatesPageV2";
-
-const { openMessages } = vi.hoisted(() => ({ openMessages: vi.fn() }));
-vi.mock("../../components/admin/customer360/CustomerSmsPanel", async (importOriginal) => ({
-  ...await importOriginal(),
-  useCustomerSms: () => openMessages,
-  CustomerSmsProvider: ({ children }) => children,
-}));
+import { EstimateLine } from "./EstimatesPageV2";
 
 const ESTIMATE = {
   id: "estimate-1",
@@ -27,115 +20,34 @@ const ESTIMATE = {
   serviceLines: [],
 };
 
-function renderRow(props = {}) {
-  return render(
-    <MemoryRouter>
-      <MobileEstimateRow estimate={ESTIMATE} {...props} />
-    </MemoryRouter>,
-  );
+const on = Object.fromEntries(["price", "book", "edit", "send", "link", "extend", "reason", "won", "prepay", "copy", "review", "outline", "audit", "lost", "archive", "unarchive", "remove"].map((key) => [key, vi.fn()]));
+function renderRow({ estimate = ESTIMATE } = {}) {
+  return render(<MemoryRouter><EstimateLine estimate={estimate} on={on} /></MemoryRouter>);
 }
 
 beforeEach(() => {
-  openMessages.mockClear();
+  Object.values(on).forEach((act) => act.mockClear());
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ customer: { id: "customer-1", first_name: "QA", last_name: "Current", phone: "+19415550199" } }) })));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-describe("MobileEstimateRow source logo", () => {
-  it.each([
-    ["lead_webhook", "Website lead", "/waves-logo-ui.png"],
-    ["quote_wizard", "Website quote", "/waves-logo-ui.png"],
-    ["email_inquiry", "Email inquiry", "/integrations/gmail.svg"],
-  ])("shows the logo for %s", (source, title, src) => {
-    renderRow({ estimate: { ...ESTIMATE, source } });
-    expect(screen.getByTitle(title).querySelector("img")).toHaveAttribute("src", src);
-  });
-
-  it("shows no source logo on a manual estimate", () => {
-    const { container } = renderRow({ estimate: { ...ESTIMATE, source: "manual" } });
-    expect(container.querySelector("img")).toBeNull();
-  });
-});
-
-describe("MobileEstimateRow accessibility", () => {
-  it("keeps the customer summary separate from the row action controls", async () => {
-    const onOpenCustomerPanel = vi.fn();
-    const { container } = renderRow({ onOpenCustomerPanel });
-    const row = container.querySelector('[data-estimate-id="estimate-1"]');
-    const summary = screen.getByRole("button", {
-      name: "Open Ada Lovelace customer estimate history",
-    });
-
-    expect(row).not.toHaveAttribute("role");
-    expect(row).not.toHaveAttribute("tabindex");
-    expect(summary.querySelector("button, a")).toBeNull();
-    const call = screen.getByRole("button", { name: "Call via Waves" });
-    expect(call).toHaveClass("ui-icon-action");
-    const message = screen.getByRole("button", { name: "SMS" });
-    expect(message).toHaveClass("ui-icon-action");
-    fireEvent.click(message);
-    await waitFor(() => expect(openMessages).toHaveBeenCalledWith({ id: "customer-1", firstName: "QA", lastName: "Current", phone: "+19415550199" }));
-    expect(fetch).toHaveBeenCalledWith("/api/admin/customers/customer-1/estimates-summary", expect.any(Object));
-
-    fireEvent.click(summary);
-    expect(onOpenCustomerPanel).toHaveBeenCalledWith("customer-1");
-  });
-
-  it("renders the actions sheet above the persistent mobile navigation", () => {
-    renderRow();
-
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Ada Lovelace" }));
-
-    // The shared Dialog owns the layer as an inline value so callers cannot
-    // accidentally let shell chrome (90–110) cover the action surface.
-    expect(screen.getByRole("dialog")).toHaveStyle({ zIndex: "120" });
-  });
-  it("does not open the stale snapshot when live contact lookup fails", async () => {
-    fetch.mockRejectedValue(new Error("Contact lookup unavailable"));
-    renderRow();
-    fireEvent.click(screen.getByRole("button", { name: "SMS" }));
-    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(dialog).toHaveTextContent("Contact lookup unavailable");
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(openMessages).not.toHaveBeenCalled();
-  });
-
-});
-
-describe("MobileEstimateRow per-application price and view actions", () => {
+describe("EstimateLine per-application price and view actions", () => {
   const openActions = () =>
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Ada Lovelace" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Actions for estimate / }));
 
   it("leads with the per-application price and keeps the monthly average secondary", () => {
     renderRow({
       estimate: { ...ESTIMATE, monthlyTotal: 31.33, perApplication: [{ label: "Pest Control", amount: 94, visitsPerYear: 4 }] },
     });
-    expect(screen.getByText("$94 per application · 4 a year · $31/mo avg")).toBeInTheDocument();
-  });
-
-  it("lets a long per-application price shorten before the status label does", () => {
-    const text = "$184 per application · 9 a year · $138/mo avg";
-    renderRow({
-      estimate: { ...ESTIMATE, status: "accepted", monthlyTotal: 138, perApplication: [{ label: "Lawn Care", amount: 184, visitsPerYear: 9 }] },
-    });
-    // jsdom has no layout, so this pins which item gives way on a narrow phone
-    // row; scripts/qa/admin-pipeline-foundation.cjs checks the real layout.
-    const price = screen.getByText(text);
-    const status = screen.getByText("Accepted");
-    expect(status.parentElement).toBe(price.parentElement);
-    expect(price.parentElement).toHaveClass("flex", "overflow-hidden");
-    expect(price).toHaveClass("min-w-0", "truncate");
-    expect(price).toHaveAttribute("title", text);
-    expect(status).toHaveClass("shrink-0");
-    expect(status.nextElementSibling).toHaveClass("min-w-0", "flex-1", "truncate");
+    expect(screen.getByText(", $94 per application")).toBeInTheDocument();
+    expect(screen.getByText("4 a year, $31 a month")).toBeInTheDocument();
   });
 
   it("keeps cents on a non-whole per-application price", () => {
     renderRow({
       estimate: { ...ESTIMATE, monthlyTotal: 42.3, perApplication: [{ label: "Lawn Care", amount: 56.4, visitsPerYear: 9 }] },
     });
-    expect(screen.getByText(/^\$56\.40 per application/)).toBeInTheDocument();
+    expect(screen.getByText(/\$56\.40 per application/)).toBeInTheDocument();
   });
 
   it("lists each service for a multi-service plan beside the plan figure", () => {
@@ -149,14 +61,13 @@ describe("MobileEstimateRow per-application price and view actions", () => {
         ],
       },
     });
-    expect(
-      screen.getByText("$72/mo · Lawn Care $56.40 per application · Pest Control $90 per application"),
-    ).toBeInTheDocument();
+    for (const text of [", $72 a month", "Lawn Care $56.40 per application", "Pest Control $90 per application"])
+      expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it("falls back to today's display with no per-application lines", () => {
     renderRow();
-    expect(screen.getByText("$189/mo")).toBeInTheDocument();
+    expect(screen.getByText(", $189 a month")).toBeInTheDocument();
     expect(screen.queryByText(/per application/)).toBeNull();
   });
 
@@ -171,15 +82,14 @@ describe("MobileEstimateRow per-application price and view actions", () => {
 
   it("leads an accepted quote's menu with the accepted estimate, archived too, and opens it in the app", () => {
     const open = vi.spyOn(window, "open");
-    const onViewAccepted = vi.fn();
     const estimate = { ...ESTIMATE, status: "accepted", archivedAt: "2026-10-01T00:00:00Z" };
-    renderRow({ estimate, onViewAccepted });
+    renderRow({ estimate });
     openActions();
     const items = within(screen.getByRole("dialog")).getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("View accepted estimate");
     expect(screen.queryByRole("button", { name: /^View estimate/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "View accepted estimate" }));
-    expect(onViewAccepted).toHaveBeenCalledWith(estimate);
+    expect(on.price).toHaveBeenCalledWith(estimate);
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -230,8 +140,8 @@ describe("MobileEstimateRow per-application price and view actions", () => {
   });
 });
 
-describe("MobileEstimateRow send and booking-link actions", () => {
-  const openActions = () => fireEvent.click(screen.getByRole("button", { name: "Actions for Ada Lovelace" }));
+describe("EstimateLine send and booking-link actions", () => {
+  const openActions = () => fireEvent.click(screen.getByRole("button", { name: /^Actions for estimate / }));
 
   it("labels a failed send and offers Retry sending through the normal send dialog", () => {
     renderRow({ estimate: { ...ESTIMATE, status: "send_failed" } });
@@ -243,12 +153,12 @@ describe("MobileEstimateRow send and booking-link actions", () => {
   it("offers no staff accept on an open plan-start quote: only the customer accepts it (codex pre-push P1)", () => {
     renderRow({ estimate: { ...ESTIMATE, source: "plan_start" } });
     openActions();
-    expect(screen.queryByRole("button", { name: "Mark won (verbal yes)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark won" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark annual prepay" })).not.toBeInTheDocument();
     cleanup();
     renderRow();
     openActions();
-    expect(screen.getByRole("button", { name: "Mark won (verbal yes)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark won" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mark annual prepay" })).toBeInTheDocument();
   });
 
@@ -284,22 +194,18 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     expect(screen.queryByRole("button", { name: "Reopen + extend" })).not.toBeInTheDocument();
   });
 
-  it("shows inline 1-tap Send and Delete buttons on non-archived draft rows only", () => {
-    const onDeleteDraft = vi.fn();
-    renderRow({ estimate: { ...ESTIMATE, status: "draft", archivedAt: null }, onDeleteDraft });
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-    const deleteBtn = screen.getByRole("button", { name: "Delete" });
-    expect(deleteBtn).not.toHaveClass("text-alert-fg");
-    fireEvent.click(deleteBtn);
-    expect(onDeleteDraft).toHaveBeenCalledWith(expect.objectContaining({ id: "estimate-1" }));
+  it("says in red what needs a look, and opens what explains it", () => {
+    const estimate = { ...ESTIMATE, status: "draft", pricingRisk: { status: "warning", missingCogsCount: 1, lowMarginCount: 2 }, agentDraftReview: { uncertainty: ["Lot size"] } };
+    renderRow({ estimate });
+    fireEvent.click(screen.getByRole("button", { name: "Missing cost" }));
+    fireEvent.click(screen.getByRole("button", { name: "Low margin" }));
+    expect(on.audit.mock.calls).toEqual([[estimate, "missing_cogs"], [estimate, "low_margin"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Check AI draft" }));
+    expect(on.review).toHaveBeenCalledWith(estimate);
+  });
 
-    cleanup();
-    renderRow({ estimate: { ...ESTIMATE, status: "sent" }, onDeleteDraft });
-    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
-
-    cleanup();
-    renderRow({ estimate: { ...ESTIMATE, status: "draft", archivedAt: "2026-11-01T00:00:00Z" }, onDeleteDraft });
-    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  it("says nothing about an estimate with nothing wrong", () => {
+    renderRow();
+    for (const name of ["Missing cost", "Low margin", "Check price", "Check AI draft"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 });

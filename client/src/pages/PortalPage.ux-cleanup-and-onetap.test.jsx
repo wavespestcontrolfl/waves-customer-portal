@@ -388,9 +388,8 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     dash.unmount();
 
     render(<BillingTab customer={perAppCustomer} />);
-    expect(await screen.findByText('Plan billing')).toBeInTheDocument();
-    expect(screen.getByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly plan')).toBeNull();
+    await screen.findByRole('heading', { name: 'Payments' });
+    expect(screen.queryByText(/ a month$/)).toBeNull();
   });
 
   it('skips ServiceTracker weather/prefs when tracker is null and pauses polling when hidden or biometricLocked', async () => {

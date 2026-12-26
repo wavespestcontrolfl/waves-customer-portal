@@ -33,6 +33,7 @@ vi.mock('../utils/api', () => ({
 }));
 
 import api from '../utils/api';
+import { openPropertySection } from '../test-property-sections';
 import { PropertyTab } from './PortalPage';
 
 const customer = {
@@ -56,6 +57,7 @@ async function flushNow() {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/?tab=property#access'); // opens that section
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   api.getWateringPlan.mockResolvedValue({ available: false });
@@ -64,6 +66,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/');
   cleanup();
   vi.restoreAllMocks();
 });
@@ -81,7 +84,8 @@ describe('PropertyTab — server-rejected field never poisons the pending queue'
     });
 
     render(<PropertyTab customer={customer} />);
-    const hoaEmailInput = await screen.findByLabelText('Contact Email');
+    await openPropertySection('HOA rules');
+    const hoaEmailInput = await screen.findByLabelText('Contact email');
     fireEvent.change(hoaEmailInput, { target: { value: 'not-an-email' } });
 
     await flushNow();
@@ -97,7 +101,7 @@ describe('PropertyTab — server-rejected field never poisons the pending queue'
 
     // A later edit to a DIFFERENT field must save on its own, WITHOUT the
     // rejected hoaEmail riding along — that is the poisoned-queue regression.
-    const sideGateInput = await screen.findByLabelText('Side Gate / Backyard Access');
+    const sideGateInput = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(sideGateInput, { target: { value: 'Lift latch, no code' } });
 
     await flushNow();
@@ -120,7 +124,8 @@ describe('PropertyTab — server-rejected field never poisons the pending queue'
     api.updatePropertyPreferences.mockResolvedValueOnce({ preferences: {} });
 
     render(<PropertyTab customer={customer} />);
-    const hoaEmailInput = await screen.findByLabelText('Contact Email');
+    await openPropertySection('HOA rules');
+    const hoaEmailInput = await screen.findByLabelText('Contact email');
     const parkingInput = await screen.findByPlaceholderText(/Park in driveway/);
     fireEvent.change(parkingInput, { target: { value: 'Leave by garage' } });
     fireEvent.change(hoaEmailInput, { target: { value: 'not-an-email' } });
@@ -130,7 +135,7 @@ describe('PropertyTab — server-rejected field never poisons the pending queue'
     expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('"hoaEmail" must be a valid email')).toBeInTheDocument();
 
-    const sideGateInput = await screen.findByLabelText('Side Gate / Backyard Access');
+    const sideGateInput = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(sideGateInput, { target: { value: 'Gate code 1234' } });
 
     await flushNow();
@@ -156,7 +161,7 @@ describe('PropertyTab — genuine transport/5xx failures still re-queue the whol
     });
 
     render(<PropertyTab customer={customer} />);
-    const sideGateInput = await screen.findByLabelText('Side Gate / Backyard Access');
+    const sideGateInput = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(sideGateInput, { target: { value: 'first attempt' } });
 
     await flushNow();
@@ -192,7 +197,8 @@ describe('PropertyTab — the save banner describes the CURRENT failure', () => 
     });
 
     render(<PropertyTab customer={customer} />);
-    const hoaEmailInput = await screen.findByLabelText('Contact Email');
+    await openPropertySection('HOA rules');
+    const hoaEmailInput = await screen.findByLabelText('Contact email');
     fireEvent.change(hoaEmailInput, { target: { value: 'not-an-email' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
 
@@ -203,7 +209,7 @@ describe('PropertyTab — the save banner describes the CURRENT failure', () => 
     // Now a DIFFERENT field fails for a transport reason. The hoaEmail
     // message is still on screen (correctly — she hasn't re-typed it), but
     // the banner must talk about the connection, not point at it.
-    const sideGateInput = await screen.findByLabelText('Side Gate / Backyard Access');
+    const sideGateInput = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(sideGateInput, { target: { value: 'Lift latch' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
 
@@ -228,7 +234,8 @@ describe('PropertyTab — a fully rejected batch queues nothing', () => {
     });
 
     render(<PropertyTab customer={customer} />);
-    const hoaEmailInput = await screen.findByLabelText('Contact Email');
+    await openPropertySection('HOA rules');
+    const hoaEmailInput = await screen.findByLabelText('Contact email');
     fireEvent.change(hoaEmailInput, { target: { value: 'nope' } });
 
     await flushNow();
@@ -254,7 +261,7 @@ describe('PropertyTab — every save sends the home stamp the screen loaded with
     api.updatePropertyPreferences.mockResolvedValue({ preferences: { irrigationHomeChangedAt: MOVED } });
 
     render(<PropertyTab customer={customer} />);
-    fireEvent.change(await screen.findByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    fireEvent.change(await screen.findByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     await flushNow();
     fireEvent.change(await screen.findByPlaceholderText(/Park in driveway/), { target: { value: 'Street parking' } });
     await flushNow();
@@ -273,7 +280,7 @@ describe('PropertyTab — every save sends the home stamp the screen loaded with
     });
 
     render(<PropertyTab customer={customer} />);
-    fireEvent.change(await screen.findByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    fireEvent.change(await screen.findByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     await flushNow();
     fireEvent.change(await screen.findByPlaceholderText(/Park in driveway/), { target: { value: 'Street parking' } });
     await flushNow();
@@ -288,7 +295,7 @@ describe('PropertyTab — every save sends the home stamp the screen loaded with
     api.updatePropertyPreferences.mockResolvedValue({ preferences: { irrigationHomeChangedAt: MOVED } });
 
     render(<PropertyTab customer={customer} />);
-    fireEvent.change(await screen.findByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    fireEvent.change(await screen.findByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     await flushNow();
 
     expect(api.updatePropertyPreferences.mock.calls[0][0].confirmed_as_of).toBe(MOVED);

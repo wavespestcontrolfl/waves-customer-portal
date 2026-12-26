@@ -17,17 +17,19 @@ vi.mock('../utils/api', () => ({
 }));
 
 import api from '../utils/api';
+import { openPropertySection } from '../test-property-sections';
 import { PropertyTab } from './PortalPage';
 
 const lawnCustomer = { id: 'cust-1', firstName: 'Pat', lastName: 'Customer', phone: '9415551234', email: 'pat@example.com', tier: 'Gold', property: {} };
 const SPRAY_PREFS = { irrigationRunMinutes: 30, wateringDays: ['Mon', 'Thu'], irrigationSystemType: ['spray'], irrigationInchesPerWeek: null };
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/?tab=property#irrigation'); // opens that section
   vi.clearAllMocks();
   api.getWateringPlan.mockResolvedValue({ available: false });
   api.getServicePreferences.mockResolvedValue({ preferences: {} });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {  window.history.replaceState(null, '', '/'); cleanup(); vi.restoreAllMocks(); });
 
 describe('portal derived irrigation line follows the server rate table', () => {
   it('the same entries read 1" a week, "typical head rates" only', async () => {
@@ -150,13 +152,14 @@ describe('sprinkler timer on file (step 1 of sprinkler timer connect)', () => {
     api.updatePropertyPreferences.mockRejectedValueOnce(failure)
       .mockImplementation(async (payload) => ({ saved: true, preferences: { ...SPRAY_PREFS, ...STAFF_RAIN_BIRD, ...payload } }));
     render(<PropertyTab customer={lawnCustomer} />);
+    await openPropertySection('Getting in');
     fireEvent.click(await screen.findByRole('button', { name: /^X2/ }));
     expect(await screen.findByText(shown, {}, { timeout: 8000 })).toBeInTheDocument();
     expect(screen.getByText('Hunter X2')).toBeInTheDocument();
     expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(1);
     expect(api.updatePropertyPreferences.mock.calls[0][0].controller_timer_seen).toEqual(['||']);
 
-    fireEvent.change(screen.getByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    fireEvent.change(screen.getByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     await waitFor(() => expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(2), { timeout: 8000 });
     expect(api.updatePropertyPreferences.mock.calls[1][0].irrigationControllerModel).toBe(sentAgain ? 'x2' : undefined);
     // A lost change goes again naming the timer it was made against and the one it sent (that save may have landed);
@@ -176,13 +179,14 @@ describe('sprinkler timer on file (step 1 of sprinkler timer connect)', () => {
       .mockImplementationOnce(async (payload) => ({ saved: true, rejected: timerRefused, preferences: { ...SPRAY_PREFS, ...withoutTimer(payload) } }))
       .mockImplementation(async (payload) => ({ saved: true, preferences: { ...SPRAY_PREFS, ...STAFF_RAIN_BIRD, ...payload } }));
     render(<PropertyTab customer={lawnCustomer} />);
-    fireEvent.change(await screen.findByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    await openPropertySection('Getting in');
+    fireEvent.change(await screen.findByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     fireEvent.click(screen.getByRole('button', { name: /^X2/ }));
     expect(await screen.findByText(`We could not save your timer. ${REFUSED}`, {}, { timeout: 8000 })).toBeInTheDocument();
     expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(1);
     expect(api.updatePropertyPreferences.mock.calls[0][0]).toMatchObject({ irrigationControllerModel: 'x2' });
 
-    fireEvent.change(screen.getByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch, then left' } });
+    fireEvent.change(screen.getByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch, then left' } });
     await waitFor(() => expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(2), { timeout: 8000 });
     expect(api.updatePropertyPreferences.mock.calls[1][0]).not.toHaveProperty('irrigationControllerModel');
     expect(api.updatePropertyPreferences.mock.calls[1][0]).not.toHaveProperty('controller_timer_seen');
@@ -287,8 +291,9 @@ describe('sprinkler timer on file (step 1 of sprinkler timer connect)', () => {
     // Staff set a Rain Bird in Customer 360 meanwhile: the next save answers with that row.
     api.updatePropertyPreferences.mockImplementation(async (payload) => ({ saved: true, preferences: { ...SPRAY_PREFS, ...payload, ...STAFF_RAIN_BIRD } }));
     render(<PropertyTab customer={lawnCustomer} />);
+    await openPropertySection('Getting in');
     expect(await screen.findByText('Hunter X2')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Side Gate / Backyard Access'), { target: { value: 'Lift latch' } });
+    fireEvent.change(screen.getByLabelText('Side gate / backyard access'), { target: { value: 'Lift latch' } });
     expect(await screen.findByText('Rain Bird', {}, { timeout: 8000 })).toBeInTheDocument();
     expect(api.updatePropertyPreferences.mock.calls[0][0]).not.toHaveProperty('irrigationControllerBrand');
   }, 15000);
@@ -321,7 +326,7 @@ describe('sprinkler timer on file (step 1 of sprinkler timer connect)', () => {
   ])('a customer with %s: the card shows = %s', async (_case, shown, flags, customerFields) => {
     api.getPropertyPreferences.mockResolvedValue({ preferences: { ...SPRAY_PREFS }, ...flags });
     render(<PropertyTab customer={{ ...lawnCustomer, tier: 'Bronze', ...customerFields }} />);
-    await screen.findByText('Controller Location');
+    await screen.findByText('Controller location');
     expect(screen.queryByText('Your sprinkler timer') !== null).toBe(shown);
   });
 });

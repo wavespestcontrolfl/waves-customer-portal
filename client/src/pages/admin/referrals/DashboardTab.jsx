@@ -16,9 +16,9 @@ function MonthSection({ month, failed, onRetry }) {
   const other = Math.max(0, funnel.referrals - funnel.converted - funnel.pending - funnel.lost);
   return <Section title="This month"><CardBody className="space-y-4">
     <BarList label="Referrals this month" rows={[
-      { label: "Clicks", amount: funnel.clicks, value: `${funnel.clicks} · ${funnel.uniqueClicks} unique` },
-      { label: "Referrals", amount: funnel.referrals, value: `${funnel.referrals} · ${funnel.clickToReferralRate}% of unique clicks` },
-      { label: "Converted", amount: funnel.converted, value: `${funnel.converted} · ${funnel.conversionRate}% of referrals`, color: CHART_SUCCESS },
+      { label: "Clicks", amount: funnel.clicks, value: funnel.clicks ? `${funnel.clicks} · ${funnel.uniqueClicks} unique` : 0 },
+      { label: "Referrals", amount: funnel.referrals, value: funnel.referrals ? `${funnel.referrals} · ${funnel.clickToReferralRate}% of unique clicks` : 0 },
+      { label: "Converted", amount: funnel.converted, value: funnel.converted ? `${funnel.converted} · ${funnel.conversionRate}% of referrals` : 0, color: CHART_SUCCESS },
     ]} />
     {funnel.referrals > 0 && <div>
       <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Where they stand</h3>
@@ -66,9 +66,9 @@ export function DashboardTab({ stats, month, monthFailed, onRetryMonth, promoter
     {!stats && errors.stats && <ErrorRow what="referral stats" onRetry={onRetry} />}
     {stats && <Section title="All time"><CardBody><CompactStatSummary columns={3} ariaLabel="Referral totals" items={[
       { label: "Active promoters", value: stats.activePromoters },
-      { label: "Referrals", value: stats.totalReferrals, sub: `${stats.convertedReferrals} converted` },
+      { label: "Referrals", value: stats.totalReferrals, sub: stats.convertedReferrals > 0 && `${stats.convertedReferrals} converted` },
       { label: "Pending", value: stats.pendingReferrals },
-      { label: "Total rewards", value: fd(stats.totalRewardsDollars), sub: "earned or paid" },
+      { label: "Total rewards", value: fd(stats.totalRewardsDollars), sub: stats.totalRewardsDollars > 0 && "earned or paid" },
       { label: "Paid out", value: fc(stats.totalPaidOutCents), sub: stats.pendingPayouts > 0 ? `${stats.pendingPayouts} pending` : undefined },
       { label: "Program ROI", value: `${stats.programROI}%` },
     ]} /></CardBody></Section>}
