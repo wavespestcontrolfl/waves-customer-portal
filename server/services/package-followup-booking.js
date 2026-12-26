@@ -247,13 +247,9 @@ async function cardForUnbookedCleanout(trx, primary) {
   if (row?.service_key !== 'german_roach') return;
   const date = dateOnly(primary.scheduled_date);
   await raiseAfterCommit(() => require('./admin-alert-compose').raiseAdminAlert('schedule_conflict', {
-    area: 'Schedule',
-    action: 'Book visit 2 of a German roach cleanout',
+    area: 'Schedule', action: 'Book visit 2 of a German roach cleanout',
     why: `The cleanout covers two visits, and visit 2 could not be booked with visit 1 on ${date}. It is free and goes about two weeks later.`,
-    severity: 'needs-you',
-    who: 'person',
-    subject: { type: 'visit', id: String(primary.id) },
-    doneWhen: 'visit_booked',
+    severity: 'needs-you', who: 'person', subject: { type: 'visit', id: String(primary.id) }, doneWhen: 'visit_booked',
     link: `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(primary.id)}`,
   }, { dedupeKey: `package_followup_unbooked:${primary.id}`, metadata: { customer_id: primary.customer_id, scheduled_service_id: primary.id } }), primary.id, trx);
 }
@@ -349,16 +345,24 @@ async function ensurePackageFollowUpVisit({ trx, primary, cols = null } = {}) {
   }
 }
 
+// Two visits of one customer: at the same home unless their properties, or else their street addresses, say otherwise.
+function mayShareHome(a, b) {
+  if (a.property_id && b.property_id) return String(a.property_id) === String(b.property_id);
+  const [street, other] = [a, b].map((visit) => String(visit.service_address_line1 || '').trim().toLowerCase());
+  return !street || !other || street === other;
+}
+
 // A German roach cleanout owes visit 2 only by its estimate, so one linked to its estimate after it was booked is asked again
-// here, in the caller's transaction. The office may have booked visit 2 by hand by then: another open cleanout visit on or after
-// visit 1 stops it. The other packages got theirs with visit 1. Never throws.
+// here, in the caller's transaction. The office may have booked visit 2 by hand by then: another open cleanout visit at the same
+// home on or after visit 1 stops it. The other packages got theirs with visit 1. Never throws.
 async function bookCleanoutFollowUpOnEstimateLink({ trx, primary }) {
   const due = await trx.transaction(async (sp) => {
     const row = await resolvePackageCatalogRow(sp, primary);
     if (row?.service_key !== 'german_roach') return false;
-    return !(await sp('scheduled_services').where({ customer_id: primary.customer_id, service_id: row.id })
+    const others = await sp('scheduled_services').where({ customer_id: primary.customer_id, service_id: row.id })
       .where('scheduled_date', '>=', dateOnly(primary.scheduled_date)).whereNot({ id: primary.id })
-      .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES).first('id'));
+      .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES).select('property_id', 'service_address_line1');
+    return !others.some((other) => mayShareHome(primary, other));
   }).catch((err) => logger.error(`[package-followup] visit 2 check after the estimate link failed for ${primary?.id}: ${errTag(err)}`));
   return due ? ensurePackageFollowUpVisit({ trx, primary }) : null;
 }

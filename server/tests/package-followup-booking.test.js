@@ -56,7 +56,7 @@ const PRIMARY = {
 // Table-routed fake transaction: services (catalog lookups by id / key),
 // scheduled_services (live-child lookup + columnInfo). trx.transaction runs
 // the savepoint body on the same fake.
-function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS, estimateData = null } = {}) {
+function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS, estimateData = null, otherVisits = [] } = {}) {
   const log = { lookups: [] };
   const trx = (table) => {
     let whereArg = null; let notIn = null; let keyIn = null; let nameEq = null;
@@ -77,6 +77,7 @@ function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, 
         log.lookups.push({ table, where: whereArg });
         if (table === 'services' && keyIn) return catalog.filter((r) => keyIn.includes(r.service_key) && r.name.trim().toLowerCase() === nameEq);
         if (table === 'services') return catalog.filter((r) => r.service_key === whereArg.service_key);
+        if (table === 'scheduled_services') return otherVisits;
         return [];
       },
       columnInfo: async () => columnInfo,
@@ -263,9 +264,15 @@ describe('ensurePackageFollowUpVisit', () => {
       expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
       await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2), primary: german });
       expect(createScheduledService).toHaveBeenCalledTimes(1);
-      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { existingChild: { id: 'by-hand', status: 'confirmed' } }), primary: german });
+      const home = { ...german, property_id: 'home-1', service_address_line1: '1 Sample St' };
+      for (const byHand of [{ property_id: 'home-1' }, { property_id: null, service_address_line1: '1 sample st ' }, {}]) {
+        await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: [byHand] }), primary: home });
+      }
       await bookCleanoutFollowUpOnEstimateLink({ trx: fakeTrx().trx, primary: PRIMARY }); // another package: got its own with visit 1
       expect(createScheduledService).toHaveBeenCalledTimes(1);
+      const elsewhere = [{ property_id: 'home-2', service_address_line1: '1 Sample St' }, { property_id: null, service_address_line1: '2 Sample St' }];
+      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: elsewhere }), primary: home });
+      expect(createScheduledService).toHaveBeenCalledTimes(2);
     });
 
     test('the late link reads visit 1 under a lock, and every late link asks', async () => {
