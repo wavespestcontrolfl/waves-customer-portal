@@ -202,8 +202,8 @@ html[data-glass-theme] [data-glass] {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.08)),
     var(--glass-bg) !important;
   border: 1px solid var(--glass-border) !important;
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) !important;
   transition: transform 480ms var(--spring), box-shadow 480ms var(--spring),
     border-color 320ms ease, background 320ms ease !important;
   box-shadow: 0 28px 90px rgba(4, 57, 94, 0.18), 0 5px 18px rgba(4, 57, 94, 0.07),
@@ -213,16 +213,16 @@ html[data-glass-theme] [data-glass] {
 html[data-glass-theme] [data-glass="soft"] {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.15)),
     var(--glass-bg) !important;
-  backdrop-filter: blur(18px) saturate(165%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
+  backdrop-filter: blur(18px) saturate(165%) !important;
   box-shadow: 0 8px 26px rgba(4, 57, 94, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.48),
     inset 1px 1px 0 rgba(175, 225, 255, 0.22), inset -1px -1px 0 rgba(255, 210, 160, 0.14) !important;
 }
 html[data-glass-theme] [data-glass="chip"] {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.1)),
     rgba(255, 255, 255, 0.22) !important;
-  backdrop-filter: blur(18px) saturate(170%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(170%) !important;
+  backdrop-filter: blur(18px) saturate(170%) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 8px 22px rgba(4, 57, 94, 0.1),
     inset 1px 1px 0 rgba(175, 225, 255, 0.24) !important;
 }
@@ -305,8 +305,8 @@ html[data-glass-theme] [data-glass-accent] {
   background: linear-gradient(135deg, rgba(255, 222, 120, 0.6), rgba(244, 176, 20, 0.45)),
     rgba(240, 165, 0, 0.38) !important;
   border: 1px solid rgba(255, 238, 180, 0.92) !important;
-  backdrop-filter: blur(18px) saturate(175%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(175%) !important;
+  backdrop-filter: blur(18px) saturate(175%) !important;
   box-shadow: 0 10px 26px rgba(180, 110, 0, 0.22), 0 0 18px rgba(240, 165, 0, 0.2),
     inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 8px rgba(180, 110, 0, 0.18),
     inset 1px 1px 0 rgba(255, 246, 210, 0.24) !important;
@@ -361,8 +361,8 @@ html[data-glass-theme] [data-glass-accent]:disabled {
    bleed through on iOS/WebKit while keeping frosted depth (audit UI-02). */
 html[data-glass-theme] [data-glass="modal"] {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.9)) !important;
-  backdrop-filter: blur(36px) saturate(190%) !important;
   -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
   border: 1px solid rgba(255, 255, 255, 0.75) !important;
   border-radius: 24px !important;
   box-shadow: 0 40px 120px rgba(4, 57, 94, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.7),
@@ -374,8 +374,8 @@ html[data-glass-theme] [data-glass-scrim] {
   /* The background above is `!important` and the blur was not, so a page that
      authored its own scrim kept the sheet's colour and lost its material
      (G-08). A scrim is one material or the other, never half of each. */
-  backdrop-filter: blur(8px) !important;
   -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: blur(8px) !important;
 }
 
 
@@ -419,8 +419,8 @@ html[data-glass-theme] [data-glass-motion-state],
   }
   html[data-glass-theme] [data-glass="soft"],
   html[data-glass-theme] [data-glass="chip"] {
-    backdrop-filter: blur(14px) saturate(165%) !important;
     -webkit-backdrop-filter: blur(14px) saturate(165%) !important;
+    backdrop-filter: blur(14px) saturate(165%) !important;
   }
   /* touch fires :hover/:active mid-scroll — lifts and scales read as
      elements jumping under the finger (the "pop-out"). Suppressed for
@@ -709,8 +709,8 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
     border-top-color: #7C8DA0 !important; /* opaque: the translucent white border vanishes on the solid surface */
     border-right-color: #7C8DA0 !important;
     border-bottom-color: #7C8DA0 !important;
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
   html[data-glass-theme] [data-glass],
   html[data-glass-theme] [data-glass]:hover,
@@ -729,8 +729,8 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   }
   html[data-glass-theme] [data-glass-scrim] {
     background: rgba(15, 23, 42, 0.72) !important;
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
   /* Accent controls too: solid gold, no blur, no sheen. */
   html[data-glass-theme] [data-glass-accent],
@@ -738,8 +738,8 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass-accent]:active {
     background: #F4B014 !important;
     border-color: #9A6200 !important;
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
   html[data-glass-theme] [data-glass]::before,
   html[data-glass-theme] [data-glass]::after,
@@ -779,14 +779,14 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
     background: Canvas !important;
     color: CanvasText !important;
     border: 1px solid CanvasText !important;
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
     box-shadow: none !important;
   }
   html[data-glass-theme] [data-glass-scrim] {
     background: Canvas !important;
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
   html[data-glass-theme] [data-glass]::before,
   html[data-glass-theme] [data-glass]::after,
