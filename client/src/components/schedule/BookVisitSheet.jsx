@@ -11,7 +11,7 @@ import { useBestTimes } from './useBestTimes';
 import { useSlotConflicts } from './useSlotConflicts';
 
 const DEFAULT_MINUTES = 60;
-const REPEATS = [
+export const REPEATS = [
   ['', 'Once'], ['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Every month'], ['every_6_weeks', 'Every 6 weeks'], ['bimonthly', 'Every 2 months'],
   ['quarterly', 'Every 3 months'], ['triannual', 'Every 4 months'], ['semiannual', 'Every 6 months'], ['annual', 'Every year'], ['seasonal_feb_oct', 'Every month, February to October'],
 ];

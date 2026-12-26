@@ -313,8 +313,8 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     });
 
     test.each([
-      ['a repeat it does not know', { repeat: 'daily' }, 400], ['an inherited name as a repeat', { repeat: 'constructor' }, 400], ['a negative price', { ownPrice: -1 }, 400],
-      ['a price that is not a number', { ownPrice: '80' }, 400], ['a part of a cent', { ownPrice: 80.005 }, 400], ['a price too large to store', { ownPrice: 1e9 }, 400],
+      ['a repeat it does not know', { repeat: 'daily' }, 400], ['an inherited name as a repeat', { repeat: 'constructor' }, 400], ['a negative price', { ownPrice: -1 }, 422],
+      ['a price that is not a number', { ownPrice: '80' }, 422], ['a part of a cent', { ownPrice: 80.005 }, 422], ['a price too large to store', { ownPrice: 1e9 }, 422],
     ])('refuses %s', async (_name, fields, status) => {
       expect((await call('POST', { ...ask(), ...fields })).status).toBe(status);
       expect(await made()).toEqual([]);
