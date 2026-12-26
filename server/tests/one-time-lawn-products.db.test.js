@@ -21,6 +21,8 @@ run('the job card of a one-time lawn visit', () => {
   afterAll(async () => {
     GATES.forEach((key) => { if (before[key] === undefined) delete process.env[key]; else process.env[key] = before[key]; });
     await conn.destroy();
+    // The card opens the app's shared pool too; left open, the serial CI lane never exits.
+    await require('../models/db').destroy();
   });
   beforeEach(async () => {
     trx = await conn.transaction();
