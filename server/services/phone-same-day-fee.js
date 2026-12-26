@@ -27,7 +27,7 @@ const TIME_QUESTION_RE = /^(?:(?:and|so|okay|ok|great),? )?(?:(?:what time|how s
 const VISIT_QUESTION_RE = /\b(?:address|street|city|zip|name|spell|phone|number|gate|code)\b/i;
 // The only ways to say the $75 is the same-day fee, that a total includes it, and that a total is what it adds up to.
 const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b| for a total\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
-const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
+const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)(?=[,.;?!]|$)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included(?=[,.;?!]|$)/i;
 const ADDS_RE = /\b(?:plus|extra|additional|add\w*|top)\b/i;
 const LINKS_TOTAL_RE = /\b(?:so|that's|that is|that'll be|comes? to|makes|bringing|altogether|total)\b/i;
 const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:it|that)) \$?\d/i;
@@ -35,7 +35,7 @@ const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:
 // "without", another job) may be about not charging it.
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
   will would the a an our your total price comes makes altogether bringing to with including includes included for removal
-  sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding on top of
+  sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding of
   same day same-day emergency service today dollar dollars bucks if you want need us get come coming out since because
   this also`.split(/\s+/));
 // What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
@@ -122,7 +122,8 @@ function feeInPrice(price, serviceKey, sentences) {
   const amounts = [list, cents(SAME_DAY_FEE), price];
   const plain = (one) => madeOf(PLAIN_WORDS, one.text, amounts);
   if (!staff.filter((one) => namesFee(one.text)).every(plain)) return false;
-  const run = staff.flatMap((_, i) => [1, 2, 3].map((length) => staff.slice(i, i + length)))
+  // The shortest one that ends first, so what was said before the quote is not taken for an answer to it.
+  const run = staff.flatMap((_, end) => [0, 1, 2].map((more) => staff.slice(Math.max(0, end - more), end + 1)))
     .find((some) => some.every(plain) && saysTotalHoldsFee(some, amounts));
   if (!run) return false;
   const rest = sentences.slice(sentences.indexOf(run[0]));
@@ -160,7 +161,7 @@ async function noteFeeOnStaffVisit(trx, row, { call, startedAt }) {
   // Lazy: that module loads the database, which the price rules above do without.
   const { TERMINAL_BOOKING_STATUSES } = require('./call-realtor-buyer');
   const ours = row?.booking_source !== 'phone_call' && (!row?.source_call_log_id || String(row.source_call_log_id) === String(call.id));
-  if (!ours || !callAt) return row;
+  if (!ours || !callAt || dateOnlyString(row.scheduled_date) !== etDateString(new Date(callAt))) return row;
   // By its catalog key too: the office can rename a service, and a new caller's visit carries only the catalog id.
   const key = row.service_key_snapshot || (row.service_id && (await trx('services').where({ id: row.service_id }).first('service_key'))?.service_key);
   if (!deadRodentKeyForText([key, row.service_type].join(' '))) return row;
