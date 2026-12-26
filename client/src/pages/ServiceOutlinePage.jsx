@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useNoIndexMeta, usePageTitle } from "../hooks/useNoIndexMeta";
-import { FileText, Sprout } from "lucide-react";
 import DocumentActionBar from "../components/DocumentActionBar";
 import {
   OutlineSectionsList,
@@ -136,9 +135,7 @@ export default function ServiceOutlinePage() {
 
   return (
     <div data-glass-clear="" className="flex-1 bg-waves-page text-waves-blue-deeper">
-      {/* Wordmark row removed — the WavesShell top bar (App.jsx route wrap,
-          owner 2026-07-06) provides the brand chrome; this strip keeps only
-          the View Estimate CTA. */}
+      {/* The one View Estimate button (owner 2026-12-26). */}
       {estimatePath && (
         <header data-glass-clear="" className="border-b border-zinc-200 bg-white">
           <div className="mx-auto flex max-w-[760px] items-center justify-end gap-4 px-4 py-3">
@@ -164,11 +161,7 @@ export default function ServiceOutlinePage() {
         <section data-glass-clear="" className="bg-white mt-6">
           <div className="mx-auto grid max-w-[760px] gap-8 px-4 py-10 lg:grid-cols-[1fr_320px]">
             <div>
-              <div className="inline-flex items-center gap-2 rounded-xs border border-waves-success-border bg-waves-success-bg px-3 py-1 text-sm font-semibold uppercase tracking-wide text-waves-success">
-                <Sprout size={14} strokeWidth={1.75} />
-                {program.badge}
-              </div>
-              <h1 className="mt-4 max-w-3xl text-4xl font-semibold tracking-tight text-waves-blue-deeper">{content.title}</h1>
+              <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-waves-blue-deeper">{content.title}</h1>
               <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600">{content.intro}</p>
             </div>
             <SnapshotAside content={content} today={today} />
@@ -180,7 +173,7 @@ export default function ServiceOutlinePage() {
         </section>
 
         {Array.isArray(content.productCards) && content.productCards.length > 0 && (
-          <section className="mx-auto max-w-[760px] px-4 pb-8">
+          <section className="mx-auto max-w-[760px] px-4 pb-12">
             <div data-glass="card" className="rounded-md border border-zinc-200 bg-white p-5">
               <h2 className="text-xl font-semibold text-waves-blue-deeper">Approved Product Details</h2>
               <p className="mt-2 text-base leading-6 text-slate-600">These products may be relevant when turf type, site conditions, label directions, weather, and local rules allow.</p>
@@ -188,7 +181,7 @@ export default function ServiceOutlinePage() {
                 {content.productCards.map((product) => (
                   <article key={product.id} className="rounded-md border border-zinc-200 p-4">
                     <h3 className="font-semibold text-waves-blue-deeper">{product.name}</h3>
-                    <p className="mt-1 text-sm uppercase tracking-wide text-zinc-500">{product.category}</p>
+                    <p className="mt-1 text-sm text-zinc-500">{product.category}</p>
                     <p className="mt-3 text-base leading-6 text-slate-600">{product.summary}</p>
                     {product.epaRegistrationNumber && <p className="mt-3 text-sm text-zinc-500">EPA Reg. No. {product.epaRegistrationNumber}</p>}
                   </article>
@@ -197,27 +190,6 @@ export default function ServiceOutlinePage() {
             </div>
           </section>
         )}
-
-        <section className="mx-auto max-w-[760px] px-4 pb-12">
-          <div data-glass-ink="light" className="flex flex-col items-start justify-between gap-4 rounded-md bg-waves-blue-deeper p-5 text-white md:flex-row md:items-center">
-            <div>
-              <h2 className="text-xl font-semibold">Ready to review the estimate?</h2>
-              <p className="mt-1 text-base text-zinc-300">The outline explains the program. The estimate shows pricing and approval steps.</p>
-            </div>
-            {estimatePath && (
-              <a
-                href={estimatePath}
-                onClick={() => trackCtaClick(estimatePath)}
-                data-glass-accent=""
-                data-glass-size="primary"
-                className="inline-flex h-12 items-center justify-center rounded-[10px] bg-white px-5 text-sm font-semibold text-waves-blue-deeper hover:bg-surface-hover"
-              >
-                <FileText size={16} strokeWidth={1.75} className="mr-2" />
-                View Estimate
-              </a>
-            )}
-          </div>
-        </section>
 
       </div>
     </div>

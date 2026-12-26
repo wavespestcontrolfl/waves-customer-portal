@@ -29,7 +29,6 @@ const SURFACE = {
   calloutBg: '#FDF6EC',
   // Glass gold, not the old marketing #FFD700 — border colors aren't
   // repainted by the glass theme CSS, so the literal must be spec-correct.
-  calloutBorder: '#F0A500',
   detailBg: '#F9F8F5',
 };
 
@@ -176,7 +175,7 @@ function BlockRenderer({ blocks }) {
                 display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
                 padding: `${SP.xxs}px 0`, borderBottom: j < block.rows.length - 1 ? `1px solid ${SURFACE.border}` : 'none',
               }}>
-                <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                <span style={{ fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted }}>
                   {renderInlineLinks(row.label, `dr${i}-${j}-l`)}
                 </span>
                 <span style={{ fontSize: FS.body, color: SURFACE.text, fontWeight: FW.medium, textAlign: 'right', maxWidth: '60%' }}>
@@ -189,9 +188,8 @@ function BlockRenderer({ blocks }) {
       case 'callout':
         return (
           <div key={i} style={{
-            borderLeft: `4px solid ${SURFACE.calloutBorder}`,
             background: SURFACE.calloutBg,
-            borderRadius: `0 ${RADIUS.input}px ${RADIUS.input}px 0`,
+            borderRadius: RADIUS.input,
             padding: `${SP.md}px ${SP.lg}px`,
             margin: `${SP.lg}px 0`,
             fontSize: FS.body, lineHeight: LH.body, color: SURFACE.body,
@@ -209,7 +207,7 @@ function BlockRenderer({ blocks }) {
 // visits of THIS guide's service family — the dates the prep work builds
 // toward. Distinct glass band above the content blocks; renders nothing when
 // the payload carries no family visits.
-function UpcomingVisitsBand({ visits, typeLabel }) {
+function UpcomingVisitsBand({ visits }) {
   if (!Array.isArray(visits) || !visits.length) return null;
   return (
     <div
@@ -224,9 +222,9 @@ function UpcomingVisitsBand({ visits, typeLabel }) {
     >
       <div style={{
         fontSize: FS.body, fontWeight: FW.medium, color: SURFACE.muted,
-        textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: SP.sm,
+        marginBottom: SP.sm,
       }}>
-        {visits.length > 1 ? `Your upcoming ${typeLabel} visits` : `Your upcoming ${typeLabel} visit`}
+        {visits.length > 1 ? 'Your upcoming visits' : 'Your upcoming visit'}
       </div>
       <div style={{ display: 'grid', gap: SP.sm }}>
         {visits.map((visit, i) => (
@@ -350,9 +348,6 @@ export default function PrepGuidePage() {
               padding: '28px 24px 32px',
             }}
           >
-            <div data-gt="eyebrow" style={{ fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: SURFACE.muted, marginBottom: SP.xs }}>
-              Prep guide{data.projectTypeLabel ? ` · ${data.projectTypeLabel}` : ''}
-            </div>
             <h1 className="waves-print-h2" style={{
               fontFamily: DOC_FONT_SERIF, fontSize: FS.h2, fontWeight: FW.bold,
               color: SURFACE.text, margin: `0 0 ${SP.xxs}px`, lineHeight: LH.heading,
@@ -383,7 +378,7 @@ export default function PrepGuidePage() {
               ) : <div style={{ marginBottom: SP.lg }} />;
             })()}
 
-            <UpcomingVisitsBand visits={data.upcomingVisits} typeLabel={data.projectTypeLabel} />
+            <UpcomingVisitsBand visits={data.upcomingVisits} />
 
             <BlockRenderer blocks={data.blocks} />
 
