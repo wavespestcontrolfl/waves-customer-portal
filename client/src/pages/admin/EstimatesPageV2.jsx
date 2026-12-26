@@ -173,6 +173,8 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
+  // Only a sent or viewed estimate can be open, and that chart shows no pricing risk.
+  if (filter === "open") return ["sentOnly=1", "status=viewed"].map((which) => `/admin/estimates?${which}&limit=all`);
   // limit=all → server-side ESTIMATE_LIST_LIMIT cap. Leads
   // counts every open estimate from this list, so a numeric page-size here would
   // silently undercount once the table outgrows it.
@@ -216,11 +218,8 @@ async function fetchEstimateAnalyticsRows() {
   };
 }
 
-// The rows the Open chart on the Dashboard tab counts, every sent or viewed estimate that is not archived: nothing else can be in it.
-async function fetchOpenEstimateRows() {
-  const reads = await Promise.all(["sentOnly=1", "status=viewed"].map((which) => adminFetch(`/admin/estimates?${which}&limit=all`)));
-  return { rows: mergeEstimateRows(...reads.map((d) => d.estimates)), truncated: reads.some((d) => d.truncated) };
-}
+// The rows the Open chart on the Dashboard tab counts.
+const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
