@@ -5,7 +5,7 @@
  * visit of the same customer.
  */
 const {
-  SET_TEXT_KINDS, isSetTextKind, setTextOptions, renderSetText, setTextClaimKey, openSetTextVisit, setTextReply,
+  SET_TEXT_KINDS, isSetTextKind, setTextOptions, renderSetText, setTextClaimKey, openSetTextVisit, setTextReply, setTextReplyForOnSite,
   _test: { greeting },
 } = require('../services/tech-set-texts');
 const { countSegments } = require('../services/messaging/segment-counter');
@@ -25,7 +25,7 @@ function fakeConn(rows = {}) {
     const q = { table, ops: [] };
     calls.push(q);
     const chain = {};
-    for (const op of ['where', 'whereNotNull', 'whereRaw', 'orderBy', 'select']) {
+    for (const op of ['where', 'whereNotNull', 'whereIn', 'whereBetween', 'whereRaw', 'orderBy', 'select']) {
       chain[op] = jest.fn((...args) => { q.ops.push([op, ...args]); return op === 'select' ? Promise.resolve(rows[table] || []) : chain; });
     }
     chain.first = jest.fn(async (...cols) => { q.ops.push(['first', ...cols]); return (rows[table] || [])[0] || undefined; });
@@ -179,11 +179,37 @@ describe('setTextReply', () => {
   test('metadata stored as a JSON string still matches; a long answer is cut to a preview', async () => {
     const conn = fakeConn({
       messaging_audit_log: [send({ metadata: JSON.stringify({ set_text_kind: 'garage_access', scheduled_service_id: VISIT, fromNumber: LINE }) })],
-      sms_log: [{ message_body: 'x'.repeat(500), created_at: new Date('2026-11-02T15:10:00Z'), metadata: null }],
+      sms_log: [{ message_body: 'the gate is open '.repeat(40), created_at: new Date('2026-11-02T15:10:00Z'), metadata: null }],
     });
     const out = await setTextReply(conn, args);
     expect(out.setText.label).toBe('Need garage access');
     expect(out.reply.body).toHaveLength(320);
     expect(out.reply.mediaCount).toBe(0);
+  });
+});
+
+describe('a reply with card, bank or sign-in details stays with the office', () => {
+  const { HIDDEN_NOTE } = require('../services/tech-visit-texts');
+  const at = (time) => new Date(`2026-11-02T${time}:00Z`);
+  const inbound = (body, time = '15:04') => ({ message_body: body, created_at: at(time), from_phone: PHONE, twilio_sid: `SM-${body}-${time}` });
+  const onSite = send({ customer_id: null, metadata: { set_text_kind: 'gate_locked', scheduled_service_id: VISIT, fromNumber: LINE, contact_target: 'onsite' } });
+  const lookups = [
+    ['the customer', (texts, extra) => setTextReply(fakeConn({ messaging_audit_log: [send()], sms_log: texts }), { customerId: 'c1', customerPhone: PHONE, lineNumber: LINE, visitIds: [VISIT], now: NOW, ...extra })],
+    ['the on-site contact', (texts, extra) => setTextReplyForOnSite(fakeConn({ messaging_audit_log: [onSite], sms_log: texts }), { onsitePhone: PHONE, lineNumber: LINE, visitIds: [VISIT], now: NOW, ...extra })],
+  ];
+
+  describe.each(lookups)('from %s', (_who, reply) => {
+    test.each([['card is 4111 1111 1111 1111 cvv 123'], ['my login code is 123456'], [`${'the gate is open '.repeat(20)}card is 4111 1111 1111 1111`]])('%s', async (body) => {
+      expect((await reply([inbound(body)])).reply.body).toBe(HIDDEN_NOTE);
+      expect((await reply([inbound(body)], { role: 'technician' })).reply.body).toBe(HIDDEN_NOTE);
+      expect((await reply([inbound(body)], { role: 'admin' })).reply.body).toBe(body.slice(0, 320));
+    });
+
+    test('a number sent in pieces, read hours later', async () => {
+      const pieces = [inbound('1111 1111', '15:06'), inbound('4111 1111', '15:05')];
+      expect((await reply(pieces)).reply.body).toBe(HIDDEN_NOTE);
+      // One gate code on its own is an answer.
+      expect((await reply([inbound('4111', '15:06')])).reply.body).toBe('4111');
+    });
   });
 });

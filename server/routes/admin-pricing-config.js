@@ -933,9 +933,8 @@ async function ensureTable() {
   }
 }
 
-// Settings rows no pricer reads (owner 2026-11-26, "fix all seven"). The row stays in the table (no data is
-// dropped), it is just not offered for editing: db-bridge has no mapping for onetime_german_roach, and the
-// German roach price comes from the SPECIALTY.germanRoach tiers and the pest roach modifiers instead.
+// Settings rows no pricer reads (owner 2026-11-26, "fix all seven"), never offered for editing. Migration
+// 20261226200000 removes the onetime_german_roach row; the key stays here so a rollback does not list it.
 // The rodent trapping size, lot and pressure bands and ceiling are already gone from the seed list and from
 // the row (migration 20260826000001), and the loader for them was removed with this change.
 const DEAD_SETTINGS_KEYS = Object.freeze(['onetime_german_roach']);

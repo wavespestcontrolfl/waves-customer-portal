@@ -2425,7 +2425,6 @@ export function calculateEstimate(inputs) {
     foamRecurringPoints: _foamRecurringPoints,
     foamRecurringFreq,
     roachType,
-    roachSeverity,
     // Service selections (booleans)
     svcLawn,
     svcPest,
@@ -3735,75 +3734,32 @@ export function calculateEstimate(inputs) {
         });
       }
     } else {
-      // Severity-based, all-in flat pricing — footprint no longer factors in and
-      // there is no separate setup charge. Mirrors server priceGermanRoach.
-      const GERMAN_ROACH_TIERS = {
-        light: { price: 350, visits: 2 },
-        moderate: { price: 450, visits: 3 },
-        heavy: { price: 550, visits: 4 },
-      };
-      const sevAlias = {
-        light: 'light', low: 'light',
-        moderate: 'moderate', medium: 'moderate',
-        heavy: 'heavy', high: 'heavy', severe: 'heavy',
-      };
-      const rawSev = String(roachSeverity || '').trim().toLowerCase();
-      const tierKey = GERMAN_ROACH_TIERS[sevAlias[rawSev]] ? sevAlias[rawSev] : null;
+      // One all-in price for every new home quote. Mirrors server priceGermanRoach.
+      const price = 350;
+      const visits = 2;
       const bothSelected = R.pestRoachMod === 'GERMAN';
       const bothWarning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
       if (bothSelected) {
         addManualReviewReason('german_roach_initial_and_cleanout_both_selected');
         addRoutingWarning(bothWarning);
       }
-      if (!tierKey) {
-        const missingWarning = 'German roach infestation severity is required before quoting a price.';
-        addManualReviewReason('german_roach_severity_required');
-        addRoutingWarning(missingWarning);
-        specItems.push({
-          service: 'german_roach',
-          name: 'German Roach Cleanout Service — Severity Required',
-          price: null,
-          det: 'Gel+IGR+monitoring',
-          source: 'german_roach_cleanout_selected',
-          pricingModel: 'german_roach_severity_tier_cleanout',
-          severity: null,
-          visits: null,
-          setupCharge: 0,
-          total: null,
-          noRecurringDiscount: true,
-          quoteRequired: true,
-          requiresCustomQuote: true,
-          customQuoteReason: 'german_roach_severity_required',
-          reason: 'Select German roach infestation severity (light, moderate, or heavy) to price this cleanout.',
-          requiresManualReview: true,
-          manualReviewReasons: bothSelected
-            ? ['german_roach_initial_and_cleanout_both_selected', 'german_roach_severity_required']
-            : ['german_roach_severity_required'],
-          warnings: bothSelected ? [bothWarning, missingWarning] : [missingWarning],
-        });
-      } else {
-        const tier = GERMAN_ROACH_TIERS[tierKey];
-        const price = tier.price;
-        const visits = tier.visits;
-        specItems.push({
-          service: 'german_roach',
-          name: `German Roach Cleanout Service — ${visits} Visit Program`,
-          price,
-          det: 'Gel+IGR+monitoring',
-          source: 'german_roach_cleanout_selected',
-          pricingModel: 'german_roach_severity_tier_cleanout',
-          severity: tierKey,
-          visits,
-          setupCharge: 0,
-          total: price,
-          noRecurringDiscount: true,
-          requiresManualReview: bothSelected,
-          manualReviewReasons: bothSelected
-            ? ['german_roach_initial_and_cleanout_both_selected']
-            : [],
-          warnings: bothSelected ? [bothWarning] : [],
-        });
-      }
+      specItems.push({
+        service: 'german_roach',
+        name: `German Roach Cleanout Service — ${visits} Visit Program`,
+        price,
+        det: 'Gel+IGR+monitoring',
+        source: 'german_roach_cleanout_selected',
+        pricingModel: 'german_roach_flat_cleanout',
+        visits,
+        setupCharge: 0,
+        total: price,
+        noRecurringDiscount: true,
+        requiresManualReview: bothSelected,
+        manualReviewReasons: bothSelected
+          ? ['german_roach_initial_and_cleanout_both_selected']
+          : [],
+        warnings: bothSelected ? [bothWarning] : [],
+      });
     }
   }
 

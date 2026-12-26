@@ -34,7 +34,7 @@ const { createScheduledService } = require('../services/booking/create-scheduled
 const { placeMovedVisit } = require('../services/scheduling/arrival-route');
 const logger = require('../services/logger');
 const {
-  ensurePackageFollowUpVisit, packageFollowUpDate, isPackageFollowUpServiceKey,
+  ensurePackageFollowUpVisit, bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink, packageFollowUpDate, isPackageFollowUpServiceKey,
   PACKAGE_FOLLOWUP_SOURCE_ACTION, PACKAGE_FOLLOWUP_SERVICE_KEYS,
 } = require('../services/package-followup-booking');
 
@@ -56,7 +56,7 @@ const PRIMARY = {
 // Table-routed fake transaction: services (catalog lookups by id / key),
 // scheduled_services (live-child lookup + columnInfo). trx.transaction runs
 // the savepoint body on the same fake.
-function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS } = {}) {
+function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, columnInfo = COLS, estimateData = null, otherVisits = [] } = {}) {
   const log = { lookups: [] };
   const trx = (table) => {
     let whereArg = null; let notIn = null; let keyIn = null; let nameEq = null;
@@ -65,16 +65,19 @@ function fakeTrx({ catalog = [ROACH, FLEA, BEDBUG, PEST], existingChild = null, 
       whereIn: (col, vals) => { keyIn = vals; return chain; },
       whereRaw: (sql, bindings) => { if (/lower\(trim\(name\)\)/.test(sql)) [nameEq] = bindings; return chain; },
       whereNotIn: (col, vals) => { notIn = { col, vals }; return chain; },
+      whereNot: () => chain,
       first: async () => {
         log.lookups.push({ table, where: whereArg, notIn });
         if (table === 'services') return catalog.find((r) => r.id === whereArg.id) || null;
         if (table === 'scheduled_services') return existingChild;
+        if (table === 'estimates') return { estimate_data: estimateData };
         return null;
       },
       select: async () => {
         log.lookups.push({ table, where: whereArg });
         if (table === 'services' && keyIn) return catalog.filter((r) => keyIn.includes(r.service_key) && r.name.trim().toLowerCase() === nameEq);
         if (table === 'services') return catalog.filter((r) => r.service_key === whereArg.service_key);
+        if (table === 'scheduled_services') return otherVisits;
         return [];
       },
       columnInfo: async () => columnInfo,
@@ -101,9 +104,9 @@ afterAll(() => {
 });
 
 describe('scope + date math', () => {
-  test('owner scope is cockroach, flea and bed bug — the two-treatment package set', () => {
-    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS]).toEqual(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach']);
+  test('owner scope is exactly the two-treatment package set; a German roach cleanout is never one by its key alone', () => {
     expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS].sort()).toEqual([...require('../services/typed-followup-obligation').TWO_TREATMENT_PACKAGE_KEYS].sort());
+    expect(isPackageFollowUpServiceKey('german_roach')).toBe(false);
     expect(isPackageFollowUpServiceKey('pest_general_quarterly')).toBe(false);
     expect(isPackageFollowUpServiceKey(undefined)).toBe(false);
   });
@@ -232,6 +235,85 @@ describe('ensurePackageFollowUpVisit', () => {
     // workDays and `hours` (GATE_TECH_SHIFT_HOURS): visit 2 uses the calibrated 30m follow-up block (09:00 to 09:30).
     expect(assertAssignableTechnician).toHaveBeenCalledWith('tech-1', { conn: trx, date: '2026-10-19', workDays: true, hours: { startMin: 540, endMin: 570 } });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  describe('a German roach cleanout', () => {
+    const GERMAN = { id: 'svc-german', service_key: 'german_roach', name: 'German Roach Cleanout Service', category: 'pest_control', follow_up_interval_days: null, default_duration_minutes: 45 };
+    const german = { ...PRIMARY, service_id: 'svc-german', service_type: GERMAN.name, estimated_price: 350, source_estimate_id: 'est-1' };
+    const quoted = (visits, opts) => fakeTrx({ catalog: [GERMAN], estimateData: { result: { oneTime: { specItems: [{ service: 'german_roach', price: 350, visits }] } } }, ...opts }).trx;
+
+    test('sold as two visits on its estimate books one $0 visit 2, once', async () => {
+      await ensurePackageFollowUpVisit({ trx: quoted(2), primary: german, cols: COLS });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
+        scheduled_date: '2026-10-19', service_key_snapshot: 'german_roach', estimated_price: 0, followup_included: true,
+        followup_source_service_id: 'visit-1', create_invoice_on_complete: false,
+      });
+      await ensurePackageFollowUpVisit({ trx: quoted(2, { existingChild: { id: 'child-1', status: 'confirmed' } }), primary: german, cols: COLS });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+    });
+
+    test('an older 3-visit quote, or a visit with no quote, books none', async () => {
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(3), primary: german, cols: COLS })).toBeNull();
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
+      expect(createScheduledService).not.toHaveBeenCalled();
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
+    });
+
+    test('a visit linked to its estimate only after it was booked is asked again, and never beside a visit 2 booked by hand', async () => {
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
+      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2), primary: german });
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      const home = { ...german, property_id: 'home-1', service_address_line1: '1 Sample St' };
+      for (const byHand of [{ property_id: 'home-1' }, { property_id: null, service_address_line1: '1 sample st ' }, {}]) {
+        raiseAdminAlert.mockClear();
+        await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: [byHand] }), primary: home });
+        expect(raiseAdminAlert).toHaveBeenCalledTimes(1); // the office checks the one it finds
+      }
+      await bookCleanoutFollowUpOnEstimateLink({ trx: fakeTrx().trx, primary: PRIMARY }); // another package: got its own with visit 1
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      const elsewhere = [{ property_id: 'home-2', service_address_line1: '1 Sample St' }, { property_id: null, service_address_line1: '2 Sample St' }];
+      await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: elsewhere }), primary: home });
+      expect(createScheduledService).toHaveBeenCalledTimes(2);
+    });
+
+    test('a check that fails books nothing and asks the office', async () => {
+      const trx = quoted(2);
+      const broken = Object.assign((table) => {
+        const chain = trx(table);
+        return table === 'scheduled_services' ? { ...chain, where: () => { throw new Error('db down'); } } : chain;
+      }, { transaction: async (fn) => fn(broken) });
+      expect(await bookCleanoutFollowUpOnEstimateLink({ trx: broken, primary: german })).toBeNull();
+      expect(createScheduledService).not.toHaveBeenCalled();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    });
+
+    test('the late link reads visit 1 under a lock, and every late link asks', async () => {
+      const forUpdate = jest.fn(() => ({ first: async () => german }));
+      const trx = quoted(2);
+      const locked = Object.assign((table) => {
+        const chain = trx(table);
+        return table === 'scheduled_services' ? { ...chain, where: (arg) => (arg.id === german.id ? { forUpdate } : chain.where(arg)) } : chain;
+      }, { transaction: async (fn) => fn(locked) });
+      await bookFollowUpAfterEstimateLink(locked, german.id);
+      expect(forUpdate).toHaveBeenCalledTimes(1);
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      expect(await bookFollowUpAfterEstimateLink({ transaction: async () => { throw new Error('db down'); } }, german.id)).toBeNull();
+      const route = (name) => require('fs').readFileSync(require.resolve(`../routes/${name}`), 'utf8');
+      expect(route('admin-schedule')).toMatch(/onlyServiceIds: createdAppointments\.map\(\(a\) => a\.id\),\s+\}\);\s+await require\('\.\.\/services\/package-followup-booking'\)\.bookFollowUpAfterEstimateLink\(db, svc\.id\);/);
+      expect(route('estimate-public')).toContain('bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } })');
+    });
+
+    test('a visit 2 that fails to book tells the office; the other packages keep their closeout reminder', async () => {
+      createScheduledService.mockRejectedValue(new Error('insert failed'));
+      expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: german, cols: COLS })).toBeNull();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+      expect(raiseAdminAlert).toHaveBeenCalledWith('schedule_conflict', expect.objectContaining({
+        severity: 'needs-you', subject: { type: 'visit', id: 'visit-1' }, doneWhen: 'visit_booked',
+      }), expect.objectContaining({ dedupeKey: 'package_followup_unbooked:visit-1' }));
+      expect(await ensurePackageFollowUpVisit({ trx: fakeTrx().trx, primary: PRIMARY, cols: COLS })).toBeNull();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    });
   });
 
   // The block is the calibrated follow-up duration on visit 2 (30m for cockroach/flea/bed bug, 20m for vehicle roach).

@@ -94,6 +94,23 @@ function bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam 
   return serviceParam ? 'steps' : 'visits';
 }
 
+// Signing in from a link that names a service leads to booking it; a bare entry
+// leads to the customer's own visits, so the title says which one comes next.
+function SignInIntro({ booking }) {
+  return (
+    <>
+      <h1 style={{ fontSize: 22, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8, marginTop: 0, letterSpacing: '-0.5px' }}>
+        {booking ? 'Book your next visit' : 'Your visits'}
+      </h1>
+      <p style={{ fontSize: 16, color: COLORS.slate600, marginBottom: 20, lineHeight: 1.5 }}>
+        {booking
+          ? 'Online self-scheduling is for current Waves customers. Verify your mobile number and we’ll pull up your account — it takes one text.'
+          : 'Enter your mobile number and we’ll text you a sign-in code.'}
+      </p>
+    </>
+  );
+}
+
 function SavedAddressNotice({ active, address }) {
   if (!active || !address?.line1) return null;
   return (
@@ -1166,13 +1183,7 @@ export default function PublicBookingPage() {
         {/* Customers-only verification gate (GATE_BOOKING_CUSTOMERS_ONLY) */}
         {view === 'verify' && (
           <div data-booking-motion="" style={{ animation: 'slideUp 0.4s ease-out' }}>
-            <h1 style={{ fontSize: 22, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8, marginTop: 0, letterSpacing: '-0.5px' }}>
-              Book your next visit
-            </h1>
-            <p style={{ fontSize: 16, color: COLORS.slate600, marginBottom: 20, lineHeight: 1.5 }}>
-              Online self-scheduling is for current Waves customers. Verify your
-              mobile number and we&rsquo;ll pull up your account — it takes one text.
-            </p>
+            <SignInIntro booking={!!serviceParam} />
 
             {gateStep === 'phone' ? (
               <>

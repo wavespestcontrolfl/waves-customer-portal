@@ -2347,15 +2347,17 @@ const SPECIALTY = {
     defaultCadence: 'quarterly',
   },
   germanRoach: {
-    // Severity-based, all-in flat pricing. The tier price is the full customer
-    // total — there is no separate setup charge, and footprint/square-footage is
-    // no longer a factor (German roach cost is driven by infestation severity /
-    // number of return trips to break the breeding cycle, not home size).
-    defaultSeverity: 'light',
-    tiers: {
-      light: { price: r(350), visits: 2 },
-      moderate: { price: r(450), visits: 3 },
-      heavy: { price: r(550), visits: 4 },
+    // Every new home quote is one all-in price (owner 2026-12-26): no severity,
+    // no setup charge, no footprint factor. Restaurants price separately
+    // (priceCommercialGermanRoach).
+    price: r(350),
+    visits: 2,
+    // Retired severity levels, read only for quotes saved before 2026-12-26
+    // (estimate-german-roach-replay.js). Never prices a new quote.
+    legacyTiers: {
+      light: { price: 350, visits: 2 },
+      moderate: { price: 450, visits: 3 },
+      heavy: { price: 550, visits: 4 },
     },
   },
   bedBug: {
@@ -2847,7 +2849,7 @@ const WAVEGUARD = {
     // and the recurring-customer one-time perk. Staff-entered checkout
     // discounts are a separate application-discount policy.
     rodent_trap_check_additional: true,
-    // Active German Roach Cleanout is a 3-visit specialty/cost-recovery line,
+    // Active German Roach Cleanout is a multi-visit specialty/cost-recovery line,
     // not a recurring-service benefit or one-time perk candidate.
     german_roach: true,
     // Vehicle German roach rows (owner 2026-10-06, migration

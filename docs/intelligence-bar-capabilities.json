@@ -14,6 +14,30 @@
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
     {
+      "id": "33a1a1696bc70d7a5d680dc1",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CancelVisitDialog.jsx",
+        "line": 71,
+        "handler": "sendCancel"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/dispatch/:param/status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "DvumpRAGL6XvEdB62WKY5wpsU46OCRV8TcA2_y3WE60",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.cancel-scope.test.jsx",
+        "client/src/components/schedule/ScheduleCustomerSidebar.test.jsx"
+      ],
+      "exception": {
+        "review": "One cancel window (owner 2026-12-26): the same PUT /admin/dispatch/:id/status cancel the visit panel, phone sheet and Edit appointment each sent before, with the same scope, text and fee-waiver fields.",
+        "reason": "A person picks the visits, the customer text and the late-cancel fee on the screen. The bar cancels visits only through its own confirmed schedule tools and claims no use of this request."
+      }
+    },
+    {
       "id": "3beb371e6d36a93884f3fc76",
       "module": "VoiceWaiting.jsx",
       "ui": {

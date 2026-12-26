@@ -28,7 +28,7 @@ export const STATIC_BOOKING_LINKS = [
     key: "member_book",
     name: "Member self-booking (all services)",
     url: "portal.wavespestcontrol.com/book",
-    clause: "Pick a date and time for your visit here",
+    clause: "See or reschedule your visits here",
     keywords: "book booking schedule member existing customer waveguard self-book visit",
   },
   {

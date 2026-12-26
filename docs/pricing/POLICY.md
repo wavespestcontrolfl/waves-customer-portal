@@ -331,7 +331,7 @@ first-visit line.
   is excluded from recurring-customer one-time percentage discounts.
 - Standalone regular roach uses the higher standalone native-roach scale.
 - Standalone German roach is the separate German Roach Cleanout program,
-  priced by infestation severity (see German Roach Cleanout below).
+  one price for homes (see German Roach Cleanout below).
 
 **Brackets.**
 - Recurring native roach initial: `$119` under 1,500 sqft, `$139` from
@@ -341,17 +341,17 @@ first-visit line.
 - Standalone regular roach: `$202.50` under 1,500 sqft, `$239` from
   1,500-2,500 sqft, `$289` over 2,500 sqft.
 
-**German Roach Cleanout (`german_roach`).** Severity-based, all-in flat
-pricing — footprint/square-footage is not a factor and there is no separate
-setup charge (the tier price is the full customer total). Severity drives both
-price and the number of return visits needed to break the breeding cycle:
-- Light: `$350`, 2 visits.
-- Medium (`moderate`): `$450`, 3 visits.
-- Heavy: `$550`, 4 visits.
+**German Roach Cleanout (`german_roach`).** Every new home quote is one all-in
+price, `$350` for 2 visits (owner 2026-12-26). How bad the infestation is, the
+home's size and setup never change it, and visit 2 is included at `$0`.
+- A quote saved before that date keeps the price and visits it was sold with
+  (`$350`/2, `$450`/3 or `$550`/4) when it is opened, re-saved or accepted
+  (`estimate-german-roach-replay.js`).
+- Restaurants and other commercial kitchens price separately
+  (`priceCommercialGermanRoach`).
 
-Severity `severe` collapses into the Heavy tier; a missing/invalid severity
-defaults to Light. Like the initial knockdown fees, the cleanout is excluded
-from percentage discounts (`noRecurringDiscount`).
+Like the initial knockdown fees, the cleanout is excluded from percentage
+discounts (`noRecurringDiscount`).
 
 **Rationale.** Roach work is a heavier first visit, not a clean recurring
 percentage premium. A fixed initial fee recovers the product and labor cost

@@ -139,10 +139,9 @@ describe('what must be answered before a price', () => {
     expect(openQuestion(palms, { palmCount: '4' }, new Set())).toBeNull();
     expect(openQuestion(palms, { palmCount: '' }, new Set()).field).toBe('palmTreatmentCount');
   });
-  it('asks how bad it is only for German roaches', () => {
+  it('asks which roach, and nothing more for German roaches', () => {
     const roach = serviceByKey('svcRoach');
-    const answered = new Set(['svcRoach.roachType']);
-    expect(openQuestion(roach, { roachType: 'GERMAN', germanRoachSeverity: '' }, answered).field).toBe('germanRoachSeverity');
-    expect(openQuestion(roach, { roachType: 'REGULAR', germanRoachSeverity: '' }, answered)).toBeNull();
+    expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set()).field).toBe('roachType');
+    expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set(['svcRoach.roachType']))).toBeNull();
   });
 });

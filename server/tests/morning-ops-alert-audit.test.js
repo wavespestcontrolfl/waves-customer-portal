@@ -211,7 +211,7 @@ test('a number that differs from its second record shows on a quiet day, and the
   const compose = (checks) => composeMorningOpsAuditEmail({ checks, isFriday: false, priorState: { seenKeys: [] }, autoDispatchNote: 'x', nowDate: NOW });
   const off = compose([number(true, 'Stock: 1 differs.'), number(false, 'Fine.')]);
   expect(off.subject).toMatch(/^FIX 1/);
-  expect(off.text).toContain('DO THE NUMBERS AGREE:\n- Stock: 1 differs.\n- 1 of 11 numbers agree');
+  expect(off.text).toContain('DO THE NUMBERS AGREE:\n- Stock: 1 differs.\n- 1 of 19 numbers agree');
   expect(compose([number(false, 'Fine.')]).subject).toMatch(/^OK/);
 });
 
