@@ -182,7 +182,7 @@ export default function StopDocuments({ product, D }) {
   ].filter((document) => document.url);
   if (!documents.length) return null;
   return <div style={{ display: 'flex', gap: 8 }}>
-    {documents.map((document) => <button key={document.type} type="button" onClick={() => setOpen(document)} style={{ ...D.action, flex: 1 }}>{document.button}</button>)}
+    {documents.map((document) => <button key={document.type} type="button" onClick={() => setOpen(document)} style={{ ...D.action, minWidth: 88 }}>{document.button}</button>)}
     {open && <DocumentSheet product={product} type={open.type} url={open.url} title={`${product.name}: ${open.button.toLowerCase()}`} onClose={() => setOpen(null)} D={D} />}
   </div>;
 }

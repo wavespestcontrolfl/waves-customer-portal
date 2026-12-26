@@ -7012,10 +7012,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // `aside` sits beside the header button, not inside it (a control cannot nest in a button).
 // `summary` stays on screen under the header, open or closed.
 function CardCorner({ right, children }) {
-  return <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0, maxWidth: "60%", boxSizing: "border-box", padding: "12px 14px 12px 0", fontSize: 16, textAlign: "right" }}>{right}{children}</div>;
+  return <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10, flexShrink: 0, maxWidth: "60%", boxSizing: "border-box", padding: "8px 14px 8px 0", fontSize: 16, textAlign: "right" }}>{right}{children}</div>;
 }
 
-// `corner`: a control for the open card's top right corner, under `right`.
+// `corner`: a control for the open card's top right corner, beside `right`.
 function JobCardCollapsible({ title, right = null, corner = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
   const [open, setOpen] = useState(defaultOpen);
   const cornered = open && corner;
@@ -7112,13 +7112,15 @@ const sprayIssue = (p, sprayCheck) => p.verdict !== "ok" && !(p.forecastGap && s
 const noForecastLine = (sprayCheck) => (sprayCheck.coordsSource === "none" ? "No map pin for this address, so no forecast." : "No forecast right now.");
 
 // Shown only with an issue: `products` are the ones that have one. Each problem is said once in red words, after the
-// products it is about (No clutter, owner 2026-12-26); a missing forecast is one line, not one per product. No separate
-// forecast line: each problem gives its own reading and hour.
+// products it is about, with what to do, and not again on the product (No clutter, owner 2026-12-26). A missing forecast is
+// one line, not one per product. No separate forecast line: each problem gives its own reading and hour.
 function JobCardSprayCheck({ sprayCheck, products, D }) {
   const problems = new Map();
   for (const p of products) {
     if (p.forecastGap || !p.verdictReason) continue;
-    problems.set(p.verdictReason, [...(problems.get(p.verdictReason) || []), jobCardProductTitle(p)]);
+    const key = `${p.verdictReason}|${p.verdictAction}`;
+    const known = problems.get(key) || { names: [], reason: p.verdictReason, action: p.verdictAction };
+    problems.set(key, { ...known, names: [...known.names, jobCardProductTitle(p)] });
   }
   return (
     <JobCardCollapsible title="Spray check" defaultOpen D={D}>
@@ -7128,10 +7130,12 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
           <div data-testid="job-card-heat-safety" style={{ color: D.red, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
         {products.some((p) => p.forecastGap) && <div style={{ color: D.red }}>{noForecastLine(sprayCheck)}</div>}
-        {[...problems].map(([reason, names]) => (
-          <div key={reason}>
-            <div>{names.join(", ")}</div>
-            <div style={{ color: D.red }}>{reason}</div>
+        {[...problems].map(([key, { names, reason, action }]) => (
+          <div key={key}>
+            <div style={{ fontWeight: 500 }}>{names.join(", ")}</div>
+            {/* One sentence to a line. */}
+            <div style={{ color: D.red, whiteSpace: "pre-line" }}>{reason.replace(/\. /g, ".\n")}</div>
+            {action && <div>{action}</div>}
           </div>
         ))}
       </div>
@@ -7154,7 +7158,7 @@ function stockLine(p) {
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-const ORDER_WORDS = { idle: "Add to order list", confirm: "Tap again to add", sending: "Adding…", done: "On the order list" };
+const ORDER_WORDS = { idle: "Order", confirm: "Tap again", sending: "Adding…", done: "On the list" };
 
 // `corner`: in a card's top right corner, so the pack and price wait for the first tap.
 export function JobCardOrderButton({ productId, name, order, serviceId, corner = false, D }) {
@@ -7341,8 +7345,7 @@ function ProductSheetBody({ right, corner, aside, summary, children }) {
 
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
 // `Frame`: a card in the list, or a product's own sheet, which already names it.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
-  const weatherIssue = sprayIssue(p, sprayCheck);
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, Frame }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row needs: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const need = p.tankNeed ? `One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
@@ -7368,10 +7371,6 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
-        {weatherIssue && p.verdictReason && (
-          <div style={{ color: D.red }}>{p.verdictReason}</div>
-        )}
-        {p.verdictAction && <div>{p.verdictAction}</div>}
         <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
@@ -7755,7 +7754,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
   const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
   const productCard = (p, Frame = JobCardCollapsible) => (
-    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
+    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
   return (
     <div>

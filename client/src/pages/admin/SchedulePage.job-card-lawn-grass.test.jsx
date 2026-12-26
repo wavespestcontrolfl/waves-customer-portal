@@ -119,8 +119,8 @@ describe("company stock on a product row", () => {
     fireEvent.click(row("fine"));
     expect(screen.queryByText(/On hand/)).toBeNull();
     // Open, the order button joins the stock in the top right corner.
-    expect(screen.getAllByRole("button", { name: "Add to order list" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Order" })).toHaveLength(3);
     fireEvent.click(row("uncounted"));
-    expect(screen.getAllByRole("button", { name: "Add to order list" })).toHaveLength(4);
+    expect(screen.getAllByRole("button", { name: "Order" })).toHaveLength(4);
   });
 });

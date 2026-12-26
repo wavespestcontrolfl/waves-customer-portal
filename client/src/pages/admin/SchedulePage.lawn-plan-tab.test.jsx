@@ -169,7 +169,7 @@ describe("a lawn stop's one screen", () => {
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
     expect(sheet.getByText("Wear gloves.")).toBeInTheDocument();
-    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Label: Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
+    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Label" })).toBeInTheDocument();
     fireEvent.click(sheet.getByLabelText("Use Certainty Turf Herbicide"));
     await waitFor(() => expect(lastCardIds()).toEqual(["cert"]));
@@ -413,15 +413,15 @@ describe("Use ticks on the one screen", () => {
     await mount();
     await screen.findByLabelText("Use Fixture optional");
     fireEvent.click(document.getElementById("job-card-product-opt"));
-    fireEvent.click(await screen.findByRole("button", { name: "Add to order list" }));
-    expect(screen.getByRole("button", { name: "Tap again to add" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Order" }));
+    expect(screen.getByRole("button", { name: "Tap again" })).toBeInTheDocument();
     hold = deferred();
     fireEvent.click(screen.getByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    expect(screen.queryByRole("button", { name: /Add to order list|Tap again to add/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Order$|Tap again/ })).toBeNull();
     await act(async () => { hold.release(); });
-    expect(await screen.findByRole("button", { name: "Add to order list" })).not.toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Tap again to add" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Order" })).not.toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Tap again" })).toBeNull();
   });
 
   it("a tick clears the Tank search's product and result, and the next search reads the same ticks", async () => {

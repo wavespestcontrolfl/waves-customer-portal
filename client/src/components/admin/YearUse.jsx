@@ -17,7 +17,7 @@ export function ProductFacts({ product: { yearUse, labelFacts = [] }, D }) {
     <>
       <YearUse yearUse={yearUse} red={D.red} muted={D.text} />
       {yearUse?.details.map((text) => <div key={text}>{text}</div>)}
-      {labelFacts.length > 0 && <div>Label: {labelFacts.join(" · ")}</div>}
+      {labelFacts.length > 0 && <div>{labelFacts.join(" · ")}</div>}
     </>
   );
 }

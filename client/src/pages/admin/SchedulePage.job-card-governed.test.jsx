@@ -119,13 +119,13 @@ describe("a weather warning on the job card", () => {
     products: [product], addons: [],
   };
 
-  it("says the reason once in the box, with no tag, and the action on the product", () => {
+  it("says the reason and what to do once, in the box, with no tag, and not again on the product", () => {
     render(<JobCardTab card={card} D={theme} />);
     for (const tag of ["Warning", "Caution", "Hold"]) expect(screen.queryByText(tag)).toBeNull();
     expect(screen.queryByText(/^Next 4 h/)).toBeNull();
     expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(1);
     fireEvent.click(document.getElementById("job-card-product-cel"));
-    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(2);
+    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(1);
     expect(screen.getByText("Skip it today and note why, or plan a re-treat.")).toBeInTheDocument();
   });
 });
