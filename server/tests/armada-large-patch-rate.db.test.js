@@ -1,0 +1,37 @@
+const URL = process.env.DATABASE_URL;
+const { up, NAME, WINDOWS, NEW } = require('../models/migrations/20261226190100_armada_large_patch_rate');
+const { calculatorUses } = require('../config/label-rate-steps');
+
+test('it is the owner\'s medium large patch rate', () => {
+  const patch = calculatorUses(NAME, []).find(({ site }) => site === 'large_patch');
+  expect(patch.defaultRate / 28.3495).toBeCloseTo(NEW.rate, 2);
+  expect(NEW.rate * 2).toBeLessThanOrEqual(NEW.year);
+});
+
+(URL ? describe : describe.skip)('Armada at the large patch rate', () => {
+  let knex;
+  beforeAll(() => { knex = require('knex')({ client: 'pg', connection: URL }); });
+  afterAll(() => knex.destroy());
+
+  test('moves the two fall rows and the catalog, leaves February, and adds the yearly warning once', async () => {
+    const trx = await knex.transaction();
+    try {
+      const { id } = await trx('products_catalog').where({ name: NAME }).first('id');
+      await trx('products_catalog').where({ id }).update({ default_rate_per_1000: 0.3, min_label_rate_per_1000: 0.2 });
+      await trx('lawn_protocol_products').where({ product_name: NAME }).update({ rate_per_1000: 0.3 });
+      await trx('product_limits').where({ product_id: id }).del();
+      await up(trx);
+      await up(trx);
+      const rows = await trx('lawn_protocol_products as p').join('lawn_protocol_windows as w', 'w.id', 'p.lawn_protocol_window_id')
+        .where('p.product_name', NAME).select('w.window_key', 'p.rate_per_1000', trx.raw("p.gates->>'frac' as frac"));
+      expect(rows.length).toBeGreaterThan(WINDOWS.length);
+      for (const row of rows) expect(row).toMatchObject({ rate_per_1000: WINDOWS.includes(row.window_key) ? '1.3500' : '0.3000', frac: '3+11' });
+      const catalog = await trx('products_catalog').where({ id }).first('default_rate_per_1000', 'min_label_rate_per_1000');
+      expect(catalog).toEqual({ default_rate_per_1000: '1.3500', min_label_rate_per_1000: '0.6000' });
+      expect(await trx('product_limits').where({ product_id: id }).select('limit_value', 'limit_unit', 'severity')).toEqual([{ limit_value: '3.3000', limit_unit: 'oz/1000sf/year', severity: 'warning' }]);
+      await trx('products_catalog').where({ id }).update({ default_rate_per_1000: 1.2 });
+      await up(trx);
+      expect((await trx('products_catalog').where({ id }).first('default_rate_per_1000')).default_rate_per_1000).toBe('1.2000');
+    } finally { await trx.rollback(); }
+  });
+});

@@ -162,9 +162,9 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 75% PolyPlus fert ($8.68)\n★ Armada 50 WDG fungicide ($12.41)\nChelated Iron Plus ($1.52)",
+          "primary": "LESCO 24-0-11 75% PolyPlus fert ($8.68)\n★ Armada 50 WDG fungicide ($56.93)\nChelated Iron Plus ($1.52)",
           "secondary": "Headway ONLY if severe ($26.13) — resets FRAC 11 clock\nSoil re-test problem props — OPTIONAL on request\n★ THATCH MEASUREMENT #2: compare to Mar",
-          "material_cost": "36.79",
+          "material_cost": "81.31",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": true,
@@ -223,7 +223,7 @@
         "⚠ NO Atrazine on Bermuda — Atrazine is ST. AUGUSTINE ONLY.",
         "⚠ PGR: Primo Maxx (or Quali-Pro T-Nex, EPA 53883-353 — log exact product applied) every 3-4 weeks Mar-Oct. Document growth response each visit. Bermuda grows aggressively.",
         "⚠ N budget: 3.0-4.0 lb N/K/yr. Explicit rates per visit below. Bermuda = high-input track.",
-        "★ NEW v4: SDS preventive fungicide calendar — Armada/Velista (FRAC 7) in Oct+Nov BEFORE soil temps <70°F. T-Storm replac",
+        "★ NEW v4: SDS preventive fungicide calendar — Armada (FRAC 3+11) or Velista (FRAC 7) in Oct+Nov BEFORE soil temps <70°F. T-Storm replac",
         "★ NEW v4: Armyworm IPM — soap flush threshold ≥3/sq ft. Curative rotation: Bifen (3A) → chlorantraniliprole (28) → spino",
         "★ NEW v4: Mole cricket curative defined — Dylox 420 SL for adult activity beyond Acelepryn residual.",
         "★ NEW v4: SpeedZone April weather-gated at 85°F. Soil-test branching. Thatch measurement V3+V10. Irrigation VWC audit.",
@@ -379,9 +379,9 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
+          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\n★ Armada 50 WDG SDS preventive ($56.93)\nPrimo Maxx PGR LAST ($1.91)",
           "secondary": "★ SDS PREVENTION #1 — apply BEFORE soil temps <70°F\n★ THATCH MEASUREMENT #2: compare to Mar\n★ SpeedZone returns — temps <85°F",
-          "material_cost": "44.17",
+          "material_cost": "88.45",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": true,
@@ -389,15 +389,15 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app 4 FINAL @ 0.75 lb N/1K. Last PGR. ★ SDS FIX: Armada (FRAC 7) replaces T-Storm. Apply before soil cools. ★ Thatch #2.",
+          "notes": "N app 4 FINAL @ 0.75 lb N/1K. Last PGR. ★ SDS FIX: Armada (FRAC 3+11) replaces T-Storm. Apply before soil cools. ★ Thatch #2.",
           "conditional_cost": "0.00"
         },
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($56.93)",
           "secondary": "★ SDS PREVENTION #2 — second fall app 4 weeks after Oct\nHigh Mn Combo ($1.33)\nNO Atrazine ever on Bermuda",
-          "material_cost": "21.53",
+          "material_cost": "65.81",
           "labor_cost": "26.96",
           "tiers": {
             "bronze": false,
@@ -405,7 +405,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "SpeedZone safe Nov. K for winter. ★ SDS prevention #2 — Armada again (FRAC 7). Two fall apps = standard SDS protocol.",
+          "notes": "SpeedZone safe Nov. K for winter. ★ SDS prevention #2 — Armada again (FRAC 3+11). Two fall apps = standard SDS protocol.",
           "conditional_cost": "0.00"
         },
         {
