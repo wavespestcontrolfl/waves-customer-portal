@@ -2149,18 +2149,8 @@ function EstimatesWorkspace() {
   // replaces the old mobile-only clearPrefill() the create/back handlers ran.
   useEffect(() => {
     if (activeTab === "new" || !hasPrefill) return;
-    setPrefill({
-      leadId: "",
-      customerId: "",
-      address: "",
-      customerName: "",
-      customerPhone: "",
-      customerEmail: "",
-      serviceInterest: "",
-      editEstimateId: "",
-      moveId: "",
-    });
-  }, [activeTab, hasPrefill]);
+    setPrefill(readLeadPrefill(new URLSearchParams()));
+  }, [activeTab, hasPrefill, readLeadPrefill]);
   const selectTab = useCallback((key) => {
     setNewLeadRequest(0);
     setActiveTab(key);
