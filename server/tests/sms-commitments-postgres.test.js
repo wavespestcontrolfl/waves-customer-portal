@@ -3044,10 +3044,10 @@ postgres('SMS commitments on PostgreSQL', () => {
       const evidence = await loadSmsFulfillmentEvidence(mockPg, open, message, new Date(after.getTime() + 120000));
       expect(admissibleWitness(evidence.records.find((r) => r.id === short.id), open, evidence.records)).toBe(false);
       const voicemail = { metadata: { ended_at: new Date(after.getTime() + 90000).toISOString(), conference_path: { hold: { voicemail_at: new Date(after.getTime() + 20000).toISOString() } } } };
-      await callIn(after, { duration_seconds: 90, ...voicemail });
-      await callIn(after, { duration_seconds: 90, processing_status: 'spam' });
+      await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80, ...voicemail });
+      await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80, processing_status: 'spam' });
       expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 0 });
-      const call = await callIn(after, { duration_seconds: 90 });
+      const call = await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80 });
       expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
       expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
     });

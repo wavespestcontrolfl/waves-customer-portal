@@ -99,8 +99,7 @@ const OUR_NUMBER = '+19415550100';
     return {
       id: randomUUID(), twilio_call_sid: `CA${randomUUID().replaceAll('-', '')}`,
       direction: 'inbound', from_phone: PHONE, to_phone: OUR_NUMBER, customer_id: null,
-      // A voicemail: a call a person answered keeps the promise (owner 2026-12-26).
-      status: 'completed', answered_by: 'voicemail', duration_seconds: 90, processing_status: 'processed',
+      status: 'completed', answered_by: 'human', duration_seconds: 90, processing_status: 'processed',
       metadata: { promise_chaser_eligible: true, ...(metadata || {}) },
       created_at: new Date(now - minsAgo * 60000), updated_at: new Date(now - minsAgo * 60000),
       ...rest,

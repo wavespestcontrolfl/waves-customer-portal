@@ -11,19 +11,25 @@ const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
 
 /**
  * SQL: call_log row `t` is a call in on which a person at Waves talked with the caller, and its processing has settled
- * as not spam. A call held and sent to voicemail does not count: how long a person talked is not on the row.
+ * as not spam. Talk time is the RECORDING's length: duration_seconds also counts the ring and any time with the AI. A
+ * call the AI handed over, or one held and sent to voicemail, does not count: a person's part of it is not on the row.
  */
 const answeredTalkSql = (t = 'call_log') => `(${t}.direction = 'inbound' AND ${t}.status = 'completed' AND ${t}.answered_by = 'human'
-  AND ${t}.duration_seconds >= ${MIN_TALK_SECONDS}
+  AND ${t}.recording_duration_seconds >= ${MIN_TALK_SECONDS}
   AND COALESCE(${t}.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'
-  AND ${t}.metadata #>> '{conference_path,hold,voicemail_at}' IS NULL
+  AND ${t}.metadata #>> '{conference_path,hold,voicemail_at}' IS NULL AND ${t}.metadata #>> '{relay_handoff,transferred_at}' IS NULL
   AND ${require('./call-commitments').settledNonSpamCallbackSql(t)})`;
+
+/** With no customer on the call only the number says who it was: a usable one that no two customers carry in any phone field. */
+async function numberIsOnePerson(conn, phone) {
+  if (!require('./call-promise-phone-evidence').phoneIdentityOf({ direction: 'inbound', from_phone: phone })) return false;
+  return (await require('./call-crm-address-link').phoneOwners(conn, phone)).length < 2;
+}
 
 /** The first such call from this caller that STARTED after `after` (a row can be inserted after the call ended). */
 async function answeredCallIn(conn, { after, phone, customerId }, phoneWhere) {
   if (!phone) return null;
-  // With no customer on the call only the number says who it was, so it must belong to one person.
-  if (!customerId && await require('./call-promise-phone-evidence').sharedPhoneReason(conn, { direction: 'inbound', from_phone: phone })) return null;
+  if (!customerId && !await numberIsOnePerson(conn, phone)) return null;
   const started = require('./sms-pending-conversations').callStartedAtSql();
   const row = await require('./voice-agent/relay-protocol').whereNotSandboxCall(conn('call_log'))
     .whereRaw(answeredTalkSql())

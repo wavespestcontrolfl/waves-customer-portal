@@ -482,6 +482,8 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
   });
 
   describe('a callback promise and the customer calling in, or a person emailing them (owner 2026-12-26)', () => {
+    // A minute or more on the recording, whoever the call says answered.
+    const talk = (w, extra = {}) => inbound(w, { answered_by: 'human', recording_duration_seconds: 65, ...extra });
     const staffEmail = async (w, extra = {}) => {
       const [r] = await db('emails').insert({ gmail_id: `g-${w.n}`, gmail_thread_id: `t-${w.n}`, from_address: 'office@wavespestcontrol.com',
         to_address: w.email, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: later(), ...extra }).returning('id');
@@ -489,7 +491,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       return r;
     };
     test.each([
-      ['a call in on which a person talked with them', (w) => inbound(w, { answered_by: 'human' }), { kind: 'inbound_call', basis: 'callback_customer_called_in_and_talked' }],
+      ['a call in on which a person talked with them', (w) => talk(w), { kind: 'inbound_call', basis: 'callback_customer_called_in_and_talked' }],
       ['an email a person sent them', (w) => staffEmail(w), { kind: 'email_sent', basis: 'callback_answered_by_person_email' }],
     ])('is kept by %s', async (_what, seed, proof) => {
       const w = await world({ kind: 'callback' });
@@ -498,13 +500,14 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       expect(await row(w.commitment.id)).toMatchObject({ status: 'fulfilled', fulfillment: { ...proof, record_id: record.id, strength: 'direct' } });
     });
     test.each([
-      ['a voicemail', (w) => inbound(w, { answered_by: 'voicemail' })],
-      ['a voicemail the call reader found on an answered call', (w) => inbound(w, { answered_by: 'human', ai_extraction_enriched: JSON.stringify({ meta: { is_voicemail: true } }) })],
-      ['a call held and sent to voicemail', (w) => inbound(w, { answered_by: 'human', metadata: JSON.stringify({ conference_path: { hold: { voicemail_at: later().toISOString() } } }) })],
-      ['a missed call', (w) => inbound(w, { answered_by: 'missed' })],
-      ['a call the AI answered', (w) => inbound(w, { answered_by: 'ai_agent' })],
-      ['a pickup too short to talk', (w) => inbound(w, { answered_by: 'human', duration_seconds: 24 })],
-      ['a call from before the promise', (w) => inbound(w, { answered_by: 'human', created_at: new Date(Date.now() - 4 * DAY) })],
+      ['a voicemail', (w) => talk(w, { answered_by: 'voicemail' })],
+      ['a voicemail the call reader found on an answered call', (w) => talk(w, { ai_extraction_enriched: JSON.stringify({ meta: { is_voicemail: true } }) })],
+      ['a call held and sent to voicemail', (w) => talk(w, { metadata: JSON.stringify({ conference_path: { hold: { voicemail_at: later().toISOString() } } }) })],
+      ['a call the AI handed over', (w) => talk(w, { metadata: JSON.stringify({ relay_handoff: { transferred_at: later().toISOString() } }) })],
+      ['a missed call', (w) => talk(w, { answered_by: 'missed' })],
+      ['a call the AI answered', (w) => talk(w, { answered_by: 'ai_agent' })],
+      ['a long wait and a pickup too short to talk', (w) => talk(w, { duration_seconds: 90, recording_duration_seconds: 24 })],
+      ['a call from before the promise', (w) => talk(w, { created_at: new Date(Date.now() - 4 * DAY) })],
       ['an email from before the promise', (w) => staffEmail(w, { received_at: new Date(Date.now() - 4 * DAY) })],
       ['an email to somebody else', (w) => staffEmail(w, { to_address: 'other@example.invalid' })],
     ])('is not kept by %s', async (_what, seed) => {
@@ -516,14 +519,14 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     test('a promised quote or visit is not kept by talking', async () => {
       for (const kind of ['send_estimate', 'schedule_visit', 'other']) {
         const w = await world({ kind });
-        await inbound(w, { answered_by: 'human' });
+        await talk(w);
         await cc.refreshFulfillment(db, w.call.id);
         expect((await row(w.commitment.id)).status).toBe('open');
       }
     });
     test('the call in later read as spam is found by the periodic scan, and reopens the promise', async () => {
       const w = await world({ kind: 'callback' });
-      const back = await inbound(w, { answered_by: 'human' });
+      const back = await talk(w);
       await cc.refreshFulfillment(db, w.call.id);
       expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
       await db('call_log').where({ id: back.id }).update({ processing_status: 'spam' });
@@ -533,7 +536,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
     });
     test.each([
-      ['a call in', (w) => inbound(w, { answered_by: 'human' })],
+      ['a call in', (w) => talk(w)],
       ['an email', (w) => staffEmail(w)],
     ])('%s from or to the first customer stops keeping it once the call is moved to another customer', async (_what, seed) => {
       const w = await world({ kind: 'callback' });
@@ -550,22 +553,22 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       await outboundCall(w, { metadata: JSON.stringify({ relatedCommitmentId: w.commitment.id, callback_policy: 'card', customer_leg: { status: 'no-answer' } }) });
       await cc.refreshFulfillment(db, w.call.id);
       expect((await row(w.commitment.id)).status).toBe('open');
-      const back = await inbound(w, { answered_by: 'human', created_at: later(60) });
+      const back = await talk(w, { created_at: later(60) });
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
       expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'inbound_call', record_id: back.id });
     });
     test('a call that began before the promise is not later contact, though its row was written after it', async () => {
       const w = await world({ kind: 'callback' });
-      await inbound(w, { answered_by: 'human', duration_seconds: 3 * 60 * 60, created_at: later(30), metadata: JSON.stringify({ source: 'twilio_recording_status_recovered' }) });
+      await talk(w, { duration_seconds: 3 * 60 * 60, recording_duration_seconds: 3 * 60 * 60, created_at: later(30), metadata: JSON.stringify({ source: 'twilio_recording_status_recovered' }) });
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
     });
     test('a caller with no customer record: their own number counts, a number two customers share does not', async () => {
       const alone = await world({ kind: 'callback', customer: false });
-      await inbound(alone, { answered_by: 'human' });
+      await talk(alone);
       expect(await cc.refreshFulfillment(db, alone.call.id)).toMatchObject({ fulfilled: 1 });
       const shared = await world({ kind: 'callback', customer: false });
-      await inbound(shared, { answered_by: 'human' });
-      const people = await db('customers').insert([1, 2].map((k) => ({ first_name: `Shared${k}`, phone: shared.phone }))).returning('id');
+      await talk(shared);
+      const people = await db('customers').insert([{ first_name: 'Shared1', phone: shared.phone }, { first_name: 'Shared2', phone: '+15555550199', service_contact_phone: shared.phone }]).returning('id');
       made.customerIds.push(...people.map((c) => c.id));
       expect(await cc.refreshFulfillment(db, shared.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
     });
