@@ -96,6 +96,10 @@ function leadName(lead) {
   return lead?.name || [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || "Unnamed lead";
 }
 
+function laneDot(lane) {
+  return lane === "yellow" ? "bg-[var(--waves-ring-gold)]" : "bg-[var(--waves-ocean)]";
+}
+
 function AgentInline({ children }) {
   return String(children || "").split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, index) => (
     part.startsWith("**") && part.endsWith("**")
@@ -435,10 +439,12 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
   );
   return (
     <div className="space-y-4 p-4">
-      <div className="text-ui-body font-medium text-zinc-900">
-        AI draft
-        {draft.lane === "yellow" && <span className="text-alert-fg">, needs review</span>}
-        {draft.status !== "draft" && <>, {draft.status}</>}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-300 bg-white px-3 py-1 text-ui-body font-medium text-zinc-800">
+          <span className={cn("h-2 w-2 rounded-full", laneDot(draft.lane))} />
+          {draft.lane === "yellow" ? "AI Draft · Review" : "AI Draft"}
+        </span>
+        <span className="rounded-full bg-zinc-100 px-3 py-1 text-ui-body text-zinc-600">{draft.status || "draft"}</span>
       </div>
       <div className="grid grid-cols-3 gap-3 rounded-sm bg-zinc-50 p-3">
         <TinyFact label="Monthly" value={money(draft.monthly_total)} />
@@ -799,7 +805,6 @@ export default function AgentEstimatePage() {
     }
     await loadContext();
   };
-
 
   if (!ready) {
     return <UiSurface density="comfortable"><Card className="p-6 text-ui-body text-zinc-600">Checking Agent Estimate access…</Card></UiSurface>;

@@ -1083,6 +1083,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
           role="status"
           className="fixed bottom-5 right-5 z-[130] flex items-center gap-2 p-3 text-ui-body font-medium shadow-lg pointer-events-none"
         >
+          <span className="h-2 w-2 rounded-full bg-positive-fg" />
           <span>{toast}</span>
         </Card>
       )}

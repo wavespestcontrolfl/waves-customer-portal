@@ -2099,7 +2099,7 @@ function AdvisorReportHeader({ report }) {
   return (
     <Card className="p-4 mb-3 text-14">
       <div className="flex items-center gap-3 mb-2 flex-wrap">
-        <span className={report.unverified ? "font-medium text-alert-fg" : "text-ink-secondary"}>{advisorPillLabel(report)}</span>
+        <Badge tone={report.unverified ? "warn" : "neutral"}>{advisorPillLabel(report)}</Badge>
         <strong className="text-ink-primary">{report.period}</strong>
         <span className="text-ink-secondary">{fmtD(report.date)}</span>
       </div>

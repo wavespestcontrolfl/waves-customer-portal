@@ -1897,7 +1897,10 @@ function TierRowV2({
         {name}
         {selected && <span className="text-14 u-nums"></span>}
         {!selected && recommended && (
-          <span className="text-ink-secondary">Recommended</span>
+          <span
+            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)]"
+            title="Recommended"
+          />
         )}
       </div>{" "}
       <div className="col-span-2 text-14 text-ink-secondary break-words sm:col-span-1">{detail}</div>{" "}
@@ -7013,6 +7016,7 @@ function EstimateToolViewV2({
               {linkedLead && form.leadId === linkedLead.id && (
                 <div role="status" className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked to lead: <strong>{linkedLead.name}</strong>
                   </span>
                   {canChangeLeadLink && (
@@ -7026,6 +7030,7 @@ function EstimateToolViewV2({
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Existing customer:{" "}
                     <strong>
                       {existingCustomerMatch.firstName}{" "}
@@ -7057,6 +7062,7 @@ function EstimateToolViewV2({
               {!existingCustomerMatch && form.customerId && canUnlink && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked customer:{" "}
                     <strong>{form.customerName || "from the customer record"}</strong>
                   </span>

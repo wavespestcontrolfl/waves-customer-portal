@@ -3026,7 +3026,13 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
 // "Active" says nothing the next charge date does not, so it shows only when there is no date to go by.
 function AutopayStatus({ label, alert, nextCharge }) {
   if (label === "active" && nextCharge) return null;
-  return <div className={cn("text-14 font-medium capitalize", alert ? "text-alert-fg" : "text-ink-primary")}>{label}</div>;
+  const working = label === "active" ? "text-[color:var(--waves-ocean)]" : "text-ink-secondary";
+  return (
+    <div className="flex items-center gap-2">
+      <span className={cn("w-2 h-2 rounded-full inline-block bg-current", alert ? "text-alert-fg" : working)} />
+      <span className="text-14 font-medium text-ink-primary capitalize">{label}</span>
+    </div>
+  );
 }
 
 function AdminAutopayPanelV2({

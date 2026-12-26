@@ -2852,10 +2852,13 @@ function InvoiceTimeline({ invoice, canCollect, isAdmin, onReleased, showToast }
         <RowPanel title="Activity">
           <div className="grid gap-3">
             {events.map((e, i) => (
-              <div key={`${e.kind}-${i}`} className="min-w-0 text-ui-body text-ink-secondary">
-                <div className={cn("font-medium", TONE_CLASS[e.tone] || "text-zinc-900")}>{e.label}</div>
-                {e.detail && <div className="break-words">{e.detail}</div>}
-                <div>{formatTimelineWhen(e.at)}</div>
+              <div key={`${e.kind}-${i}`} className="flex items-start gap-3">
+                <span aria-hidden className={cn("mt-2 h-2 w-2 shrink-0 rounded-full bg-current", TONE_CLASS[e.tone] || "text-zinc-500")} />
+                <div className="min-w-0 flex-1 text-ui-body text-ink-secondary">
+                  <div className="font-medium text-zinc-900">{e.label}</div>
+                  {e.detail && <div className="break-words">{e.detail}</div>}
+                  <div>{formatTimelineWhen(e.at)}</div>
+                </div>
               </div>
             ))}
           </div>

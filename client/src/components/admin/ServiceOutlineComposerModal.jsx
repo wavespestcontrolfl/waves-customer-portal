@@ -69,7 +69,10 @@ function SectionPreview({ section }) {
       {Array.isArray(section.bullets) && section.bullets.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm leading-5 text-zinc-700">
           {section.bullets.map((bullet, index) => (
-            <li key={`${section.key}-${index}`}>{bullet}</li>
+            <li key={`${section.key}-${index}`} className="flex gap-2">
+              <span className="mt-2 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-600" />
+              <span>{bullet}</span>
+            </li>
           ))}
         </ul>
       )}
