@@ -65,7 +65,7 @@ const SERVICE_OPTION_SCHEMAS = {
   oneTimeLawn: {
     type: 'object',
     properties: {
-      treatmentType: { enum: ['fertilizer', 'weed'] },
+      treatmentType: { enum: ['fertilizer', 'weed', 'fungicide'] },
       // Same vocab as lawn. Without these a one-time-only intent (no lawn
       // key to fall back to) silently priced the St. Augustine table at the
       // enhanced tier regardless of what grass the caller described.
@@ -76,6 +76,8 @@ const SERVICE_OPTION_SCHEMAS = {
       // named, so the retired recurring tiers stay harmless here.
       tier: { enum: ['basic', 'standard', 'enhanced', 'premium'] },
     },
+    // Without one the pricer picks weeds: the call must say which, or the composer skips (owner 2026-12-26), as with mosquito's tier.
+    required: ['treatmentType'],
     additionalProperties: false,
   },
   lawnPestControl: { type: 'object', additionalProperties: false, properties: {} },

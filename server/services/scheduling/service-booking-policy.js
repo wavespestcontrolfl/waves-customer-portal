@@ -76,7 +76,9 @@ const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['tick_control', 45, 'pest_control', 'Tick Control Service', []], ['wdo_inspection', 90, 'inspection', 'WDO Inspection Service', []],
   ['mud_dauber_removal', 30, 'pest_control', 'Mud Dauber Nest Removal', []], ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal', ['dead rodent removal & odor control', 'dead rodent removal & odor treatment']],
   ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []], ['area_addon_fire_ant_yard', 60, 'lawn_care', 'Fire Ant Yard Treatment', []],
-  ['lawn_pest_knockdown', 30, 'lawn_care', 'Lawn Pest Knockdown Service', []], ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
+  ['lawn_pest_knockdown', 30, 'lawn_care', 'One-Time Lawn Pest Control Service', ['lawn pest knockdown service']],
+  ['lawn_weed_one_time', 60, 'lawn_care', 'One-Time Lawn Weed Control Service', []], ['lawn_fertilization_one_time', 60, 'lawn_care', 'One-Time Lawn Fertilization Service', []],
+  ['lawn_fungus_one_time', 60, 'lawn_care', 'One-Time Lawn Fungus Control Service', []], ['rodent_inspection', 45, 'rodent', 'Rodent Inspection Service', []],
   ['mosquito_misting_service', 45, 'mosquito', 'Mosquito Misting Service Plan', []], ['mosquito_misting_refill', 30, 'mosquito', 'Mosquito Misting Refill', []],
 ]);
 const UNLOCKED_FUNNEL_CATALOG_KEYS = Object.freeze(Object.fromEntries(UNLOCKED_SHORT_FUNNEL_SPECS.map(([k]) => [k, k])));

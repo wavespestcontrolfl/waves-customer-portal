@@ -9,6 +9,7 @@ import { ensurePushSubscription } from '../../lib/push-subscribe.js';
 // Their own requests and their own tests.
 vi.mock('./SpokenAlertsCard', () => ({ default: () => null }));
 vi.mock('./GlassesCommandsCard', () => ({ default: () => null }));
+vi.mock('./GlassesAlertsCard', () => ({ default: () => null }));
 vi.mock('../../lib/push-subscribe.js', () => ({
   ensurePushSubscription: vi.fn(async () => ({})),
 }));

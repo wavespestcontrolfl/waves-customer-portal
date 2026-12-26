@@ -145,6 +145,7 @@ const ALSO = {
   'duct-tape-gray': ['duct tape gray roll'],
   'ge-supreme-silicone-black': ['ge supreme silicone sealant black tube'],
   'ge-all-purpose-silicone-window-door': ['ge all purpose silicone window and door 10 1 oz'],
+  'greenhealth-peppermint-essential-oil': ['greenhealth peppermint essential oil mentha arvensis'],
   'goof-off-pro-strength-small-can': ['goof off pro strength remover small can'],
   'goof-off-pro-strength-spray': ['goof off pro strength remover spray can'],
   'gorilla-construction-adhesive-clear': ['gorilla construction adhesive clear squeeze tube'],

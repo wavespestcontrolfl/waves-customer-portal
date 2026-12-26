@@ -566,7 +566,8 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       const pest = card('pest_control').find((f) => f.key === choice);
       expect((await putAccept(token, { selectedFrequency: choice })).status).toBe(200);
       const saved = await mockTransaction('estimates').where({ id: estimateId }).first();
-      expect(Number(saved.annual_total)).toBeCloseTo(lawn.annual + pest.annual, 1);
+      expect(Number(saved.annual_total)).toBe(pricing.frequencies.find((f) => f.key === choice).annual);
+      expect(Math.abs(Number(saved.annual_total) - lawn.annual - pest.annual)).toBeLessThan(0.1); // each card rounds its own months
       if (choice === 'quarterly') expect(Number(saved.annual_total)).toBe(draft.annual);
       expect(await firstBill(estimateId)).toBe(bill);
 

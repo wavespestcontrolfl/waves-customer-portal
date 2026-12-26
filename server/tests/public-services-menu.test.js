@@ -185,7 +185,7 @@ describe('instant-quote set stays in step with the public quote engine', () => {
     expect(mosq.lineItems.map((l) => l.service)).toEqual(['one_time_mosquito']);
     expect(mosq.lineItems[0].price).toBeGreaterThan(0);
     const lawnPest = generateEstimate({ ...BASE, estimatedTurfSf: 4500, services: quoteServicesForKey('lawn_pest_knockdown') });
-    expect(lawnPest.lineItems.map((l) => l.name)).toEqual(['Lawn Pest Knockdown Service']);
+    expect(lawnPest.lineItems.map((l) => l.name)).toEqual(['One-Time Lawn Pest Control Service']);
     expect(lawnPest.lineItems[0].track).toBe('st_augustine');
   });
   test('the site-collected grass track reaches the lawn pest knockdown request, nothing else does', () => {

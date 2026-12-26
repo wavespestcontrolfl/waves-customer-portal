@@ -181,27 +181,10 @@ function CardTerminalScene({ status, scene, onRetry }) {
         </div>
       )}
       {status === 'error' && (
-        <PublicStateCard
-          state="error"
-          tone="light"
-          title="We couldn&rsquo;t load that card"
-          onRetry={onRetry}
-          style={{ marginTop: 60 }}
-        >
-          This looks temporary. Your link is still valid&mdash;check your connection and try again.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="card" tone="light" onRetry={onRetry} style={{ marginTop: 60 }} />
       )}
       {status === 'missing' && (
-        <PublicStateCard
-          state="not-found"
-          tone="light"
-          title="This card isn&rsquo;t available"
-          contact="none"
-          style={{ marginTop: 60 }}
-        >
-          The link may be incomplete. Reach us any time at{' '}
-          <a href="https://wavespestcontrol.com" style={{ color: AQUA }}>wavespestcontrol.com</a>.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="card" tone="light" style={{ marginTop: 60 }} />
       )}
     </div>
   );

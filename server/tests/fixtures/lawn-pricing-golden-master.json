@@ -129,7 +129,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 48,
       "marketAnnual": 576
     }
@@ -183,7 +183,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 39,
       "marketAnnual": 468
     }
@@ -210,7 +210,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 56,
       "marketAnnual": 672
     }
@@ -237,7 +237,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 71,
       "marketAnnual": 852
     }
@@ -291,7 +291,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 67,
       "marketAnnual": 804
     }
@@ -372,7 +372,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 89,
       "marketAnnual": 1068
     }
@@ -615,7 +615,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 57,
       "marketAnnual": 684
     }
@@ -696,7 +696,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 67,
       "marketAnnual": 804
     }
@@ -723,7 +723,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 86,
       "marketAnnual": 1032
     }
@@ -777,7 +777,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 90,
       "marketAnnual": 1080
     }
@@ -939,7 +939,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 51,
       "marketAnnual": 612
     }
@@ -966,7 +966,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 65,
       "marketAnnual": 780
     }
@@ -993,7 +993,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 42,
       "marketAnnual": 504
     }
@@ -1020,7 +1020,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 58,
       "marketAnnual": 696
     }
@@ -1047,7 +1047,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 77,
       "marketAnnual": 924
     }
@@ -1074,7 +1074,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 47,
       "marketAnnual": 564
     }
@@ -1101,7 +1101,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 67,
       "marketAnnual": 804
     }
@@ -1128,7 +1128,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 86,
       "marketAnnual": 1032
     }
@@ -1155,7 +1155,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 63,
       "marketAnnual": 756
     }
@@ -1182,7 +1182,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 90,
       "marketAnnual": 1080
     }
@@ -1209,7 +1209,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 115,
       "marketAnnual": 1380
     }
@@ -1642,7 +1642,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 48,
       "marketAnnual": 576
     }
@@ -1670,7 +1670,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 48,
       "marketAnnual": 576
     }
@@ -1698,7 +1698,7 @@
       "pricingSource": "MARKET_TABLE",
       "pricingVersion": "LAWN_PRICING_V2_EDGE_PARITY",
       "customQuoteFlag": false,
-      "marginFloorOk": true,
+      "marginFloorOk": false,
       "marketMonthly": 48,
       "marketAnnual": 576
     }

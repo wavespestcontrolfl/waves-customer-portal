@@ -21,6 +21,7 @@ const BOOK_URL = 'https://wavespestcontrol.com/book?source=pest-report';
 // customer-facing React page) — cards, inner boxes, eyebrow and body grey come
 // from the estimate's own tokens; only the page wash stays local.
 const BG = '#FAF8F3';
+const QUIET_CTA = { textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.white, border: `1px solid ${COLORS.glassNavy}`, color: COLORS.glassNavy, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' };
 
 function Page({ children, template = false }) {
   const preview = useStaffPreview();
@@ -160,9 +161,7 @@ export default function PestReportViewPage() {
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" title="We couldn&rsquo;t load that pest report" onRetry={reload}>
-          This looks temporary. Your link is still valid&mdash;check your connection and try again.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="report" onRetry={reload} />
       </Page>
     );
   }
@@ -176,9 +175,7 @@ export default function PestReportViewPage() {
   if (!report) {
     return (
       <Page>
-        <PublicStateCard state="not-found" title="This pest report isn&apos;t available" contact="call" style={{ marginTop: 40 }}>
-          The link may have expired or is no longer active. Give us a call and we&apos;ll take a fresh look at what you&apos;re seeing.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="report" style={{ marginTop: 40 }} />
       </Page>
     );
   }
@@ -189,7 +186,7 @@ export default function PestReportViewPage() {
 
   return (
     <Page template>
-      <CustomerReportHeader eyebrow="Your pest report" title={title} customerName={report.first_name} address={report.city} />
+      <CustomerReportHeader title={title} />
       <PestReportCards report={report} />
 
       {/* Pricing (server-computed at unlock; present only for priceable lines) */}
@@ -209,7 +206,7 @@ export default function PestReportViewPage() {
             <a data-glass-accent="" data-glass-size="primary" href={preview ? undefined : BOOK_URL} style={{ flex: '1 1 200px', textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>
               Book now
             </a>
-            <a href={`tel:${WAVES_PHONE_TEL}`} style={{ flex: '1 1 200px', textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.glassNavy, color: COLORS.white, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>
+            <a data-glass="chip" href={`tel:${WAVES_PHONE_TEL}`} style={{ flex: '1 1 200px', ...QUIET_CTA }}>
               Call {WAVES_PHONE_DISPLAY}
             </a>
           </div>
@@ -220,7 +217,7 @@ export default function PestReportViewPage() {
           <p style={{ margin: '0 0 14px', color: BODY, fontSize: 16, lineHeight: 1.55 }}>
             If different bugs show up — or this one keeps coming back in numbers — we&apos;re happy to take a look.
           </p>
-          <a href={`tel:${WAVES_PHONE_TEL}`} style={{ display: 'inline-block', padding: '12px 18px', borderRadius: 10, background: COLORS.glassNavy, color: COLORS.white, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>
+          <a data-glass="chip" href={`tel:${WAVES_PHONE_TEL}`} style={{ display: 'block', ...QUIET_CTA }}>
             Call {WAVES_PHONE_DISPLAY}
           </a>
         </SectionCard>

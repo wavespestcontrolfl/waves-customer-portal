@@ -35,6 +35,8 @@ const CADENCE_CONVENTION_RENAMES = [
 const SERVICE_RENAMES = [
   // Owner 2026-12-24, migration 20261224220000.
   ['Dead Rodent Removal & Odor Treatment', 'Dead Rodent Removal'],
+  // Owner 2026-12-26, migration 20261226120000.
+  ['Lawn Pest Knockdown Service', 'One-Time Lawn Pest Control Service'],
 ];
 
 const ALL_RENAMES = [...CADENCE_CONVENTION_RENAMES, ...SERVICE_RENAMES];

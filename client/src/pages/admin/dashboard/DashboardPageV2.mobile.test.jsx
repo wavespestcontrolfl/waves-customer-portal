@@ -123,9 +123,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
 
   it.each([
     ["Growth", "/admin/ads/capital-allocation", "lead sources", "No leads in the last 90 days", { channels: [] }, "No leads in the last 90 days"],
-    ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
-    ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],
-    ["Cash", "/admin/dashboard/aging", "accounts receivable", "No outstanding invoices", { aging: {}, invoice_count: 4 }, "4 open invoices"],
     ["Cash", "/admin/billing-health", "billing health", "0 billable · 0 charged this month", { summary: { total_billable: 7 } }, "7 billable · 0 charged this month"],
   ])("shows loading and recovery for deferred %s feed %s", async (tab, path, label, falseEmpty, value, loadedText) => {
     const fetchFixture = adminFetch.getMockImplementation();
@@ -228,10 +225,16 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
     await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
+    expect(screen.queryByText("Without you")).not.toBeInTheDocument(); // the Business cards lead the first section only
     cleanup();
+    for (const link of ["reports", "business"]) {
+      render(<MemoryRouter initialEntries={[`/admin/dashboard?tab=${link}`]}><DashboardPageV2 /></MemoryRouter>);
+      await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
+      cleanup();
+    }
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
     expect(await screen.findByText("Customers won")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+    fireEvent.click(screen.getByRole("button", { name: "Business" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(document.getElementById("today")).not.toBeInTheDocument();

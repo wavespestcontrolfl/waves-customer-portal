@@ -19,7 +19,7 @@ export function PestLeadHeaderCard({ data, firstName, serviceLabel, rawHeading, 
     <section className="service-report-hero" id="service-status">
       <CustomerReportHeader
         className="service-report-hero-copy"
-        eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
+        serviceName={serviceLabel}
         title={`Hi ${firstName}, ${headline}`}
         customerName={data.customerName}
         customerEmail={data.customerEmail}

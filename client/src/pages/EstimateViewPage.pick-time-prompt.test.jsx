@@ -8,7 +8,7 @@
 //    used to clear the picked time and refetch the slots.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import EstimateViewPage from './EstimateViewPage';
 import { setGlassDefault } from '../lib/estimate-glass-copy';
@@ -139,7 +139,7 @@ afterEach(() => {
 describe('EstimateViewPage approve with no visit time picked', () => {
   it.each([
     ['classic', false, /^Get service today!/],
-    ['glass', true, /^Approve my plan/],
+    ['glass', true, /^Approve and pick a time$/],
   ])('%s layout: says to pick a time, and picking one clears it for good', async (_layout, glass, approveName) => {
     stubLocalStorage();
     vi.stubGlobal('fetch', makeFetchMock({ glass }));
@@ -152,7 +152,7 @@ describe('EstimateViewPage approve with no visit time picked', () => {
     fireEvent.click(screen.getAllByRole('button', { name: approveName })[0]);
     const banner = await screen.findByText(PICK_TIME);
     expect(banner.closest('[role="status"]')).not.toBeNull();
-    expect(screen.getByRole('link', { name: '(941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+    expect(within(banner.closest('[role="status"]')).getByRole('link', { name: '(941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
     expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
 
     fireEvent.click(firstSlot);

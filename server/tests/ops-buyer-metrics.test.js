@@ -27,13 +27,13 @@ describe('hours per week', () => {
 describe('standard stop minutes', () => {
   const std = { standardLaborMinutesFor, JOB_COST_STANDARD };
   const stop = (...members) => ({ members });
-  test('pest 25 and lawn 20 on site, plus 20 minutes of drive for each stop', () => {
+  test('pest 30 and lawn 25 on site, plus 20 minutes of drive for each stop', () => {
     const stops = [stop({ serviceType: 'Pest Control Visit' }), stop({ serviceType: 'Lawn Care Visit' })];
-    expect(svc.standardStopMinutes(stops, std, 20)).toBe(25 + 20 + 20 + 20);
+    expect(svc.standardStopMinutes(stops, std, 20)).toBe(30 + 20 + 25 + 20);
   });
   test('a grouped visit sums the on-site minutes of every member and drives once', () => {
     const grouped = stop({ serviceType: 'Pest Control Visit' }, { serviceType: 'Lawn Care Visit' });
-    expect(svc.standardStopMinutes([grouped], std, 20)).toBe(25 + 20 + 20);
+    expect(svc.standardStopMinutes([grouped], std, 20)).toBe(30 + 25 + 20);
   });
   test('a type with no standard keeps its costed labor hours', () => {
     expect(svc.standardStopMinutes([stop({ serviceType: 'Rodent Exclusion', laborHours: '1.5' })], std, 20)).toBe(90 + 20);
@@ -43,7 +43,7 @@ describe('standard stop minutes', () => {
   });
   test('the drive is the configured minutes passed in, once per stop', () => {
     const stops = [stop({ serviceType: 'Pest Control Visit' }, { serviceType: 'Lawn Care Visit' }), stop({ serviceType: 'Pest Control Visit' })];
-    expect(svc.standardStopMinutes(stops, std, 35)).toBe(25 + 20 + 35 + 25 + 35);
+    expect(svc.standardStopMinutes(stops, std, 35)).toBe(30 + 25 + 35 + 30 + 35);
   });
 });
 

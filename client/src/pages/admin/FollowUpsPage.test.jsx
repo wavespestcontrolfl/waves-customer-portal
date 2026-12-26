@@ -15,6 +15,7 @@ vi.mock('./SchedulePage', () => ({
   RescheduleModal: ({ service, onRescheduled }) => (
     <div role="dialog" aria-label="Move">
       <span>{service.customerName} {service.scheduledDate} {service.windowStart}</span>
+      <span data-testid="moving">{JSON.stringify([service.windowStart, service.windowEnd, service.estimatedDuration, service.technicianId, service.customerId])}</span>
       <button type="button" onClick={onRescheduled}>Moved</button>
     </div>
   ),
@@ -92,6 +93,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('Follow-ups', () => {
+  it('lists a visit with no arrival on its own, to move or close, whatever its age', async () => {
+    const visit = (id, name, day, status, arrived) => late(id, name, day, { metadata: { serviceType: 'Rodent Trapping', status, scheduledDate: day, invoiceStatus: 'none', arrived, windowStart: '09:00:00', windowEnd: '10:30:00', estimatedDuration: 90 } });
+    answers[VISITS].visits = [
+      visit('v1', 'Sam Sample', '2026-12-22', 'on_site', true), visit('v2', 'Pat Sample', '2026-12-23', 'confirmed', false), visit('v3', 'Old Sample', '2026-11-02', 'en_route', false),
+    ];
+    open();
+    await screen.findByText('Sam Sample');
+    expect(screen.getAllByRole('region').map((part) => part.getAttribute('aria-label'))).toEqual(['Not closed out', 'No arrival on record']);
+    expect(rowsOf('Not closed out')).toHaveLength(1);
+    expect(rowsOf('No arrival on record').map((row) => [row.slice(0, 10), row.slice(-9)])).toEqual([['Pat Sample', 'MoveClose'], ['Old Sample', 'MoveClose']]);
+    // A 90-minute visit is moved as one.
+    fireEvent.click(within(section('No arrival on record')).getAllByRole('button', { name: /^Move/ })[0]);
+    expect(JSON.parse((await screen.findByTestId('moving')).textContent)).toEqual(['09:00:00', '10:30:00', 90, 't1', 'c-v2']);
+  });
+
   it('shows every list open, in one order, each row with its facts once', async () => {
     answers[VISITS] = {
       reviewWindowDays: 7,
@@ -119,7 +135,7 @@ describe('Follow-ups', () => {
     // The newest day first, and a visit both lists know is one row.
     expect(rowsOf('Not closed out')).toEqual([
       'Pat SampleQuarterly Pest ControlYesterdayClose',
-      'Sam SampleRodent TrappingDec 22, Tech One, on site, $117.00, invoice draftClose',
+      'Sam SampleRodent TrappingDec 22, Tech One, arrived, $117.00, invoice draftClose',
     ]);
     expect(rowsOf('On hold')).toEqual(['Hold SampleMonthly Lawn CareHeld 2 days, was Dec 29Away until JanuaryLikely to cancelMoveRelease']);
     expect(rowsOf('Missed bookings')).toEqual(['Call SampleGeneral PestTomorrow, 10:00 AM']);
@@ -144,7 +160,7 @@ describe('Follow-ups', () => {
     answers[MONEY].stuckOnSite = [started('v9', 'Gate Sample', '2026-12-20')];
     open();
     await screen.findByText('Gate Sample');
-    expect(rowsOf('Not closed out')).toEqual(['Gate SampleRodent TrappingDec 20, on site, $117.00Close']);
+    expect(rowsOf('Not closed out')).toEqual(['Gate SampleRodent TrappingDec 20, arrived, $117.00Close']);
   });
 
   it('releases a visit whose day is still ahead; one whose day is over can only move', async () => {
@@ -251,7 +267,7 @@ describe('Follow-ups', () => {
       open();
       await screen.findByText('Kim Sample');
       expect(rowsOf('Not closed out')).toEqual([
-        'Kim SampleQuarterly Pest ControlToday, Tech One, on site, $135.00CloseMissed',
+        'Kim SampleQuarterly Pest ControlToday, Tech One, arrived, $135.00CloseMissed',
         'Sam SampleQuarterly Pest ControlDec 22, Tech OneCloseMissed',
         'No FlagQuarterly Pest ControlDec 21, Tech OneClose',
       ]);

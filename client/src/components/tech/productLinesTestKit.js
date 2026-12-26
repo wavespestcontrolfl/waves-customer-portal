@@ -29,14 +29,25 @@ export function openLine(name, { mix = false } = {}) {
   const [tile] = within(line).queryAllByRole('button');
   // A weed mix's product (WeedMixCard) sits open on its card: no line of its own to tap.
   if (tile?.getAttribute('aria-expanded') === 'false') fireEvent.click(tile);
-  const more = mix && within(line).queryByRole('button', { name: 'Different mix' });
+  // Its exact amount: behind "Different mix", or a tap on the amount itself (AmountTile.jsx).
+  const more = mix && within(line).queryByRole('button', { name: /^(Different mix|Change amount)$/ });
   if (more) fireEvent.click(more);
   return line;
 }
 
+/** The amount box in a line that is already in hand, opened with a tap on its amount when the sheet worked the amount out. */
+export function amountIn(line) {
+  const tap = !within(line).queryByLabelText('How much?') && within(line).queryByRole('button', { name: 'Change amount' });
+  if (tap) fireEvent.click(tap);
+  return within(line).getByLabelText('How much?');
+}
+
+/** One tap on the product itself: off the visit, or back on it. */
+export const tapProduct = (name) => fireEvent.click(within(productLine(name)).getAllByRole('button')[0]);
+
 const boxIn = (line, label) => within(line).queryByLabelText(label);
 /** A line's amount, unit and rate boxes (the line is opened first). Null when the line has no such box. */
-export const amountBox = (name) => boxIn(openLine(name, { mix: true }), 'Amount');
+export const amountBox = (name) => boxIn(openLine(name, { mix: true }), /^(Amount|How much\?)$/);
 export const unitBox = (name) => boxIn(openLine(name, { mix: true }), `Unit for ${name}`);
 export const rateBox = (name) => boxIn(openLine(name, { mix: true }), 'Rate');
 

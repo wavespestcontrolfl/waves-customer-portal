@@ -39,7 +39,10 @@
  */
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
-const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes } = require('./service-time-standards');
+const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
+const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
+const { lawnVisitMethod } = require('./lawn-visit-method');
+const { dateOnlyString } = require('../../utils/date-only');
 
 // Capacity mode plans the table, and so does plan-only mode
 // (GATE_SCHEDULING_CAPACITY=plan): the 2026-11-01 back-test of Adam's
@@ -54,9 +57,8 @@ function planningTableLive() {
 // The legacy default charge. A stored estimate above it is a real long job
 // (e.g. pest + termite bait at 120) and is never planned shorter.
 const LEGACY_DEFAULT_MINUTES = 60;
-// Owner 2026-12-20 ("lets keep these 25 min pest / 20 min lawn., as universal"):
-// Reaffirms the Nov 22 universal 25m recurring pest / 20m recurring lawn standard
-// across all technicians including admin (superseding the Dec 19 admin-only 33/32 floor).
+// Owner 2026-12-25: recurring pest, lawn and rodent bait take his times by property size, the same for every technician
+// including admin (they replace the universal 25 / 20 of 2026-12-20).
 
 const CADENCE = /quarterly|monthly|weekly|annual|every \d+ (weeks?|months?)|every other month/;
 const ONE_TIME = /one[- ]?time/;
@@ -93,7 +95,7 @@ function pestMinutes(stop, name, opts) {
   return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
-function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
+function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day } = {}) {
   if (/wdo/.test(name)) {
     return sizedServiceMinutes('wdoInspection', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.wdoInspection;
   }
@@ -101,7 +103,8 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }
   if (/rodent/.test(name)) {
-    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait\s*station|\brodent[\s_]+bait\b/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/follow[- ]?up|trap check|trap[- ]only|retainer|commercial.*bait/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/bait\s*station|\brodent[\s_]+bait\b/.test(name)) return rodentBaitMinutes(sizing, { install: newVisit, day });
     if (/trapping/.test(name)) {
       return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
     }
@@ -145,34 +148,42 @@ function mistingMaintenanceMinutes(stop, name) {
 function lawnTableMinutes(stop, name, opts) {
   const sizing = opts?.sizing ?? null;
   const newVisit = opts?.newVisit === true;
+  const lawnMethod = lawnVisitMethod({ ...stop, property_sizing: sizing });
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
-    return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+    return sizedServiceMinutes('lawnRound', sizing, { plan: true, lawnMethod }) ?? PLANNING_MINUTES.lawnRound;
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
   const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit, lawnMethod }) ?? base;
 }
 
-function callbackTableMinutes(stop, name) {
+function callbackTableMinutes(stop, name, sizing) {
   if (/rodent/.test(name) && /follow[- ]?up|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   if (stop.is_callback === true || /re-?service|callback/.test(name)) {
-    return /lawn|turf/.test(name) ? PLANNING_MINUTES.lawnSpot : PLANNING_MINUTES.reService;
+    if (/lawn|turf/.test(name)) return sizedServiceMinutes('lawnSpot', sizing) ?? PLANNING_MINUTES.lawnSpot;
+    return PLANNING_MINUTES.reService;
   }
   return null;
 }
 
-function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+// "Pest" and "weed" in a one-time lawn's name are the whole lawn's treatment, never a house visit or a spot spray.
+function planningName(stop) {
   const name = String(stop.service_type || '').toLowerCase();
+  return isOneTimeLawnName(name) ? 'one-time lawn care' : name;
+}
+
+function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+  const name = planningName(stop);
   if (/\s\+\s/.test(name)) return null;
-  const cb = callbackTableMinutes(stop, name);
+  const sizing = propertySizing || stop.property_sizing || null;
+  const cb = callbackTableMinutes(stop, name, sizing);
   if (cb != null) return cb;
   const misting = mistingMaintenanceMinutes(stop, name);
   if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
-  const sizing = propertySizing || stop.property_sizing || null;
-  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit });
+  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit, day: dateOnlyString(stop.scheduled_date) });
   if (/assessment|inspection/.test(name)) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }
@@ -221,7 +232,8 @@ function plannedWorkMinutes(stop) {
  *  allowance is the legacy hour or less — the same line deliberateEstimate
  *  draws for the stops on the route, so a visit never plans differently
  *  placed than it does once placed. A longer allowance is real work (add-on
- *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks.
+ *  minutes, dead-rodent attic 90, pest + termite 120) and never shrinks; a
+ *  home that takes longer still than that plans at its size.
  *  `combined_services` (find-time.js) marks a prospective visit that holds
  *  several services under one joined label, which names no single table row.
  *  Live in capacity or plan-only mode (planningTableLive), or on the
@@ -230,8 +242,9 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
   if (!target || target.combined_services === true) return null;
   if (!planningTableLive() && !preserveCapacity) return null;
   const allowance = Number(allowanceMinutes);
-  if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
-  return tableMinutes(target, { newVisit: target.is_new_visit === true });
+  if (!(allowance > 0)) return null;
+  const planned = tableMinutes(target, { newVisit: target.is_new_visit === true });
+  return allowance > LEGACY_DEFAULT_MINUTES && !(planned > allowance) ? null : planned;
 }
 
 /** Planned minutes for the NEW visit a customer books online (the estimate

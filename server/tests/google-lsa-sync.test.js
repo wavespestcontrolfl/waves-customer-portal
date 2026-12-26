@@ -54,7 +54,8 @@ jest.mock('google-ads-api', () => ({
 
 const logger = require('../services/logger');
 const GoogleLsa = require('../services/ads/google-lsa');
-const { customerId, accountState, sumMetricsByDay, mapPerformanceRow, tallyLeadsByDay, rebuildWindow } = GoogleLsa._private;
+const { customerId, accountState, sumMetricsByDay, mapPerformanceRow, tallyLeadsByDay } = GoogleLsa._private;
+const { rebuildWindow } = GoogleLsa;
 const NO_LEADS = { total: 0, charged: 0, credited: 0, calls: 0, messages: 0, bookings: 0 };
 const NO_METRICS = { impressions: 0, clicks: 0, costMicros: 0, conversions: 0, conversionValue: 0 };
 const ACCOUNT = '7636809139';

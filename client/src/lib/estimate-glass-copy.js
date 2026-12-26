@@ -11,7 +11,6 @@
  * back to the pre-glass page no longer exists.
  */
 import { useSyncExternalStore } from 'react';
-import { etDateString } from './timezone';
 import { PLAN_TERMS_COPY, copyAllowedInScope } from '@estimate-copy-claims';
 import { classifyTermiteScope, TERMITE_SCOPE } from '@estimate-termite-scope';
 
@@ -81,30 +80,23 @@ export function useCommercialGlassActive() {
 
 // ── Service-agnostic strings ────────────────────────────────────────────────
 export const GLASS_COPY = {
-  ctaMain: 'Approve my plan and schedule',
-  ctaBook: 'Book my first visit',
-  ctaMicro: 'Cancel online anytime · Unlimited free callbacks · Money-back guarantee',
-  askTitle: 'Still deciding? Ask anything — instant answers',
-  askExcerpt: 'Ask about pricing, treatments, scheduling, pets, kids, or what happens after approval — straight answers in seconds.',
-  schedExcerpt: 'Our soonest openings — and if we’re already on your street that day, snag it and skip the line.',
-  appTitle: 'Stop waiting around for service windows — watch your tech drive to your door, live',
-  appExcerpt: 'Where’s the tech? Check your phone. What did we treat? Check your phone. Live GPS, photo reports, alerts you control.',
-  appHouseholdLine: 'One login for the whole household — everyone in the loop, nobody playing messenger.',
-  reviewsTitle: 'See why your neighbors switched to Waves',
-  reviewsExcerpt: 'Real Google reviews — unedited, unfiltered, from people whose backyards look like yours.',
+  ctaMain: 'Approve and pick a time',
+  // The line under the approve button when it covers a recurring plan. A pest
+  // card already lists the return visits and the guarantee above the button
+  // (glassPestHighlights), so there the line is ctaMicroShort.
+  ctaMicro: 'Cancel online anytime · Unlimited free callbacks · 90-day money-back guarantee',
+  ctaMicroShort: 'Cancel online anytime',
   textButton: 'Text us — fast answers',
-  setupWaivedNote: 'Pay the year up front and we waive it — instantly.',
+  setupWaivedNote: 'Pay the year up front and we waive it.',
   // Title must hold for ANY plan size (owner 2026-07-10: "both services"
-  // made no sense on a 3-service plan) — the discount applies plan-wide.
-  lawnOfferTitle: 'Add Lawn Care — save on every service',
+  // made no sense on a 3-service plan).
+  lawnOfferTitle: 'Add lawn care',
   // The Silver/10% mechanics are only true when lawn would be the SECOND
   // service; a pest + mosquito/tree/termite plan is already past Silver, so
   // multi-service estimates get the tier-agnostic body instead of a wrong
   // percentage claim.
-  lawnOfferBody: 'Bundling bumps you up to WaveGuard Silver: 10% off your pest control AND your lawn care, on every visit.',
-  lawnOfferBodyMulti: 'Bundling lawn care bumps your whole plan to the next WaveGuard tier — a bigger discount on every service, every visit.',
-  lawnOfferButton: 'Add Lawn Care — unlock 10% off',
-  lawnOfferButtonMulti: 'Add Lawn Care — unlock the next tier',
+  lawnOfferBody: 'Bundling bumps you up to WaveGuard Silver: 10% off your pest control and your lawn care, on every visit.',
+  lawnOfferBodyMulti: 'Bundling lawn care bumps your whole plan to the next WaveGuard tier: a bigger discount on every service, every visit.',
 };
 
 // Footer city line — GBP profiles (g.page short links from
@@ -119,17 +111,10 @@ export const GLASS_FOOTER_CITY_LINKS = [
 
 // ── Per-service packs ───────────────────────────────────────────────────────
 // One pack per deriveServiceCategory value (server narrow list) + 'bundle'.
-// Every factual claim is grounded in an already-shipped surface: the
-// SERVICE_COPY baseline (estimate-copy.js), PriceCard's default guarantee
-// line (all single-service categories), or GuaranteeStrip (all estimates).
-// The voice repositioning changes TONE only — no new guarantees, products,
-// or numbers are introduced here.
+// A pack holds the page title, the example questions and, where the shared
+// line does not apply, the line under the approve button.
 const GLASS_PEST = {
-  heroH1: 'Hello {first}, your pest-free {city} plan is ready!',
-  heroSub: 'We can start protecting your home as soon as {date}. Your plan includes exterior/interior pest protection, unlimited free callbacks, and a money-back guarantee \u2014 so you\u2019re not paying and praying the bugs stay gone in {city}.',
-  eyebrow: 'Your pest-free home plan',
-  aiTitle: 'Your price was built from your {city} home — not somebody else’s',
-  aiBody: 'We didn’t guess. We measured your home, lot, roofline, and access points so your plan fits your actual property — not a generic average.',
+  heroH1: '{first}, your pest control plan is ready',
   askChips: [
     'What precautions should I follow for pets and children?',
     'Can you treat inside?',
@@ -137,15 +122,6 @@ const GLASS_PEST = {
     'What if I still see bugs?',
   ],
 };
-
-// One-time project quotes have different terms than recurring plans (no
-// cancel-anytime framing, no callback promise), so their micro line sticks
-// to claims GuaranteeStrip already makes on every estimate. The license
-// NUMBER itself is deliberately not repeated here — GuaranteeStrip renders
-// the configured one (estimate.licenseNumber) in the same viewport, and a
-// hardcoded copy would drift if the config changes.
-const ONE_TIME_CTA_MICRO = 'Licensed & insured · Satisfaction guaranteed · Approve online in 60 seconds';
-
 
 // Termite work carries no guarantee of any kind (owner ruling: re-treatment
 // needs the paid bond; the estimate drip applies the same rule server-side,
@@ -173,7 +149,7 @@ const NEUTRAL_CTA_MICRO = 'Licensed & insured · Satisfaction guaranteed · No p
 // keeps or removes it), tenant re-services included in the plan, tenants can
 // join the portal/app for notifications, no-contract terms, and
 // satellite/county-records pricing (the same methodology the residential
-// aiBody claims). The residential-only promises (money-back guarantee, waived
+// facts card states). The residential-only promises (money-back guarantee, waived
 // setup, "unlimited callbacks 100% guaranteed") are deliberately absent —
 // they are not established commercial terms, so this pack must not inherit
 // them (which is why commercial needed its own pack at all).
@@ -183,11 +159,7 @@ const NEUTRAL_CTA_MICRO = 'Licensed & insured · Satisfaction guaranteed · No p
 // describe a flow commercial accounts don't get. Structural terms only.
 const GLASS_COMMERCIAL_CTA_MICRO = 'No long-term contract · Licensed & insured · Satisfaction guaranteed';
 const GLASS_COMMERCIAL = {
-  heroH1: 'Hello {first}, your commercial service plan is ready!',
-  heroSub: 'Priced from your property’s actual specs — recurring exterior protection with interior service available on every visit, tenant-reported pests handled between visits, and no long-term contract.',
-  eyebrow: 'Your commercial service plan',
-  aiTitle: 'Your price was built from your property — not somebody else’s',
-  aiBody: 'We measured your building, lot, and grounds from satellite imagery and county property records before pricing this plan — the price fits your actual property, not a generic average.',
+  heroH1: '{first}, your commercial service plan is ready',
   askChips: [
     'What does each visit include?',
     'Do you treat inside the units?',
@@ -206,11 +178,7 @@ const GLASS_COMMERCIAL = {
 // claim-free: no scope, contract, or pricing-methodology assertions — the
 // line items and authored terms speak for themselves.
 const GLASS_COMMERCIAL_NEUTRAL = {
-  heroH1: 'Hello {first}, your commercial service plan is ready!',
-  heroSub: 'Prepared for your property — the services, pricing, and terms below show exactly what’s included.',
-  eyebrow: 'Your commercial service plan',
-  aiTitle: 'This plan was prepared for your property',
-  aiBody: 'The services and pricing in this plan were scoped to your property specifically — not a generic average.',
+  heroH1: '{first}, your commercial service plan is ready',
   askChips: [
     'What does each visit include?',
     'How often are visits?',
@@ -225,9 +193,7 @@ const GLASS_PACKS = {
   commercial: GLASS_COMMERCIAL,
   commercial_neutral: GLASS_COMMERCIAL_NEUTRAL,
   lawn_care: {
-    heroH1: 'Hello {first}, your greener-lawn game plan is ready!',
-    heroSub: 'Built for your actual turf — feeding, weed control, and fungus watch on a program that fits your lawn, backed by our money-back guarantee.',
-    eyebrow: 'Your custom lawn program',
+    heroH1: '{first}, your lawn care plan is ready',
     // Lawn CTA terms drop "Unlimited free callbacks" (owner copy ruling
     // 2026-08-04): the shared default's callback claim sits directly under
     // the 6x/9x/12x tier cards and implies every cadence delivers the same
@@ -235,9 +201,7 @@ const GLASS_PACKS = {
     // issue; it cannot replay the applications a lower tier didn't buy.
     // Mixed pest+lawn bundles demote to the neutral line via the existing
     // distinct-micros rule in glassCtaMicroForKeys.
-    ctaMicro: 'Cancel online anytime · Free between-visit service calls · Money-back guarantee',
-    aiTitle: 'Your price was built from your lawn — not somebody else’s',
-    aiBody: 'We reviewed your lawn size, turf type, and current condition before pricing this program — your lawn, your price, nothing generic.',
+    ctaMicro: 'Cancel online anytime · Free between-visit service calls · 90-day money-back guarantee',
     askChips: [
       'When will I see results?',
       'What about weeds?',
@@ -246,11 +210,7 @@ const GLASS_PACKS = {
     ],
   },
   mosquito: {
-    heroH1: 'Hello {first}, your mosquito-free backyard plan is ready!',
-    heroSub: 'Targeted barrier protection where mosquitoes actually breed and rest — so evenings outside belong to you again, not the bugs.',
-    eyebrow: 'Your mosquito protection plan',
-    aiTitle: 'Priced from your actual lot — not a guess',
-    aiBody: 'We reviewed your lot, vegetation, and mosquito resting zones before pricing this plan — treatment goes where the pressure actually is.',
+    heroH1: '{first}, your mosquito control plan is ready',
     askChips: [
       'How fast does it work?',
       'What precautions should I follow for pets and children?',
@@ -258,15 +218,10 @@ const GLASS_PACKS = {
       'When does the season start?',
     ],
   },
-  // The misting SYSTEM plan (GATE_MOSQUITO_MISTING): an install, then a monthly service. Hero, eyebrow and Waves AI card are the
-  // owner-approved wording (2026-10-30, items B and E); the chips reuse the barrier pack's questions that hold for a system. The
+  // The misting SYSTEM plan (GATE_MOSQUITO_MISTING): an install, then a monthly service. The chips reuse the barrier pack's questions that hold for a system. The
   // CTA line is not set here: it stays the shared default the plan showed before (the owner approved no change to it).
   mosquito_misting: {
-    heroH1: 'Hello {first}, your misting system estimate is ready!',
-    heroSub: 'We install your misting system, then service it every month.',
-    eyebrow: 'Your misting system plan',
-    aiTitle: 'Priced from your system layout',
-    aiBody: 'Your price is set by your system size and your nozzle and riser count.',
+    heroH1: '{first}, your misting system estimate is ready',
     askChips: [
       'How long does each visit last?',
       'What precautions should I follow for pets and children?',
@@ -274,15 +229,11 @@ const GLASS_PACKS = {
     ],
   },
   tree_shrub: {
-    heroH1: 'Hello {first}, your landscape protection plan is ready!',
-    heroSub: 'Professional care for the palms, trees, and shrubs you’ve invested in — insects, mites, disease, and nutrition handled before problems cost you a plant.',
-    eyebrow: 'Your tree & shrub program',
+    heroH1: '{first}, your tree and shrub plan is ready',
     // Tree & shrub service details explicitly note no company can guarantee
     // plant health: keep cancel-anytime + between-visit service calls without
     // inheriting the pest unlimited-callbacks / money-back guarantee line.
     ctaMicro: 'Cancel online anytime · Free between-visit service calls',
-    aiTitle: 'Priced from your actual landscape — bed by bed',
-    aiBody: 'We reviewed your beds, trees, and treatment needs before pricing this program — care matched to what’s actually planted.',
     askChips: [
       'Which trees get treated?',
       'What gets applied?',
@@ -294,11 +245,7 @@ const GLASS_PACKS = {
   // cure, never a guarantee") — keep a dedicated neutral pack so palm quotes
   // never inherit the pest money-back guarantee or fallback bundle copy.
   palm_injection: {
-    heroH1: 'Hello {first}, your palm injection quote is ready!',
-    heroSub: 'Trunk injections dosed per palm from the diagnosis — protection tailored to your palms, documented in writing on every visit.',
-    eyebrow: 'Your palm injection plan',
-    aiTitle: 'Dosed per palm — never a flat guess',
-    aiBody: 'We reviewed the palm species, count, and diagnosis before pricing this service — priced per palm, not an average.',
+    heroH1: '{first}, your palm injection quote is ready',
     askChips: [
       'Which palms get injected?',
       'How often are injections done?',
@@ -308,11 +255,7 @@ const GLASS_PACKS = {
     ctaMicro: NO_GUARANTEE_CTA_MICRO,
   },
   termite_bait: {
-    heroH1: 'Hello {first}, your termite defense plan is ready!',
-    heroSub: 'Bait stations standing guard around your home’s perimeter, monitored and documented — protection that’s working while you’re not thinking about it.',
-    eyebrow: 'Your termite defense plan',
-    aiTitle: 'Your price was built from your home’s actual perimeter',
-    aiBody: 'We measured your home and its termite perimeter before pricing this protection — station coverage matched to your footprint.',
+    heroH1: '{first}, your termite protection plan is ready',
     askChips: [
       'What’s monitored?',
       'How often are stations checked?',
@@ -322,11 +265,7 @@ const GLASS_PACKS = {
     ctaMicro: NO_GUARANTEE_CTA_MICRO,
   },
   foam_recurring: {
-    heroH1: 'Hello {first}, your recurring foam treatment plan is ready!',
-    heroSub: 'Targeted drill-and-foam treatment at the points that matter, on a schedule that keeps the pressure down — documented every visit.',
-    eyebrow: 'Your foam treatment plan',
-    aiTitle: 'Scoped from your actual treatment points',
-    aiBody: 'We reviewed the drill points and treatment areas before pricing this recurring plan — you’re paying for your home’s scope, not a flat guess.',
+    heroH1: '{first}, your foam treatment plan is ready',
     askChips: [
       'What does each visit cover?',
       'How often do you come out?',
@@ -336,11 +275,7 @@ const GLASS_PACKS = {
     ctaMicro: NO_GUARANTEE_CTA_MICRO,
   },
   termite_trenching: {
-    heroH1: 'Hello {first}, your termite barrier quote is ready!',
-    heroSub: 'A full liquid barrier around your home — measured from your actual linear footage, applied by licensed pros, documented when it’s done.',
-    eyebrow: 'Your termite barrier quote',
-    aiTitle: 'Measured from your home — not a ballpark',
-    aiBody: 'We mapped the trenching path and measured the exact linear footage behind this quote — the price fits your foundation, not an average one.',
+    heroH1: '{first}, your termite barrier quote is ready',
     askChips: [
       'How long does the barrier last?',
       'Do you drill the concrete or driveway?',
@@ -350,20 +285,12 @@ const GLASS_PACKS = {
     ctaMicro: ONE_TIME_NO_GUARANTEE_CTA_MICRO,
   },
   pre_slab_termiticide: {
-    heroH1: 'Hello {first}, your pre-slab termite treatment quote is ready!',
-    heroSub: 'Treat the soil right before the slab pours — measured area, professional product, and documentation for your records.',
-    eyebrow: 'Your pre-slab treatment quote',
-    aiTitle: 'Priced from the measured slab area',
-    aiBody: 'This quote comes from the measured slab area, the selected product, and your warranty option — nothing padded, nothing guessed.',
+    heroH1: '{first}, your pre-slab termite treatment quote is ready',
     askChips: [],
     ctaMicro: ONE_TIME_NO_GUARANTEE_CTA_MICRO,
   },
   bora_care: {
-    heroH1: 'Hello {first}, your Bora-Care wood treatment quote is ready!',
-    heroSub: 'Borate protection for the wood itself — measured from your actual treatment areas, applied once, defending long after we leave.',
-    eyebrow: 'Your wood treatment quote',
-    aiTitle: 'Priced from your measured treatment areas',
-    aiBody: 'We priced this from the measured attic and surface areas and the product application rate — your square footage, your price.',
+    heroH1: '{first}, your Bora-Care wood treatment quote is ready',
     askChips: [
       'What does Bora-Care treat?',
       'What precautions should I follow with Bora-Care around pets and children?',
@@ -377,11 +304,7 @@ const GLASS_PACKS = {
   // remediation, so the hero must not promise removal or exclusion work —
   // the priced line items state what's actually included.
   rodent: {
-    heroH1: 'Hello {first}, your rodent defense plan is ready!',
-    heroSub: 'Built for YOUR rodent situation — priced from your property’s actual conditions, with every visit documented, not a one-size-fits-all box of traps.',
-    eyebrow: 'Your rodent defense plan',
-    aiTitle: 'Built from your home’s actual entry risks',
-    aiBody: 'We reviewed the conditions and entry risks driving rodent pressure at your property before pricing this plan — the plan matches the problem.',
+    heroH1: '{first}, your rodent control plan is ready',
     askChips: [
       'Trapping vs exclusion?',
       'Do I need sanitation?',
@@ -391,38 +314,22 @@ const GLASS_PACKS = {
     ctaMicro: NEUTRAL_CTA_MICRO,
   },
   wdo_inspection: {
-    heroH1: 'Hello {first}, your WDO inspection quote is ready!',
-    heroSub: 'A property-specific wood-destroying organism inspection with the required Florida report after the inspection is completed.',
-    eyebrow: 'Your WDO inspection quote',
-    aiTitle: 'Prepared for the property shown on this estimate',
-    aiBody: 'The inspection and reporting scope shown here applies to this property; it is not a pest-control treatment plan.',
+    heroH1: '{first}, your WDO inspection quote is ready',
     askChips: [],
     ctaMicro: ONE_TIME_NO_GUARANTEE_CTA_MICRO,
   },
   termite_foam: {
-    heroH1: 'Hello {first}, your termite foam treatment quote is ready!',
-    heroSub: 'A localized foam treatment for the identified termite treatment area, priced as one-time work.',
-    eyebrow: 'Your targeted termite treatment quote',
-    aiTitle: 'Prepared for the targeted treatment area',
-    aiBody: 'This quote covers localized termite foam treatment, not recurring pest control or a whole-home liquid barrier.',
+    heroH1: '{first}, your termite foam treatment quote is ready',
     askChips: ['Where will the foam be applied?', 'What does this treatment cover?', 'What precautions should I follow for this application?', 'How do I schedule the treatment?'],
     ctaMicro: ONE_TIME_NO_GUARANTEE_CTA_MICRO,
   },
   trap_only: {
-    heroH1: 'Hello {first}, your trap-only monitoring plan is ready!',
-    heroSub: 'Initial setup and inspection are shown separately from the ongoing monitoring cadence, so you can see exactly how the plan is structured.',
-    eyebrow: 'Your trap-only monitoring plan',
-    aiTitle: 'Built around the monitoring cadence selected for this property',
-    aiBody: 'The priced lines separate setup, scheduled monitoring, and any additional callback allowance included in the plan.',
+    heroH1: '{first}, your trap monitoring plan is ready',
     askChips: ['What is included in setup?', 'How often are traps checked?', 'What happens if I need an extra callback?', 'How is the monitoring plan billed?'],
     ctaMicro: NEUTRAL_CTA_MICRO,
   },
   bundle: {
-    heroH1: 'Hello {first}, your complete home protection plan is ready!',
-    heroSub: 'Every service on this plan was priced from your actual property — one plan, one team accountable for all of it.',
-    eyebrow: 'Your custom Waves plan',
-    aiTitle: 'Your price was built from your property — not somebody else’s',
-    aiBody: 'We reviewed your home, lot, and every service on this plan before pricing it — nothing here is generic.',
+    heroH1: '{first}, your Waves plan is ready',
     askChips: [
       'What’s included in this plan?',
       'How do the services work together?',
@@ -439,100 +346,34 @@ export function glassEstimateCopyFor(serviceCategory) {
   return GLASS_PACKS[serviceCategory] || GLASS_PACKS.bundle;
 }
 
-// One-time-only estimates carry different terms than recurring plans — no
-// recurring callback promise, no money-back guarantee (the one-time
-// price card states its own 30-day callback period). The category packs
-// above all speak recurring-plan language ("unlimited free callbacks",
-// "money-back guarantee"), so a one-time-only estimate overlays a
-// terms-neutral hero (owner directive 2026-07-23). Every claim here is
-// already shipped: "Licensed & insured · Satisfaction guaranteed" is the
-// ONE_TIME_CTA_MICRO / GuaranteeStrip line, and the property-priced claim
-// is the packs' own aiBody. AI copy, chips, and CTA micro stay the
-// category pack's — only the hero promises change.
-const GLASS_ONE_TIME_HERO = {
-  heroH1: 'Hello {first}, your {city} service quote is ready!',
-  heroSub: 'One visit, priced from your actual property — approve online and pick a day that works. Licensed & insured, satisfaction guaranteed.',
-};
-// Review-gated one-time quotes (cta.reviewBeforeBooking — e.g. priced
-// termite trenching) can't self-book or accept online, so the "approve
-// online and pick a day" clause would contradict the enforced review gate
-// (codex P2 on #2969 r3) — they get the neutral confirm-with-you line.
-const GLASS_ONE_TIME_HERO_REVIEW = {
-  heroH1: GLASS_ONE_TIME_HERO.heroH1,
-  heroSub: 'One visit, priced from your actual property — our team reviews it and confirms scheduling with you. Licensed & insured, satisfaction guaranteed.',
-};
-// The same heroes without the guarantee, for an estimate the server marks
-// noGuaranteeClaims (a termite lane, or lanes it can't classify).
-const GLASS_ONE_TIME_HERO_NO_GUARANTEE = {
-  heroH1: GLASS_ONE_TIME_HERO.heroH1,
-  heroSub: 'One visit, priced from your actual property — approve online and pick a day that works. Licensed & insured.',
-};
-const GLASS_ONE_TIME_HERO_REVIEW_NO_GUARANTEE = {
-  heroH1: GLASS_ONE_TIME_HERO.heroH1,
-  heroSub: 'One visit, priced from your actual property — our team reviews it and confirms scheduling with you. Licensed & insured.',
-};
+// A one-time-only estimate is a quote for one job, not a plan. The packs name
+// a recurring plan, so their title is replaced unless the pack is for the
+// one-time service itself.
+const GLASS_ONE_TIME_HEADLINE = '{first}, your service quote is ready';
 
-// A recurring estimate the server marks noGuaranteeClaims keeps its pack but
-// never its guarantee: a hero subline that promises one (the pest pack's
-// "unlimited free callbacks, and a money-back guarantee", lawn's "backed by
-// our money-back guarantee", or a one-time service's callback/re-treatment
-// promise) falls back to the bundle pack's subline, which claims only that
-// the plan was priced from the property.
-
-export function copyHasPlanTermsClaim(text) {
-  return PLAN_TERMS_COPY.test(String(text || ''));
-}
-
+// Drops the example questions an estimate's guarantee scope does not allow.
+// ctaMicro has its own path (glassCtaMicroForKeys); the title claims nothing.
 export function glassPackWithoutGuarantee(pack, scope = 'none') {
-  if (!pack || scope === 'all') return pack;
-  // Every field the page renders from a pack, not only the hero subline: a
-  // string the scope does not allow (heroSub, eyebrow, the Waves AI card's
-  // aiTitle and aiBody) falls back to the bundle pack's own field, and such
-  // an ask chip is dropped. 'satisfaction' keeps "satisfaction guaranteed".
-  // ctaMicro has its own path (glassCtaMicroForKeys).
-  const neutral = GLASS_PACKS.bundle;
-  let changed = false;
-  const out = { ...pack };
-  for (const [key, value] of Object.entries(pack)) {
-    if (key === 'ctaMicro') continue;
-    if (typeof value === 'string' && !copyAllowedInScope(value, scope)) {
-      out[key] = copyAllowedInScope(neutral[key], scope) ? (neutral[key] ?? null) : null;
-      changed = true;
-    } else if (Array.isArray(value) && value.some((item) => !copyAllowedInScope(item, scope))) {
-      out[key] = value.filter((item) => copyAllowedInScope(item, scope));
-      changed = true;
-    }
-  }
-  return changed ? out : pack;
+  if (!pack?.askChips || pack.askChips.every((chip) => copyAllowedInScope(chip, scope))) return pack;
+  return { ...pack, askChips: pack.askChips.filter((chip) => copyAllowedInScope(chip, scope)) };
 }
 
-export function glassOneTimeHeroOverlay(pack, { reviewBeforeBooking = false, preserveServiceHero = false, noGuarantee = false } = {}) {
+export function glassOneTimeHeroOverlay(pack, { preserveServiceHero = false } = {}) {
   if (!glassCopyActive()) return null;
   if (preserveServiceHero && pack) return pack;
-  const hero = noGuarantee
-    ? (reviewBeforeBooking ? GLASS_ONE_TIME_HERO_REVIEW_NO_GUARANTEE : GLASS_ONE_TIME_HERO_NO_GUARANTEE)
-    : (reviewBeforeBooking ? GLASS_ONE_TIME_HERO_REVIEW : GLASS_ONE_TIME_HERO);
-  return { ...(pack || GLASS_PACKS.bundle), ...hero };
+  return { ...(pack || GLASS_PACKS.bundle), heroH1: GLASS_ONE_TIME_HEADLINE };
 }
 
-// One-time-only service hero (server contract pricing.oneTimeServiceCopy —
+// One-time-only service title (server contract pricing.oneTimeServiceCopy:
 // roach cleanout, flea, wasp, bed bug, …) names the service actually quoted.
 // It rides the page whether or not the category's glass COPY is released:
 // the server-rendered page applies it unconditionally, so with glass off
-// React must too (codex #3823 deferred P2) — a pack is synthesized from the
-// service hero alone. A review-gated quote keeps the base pack's
-// confirm-with-you subline (a pack subline may promise "approve online and
-// pick a day" — codex #3823 pre-push P1); with no base pack the renderer's
-// default subline stands.
-export function glassPackWithOneTimeHero(basePack, oneTimeServiceCopy, { reviewBeforeBooking = false } = {}) {
-  const hero = oneTimeServiceCopy?.hero;
-  if (!hero) return basePack;
-  return {
-    ...(basePack || {}),
-    eyebrow: hero.eyebrow,
-    heroH1: hero.h1,
-    heroSub: reviewBeforeBooking ? (basePack?.heroSub ?? null) : hero.sub,
-  };
+// React must too (codex #3823 deferred P2). The server's title keeps its
+// older greeting for that page; this page drops the "Hello" and the "!".
+export function glassPackWithOneTimeHero(basePack, oneTimeServiceCopy) {
+  const h1 = oneTimeServiceCopy?.hero?.h1;
+  if (!h1) return basePack;
+  return { ...(basePack || {}), heroH1: String(h1).replace(/^Hello \{first\}, /, '{first}, ').replace(/!$/, '') };
 }
 
 // CTA micro line under the primary booking CTA. Recurring plans keep the
@@ -658,13 +499,27 @@ export function glassPestInclusions(visitsPerYear, includeSetupBullet = false) {
     `Protected ${visits}× a year — full perimeter, entry points, eaves & harborage zones, every visit`,
     'Interior treatment on your first visit, then whenever you ask — no awkward upsell, no surprise charge',
     'If pests come back, so do we — unlimited free callbacks, 100% guaranteed',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online in three steps, no phone call',
   ];
   if (includeSetupBullet) {
     bullets.push('$99 setup disappears with annual billing — waived instantly');
   }
   return bullets;
+}
+
+const PEST_CADENCE_WORDS = { quarterly: 'every quarter', bi_monthly: 'every two months', monthly: 'every month' };
+
+// What a recurring pest plan includes, in three lines above the approve
+// button. Same facts as the full list above: outside every visit, inside on
+// the first visit and then whenever the customer asks. Return visits and the
+// guarantee are recurring plan terms: they need the full guarantee scope.
+export function glassPestHighlights(cadenceKey, scope = 'all') {
+  const every = PEST_CADENCE_WORDS[cadenceKey] || 'every visit';
+  const treatment = `Outside treatment ${every}, inside whenever you ask`;
+  return scope === 'all'
+    ? [treatment, 'Free return visits if pests come back', '90-day money-back guarantee']
+    : [treatment];
 }
 
 // ── Technical offer stacks (non-pest rows) ──────────────────────────────────
@@ -692,7 +547,7 @@ const GLASS_SERVICE_INCLUSIONS = {
     'Barrier treatment where mosquitoes actually rest — shaded foliage and harborage, not a fog-and-go',
     'Standing-water and breeding-pressure checks every visit — we cut the problem at its source',
     'Weather-aware timing so treatments work instead of washing away',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online anytime',
   ],
   // Owner-approved misting plan bullets (2026-10-30, item C), then the same generic guarantee and cancel lines the barrier list ends with.
@@ -700,7 +555,7 @@ const GLASS_SERVICE_INCLUSIONS = {
     'Every month, we check the tank, the timer, the tubing and the spray from each nozzle.',
     'Every third visit, we clean every nozzle and replace the filter.',
     'Only Waves technicians refill the tank, and the cabinet stays locked.',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online anytime',
   ],
   tree_shrub: [
@@ -800,45 +655,6 @@ export function withTreeShrubPalmBullet(items, palmCount) {
   return [...items, bullet];
 }
 
-// ── Per-day value line ──────────────────────────────────────────────────────
-// Recomputed per billing cadence with a cadence-matched comparison tail
-// (price × periods / 365 — PriceCard's existing dayPrice math already yields
-// exactly this, so only the wording changes).
-export const GLASS_DAY_LINES = {
-  quarterly: 'That’s about {amount}/day — less than a gas-station drink for year-round protection.',
-  bi_monthly: 'That’s about {amount}/day — less than your morning coffee for year-round protection.',
-  monthly: 'That’s about {amount}/day — a rounding error on the grocery bill, for always-on protection.',
-};
-
-// Per-day lines for the other recurring programs — one line per service (the
-// comparison anchors the value, so it's service-matched rather than
-// cadence-matched like pest). Keys mirror PriceCard's serviceKey() slugs;
-// each value fans out to every billing cadence PriceCard can render.
-const GLASS_SERVICE_DAY_LINES = {
-  lawn_care: 'That’s about {amount}/day — a fraction of what re-sodding costs, for turf that’s handled all year.',
-  mosquito: 'That’s about {amount}/day — less than a can of repellent, for a backyard you actually get to use.',
-  tree_shrub: 'That’s about {amount}/day — less than replacing one dead shrub, to keep the whole landscape thriving.',
-  termite_bait: 'That’s about {amount}/day — pennies next to what termite damage costs to repair, for protection that never clocks out.',
-  palm_injection: 'That’s about {amount}/day — less than one replacement palm, to keep the ones you have healthy.',
-  rodent_bait: 'That’s about {amount}/day for round-the-clock rodent monitoring.',
-  foam_recurring: 'That’s about {amount}/day for targeted termite treatment that keeps the pressure down.',
-  // Commercial pest (slug active once commercial glass is released): the
-  // residential fallback said "home protection" on a business property.
-  commercial_pest: 'That’s about {amount}/day for always-on protection for your business.',
-};
-
-const DAY_LINE_CADENCE_KEYS = ['quarterly', 'bi_monthly', 'monthly'];
-
-// Day-line pack for a price section. Pest keeps its cadence-matched trio;
-// other services expand their single line across the cadence keys; unknown
-// keys return null so PriceCard falls back to the server-provided wording.
-export function glassDayLinesFor(sectionServiceKey) {
-  if (sectionServiceKey === 'pest_control') return GLASS_DAY_LINES;
-  const line = GLASS_SERVICE_DAY_LINES[sectionServiceKey];
-  if (!line) return null;
-  return Object.fromEntries(DAY_LINE_CADENCE_KEYS.map((key) => [key, line]));
-}
-
 // ── Tier display ────────────────────────────────────────────────────────────
 // Every tier shows its real name. Recurring pest control (quarterly /
 // bi-monthly / monthly) IS the WaveGuard Bronze plan — that's the product's
@@ -849,29 +665,6 @@ export function glassDayLinesFor(sectionServiceKey) {
 export function glassTierDisplay(tierLabel) {
   const raw = String(tierLabel || '').replace(/^WaveGuard\s+/i, '');
   return raw.toLowerCase() === 'bronze' ? 'Bronze' : tierLabel;
-}
-
-// ── Scheduler header qualifier ──────────────────────────────────────────────
-// "Lock in your spot — openings as soon as {today|tomorrow|this week}" from
-// the REAL first open slot (plan directive: dynamic, never a static claim).
-// Returns null when there are no slots to make the claim from.
-// Slot dates are ET wall-clock (lib/timezone.js: scheduling is ET, never
-// browser-local), so "today" is measured against the ET calendar — a
-// customer browsing from another timezone still sees the right label.
-export function glassSchedQualifier(firstSlotYmd) {
-  if (!firstSlotYmd) return null;
-  const slotUtc = Date.parse(`${firstSlotYmd}T12:00:00Z`);
-  const todayUtc = Date.parse(`${etDateString()}T12:00:00Z`);
-  if (Number.isNaN(slotUtc) || Number.isNaN(todayUtc)) return null;
-  const days = Math.round((slotUtc - todayUtc) / 86400000);
-  if (days <= 0) return 'today';
-  if (days === 1) return 'tomorrow';
-  if (days <= 7) return 'this week';
-  return null;
-}
-
-export function glassSchedTitle(qualifier) {
-  return qualifier ? `Lock in your spot — openings as soon as ${qualifier}` : null;
 }
 
 // ── Slot-search summary rewrite ─────────────────────────────────────────────

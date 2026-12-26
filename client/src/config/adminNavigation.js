@@ -513,6 +513,8 @@ const TECH_SCHEDULE_LINKS = [
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
 ];
+// The technician's own estimates, for one the office lets make them.
+const TECH_ESTIMATES_LINK = { id: "techEstimates", path: "/admin/walkup-estimate", label: "Estimates", icon: FileText };
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 
 export const ADMIN_WORKSPACE_GROUP_IDS = [
@@ -547,7 +549,7 @@ export function getAdminWorkspaceGroups(role, flags = {}) {
   }).filter(({ items }) => items.length);
 }
 
-export function getAdminMobileMenu(role, { flags = {}, scoreboard = false } = {}) {
+export function getAdminMobileMenu(role, { flags = {}, scoreboard = false, estimates = false } = {}) {
   if (!role) return { businessGroups: [], systemLinks: [] };
   const tabIds = new Set(getAdminMobileTabs(role).map(({ id }) => id));
   const pick = (ids) => ids
@@ -556,7 +558,7 @@ export function getAdminMobileMenu(role, { flags = {}, scoreboard = false } = {}
     .filter((item) => isItemVisibleForRole(item, role, flags));
 
   const scheduleLinks = role === "technician"
-    ? TECH_SCHEDULE_LINKS.filter(({ id }) => scoreboard || id !== "scheduleScoreboard")
+    ? [...TECH_SCHEDULE_LINKS.filter(({ id }) => scoreboard || id !== "scheduleScoreboard"), ...(estimates ? [TECH_ESTIMATES_LINK] : [])]
     : [];
 
   return {

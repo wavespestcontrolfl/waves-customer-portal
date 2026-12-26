@@ -122,7 +122,7 @@ describe('pay page — payment block above the invoice details (owner 2026-11-06
   it('a state with no card form (invoice not found) renders as before, with no payment block', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(404, {})));
     renderPage();
-    expect(await screen.findByText("We couldn't find that invoice")).toBeInTheDocument();
+    expect(await screen.findByText('We can’t find that invoice')).toBeInTheDocument();
     expect(screen.queryByTestId('document-action-bar')).toBeNull();
     expect(document.querySelector('.waves-pay-payment-panel')).toBeNull();
   });

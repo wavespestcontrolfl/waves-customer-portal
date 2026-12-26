@@ -74,7 +74,7 @@ const ESTIMATE_COST_FALLBACKS = {
     areaField: 'bedArea',
   },
   mosquito: {
-    serviceTypes: ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'],
+    serviceTypes: ['Mosquito Treatment - Monthly Plan'],
     laborMin: 15,
     materialPerVisit: 8,
     visitsPerYear: 12,

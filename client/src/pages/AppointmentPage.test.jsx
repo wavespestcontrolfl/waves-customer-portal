@@ -92,7 +92,11 @@ describe('AppointmentPage upcoming visit', () => {
 
     // The server sends the canonical range; the page prints what it is given.
     expect(await screen.findByText(/2-hour arrival window · 9:00 AM - 11:00 AM/)).toBeInTheDocument();
-    expect(screen.getByText(/no waiting on a whole morning/)).toBeInTheDocument();
+    const promise = screen.getByText(/in this 2-hour window/);
+    // Confirm sits right under the date, above everything else about the visit.
+    const confirm = screen.getByRole('button', { name: 'Confirm this appointment' });
+    expect(promise.nextElementSibling).toBe(confirm);
+    expect(document.querySelectorAll('[data-glass-accent]')).toHaveLength(1);
   });
 
   it('omits the window line and its promise when the server sends no range', async () => {
@@ -109,7 +113,7 @@ describe('AppointmentPage upcoming visit', () => {
 
     expect(await screen.findByText(/Wednesday, August 5/)).toBeInTheDocument();
     expect(screen.queryByText(/2-hour arrival window/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/no waiting on a whole morning/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in this 2-hour window/)).not.toBeInTheDocument();
   });
 
   it('day-only: shows the date and "Arrival window: texted the day before", no hour, and the confirm still posts', async () => {
@@ -127,7 +131,7 @@ describe('AppointmentPage upcoming visit', () => {
     expect(await screen.findByText(/Wednesday, August 5/)).toBeInTheDocument();
     expect(screen.getByText('Arrival window: texted the day before')).toBeInTheDocument();
     expect(screen.queryByText(/2-hour arrival window/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/no waiting on a whole morning/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in this 2-hour window/)).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm this appointment' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm this appointment' })).not.toBeInTheDocument());
@@ -241,7 +245,6 @@ describe('AppointmentPage upcoming visit', () => {
     expect(await screen.findByTestId('visit-services')).toHaveTextContent('This visit includes Quarterly Pest Control · Lawn Fertilization.');
     expect(screen.getByTestId('visit-grouped-reschedule')).toHaveTextContent("we'll move the whole visit together");
     expect(screen.queryByText('See open times')).toBeNull();
-    expect(screen.getByText("Time doesn't work? Text or call us and we'll sort it out.")).toBeTruthy();
   });
 
   it('an already-confirmed visit shows no Confirm CTA', async () => {
@@ -298,7 +301,6 @@ describe('AppointmentPage upcoming visit', () => {
     await screen.findByRole('button', { name: 'Confirm this appointment' });
     expect(screen.queryByText('See open times')).toBeNull();
     expect(screen.queryByText('Need a different time?')).toBeNull();
-    expect(screen.getByText("Time doesn't work? Text or call us and we'll sort it out.")).toBeTruthy();
     // The always-present contact fallback still renders.
     expect(screen.getByText('Questions?')).toBeInTheDocument();
   });
@@ -533,7 +535,7 @@ describe('AppointmentPage non-upcoming states', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't find that appointment")).toBeInTheDocument();
+    expect(await screen.findByText('We can’t find that appointment')).toBeInTheDocument();
   });
 
   it('a temporary outage is distinguished from a bad link and can be retried', async () => {
@@ -541,7 +543,7 @@ describe('AppointmentPage non-upcoming states', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't load that appointment")).toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your appointment')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
   });

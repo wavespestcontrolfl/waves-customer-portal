@@ -157,7 +157,9 @@ While the aftercare holds watering, no model sentence may tell the customer
 to water. Scrub: a house number before a street (any USPS street type, any
 case) and lockbox or keypad shorthand ("lockbox 42") are masked.
 
-**Pest and bait station visits finished together (`GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24, ships DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` prints the same customer's bait station visit as one more `companionReports` entry (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names both services, `applications` also lists that visit's products (with the label facts its own completion froze), and `stationMap` reads that visit's station checks. The key is written only at completion, only while the gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after the gate goes off. The bait station visit keeps its own token and report. Every other report is unchanged.
+**Pest and bait station visits finished together (rodent: `GATE_FINISH_PEST_AND_BAIT`, owner 2026-12-24; termite: `GATE_FINISH_PEST_AND_TERMITE`, owner 2026-12-26; both ship DARK by default; `server/services/finished-together.js`):** no route, auth or header changes. On the service-report payload (`/api/reports/:token/data` and the renders that share `buildReportV1Data`), a pest report whose record carries `structured_notes.joinedReportRecordId` (the rodent visit) or `structured_notes.joinedTermiteRecordId` (the termite visit), or both, prints each of those bait station visits of the same customer as one more `companionReports` entry, termite first (the existing shape, built from that visit's frozen snapshot and only when that visit was customer-facing), `serviceDisplayName` names every service, `applications` also lists those visits' products (with the label facts each completion froze), and `stationMap` reads those visits' station checks. With both joined, `stationMap` is the termite map and `extraStationMaps` (an array, absent otherwise) holds the rodent map in the same shape. Each key is written only at completion, only while its own gate is `true`, and only for the same customer, saved address, ET day and technician, when the pest visit was performed and the customer did not decline the bait station visit. A joined report stays joined after a gate goes off. Each bait station visit keeps its own token and report. Every other report is unchanged.
+
+**One finished-visit text per stop (`GATE_ONE_TEXT_PER_STOP`, owner 2026-12-26, ships DARK by default; `server/services/stop-reports.js`):** no route, auth or header changes. `GET /api/reports/:token/data` in live mode may carry `sameStopServices`, an array of `{ name, reportPath }`: the other services of the same customer, saved address, ET day and technician. `reportPath` is that service's own `/report/<token>` link, or `null` while it is still to be finished today, so a holder of one report of a stop can open the stop's other reports. A report kept from the customer (internal only, held) and a visit that was not performed are never listed. The key is absent when there is nothing to list. A visit that sent no text of its own keeps `structured_notes.stopTextOnServiceRecordId`, the record whose text told the customer; reports linked that way stay linked after the gate goes off. PDF, static and text-preview renders never carry the key.
 
 Symptom and ingestion questions (behavior change to the public route, owner review round 5, 2026-10-05; narrowed by owner option A, 2026-10-05): a question that reports a symptom, an ingestion or eye/skin contact ("the spray made me dizzy", "my dog ate the bait", "got it in my eyes", "I can't breathe", a rash) gets one fixed `answer` on every report (pest, lawn, tree & shrub) **whether `GATE_REPORT_ASK_AI` is on or off**, and never reaches a model. The fixed-rule answers had no medical handling ("the spray made me dizzy" answered "No product applications were recorded"). The answer: call Poison Control at 1-800-222-1222 (free, confidential, 24/7), call 911 in a medical emergency, call a veterinarian or emergency animal hospital for a pet, then text or call Waves at (941) 297-5749. A deterministic cue list (`medicalExposureAnswer`, `report-ask-ai.js`) decides; the reply shape, the recorded event and its `topic` are unchanged. A question that mentions spray plus a person, a pet or a body part from the cue list (`exposureSafetyLine`) and reports no symptom keeps its normal answer, with the fixed line "If anyone or a pet was exposed or feels unwell, call Poison Control at 1-800-222-1222 (free, confidential, 24/7). In an emergency, call 911." in front, gate on or off (owner 2026-10-05, option A); an unlisted word gets no line.
 
@@ -1168,6 +1170,18 @@ questions — bypass the budget and never consume quota. Quota is reserved
 atomically across all three buckets immediately before the first paid model
 call (no counter increments if any bucket is at its limit), and fails closed on
 counter/DB errors, returning `429` with the shared `DAILY_LIMIT_MESSAGE`),
+`/api/public/estimates/:token/ask-voice` (dark, `GATE_ESTIMATE_ASK_VOICE`,
+owner 2026-12-26 "Customer mic, $1 a day is fine. Cap."; off = `404
+{ error: 'Not found' }` before the global limiter and any read, and `/data` carries no
+`estimate.askVoice`). `POST`, multipart `audio`, answers `{ text }`: the
+customer's own words, at most 500 characters, which the page then asks through
+`/ask`. Checks run in this order: 6/min per IP, token format, the call-side
+block, the signed ask token (`403`), answerable (`409`), then the clip (2 MB,
+webm/mp4/m4a/ogg; `413`/`415`/`400`), its first 30 seconds as measured by
+ffmpeg (`422` when unreadable), then the daily budget in
+`public_llm_daily_usage`: 20 clips per estimate, 40 per IP hash and 400 for
+everyone (at most $0.90 a day), `429` when spent or when the count cannot be
+read. No clip and no words are stored or logged,
 `/api/public/estimates/:token/find-slots`,
 `/api/public/estimates/:token/available-slots`, `/reserve` and
 `/reserve/:scheduledServiceId/extend` (the recurring
@@ -1186,6 +1200,7 @@ enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2
 short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
 `tick_control`, `wdo_inspection`, `mud_dauber_removal`, `rodent_dead_animal_removal`,
 `area_addon_web_sweep`, `area_addon_fire_ant_yard`, `lawn_pest_knockdown`,
+`lawn_weed_one_time`, `lawn_fertilization_one_time`, `lawn_fungus_one_time` (2026-12-26),
 `rodent_inspection`, `mosquito_misting_service`, `mosquito_misting_refill`) are accepted
 by `/api/booking/*` with server-pinned durations and catalog `service_id` linking so
 two-treatment packages (`cockroach_control`, `flea_tick`, `vehicle_german_roach`)
@@ -3296,6 +3311,10 @@ sum of the add-ons' on-site minutes (plus the primary service's usual allowance)
 the slot offers, reserve, extend and commit. No request, response or status code of these routes changes; the
 `serviceProfile.services[]` of the slot payload carries no add-on price (stripped like the engine key). Browse routes
 (`available-slots`, `find-slots`) answer as before. With no add-on on the estimate, every body and status is unchanged.
+`GET /:token/data` one-time lawn rows (owner 2026-12-26): a `one_time_lawn` row in `pricing.oneTimeBreakdown.items[]` whose saved name is the
+engine's own is labelled by its treatment (`One-Time Lawn Weed Control Service`, `… Fertilization …`, `… Pest Control …`, `… Fungus Control …`;
+`server/config/one-time-lawn-names.js`) and also carries `name`, the name it was saved under, which only sorts the row. A name the office typed stays.
+
 `GET /:token/data` one-time rows (`pricing.oneTimeBreakdown.items[]`, and the render rows behind the page) for an
 add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area_addon_<addOnKey>`), `addOnCategory`
 (`pest_control` for the web sweep, `lawn_care` for the rest), `areaSqFt` and `tierSqFt` (null on the web sweep) and
@@ -5250,6 +5269,14 @@ Lead call/text follow-up (owner 2026-10-24; always on): on `POST /api/webhooks/t
 
 Settings gate switch (staff-only, not public): `POST /api/admin/settings/gates/:name/preview` and `/commit` (owner login) still change any gate the page lists as switchable, `GATE_IB_*` included. They share `set_railway_gate` with the Intelligence Bar and pass it `fromSettings`; without that option the tool refuses every `GATE_IB_*` gate with `by_owner_rule` (owner 2026-12-24). No public or token route changes.
 
+A technician's own estimates (staff-only, not public): `GET /api/tech/walkup-estimates/mine` (staff sign-in; `GATE_WALKUP_TECH_ESTIMATE` and `technicians.can_create_estimates`, else 404) lists the newest 50 estimates that person made, never anyone else's: name, street, status, dates, monthly and one-time totals. `token` is there only for their own walk-up estimates, and `editIntakeId` only while they may still change one. No public or token route changes.
+
+Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, owner 2026-12-26): `GET /api/admin/schedule/:id/next-visit?serviceId=` answers `{ price, place }` (`place` is the saved home it will book at: `propertyId`, `lat`, `lng`; `{}` = the customer's own address), and `POST` to the same path books one one-time visit from `{ serviceId, date, start, note, price }`. Only a technician, only from a visit on their own route, else 404; gate off is 404 too. It runs the office's create handler with a fixed list of fields, so a typed price, discount, series, prepayment or confirmation in the body is ignored. A price that no longer matches, a visit already booked for that day, or an unknown home is a 409. No public or token route changes.
+
+Customer contact corrections (staff-only, not public): `PUT /api/admin/customers/:id/contact` (staff sign-in; a technician only for a customer on their own route, else 403) takes `phone` and/or `email` and runs the office's customer update with those two fields alone. A blank or invalid value is a 400. A value another customer has is a 409 without that customer's name. A technician's change rings the admins with the old and the new value (owner 2026-12-26). The phone and email are also how the customer signs in and gets messages, as with the office's save. No public or token route changes.
+
+Settings switch names (staff-only, not public): `GET /api/admin/settings/gates` (admin sign-in) gives each gate a `label`, its plain name from `server/config/gate-names.json`, or `null`. Its `summary` is the sentence from that file when there is one. No public or token route changes.
+
 Staff call-ring pause (`staff_call_ring` `system_settings` row; always on, `$0/mo`, owner 2026-12-15): `GET`/`PUT /api/admin/settings/call-routing/staff-ring` (admin-only, advisory-locked) pauses individual phones from `WAVES_FALLBACK_FORWARD_NUMBERS` while requiring at least one phone to remain active (HTTP 400 on last-active pause; runtime fail-open to full env list if a stale row pauses every configured phone, and stored numbers outside the configured list are ignored). On `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, `getActiveForwardNumbers` reads `staff_call_ring` fresh from Postgres (1 s timeout, falling back to last-known paused list on warm DB error or full env list on cold-start error) so changes take effect immediately across processes while staff identity / CSR attribution stays on the full env list. On `POST /api/webhooks/twilio/sms` (`ringForCallReply` / `lead-call-reply-ring.js`), paused staff are skipped using the same effective pause list (never bypassing Virginia's gate, weekday 8–5 ET hours, or booked-callback boundary; when no eligible staff phone can ring on an immediate CALL reply, raises a daily-deduped admin bell with zero customer SMS and inserts no `call_log` row so the 24-hour ring allowance stays intact if staff resume later; when a Virginia cascade skips a paused Adam, competing-call and TEXT-switch suppression still run under the phone advisory lock). Booked callbacks (`lead-callback-scheduler.js`) still raise the owner's 15-minute reminder bell (noting that incoming call ring is paused) while suppressing the 15-minute customer reminder SMS and deferring the booked ring for retry or explicit `needs_owner` handoff if late.
 
 `GATE_CALL_WARM_TRANSFER` (dark; owner 2026-11-16 "ok build all", live-call suite part 6; needs `GATE_CALL_CONFERENCE_PATH`, `GATE_CALL_HOLD` and `CALL_TRANSFER_TO`): five Twilio-signed routes next to the conference routes, all with `parent=<CallSid>` (a bad or missing `parent` or `n` answers `<Hangup/>`, or 200 for the status route). `POST /conference-staff-menu-choice` Digits 2 starts the transfer when it is offered. `POST /conference-transfer-wait?parent=…[&first=1]` is the staff loop while it rings: a 5 s `<Gather numDigits="1">` whose action is `/conference-staff-menu-choice?parent=…&wait=1` (1 cancels and returns; with `wait=1` any key other than 1 or 2 goes back to this loop, never to the hold menu), saying "Calling now. Press 1 to go back to the caller." on `first=1`, then `<Redirect>` to itself; when taken it says "Your call is transferred. Stay on to introduce the caller, or hang up." and joins the room as `staff-2` (no star, no action); when unanswered it says "No answer." and returns the caller as a press 1 does. `POST /conference-transfer-answer?parent=…&n=<n>` is the url of the REST call to `CALL_TRANSFER_TO`: a `<Gather numDigits="1" timeout="8">` with "<name> is transferring a caller. Press 1 to take the call." (twice; "A team member" when the number is not a mapped CSR), else "The transfer ended. Goodbye." or "The caller hung up.". `POST /conference-transfer-accept?parent=…&n=<n>` Digits 1: "Connecting." and the staff `<Dial><Conference>` (his leg becomes the winning leg), or the voicemail goodbye, "The caller hung up.", "The transfer ended. Goodbye." An unhold not confirmed in time answers "One moment.", a 1 s `<Pause>` and a `<Redirect>` to the same route with `&retry=1` (a fetch with no Digits that settles again), never a hang-up: his leg is already the winning leg, so its end would end the room. A closed call ends the loop with "The caller hung up.". After he took the call, any other staff leg that returns (a key on the transfer wait or the menu) joins as a second staff (`participantLabel="staff-2"`, no star, no action), also during a later hold of his: the hold's decision point reads the call's stored winner under its lock, so a press 1 or 2 from that leg neither returns nor transfers his hold, a late or redelivered `/conference-staff-left` from its old `<Dial>` starts no hold (it joins as `staff-2`), and the menu route never gives that leg the hold menu. The roles never depend on the gate: turning it off only stops new transfers. `POST /conference-transfer-status?parent=…&n=<n>` (statusCallback, terminal statuses only, answers 200 either way): an end without a press 1 fails the transfer, and the end of the winning leg after a press 1 ends the room as `/conference-staff-status` does. Gate off = none of these is reached and the hold menu is byte-identical.
@@ -6604,6 +6631,12 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
+dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
+monthly mosquito plan from the frozen table by lot size, and the public price
+ranges follow it. Same request and response fields. Estimates already made keep
+their prices through the saved `legacyMosquitoPlanPrices` stamp, on their public
+estimate page too. No route, auth, token or rate-limit change.
 Water proximity and dock inputs (owner 2026-12-01, "mosquito flat 10" + "gis 50ft"):
 `/api/public/quote/calculate` reads optional `waterProximity`, `waterDistance`,
 and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`, backed
@@ -7483,8 +7516,8 @@ estimate without termite or unclassifiable work. An estimate with termite work
 states no callback, money-back, satisfaction or no-contract terms for any
 service; its termite work states "no guarantee" except the terms of a
 termite bond, trenching warranty or pre-slab warranty option the customer
-selected. The follow-up emails state the pest and lawn
-money-back guarantee as 90 days (owner 2026-12-26); the page names no day count.
+selected. The page, its proposal document, its service-details PDFs, Ask Waves and
+the follow-up emails all say "90-day money-back guarantee" (owner 2026-12-26).
 Where no estimate-wide terms apply, Ask Waves answers every
 guarantee question with one per-service list under these rules, never infers
 from a question's wording which service is meant, and never serves a model

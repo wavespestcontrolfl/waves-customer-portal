@@ -33,12 +33,12 @@ const REPORT = {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('LawnReportViewPage', () => {
-  it('the template class and the shared header with the first name and city', async () => {
+  it('the template class and the shared header', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, report: REPORT }) })));
     const { container } = renderAt();
     expect(await screen.findByRole('heading', { level: 1, name: /Here's what we saw at your Venice lawn/i })).toBeInTheDocument();
     expect(container.querySelector('.lawn-report-page')).toHaveClass('customer-report-template');
-    expect([...container.querySelectorAll('.report-header-contact > div')].map(line => line.textContent)).toEqual(['Dana', 'Venice']);
+    expect([...container.querySelectorAll('.report-header-contact > div')].map(line => line.textContent)).toEqual([]);
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
@@ -117,7 +117,7 @@ describe('LawnReportViewPage', () => {
   it('shows a friendly not-available state on 404', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ error: 'Report not found' }) })));
     renderAt();
-    expect(await screen.findByText(/isn't available/i)).toBeInTheDocument();
+    expect(await screen.findByText(/can.t find that report/i)).toBeInTheDocument();
   });
 
   it('keeps a temporary outage distinct from a missing report and retries', async () => {
@@ -125,8 +125,8 @@ describe('LawnReportViewPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderAt();
 
-    expect(await screen.findByText(/couldn.t load that lawn report/i)).toBeInTheDocument();
-    expect(screen.queryByText(/isn't available/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/can.t load your report/i)).toBeInTheDocument();
+    expect(screen.queryByText(/can.t find that report/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

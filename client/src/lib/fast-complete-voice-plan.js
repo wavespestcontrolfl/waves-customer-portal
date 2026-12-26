@@ -21,6 +21,8 @@
 //    Complete waits on them like a Check;
 //  - a How the tech tapped themselves (form.methodPicked) is never replaced,
 //    even when it is the default way.
+import { houseMixKey } from './fast-complete-dosage';
+import { inUsageUnit } from './lawn-sheet-rows';
 import { UNIT_CHOICES, amountText, hasAmount, usualAmountFor } from './fast-complete-products';
 import { submittedAmount } from './measure-units';
 
@@ -165,6 +167,10 @@ function wantedAmount(plan, key, row, p) {
 
 // An amount that was said is not the one worked out for the home: that one's gallons and rate go with it.
 const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
+
+// An amount typed on a spray is no longer what its gallons came to, so it goes without them and without a rate; the gallons can still
+// be tapped after it.
+export const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, rateInput: '', tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
 
 function applyAmount(plan, key, p) {
   const saidNumber = p.amount != null && p.unit;
@@ -390,7 +396,8 @@ function lawnAmountPatch(row, p, techsRow, checks, key) {
     checks.push({ text: `Heard ${quoted(p.heard)} — enter the amount for ${row.name}.`, watch: key });
     return {};
   }
-  const want = { amount: p.amount, unit: p.unit };
+  // Heard in ounces, shown in the one unit the product is used in.
+  const want = rowAmount(inUsageUnit({ ...row, totalAmount: p.amount, amountUnit: p.unit }));
   if (hasAmount(row) && sameAmount(rowAmount(row), want)) return {};
   // An amount on a row the tech turned on and typed is the tech's own (planned/last-visit defaults can be updated by voice).
   if (techsRow && hasAmount(row) && !row.fromLast && !row.fromPlan) {

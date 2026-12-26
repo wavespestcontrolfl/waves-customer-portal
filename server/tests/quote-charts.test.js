@@ -1,6 +1,6 @@
 // The period the Dashboard tab in Quotes reads, and the one endpoint that takes it.
 jest.mock('../models/db', () => jest.fn());
-const { PERIODS, chartWindow } = require('../services/quote-charts');
+const { PERIODS, chartWindow } = require('../services/chart-window');
 
 const spans = (period, now) => chartWindow(period, new Date(now)).buckets.map(({ start, end }) => `${start} ${end}`);
 

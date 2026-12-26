@@ -64,6 +64,8 @@ const {
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
 const { serviceDurationMinutes } = require('./service-library');
+const { ONE_TIME_LAWN_KEYS, UNPICKED_KEY, LAWN_PEST_KEY, lawnTreatmentKey, mentionsLawnPest } = require('../config/one-time-lawn-names');
+const { bookedLawnName } = require('./scheduling/onetime-lawn-profile');
 const { expectedServiceMinutes, expectedMinutesForServices, ensureCatalogLoaded } = require('./scheduling/expected-service-minutes');
 const { loadTechRampMinutes } = require('./scheduling/tech-ramp');
 const { violatesTravelGap } = require('./scheduling/travel-gap');
@@ -510,12 +512,17 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
   return null;
 }
 
-const ONE_TIME_LAWN_CATALOG_KEYS = new Set(['lawn_care_one_time', 'lawn_pest_knockdown']);
+const ONE_TIME_LAWN_CATALOG_KEYS = new Set(ONE_TIME_LAWN_KEYS);
 
 function oneTimeLawnCatalogKeyForLegacyRow(primary, identityText) {
-  if (String(primary?.treatmentType || '').trim().toLowerCase() === 'pest') return 'lawn_pest_knockdown';
-  if (/\blawn\s+pest\s+knockdown\b/i.test(String(identityText || ''))) return 'lawn_pest_knockdown';
-  return 'lawn_care_one_time';
+  const sold = lawnTreatmentKey(primary?.treatmentType);
+  return sold !== LAWN_PEST_KEY && mentionsLawnPest(identityText) ? LAWN_PEST_KEY : sold;
+}
+
+// An estimate saved before the treatments had their own entries names the general one: its treatment picks the entry.
+function soldCatalogKey(primary, engineKey) {
+  const saved = String(primary?.catalogServiceKey || '').trim();
+  return engineKey === 'one_time_lawn' && saved === UNPICKED_KEY ? lawnTreatmentKey(primary.treatmentType) : saved;
 }
 
 function isAllowedCatalogKeyForEngine(engineKey, catalogKey) {
@@ -637,7 +644,7 @@ async function catalogLinkForProfile(conn, serviceProfile = {}, { preserveCapaci
   // between the quote and the acceptance still names the product the
   // customer was promised — dropping the identity there would silently
   // lose the included second treatment (pre-push codex P0).
-  const catalogKey = String(primary?.catalogServiceKey || '').trim();
+  const catalogKey = soldCatalogKey(primary, engineKey);
   if (catalogKey) {
     const byKey = await lookupVerifiedCatalogKey(conn, {
       engineKey, catalogKey, lockCatalogTable, catalogColumns, strictAllowanceRead, validateAllowance,
@@ -1817,7 +1824,7 @@ async function reserveSlot({
       const catalogServiceId = catalogLink ? catalogLink.id : null;
       const holdCanonicalLabel = canonicalServiceTypeForProfile(serviceProfile, estimate.service_interest, { serviceMode });
       const serviceType = catalogLink?.name
-        ? classifierStableServiceType(catalogLink.name, holdCanonicalLabel)
+        ? classifierStableServiceType(bookedLawnName(serviceProfile, catalogLink.name), holdCanonicalLabel)
         : holdCanonicalLabel;
 
       // Assignable-technician check: find-time only generates slots for
@@ -2795,7 +2802,7 @@ async function commitReservation({
       updates.service_id = commitLink ? commitLink.id : null;
       updates.service_key_snapshot = commitLink?.service_key || null;
       updates.service_type = commitLink?.name
-        ? classifierStableServiceType(commitLink.name, commitCanonicalLabel)
+        ? classifierStableServiceType(bookedLawnName(serviceProfile, commitLink.name), commitCanonicalLabel)
         : commitCanonicalLabel;
     }
 

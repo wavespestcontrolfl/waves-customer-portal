@@ -41,24 +41,9 @@ const defaults = {
       },
     ],
   },
-  "/api/admin/banking/cash-flow": {
-    period: { start: "2026-07-01", end: "2026-07-31" },
-    summary: {
-      total_revenue: 0,
-      total_expenses: 0,
-      stripe_fees: 0,
-      total_payouts: 0,
-      operating_cash_flow: 0,
-      bank_balance_delta: 0,
-      net_cash_flow: 0,
-      payment_count: 0,
-      payout_count: 0,
-      total_in: 0,
-      total_out: 0,
-      net: 0,
-    },
-    daily: [],
-    periods: [],
+  "/api/admin/banking/charts": {
+    unit: "month", unfinished: true, buckets: [{ start: "2026-07-01", end: "2026-07-20", in: 900, out: 400 }],
+    categories: [{ name: "Supplies", total: 390 }], stripeFees: 10,
   },
   "/api/admin/tax/dashboard": {
     ytdTaxCollected: 0,
@@ -510,23 +495,18 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
     expect(screen.getByRole("group", { name: "Match the payout arriving 7/21/2026" })).toBeInTheDocument();
   });
-  it("shows a failed cash-flow read as unavailable, and a real empty period as $0.00", async () => {
-    const key = "GET /api/admin/banking/cash-flow";
-    overrides.set(key, () =>
-      response({ error: "the cash-flow read failed" }, 500),
-    );
+  it("says the Dashboard charts are unavailable when they cannot be read, never $0, and reads them again on Retry", async () => {
+    const key = "GET /api/admin/banking/charts";
+    overrides.set(key, () => response({ error: "no" }, 500));
     open(BankingPage);
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Cashflow" }),
-    );
-    await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
-    expect(screen.queryByText("Revenue in")).toBeNull();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Banking section" })).getByRole("button", { name: "Dashboard" }));
+    await screen.findByText("The charts could not be loaded.");
+    expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(screen.queryByText(/came in/)).toBeNull();
     overrides.delete(key);
     fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
-    const label = await screen.findByText("Revenue in");
-    expect(label.parentElement).toHaveTextContent("$0.00");
+    expect(await screen.findByText("$500 more came in than went out")).toBeVisible();
+    expect(screen.getByText("Supplies take 98% of what you spend")).toBeVisible();
   });
   it("keeps taxability confirmation and restores the enabled control after failure", async () => {
     open(TaxPage);
@@ -999,8 +979,8 @@ describe("Banking: Cash today card", () => {
     const nav = within(screen.getByRole("navigation", { name: "Banking section" }));
     const summary = await screen.findByText("Cash today");
     expect(summary).toBeVisible();
-    fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
-    expect(await screen.findByText("Revenue in")).toBeVisible();
+    fireEvent.click(nav.getByRole("button", { name: "Dashboard" }));
+    expect(await screen.findByText("$500 more came in than went out")).toBeVisible();
     expect(summary).not.toBeVisible();
     expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) payout$/ })).toHaveLength(0);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
@@ -1092,7 +1072,6 @@ describe("Banking: Cash today card", () => {
 
 describe("Banking: Cash forecast tab", () => {
   const nav = () => within(screen.getByRole("navigation", { name: "Banking section" }));
-  const views = async () => within(await screen.findByRole("navigation", { name: "Cash view" }));
   const inputsKey = "GET /api/admin/banking/cash-forecast/inputs";
 
   it("lists Forecast when the forecast inputs read answers, and opens it", async () => {
@@ -1103,10 +1082,8 @@ describe("Banking: Cash forecast tab", () => {
       lowest: { booked: null, expected: null, booked_with_hire: null, expected_with_hire: null }, method: {}, missing: [],
     }));
     open(BankingPage);
-    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
-    fireEvent.click((await views()).getByRole("button", { name: "Forecast" }));
-    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    expect(screen.getByText("$4,321")).toBeInTheDocument();
+    fireEvent.click(await nav().findByRole("button", { name: "Forecast" }));
+    expect(await screen.findByText("Week by week")).toBeInTheDocument();
   });
 
   it("opens straight on the tab from the low-week bell's link (?tab=forecast)", async () => {
@@ -1121,18 +1098,15 @@ describe("Banking: Cash forecast tab", () => {
         <BankingPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    expect(nav().getByRole("button", { name: "Cashflow" })).toHaveAttribute("aria-current", "page");
-    expect((await views()).getByRole("button", { name: "Forecast" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("Week by week")).toBeInTheDocument();
+    expect(await nav().findByRole("button", { name: "Forecast" })).toHaveAttribute("aria-current", "page");
   });
 
   it("keeps Forecast hidden when the inputs read answers 403", async () => {
     overrides.set(inputsKey, () => response({ error: "no" }, 403));
     open(BankingPage);
     await waitFor(() => expect(requests.some((r) => r.key === inputsKey)).toBe(true));
-    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
-    expect(await screen.findByText("Revenue in")).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Cash view" })).not.toBeInTheDocument();
+    expect(nav().getAllByRole("button").map((b) => b.textContent)).toEqual(["Payouts", "Dashboard", "Exports"]);
     expect(screen.queryByRole("button", { name: "Forecast" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
   });
@@ -1152,9 +1126,10 @@ describe("Banking: sections, amounts and the export preview", () => {
       </MemoryRouter>,
     );
 
-  it("opens the section its link names, and keeps the rest of the address when the section changes", async () => {
+  it("opens the section its link names, an old Cashflow link too, and keeps the rest of the address when the section changes", async () => {
     openAt("/admin/banking?tab=cashflow&from=bell");
-    expect(await screen.findByText("Revenue in")).toBeVisible();
+    expect(await screen.findByText("$500 more came in than went out")).toBeVisible();
+    expect(nav().getByRole("button", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(nav().getByRole("button", { name: "Exports" }));
     expect(screen.getByTestId("where").textContent).toBe("?tab=exports&from=bell");
     fireEvent.click(nav().getByRole("button", { name: "Payouts" }));
@@ -1269,11 +1244,6 @@ describe("Banking: sections, amounts and the export preview", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("says so when no money moved between the cashflow dates", async () => {
-    openAt("/admin/banking?tab=cashflow");
-    expect(await screen.findByText("No money came in or went out between these dates.")).toBeInTheDocument();
   });
 });
 

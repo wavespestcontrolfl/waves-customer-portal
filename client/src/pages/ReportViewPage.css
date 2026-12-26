@@ -112,18 +112,6 @@
   font-size: 14px;
   line-height: 1.5;
 }
-.report-action-buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 16px;
-}
-.report-action-buttons > a,
-.report-action-buttons > button,
-.report-action-buttons > span {
-  width: 100%;
-}
-.report-action-label-short { display: none; }
 .service-report-hero {
   padding: 8px 0 0;
 }
@@ -725,8 +713,6 @@
   color: var(--muted);
   font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .reservice-row-value {
   color: var(--text);
@@ -1041,7 +1027,6 @@
   justify-content: space-between;
   gap: 12px;
   border: 1px solid var(--line);
-  border-left: 5px solid var(--zone-color, var(--line));
   border-radius: 10px;
   background: #fff;
   padding: 12px;
@@ -1553,7 +1538,6 @@
 .sr-row-title { font-size: 15px; font-weight: 700; color: var(--text); }
 .sr-row-detail { margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .sr-pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; font-size: 14px; color: var(--sr-tok-glass-navy); background: var(--wash); white-space: nowrap; height: fit-content; }
-.sr-finding-high { border-left: 3px solid var(--red); }
 .sr-advisory { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .sr-advisory strong { font-size: 20px; font-weight: 500; display: block; }
 .sr-advisory span { color: var(--muted); font-size: 14px; }
@@ -1654,6 +1638,20 @@
 }
 .solution-detail summary {
   align-items: flex-start;
+}
+.solution-detail summary::after {
+  content: '';
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin: 4px 4px 0;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.solution-detail[open] summary::after {
+  margin-top: 9px;
+  transform: rotate(225deg);
 }
 .solution-detail summary > span:first-child {
   color: var(--text);
@@ -1805,28 +1803,16 @@
 .treatment-story-card .treatment-story-note p + p {
   margin-top: 8px;
 }
-/* Owner 2026-10-22: the product facts read top to bottom in one
-   box (Purpose, then Active ingredient, then EPA Reg. No.), the
-   same grammar as the "How it works" box under it. */
+/* The product facts read top to bottom (owner 2026-10-22) as plain lines inside
+   the product card (owner 2026-12-26). */
 .product-purpose-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin-top: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--wash);
-  padding: 12px;
 }
 .product-why {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--wash);
-  padding: 12px;
-}
-.product-why {
-  margin-top: 12px;
-  background: #fff;
+  margin-top: 14px;
 }
 .product-purpose-grid p,
 .product-why p {
@@ -1990,8 +1976,6 @@
   line-height: var(--sr-tok-lh-heading);
   margin-bottom: var(--sr-tok-sp-xs);
   font-weight: var(--sr-tok-fw-bold);
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
 }
 .report-card h2 {
   margin: 0 0 16px;
@@ -2411,8 +2395,6 @@
   font-weight: 600;
 }
 .lawn-mowing-height .lawn-mowing-label {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   font-size: 14px;
   color: var(--muted);
   margin-right: 4px;
@@ -2506,10 +2488,6 @@
 .defense-status-item.status-needs_attention,
 .defense-status-item.status-watched {
   background: var(--wash);
-}
-.defense-status-item.status-action_required,
-.defense-status-item.status-needs_attention {
-  border-left: 3px solid var(--red);
 }
 .bug-file-grid {
   display: grid;
@@ -2736,8 +2714,6 @@
   font-family: var(--sr-tok-font-body);
   font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0;
-  text-transform: uppercase;
 }
 .map-toggle {
   border-color: var(--line-strong);
@@ -2774,57 +2750,11 @@
   transform: none;
   box-shadow: none;
 }
-/* Very narrow phones (320-374px): even slimmed 2-up columns can't hold
-   the nowrap button labels — fall back to a single column there only.
-   The extra .report-action-bar specificity outranks the 760px block's
-   2-up rule regardless of source order (codex P2 #3038). */
-@media (max-width: 374px) {
-  .report-action-bar .report-action-buttons { grid-template-columns: 1fr; }
-}
 @media (max-width: 760px) {
   .sr-top-inner { align-items: center; flex-direction: row; }
   .sr-actions { width: 100%; justify-content: stretch; }
   .sr-actions a, .sr-actions button { flex: 1; }
   .report-action-bar { padding: 16px; }
-  /* Keep the 2×2 grid on phones — four stacked full-width buttons made
-     the utility bar a full screen tall (audit 2026-07-28). Slimmer
-     button padding so "Download PDF" / "Portal Login" fit a half-width
-     column (the doc buttons are nowrap — codex P2 #3038). */
-  .report-action-buttons { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .report-action-buttons > a,
-  .report-action-buttons > button { padding-left: 10px; padding-right: 10px; }
-  /* Owner pick B (2026-10-03): on phones the tools are one row of
-     short labels — PDF / Share / Print / Login — so the greeting
-     and Today's result fit the first screen. Column
-     auto-flow keeps the row full when Print is hidden in the app.
-     The .report-action-bar prefix outranks the 374px single-column
-     rule; !important beats the buttons' inline docButton sizing. The
-     tools keep the 44px touch floor; the bar's padding gives it back. */
-  .report-action-bar[aria-label="Report tools"] { padding: 6px 8px; }
-  .report-action-bar .report-action-buttons {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    gap: 6px;
-    margin-top: 0;
-  }
-  .report-action-bar .report-action-buttons > a,
-  .report-action-bar .report-action-buttons > button {
-    min-height: 44px !important;
-    padding: 0 4px !important;
-    font-size: 14px !important;
-  }
-  .report-action-bar .report-action-buttons svg { display: none; }
-  .report-action-label-full {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-  .report-action-label-short { display: inline; }
   .service-status-main,
   .readiness-card-header { flex-direction: column; }
   .sr-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2912,7 +2842,6 @@ html[data-glass-theme] .service-report-v1 .sr-v2-body p { color: #3F4A65 !import
    600 on anchor buttons (Download PDF, Portal Login, Reschedule);
    these are the <button>s that still drew at 700. Size stays 14px
    (report type scale, owner 2026-10-05). */
-html[data-glass-theme] .service-report-v1 .report-action-buttons > button,
 html[data-glass-theme] .service-report-v1 .cross-sell-card .cross-sell-cta,
 html[data-glass-theme] .service-report-v1 .review-request-card .review-cta { font-weight: 600 !important; }
 html[data-glass-theme] .service-report-v1 .sr-cell,
@@ -2937,10 +2866,17 @@ html[data-glass-theme] .service-report-v1 .supporting-detail-grid {
   border: 0;
   overflow: visible;
 }
-html[data-glass-theme] .service-report-v1 .service-status-grid .sr-cell,
 html[data-glass-theme] .service-report-v1 .readiness-facts .sr-cell,
 html[data-glass-theme] .service-report-v1 .supporting-detail-grid .sr-cell {
   border: 1px solid rgba(255, 255, 255, 0.7);
+}
+/* The facts in the first card are plain lines, not tiles (owner 2026-12-26). */
+html[data-glass-theme] .service-report-v1 .service-status-grid .sr-cell {
+  min-height: 0;
+  padding: 4px 0;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 /* visit-timeline event tiles: solid #fff borders vanish on glass — restate
    as glass tiles and keep the connector visible (owner ask 2026-07-09) */
@@ -2972,8 +2908,7 @@ html[data-glass-theme] .service-report-v1 .lawn-water-cta {
   border-color: rgba(255, 255, 255, 0.65) !important;
 }
 /* Nested boxes inside glass cards use a whisper-white tint with NO nested
-   backdrop-filter (blur-on-blur blurs nothing and slows phones). Accent-left
-   rows keep their 4px left border color intact. */
+   backdrop-filter (blur-on-blur blurs nothing and slows phones). */
 html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner, .applied-product-card, .solution-detail) {
   background: rgba(255, 255, 255, 0.46) !important;
   border-top-color: rgba(255, 255, 255, 0.68) !important;
@@ -2981,16 +2916,16 @@ html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner, .applie
   border-bottom-color: rgba(255, 255, 255, 0.68) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
 }
-html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) {
+html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner, .applied-product-card, .solution-detail) {
   border-left-color: rgba(255, 255, 255, 0.68) !important;
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: rgba(255, 255, 255, 0.93) !important; border-top-color: #7C8DA0 !important; border-right-color: #7C8DA0 !important; border-bottom-color: #7C8DA0 !important; }
-  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: rgba(255, 255, 255, 0.93) !important; border-top-color: #7C8DA0 !important; border-right-color: #7C8DA0 !important; border-bottom-color: #7C8DA0 !important; }
-  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
 }
 @media (forced-colors: active) {
   html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: Canvas !important; color: CanvasText !important; border-color: CanvasText !important; box-shadow: none !important; }
@@ -3033,7 +2968,7 @@ html[data-glass-theme] .service-report-v1 .sr-ink {
   }
   html[data-glass-theme] .service-report-v1 [data-glass],
   html[data-glass-theme] .service-report-v1 [data-glass-accent],
-  html[data-glass-theme] .service-report-v1 .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .service-report-v1 .lawn-glass-inner,
   html[data-glass-theme] .service-report-v1 .applied-product-card,
   html[data-glass-theme] .service-report-v1 .solution-detail {
     border-left-color: #d4d4d4 !important;

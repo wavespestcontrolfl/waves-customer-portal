@@ -104,21 +104,48 @@ function lawnComplexityMinutes({ landscapeComplexity, shrubDensity, hasPrivacyFe
   );
 }
 
-// What a lawn visit really takes, for the REPORTED cost and margin only (owner 2026-12-25): 20 minutes on site at every
-// size (the owner's standard, the same minutes job costing books) and the 12-minute report-only drive (owner 2026-12-02).
-// computeLawnCostFloor below keeps its own minutes: saved cost-plus quotes and a re-armed floor price from them.
-const LAWN_REPORTING_MINUTES = Object.freeze({ onSite: 20, drive: 12 });
+// Minutes on site for a lawn visit (owner 2026-12-25, his Lawn Service Times page), the ONE formula route planning, job costing
+// and the reported quote cost share. Each part is rounded up. The spreader reloads past every 20,000 sq ft and the spray rig
+// refills past every 55,000. Every visit also spot-treats weeds.
+const LAWN_FIELD_TIMES = Object.freeze({
+  granular: Object.freeze({ fixed: 10, per1000: 1, loadSqFt: 20000, reloadMinutes: 3 }),
+  spray: Object.freeze({ fixed: 11, per1000: 1.5, loadSqFt: 55000, reloadMinutes: 10 }),
+});
+const wholeMinutes = (fixed, per1000, turfSqFt) => fixed + Math.ceil((per1000 * turfSqFt) / 1000);
+
+function lawnVisitMinutes(turfSqFt, method = 'spray') {
+  const t = LAWN_FIELD_TIMES[method] || LAWN_FIELD_TIMES.spray;
+  const reloads = Math.max(0, Math.ceil(turfSqFt / t.loadSqFt) - 1);
+  return wholeMinutes(t.fixed, t.per1000, turfSqFt) + reloads * t.reloadMinutes + wholeMinutes(2, 1.5, turfSqFt);
+}
+
+// A visit that only treats spots (a lawn re-service).
+function lawnSpotVisitMinutes(turfSqFt) {
+  return wholeMinutes(8, 1.5, turfSqFt);
+}
+
+// The average visit of a plan: the program spreads granules in February, April, May and October, 4 visits a year on the
+// 9-visit and the 12-visit plan alike, and sprays on the rest. Shorter plans take the 12-visit share.
+function lawnPlanVisitMinutes(turfSqFt, visits) {
+  const granularShare = 4 / (Number(visits) === 9 ? 9 : 12);
+  return granularShare * lawnVisitMinutes(turfSqFt, 'granular') + (1 - granularShare) * lawnVisitMinutes(turfSqFt, 'spray');
+}
+
+// For the REPORTED cost and margin only: on-site minutes with no lawn size on file, and the 12-minute report-only drive (owner
+// 2026-12-02). computeLawnCostFloor below keeps its own minutes: saved cost-plus quotes and a re-armed floor price from them.
+const LAWN_REPORTING_MINUTES = Object.freeze({ onSite: 25, drive: 12 });
 
 // Reported annual cost of a lawn plan. It carries only the default callback reserve: real lawn callbacks (2 of 98 visits,
 // Aug to Dec 2026) cost under $1 a visit, so high pressure or poor condition adds nothing here. It never sets a price.
 function computeLawnReportedCost({
+  lawnSqFt,
   visits,
   materialCostPerVisit,
   laborRate,
   callbackReservePerVisit,
   equipmentReservePerVisit = 0,
   adminAnnual,
-  onSiteMinutes = LAWN_REPORTING_MINUTES.onSite,
+  onSiteMinutes = Number(lawnSqFt) > 0 ? lawnPlanVisitMinutes(Number(lawnSqFt), visits) : LAWN_REPORTING_MINUTES.onSite,
   driveMinutes = LAWN_REPORTING_MINUTES.drive,
 }) {
   const annualMaterial = materialCostPerVisit * visits;
@@ -195,6 +222,9 @@ module.exports = {
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   LAWN_REPORTING_MINUTES,
+  lawnVisitMinutes,
+  lawnSpotVisitMinutes,
+  lawnPlanVisitMinutes,
   computeLawnReportedCost,
   computeLawnCostFloor,
 };

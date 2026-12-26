@@ -12,7 +12,7 @@ const prose = { margin: 0, fontSize: 16, color: 'var(--text)', lineHeight: 1.5 }
 
 function FindingCard({ title, lines }) {
   return (
-    <div className="lawn-glass-inner lawn-glass-accent-left" data-testid="lawn-finding" style={{ border: `1px solid ${CUSTOMER_SURFACE.border}`, borderLeft: `4px solid ${COLORS.glassNavy}`, borderRadius: 12, padding: '14px 16px' }}>
+    <div className="lawn-glass-inner" data-testid="lawn-finding" style={{ border: `1px solid ${CUSTOMER_SURFACE.border}`, borderRadius: 12, padding: '14px 16px' }}>
       <div role="heading" aria-level={3} style={{ margin: '0 0 6px', fontFamily: FONTS.heading, fontWeight: 700, fontSize: 17, lineHeight: 1.25, color: COLORS.glassNavy }}>{title}</div>
       <div style={{ display: 'grid', gap: 4 }}>
         {lines.filter(([, value]) => value).map(([label, value]) => <InsightLine key={label} label={label} value={value} size={16} />)}

@@ -567,7 +567,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
   const listQuery = base()
     .leftJoin('customers as c', 's.customer_id', 'c.id')
     .leftJoin('technicians as t', 's.technician_id', 't.id')
-    .select('s.id', 's.customer_id', 's.technician_id', 's.service_type', 's.scheduled_date', 's.status', 's.source_estimate_id', 'c.first_name', 'c.last_name', 't.name as tech_name');
+    .select('s.id', 's.customer_id', 's.technician_id', 's.service_type', 's.scheduled_date', 's.status', 's.arrived_at', 's.window_start', 's.window_end', 's.estimated_duration_minutes', 's.source_estimate_id', 'c.first_name', 'c.last_name', 't.name as tech_name');
   if (safeSort === 'oldest') {
     listQuery.orderBy('s.scheduled_date', 'asc').orderBy('s.id', 'asc');
   } else {
@@ -600,6 +600,10 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
       metadata: {
         serviceType: row.service_type,
         status: row.status,
+        arrived: Boolean(row.arrived_at) || row.status === 'on_site',
+        windowStart: row.window_start,
+        windowEnd: row.window_end,
+        estimatedDuration: row.estimated_duration_minutes,
         scheduledDate,
         daysOverdue,
         withinReviewWindow,

@@ -70,13 +70,10 @@ const renderSection = (sec, lawnCalendar) => render(
 );
 
 describe('ServiceSection wiring', () => {
-  it('asks the customer to pick a program only when the lawn card has more than one', () => {
+  it('is titled with the service, however many programs it offers', () => {
     const lawn = section('lawn_care', 'Lawn Care');
-    renderSection(lawn);
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^Lawn Care by Waves$/);
-    cleanup();
     renderSection({ ...lawn, frequencies: [frequency, { ...frequency, key: 'premium' }] });
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Lawn Care by Waves — pick the program that fits your turf');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^Lawn care$/);
   });
   it('shows the calendar on the lawn section only when the payload carries the selected frequency', () => {
     renderSection(section('lawn_care', 'Lawn Care'), { programs: { standard: program() } });

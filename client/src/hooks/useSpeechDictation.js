@@ -1,9 +1,9 @@
 import { showAdminDialog } from '../components/admin/showAdminDialog';
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  classifyAudioRoute, createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
-  stopOnLoginChange, stopQuietly, transcribeClip, transcribeClipWithResend, UNSENT_MESSAGE,
+  classifyAudioRoute, dictationTarget, openRecorderSlot, pickMode, stopOnLoginChange, transcribeClip, transcribeClipWithResend, UNSENT_MESSAGE,
 } from "./serverDictation";
+import { createAudioRecorder, guardRecording, pickRecorderMime, requestMicStream, stopQuietly } from "./clipRecorder";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
 import { isGlassesBridgeAvailable, isGlassesMicReadySync, startGlassesDictationSession, warmGlassesCapability } from "../native/wavesAdminGlasses";

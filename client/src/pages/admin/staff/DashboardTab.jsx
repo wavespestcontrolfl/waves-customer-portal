@@ -1,10 +1,10 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useId } from "react";
 import { Badge, Button, Card, CardTitle, UiSurface } from "../../../components/ui";
-import { CHART_GRID, CHART_PRIMARY, CHART_TICK, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
-import useIsMobile from "../../../hooks/useIsMobile";
-import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
-import { DAYS, StatList, adminFetch, effectivePayRate, fmt, fmtHrs, fmtPct, paidMinutesOf, ymdOnly } from "./staffShared";
+import ChartsTab from "../../../components/dashboard/ChartsTab";
+import SliderCard from "../../../components/dashboard/SliderCard";
+import { staffSlides, weekHours } from "../staff-slides";
+import { StatList, adminFetch, effectivePayRate, fmt, fmtHrs, fmtPct, paidMinutesOf } from "./staffShared";
 
 const num = (v) => parseFloat(v) || 0;
 const sumOf = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0);
@@ -83,89 +83,33 @@ function TodayCard({ data, restricted, nowMs }) {
   );
 }
 
-// A column segment drawn from its top: 4 px round where it ends the column, square on the baseline.
-function columnPath(x, y, w, h, roundTop) {
-  const r = roundTop ? Math.min(4, h, w / 2) : 0;
-  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
-}
-
-const PLOT_H = 120;
-const TOP = 18; // room above a full column for its hours
-const BAR_W = 24; // thin columns, centred in each day's slot
-
-// Paid hours by day, with overtime on top for the office. A technician viewer gets no overtime split:
-// the server never sends them overtime_minutes (techSafeDailySummary).
-function WeekChart({ weekDailies, weekStart, restricted }) {
-  const step = useIsMobile(640) ? 42 : 64;
-  const width = DAYS.length * step + 20;
-  const base = TOP + PLOT_H;
-  const days = DAYS.map((day, i) => {
-    const rows = weekDailies.filter((d) => ymdOnly(d.work_date) === addDays(weekStart, i));
-    const paid = sumOf(rows, paidMinutesOf);
-    const ot = restricted ? 0 : Math.min(paid, sumOf(rows, (d) => num(d.overtime_minutes)));
-    const words = `${day} ${fmtHrs(paid)}${ot > 0 ? ` (${fmtHrs(ot)} overtime)` : ""}`;
-    return { day, paid, reg: paid - ot, ot, words };
-  });
-  const max = Math.max(480, ...days.map((d) => d.paid));
-  const scale = (min) => (min / max) * PLOT_H;
+// The hours of the week by day, and for the office its revenue and overtime. Overtime is per technician per week: the
+// server puts each tech's minutes past 40 h on that tech's days (overtime_minutes).
+function WeekCard({ data, restricted }) {
   return (
-    <svg role="img" aria-label={`Paid hours by day: ${days.map((d) => d.words).join(", ")}`} width="100%" height={base + 30} viewBox={`0 0 ${width} ${base + 30}`} preserveAspectRatio="xMinYMid meet">
-      <line x1={0} x2={width} y1={base + 0.5} y2={base + 0.5} stroke={CHART_GRID} />
-      {days.map(({ day, paid, reg, ot, words }, i) => {
-        const slot = i * step + 10;
-        const x = slot + (step - BAR_W) / 2;
-        const regH = scale(reg);
-        const otTop = base - regH - (reg > 0 && ot > 0 ? 2 : 0) - scale(ot);
-        return (
-          <g key={day}>
-            <title>{words}</title>
-            <rect x={slot} y={0} width={step} height={base + 30} fill="transparent" />
-            {reg > 0 && <path d={columnPath(x, base - regH, BAR_W, regH, ot === 0)} fill={CHART_PRIMARY} />}
-            {ot > 0 && <path data-series="overtime" d={columnPath(x, otTop, BAR_W, scale(ot), true)} fill={CHART_WARN} />}
-            {paid > 0 && (
-              <text x={slot + step / 2} y={(ot > 0 ? otTop : base - regH) - 4} textAnchor="middle" fontSize={14} fill={CHART_TICK}>
-                {(paid / 60).toFixed(1)}
-              </text>
-            )}
-            <text x={slot + step / 2} y={base + 20} textAnchor="middle" fontSize={14} fill={CHART_TICK}>{day}</text>
-          </g>
-        );
-      })}
-    </svg>
+    <section aria-label="This week" className="grid min-w-0">
+      <SliderCard slides={[weekHours(data, restricted)]} />
+    </section>
   );
 }
 
-// The week: paid hours, revenue and overtime, then paid hours by day. Overtime is per technician per
-// week: the server puts each tech's minutes past 40 h on that tech's days (overtime_minutes, the same
-// field the chart stacks). One 40 h line on the whole team's hours reported overtime nobody worked.
-function WeekCard({ data, restricted }) {
-  const { weekDailies } = data;
-  const otMin = sumOf(weekDailies, (d) => num(d.overtime_minutes));
-  const stats = [["Hours", fmtHrs(sumOf(weekDailies, paidMinutesOf))]];
-  if (!restricted) {
-    stats.push(
-      ["Revenue", fmt(sumOf(weekDailies, (d) => num(d.revenue_generated)))],
-      ["Overtime", fmtHrs(otMin), otMin > 0 ? "warn" : undefined],
-    );
-  }
+const ofTech = (rows, id) => rows.find((row) => row.technician_id === id);
+
+// One card a tech, then today and the week.
+function ThisWeek({ data, techs, restricted }) {
+  const nowMs = Date.now();
   return (
-    <Card role="region" aria-labelledby="staff-dashboard-week" className="grid gap-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <CardTitle id="staff-dashboard-week" className="m-0">This week</CardTitle>
-        {!restricted && otMin > 0 && (
-          <ul className="m-0 flex list-none gap-4 p-0 text-ui-caption text-ink-secondary">
-            {[["Regular", CHART_PRIMARY], ["Overtime", CHART_WARN]].map(([label, color]) => (
-              <li key={label} className="flex items-center gap-1.5">
-                <span aria-hidden className="size-2.5 rounded-sm" style={{ background: color }} />
-                {label}
-              </li>
-            ))}
-          </ul>
-        )}
+    <>
+      <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+        {techs.map((tech) => (
+          <TechCard key={tech.id} tech={tech} shift={ofTech(data.activeShifts, tech.id)} summary={ofTech(data.todaySummaries, tech.id) || {}} restricted={restricted} nowMs={nowMs} />
+        ))}
       </div>
-      <StatList stats={stats} />
-      <WeekChart weekDailies={weekDailies} weekStart={data.weekStart} restricted={restricted} />
-    </Card>
+      <div className="grid items-start gap-4 md:grid-cols-2">
+        <TodayCard data={data} restricted={restricted} nowMs={nowMs} />
+        <WeekCard data={data} restricted={restricted} />
+      </div>
+    </>
   );
 }
 
@@ -207,29 +151,17 @@ export function DashboardTab({ showToast }) {
   // A technician response's summaries carry no jobs, job minutes, revenue, utilization or overtime
   // (server-side projection, admin-timetracking.js GET /): hide those numbers, never show them as 0.
   const restricted = data.viewerRole === "technician";
-  const nowMs = Date.now();
-  const shiftOf = (id) => activeShifts.find((s) => s.technician_id === id);
-  const summaryOf = (id) => todaySummaries.find((s) => s.technician_id === id);
   // Only techs with activity: clocked in now, or time today or this week.
-  const liveTechs = allTechs.filter((t) => shiftOf(t.id) || summaryOf(t.id) || weekDailies.some((d) => d.technician_id === t.id));
-
-  if (liveTechs.length === 0) {
-    return (
-      <UiSurface density="comfortable">
-        <Card className="p-8 text-center text-ui-body text-ink-secondary">No one has clocked in this week.</Card>
-      </UiSurface>
-    );
-  }
+  const liveTechs = allTechs.filter((t) => [activeShifts, todaySummaries, weekDailies].some((rows) => ofTech(rows, t.id)));
 
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
-        {liveTechs.map((tech) => (
-          <TechCard key={tech.id} tech={tech} shift={shiftOf(tech.id)} summary={summaryOf(tech.id) || {}} restricted={restricted} nowMs={nowMs} />
-        ))}
-      </div>
-      <TodayCard data={data} restricted={restricted} nowMs={nowMs} />
-      <WeekCard data={data} restricted={restricted} />
+      {liveTechs.length === 0 ? (
+        <Card className="p-8 text-center text-ui-body text-ink-secondary">No one has clocked in this week.</Card>
+      ) : (
+        <ThisWeek data={data} techs={liveTechs} restricted={restricted} />
+      )}
+      {!restricted && <ChartsTab path="/admin/timetracking/charts" usual="6m" slides={staffSlides} />}
     </UiSurface>
   );
 }

@@ -128,6 +128,7 @@ const {
   buildEstimateAssistantContext,
 } = require('../services/estimate-assistant');
 const { loadPublicEstimateSupportSources } = require('../services/estimate-ai-context');
+const { messagePage } = require('../utils/message-page');
 const {
   WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_E164,
@@ -1038,6 +1039,11 @@ function signEstimateAskToken(estimate = {}, tokenOverride) {
   }, ESTIMATE_ASK_TOKEN_SECRET, { expiresIn: ESTIMATE_ASK_TOKEN_TTL_SECONDS });
 }
 
+// What /data gives the Ask Waves box: the signed token, and the mic while GATE_ESTIMATE_ASK_VOICE is on.
+function estimateAskFields(estimate) {
+  return { askToken: signEstimateAskToken(estimate), ...(featureGates.estimateAskVoiceLive() ? { askVoice: true } : {}) };
+}
+
 function verifyEstimateAskToken(req, estimate) {
   const supplied = req.get('x-estimate-ask-token') || req.body?.askToken;
   if (!supplied) return false;
@@ -1085,13 +1091,16 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 
 // Map a one-time service name to the booking page's service id (matches PublicBookingPage SERVICES).
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
+const lawnNames = require('../config/one-time-lawn-names');
+const ONE_TIME_LAWN_BOOKINGS = ['weed', 'fertilizer', 'fungicide'].map((treatment) => ({ id: lawnNames.lawnTreatmentKey(treatment), label: lawnNames.lawnTreatmentName(treatment) }));
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
   [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal).*sanitation/, { id: 'rodent', label: 'Rodent Control' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
-  [/lawn.*knockdown|knockdown.*lawn/, { id: 'lawn_pest_knockdown', label: 'Lawn Pest Knockdown Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  [/lawn.*knockdown|knockdown.*lawn|time lawn pest control/, { id: 'lawn_pest_knockdown', label: 'One-Time Lawn Pest Control Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  ...ONE_TIME_LAWN_BOOKINGS.map((svc) => [new RegExp(svc.label.toLowerCase().replace(/ service$/, '')), svc]),
   [/lawn|turf|aeration|seed|weed/, { id: 'lawn_care', label: 'Lawn Care' }], [/mosquito/, { id: 'mosquito', label: 'Mosquito Control' }],
   [/tree|shrub|palm|ornamental/, { id: 'tree_shrub', label: 'Tree & Shrub Service' }], [/termite/, { id: 'termite', label: 'Termite Inspection' }], [/rodent|rat|mouse/, { id: 'rodent', label: 'Rodent Control' }],
 ]);
@@ -1117,21 +1126,20 @@ const lineCatalogKeyFor = (lines, svc) => {
 function recoveredOneTimeLawnCatalogKey(estData, src) {
   if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
   const label = String(src.label || src.name || '');
-  if (/\blawn\s+pest\s+knockdown\b/i.test(label)) return 'lawn_pest_knockdown';
-  const directType = String(src.treatmentType || '').trim().toLowerCase();
-  if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+  if (lawnNames.mentionsLawnPest(label)) return lawnNames.LAWN_PEST_KEY;
+  if (src.treatmentType) return lawnNames.lawnTreatmentKey(src.treatmentType);
   const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');
   if (authRows.length === 1) {
     const authKey = knownCatalogKey(authRows[0].catalogServiceKey);
-    if (authKey) return authKey;
-    return authRows[0].treatmentType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
+    return authKey && authKey !== lawnNames.UNPICKED_KEY ? authKey : lawnNames.lawnTreatmentKey(authRows[0].treatmentType);
   }
-  return 'lawn_care_one_time';
+  return lawnNames.UNPICKED_KEY;
 }
 const recoveredCatalogKey = (estData, itemOrList) => {
   const src = Array.isArray(itemOrList) ? itemOrList[0] : itemOrList;
   const direct = itemCatalogKey(src);
-  if (knownCatalogKey(direct)) return direct;
+  // An older estimate names the general lawn entry: its treatment picks the entry below.
+  if (knownCatalogKey(direct) && direct !== lawnNames.UNPICKED_KEY) return direct;
   const lawnKey = recoveredOneTimeLawnCatalogKey(estData, src);
   if (lawnKey) return lawnKey;
   const lines = [estData?.engineResult?.lineItems, estData?.lineItems].filter(Array.isArray).flat();
@@ -5624,56 +5632,28 @@ function viewGreetingFirstName(view) {
   return resolved || 'there';
 }
 
+const ESTIMATE_SUPPORT_CTAS = [
+  { href: WAVES_SUPPORT_SMS_TEL, label: 'Text us' },
+  { href: WAVES_SUPPORT_PHONE_TEL, label: 'Call us' },
+];
+
 function renderExpiredPage(estimate) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Expired — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:560px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65}
-  a.btn{display:inline-block;margin-top:16px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:500}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>This estimate has expired</h1>
-  <p>Hi ${escapeHtml(viewGreetingFirstName(estimate))} — the estimate for <strong>${escapeHtml(estimate.address || 'your property')}</strong> is no longer active. Give us a call and we'll put together a fresh one.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  const address = estimate.address ? `<strong>${escapeHtml(estimate.address)}</strong><br>` : '';
+  return messagePage({
+    title: 'Estimate Expired',
+    heading: 'This estimate has expired',
+    body: `${address}Prices may have changed. Text or call and we’ll send you a new estimate.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 function renderEstimateNotFoundPage() {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Estimate Not Found — Waves</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,system-ui,sans-serif;background:#FAF8F3;color:#1B2C5B;min-height:100vh;display:flex;flex-direction:column}
-  .top-bar{background:#fff;border-bottom:1px solid #E7E2D7}
-  .top-bar-inner{max-width:960px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:16px 24px}
-  .top-phone{color:#1B2C5B;font-size:16px;font-weight:500;text-decoration:none}
-  .top-logo{height:28px;display:block}
-  .wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
-  .box{max-width:520px;background:#fff;border-radius:10px;padding:40px;text-align:center;border:1px solid #E7E2D7}
-  h1{font-family:'Source Serif 4',Georgia,serif;font-weight:500;letter-spacing:0;font-size:32px;line-height:1.12;margin:0 0 12px;color:#1B2C5B}
-  p{line-height:1.6;color:#3F4A65;margin:0}
-  a.btn{display:inline-block;margin-top:18px;padding:12px 22px;background:#1B2C5B;color:#fff;text-decoration:none;border-radius:10px;font-weight:700}
-</style>
-</head><body>
-${shellTopBar()}
-<div class="wrap"><div class="box">
-  <h1>Estimate not found</h1>
-  <p>This link may have expired or is no longer valid. Give us a call and we can send a fresh estimate link.</p>
-  <a class="btn" href="${WAVES_SUPPORT_PHONE_TEL}">Call ${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-</div></div>
-</body></html>`;
+  return messagePage({
+    title: 'Estimate Not Found',
+    heading: 'We can’t find that estimate',
+    body: `This link may be old or mistyped. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we’ll help.`,
+    ctas: ESTIMATE_SUPPORT_CTAS,
+  });
 }
 
 
@@ -6741,7 +6721,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
         <span class="plan-terms-detail">${planTermsNeutral ? 'Unused applications on the 12-month prepay plan are refunded on a prorated basis.' : 'On the 12-month prepay plan, cancel anytime and we refund every application you haven&rsquo;t used yet, prorated.'}</span>
       </li>` : ''}
       ${planTermsNeutral ? '' : `<li class="plan-terms-item">
-        <span class="plan-terms-term">Money-back guarantee</span>
+        <span class="plan-terms-term">90-day money-back guarantee</span>
         <span class="plan-terms-detail">If a covered problem comes back between visits, we re-treat free. If we can&rsquo;t solve it, we refund your most recent service payment.</span>
       </li>`}
     </ul>
@@ -10066,11 +10046,7 @@ async function handleEstimateView(req, res, next) {
     if (new Date(estimate.expires_at) < new Date() && estimate.status !== 'accepted') {
       return sendEstimatePageHtml(
         res,
-        renderExpiredPage({
-          address: estimate.address,
-          customerName: estimate.customer_name,
-          greetingFirstName: await estimateGreetingFirstToken(db, estimate),
-        }),
+        renderExpiredPage({ address: estimate.address }),
         200,
       );
     }
@@ -33631,7 +33607,7 @@ async function composeEstimateDataPayload(estimate, {
         ...(await resolveEstimateContactPhone(estimate)),
         referenceCode: estimateReferenceCode(estimate),
         address: contact.address,
-        askToken: signEstimateAskToken(estimate),
+        ...estimateAskFields(estimate),
         category: estimate.category || 'RESIDENTIAL',
         createdAt: estimate.created_at,
         // Pinned override only on a signed pdf render pass — see docRenderPin.
@@ -34466,6 +34442,9 @@ module.exports.isWaveGuardSetupOneTimeItem = isWaveGuardSetupOneTimeItem;
 module.exports.oneTimeItemAmount = oneTimeItemAmount;
 module.exports.handleEstimateAsk = handleEstimateAsk;
 module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
+// The spoken question's own daily budget (routes/estimate-ask-voice-public.js) counts through these.
+module.exports.estimateAskIpHash = estimateAskIpHash;
+module.exports.reserveAtomicEstimateAskBudget = reserveAtomicEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;

@@ -129,6 +129,44 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     pickedFeetByStop.clear();
   });
 
+  test('a tap on a spray\'s amount opens its box; what is typed stands when the feet change, until gallons are tapped', async () => {
+    const svc = { id: 'svc-typed', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
+    const base = mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } });
+    render(<FastCompleteSheet service={svc} request={base} onClose={() => {}} onCompleted={() => {}} />);
+    await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
+    expect(within(productLine('Taurus SC')).queryByLabelText('How much?')).toBeNull();
+    fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
+    const box = within(productLine('Taurus SC')).getByLabelText('How much?');
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: '0.45' } });
+    fireEvent.change(screen.getByLabelText('Feet around home'), { target: { value: '400' } });
+    expect(screen.getByRole('button', { name: 'Taurus SC — 0.45 fl oz' })).toBeTruthy();
+    tapGallons('Taurus SC', '2');
+    expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.8 fl oz' })).toBeTruthy();
+    shownFeetByStop.clear();
+    pickedFeetByStop.clear();
+  });
+
+  test('a re-service records the amount typed on a spray, with no gallons and no made-up rate', async () => {
+    const svc = { id: 'svc-typed-re', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service', reportFlow: false, laneFlow: false, typedFlow: false, status: 'confirmed', isCallback: true };
+    let sent = null;
+    const base = mockSheetRequest({ service: svc, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
+    const request = async (path, opts) => { if (!path.endsWith('/complete')) return base(path, opts); sent = JSON.parse(opts.body); return { success: true, serviceRecordId: 'rec-typed' }; };
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
+    fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
+    fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
+    fireEvent.click(screen.getByRole('button', { name: 'None' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+    await vi.waitFor(() => expect(sent).toBeTruthy());
+    expect(sent.products.map((p) => [p.productId, p.totalAmount, p.amountUnit])).toEqual([['tau', 0.45, 'fl_oz']]);
+    expect(sent.products[0]).not.toHaveProperty('sprayedGallons');
+    expect(sent.products[0].rate ?? null).toBeNull();
+  });
+
   test('General Pest perimeter_spray preserves fl_oz/gal rate unit on Taurus SC through warning check and submission', async () => {
     const svc = {
       id: 'svc-gp6-perim', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service',

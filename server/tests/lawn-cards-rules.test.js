@@ -18,6 +18,7 @@ describe('what we may promise', () => {
     const sodded = allowedFor({ grass: 'st_augustine', sod: NEW_SOD, ordinances: RULES_ON_FILE, today: '2026-12-24' });
     expect(sodded.actionIds).not.toContain('treat_weeds');
     expect(sodded.actionIds).toContain('check_roots');
+    expect(allowedFor({ grass: 'st_augustine', sod: { ...NEW_SOD, laid_on: '2026-02-10' }, ordinances: RULES_ON_FILE, today: '2026-04-10' }).actionIds).not.toContain('feed');
     expect(sodded.requiredTipIds).toEqual(['sod_date', 'skip_weed_killer']);
     const fresh = allowedFor({ grass: 'st_augustine', sod: { ...NEW_SOD, laid_on: '2026-12-14' }, ordinances: RULES_ON_FILE, today: '2026-12-24' });
     expect(fresh.actionIds.filter((id) => /treat_(weeds|insects|dry_spots)|feed/.test(id))).toEqual([]);
@@ -74,6 +75,22 @@ describe('the fixed checks', () => {
     ['intro', 'Give new sod a deep soaking every morning.'],
     ['intro', 'Leave the sprinklers on each morning.'],
     ['could_be', 'Chinch bugs damage the lawn and may spread.'],
+    ['could_be', 'It could be dry soil and heat, and chinch bugs chew the edges.'],
+    ['could_be', 'It could be a St. Augustine disease. Chinch bugs chew the edges.'],
+    ['could_be', 'It could be dry soil, chinch bugs are present or a dull blade.'],
+    ['could_be', 'It could be dry soil, or this is large patch.'],
+    ['could_be', 'It could be dry soil, there are grubs, or shade.'],
+    ['see', 'Brown patch disease shows by the walk.'],
+    ['see', 'A large patch fungus shows by the walk.'],
+    ['could_be', 'It could be dry soil. Brown patch is at the edges.'],
+    ['see', 'The side yard gate code is 4471.'],
+    ['see', 'The gate opens with four four seven one.'],
+    ['see', 'The passphrase is rosemary.'],
+    ['see', 'The passcode is rosemary.'],
+    ['see', 'The grass is pressed flat by the keypad.'],
+    ['see', 'Say rosemary to get in.'],
+    ['intro', 'Uneven spots need watering.'],
+    ['intro', 'You can see it needs a treatment.'],
     ['intro', 'You can spray weed killer now.'],
     ['intro', 'Turn on your sprinklers each morning.'],
     ['see', { text: 'Tan patches show.' }],
@@ -109,6 +126,16 @@ describe('the fixed checks', () => {
     ['could_be', 'Insects or a dull mower blade can look the same.'],
     ['could_be', 'Too little water or insect damage can look the same.'],
     ['could_be', 'Drought may be the cause.'],
+    ['could_be', 'It could be dry soil and heat beside the concrete, chinch bugs or mowing too low.'],
+    ['could_be', 'It could be shade and crowding from the tree, dry soil or old damage from chinch bugs.'],
+    ['could_be', 'It could be young St. Augustine shoots, bermudagrass or crabgrass.'],
+    ['could_be', 'It could be new sod drying out before it has rooted, large patch fungus or chinch bugs.'],
+    ['see', 'A large patch beside the concrete is bare and brown.'],
+    ['could_be', 'It could be thin grass letting weeds in or weak grass along the edge.'],
+    ['see', 'Two pale tracks are long and run side by side down the yard.'],
+    ['see', 'Long, pale wheel tracks run down the center of the side yard. The grass along them is worn and pressed flat.'],
+    ['could_be', 'It could be shade and tree roots competing for water or uneven watering. The brown patch sits by the tree.'],
+    ['see', 'There is a small brown patch by the walk. You can see bare runners.'],
     ['could_be', 'It could be a leaf fungus. We can’t tell from a photo.'],
     ['could_be', 'It could be dry soil, insects, or a leaf fungus.'],
     ['could_be', 'Dry soil and insects can look the same.'],

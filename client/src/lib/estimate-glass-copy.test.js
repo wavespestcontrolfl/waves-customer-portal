@@ -4,19 +4,15 @@ import {
   glassPackWithoutGuarantee,
   applyCommercialExteriorScope,
   commercialGlassActive,
-  copyHasPlanTermsClaim,
   glassCopyActive,
   glassCtaMicroFor,
   glassCtaMicroForKeys,
-  glassDayLinesFor,
   glassEstimateCopyFor,
   glassOneTimeHeroOverlay,
   glassPackWithOneTimeHero,
   glassPestInclusions,
   glassRewriteSlotSummary,
   glassRowInclusions,
-  glassSchedQualifier,
-  glassSchedTitle,
   glassServiceSlug,
   glassTierDisplay,
   setCommercialGlass,
@@ -24,7 +20,6 @@ import {
   treeShrubPalmBulletText,
   withTreeShrubPalmBullet,
   GLASS_COPY,
-  GLASS_DAY_LINES,
 } from './estimate-glass-copy';
 
 const setSearch = (search) => {
@@ -66,12 +61,12 @@ describe('glassEstimateCopyFor', () => {
 
   it('returns a pack for every service category under glass, none when glass is off', () => {
     setGlassDefault(true);
-    expect(glassEstimateCopyFor('pest_control').heroH1).toMatch(/pest-free \{city\} plan/);
+    expect(glassEstimateCopyFor('pest_control').heroH1).toBe('{first}, your pest control plan is ready');
     expect(glassEstimateCopyFor('lawn_care').heroH1).toMatch(/lawn/i);
     expect(glassEstimateCopyFor('mosquito').heroH1).toMatch(/mosquito/i);
     expect(glassEstimateCopyFor('termite_bait').heroH1).toMatch(/termite/i);
     expect(glassEstimateCopyFor('termite_trenching').heroH1).toMatch(/barrier/i);
-    expect(glassEstimateCopyFor('bundle').heroH1).toMatch(/complete home protection/i);
+    expect(glassEstimateCopyFor('bundle').heroH1).toBe('{first}, your Waves plan is ready');
     setGlassDefault(false);
     expect(glassEstimateCopyFor('pest_control')).toBeNull();
     expect(glassEstimateCopyFor('lawn_care')).toBeNull();
@@ -82,7 +77,7 @@ describe('glassEstimateCopyFor', () => {
     expect(glassEstimateCopyFor('mystery_service')).toEqual(glassEstimateCopyFor('bundle'));
   });
 
-  it('every pack carries the full field set the page consumes', () => {
+  it('every pack carries a title and its example questions', () => {
     setGlassDefault(true);
     const categories = [
       'pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'termite_bait',
@@ -92,10 +87,6 @@ describe('glassEstimateCopyFor', () => {
     for (const category of categories) {
       const pack = glassEstimateCopyFor(category);
       expect(pack.heroH1, category).toContain('{first}');
-      expect(pack.heroSub, category).toBeTruthy();
-      expect(pack.eyebrow, category).toBeTruthy();
-      expect(pack.aiTitle, category).toBeTruthy();
-      expect(pack.aiBody, category).toBeTruthy();
       expect(pack.askChips, category).toHaveLength(category === 'pre_slab_termiticide' ? 0 : 4);
     }
   });
@@ -131,7 +122,7 @@ describe('glassCtaMicroFor', () => {
     // applications.
     expect(glassCtaMicroFor('lawn_care')).toMatch(/Free between-visit service calls/);
     expect(glassCtaMicroFor('lawn_care')).not.toMatch(/Unlimited free callbacks/);
-    expect(glassCtaMicroFor('lawn_care')).toMatch(/Money-back guarantee/);
+    expect(glassCtaMicroFor('lawn_care')).toMatch(/90-day money-back guarantee/);
     // One-time projects must not advertise contract/callback terms, and the
     // license NUMBER stays out of static copy (GuaranteeStrip renders the
     // configured one — a hardcoded copy here would drift; codex P2).
@@ -186,19 +177,9 @@ describe('termite work never carries a guarantee (owner ruling; server estimateM
 });
 
 describe('glassPackWithoutGuarantee (server noGuaranteeClaims on a recurring estimate)', () => {
-  it('neutralizes every claim-bearing field it renders, not only the hero subline (Codex #4982)', () => {
-    // The trap-only pack's aiBody promises an extra callback allowance; with
-    // an intelligence payload the page renders it in the Waves AI card.
-    const trapOnly = { heroSub: 'Setup and monitoring are shown separately.',
-      aiBody: 'The priced lines separate setup, scheduled monitoring, and any additional callback allowance included in the plan.',
-      askChips: ['What is included in setup?', 'What happens if I need an extra callback?'] };
-    const stripped = glassPackWithoutGuarantee(trapOnly);
-    expect(stripped.heroSub).toBe(trapOnly.heroSub);
-    expect(stripped.aiBody).not.toMatch(/callback/i);
-    expect(stripped.askChips).toEqual(['What is included in setup?']);
-    // A pack with no claim in any field is returned as is.
-    const plain = { heroSub: 'Priced from your property.', aiBody: 'We measured your home.' };
-    expect(glassPackWithoutGuarantee(plain)).toBe(plain);
+  it('drops only the example questions that claim something the estimate does not carry (Codex #4982)', () => {
+    const stripped = glassPackWithoutGuarantee({ heroH1: 'x', askChips: ['What is included in setup?', 'What happens if I need an extra callback?'] });
+    expect(stripped).toEqual({ heroH1: 'x', askChips: ['What is included in setup?'] });
   });
 
   it.each([
@@ -218,36 +199,14 @@ describe('glassPackWithoutGuarantee (server noGuaranteeClaims on a recurring est
     'No long-term commitment',
     'Stop after any visit, without a cancellation fee',
     'Cancel any time',
-  ])('recognizes recurring-plan terms in customer copy: %s', (claim) => {
-    expect(copyHasPlanTermsClaim(claim)).toBe(true);
+  ])('drops recurring-plan terms from customer copy: %s', (claim) => {
+    expect(glassPackWithoutGuarantee({ askChips: [claim] }).askChips).toEqual([]);
   });
 
   it('leaves neutral scope detail alone', () => {
-    expect(copyHasPlanTermsClaim('Targets shaded foliage and standing water')).toBe(false);
+    const plain = { askChips: ['Targets shaded foliage and standing water'] };
+    expect(glassPackWithoutGuarantee(plain)).toBe(plain);
   });
-
-  it('replaces a hero subline that promises a guarantee and keeps the rest of the pack', () => {
-    setGlassDefault(true);
-    const pest = glassEstimateCopyFor('pest_control');
-    expect(pest.heroSub).toMatch(/money-back guarantee/);
-    const stripped = glassPackWithoutGuarantee(pest);
-    expect(stripped.heroSub).not.toMatch(/guarantee/i);
-    expect(stripped.heroSub).toBe(glassEstimateCopyFor('bundle').heroSub);
-    expect(stripped.heroH1).toBe(pest.heroH1);
-    expect(stripped.aiTitle).toBe(pest.aiTitle);
-  });
-
-  it.each(['30-day callback included', 'Free re-treatment if activity returns'])(
-    'replaces a one-time hero whose guarantee is phrased as %s',
-    (claim) => {
-      setGlassDefault(true);
-      const base = glassEstimateCopyFor('bundle');
-      const staleHero = { ...base, heroSub: `One visit, licensed and insured. ${claim}.` };
-      const stripped = glassPackWithoutGuarantee(staleHero);
-      expect(stripped.heroSub).toBe(base.heroSub);
-      expect(stripped.heroSub).not.toMatch(/callback|re[- ]?treat|guarantee/i);
-    },
-  );
 
   it('leaves a guarantee-free pack, or no pack, untouched', () => {
     setGlassDefault(true);
@@ -312,53 +271,22 @@ describe('glassOneTimeHeroOverlay', () => {
     expect(glassOneTimeHeroOverlay(glassEstimateCopyFor('pest_control')).heroH1).toMatch(/service quote/i);
   });
 
-  it('a no-guarantee estimate (server noGuaranteeClaims) drops "satisfaction guaranteed" from both one-time heroes', () => {
+  it('claims nothing in the one-time title', () => {
     setGlassDefault(true);
-    const pack = glassEstimateCopyFor('bundle');
-    expect(glassOneTimeHeroOverlay(pack).heroSub).toMatch(/satisfaction guaranteed/i);
-    for (const reviewBeforeBooking of [false, true]) {
-      const hero = glassOneTimeHeroOverlay(pack, { reviewBeforeBooking, noGuarantee: true });
-      expect(hero.heroSub).not.toMatch(/guarantee/i);
-      expect(hero.heroSub).toMatch(/Licensed & insured\./);
-    }
-    // The review-gated variant keeps its confirm-with-you clause.
-    expect(glassOneTimeHeroOverlay(pack, { reviewBeforeBooking: true, noGuarantee: true }).heroSub).toMatch(/our team reviews it/);
+    expect(glassOneTimeHeroOverlay(null).heroH1).toBe('{first}, your service quote is ready');
   });
 });
 
 describe('glassPackWithOneTimeHero', () => {
-  const hero = { eyebrow: 'Your flea treatment', h1: 'Hello {first}, your flea treatment quote is ready!', sub: 'Interior treatment priced from your home — approve online and pick a day.' };
-  it('overlays the service hero on the glass pack and keeps the pack’s other copy', () => {
+  const hero = { eyebrow: 'Your flea treatment', h1: 'Hello {first}, your flea treatment quote is ready!', sub: 'Priced from your home.' };
+  it('names the quoted service and keeps the pack’s other copy', () => {
     setGlassDefault(true);
     const base = glassOneTimeHeroOverlay(glassEstimateCopyFor('pest_control'));
-    const pack = glassPackWithOneTimeHero(base, { hero });
-    expect(pack).toMatchObject({ eyebrow: hero.eyebrow, heroH1: hero.h1, heroSub: hero.sub, aiTitle: base.aiTitle });
+    expect(glassPackWithOneTimeHero(base, { hero })).toEqual({ ...base, heroH1: '{first}, your flea treatment quote is ready' });
   });
-  it('still applies the service hero when the category glass copy is off (SSR parity)', () => {
-    setGlassDefault(false);
+  it('still names the service when the category glass copy is off (SSR parity)', () => {
     expect(glassEstimateCopyFor('pest_control')).toBeNull();
-    const pack = glassPackWithOneTimeHero(null, { hero });
-    expect(pack).toEqual({ eyebrow: hero.eyebrow, heroH1: hero.h1, heroSub: hero.sub });
-    expect(pack.aiTitle).toBeUndefined();
-  });
-  it('a review-gated quote keeps the base confirm-with-you subline, or none without a base pack', () => {
-    setGlassDefault(true);
-    const base = glassOneTimeHeroOverlay(glassEstimateCopyFor('pest_control'), { reviewBeforeBooking: true });
-    expect(glassPackWithOneTimeHero(base, { hero }, { reviewBeforeBooking: true }).heroSub).toBe(base.heroSub);
-    expect(glassPackWithOneTimeHero(null, { hero }, { reviewBeforeBooking: true }).heroSub).toBeNull();
-  });
-  it('the no-guarantee transform runs after a stale guaranteed service hero overlay', () => {
-    setGlassDefault(true);
-    const base = glassOneTimeHeroOverlay(glassEstimateCopyFor('pest_control'));
-    const staleServiceHero = {
-      hero: { ...hero, sub: 'Two targeted visits — 100% guaranteed with the Waves Guarantee.' },
-    };
-    const overlaid = glassPackWithOneTimeHero(base, staleServiceHero);
-    expect(overlaid.heroSub).toMatch(/100% guaranteed/i);
-
-    const finalPack = glassPackWithoutGuarantee(overlaid);
-    expect(finalPack.heroSub).not.toMatch(/guarantee/i);
-    expect(finalPack.heroSub).toMatch(/actual property/);
+    expect(glassPackWithOneTimeHero(null, { hero })).toEqual({ heroH1: '{first}, your flea treatment quote is ready' });
   });
   it('no service hero leaves the pack untouched', () => {
     expect(glassPackWithOneTimeHero(null, null)).toBeNull();
@@ -388,18 +316,6 @@ describe('glassCtaMicroForKeys', () => {
     // neutral line too (lawn's scoped 2026-08-04 terms differ from pest's).
     expect(glassCtaMicroForKeys(['pest_control', 'lawn_care', 'lawn_pest_control'])).not.toMatch(/callbacks/);
     expect(glassCtaMicroForKeys(['pest_control', 'lawn_care', 'lawn_pest_control'])).toMatch(/Satisfaction guaranteed/);
-  });
-});
-
-describe('glassDayLinesFor', () => {
-  it('keeps the cadence-matched trio for pest and gives other programs a service-matched line', () => {
-    expect(glassDayLinesFor('pest_control')).toBe(GLASS_DAY_LINES);
-    const lawn = glassDayLinesFor('lawn_care');
-    expect(lawn.quarterly).toContain('{amount}');
-    expect(lawn.monthly).toBe(lawn.quarterly);
-    expect(glassDayLinesFor('termite_bait').monthly).toMatch(/termite/i);
-    // Unknown sections keep the server-provided wording.
-    expect(glassDayLinesFor('wdo_inspection')).toBeNull();
   });
 });
 
@@ -439,7 +355,6 @@ describe('glassServiceSlug', () => {
     // (codex P2: a lawn+mosquito bundle was getting pest day lines).
     expect(glassServiceSlug('bundle')).toBe(null);
     expect(glassServiceSlug('')).toBe(null);
-    expect(glassDayLinesFor(glassServiceSlug('bundle'))).toBe(null);
   });
 });
 
@@ -464,22 +379,6 @@ describe('glassPestInclusions', () => {
     const withSetup = glassPestInclusions(4, true);
     expect(withSetup).toHaveLength(7);
     expect(withSetup[6]).toMatch(/^\$99 setup disappears/);
-  });
-});
-
-describe('glassSchedQualifier', () => {
-  it('maps the first slot date to today / tomorrow / this week on the ET calendar', () => {
-    vi.useFakeTimers();
-    // 15:00Z = 11:00 ET → the ET date is 2026-07-05 whatever the machine TZ.
-    vi.setSystemTime(new Date('2026-07-05T15:00:00Z'));
-    expect(glassSchedQualifier('2026-07-05')).toBe('today');
-    expect(glassSchedQualifier('2026-07-06')).toBe('tomorrow');
-    expect(glassSchedQualifier('2026-07-10')).toBe('this week');
-    // Beyond a week (or no slot) → no claim, caller falls back.
-    expect(glassSchedQualifier('2026-07-20')).toBe(null);
-    expect(glassSchedQualifier(null)).toBe(null);
-    expect(glassSchedTitle(null)).toBe(null);
-    expect(glassSchedTitle('today')).toBe('Lock in your spot — openings as soon as today');
   });
 });
 
@@ -616,15 +515,14 @@ describe('commercial glass release', () => {
   it('serves the commercial pack for the commercial category', () => {
     setGlassDefault(true);
     const pack = glassEstimateCopyFor('commercial');
-    expect(pack.eyebrow).toBe('Your commercial service plan');
-    expect(`${pack.heroSub} ${pack.aiBody}`).not.toMatch(/90-day|money-back/i);
+    expect(pack.heroH1).toBe('{first}, your commercial service plan is ready');
+    expect(`${pack.ctaMicro} ${pack.askChips.join(' ')}`).not.toMatch(/90-day|money-back/i);
   });
 
   it('keeps the neutral commercial pack claim-free (codex #3281 r3)', () => {
     setGlassDefault(true);
     const pack = glassEstimateCopyFor('commercial_neutral');
-    expect(pack.eyebrow).toBe('Your commercial service plan');
-    const all = `${pack.heroH1} ${pack.heroSub} ${pack.aiTitle} ${pack.aiBody} ${pack.ctaMicro} ${pack.askChips.join(' ')}`;
+    const all = `${pack.heroH1} ${pack.ctaMicro} ${pack.askChips.join(' ')}`;
     // No pest-scope, contract, tenant, or pricing-methodology claims —
     // authored proposals and non-pest commercial subtypes read this pack,
     // so any promise here could contradict operator terms or the actual
@@ -634,12 +532,9 @@ describe('commercial glass release', () => {
   });
 });
 
-describe('the retired fixed-window refund promise never appears in glass copy (owner ruling 2026-09-26)', () => {
-  // Built via concatenation on purpose: a repo-wide grep audit for the
-  // retired promise text runs over this same directory, and a literal
-  // instance of that text right here (even inside a guard test) would be a
-  // false positive on that audit.
-  const NO_90_DAY = new RegExp('9' + '0-day money-back|don' + '.' + 't love it', 'i');
+describe('every money-back guarantee in glass copy says 90 days (owner 2026-12-26)', () => {
+  // The other retired promise ("if you ...") stays out.
+  const WRONG = /(?<!90-day )money-back|don.t love it/i;
 
   // Every category glassEstimateCopyFor can serve, plus every row-level
   // inclusions key and every micro line — walked directly so a future
@@ -675,7 +570,7 @@ describe('the retired fixed-window refund promise never appears in glass copy (o
     'commercial_pest',
   ];
 
-  it('keeps every glassEstimateCopyFor pack free of the retired promise', () => {
+  it('keeps every glassEstimateCopyFor pack on the 90-day wording', () => {
     setGlassDefault(true);
     for (const category of CATEGORIES) {
       const pack = glassEstimateCopyFor(category);
@@ -689,23 +584,23 @@ describe('the retired fixed-window refund promise never appears in glass copy (o
         pack.ctaMicro,
         ...(pack.askChips || []),
       ].join(' ');
-      expect(flat).not.toMatch(NO_90_DAY);
+      expect(flat).not.toMatch(WRONG);
     }
   });
 
-  it('keeps every glassCtaMicroFor line free of the retired promise', () => {
+  it('keeps every glassCtaMicroFor line on the 90-day wording', () => {
     for (const category of [...CATEGORIES, 'rodent_bait']) {
-      expect(glassCtaMicroFor(category) || '').not.toMatch(NO_90_DAY);
+      expect(glassCtaMicroFor(category) || '').not.toMatch(WRONG);
     }
-    expect(GLASS_COPY.ctaMicro).not.toMatch(NO_90_DAY);
+    expect(GLASS_COPY.ctaMicro).not.toMatch(WRONG);
   });
 
-  it('keeps every glassRowInclusions / glassPestInclusions stack free of the retired promise', () => {
+  it('keeps every glassRowInclusions / glassPestInclusions stack on the 90-day wording', () => {
     for (const key of ROW_INCLUSION_KEYS) {
       const stack = glassRowInclusions(key, 4, true) || [];
-      expect(stack.join(' ')).not.toMatch(NO_90_DAY);
+      expect(stack.join(' ')).not.toMatch(WRONG);
     }
-    expect(glassPestInclusions(4, true).join(' ')).not.toMatch(NO_90_DAY);
+    expect(glassPestInclusions(4, true).join(' ')).not.toMatch(WRONG);
   });
 });
 
@@ -721,18 +616,11 @@ describe('the mosquito misting system plan is its own service (owner wording 202
     expect(glassServiceSlug('commercial_mosquito')).toBe('mosquito');
   });
 
-  it('has the misting hero and Waves AI card, keeps the CTA line the plan showed before, and the barrier pack is untouched', () => {
+  it('has the misting title, keeps the CTA line the plan showed before, and the barrier pack is untouched', () => {
     setGlassDefault(true);
     const pack = glassEstimateCopyFor('mosquito_misting');
-    expect(pack).toMatchObject({
-      eyebrow: 'Your misting system plan',
-      heroH1: 'Hello {first}, your misting system estimate is ready!',
-      heroSub: 'We install your misting system, then service it every month.',
-      aiTitle: 'Priced from your system layout',
-      aiBody: 'Your price is set by your system size and your nozzle and riser count.',
-    });
-    expect(glassEstimateCopyFor('mosquito').heroH1).toBe('Hello {first}, your mosquito-free backyard plan is ready!');
-    expect(glassEstimateCopyFor('mosquito').aiTitle).toBe('Priced from your actual lot — not a guess');
+    expect(pack.heroH1).toBe('{first}, your misting system estimate is ready');
+    expect(glassEstimateCopyFor('mosquito').heroH1).toBe('{first}, your mosquito control plan is ready');
     // The approved wording (A-F) did not change the approve-button line: the plan keeps the shared default it showed before.
     expect(glassCtaMicroFor('mosquito_misting')).toBe(GLASS_COPY.ctaMicro);
     expect(glassCtaMicroForKeys(['pest_control', 'mosquito_misting'])).toBe(GLASS_COPY.ctaMicro);
@@ -744,16 +632,11 @@ describe('the mosquito misting system plan is its own service (owner wording 202
       'Every month, we check the tank, the timer, the tubing and the spray from each nozzle.',
       'Every third visit, we clean every nozzle and replace the filter.',
       'Only Waves technicians refill the tank, and the cabinet stays locked.',
-      'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+      '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
       'No contract, no cancellation fee — cancel online anytime',
     ]);
     expect(glassRowInclusions('mosquito', 12).join(' ')).toContain('Barrier treatment');
     expect(stack.join(' ')).not.toMatch(/barrier|fog-and-go/i);
-  });
-
-  it('has no per-day comparison line (the barrier "can of repellent" line does not describe a system)', () => {
-    expect(glassDayLinesFor('mosquito_misting')).toBeNull();
-    expect(glassDayLinesFor('mosquito')).not.toBeNull();
   });
 
   it('states first-visit-then-on-request interior scope on pest and keeps plant-health / palm guarantees accurate', () => {
@@ -763,6 +646,6 @@ describe('the mosquito misting system plan is its own service (owner wording 202
     expect(glassCtaMicroFor('tree_shrub')).not.toMatch(/Unlimited free callbacks|Money-back guarantee/i);
     expect(glassCtaMicroFor('palm_injection')).not.toMatch(/guarantee|callbacks/i);
     expect(glassCtaMicroForKeys(['pest_control', 'palm_injection'])).not.toMatch(/guarantee|callbacks/i);
-    expect(glassEstimateCopyFor('palm_injection').eyebrow).toBe('Your palm injection plan');
+    expect(glassEstimateCopyFor('palm_injection').heroH1).toBe('{first}, your palm injection quote is ready');
   });
 });

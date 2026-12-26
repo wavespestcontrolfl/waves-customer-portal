@@ -1,6 +1,6 @@
 /**
  * Guard tests for splitting the shared `one_time_lawn` engine key into durable
- * catalog identities (`lawn_care_one_time` vs `lawn_pest_knockdown`) at booking
+ * catalog identities (one per treatment, the general `lawn_care_one_time` when none was picked) at booking
  * without changing any pricing or breaking legacy pre-deploy estimates.
  */
 
@@ -26,6 +26,10 @@ const LAWN_ONE_TIME_ROW = {
   is_active: true,
 };
 
+const LAWN_WEED_ROW = { ...LAWN_ONE_TIME_ROW, id: '33333333-3333-3333-3333-333333333333', service_key: 'lawn_weed_one_time', name: 'One-Time Lawn Weed Control Service' };
+const LAWN_FERT_ROW = { ...LAWN_ONE_TIME_ROW, id: '44444444-4444-4444-4444-444444444444', service_key: 'lawn_fertilization_one_time', name: 'One-Time Lawn Fertilization Service' };
+const LAWN_FUNGUS_ROW = { ...LAWN_ONE_TIME_ROW, id: '55555555-5555-5555-5555-555555555555', service_key: 'lawn_fungus_one_time', name: 'One-Time Lawn Fungus Control Service' };
+
 const LAWN_KNOCKDOWN_ROW = {
   id: '070d4939-7d78-4d24-bee1-2bd91e08dad9',
   service_key: 'lawn_pest_knockdown',
@@ -44,7 +48,7 @@ const TERMITE_BAIT_ROW = {
   is_active: true,
 };
 
-function makeCatalogDb(rows = [LAWN_ONE_TIME_ROW, LAWN_KNOCKDOWN_ROW, TERMITE_BAIT_ROW]) {
+function makeCatalogDb(rows = [LAWN_ONE_TIME_ROW, LAWN_WEED_ROW, LAWN_FERT_ROW, LAWN_FUNGUS_ROW, LAWN_KNOCKDOWN_ROW, TERMITE_BAIT_ROW]) {
   const conn = {
     isTransaction: false,
     transaction: async (cb) => {
@@ -83,7 +87,7 @@ const RESIDENTIAL_HOME = {
 };
 
 describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
-  test('priceOneTimeLawn stamps lawn_care_one_time for fert/weed/fungicide and lawn_pest_knockdown for pest/lawnPestControl with identical pricing', () => {
+  test('priceOneTimeLawn stamps the services-list key of each treatment with identical pricing', () => {
     const byType = {};
     for (const treatmentType of ['fert', 'weed', 'fungicide', 'pest']) {
       const eng = generateEstimate({
@@ -102,9 +106,9 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       expect(otItem.price).toBe(line.price);
     }
 
-    expect(byType.fert.catalogServiceKey).toBe('lawn_care_one_time');
-    expect(byType.weed.catalogServiceKey).toBe('lawn_care_one_time');
-    expect(byType.fungicide.catalogServiceKey).toBe('lawn_care_one_time');
+    expect(byType.fert.catalogServiceKey).toBe('lawn_fertilization_one_time');
+    expect(byType.weed.catalogServiceKey).toBe('lawn_weed_one_time');
+    expect(byType.fungicide.catalogServiceKey).toBe('lawn_fungus_one_time');
     expect(byType.pest.catalogServiceKey).toBe('lawn_pest_knockdown');
     expect(byType.fert.price).toBe(byType.weed.price);
     expect(byType.pest.price).toBeGreaterThan(byType.weed.price);
@@ -114,7 +118,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       services: { lawnPestControl: { track: 'st_augustine' } },
     });
     const knockdownLine = knockdownEng.lineItems.find((l) => l.service === 'one_time_lawn');
-    expect(knockdownLine.name).toBe('Lawn Pest Knockdown Service');
+    expect(knockdownLine.name).toBe('One-Time Lawn Pest Control Service');
     expect(knockdownLine.catalogServiceKey).toBe('lawn_pest_knockdown');
     expect(knockdownLine.price).toBe(byType.pest.price);
 
@@ -137,8 +141,8 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     const weedProfile = resolveEstimateSlotProfile(weedEstimate, { serviceMode: 'one_time' });
     expect(weedProfile.services[0].service).toBe('lawn_care');
     const weedLink = await catalogLinkForProfile(conn, weedProfile);
-    expect(weedLink?.service_key).toBe('lawn_care_one_time');
-    expect(weedLink?.id).toBe(LAWN_ONE_TIME_ROW.id);
+    expect(weedLink?.service_key).toBe('lawn_weed_one_time');
+    expect(weedLink?.id).toBe(LAWN_WEED_ROW.id);
 
     const pestEng = generateEstimate({
       ...RESIDENTIAL_HOME,
@@ -187,7 +191,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     };
     const legacyWeedProfile = resolveEstimateSlotProfile(legacyWeedEstimate, { serviceMode: 'one_time' });
     const legacyWeedLink = await catalogLinkForProfile(conn, legacyWeedProfile);
-    expect(legacyWeedLink?.service_key).toBe('lawn_care_one_time');
+    expect(legacyWeedLink?.service_key).toBe('lawn_weed_one_time');
 
     // Legacy pre-deploy admin estimate with otLawnType='PEST' (result lacks treatmentType; engineResult has it).
     const legacyAdminPestEstimate = {
@@ -278,7 +282,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       },
     });
     const mapped = mapV1ToLegacyShape(mixedEng);
-    expect(mapped.oneTime.items.map((i) => i.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
+    expect(mapped.oneTime.items.map((i) => i.catalogServiceKey)).toEqual(['lawn_weed_one_time', 'lawn_pest_knockdown']);
     expect(mapped.oneTime.items.map((i) => i.treatmentType)).toEqual(['weed', 'pest']);
 
     const estData = { engineResult: mixedEng, result: mapped };
@@ -288,23 +292,23 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       estimate_data: estData,
     }, { serviceMode: 'one_time' });
     expect(profile.services).toHaveLength(2);
-    expect(profile.services.map((s) => s.label)).toEqual(['One-Time Lawn', 'Lawn Pest Knockdown Service']);
-    expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_care_one_time', 'lawn_pest_knockdown']);
+    expect(profile.services.map((s) => s.label)).toEqual(['One-Time Lawn Weed Control Service', 'One-Time Lawn Pest Control Service']);
+    expect(profile.services.map((s) => s.catalogServiceKey)).toEqual(['lawn_weed_one_time', 'lawn_pest_knockdown']);
 
     const link = await catalogLinkForProfile(conn, profile);
-    expect(link?.service_key).toBe('lawn_care_one_time');
+    expect(link?.service_key).toBe('lawn_weed_one_time');
 
     const primaryRecovered = recoveredCatalogKey(estData, mapped.oneTime.items[0]);
-    expect(primaryRecovered).toBe('lawn_care_one_time');
+    expect(primaryRecovered).toBe('lawn_weed_one_time');
     expect(bookingServiceFor(mapped.oneTime.items[0].name, primaryRecovered)).toEqual({
-      id: 'lawn_care',
-      label: 'Lawn Care',
+      id: 'lawn_weed_one_time',
+      label: 'One-Time Lawn Weed Control Service',
     });
 
     const kdOnlySvc = bookingServiceFor('Lawn Pest Knockdown Service', recoveredCatalogKey(estData, mapped.oneTime.items[1]));
     expect(kdOnlySvc).toEqual({
       id: 'lawn_pest_knockdown',
-      label: 'Lawn Pest Knockdown Service',
+      label: 'One-Time Lawn Pest Control Service',
     });
   });
 
@@ -322,7 +326,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       },
     };
     const p1 = resolveEstimateSlotProfile(repricedWithInputs, { serviceMode: 'one_time' });
-    expect((await catalogLinkForProfile(conn, p1))?.service_key).toBe('lawn_care_one_time');
+    expect((await catalogLinkForProfile(conn, p1))?.service_key).toBe('lawn_weed_one_time');
 
     const repricedWithoutInputs = {
       id: 'est-repriced-weed-no-inputs',
@@ -429,7 +433,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(adminKey).toBe('lawn_pest_knockdown');
     expect(bookingServiceFor('One-Time Lawn', adminKey)).toEqual({
       id: 'lawn_pest_knockdown',
-      label: 'Lawn Pest Knockdown Service',
+      label: 'One-Time Lawn Pest Control Service',
     });
 
     const legacyPublicPestData = {
@@ -440,7 +444,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(publicKey).toBe('lawn_pest_knockdown');
     expect(bookingServiceFor('One-Time Lawn', publicKey)).toEqual({
       id: 'lawn_pest_knockdown',
-      label: 'Lawn Pest Knockdown Service',
+      label: 'One-Time Lawn Pest Control Service',
     });
 
     const repricedWeedWithStaleEngine = {
@@ -450,10 +454,10 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
       result: { oneTime: { items: [{ service: 'one_time_lawn', name: 'One-Time Lawn', price: 310 }], total: 310 } },
     };
     const repricedKey = recoveredCatalogKey(repricedWeedWithStaleEngine, repricedWeedWithStaleEngine.result.oneTime.items[0]);
-    expect(repricedKey).toBe('lawn_care_one_time');
+    expect(repricedKey).toBe('lawn_weed_one_time');
     expect(bookingServiceFor('One-Time Lawn', repricedKey)).toEqual({
-      id: 'lawn_care',
-      label: 'Lawn Care',
+      id: 'lawn_weed_one_time',
+      label: 'One-Time Lawn Weed Control Service',
     });
   });
 
@@ -480,7 +484,7 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     };
     const profile = resolveEstimateSlotProfile(knockdownOnlyWithToggle, { serviceMode: 'one_time' });
     expect(profile.services).toHaveLength(1);
-    expect(profile.services[0].label).toBe('Lawn Pest Knockdown Service');
+    expect(profile.services[0].label).toBe('One-Time Lawn Pest Control Service');
     expect(profile.services[0].catalogServiceKey).toBe('lawn_pest_knockdown');
 
     const link = await catalogLinkForProfile(conn, profile);
@@ -687,8 +691,8 @@ describe('One-Time Lawn vs Lawn Pest Knockdown catalog identity split', () => {
     expect(profile.services).toHaveLength(2);
     expect(profile.services[0].treatmentType).toBe('weed');
     expect(profile.services[1].treatmentType).toBe('pest');
-    expect(profile.services[1].label).toBe('Lawn Pest Knockdown Service');
-    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_care_one_time');
+    expect(profile.services[1].label).toBe('One-Time Lawn Pest Control Service');
+    expect((await catalogLinkForProfile(conn, profile))?.service_key).toBe('lawn_weed_one_time');
 
     // Even without engineInputs, two distinct unkeyed one_time_lawn rows are never collapsed into one.
     const legacyMixedNoInputs = {

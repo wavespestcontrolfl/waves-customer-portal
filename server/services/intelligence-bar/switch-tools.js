@@ -67,7 +67,7 @@ const forSwitch = (name, decisions) => (decisions || []).filter((d) => d.switche
 
 function describeSwitch(gate, all, decisions) {
   const on = isOn(gate);
-  const hidden = PRIVATE.test(`${gate.name.replace(/_/g, ' ')} ${gate.description}`);
+  const hidden = PRIVATE.test(`${gate.name.replace(/_/g, ' ')} ${gate.label} ${gate.summary} ${gate.description}`);
   const note = gate.description && !hidden ? gate.description.slice(0, NOTE_CHARS) : null;
   const mine = forSwitch(gate.name, decisions);
   return {
@@ -115,7 +115,7 @@ async function explainSwitch({ about }) {
   const name = text.toUpperCase();
   const exact = all.get(name);
   if (!exact && /^GATE_[A-Z0-9_]+$/.test(name)) return unknownSwitch(name, decisions);
-  const found = exact ? [exact] : best(gates, asked, (g) => g.name, (g) => g.description);
+  const found = exact ? [exact] : best(gates, asked, (g) => `${g.name} ${g.label || ''}`, (g) => `${g.summary || ''} ${g.description || ''}`);
   const others = best(decisions || [], asked, () => '', (d) => d.summary).filter((d) => !d.switches.some((name) => found.some((g) => g.name === name)));
   return {
     switches: found.map((g) => describeSwitch(g, all, decisions)),

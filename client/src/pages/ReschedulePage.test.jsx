@@ -101,8 +101,8 @@ describe('ReschedulePage load failures', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't load that appointment")).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't find that appointment")).not.toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your appointment')).toBeInTheDocument();
+    expect(screen.queryByText('We can’t find that appointment')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => {
@@ -321,7 +321,7 @@ describe('ReschedulePage Waves AI search', () => {
 
     renderPage();
 
-    expect(await screen.findByText('Our best times for you')).toBeInTheDocument();
+    expect(await screen.findByText('Best times for you')).toBeInTheDocument();
     // The panel-less 4:00 PM ranked entry is filtered out of the strip.
     expect(screen.queryByText(/4:00 PM/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Pick/ }));
@@ -354,7 +354,11 @@ describe('ReschedulePage Waves AI search', () => {
     fireEvent.change(input, { target: { value: 'tuesday afternoon' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 
-    expect(await screen.findByText('Two openings Tuesday afternoon.')).toBeInTheDocument();
+    // Order on the page: what the search found, the days, then the search box.
+    const found = await screen.findByText('Two openings Tuesday afternoon.');
+    const grid = screen.getByRole('listbox', { name: 'Days with open times' });
+    expect(found.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(grid.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await screen.findByRole('option', { name: /Tuesday, July 14.*opening/ })).toBeInTheDocument();
     // The filtered grid still draws the range, but non-matching days are
     // disabled "no open times" cells.
@@ -536,7 +540,7 @@ describe('ReschedulePage weather-move banner', () => {
 
     renderPage();
 
-    await screen.findByText(/Hey Pat/);
+    await screen.findByText('Pick a new time');
     expect(screen.queryByText('Was')).not.toBeInTheDocument();
     expect(screen.queryByText('Moved for weather')).not.toBeInTheDocument();
     expect(screen.queryByText('Why the move?')).not.toBeInTheDocument();
@@ -688,7 +692,7 @@ describe('ReschedulePage lawn rounds size rule', () => {
   const BIG_DAY = ['2026-10-23', 'Friday, October 23'];         // +8
   const NEXT_ROUND_DAY = ['2026-11-10', 'Tuesday, November 10']; // round 9
   const choose = () => fireEvent.click(screen.getByRole('button', { name: /Choose 1:00 PM on/ }));
-  const ONE_OFF = /Only this visit will move — the rest of your regular service schedule stays the same\./;
+  const ONE_OFF = /Your other visits stay the same\./;
   const REANCHOR = /re-anchors your later visits around the new date/;
 
   it('a date within 7 days inside the round says only this visit moves', async () => {
@@ -771,7 +775,7 @@ describe('ReschedulePage collective anchoring', () => {
     renderPage();
 
     expect(await screen.findByText(/your schedule always follows your last treatment/)).toBeInTheDocument();
-    expect(screen.queryByText(/Only this visit will move/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your other visits stay the same/)).not.toBeInTheDocument();
     // Selecting any slot must NOT surface the legacy re-anchor warning —
     // the steady note already explains the collective behavior.
     fireEvent.click(await screen.findByRole('button', { name: /Choose 1:00 PM on/ }));
@@ -797,7 +801,7 @@ describe('ReschedulePage collective anchoring', () => {
 
     expect(await screen.findByText(/your schedule always follows your last treatment/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Choose 1:00 PM on/ }));
-    expect(screen.getByText(/a same-day time change doesn't shift the rest of your plan/)).toBeInTheDocument();
+    expect(screen.getByText(/Your other visits stay the same/)).toBeInTheDocument();
     expect(screen.queryByText(/your schedule always follows your last treatment/)).not.toBeInTheDocument();
   });
 
@@ -1062,7 +1066,7 @@ describe('ReschedulePage collective anchoring', () => {
 
     renderPage();
 
-    expect(await screen.findByText(/Only this visit will move/)).toBeInTheDocument();
+    expect(await screen.findByText(/Your other visits stay the same/)).toBeInTheDocument();
   });
 });
 
@@ -1139,9 +1143,9 @@ describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
     expect(note).toHaveTextContent('Pick by Wed, Nov 4 at 8 PM. If we don’t hear from you, we’ll book the best open time on our route and text you 3 days before.');
     expect(note.querySelector('svg')).not.toBeNull();
     // The normal hero, the Ask card, the best-times strip and the day grid wait behind "See all open times".
-    expect(screen.queryByText(/Hey Pat/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Search for a day or time')).not.toBeInTheDocument();
-    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.queryByText('Pick a new time')).not.toBeInTheDocument();
+    expect(screen.queryByText('Look for another time')).not.toBeInTheDocument();
+    expect(screen.queryByText('Best times for you')).not.toBeInTheDocument();
     expect(screen.queryByText('Pick a day')).not.toBeInTheDocument();
     expect(screen.getByText(/Don't see a time that works\?/)).toBeInTheDocument();
   });
@@ -1216,7 +1220,7 @@ describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
     renderPage();
 
     expect(await screen.findByText('Times that fit our route')).toBeInTheDocument();
-    expect(screen.getByText('These fit our route near you best — easiest for everyone. Tap one to book it.')).toBeInTheDocument();
+    expect(screen.getByText('Tap one to book it.')).toBeInTheDocument();
     expect(chipNames()).toEqual([
       'Book Thursday, November 5, arrival 9:00 AM–11:00 AM',
       'Book Friday, November 6, arrival 10:00 AM–12:00 PM',
@@ -1365,9 +1369,9 @@ describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'See all open times' }));
 
-    expect(await screen.findByText('Search for a day or time')).toBeInTheDocument();
+    expect(await screen.findByText('Look for another time')).toBeInTheDocument();
     expect(screen.getByText('Pick a day')).toBeInTheDocument();
-    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.queryByText('Best times for you')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'See all open times' })).not.toBeInTheDocument();
     expect(screen.getByText('Times that fit our route')).toBeInTheDocument();
 
@@ -1415,8 +1419,8 @@ describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
     // Then the existing "different time" block and the normal page.
     expect(screen.getByText('Want a different time instead?')).toBeInTheDocument();
     expect(screen.getByText(/Your new time is confirmed — nothing else to do/)).toBeInTheDocument();
-    expect(screen.queryByText(/Hey Pat/)).not.toBeInTheDocument();
-    expect(screen.getByText('Search for a day or time')).toBeInTheDocument();
+    expect(screen.queryByText('Pick a new time')).not.toBeInTheDocument();
+    expect(screen.getByText('Look for another time')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Sunday, July 12/ })).toBeInTheDocument();
     expect(screen.queryByText('Times that fit our route')).not.toBeInTheDocument();
   });
@@ -1441,11 +1445,11 @@ describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
 
     renderPage();
 
-    expect(await screen.findByText(/Hey Pat, let's pick a new time/)).toBeInTheDocument();
+    expect(await screen.findByText(/Pick a new time/)).toBeInTheDocument();
     expect(screen.queryByText('Times that fit our route')).not.toBeInTheDocument();
     expect(screen.queryByText('Scheduled for you')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pick-by-note')).not.toBeInTheDocument();
-    expect(screen.getByText('Search for a day or time')).toBeInTheDocument();
+    expect(screen.getByText('Look for another time')).toBeInTheDocument();
   });
 });
 
@@ -1460,7 +1464,7 @@ describe('the Waves AI card on the glass page', () => {
       return Promise.resolve(jsonResponse({ error: 'unexpected POST' }, 500));
     }));
     renderPage();
-    const card = await screen.findByRole('region', { name: 'Waves AI — search for a day or time' });
+    const card = await screen.findByRole('region', { name: 'Look for another time' });
     expect(card).toHaveAttribute('data-schedule-ask');
     // The glass sheet sets every ask card's margin to 16px 0 0; this rule gives the bottom back.
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/glass/glass-theme.css'), 'utf8');

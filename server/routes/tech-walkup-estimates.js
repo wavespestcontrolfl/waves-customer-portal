@@ -76,6 +76,11 @@ router.get('/setup', (req, res) => {
   });
 });
 
+// The technician's own estimates, for their Estimates page.
+router.get('/mine', (req, res, next) => answer(req, res, next, 'mine', () => (
+  require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id)
+)));
+
 router.get('/pricing-config/:key', (req, res, next) => answer(req, res, next, 'pricing-config', async () => {
   const key = String(req.params.key || '');
   if (!walkup.ALLOWLISTED_PRICING_CONFIG_KEYS.has(key)) {

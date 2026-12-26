@@ -61,7 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   api.getWateringPlan.mockResolvedValue({ available: false });
-  api.getPropertyPreferences.mockResolvedValue({ preferences: {} });
+  api.getPropertyPreferences.mockResolvedValue({ preferences: { hoaEmail: 'office@example.com' } });
   api.getServicePreferences.mockResolvedValue({ preferences: {} });
 });
 

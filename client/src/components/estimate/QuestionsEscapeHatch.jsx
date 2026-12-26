@@ -66,7 +66,7 @@ export default function QuestionsEscapeHatch({ estimateSlug, context = 'estimate
         style={glass ? { ...BTN_BASE, background: undefined } : { ...BTN_BASE, background: W.warmBg, color: W.blueDeeper, border: `1px solid ${W.warmBorder}` }}
       >
         <ChatIcon />
-        {glass ? GLASS_COPY.textButton : 'Questions? Text Waves!'}
+        {glass ? GLASS_COPY.textButton : 'Questions? Text us'}
       </a>
     </div>
   );

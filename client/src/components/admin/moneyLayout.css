@@ -112,9 +112,8 @@
 @media (min-width: 841px) {
   /* Wide enough for the longest set of steps, so prices line up. */
   .money-visit-actions { min-width: 376px; justify-content: flex-end; }
-  .money-tax-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--money-gap); align-items: start; }
-  .money-tax-overview > .money-stats { grid-row: 1; grid-column: 1 / -1; }
-  .money-tax-overview > .money-advisor-card { grid-column: 1 / -1; }
+  .money-tax-overview { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .money-tax-overview > .money-stats { grid-row: 1; }
 }
 @media (max-width: 840px) {
   .money-nav-bar { padding: 0; }

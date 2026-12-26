@@ -159,6 +159,7 @@ export const isUrgent = ({ lead, estimates }) => lead?.urgency === "urgent" || e
 
 // Why a lead's draft is not ready to send.
 const DRAFT_HOLD_LABELS = {
+  lawn_treatment_not_picked: "Pick lawn treatment",
   large_pool_cage: "Large pool cage",
   property_type_unresolved: "Confirm home type",
   stories_estimated: "Confirm stories",

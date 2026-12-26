@@ -1026,7 +1026,7 @@ async function stationMapPdfSignature(service, knex) {
     // (station_id, service_record_id) upsert without touching any station, so
     // geometry alone would leave the cached PDF showing the old outcome.
     const checks = await knex('termite_station_checks')
-      .where({ service_record_id: require('./finished-together').joinedStationMap(service).recordId })
+      .whereIn('service_record_id', require('./finished-together').joinedStationMap(service).recordIds)
       .max({ updated: 'updated_at' })
       .count({ n: '*' })
       .first();
@@ -1119,6 +1119,7 @@ module.exports = {
   upsertStationsForCustomer,
   syncStationsForCompletion,
   loadStationsForPropertyMap,
+  stationRowsOnVisitDay,
   buildStationMapReportContext,
   buildStationMapCurrentContext,
   isStationMapReportEnabled,

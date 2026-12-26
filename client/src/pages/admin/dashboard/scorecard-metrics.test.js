@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   MIN_CONFIDENT_N,
-  churnParetoVerdict,
   leadFunnelVerdict,
   mrrBridgeVerdict,
-  agingVerdict,
   confidenceTier,
   ebitdaVerdict,
-  mrrVerdict,
 } from "./scorecard-metrics";
 
 describe("confidenceTier", () => {
@@ -76,35 +73,6 @@ describe("ebitdaVerdict", () => {
   it("null on missing payload", () => {
     expect(ebitdaVerdict(null)).toBeNull();
     expect(ebitdaVerdict({})).toBeNull();
-  });
-});
-
-describe("remaining card verdicts", () => {
-  it("mrrVerdict: negative net is a churn alarm", () => {
-    const v = mrrVerdict({ net: -55, new: 0, churned: 55 });
-    expect(v.tone).toBe("bad");
-    expect(v.action).toContain("at-risk");
-  });
-
-  it("mrrVerdict: a dead-flat period is neutral, not 'pure growth'", () => {
-    const v = mrrVerdict({ net: 0, new: 0, churned: 0 });
-    expect(v.tone).toBe("neutral");
-    expect(v.happened).toContain("No recurring-revenue movement");
-  });
-
-  it("agingVerdict: 90+ buckets dominate the action", () => {
-    const v = agingVerdict({
-      aging: { current: 500, days_30: 200, days_90: 0, over_90: 400 },
-      total_outstanding: 1100,
-      total_overdue: 600,
-    });
-    expect(v.tone).toBe("bad");
-    expect(v.action).toContain("$400");
-  });
-
-  it("all return null on empty payloads", () => {
-    expect(mrrVerdict(null)).toBeNull();
-    expect(agingVerdict({ aging: {} })).toBeNull();
   });
 });
 
@@ -186,42 +154,5 @@ describe("leadFunnelVerdict", () => {
   it("null on empty periods", () => {
     expect(leadFunnelVerdict(data({ leads: 0 }))).toBeNull();
     expect(leadFunnelVerdict(null)).toBeNull();
-  });
-});
-
-describe("churnParetoVerdict", () => {
-  const data = (over = {}) => ({
-    reasons: [
-      { code: "price", label: "Price", customers: 4, mrr: 380, mrrShare: 54.3, cumulativePct: 54.3 },
-      { code: "moving", label: "Moving away", customers: 2, mrr: 200, mrrShare: 28.6, cumulativePct: 82.9 },
-      { code: "unclassified", label: "Unclassified", customers: 1, mrr: 120, mrrShare: 17.1, cumulativePct: 100 },
-    ],
-    totals: { customers: 7, mrr: 700 },
-    unclassifiedShare: 14.3,
-    ...over,
-  });
-
-  it("names the top classified reason and maps it to its lever", () => {
-    const v = churnParetoVerdict(data());
-    expect(v.happened).toContain("price leads");
-    expect(v.action).toContain("win/loss pricing");
-    expect(v.tone).toBe("warn");
-  });
-
-  it("a mostly-unclassified window says so instead of pretending to know", () => {
-    const v = churnParetoVerdict(data({ unclassifiedShare: 71.4 }));
-    expect(v.tone).toBe("neutral");
-    expect(v.action).toContain("backfill");
-  });
-
-  it("small samples refuse reorganization advice", () => {
-    const v = churnParetoVerdict(data({ totals: { customers: 3, mrr: 300 }, unclassifiedShare: 0 }));
-    expect(v.tone).toBe("neutral");
-    expect(v.action).toContain("trend");
-  });
-
-  it("null on empty windows", () => {
-    expect(churnParetoVerdict({ totals: { customers: 0, mrr: 0 } })).toBeNull();
-    expect(churnParetoVerdict(null)).toBeNull();
   });
 });

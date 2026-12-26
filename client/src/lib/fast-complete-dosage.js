@@ -335,6 +335,7 @@ export function pestGallonsPatches(rows, tank, change) {
       totalAmount: gallons ? formatMixAmountForUnit(flOzIn(perGallon, gallons), amountUnit) : '',
       amountUnit,
       amountPicked,
+      amountTyped: false,
       ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }

@@ -3,26 +3,9 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ChurnParetoCard from "./ChurnParetoCard";
 import { RetentionCohortGrid } from "../../../components/dashboard/charts";
 
 afterEach(cleanup);
-
-describe("ChurnParetoCard", () => {
-  it("lists every reason with its lost revenue, customers and running total, and keeps the unclassified share in view", () => {
-    render(<ChurnParetoCard data={{
-      totals: { mrr: 500, customers: 6 },
-      unclassifiedShare: 33,
-      reasons: [
-        { code: "moved", label: "Moved away", mrr: 300, customers: 4, mrrShare: 60, cumulativePct: 60 },
-        { code: "price", label: "Price", mrr: 0, customers: 0, mrrShare: 0, cumulativePct: 60 },
-        { code: "unclassified", label: "Unclassified", mrr: 200, customers: 2, mrrShare: 40, cumulativePct: 100 },
-      ],
-    }} />);
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Moved away$3004 customers60% running total", "Unclassified$2002 customers100% running total"]);
-    expect(screen.getByText("33% unclassified")).toBeInTheDocument();
-  });
-});
 
 describe("RetentionCohortGrid", () => {
   const cohorts = [{ month: "2026-01", label: "Jan ’26", size: 10, baseMrr: 400, retention: [100, 90, 80, 80, 70, 70, 60], retentionMrr: [100, 95, 110, 110, 90, 90, 80] }];

@@ -65,6 +65,8 @@ const ALLOWED_MIME = new Set([
   'image/heif',
 ]);
 const OPEN_DEFECT_STATUSES = ['new', 'acknowledged'];
+// A service reminder (oil, tire rotation) is not something wrong with the truck.
+const REMINDER_ALERT_TYPES = ['maintenance_due', 'maintenance_overdue'];
 const MAX_BASE64_CHARS = 6 * 1024 * 1024;
 const MAX_IMAGE_DIM_PX = 1600;
 const JPEG_QUALITY = 85;
@@ -398,6 +400,7 @@ async function loadOpenVehicleDefects(vehicleId, conn) {
   const rows = await conn('maintenance_alerts as a')
     .join('equipment as e', 'a.equipment_id', 'e.id')
     .whereIn('a.status', OPEN_DEFECT_STATUSES)
+    .whereNotIn('a.alert_type', REMINDER_ALERT_TYPES)
     .andWhere(function whereVehicleOrKit() {
       this.where('a.equipment_id', vehicleId).orWhere('e.assigned_vehicle_id', vehicleId);
     })

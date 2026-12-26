@@ -55,7 +55,8 @@ const WATCHED_SERVICES = Object.freeze([
   {
     engineServiceKey: 'mosquito',
     inventoryServiceKey: 'mosquito',
-    serviceTypesOverride: ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'],
+    serviceTypesOverride: ['Mosquito Treatment - Monthly Plan'],
+    productsPerType: 3, // PolyZone, Crosscheck Plus and Tekko Pro share the one list
     label: 'Mosquito Control (12x)',
     engineServices: { mosquito: { tier: 'monthly12' } },
     visitsPerYear: 12,
@@ -304,12 +305,8 @@ function resolveServiceRevenuePerVisit(line, visitsPerYear) {
 
 function missingRequiredServiceTypes(spec, cogs) {
   if (!Array.isArray(spec.serviceTypesOverride) || !spec.serviceTypesOverride.length) return [];
-  const pricedTypes = new Set(
-    (cogs?.lines || [])
-      .filter((l) => l && !l.warning && Number(l.cost) > 0 && l.serviceType)
-      .map((l) => l.serviceType),
-  );
-  return spec.serviceTypesOverride.filter((st) => !pricedTypes.has(st));
+  const priced = (cogs?.lines || []).filter((l) => l && !l.warning && Number(l.cost) > 0);
+  return spec.serviceTypesOverride.filter((st) => priced.filter((l) => l.serviceType === st).length < (spec.productsPerType || 1));
 }
 
 function zeroCostLineFound(cogs) {

@@ -21,6 +21,7 @@ const pushMock = vi.hoisted(() => ({
 
 vi.mock('../native/platform', () => ({
   isNativeApp: () => nativeState.native,
+  isInAppReportViewer: () => false,
   nativePlatform: () => nativeState.platform,
   hasSessionToken: () => false,
 }));
@@ -115,17 +116,6 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     }
   });
 
-  it('DocumentActionBar gives primary gold accent only to Download PDF and chip styling to secondary actions', () => {
-    nativeState.native = false;
-    const { container } = render(<DocumentActionBar pdfUrl="/api/doc/1.pdf" />);
-    const accented = container.querySelectorAll('[data-glass-accent]');
-    expect(accented).toHaveLength(1);
-    expect(accented[0]).toHaveTextContent('Download PDF');
-    expect(screen.getByRole('button', { name: /Share/i })).toHaveAttribute('data-glass', 'chip');
-    expect(screen.getByRole('button', { name: /Print/i })).toHaveAttribute('data-glass', 'chip');
-    expect(screen.getByRole('link', { name: /Portal Login/i })).toHaveAttribute('data-glass', 'chip');
-  });
-
   it('HelpPhoneLink customer portal icon navigates via React Router without a full page reload', () => {
     render(
       <MemoryRouter initialEntries={['/pay/abc']}>
@@ -169,7 +159,7 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     await waitFor(() => expect(document.title).toBe('Fall Ant Guide | Waves Pest Control'));
   });
 
-  it('ReceiptPage includes prefers-reduced-motion rule, encodes token, and applies noindex', async () => {
+  it('ReceiptPage has no animation to reduce, encodes token, and applies noindex', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
       status: 200,
@@ -189,7 +179,7 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     );
     await screen.findAllByText(/INV-42/);
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/receipt/rec%20tok'), expect.any(Object));
-    expect(container.innerHTML).toContain('prefers-reduced-motion: reduce');
+    expect(container.innerHTML).not.toContain('@keyframes');
     expect(document.head.querySelector('meta[name="robots"]')).not.toBeNull();
   });
 });

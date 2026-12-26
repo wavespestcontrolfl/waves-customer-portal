@@ -2239,6 +2239,7 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
   });
   // Reported cost and margin: same shared math as the server, never a price input.
   const reported = computeLawnReportedCost({
+    lawnSqFt: sf,
     visits,
     materialCostPerVisit,
     laborRate: LAWN_PRICING_V2.laborRateLoaded,

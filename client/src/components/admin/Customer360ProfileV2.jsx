@@ -33,12 +33,14 @@ import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessC
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import HomePeopleSection from "./HomePeopleSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
-import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
+import Customer360Sections, { customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
+import PageSwipe, { swipeHold } from "./PageSwipe";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { MakerName } from "./BrandLogo";
 import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
+import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -135,6 +137,7 @@ import { NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY } from "../../lib/pretreatWarran
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import { retiredSaleKeyForLabel } from "../../constants/retiredSaleLabels";
 import { DAY_ALIASES, DAY_KEYS, HEAD_LABELS, CONTROLLER_BRANDS, CONTROLLER_MODELS, CONTROLLER_APP_ANSWERS, controllerAsksAboutApp } from "@waves/irrigation-runtime";
+import { preferredHalfDay } from "../../lib/preferredHalfDay";
 
 // Reuse the Communications composer without loading the whole Messages page
 // until a profile opens Comms. Its send, attachment, and AI guards stay shared.
@@ -790,8 +793,8 @@ function ThirdPartyContractRecipientNote({ contract }) {
   );
 }
 
-function ContractSection({ title, description, defaultOpen = false, children }) {
-  return <details className="c360-contract-section" open={defaultOpen}>
+function ContractSection({ title, description, defaultOpen = false, children, ...rest }) {
+  return <details {...rest} className="c360-contract-section" open={defaultOpen}>
     <summary>
       <span><strong>{title}</strong><span>{description}</span></span>
       <ChevronDown size={18} aria-hidden="true" />
@@ -864,6 +867,10 @@ function ElectronicAuthorizationContractV2({
   });
   const [confirm, confirmDialog] = useConfirmDialog();
   const [creatingContract, setCreatingContract] = useState(false);
+  // Changes made in each form, and how many of them its last link had: a form is unsaved while the two differ.
+  const [edits, setEdits] = useState({ autopay: 0, document: 0 });
+  const [linked, setLinked] = useState(edits);
+  const countEdit = (form) => () => setEdits((prev) => ({ ...prev, [form]: prev[form] + 1 }));
   // The answer to the last contract button: { card, action, err, url }. `card`
   // says where it shows: a history contract's id, "document" for the document
   // form, or nothing for the Auto Pay form.
@@ -985,6 +992,7 @@ function ElectronicAuthorizationContractV2({
         url: result.signingUrl || result.contract?.signingUrl || "",
         action: "Signing link created. The template remains off until you send this manually or wire an automation.",
       });
+      setLinked((prev) => ({ ...prev, autopay: edits.autopay }));
       await onRefresh?.();
     } catch (err) {
       setAnswer({ err: err.message || "Could not create contract link" });
@@ -1137,6 +1145,7 @@ function ElectronicAuthorizationContractV2({
         },
       );
       setAnswer({ card: "document", url: result.signingUrl || result.contract?.signingUrl || "", action: "Document link created." });
+      setLinked((prev) => ({ ...prev, document: edits.document }));
       await onRefresh?.();
     } catch (err) {
       setAnswer({ card: "document", err: err.message || "Could not create document link" });
@@ -1165,13 +1174,9 @@ function ElectronicAuthorizationContractV2({
 
   return (
     <div className="c360-contracts-content">
-      <div className="c360-contracts-heading">
-        <h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2>
-      </div>
+      <div className="c360-contracts-heading"><h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2></div>
       <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
       <div className="mt-4">
-        {" "}
-
         {contracts.length > 0 ? (
           <div className="overflow-x-auto mb-4">
             {" "}
@@ -1360,7 +1365,7 @@ function ElectronicAuthorizationContractV2({
         )}
       </div>
       </ContractSection>
-      <ContractSection title={"Auto Pay authorization"}>
+      <ContractSection title={"Auto Pay authorization"} {...swipeHold(edits.autopay !== linked.autopay)} onChange={countEdit("autopay")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         {" "}
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
@@ -1523,15 +1528,14 @@ function ElectronicAuthorizationContractV2({
             )}
             {!canCreateContract && (
               <div className="mt-2 text-14 text-alert-fg">
-                Add a saved payment method before creating an authorization
-                contract.
+                Add a saved payment method before creating an authorization contract.
               </div>
             )}
           </div>{" "}
         </div>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={"Create a document"}>
+      <ContractSection title={"Create a document"} {...swipeHold(edits.document !== linked.document)} onChange={countEdit("document")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           <div className="c360-contract-form-duplicate-title">
@@ -1634,9 +1638,7 @@ function ElectronicAuthorizationContractV2({
                 : "Select an active template to create a document link."}
             </div>
             {answer.card === "document" && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
-            {documentErr && (
-              <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>
-            )}
+            {documentErr && <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>}
           </div>
         </div>
       </div>
@@ -2515,7 +2517,7 @@ function PropertyZonesPanel({ customerId }) {
   };
 
   return (
-    <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
+    <div {...swipeHold(dirtyRef.current.size)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">
           Satellite Coverage Zones
@@ -2557,7 +2559,7 @@ function PropertyZonesPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && zones.length > 0 && (
-            <div>
+            <div data-own-swipe>
               {lineOptions.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="text-14 text-ink-secondary">Service line</span>
@@ -2841,7 +2843,7 @@ function TermiteStationsPanel({ customerId }) {
   };
 
   return (
-    <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
+    <div {...swipeHold(dirtyCount)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">Bait Stations</SectionTitle>
         {open
@@ -2875,7 +2877,7 @@ function TermiteStationsPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && (
-            <div>
+            <div data-own-swipe>
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 <span className="text-14 text-ink-secondary">Program</span>
                 {["termite", "rodent", "trapping"].map((opt) => (
@@ -3396,7 +3398,7 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
         )}
 
         {open && (
-          <div className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
+          <div {...swipeHold(true)} className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
             <div className="grid grid-cols-2 gap-2 mb-2">
               <label className="block">
                 <span className="text-14 text-ink-secondary block mb-1">Direction</span>
@@ -4990,7 +4992,8 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             )}
           </Button>
         )}
-        {/* The call bridge, booking and billing are office work: a technician reads the number and sends messages. */}
+        {/* The call bridge, booking and billing are office work: a technician corrects the phone or email and sends messages. */}
+        {!isAdmin && <CustomerContactEditor key={c.id} customer={c} onSaved={() => onContactDecided()} />}
         {isAdmin && (
           <>
             {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
@@ -5682,12 +5685,12 @@ const ACCESS_PREFS_PREFERRED_DAY_OPTIONS = [
   ["wednesday", "Wednesday"],
   ["thursday", "Thursday"],
   ["friday", "Friday"],
+  ["saturday", "Saturday"],
+  ["sunday", "Sunday"],
 ];
 const ACCESS_PREFS_PREFERRED_TIME_OPTIONS = [
   ["no_preference", "No preference"],
-  ["early_morning", "Early morning"],
   ["morning", "Morning"],
-  ["midday", "Midday"],
   ["afternoon", "Afternoon"],
 ];
 const ACCESS_PREFS_CONTACT_OPTIONS = [
@@ -5748,6 +5751,8 @@ const ACCESS_PREFS_KINDS = {
   // null, never '' — enum and date columns reject an empty string.
   optional: { fromRow: (v) => v || "", toPayload: (v) => v || null },
   anyPreference: { fromRow: (v) => v || "no_preference", toPayload: (v) => v },
+  // An older saved window shows as its half day and is rewritten only if someone picks another.
+  halfDay: { fromRow: (v) => preferredHalfDay(v) || "no_preference", toPayload: (v) => v },
   number: {
     fromRow: (v) => (v === null || v === undefined ? "" : String(v)),
     toPayload: (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
@@ -5770,7 +5775,7 @@ const ACCESS_PREFS_FIELDS = {
   petDetails: "text",
   petsSecuredPlan: "text",
   preferredDay: "anyPreference",
-  preferredTime: "anyPreference",
+  preferredTime: "halfDay",
   contactPreference: "optional",
   blackoutStart: "date",
   blackoutEnd: "date",
@@ -6115,7 +6120,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
 
       <AccessPrefGroup title="Scheduling" rows={[
         ["Preferred Day", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)],
-        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, p.preferred_time)],
+        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, preferredHalfDay(p.preferred_time))],
         ["Contact Preference", accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)],
         ["Blackout Dates", dates(p.blackout_start, p.blackout_end)],
         ["Away Watch", awayWatchEnabled && p.away_watch_from && p.away_watch_until && dates(p.away_watch_from, p.away_watch_until)],
@@ -6470,7 +6475,7 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   };
 
   return (
-    <div className="mt-2 grid gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-3">
+    <div {...swipeHold(true)} className="mt-2 grid gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-3">
       <SearchInput
         aria-label="Search neighborhoods"
         value={search}
@@ -7059,7 +7064,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   }
 
   return (
-    <div>
+    <div {...swipeHold(true)}>
       {homeSelectorBar}
       {" "}
       <div className="flex items-center justify-between mb-2">
@@ -8601,15 +8606,14 @@ function CustomerRecordLayout({
           profileContentId={profileContentId}
           workspaceSections={workspaceSections}
         />
-        <div
+        <PageSwipe
+          sections={workspaceSections.map((section) => section.key)}
+          active={activeTab}
+          onSelect={changeWorkspaceTab}
           className="c360-tab-content p-6 flex-1"
           id={profileContentId}
           role="tabpanel"
-          aria-label={
-            CUSTOMER_WORKSPACE_SECTIONS.find(
-              (section) => section.key === activeTab,
-            )?.label
-          }
+          aria-label={workspaceSections.find((section) => section.key === activeTab)?.label}
         >
           <CustomerProfileActionError error={profileActionErr} />
           {activeTab === "overview" && sections.overview}
@@ -8632,7 +8636,7 @@ function CustomerRecordLayout({
           )}
           {activeTab === "contacts" && sections.contacts}
           {activeTab === "contracts" && sections.contracts}
-        </div>
+        </PageSwipe>
       </div>
       {dialogs}
     </CustomerRecordFrame>

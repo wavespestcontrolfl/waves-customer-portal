@@ -124,16 +124,19 @@ describe('PickerBestTimes copy', () => {
     />,
   );
 
-  it('keeps the route-fit heading and intro when a caller leaves them out', () => {
+  it('shows the heading, with one plain line only on a day we are nearby', () => {
     renderStrip();
-    expect(screen.getByText('Our best times for you')).toBeInTheDocument();
-    expect(screen.getByText(/fit our route near you best/)).toBeInTheDocument();
+    expect(screen.getByText('Best times for you')).toBeInTheDocument();
+    expect(screen.queryByText('A technician is nearby that day')).toBeNull();
+    cleanup();
+    const slots = DAY.slots.map((slot) => ({ ...slot, nearby: true }));
+    renderStrip({ availability: { days: [{ ...DAY, slots }] } });
+    expect(screen.getByText('A technician is nearby that day')).toBeInTheDocument();
   });
 
-  it('hides the heading and intro on null but keeps the picks (the estimate look-ahead)', () => {
-    renderStrip({ bestTitle: null, bestIntro: null });
-    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
-    expect(screen.queryByText(/fit our route near you best/)).not.toBeInTheDocument();
+  it('hides the heading on null but keeps the picks (the estimate look-ahead)', () => {
+    renderStrip({ bestTitle: null });
+    expect(screen.queryByText('Best times for you')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /Pick/ })).toHaveLength(1);
   });
 });

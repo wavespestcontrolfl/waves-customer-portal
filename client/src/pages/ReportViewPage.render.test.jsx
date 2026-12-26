@@ -65,7 +65,7 @@ describe('ReportViewPage — temporary load failures', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/couldn.t load that service report/i)).toBeInTheDocument();
+    expect(await screen.findByText(/can.t load your report/i)).toBeInTheDocument();
     expect(screen.queryByText(/report not found/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -103,7 +103,7 @@ describe('ReportViewPage — shared customer header', () => {
     expect(container.querySelector('.customer-report-template')).toBeNull();
   });
 
-  it('an older report payload takes the shared header with its name and city, and keeps its stored content', async () => {
+  it('an older report payload takes the shared header with its service, name and city, and keeps its stored content', async () => {
     const { container } = renderReport({
       reportVersion: null,
       customerName: 'SAMPLE CUSTOMER',
@@ -114,7 +114,7 @@ describe('ReportViewPage — shared customer header', () => {
     });
     await screen.findByRole('heading', { level: 1 });
     expect(container.querySelector('.customer-report-template .report-header')).not.toBeNull();
-    expect(contactLines(container)).toEqual(['Sample Customer', 'Testville, FL']);
+    expect(contactLines(container)).toEqual(['Pest Control', 'Sample Customer', 'Testville, FL']);
     expect(screen.getByText('Stored visit summary.')).toBeInTheDocument();
   });
 });
@@ -462,6 +462,13 @@ describe('ReportViewPage — Termite Report V2 (bait-station dashboard)', () => 
     expect(screen.queryByText('Next monitoring visit')).toBeNull();
     expect(screen.queryByText('Your termite protection')).toBeNull();
     expect(screen.queryByText('ACTIVE')).toBeNull();
+  });
+
+  it('a second program’s stations get their own map', async () => {
+    const both = JSON.parse(JSON.stringify(termiteReportV2));
+    both.extraStationMaps = [{ ...both.stationMap, program: 'rodent' }];
+    renderReport(both);
+    expect(await screen.findByText('Rodent bait station map')).toBeInTheDocument();
   });
 
   it('on-file pins (no status) read as not checked, never as "checked — no activity"', async () => {
@@ -1686,7 +1693,7 @@ describe('ReportViewPage — lawn "Your plan" card with one visit or none (GATE_
     const payload = lawnPlanPayload([]);
     delete payload.planSummary;
     const { container } = renderReport(payload);
-    await screen.findByText('Report Tools');
+    await screen.findByRole('navigation', { name: 'Document tools' });
     expect(container.querySelector('#your-plan')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Your upcoming visits' })).toBeNull();
   });
@@ -1867,8 +1874,7 @@ describe('ReportViewPage — Ask Waves request carries the staff JWT only for st
   });
 });
 
-// Owner pick B (2026-10-03): on phones Ask Waves starts as the slim ask row
-// and opens to the full card on first tap; the tools keep their full names
+// On phones the example questions open on the first tap; the tools keep their full names
 // as accessible names while phones show the short labels.
 describe('ReportViewPage — phone first screen (pick B)', () => {
   it('Ask Waves starts slim and stays open after the first tap', async () => {
@@ -1882,17 +1888,22 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
     expect(card).not.toHaveAttribute('data-report-ask-slim');
   });
 
-  it('the phone report tools keep the 44px touch floor', () => {
-    const page = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.css'), 'utf8');
-    const block = page.match(/\.report-action-bar \.report-action-buttons > button \{([^}]*)\}/);
-    expect(block).not.toBeNull();
-    const [, px] = block[1].match(/min-height:\s*(\d+)px/);
-    expect(Number(px)).toBeGreaterThanOrEqual(44);
+  it('questions come after the report cards', async () => {
+    const { container } = renderReport(structuredClone(pestReportV2));
+    const ask = (await screen.findByLabelText('Ask Waves about this service report')).closest('.waves-ask-card');
+    const cards = [...container.querySelectorAll('.service-report-v1 [data-glass="card"]')].filter((card) => !ask.contains(card));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) expect(card.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('the slim ask row keeps the 44px touch floor on phones', () => {
+  it('report paragraphs print at the 16px reading size', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/components/report/reportTemplate.css'), 'utf8');
+    expect(css).toMatch(/^html\[data-glass-theme\] \.customer-report-template p \{ font-size: 16px;/m);
+  });
+
+  it('the ask input and button keep the 44px touch floor', () => {
     const glassThemeCss = fs.readFileSync(path.resolve(process.cwd(), 'src/glass/glass-theme.css'), 'utf8');
-    const slim = glassThemeCss.split('\n').filter((line) => line.includes('[data-report-ask-slim]') && line.includes('min-height'));
+    const slim = glassThemeCss.split('\n').filter((line) => line.includes('.waves-ask-form') && line.includes('min-height'));
     expect(slim.length).toBeGreaterThan(0);
     for (const line of slim) {
       for (const [, px] of line.matchAll(/min-height:\s*(\d+)px/g)) expect(Number(px)).toBeGreaterThanOrEqual(44);
@@ -1901,12 +1912,11 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
 
   it('report tools keep their full names for screen readers', async () => {
     renderReport(structuredClone(pestReportV2));
-    const tools = await screen.findByRole('region', { name: 'Report tools' });
+    const tools = await screen.findByRole('navigation', { name: 'Document tools' });
     // The fixture has no PDF yet, so Download PDF is the disabled button.
     expect(within(tools).queryByRole('link', { name: 'Download PDF' })
       || within(tools).getByRole('button', { name: 'Download PDF' })).toBeInTheDocument();
     expect(within(tools).getByRole('link', { name: 'Portal Login' })).toBeInTheDocument();
-    expect(within(tools).getByText('PDF')).toHaveAttribute('aria-hidden', 'true');
   });
 });
 

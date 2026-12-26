@@ -642,14 +642,13 @@ export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
   if (lead && top.every((card) => card.category === 'overall')) return null;
   return (
     <Card>
-      <CardTitle sub={lead ? null : 'Your technician’s key findings from today’s inspection, ranked by priority — what we found, why it matters, and the treatment plan for each.'}>{lead ? 'Priority findings' : 'Priority Findings & Action Plan'}</CardTitle>
+      <CardTitle>{lead ? 'Priority findings' : 'Priority Findings & Action Plan'}</CardTitle>
       {intro ? <p className="sr-v2-body" style={{ margin: '0 0 12px', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{intro}</p> : null}
       {/* minmax(0, 1fr) for the same reason as the diagnosis rows: an auto track
           sized to the headline's longest word + the status pill blew past the
           card on a 320px phone. */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
         {top.map((card, i) => {
-          const meta = statusMeta(card.status || 'tracking');
           const inLead = lead && i === 0;
           const it = inLead ? {
             ...card,
@@ -672,7 +671,7 @@ export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
             ].filter(Boolean);
             const confidenceLabel = it.confidence && INSIGHT_CONFIDENCE[it.confidence] ? INSIGHT_CONFIDENCE[it.confidence] : null;
             return (
-              <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+              <div key={i} className="lawn-glass-inner" style={{ border: `1px solid ${BORDER}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                   <StatusPill status={it.status || 'tracking'} small />
@@ -696,7 +695,7 @@ export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
             );
           }
           return (
-            <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+            <div key={i} className="lawn-glass-inner" style={{ border: `1px solid ${BORDER}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                 <StatusPill status={it.status || 'tracking'} small />
@@ -1468,7 +1467,7 @@ export function LawnVisitTimeline({ timeline = {} }) {
   if (!events.length) return null;
   return (
     <Card>
-      <CardTitle sub={timeline.intro || 'How today’s visit went, step by step.'}>{timeline.title || 'Visit Timeline'}</CardTitle>
+      <CardTitle>{timeline.title || 'Visit Timeline'}</CardTitle>
       <div style={{ position: 'relative' }}>
         {events.map((e, i) => {
           const desc = e.customerVisibleDescription || e.customerDescription || '';

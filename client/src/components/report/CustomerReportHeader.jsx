@@ -32,11 +32,17 @@ function displayPhone(phone) {
     : String(phone || '').trim();
 }
 
-// The service report's customer header (eyebrow, title, contact lines), shared by every regular customer
+// "your cockroach report" already says Cockroach, so the name prints on its own line only when the title does not.
+function nameOutsideTitle(serviceName, title) {
+  const name = String(serviceName || '').replace(/\s+(service|report)$/i, '').trim();
+  return name && !String(title).toLowerCase().includes(name.toLowerCase()) ? serviceName : null;
+}
+
+// The service report's customer header (title, service name, contact lines), shared by every regular customer
 // report. Callers pass only fields their payload already exposes. hideContact leaves out the email and
 // phone (GATE_LAWN_REPORT_STAGE1_FIXES: a lawn report link can be shared).
 export default function CustomerReportHeader({
-  eyebrow,
+  serviceName,
   title,
   customerName,
   customerEmail,
@@ -46,6 +52,7 @@ export default function CustomerReportHeader({
   className = '',
 }) {
   const contactLines = [
+    nameOutsideTitle(serviceName, title),
     customerName,
     hideContact ? null : customerEmail,
     hideContact ? null : displayPhone(customerPhone),
@@ -54,7 +61,6 @@ export default function CustomerReportHeader({
 
   return (
     <div className={`report-header ${className}`.trim()}>
-      {eyebrow ? <div className="section-eyebrow report-header-eyebrow">{eyebrow}</div> : null}
       <h1 className="sr-title report-header-title">{title}</h1>
       {contactLines.length ? (
         <div className="service-meta-contact report-header-contact">

@@ -106,7 +106,7 @@ function ChipRow({ heading, items, tone }) {
     : "border border-zinc-300 bg-white font-medium text-slate-700";
   return (
     <div>
-      <p className="text-sm font-semibold uppercase tracking-wide text-zinc-500">{heading}</p>
+      <p className="text-sm font-semibold text-zinc-500">{heading}</p>
       <ul className="mt-2 flex flex-wrap gap-2">
         {items.map((chip) => (
           <li key={chip.key} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm ${chipClass}`}>
@@ -175,7 +175,7 @@ function YearVisual({ months = [], labels = {}, limitLabel }) {
             data-limited={m.limited ? "true" : undefined}
             className={`rounded-md border p-3 ${m.limited ? "border-waves-gold/40 bg-waves-gold-light" : "border-zinc-200 bg-white"}`}
           >
-            <p className="text-sm font-bold uppercase tracking-wide text-waves-blue-deeper">{m.label}</p>
+            <p className="text-sm font-bold text-waves-blue-deeper">{m.label}</p>
             <ul className="mt-2 space-y-1">
               {m.main.map((step) => (
                 <li key={step} className="flex items-center gap-2 text-sm font-semibold text-waves-blue-deeper">
@@ -209,7 +209,7 @@ function MonthsVisual({ months = [], labels = {}, limitLabel }) {
               className={`group rounded-md border ${m.limited ? "border-waves-gold/40 bg-waves-gold-light" : "border-zinc-200 bg-white"}`}
             >
               <summary className="flex cursor-pointer list-none items-start gap-3 px-3 py-3 [&::-webkit-details-marker]:hidden">
-                <span className="min-w-10 flex-shrink-0 text-sm font-bold uppercase tracking-wide text-waves-blue-deeper">{m.label}</span>
+                <span className="min-w-10 flex-shrink-0 text-sm font-bold text-waves-blue-deeper">{m.label}</span>
                 <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
                   {m.main.map((step) => (
                     <span key={step} className="inline-flex items-center gap-1.5 text-sm font-semibold text-waves-blue-deeper">
@@ -486,7 +486,7 @@ function TimelineVisual({ items = [], note }) {
         {items.map((item) => (
           <li key={`${item.when}-${item.title}`} className="relative ml-4 sm:ml-0 sm:flex-1 sm:pt-4">
             <span className="absolute -left-[25px] top-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-white bg-waves-blue sm:-top-[9px] sm:left-0" aria-hidden="true" />
-            <p className="text-sm font-bold uppercase tracking-wide text-waves-blue">{item.when}</p>
+            <p className="text-sm font-bold text-waves-blue">{item.when}</p>
             <p className="mt-1 flex items-start gap-2 text-base font-semibold leading-6 text-waves-blue-deeper">
               <VisualIcon name={item.icon} size={18} className="mt-0.5 flex-shrink-0" />
               {item.title}
@@ -635,7 +635,7 @@ export function SnapshotAside({ content, today }) {
     : { label: "Season focus", value: content.season?.monthName || "Current visit" };
   return (
     <aside data-glass="soft" className="rounded-md border border-zinc-200 bg-surface-page p-4">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Program Snapshot</h2>
+      <h2 className="text-sm font-semibold text-zinc-500">Program Snapshot</h2>
       <dl className="mt-4 space-y-3 text-sm">
         <div className="flex gap-3">
           <MapPin size={16} strokeWidth={1.75} className="mt-0.5 text-zinc-500" />

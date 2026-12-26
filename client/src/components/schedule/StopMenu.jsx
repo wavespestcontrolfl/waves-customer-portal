@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 // The stop menu (More) with the field tools of the signed-in person's own stop: Photos, Zone, Flag and Estimate, plus the
 // photo check on a lawn stop and the fertilizer map on a lawn or tree stop (owner 2026-12-24), and the visit's SOP. On site it adds
-// visual notes, recap clips and Treat today (owner 2026-12-25). Tapping the stop opens its report, so that has no row here.
+// visual notes, recap clips and Treat today (owner 2026-12-25). A technician also has No-show, which only tells the office (owner 2026-12-26). Tapping the stop opens its report, so that has no row here.
 import { Suspense, useCallback, useRef, useState } from 'react';
-import { Camera, ClipboardList, FileText, Flag, Map as MapIcon } from 'lucide-react';
+import { CalendarPlus, Camera, ClipboardList, FileText, Flag, Map as MapIcon, UserRound } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import TechServicePhotosModal from '../tech/TechServicePhotosModal';
 import { FieldPortalClassContext } from '../tech/fieldPortal';
@@ -13,6 +13,7 @@ import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { isPestControlService } from '../../lib/pest-fast-complete';
 import { useRecapRecovery } from '../../lib/recapUploads';
 import { detectServiceCategory } from '../../lib/service-colors';
+import { etDateString } from '../../lib/timezone';
 import { DEAD_ASSIGNMENT_STATUSES, TERMINAL_STATUSES } from '../../pages/tech/routeStops';
 import QuickActionMenu from './QuickActionMenu';
 
@@ -26,6 +27,8 @@ const stopToolSheet = (name, dialog) => lazyPanel(() => import('./StopToolSheets
 const VisualNotesSheet = stopToolSheet('VisualNotesSheet', 'Visual notes');
 const ClipsSheet = stopToolSheet('ClipsSheet', 'Clips');
 const TreatTodaySheet = stopToolSheet('TreatTodaySheet', 'Treat today');
+const BookVisitSheet = lazyPanel(() => import('./BookVisitSheet'), { dialog: 'Book' });
+const NoShowSheet = stopToolSheet('NoShowSheet', 'No-show');
 
 // The estimate tool's setup is read once, the first time a menu with tools opens. Off means no Estimate row.
 function EstimateSetup({ children }) {
@@ -42,6 +45,9 @@ function onSiteTools(visit, flags) {
   ];
 }
 
+// A technician tells the office nobody was home. The office marks a no-show itself, so it has no row here.
+const canTellNoShow = (visit, office) => !office && !TERMINAL_STATUSES.has(visit.status) && visit.scheduledDate === etDateString();
+
 function toolsFor(visit, setup, flags, open) {
   const kind = detectServiceCategory(visit.serviceType);
   return [
@@ -53,10 +59,12 @@ function toolsFor(visit, setup, flags, open) {
     setup && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Estimate', FileText],
     ['SOP', ClipboardList],
     ...onSiteTools(visit, flags),
+    flags.book && visit.customerId && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Book', CalendarPlus],
+    canTellNoShow(visit, flags.office) && ['No-show', UserRound],
   ].filter(Boolean).map(([label, Icon]) => ({ label, Icon, onOpen: () => open({ name: label, service: visit }) }));
 }
 
-const SCREENS = { SOP: ({ service, onClose }) => <VisitSopSheet visit={service} onClose={onClose} />, 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet };
+const SCREENS = { SOP: ({ service, onClose }) => <VisitSopSheet visit={service} onClose={onClose} />, 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, 'No-show': NoShowSheet };
 
 function ToolScreen({ tool, setup, onOpen, onClose, ...shared }) {
   const { name, service, prospect, onChanged } = tool;
@@ -73,7 +81,7 @@ function ToolScreen({ tool, setup, onOpen, onClose, ...shared }) {
 }
 
 function OwnStopMenu({ setup, staffId, ...menu }) {
-  const flags = { visualNotes: useFeatureFlag('visual_service_notes_enabled', false), clips: useFeatureFlag('pest-recap-v1', false) };
+  const flags = { visualNotes: useFeatureFlag('visual_service_notes_enabled', false), clips: useFeatureFlag('pest-recap-v1', false), office: menu.office, book: menu.canBook && !menu.office };
   const recovery = useRecapRecovery();
   const [tool, setTool] = useState(null);
   const close = useCallback(() => setTool(null), []);

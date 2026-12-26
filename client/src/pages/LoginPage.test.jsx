@@ -33,7 +33,7 @@ vi.mock('../hooks/useAuth', async () => {
 
 const nativeState = vi.hoisted(() => ({ native: false }));
 vi.mock('../glass/glass-engine', () => ({ useGlassSurface: vi.fn() }));
-vi.mock('../native/platform', () => ({ isNativeApp: () => nativeState.native, hasSessionToken: () => false }));
+vi.mock('../native/platform', () => ({ isNativeApp: () => nativeState.native, isInAppReportViewer: () => false, hasSessionToken: () => false }));
 vi.mock('../components/Icon', () => ({ default: () => null }));
 
 describe('customer login recovery', () => {

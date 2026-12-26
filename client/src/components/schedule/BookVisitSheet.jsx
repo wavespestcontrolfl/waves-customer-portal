@@ -1,0 +1,105 @@
+// admin-ui-standard: v1
+// A technician books a visit for the customer of a stop on their own route (owner 2026-12-26): the service, the day and the hour.
+import { useEffect, useState } from 'react';
+import { ActionFeedback, Button, Field, Select, Textarea } from '../ui';
+import { adminFetch } from '../../utils/admin-fetch';
+import { addETDays, etDateString, formatETDateOnly } from '../../lib/timezone';
+import { fmtHour } from './AvailabilityStrip';
+import { NewTime } from './RescheduleDialogView';
+import { ToolSheet } from './StopToolSheets';
+import { useBestTimes } from './useBestTimes';
+import { useSlotConflicts } from './useSlotConflicts';
+
+const DEFAULT_MINUTES = 60;
+const priceText = (price) => (price == null ? 'No set price' : price.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(price) ? 0 : 2 }));
+
+// What can be booked, starting on the stop's own service.
+function useServices(stop) {
+  const [services, setServices] = useState([]);
+  const [serviceId, setServiceId] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let left = false;
+    adminFetch('/admin/schedule/services-dropdown').then(({ groups }) => {
+      if (left) return;
+      const items = (groups || []).flatMap((group) => group.items).filter((item) => item.id && !item.retiredForSale);
+      setServices(items);
+      setServiceId(items.find(({ name }) => name === stop.serviceType)?.id || '');
+    }).catch(() => { if (!left) setError('The services did not load. Close this and try again.'); });
+    return () => { left = true; };
+  }, [stop.serviceType]);
+  return { services, serviceId, setServiceId, service: services.find(({ id }) => id === serviceId), error };
+}
+
+// The server's price for this customer (undefined until it answers, null when the service has none), and the home the visit
+// will be at, which does not change with the service.
+function usePrice(path, serviceId, asked) {
+  const [answer, setAnswer] = useState({});
+  useEffect(() => {
+    if (!serviceId) return undefined;
+    let left = false;
+    adminFetch(`${path}?serviceId=${encodeURIComponent(serviceId)}`)
+      .then(({ price, place }) => { if (!left) setAnswer({ serviceId, price, place }); })
+      .catch((err) => { if (!left) setAnswer(({ place }) => ({ serviceId, place, error: err.message || 'The price did not load.' })); });
+    return () => { left = true; };
+  }, [path, serviceId, asked]);
+  return answer.serviceId === serviceId ? answer : { place: answer.place };
+}
+
+function useWhen(stop, place, service, durationMinutes) {
+  const [date, setDate] = useState(() => etDateString(addETDays(new Date(), 1)));
+  const [time, setTime] = useState('08:00');
+  const shared = { date, customerId: stop.customerId, technicianId: stop.technicianId, durationMinutes, propertyId: place?.propertyId };
+  // A home with no map point has no open times: the customer's own address would be the wrong place.
+  const located = Boolean(place) && (!place.propertyId || place.lat != null);
+  const { conflicts, shiftWarning } = useSlotConflicts({ ...shared, windowStart: time, enabled: Boolean(date) });
+  const { availability } = useBestTimes({ ...shared, lat: place?.lat, lng: place?.lng, serviceTypes: [service?.name], serviceKeys: [service?.serviceKey], arrivalWindows: true, enabled: Boolean(date) && located });
+  return { date, setDate, time, setTime, conflicts, shiftWarning, availability };
+}
+
+export default function BookVisitSheet({ service: stop, onChanged, onClose }) {
+  const path = `/admin/schedule/${encodeURIComponent(stop.id)}/next-visit`;
+  const { services, serviceId, setServiceId, service, error: servicesError } = useServices(stop);
+  const [asked, setAsked] = useState(0);
+  const { price, place, error: priceError } = usePrice(path, serviceId, asked);
+  const durationMinutes = service?.duration || DEFAULT_MINUTES;
+  const when = useWhen(stop, place, service, durationMinutes);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [booked, setBooked] = useState('');
+  const [error, setError] = useState('');
+  const book = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { warnings } = await adminFetch(path, { method: 'POST', body: JSON.stringify({ serviceId, date: when.date, start: when.time, note, price }) });
+      setBooked([`Booked ${formatETDateOnly(when.date, { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtHour(when.time)}.`, ...(warnings || [])].join(' '));
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || 'That did not book. Try again.');
+      setAsked((count) => count + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const problem = error || servicesError || priceError;
+  return (
+    <ToolSheet label="Book" service={stop} busy={busy} onClose={onClose}>
+      {booked ? <ActionFeedback>{booked}</ActionFeedback> : (
+        <div className="space-y-4">
+          <Field label="Service">
+            <Select value={serviceId} disabled={busy} onChange={(event) => setServiceId(event.target.value)}>
+              <option value="">Choose</option>
+              {services.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </Select>
+          </Field>
+          {price !== undefined && <p className="m-0 text-16 font-medium text-ink-primary">{priceText(price)}</p>}
+          <NewTime service={stop} durationMinutes={durationMinutes} {...when} />
+          <Field label="Note for the visit"><Textarea rows={2} maxLength={2000} value={note} disabled={busy} onChange={(event) => setNote(event.target.value)} /></Field>
+          <Button variant="primary" className="w-full !min-h-12" loading={busy} disabled={busy || !service || !when.date || price === undefined} onClick={book}>Book</Button>
+        </div>
+      )}
+      {problem && <ActionFeedback error className="mt-4">{problem}</ActionFeedback>}
+    </ToolSheet>
+  );
+}

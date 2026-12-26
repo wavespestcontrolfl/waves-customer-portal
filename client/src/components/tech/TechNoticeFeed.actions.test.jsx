@@ -255,6 +255,26 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
 });
 
+it("the evening alert says when the truck was there, and Finish fills in the minutes", async () => {
+  const visits = ['v1', 'v2', 'v3', 'v4'].map((id) => ({ ...VISIT, id }));
+  const there = { from: '2026-12-22T22:51:00Z', to: '2026-12-22T23:16:00Z', minutes: 25 };
+  show(card('tech_open_visit_nudge', { visit_ids: visits.map((v) => v.id), truck: { v1: there, v2: { ...there, shared: true }, v3: { seen: false } } }, visits));
+  const notice = await screen.findByTestId('tech-open-visits');
+  expect(within(notice).getAllByText('Truck there 25 min, from 5:51 PM')).toHaveLength(2);
+  expect(within(notice).getAllByText('Truck not seen at this address')).toHaveLength(1);
+  const finish = (i) => { fireEvent.click(within(notice).getAllByRole('button', { name: 'Finish' })[i]); return where(); };
+  expect(finish(0)).toBe(url('&completeService=v1&completeSheet=1&onSiteMinutes=25'));
+  // Shared with another visit, or unknown: the technician fills it in.
+  expect(finish(1)).toBe(url('&completeService=v2&completeSheet=1'));
+  expect(finish(2)).toBe(url('&completeService=v4&completeSheet=1'));
+  // The truck never got there: Open, where the visit can be moved too.
+  // It must not look like Finish in a list of them.
+  const open = within(notice).getByRole('button', { name: 'Open' });
+  expect(open.className).not.toBe(within(notice).getAllByRole('button', { name: 'Finish' })[0].className);
+  fireEvent.click(open);
+  expect(where()).toBe(url('&appointment=v3'));
+});
+
 it('the evening alert also clocks out while the shift runs, and stays for the visits', async () => {
   answers['/timetracking/status'] = () => ({ clockedIn: true });
   show(card('tech_open_visit_nudge', { headline: '1 visit from today still open', visit_ids: ['v1'], clock_out: true }, [VISIT]));

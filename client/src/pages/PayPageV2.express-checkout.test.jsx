@@ -184,6 +184,18 @@ describe('PayPageV2 — Express Checkout (Apple Pay & Google Pay)', () => {
     expect(fetchUpdatesMock).not.toHaveBeenCalled();
   });
 
+  it('the amount in the heading follows a total the server lowers without a new PaymentIntent', async () => {
+    let base = 150;
+    await mountWithHandlers(() => response(200, { base, surcharge: 0, total: base, combined: null }));
+    expect(screen.getByTestId('amount-to-pay')).toHaveTextContent('$150.00');
+    confirmPaymentMock.mockResolvedValue({ error: { message: 'Your card was declined.' } });
+    base = 110;
+    await act(async () => {
+      await expressHandlers.confirm({ paymentFailed: vi.fn() });
+    });
+    expect(screen.getByTestId('amount-to-pay')).toHaveTextContent('$110.00');
+  });
+
   it('aborts stripe.confirmPayment and notifies paymentFailed when preflight /update-amount fails', async () => {
     let calls = 0;
     await mountWithHandlers(() => {

@@ -27,14 +27,14 @@ run('what a one-time lawn visit treats', () => {
   }
   const read = async (id) => (await oneTimeLawnVisits([id], trx)).get(String(id));
 
-  test.each([['weed', 'Weeds'], ['fert', 'Fertilizer'], ['fertilizer', 'Fertilizer'], ['pest', 'Insects'], ['fungicide', 'Fungus']])('%s sold reads One-Time Lawn: %s', async (treatment, name) => {
-    expect(await read(await visit({ sold: [row(treatment)] }))).toEqual({ treatment: treatment === 'fert' ? 'fertilizer' : treatment, name: `One-Time Lawn: ${name}` });
+  test.each([['weed', 'Weed Control'], ['fert', 'Fertilization'], ['fertilizer', 'Fertilization'], ['pest', 'Pest Control'], ['fungicide', 'Fungus Control']])('%s sold reads One-Time Lawn %s Service', async (treatment, name) => {
+    expect(await read(await visit({ sold: [row(treatment)] }))).toEqual({ treatment: treatment === 'fert' ? 'fertilizer' : treatment, name: `One-Time Lawn ${name} Service` });
   });
 
   // The spelling comes from the price engine itself, so a renamed key there fails here.
-  test.each([['weed', 'Weeds'], ['fertilizer', 'Fertilizer'], ['pest', 'Insects'], ['fungicide', 'Fungus']])('what the price engine saves for %s reads %s', async (treatmentType, name) => {
+  test.each([['weed', 'Weed Control'], ['fertilizer', 'Fertilization'], ['pest', 'Pest Control'], ['fungicide', 'Fungus Control']])('what the price engine saves for %s reads %s', async (treatmentType, name) => {
     const line = priceOneTimeLawn({ lawnSqFt: 4800, turfSf: 4800 }, { treatmentType });
-    expect((await read(await visit({ sold: [line] }))).name).toBe(`One-Time Lawn: ${name}`);
+    expect((await read(await visit({ sold: [line] }))).name).toBe(`One-Time Lawn ${name} Service`);
   });
 
   test('a quote saved by the estimate form is read from its own pick', async () => {
@@ -48,8 +48,13 @@ run('what a one-time lawn visit treats', () => {
     expect((await read(await visit({ sold, key: 'lawn_pest_knockdown' }))).treatment).toBe('pest');
   });
 
+  test.each([['lawn_weed_one_time', 'weed'], ['lawn_fertilization_one_time', 'fertilizer'], ['lawn_fungus_one_time', 'fungicide']])('a visit booked as %s says so itself, estimate or not', async (key, treatment) => {
+    expect((await read(await visit({ key }))).treatment).toBe(treatment);
+    expect((await read(await visit({ key, sold: [row('pest')] }))).treatment).toBe(treatment);
+  });
+
   test('no estimate, or one that sold no one-time lawn, has no treatment', async () => {
-    expect(await read(await visit())).toEqual({ treatment: null, name: 'One-Time Lawn' });
+    expect(await read(await visit())).toEqual({ treatment: null, name: 'One-Time Lawn Care Service' });
     expect((await read(await visit({ sold: [{ service: 'one_time_pest', name: 'One-Time Pest', price: 199 }] }))).treatment).toBeNull();
   });
 
@@ -57,7 +62,7 @@ run('what a one-time lawn visit treats', () => {
     const other = await visit({ key: 'lawn_care_recurring', sold: [row('weed')] });
     const mine = await visit({ sold: [row('weed')] });
     const nameOf = await oneTimeLawnNamer([{ id: other }, { id: mine }], trx);
-    expect([nameOf(other, 'Lawn Care'), nameOf(mine, 'x')]).toEqual(['Lawn Care', 'One-Time Lawn: Weeds']);
+    expect([nameOf(other, 'Lawn Care'), nameOf(mine, 'x')]).toEqual(['Lawn Care', 'One-Time Lawn Weed Control Service']);
     expect(await oneTimeLawnVisit({ id: other, service_key: 'lawn_care_recurring' }, trx)).toBeNull();
     const broken = () => { throw new Error('down'); };
     expect((await oneTimeLawnNamer([{ id: mine }], broken))(mine, 'One-Time Lawn Care Service')).toBe('One-Time Lawn Care Service');

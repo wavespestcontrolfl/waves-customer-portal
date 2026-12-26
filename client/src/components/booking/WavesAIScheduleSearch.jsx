@@ -14,26 +14,23 @@
  * so any surface mounted under html[data-glass-theme] — glass estimate, glass
  * reschedule — renders the bar in the glass language with no walker pass.
  * The attributes are inert everywhere else; the inline `theme` styles remain
- * the non-glass rendering. Buttons are tagged data-glass-accent (not "chip")
- * because their inline navy fill is what the estimate walker normalizes to an
- * accent anyway, and the accent rules force readable navy-on-gold text.
+ * the non-glass rendering. The search
+ * button is a quiet chip: the page's own Book / Confirm is the one gold button.
  */
 import { useEffect, useRef, useState } from 'react';
+import { scrollBehavior } from '../../lib/scrollMotion';
 
 const DEFAULT_CHIPS = ['Tomorrow morning', 'This weekend', 'Next week afternoon'];
 
 export default function WavesAIScheduleSearch({
   theme,
-  title = 'Search by date or time',
-  subtitle = 'Tell Waves AI when works — we’ll show what’s open.',
+  title = 'Look for another time',
   placeholder = 'Anything next Tuesday afternoon',
   chips = DEFAULT_CHIPS,
-  showEyebrow = true,
   onSearch,
+  resultsRef = null,
 }) {
   const t = {
-    accent: '#04395E',
-    accentText: '#FFFFFF',
     surface: '#FFFFFF',
     inputBg: '#F8FCFE',
     text: '#04395E',
@@ -78,6 +75,8 @@ export default function WavesAIScheduleSearch({
     try {
       const res = await onSearch(q);
       setSummary((res && res.summary) || '');
+      // The matching times show above this box.
+      resultsRef?.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
     } catch {
       setSummary('Sorry — couldn’t search just now. Call (941) 297-5749 and we’ll help.');
     } finally {
@@ -90,18 +89,7 @@ export default function WavesAIScheduleSearch({
       background: t.surface, border: `1px solid ${t.border}`, borderRadius: 12,
       padding: 20, display: 'grid', gap: 12,
     }}>
-      <div>
-        {showEyebrow ? (
-          <div data-gt="eyebrow" style={{
-            fontSize: 14, color: t.muted, letterSpacing: '0.12em',
-            textTransform: 'uppercase', fontWeight: 700, marginBottom: 4,
-          }}>
-            Waves AI
-          </div>
-        ) : null}
-        <div style={{ fontSize: 18, fontWeight: 700, color: t.text }}>{title}</div>
-        {subtitle ? <div style={{ fontSize: 14, color: t.muted, marginTop: 2 }}>{subtitle}</div> : null}
-      </div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: t.text }}>{title}</div>
 
       <form
         onSubmit={(e) => { e.preventDefault(); run(); }}
@@ -121,11 +109,11 @@ export default function WavesAIScheduleSearch({
         />
         <button
           type="submit"
-          data-glass-accent=""
+          data-glass="chip"
           disabled={asking || !query.trim()}
           style={{
-            minHeight: 48, border: 0, borderRadius: 10, padding: '0 20px',
-            background: t.accent, color: t.accentText, fontSize: 16, fontWeight: 700,
+            minHeight: 48, border: `1px solid ${t.border}`, borderRadius: 10, padding: '0 20px',
+            background: t.surface, color: t.text, fontSize: 16, fontWeight: 700,
             cursor: asking || !query.trim() ? 'not-allowed' : 'pointer',
             opacity: asking || !query.trim() ? 0.8 : 1,
           }}

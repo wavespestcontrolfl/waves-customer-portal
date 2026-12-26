@@ -31,7 +31,7 @@
   .c360-workspace-contact > * { text-decoration: none; }
 }
 .c360-embedded { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-.c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
+.c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow: hidden auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
 .c360-embedded > .c360-panel > * { flex-shrink: 0; }
 .c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border-default); background: var(--surface-primary); }
 /* Embedded workspaces own the sticky strip. Overlay tabs stay in normal flow

@@ -98,7 +98,7 @@ async function loadLeads(conn, since, until) {
     .select(
       'asa.id', 'asa.campaign_id', 'asa.lead_date', 'asa.lead_id', 'asa.self_booked_appointment_id',
       'asa.gclid', 'asa.wbraid', 'asa.gbraid', 'asa.fbclid', 'asa.fbc', 'asa.lead_source', 'asa.funnel_stage',
-      'asa.source_call_id', 'asa.created_at', 'ac.campaign_name', 'ac.platform', 'l.first_name as lead_first_name',
+      'asa.source_call_id', 'asa.service_line', 'asa.created_at', 'ac.campaign_name', 'ac.platform', 'l.first_name as lead_first_name',
       'l.last_name as lead_last_name', 'l.phone as lead_phone', 'l.email as lead_email',
       // The linked lead's current customer wins (it can be filled first, or reassigned); a row with no lead, or a
       // lead with no customer yet, keeps the funnel row's customer.
@@ -221,31 +221,12 @@ async function creditPaid(conn, rows, firstLead, customers) {
   }
 }
 
-// Use the same prospect and human-contact rules as Leads. Avoid loading the evidence
-// on Today, which only consumes the existing 30-day summary.
-async function addResponseTimes(conn, rows, leads) {
-  const { loadLeadReachById, responseBucket, REACH_WITHIN_MINUTES } = require('../lead-reach-stats');
-  const { scopeToProspects } = require('../lead-statuses');
-  const ids = leads.map(l => l.lead_id).filter(Boolean);
-  const prospects = ids.length ? await conn('leads').whereIn('id', ids).whereNull('deleted_at').modify(scopeToProspects)
-    .select('id', 'status', 'phone', 'email', 'customer_id', 'estimate_id', 'first_contact_at', 'twilio_call_sid') : [];
-  const times = await loadLeadReachById(prospects, { conn });
-  const empty = () => ({ withinMinutes: REACH_WITHIN_MINUTES, within: 0, later: 0, noContact: 0, unknown: 0 });
-  const totals = empty();
-  for (const row of rows.values()) row.response = empty();
-  for (const lead of leads) {
-    const key = responseBucket(times.get(String(lead.lead_id)));
-    leadRow(rows, lead, dateOnlyString(lead.lead_date)).response[key] += 1;
-    totals[key] += 1;
-  }
-  return totals;
-}
-
 /**
  * The report. `since` and `until` are ET dates (YYYY-MM-DD), both inclusive. Returns
- * { since, until, rows, totals }; each row is described in rowFor.
+ * { since, until, rows, totals, services, leads_booked }; each row is described in rowFor, services counts the same leads by
+ * service line, and leads_booked is how many of them booked (totals.booked also has the repeat bookings, which are no lead).
  */
-async function adResults({ since, until, conn = db, includeResponse } = {}) {
+async function adResults({ since, until, conn = db } = {}) {
   const rows = new Map();
 
   for (const r of await loadSpend(conn, since, until)) {
@@ -289,14 +270,14 @@ async function adResults({ since, until, conn = db, includeResponse } = {}) {
     return !!created && etDateString(new Date(created)) < dateOnlyString(lead.lead_date);
   };
   const firstLead = new Map();
-  const responseLeads = [];
+  const countedLeads = [];
   for (const lead of counted) {
     const row = leadRow(rows, lead, dateOnlyString(lead.lead_date));
     if (!isRepeatBooking(lead)) {
       const key = lead.customer_id && String(lead.customer_id);
       if (key && !firstLead.has(key)) firstLead.set(key, lead);
       row.leads += 1;
-      responseLeads.push(lead);
+      countedLeads.push(lead);
     }
     if (lead.source_call_id) row.calls += 1;
     if (BOOKED_STAGES.includes(lead.funnel_stage)) row.booked += 1;
@@ -305,20 +286,15 @@ async function adResults({ since, until, conn = db, includeResponse } = {}) {
   if (firstLead.size) await creditPaid(conn, rows, firstLead, customers);
 
   const totals = sumTotals([...rows.values()]);
-  if (includeResponse) {
-    totals.response = await addResponseTimes(conn, rows, responseLeads).catch((err) => {
-      require('../logger').warn('[ad-results] Staff response unavailable', { code: err?.code || 'unknown' });
-      for (const row of rows.values()) row.response = null;
-      return null;
-    });
-  }
   const out = [...rows.values()].map((row) => ({
     ...row,
     customers: row.customers.slice(0, LIST_MAX),
   }));
   out.sort((a, b) => a.campaign.localeCompare(b.campaign) || b.date.localeCompare(a.date));
 
-  return { since, until, rows: out, totals };
+  const services = [...groupBy(countedLeads, (l) => l.service_line || '')].map(([line, list]) => ({ line, leads: list.length }));
+  const leadsBooked = countedLeads.filter((l) => BOOKED_STAGES.includes(l.funnel_stage)).length;
+  return { since, until, rows: out, totals, services, leads_booked: leadsBooked };
 }
 
 module.exports = { adResults, whereAdLead, NO_CAMPAIGN, PAID90_DAYS, LIST_MAX };
