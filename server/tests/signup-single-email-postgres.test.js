@@ -245,6 +245,9 @@ postgres('one signup email against migrated PostgreSQL', () => {
   });
 
   describe('published templates', () => {
+    // These pin the 2026-09 migrations, so each starts from the versions they published; the live layout has its own tests below.
+    const layouts = require('../models/migrations/20261226010000_customer_email_plain_layouts');
+    beforeEach(() => layouts.down(trx));
     const lib = require('../services/email-template-library');
     const second = require('../models/migrations/20260929220000_signup_email_transactional_streams');
     const LEGACY_PAYLOAD = {
@@ -293,6 +296,22 @@ postgres('one signup email against migrated PostgreSQL', () => {
       for (const f of fixtures) expect(Object.keys(f.payload).filter((k) => PAYMENT_KEYS.includes(k))).toEqual([]);
     });
 
+    test('the live signup layout carries every value the membership and welcome checks look for, so neither email is sent twice', async () => {
+      await layouts.up(trx);
+      const t = await template('estimate.accepted_signup');
+      const payload = {
+        ...LEGACY_PAYLOAD, property_heading: 'Property', property_address: '1 Test Lane', plan_heading: 'Your plan', plan_name: 'WaveGuard Gold',
+        plan_effective_date: 'October 6, 2026', plan_rate: '$89.00', plan_billing: 'monthly', plan_services: 'Lawn Care',
+      };
+      const r = await lib.renderVersion(t.active_version_id, payload);
+      const Signup = require('../services/signup-single-email');
+      const planValues = Object.fromEntries(Object.entries(payload).filter(([key]) => key.startsWith('plan_')));
+      expect(Signup.messageCarriesAll({ rendered: r }, Signup.sectionValues(planValues))).toBe(true);
+      expect(Signup.messageCarriesAll({ rendered: r }, Signup.APP_SECTION_VALUES)).toBe(true);
+      expect(r.text).toContain('You accepted electronically on a day.');
+      expect(r.validation.ok).toBe(true);
+    });
+
     test('the app-section values the welcome check requires are all present in the rendered signup email (template and constant cannot drift)', async () => {
       const t = await template('estimate.accepted_signup');
       const fixtures = await trx('email_template_fixtures').where({ template_id: t.id });
@@ -316,13 +335,14 @@ postgres('one signup email against migrated PostgreSQL', () => {
 
     test('the new migration is idempotent and leaves an existing template (and its admin edits) alone', async () => {
       const before = await template('estimate.accepted_signup');
+      const versions = await trx('email_template_versions').where({ template_id: before.id });
       await trx('email_templates').where({ id: before.id }).update({ name: 'Admin-renamed' });
       await second.up(trx);
       const after = await template('estimate.accepted_signup');
       expect(after.name).toBe('Admin-renamed');
       expect(after.active_version_id).toBe(before.active_version_id);
-      // Version 1 from that migration, version 2 from the Payment-drop migration; a re-run adds none.
-      expect(await trx('email_template_versions').where({ template_id: before.id })).toHaveLength(2);
+      // A re-run adds no version.
+      expect(await trx('email_template_versions').where({ template_id: before.id })).toHaveLength(versions.length);
     });
 
     test('a race in the earlier migration (base published WITHOUT the sections) cannot leave gate-on folding nothing: this migration inserts them', async () => {

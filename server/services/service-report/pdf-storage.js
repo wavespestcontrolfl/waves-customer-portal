@@ -85,7 +85,11 @@ const MIN_EXPECTED_REPORT_BYTES = 50000;
 // pressure score, trend or meter (owner 2026-12-24). Cached
 // p15 objects carry them, so they re-render on next open. Supersedes p15,
 // whose bust it subsumes.
-const SERVICE_REPORT_PDF_STORAGE_VERSION = 'p16-no-status-or-next-step-20261224';
+// p17: white cards on pale blue, no empty Conditions box, and a named link in
+// place of the report's web address (owner 2026-12-25). Cached p16 objects
+// carry the old layout, so they re-render on next open. Supersedes p16, whose
+// bust it subsumes.
+const SERVICE_REPORT_PDF_STORAGE_VERSION = 'p17-page-cards-20261225';
 
 const s3 = new S3Client({
   region: config.s3?.region,
