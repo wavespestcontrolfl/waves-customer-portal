@@ -322,7 +322,7 @@ describe('lawn_care guide (revised prep & service guide)', () => {
     expect(lawn.ctaHeadline).toBe('Ready? Pick your service date in about a minute.');
     expect((await buildServiceDetailsContent('lawn_care', {})).ctaHeadline).toBeNull();
     // Documentation drops the every-visit / lawn-health-history lines (Codex r2 P0).
-    expect(lawn.documentation.heading).toBe('Documented — no mystery treatments, no missing paperwork');
+    expect(lawn.documentation.heading).toBe('Documented');
     expect(JSON.stringify(lawn.documentation)).not.toMatch(/every visit|lawn-health|frequency|guarantee/i);
     // A Bermuda add-on flag left on the estimate (e.g. after a lawn removal)
     // never reaches the one-time guide.

@@ -43,12 +43,12 @@ const REGISTRY_PATTERNS = {
 // Shared documentation section — the differentiators every guide carries.
 // The lawn guide appends its assessment-intelligence line.
 const DOCUMENTATION_SECTION = {
-  heading: 'Documented every visit — no mystery treatments, no missing paperwork',
+  heading: 'Documented every visit',
   bullets: [
     'Every completed visit produces a digital service report: areas inspected, findings, areas treated, the exact products applied, technician notes, photos when findings warrant them, and the precautions applicable to that visit.',
-    'Track your technician’s live location and estimated arrival in the Waves app once they’re en route — no waiting on a four-hour window.',
+    'Track your technician’s live location and estimated arrival in the Waves app once they’re en route.',
     'The app also carries your full visit history, upcoming schedule, invoices and autopay, household contacts for shared alerts, and every past report — savable and shareable as a PDF.',
-    'Your service report is the property-specific record of what was inspected, found, and performed at YOUR home \u2014 it names the exact products used, not a generic list. Your service agreement controls the plan itself: covered pests, frequency, exclusions, and guarantee terms.',
+    'Your service report is the property-specific record of what was inspected, found, and performed at your home \u2014 it names the exact products used, not a generic list. Your service agreement controls the plan itself: covered pests, frequency, exclusions, and guarantee terms.',
   ],
 };
 
@@ -64,7 +64,7 @@ const LAWN_DOCUMENTATION_EXTRA = 'Lawn visits also feed your lawn-health score a
 // words, label rates, exposure control — not to assert a conclusion the
 // label doesn't allow.
 const SAFETY_SECTION = {
-  heading: 'Pets, kids & your family — how safety is engineered into every visit',
+  heading: 'Pets, kids & your family',
   paragraphs: [
     'If you have kids or pets, this is probably your most important question — it is the single most common question we get, so here is the full technical answer instead of a one-liner.',
     'Every pesticide product Waves applies is EPA-registered and used in accordance with its product label. Registration means the EPA evaluated the required scientific data and the proposed label and determined the product can be used without unreasonable adverse effects when the label is followed \u2014 and that label is legally binding: it dictates where the product may go, at what rate, with what precautions, and when people and pets may re-enter. EPA registration does not mean exposure is risk-free; in this industry the label is the law, and our technicians treat it that way.',
@@ -85,7 +85,7 @@ const SAFETY_SECTION = {
 // under, stated plainly. Shared base + per-service `complianceExtras`
 // (fertilizer ordinances, treatment-notice statute, pollinator label law).
 const COMPLIANCE_SECTION = {
-  heading: 'Compliance & licensing — the rules we operate under',
+  heading: 'Compliance & licensing',
   bullets: [
     'Waves Pest Control, LLC operates under Florida pest-control business license JB351547 — a business license issued under Chapter 482, Florida Statutes, the law governing pest control operations in Florida — and is insured.',
     'Every pesticide we apply is EPA-registered and used in accordance with its label. The label is legally enforceable: it dictates the sites, rates, methods, precautions, and re-entry conditions for every application, and using a product inconsistent with its labeling violates federal law.',
@@ -428,7 +428,6 @@ const SERVICE_DETAILS_COPY = {
     // Termite CTA: single closing band with agreement-accurate microcopy
     // (the generic "no long-term contract / 90-day" line doesn't fit a
     // written termite agreement).
-    ctaPlacement: 'closing_only',
     ctaMicro: 'A written termite agreement covers every installation \u2014 it states your coverage, warranty type, renewal, and exclusions in plain terms.',
     illustrations: ['station_map'],
     // Plan-aware override for annual_monitoring quotes (1 annual inspection + quick
@@ -745,11 +744,11 @@ const SERVICE_DETAILS_COPY = {
         'Local fertilizer ordinances: Manatee, Sarasota, and Charlotte counties and the City of Bradenton restrict nitrogen and phosphorus lawn and landscape fertilizers from June 1 through September 30, and the City of North Port from April 1 through September 30. The property address determines which ordinance applies, and any fertilizer we apply follows it.',
       ],
       documentation: {
-        heading: 'Documented — no mystery treatments, no missing paperwork',
+        heading: 'Documented',
         bullets: [
           'The completed work produces a digital service report: what we found, what we did, any products applied, technician notes, and photos when findings warrant them.',
           'Track your technician’s live location and estimated arrival in the Waves app once they’re en route.',
-          'Your service report is the record of what was done at YOUR home. Your estimate controls the scope and terms of this one-time work.',
+          'Your service report is the record of what was done at your home. Your estimate controls the scope and terms of this one-time work.',
         ],
       },
       systemBox: {
@@ -1336,7 +1335,6 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
     responsibilities: copy.responsibilities || null,
     // One CTA, after the full picture — every external guide review
     // (termite, pest, mosquito) flagged the mid-document CTA as premature.
-    ctaPlacement: copy.ctaPlacement || 'closing_only',
     ctaMicro: copy.ctaMicro || null,
     ctaHeadline: copy.ctaHeadline || null,
     ctaHref: copy.ctaHref,

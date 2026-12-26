@@ -16,6 +16,7 @@ const {
   drawFieldFooter,
   drawFieldMasthead,
 } = require('./field-pdf');
+const { contractBodyBlocks, drawContractBody } = require('./contract-body');
 const { signatureImageBuffer } = require('../signature-image');
 const { frozenCustomerName, isThirdPartyContract, thirdPartyRoleLabel } = require('../../config/contract-third-party');
 
@@ -35,14 +36,6 @@ const DRAWN_SIGNATURE_W = 240; // the drawn signature's box in the signature blo
 const DRAWN_SIGNATURE_H = 64;
 
 const safeFilename = (s) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || 'waves-agreement';
-
-// "**Text**" on its own line = a bold line; the markers are not printed.
-function splitBoldLines(text) {
-  return String(text || '').split('\n').map((raw) => {
-    const match = /^\*\*(.+)\*\*$/.exec(raw.trim());
-    return match ? { text: match[1].trim(), bold: true } : { text: raw, bold: false };
-  });
-}
 
 function formatDate(d) {
   return formatDisplayDate(d, { fallback: '—' });
@@ -77,25 +70,24 @@ function contractRequiresSignature(contract = {}) {
 
 // Drawn on page 1 only; the agreement body and signature lifecycle are
 // intentionally independent of this presentation shell.
-function drawHeader(doc, title, { signed }) {
-  const statusLabel = signed ? 'Signed' : 'For review';
-  const statusColor = signed ? GREEN : WAVES_BLUE;
+function drawHeader(doc, title, { signed, requiresSignature }) {
+  const unsignedLabel = requiresSignature ? 'For your signature' : '';
   drawFieldMasthead(doc, {
     title,
-    eyebrow: 'Service agreement',
-    statusLabel: statusLabel.toUpperCase(),
-    statusColor,
+    eyebrow: requiresSignature ? 'Agreement' : 'Service information',
+    statusLabel: signed ? 'Signed' : unsignedLabel,
+    statusColor: signed ? GREEN : WAVES_BLUE,
   });
 }
 
 // Drawn on every page (fixed position, independent of content flow).
 function drawFooter(doc) {
-  drawFieldFooter(doc, { tagline: 'Agreement and service terms' });
+  drawFieldFooter(doc, { tagline: 'Questions? Reply to our message or call us.' });
 }
 
 function recipientBlock(doc, { recipient, requestedDate }) {
   let y = Math.max(BODY_TOP, doc.y);
-  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text('PREPARED FOR', MARGIN_X, y, { characterSpacing: 1.2 });
+  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text('Prepared for', MARGIN_X, y);
   y += 13;
   doc.fontSize(11).font('Helvetica-Bold').fillColor(NAVY).text(recipient || '—', MARGIN_X, y);
   y += 15;
@@ -122,7 +114,7 @@ function drawThirdPartySignatureLines(doc, contract, customer, y) {
 function signatureBlockLayout(contract, drawn) {
   const thirdParty = isThirdPartyContract(contract);
   const needed = (contract.countersigned_at ? 130 : 96) + (drawn ? DRAWN_SIGNATURE_H + 8 : 0) + (thirdParty ? 26 : 0);
-  const sigHeader = thirdParty ? 'AUTHORIZED REPRESENTATIVE SIGNATURE' : 'CUSTOMER SIGNATURE';
+  const sigHeader = thirdParty ? 'Authorized representative signature' : 'Customer signature';
   return { needed, sigHeader };
 }
 
@@ -151,7 +143,7 @@ function signatureBlock(doc, contract, customer, { signed }) {
   doc.restore();
   y += 12;
 
-  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text(sigHeader, MARGIN_X, y, { characterSpacing: 1.2 });
+  doc.fontSize(8).font('Helvetica-Bold').fillColor(MUTED).text(sigHeader, MARGIN_X, y);
   y += 14;
 
   if (signed) {
@@ -212,43 +204,35 @@ function generateContractPDF(contract, customer, sink, opts = {}) {
   // not leave the footer's small pale style on the rest of the body.
   let bodyFont = null;
   doc.on('pageAdded', () => {
-    drawFooter(doc);
     const bodyTop = drawFieldContinuationMasthead(doc, { title: `${title} · continued` });
+    drawFooter(doc);
     if (bodyFont) doc.fontSize(10.5).font(bodyFont).fillColor(BODY);
     doc.x = MARGIN_X;
     doc.y = bodyTop;
   });
 
-  drawHeader(doc, title, { signed });
+  drawHeader(doc, title, { signed, requiresSignature });
   drawFooter(doc);
 
-  let y = recipientBlock(doc, {
-    // Prefer the contract's recipient override (e.g. property manager,
-    // company contact) before the account customer / signed name.
-    recipient: contract.recipient_name || customerName(customer, contract.signed_name),
+  // Prefer the contract's recipient override (e.g. property manager,
+  // company contact) before the account customer / signed name.
+  const recipient = contract.recipient_name || customerName(customer, contract.signed_name);
+  doc.y = recipientBlock(doc, {
+    recipient,
     requestedDate: contract.shared_at || contract.created_at,
   });
 
   // Body — the rendered contract text snapshot. Flows across pages; the
   // pageAdded handler keeps a footer on each. A line wrapped in ** prints
   // bold (F.S. 482.227 wants termite-contract statements and headings in
-  // bold type); a body with no such line prints exactly as before.
-  const bodyText = contract.contract_text_snapshot || '';
-  const bodyOptions = { width: CONTENT_W, align: 'left', lineGap: 3, paragraphGap: 6 };
-  const bodyLines = splitBoldLines(bodyText);
-  bodyFont = 'Helvetica';
-  doc.fontSize(10.5).font(bodyFont).fillColor(BODY);
-  if (!bodyLines.some((line) => line.bold)) {
-    doc.text(bodyText, MARGIN_X, y, bodyOptions);
-  } else {
-    doc.text('', MARGIN_X, y, bodyOptions);
-    for (const line of bodyLines) {
-      bodyFont = line.bold ? 'Helvetica-Bold' : 'Helvetica';
-      doc.fontSize(10.5).fillColor(BODY).font(bodyFont).text(line.text || ' ', MARGIN_X, doc.y, bodyOptions);
-    }
-  }
-  bodyFont = null;
-  doc.font('Helvetica');
+  // bold type).
+  drawContractBody(doc, contractBodyBlocks(contract.contract_text_snapshot, { title, recipient }), {
+    x: MARGIN_X,
+    width: CONTENT_W,
+    bottom: FOOTER_TOP - 20,
+    keepWithLast: requiresSignature ? signatureBlockLayout(contract, signed ? signatureImageBuffer(contract.signature_image) : null).needed + 24 : 0,
+    onFont: (font) => { bodyFont = font; },
+  });
 
   // View-only documents (requires_signature=false) get no signature block —
   // the signing page labels them "no signature required", and the PDF must
@@ -297,5 +281,4 @@ async function buildContractPDFBuffer(contract, customer, opts = {}) {
 module.exports = {
   generateContractPDF,
   buildContractPDFBuffer,
-  splitBoldLines,
 };

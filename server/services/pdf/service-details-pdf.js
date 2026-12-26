@@ -9,8 +9,8 @@
 // services/estimate-service-details.js.
 //
 // Chrome follows the unified glass document family (doc-style unify #2543):
-// pdf-tokens palette, the same navy header bar + soft title band as
-// invoice-pdf, warm washes, and gold-pill CTAs matching the estimate page.
+// pdf-tokens palette, the shared page cards from field-pdf, and a gold-pill
+// CTA matching the estimate page.
 // ============================================================
 
 const path = require('path');
@@ -44,18 +44,7 @@ const L = 40;
 const W = PAGE_W - 80;
 const CONTENT_BOTTOM = FIELD_PDF_LAYOUT.contentBottom;
 
-// App screenshots (same PNG assets the app-intro email uses) — optional,
-// cached; the guide renders fine without them.
 const shotCache = new Map();
-function getAppShot(name) {
-  if (shotCache.has(name)) return shotCache.get(name) || null;
-  let buf = null;
-  try {
-    buf = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'client', 'public', 'app-email', name));
-  } catch { /* asset optional */ }
-  shotCache.set(name, buf);
-  return buf;
-}
 
 // Product imagery (server/assets/product-images) — stylized studio renders
 // of the program's flagship products, generated in-house (no manufacturer
@@ -141,7 +130,7 @@ function headerBar(doc, title) {
 }
 
 function sectionHeading(doc, text) {
-  ensureRoom(doc, 46);
+  ensureRoom(doc, 110);
   doc.moveDown(0.8);
   doc.y = drawFieldSectionHeading(doc, text, L, doc.y, W);
 }
@@ -284,7 +273,7 @@ function faqBlock(doc, faq) {
 function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first visit in about a minute.', options = {}) {
   const targetUrl = options.ctaHref || estimateUrl;
   if (!targetUrl) return;
-  ensureRoom(doc, 118);
+  ensureRoom(doc, 112);
   doc.moveDown(0.8);
   const top = doc.y;
   const H = 96;
@@ -294,7 +283,7 @@ function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first vis
   doc.font('Helvetica-Bold').fontSize(13).fillColor(NAVY)
     .text(headline, L, top + 12, { width: W, align: 'center' });
   doc.font('Helvetica').fontSize(10).fillColor(BODY)
-    .text(options.ctaSubtext || 'Search by date or time — no calling, no hold music, no back-and-forth.', L, top + 30, { width: W, align: 'center' });
+    .text(options.ctaSubtext || 'Search by date or time.', L, top + 30, { width: W, align: 'center' });
 
   // Gold pill button, centered — the whole pill is the link target.
   const label = options.ctaButtonLabel || 'Open your estimate & choose a time';
@@ -469,39 +458,9 @@ function productBlock(doc, product) {
   doc.moveDown(0.6);
 }
 
-// Documentation differentiators: bullets full-width, then a two-phone row —
-// the service report and live GPS tracking screens from the app.
 function documentationSection(doc, documentation) {
   sectionHeading(doc, documentation.heading);
   bullets(doc, documentation.bullets);
-
-  const shots = [
-    { buf: getAppShot('app-report.png'), caption: 'Your service report in the Waves app', ratio: 844 / 500 },
-    { buf: getAppShot('app-track.png'), caption: 'Live technician tracking', ratio: 867 / 500 },
-  ].filter((s) => s.buf);
-  if (!shots.length) return;
-
-  const shotW = 128;
-  const gap = 36;
-  const rowW = shots.length * shotW + (shots.length - 1) * gap;
-  const maxH = Math.max(...shots.map((s) => Math.round(shotW * s.ratio)));
-  ensureRoom(doc, maxH + 40);
-  doc.moveDown(0.4);
-  const top = doc.y;
-  let x = L + (W - rowW) / 2;
-  for (const s of shots) {
-    const h = Math.round(shotW * s.ratio);
-    try {
-      doc.image(s.buf, x, top, { width: shotW });
-      doc.save();
-      doc.roundedRect(x, top, shotW, h, 8).lineWidth(0.75).strokeColor(RULE).stroke();
-      doc.restore();
-    } catch { /* asset optional */ }
-    doc.font('Helvetica').fontSize(8).fillColor(MUTED)
-      .text(s.caption, x - 12, top + maxH + 6, { width: shotW + 24, align: 'center' });
-    x += shotW + gap;
-  }
-  doc.y = top + maxH + 22;
 }
 
 // Renders the guide; resolves with a Buffer.
@@ -552,7 +511,7 @@ function renderServiceDetailsPdf(content) {
     if (!processSlotted) renderProcess();
 
     if (Array.isArray(content.faq) && content.faq.length) {
-      sectionHeading(doc, 'The questions we hear most — answered straight');
+      sectionHeading(doc, 'Common questions');
       faqBlock(doc, content.faq);
     }
 
@@ -561,10 +520,7 @@ function renderServiceDetailsPdf(content) {
       if (draw) draw(doc);
     }
 
-    // Keep the estimate conversation going right after the answers
-    // (guides that want a single CTA place it after the full picture).
     const ctaOpts = { ctaHref: content.ctaHref, ctaButtonLabel: content.ctaButtonLabel, ctaSubtext: content.ctaSubtext };
-    if (content.ctaPlacement !== 'closing_only') ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined, ctaOpts);
 
     if (content.documentation) documentationSection(doc, content.documentation);
 
@@ -578,7 +534,7 @@ function renderServiceDetailsPdf(content) {
       doc.font('Helvetica').fontSize(10).fillColor(BODY);
       for (const p of content.safety.paragraphs || []) {
         ensureRoom(doc, 44);
-        doc.text(p, L, doc.y, { width: W, lineGap: 1.5 });
+        doc.font('Helvetica').fontSize(10).fillColor(BODY).text(p, L, doc.y, { width: W, lineGap: 1.5 });
         doc.moveDown(0.5);
       }
       if (Array.isArray(content.safety.bullets) && content.safety.bullets.length) {
@@ -621,10 +577,10 @@ function renderServiceDetailsPdf(content) {
     // Closing CTA — after the full picture (coverage, safety, products).
     ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined, ctaOpts);
 
-    doc.moveDown(0.4);
-    ensureRoom(doc, 40);
+    doc.moveDown(0.2);
+    ensureRoom(doc, 16);
     doc.font('Helvetica').fontSize(9.5).fillColor(MUTED).text(
-      `Questions about anything in this guide? Reply to the message that delivered it, or call ${WAVES_SUPPORT_PHONE_DISPLAY} — you'll get a straight answer.`,
+      `Questions about this guide? Reply to the message that delivered it, or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
       L, doc.y, { width: W, lineGap: 1.5 },
     );
 
