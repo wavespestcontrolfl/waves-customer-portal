@@ -44,7 +44,7 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
   );
 }
 
-const STARTED = { en_route: 'en route', on_site: 'on site' };
+const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
 const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
 
@@ -61,7 +61,7 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
 function visitButtons(row, act, onMove) {
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
-  return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [['Close', closeLink(row)], undecided];
+  return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [row.arrived === false && !row.flag && ['Move', onMove], ['Close', closeLink(row)], undecided];
 }
 
 export function VisitsToClose({ title, rows, act, onMove }) {

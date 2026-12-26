@@ -10,7 +10,7 @@
  */
 const db = require('../models/db');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { CARRY_DAYS, SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
 const { groupByPerson } = require('./lead-quote-paths');
 const { loadPersonAnswers, reachCohort } = require('./lead-reach-stats');
 const { excludeInternalTestLeads } = require('./lead-waiting-queue');
@@ -18,8 +18,6 @@ const { OPEN_LEAD_STATUSES, scopeToProspects } = require('./lead-statuses');
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-// Someone who asked in the week before the start and still has no answer stays on the waiting list.
-const CARRY_DAYS = 7;
 const COLUMNS = ['id', 'first_name', 'last_name', 'status', 'phone', 'email', 'customer_id', 'estimate_id', 'first_contact_at', 'twilio_call_sid', 'converted_at'];
 // In the order shown; each person is in exactly one.
 const BUCKETS = ['live', 'five', 'hour', 'day', 'later', 'booked', 'none', 'unclear'];
@@ -68,10 +66,12 @@ const usualWait = (answers) => median(answers.filter((a) => a.at != null && !a.l
 /** The leads the count starts with: asked on or after the start date. */
 const sinceStart = (leads) => leads.filter((lead) => !SPEED_TO_LEAD_FRESH_START || new Date(lead.first_contact_at) >= SPEED_TO_LEAD_FRESH_START);
 
+const peopleOf = (leads) => groupByPerson(reachCohort(leads)).map((person) => person.leads.sort((a, b) => new Date(a.first_contact_at) - new Date(b.first_contact_at)));
+
 /** Each person's first answer, for leads already read (scopeToProspects, no test records; COLUMNS): lead-reach-stats.js
  * answerOf, with `leads`, their requests oldest first, and `booked`: no answer on record, yet they became a customer. */
 async function judge(leads, { conn = db } = {}) {
-  const people = groupByPerson(reachCohort(leads)).map((person) => person.leads.sort((a, b) => new Date(a.first_contact_at) - new Date(b.first_contact_at)));
+  const people = peopleOf(leads);
   const answers = (await loadPersonAnswers(people, { conn })).map((answer, i) => ({ ...answer, leads: people[i] }));
   const bookedAt = await lastBooking(conn, answers.filter((a) => a.at == null));
   return answers.map((a) => ({
@@ -100,18 +100,26 @@ async function answersBetween(from, before = new Date(), { conn = db } = {}) {
   return judge(sinceStart(leads), { conn });
 }
 
-/** Who still waits, longest first: asked since the start or in the week before it, no answer on record, not booked, and every
- * request of theirs still open. */
-async function stillWaiting({ conn = db, now = new Date() } = {}) {
+const isOpen = (lead) => OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at;
+
+/** Who still waits, longest first, with the requests that wait: asked since the start or in the week before it. Someone we
+ * answered or closed before who asks again waits from the new request. */
+async function unansweredPeople({ conn = db, now = new Date() } = {}) {
   const start = SPEED_TO_LEAD_FRESH_START ? SPEED_TO_LEAD_FRESH_START.getTime() : now.getTime() - 30 * DAY_MS;
-  const leads = await leadsQuery(conn).where('first_contact_at', '>=', new Date(start - CARRY_DAYS * DAY_MS));
-  return (await judge(leads, { conn }))
-    .filter((a) => a.at == null && !a.booked && a.leads.every((lead) => OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at))
-    .sort((a, b) => a.askedAt - b.askedAt)
-    .map(({ askedAt, leads: people }) => ({
-      leadId: people.at(-1).id, askedAt: new Date(askedAt).toISOString(),
-      name: people.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given',
-    }));
+  const people = peopleOf(await leadsQuery(conn).where('first_contact_at', '>=', new Date(start - CARRY_DAYS * DAY_MS)));
+  const answers = await loadPersonAnswers(people, { conn, each: true });
+  const waiting = people.map((leads, i) => {
+    const sinceClosed = leads.findLastIndex((lead) => !isOpen(lead)) + 1;
+    const from = answers[i].findIndex((answer, k) => k >= sinceClosed && answer.at == null);
+    return from >= 0 && { ...answers[i][from], leads: leads.slice(from), name: leads.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given' };
+  }).filter(Boolean);
+  const bookedAt = await lastBooking(conn, waiting);
+  return waiting.filter((a) => !a.leads.some((lead) => bookedAt.get(String(lead.customer_id)) >= a.askedAt)).sort((a, b) => a.askedAt - b.askedAt);
+}
+
+/** The same people for the Quotes dashboard: { leadId, askedAt, name }. */
+async function stillWaiting(options) {
+  return (await unansweredPeople(options)).map(({ name, askedAt, leads }) => ({ leadId: leads.at(-1).id, askedAt: new Date(askedAt).toISOString(), name }));
 }
 
 // When each customer last booked. A visit of a series is dated by when the series was booked, and a follow-up of another
@@ -127,4 +135,4 @@ async function lastBooking(conn, unanswered) {
   return new Map(rows.map((row) => [String(row.customer_id), new Date(row.at).getTime()]));
 }
 
-module.exports = { BUCKETS, answersBetween, bucketOf, judge, officeWait, sinceStart, speedSummary, stillWaiting, usualWait };
+module.exports = { BUCKETS, answersBetween, bucketOf, judge, officeWait, sinceStart, speedSummary, stillWaiting, unansweredPeople, usualWait };

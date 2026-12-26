@@ -31,7 +31,7 @@ const ACCEPTED_PAGE_TABS = {
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),
   newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
-  pipeline: new Set(['leads', 'estimates', 'new']),
+  pipeline: new Set(['dashboard', 'leads', 'estimates', 'new']),
   ppc: new Set(['ppc-dashboard', 'overview', 'call-bridge', 'service-lines', 'advisor', 'route-fill', 'capacity']),
   'pricing-logic': new Set(['prices', 'margins', 'rate-review', 'notices']),
   referrals: new Set(['dashboard', 'queue', 'promoters', 'payouts', 'analytics', 'settings']),
