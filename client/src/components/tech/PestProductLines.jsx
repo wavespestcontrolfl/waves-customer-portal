@@ -56,8 +56,9 @@ function OneAmount({ row, justAdded, ...rest }) {
   return <AmountEntry id={id} inputRef={inputRef} row={row} oneUnit {...rest} />;
 }
 
-// An amount typed on a spray is no longer what its gallons came to; the gallons can still be tapped after it.
-const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
+// An amount typed on a spray is no longer what its gallons came to, so it goes without them and without a rate; the gallons can still
+// be tapped after it.
+const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, rateInput: '', tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
 
 // A spray: its rate and its gallons.
 function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {

@@ -382,8 +382,7 @@ function rowRate(row, sprayMethod) {
   const seedRate = houseTaurus
     ? (isHouseTaurusAmount(row.totalAmount, row.amountUnit) ? HOUSE_FL_OZ_PER_GAL : 0)
     : Number(resolved.rate);
-  // An amount typed on a spray says nothing of its mix: it goes without a rate.
-  const prefill = !row.added && !row.amountTyped && seedRate > 0 && rateUnit ? String(seedRate) : '';
+  const prefill = !row.added && seedRate > 0 && rateUnit ? String(seedRate) : '';
   const max = prefillRateCeiling(resolved, row.product);
   // A rate typed for one way of spraying doesn't carry to another (its unit
   // is that way's): the report flow's way can change with the note's read.
@@ -1011,7 +1010,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
       if (!followsVisitMethod(row)) return row;
-      const kept = row.rateAutoSized ? row : { ...row, rateInput: null, rateUnitOverride: null };
+      const kept = row.rateAutoSized || row.amountTyped ? row : { ...row, rateInput: null, rateUnitOverride: null };
       return sizedForMethod(kept, ctx, rowMethod(kept, visitMethod));
     }));
   }, [ctx]);

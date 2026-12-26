@@ -154,7 +154,7 @@ import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { convertAmount, gallonsDose, gallonsOf, joinMix, mixKeyOf, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
-import { atLawnSize, inUsageUnit, lawnAmountText, lawnRateText, rateWorkedOut, typedLawnSqft } from '../../lib/lawn-sheet-rows';
+import { atLawnSize, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, rateWorkedOut, visitLawnSqft } from '../../lib/lawn-sheet-rows';
 import SpotTargetControl from './LawnSpotTarget';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { knownPlacesOfType, troubleAreasOf, troubleTypeOfRow, withClearedTakeAll, withPlace } from '../../lib/lawn-trouble-places';
@@ -919,7 +919,6 @@ function productRow(product, { planned = null, added = false, weedGroup = false,
 // A weed spot row has no area, so no rate per 1,000 sq ft is known for it: only the surfactant's per-gallon rate is recorded.
 const rateOf = (row) => row.derivedRate || (!isWeedSpot(row) && onPlannedMethod(row) && !row.rateChanged ? row.planRate : null);
 
-
 // Every lawn visit treats the whole lawn (owner 2026-10-04), so nobody types an
 // area. /complete still requires square feet for a sprayed or spread row. Two
 // figures, kept apart:
@@ -1369,6 +1368,8 @@ const spotAsk = (row) => {
   return isWeedSpot(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
 };
 
+const placeAsk = (row) => `Pick where on the lawn ${isWeedSpot(row) ? 'the weed spray' : row.name} went.`;
+
 function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, photosSkipped, assessed, assessmentId, assessmentReady, ctx, unusable, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
@@ -1393,7 +1394,7 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [areaHold, areaHold],
     // A spot row needs the amount used, or the area sprayed (which figures it) (spot rules).
     [missingSpot, missingSpot && spotAsk(missingSpot)],
-    [missingPlace, missingPlace && `Pick where on the lawn ${isWeedSpot(missingPlace) ? 'the weed spray' : missingPlace.name} went.`],
+    [missingPlace, missingPlace && placeAsk(missingPlace)],
     [ctx.turfHeightCapture && heightProblem(gaugeHeightIn), `Lawn length must be between ${MIN_HEIGHT_IN} and ${MAX_HEIGHT_IN} inches.`],
     [stockRow, stockRow && `${stockRow.name} shows 0 in stock. Update inventory, then tap Check stock.`],
   ].find(([missing]) => missing) || [];
@@ -2152,8 +2153,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // (possibly partial) area and never the customer-wide turf profile (at a
   // secondary property that can be the primary's lawn).
   // The technician can change it for this visit.
-  const typedSqft = typedLawnSqft(form.lawnSqft);
-  const lawnSqft = typedSqft || propertyAreas.wholeLawn;
+  const lawnSqft = visitLawnSqft(form.lawnSqft, propertyAreas.wholeLawn);
   // Every reader of the rows (Complete's checks, the stock hold, the body, the
   // cards) sees the figured amounts; only the tech's entries live in state.
   const areas = useSheetAreas({ placeCtx, guide, cleared: clearedAreas, refused, refusedCard, moved });
@@ -2167,11 +2167,11 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const chinchDecision = effectiveChinch(guide, placeCtx);
   const rows = useMemo(
     () => {
-      const spotted = products.rows.map((row) => withSpotArea(atLawnSize(row, typedSqft, propertyAreas.wholeLawn), { spotRules: ctx.spotRules, weedMix }));
+      const spotted = products.rows.map((row) => withSpotArea(atLawnSize(row, lawnSqft, propertyAreas.wholeLawn), { spotRules: ctx.spotRules, weedMix }));
       const placed = areas ? withSpotPlaces(spotted, { areas, weedMix, chinch: chinchDecision, takeAll: gov.takeAll, takeAllPlaces: takeAllPlacesOf(guide, areas) }) : spotted;
       return placed.map((row) => withDerivedAmount(row, lawnSqft));
     },
-    [products.rows, lawnSqft, typedSqft, propertyAreas.wholeLawn, ctx.spotRules, weedMix, areas, chinchDecision, gov.takeAll, guide],
+    [products.rows, lawnSqft, propertyAreas.wholeLawn, ctx.spotRules, weedMix, areas, chinchDecision, gov.takeAll, guide],
   );
   // The spot products on the sheet, named to the server when a refused place is read again (see searchedIdsQuery).
   searchedIds.current = rows.filter((row) => row.placeRule).map((row) => String(row.productId));
@@ -2330,7 +2330,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
             />
           )}
           <ProductsSection
-            ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onTreatArea={treatArea} clearFlushRef={clearFlushRef} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft || String(propertyAreas.wholeLawn || ''), onChange: (value) => setField('lawnSqft', value) }}
+            ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onTreatArea={treatArea} clearFlushRef={clearFlushRef} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, onChange: (value) => setField('lawnSqft', value) }}
             propertyAreasSlot={<PropertyServiceAreas request={request} serviceId={serviceId} serviceLine="lawn" disabled={locked || dictationPending} refreshToken={propertyAreas.refreshToken} onMeasurements={propertyAreas.onMeasurements} onUnavailable={propertyAreas.onUnavailable} />}
           />
           <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
@@ -2370,33 +2370,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
   const { lines, takeOff } = useProductLines({ ctx, catalog, rows, products });
   const notesOf = (row) => rowNotes(row, { ctx, newSod, weedMix, gov, rows });
   const waitingWeed = waitingWeedEntry({ newSod, addOns: ctx.addOns, weedMix, areas, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, rows });
-  const weedPlace = (mix, onChange) => (mix[0].placeRule && areas ? <PlaceControl areas={areas} row={mix[0]} title="Weed spots" locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null);
-  // A surfactant left out for the heat has no row of its own to say so.
-  const leftOut = weedMix?.surfactant?.included === false && weedMix.surfactant.note ? [weedMix.surfactant.note] : [];
-  const mixLine = (mix) => {
-    const onChange = (patch) => mix.forEach((row) => updateRow(row.productId, patch));
-    return (
-      <WeedMixCard key={`mix-${mix[0].weedGroup}`} rows={mix} notes={[...new Set([...mix.flatMap((row) => [...notesOf(row), ...(row.gateNotes || [])]), ...leftOut])]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={() => mix.forEach(takeOff)}>
-        {weedPlace(mix, onChange)}
-      </WeedMixCard>
-    );
-  };
-  const productLine = ({ row, off }) => {
-    const onChange = (patch) => updateRow(row.productId, patch);
-    const notes = [notesOf(row).join(' '), ...(row.gateNotes || []), hasAmount(row) ? '' : 'No amount entered. It is recorded without one.'].filter(Boolean);
-    return (
-      <LawnProductLine key={row.productId} row={row} state={off ? 'off' : 'on'} detail={lawnAmountText(inUsageUnit(row))} locked={locked} onTap={() => (off ? products.putBack(row) : takeOff(row))}>
-        {(editing) => (
-          <>
-            <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />
-            {row.placeRule && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null}
-            <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={onChange} />
-            {notes.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
-          </>
-        )}
-      </LawnProductLine>
-    );
-  };
+  const line = { ctx, areas, lawnSqft, chinch, chinchTap, gov, locked, notesOf, updateRow };
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={inlineSearch} />
@@ -2407,8 +2381,8 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
-        {lines.map(productLine)}
-        {mixesOf(rows.filter(isWeedSpot)).map(mixLine)}
+        {lines.map(({ row, off }) => <SheetProduct key={row.productId} row={row} off={off} onTap={() => (off ? products.putBack(row) : takeOff(row))} {...line} />)}
+        {mixesOf(rows.filter(isWeedSpot)).map((mix) => <SheetWeedMix key={`mix-${mix[0].weedGroup}`} mix={mix} surfactant={weedMix?.surfactant} onRemove={() => mix.forEach(takeOff)} {...line} />)}
         {waitingWeed && <WeedMixCard rows={waitingWeed.rows} on={false} notes={[weedMix.note].filter(Boolean)} locked={locked} onChange={(sprayed) => waitingWeed.items.forEach((item) => addProduct(item.product, { planned: item, weedGroup: mixKeyOf(waitingWeed.items), guided: 'weeds', sprayed, ...(areas ? { source: 'tech_tap' } : {}) }))} />}
       </div>
       {areas && <KnownTroubleAreas known={areas.known} unavailable={areas.knownUnavailable} locked={locked} treatDisabled={gov.locked} clear={onClearArea} onTreat={onTreatArea} flushRef={clearFlushRef} />}
@@ -2417,6 +2391,35 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       <ProtocolAddOns newSod={newSod} addOns={ctx.addOns} month={ctx.addOnsMonth} weedMix={weedMix} weedShown={!!waitingWeed} chinch={chinch} areas={areas} guideCards={guideCardsOf(guide)} guideChecks={guideChecks} gov={gov} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} markChinch={ctx.lawnReportTies ? { tapped: chinchTap, onTap: onChinchTap } : null} />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
+  );
+}
+
+// A product's line, with what goes with it.
+function SheetProduct({ row, off, onTap, ctx, areas, lawnSqft, chinch, chinchTap, gov, locked, notesOf, updateRow }) {
+  const onChange = (patch) => updateRow(row.productId, patch);
+  const notes = [notesOf(row).join(' '), ...(row.gateNotes || []), hasAmount(row) ? '' : 'No amount entered. It is recorded without one.'].filter(Boolean);
+  return (
+    <LawnProductLine row={row} state={off ? 'off' : 'on'} detail={lawnAmountText(inUsageUnit(row))} locked={locked} onTap={onTap}>
+      {(editing) => (
+        <>
+          <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />
+          {row.placeRule && areas ? <PlaceControl areas={areas} row={row} locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null}
+          <SpotTargetControl row={row} config={ctx.spotTargets} chinch={chinch} chinchTap={chinchTap} takeAll={gov.takeAll} locked={locked} onChange={onChange} />
+          {notes.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+        </>
+      )}
+    </LawnProductLine>
+  );
+}
+
+// The weed products of one mix, as one line. A surfactant left out for the heat has no row of its own to say so.
+function SheetWeedMix({ mix, surfactant, areas, locked, notesOf, updateRow, onRemove }) {
+  const onChange = (patch) => mix.forEach((row) => updateRow(row.productId, patch));
+  const notes = [...mix.flatMap((row) => [...notesOf(row), ...(row.gateNotes || [])]), surfactant?.included === false && surfactant.note];
+  return (
+    <WeedMixCard rows={mix} notes={[...new Set(notes.filter(Boolean))]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={onRemove}>
+      {mix[0].placeRule && areas ? <PlaceControl areas={areas} row={mix[0]} title="Weed spots" locked={locked} onChange={(places) => onChange({ pickedPlaces: places })} /> : null}
+    </WeedMixCard>
   );
 }
 
@@ -2520,7 +2523,7 @@ const mixOn = (items, on) => items.some((item) => on.has(String(item.productId).
 // guide shows for the weed mix or the chinch bugs IS that entry, so it is not listed twice. Nothing
 // to add (the limit is reached) is still said, as a line.
 const weedAllOn = (places, items, on) => (places?.length ? places.every((place) => mixOn(place.items, on)) : items.length > 0 && items.every((item) => mixOn([item], on)));
-function addOnsView({ addOns, weedMix, chinch, guideCards, guideChecks, gov, catalog, areas = null, on }) {
+function addOnsView({ addOns, weedMix, weedShown, chinch, guideCards, guideChecks, gov, catalog, areas = null, on }) {
   const split = splitAddOns(addOns, weedMix, catalog);
   const weedPlaces = weedPlaceChoices({ weedMix, areas, withProduct: split.withProduct });
   // A lawn can take two mixes (the first is at its yearly limit on one side): with one on the sheet, the other stays one tap away here.
@@ -2534,20 +2537,18 @@ function addOnsView({ addOns, weedMix, chinch, guideCards, guideChecks, gov, cat
       return !gov.takeAll.has(id) && (gov.locked || !gov.hidden.has(id));
     }),
     weedEntry: split.weedEntry,
-    // Its own line has it once it is on the sheet.
-    weedOn: weedAllOn(weedPlaces, split.weedEntry || [], on),
-    showWeed: (!cardShown('weeds') || secondMix) && !!weedMix && (split.weedEntry?.length > 0 || (!weedMix.productIds.length && !!weedMix.note)),
+    // Its own line has it while it waits for its gallons and once it is on the sheet.
+    showWeed: !weedShown && !weedAllOn(weedPlaces, split.weedEntry || [], on) && (!cardShown('weeds') || secondMix) && !!weedMix && (split.weedEntry?.length > 0 || (!weedMix.productIds.length && !!weedMix.note)),
     showChinch: !cardShown('chinch') && !!chinch,
     weedPlaces,
     chinchPlaces: chinchPlaceChoices({ chinch, areas }),
   };
 }
 
-function ProtocolAddOns({ newSod = null, addOns, month, weedMix = null, weedShown = false, chinch = null, areas = null, guideCards = null, guideChecks = {}, gov = NO_GOVERNANCE, rows, catalog, locked, onAdd, markChinch = null }) {
+function ProtocolAddOns({ newSod = null, addOns, month, weedMix = null, weedShown, chinch = null, areas = null, guideCards = null, guideChecks = {}, gov = NO_GOVERNANCE, rows, catalog, locked, onAdd, markChinch = null }) {
   const titleId = useId();
   const on = new Set(rows.map((row) => String(row.productId).toLowerCase()));
-  const { items, weedEntry, showWeed: offersWeed, weedOn, showChinch, weedPlaces, chinchPlaces } = addOnsView({ addOns, weedMix, chinch, guideCards, guideChecks, gov, catalog, areas, on });
-  const showWeed = offersWeed && !weedShown && !weedOn;
+  const { items, weedEntry, showWeed, showChinch, weedPlaces, chinchPlaces } = addOnsView({ addOns, weedMix, weedShown, chinch, guideCards, guideChecks, gov, catalog, areas, on });
   const placeLabels = areas ? Object.fromEntries(areas.places.map((place) => [place.id, place.label])) : {};
   if (!items.length && !showWeed && !showChinch) return null;
   const monthName = month ? MONTH_NAMES[month - 1] : null;
@@ -2876,14 +2877,13 @@ function SpotAreaControl({ value, locked, onChange }) {
 function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
   const amountId = useId();
   const shown = inUsageUnit(row);
-  const worked = row.fromPlan || (!!row.derivedNote && !row.added);
   // The whole lawn is in the box above; a planned product's own different area is said here.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
   const rate = lawnRateText(shown, rateOf(row) || rateWorkedOut(shown, area));
   return (
     <>
       {rate && <p className="tech-visit-muted">{rate}</p>}
-      {(editing || !worked) && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
+      {(editing || !isWorkedOut(row)) && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
       {row.spotRule && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {(row.added || !row.method) && <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />}
       {area && area !== lawnSqft ? <p className="tech-visit-muted">{`Planned area, ${area.toLocaleString('en-US')} sq ft`}</p> : null}

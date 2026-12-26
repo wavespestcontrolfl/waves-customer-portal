@@ -82,8 +82,8 @@ function patchRestoredProductRow(row, saved, meta = null) {
     // Bait saved by weight, before it was counted in blocks, stays a weight.
     dimension: row.dimension === 'block' && amountUnit !== 'each' ? 'weight' : row.dimension,
     sprayedGallons: gallons ?? '',
-    // Sent with an amount alone: typed, so it comes back typed.
-    amountTyped: saved.totalAmount != null && !gallons && saved.rate == null && explicitRate == null,
+    // The rate left empty on purpose: the amount was typed.
+    amountTyped: explicitRate === '',
     gallonsOther: gallons != null && ![...GALLON_CHOICES, ...PEST_GALLON_CHOICES].some(([value]) => value === gallons),
     // With gallons, that rate is also the strength for any picked next.
     ...(explicitRate != null ? { rateInput: String(explicitRate), ...(gallons ? { mixRate: String(explicitRate) } : {}) } : {}),

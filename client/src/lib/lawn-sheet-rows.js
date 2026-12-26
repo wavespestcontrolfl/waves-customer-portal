@@ -15,19 +15,22 @@ const rounded = (amount, unit) => {
 };
 
 /** The lawn size the technician typed for this visit, or null while it is empty or out of range. */
-export function typedLawnSqft(text) {
+function typedLawnSqft(text) {
   const sqft = Number(text);
   return sqft >= MIN_SQFT && sqft <= MAX_SQFT ? sqft : null;
 }
 
+/** This visit's lawn size: the one typed, else the property's. */
+export const visitLawnSqft = (text, wholeLawn) => typedLawnSqft(text) || wholeLawn;
+
 /** A planned row at the size typed for this visit: its area, and the plan's amount at the plan's rate. An amount the technician typed stands. */
-export function atLawnSize(row, typed, wholeLawn) {
+export function atLawnSize(row, sqft, wholeLawn) {
   const from = wholeLawn || row.plannedSqft;
-  if (!typed || !from || typed === from || !(row.fromPlan || row.plannedSqft)) return row;
+  if (!sqft || !from || sqft === from || !(row.fromPlan || row.plannedSqft)) return row;
   return {
     ...row,
-    ...(row.fromPlan && { totalAmount: rounded((Number(row.totalAmount) * typed) / from, row.amountUnit) }),
-    plannedSqft: row.plannedSqft ? Math.round((row.plannedSqft * typed) / from) : null,
+    ...(row.fromPlan && { totalAmount: rounded((Number(row.totalAmount) * sqft) / from, row.amountUnit) }),
+    plannedSqft: row.plannedSqft ? Math.round((row.plannedSqft * sqft) / from) : null,
   };
 }
 
@@ -39,6 +42,9 @@ export function inUsageUnit(row) {
   if (each == null) return row;
   return { ...row, amountUnit: unit, totalAmount: hasAmount(row) ? rounded(row.totalAmount * each, unit) : row.totalAmount };
 }
+
+/** A product whose amount is worked out for it, by the plan or from the lawn's size. */
+export const isWorkedOut = (row) => Boolean(row.fromPlan || (row.derivedNote && !row.added));
 
 /** The rate an entered amount comes to over its area; null when either is missing. */
 export const rateWorkedOut = (row, area) => (hasAmount(row) && area ? { rate: Number(((row.totalAmount * 1000) / area).toFixed(3)), unit: `${row.amountUnit}/1000` } : null);

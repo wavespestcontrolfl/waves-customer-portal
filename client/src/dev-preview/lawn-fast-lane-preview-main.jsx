@@ -219,6 +219,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const STATIC_RESPONSES = {
   '/tech-tips': () => TIPS,
+  '/lawn-reservice/fast-context': () => reserviceContext(),
   '/admin/customers/cust-preview': () => ({ customer: { email: 'jordan.sample@example.com' } }),
   '/admin/dispatch/products/catalog': () => ({ products: CATALOG }),
 };
@@ -228,7 +229,7 @@ async function handleStaticOrMowRequest(path, body) {
     await wait(120);
     return { ok: true, mowingDays: [body?.mowingDay || 'Wed'] };
   }
-  const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path === suffix || path.endsWith(suffix));
+  const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path.split('?')[0].endsWith(suffix));
   return hit ? hit[1]() : undefined;
 }
 
@@ -245,7 +246,6 @@ async function request(path, options = {}) {
   const body = options.body ? JSON.parse(options.body) : null;
   const quick = await handleStaticOrMowRequest(path, body);
   if (quick !== undefined) return quick;
-  if (path.split('?')[0].endsWith('/lawn-reservice/fast-context')) return reserviceContext();
   if (path.split('?')[0].endsWith('/lawn-fast/context')) return context();
   if (path.split('?')[0].endsWith('/lawn-fast/sod-rooted')) { sodTicked = true; return { enabled: true, sodRootedOn: '2026-10-06', changed: true }; }
   if (path.includes('/lawn-assessment/service/')) {
