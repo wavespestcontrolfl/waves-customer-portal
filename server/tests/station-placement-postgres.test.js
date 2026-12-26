@@ -91,8 +91,9 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
   afterEach(async () => { delete process.env.GATE_STATION_AI_PLACEMENT; await trx.rollback(); });
 
   const home = async (over = {}) => (await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100', zip: '34203', latitude: 27.44, longitude: -82.46, ...over }).returning('id'))[0].id;
+  // Saved one after another, as real visits are: inside one transaction the default created_at is the same for every row.
   const visit = async (customerId, over = {}, key = 'rodent_bait_quarterly') => (await trx('scheduled_services').insert({
-    customer_id: customerId, scheduled_date: day(4), status: 'confirmed', service_id: services[key].id, service_type: services[key].name, ...over,
+    customer_id: customerId, scheduled_date: day(4), status: 'confirmed', service_id: services[key].id, service_type: services[key].name, created_at: trx.raw('clock_timestamp()'), ...over,
   }).returning('id'))[0].id;
   // Homes of their own: visits at one point share its answer.
   const homes = (n) => Array.from({ length: n }, (_, i) => home({ latitude: 27.44 + i / 100 })).reduce(async (all, one) => [...await all, await one], Promise.resolve([]));
