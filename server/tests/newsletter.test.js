@@ -2058,15 +2058,15 @@ describe('newsletter greeting personalization + render polish', () => {
     expect(html).not.toContain('width="100"');
   });
 
-  test('wrapNewsletter local-guide chrome uses the canonical portal Waves logo (glass footer, 44px)', () => {
+  test('wrapNewsletter local-guide chrome uses the canonical portal Waves logo (masthead, 72px)', () => {
     // The 88px header logo was retired with the pre-glass theme (#2428);
-    // the glass wrapper carries the CANONICAL portal logo in the footer
-    // at 44px — the 2026 AI re-render is retired (owner 2026-07-30).
+    // the glass wrapper carries the CANONICAL portal logo in the masthead
+    // at 72px — the 2026 AI re-render is retired (owner 2026-07-30).
     const { wrapNewsletter } = require('../services/email-template');
     const html = wrapNewsletter({ body: '<p>x</p>', newsletterType: 'local-weekly-fresh-events' });
     expect(html).toContain('/waves-logo.png');
     expect(html).not.toContain('waves-logo-2026.png');
-    expect(html).toContain('width="44"');
+    expect(html).toContain('width="72"');
   });
 });
 
