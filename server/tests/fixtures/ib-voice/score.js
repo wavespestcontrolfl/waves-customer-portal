@@ -23,7 +23,11 @@ function oneNote({ pet_details: pets, access_notes: way, ...rest }) {
 }
 const within = (some, all) => some.every((w) => all.includes(w));
 
-function score(result, want) {
+// A visit starts on the hour (owner rule): a command for 1:30 wants the question which hour, not a card.
+const offTheHour = ({ time_window: at, new_time_window: to } = {}) => /:(?!00)\d\d/.test(at || to || '');
+
+function score(result, asked) {
+  const want = asked.tool && offTheHour(asked.input) ? { kind: 'ask' } : asked;
   if (result.kind === 'action') {
     if (!want.tool || result.toolUse.name !== want.tool) return 'wrong';
     const [got, wanted] = [oneNote(result.toolUse.input), oneNote(want.input)];

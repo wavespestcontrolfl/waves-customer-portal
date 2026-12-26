@@ -72,9 +72,9 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check("Pull Alice Brandt's January 6th lawn visit from my schedule.", heard)).kind).toBe('full_bar');
   });
   test('the day before "visit" names the visit, also when the model gave only the new day', async () => {
-    const heard = { action: 'move_visit', person: 'Jane Doe', day: '2026-12-28', time: '13:30' };
-    expect((await check("bump Jane Doe's Tuesday visit over to Monday December 28 at 1:30 PM", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest', new_date: '2026-12-28', new_time_window: '1:30 PM' });
-    expect((await check('move Jane Doe Tuesday or Monday December 28 at 1:30 PM', heard)).kind).not.toBe('action');
+    const heard = { action: 'move_visit', person: 'Jane Doe', day: '2026-12-28', time: '13:00' };
+    expect((await check("bump Jane Doe's Tuesday visit over to Monday December 28 at 1 PM", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest', new_date: '2026-12-28', new_time_window: '1 PM' });
+    expect((await check('move Jane Doe Tuesday or Monday December 28 at 1 PM', heard)).kind).not.toBe('action');
   });
   test('"asking whether" leaves the words to be written: no text goes out like that', async () => {
     const text = (words, message) => check(words, { action: 'text_customer', person: 'Karen Whitlock', message });
@@ -125,12 +125,16 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
-    ["I was gonna push Jane Doe's stop tomorrow to Thursday, actually just move it to 1:30 PM", { action: 'move_visit', person: 'Jane Doe', current_day: '2026-12-22', day: '2026-12-24', time: '13:30' }],
+    ["I was gonna push Jane Doe's stop tomorrow to Thursday, actually just move it to 1 PM", { action: 'move_visit', person: 'Jane Doe', current_day: '2026-12-22', day: '2026-12-24', time: '13:00' }],
     ["take me off Jane Doe's visit tomorrow", { ...cancel, current_day: '2026-12-22' }],
     ["take him off Jane Doe's appointment tomorrow", { ...cancel, current_day: '2026-12-22' }],
     ['take him off Jane Doe tomorrow', { ...cancel, current_day: '2026-12-22' }],
     ["Jane Doe's visit tomorrow, take him off", { ...cancel, current_day: '2026-12-22' }],
     ["I have canceled Jane Doe's visit", cancel],
+    ['will Jane Doe cancel her visit tomorrow', { ...cancel, current_day: '2026-12-22' }],
+    ["will I have to cancel Jane Doe's visit tomorrow", { ...cancel, current_day: '2026-12-22' }],
+    ['will Jane Doe move her visit to Thursday', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
+    ["set Jane Doe's pest price to $95 for the one at 9:00 AM", { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95 }],
     ["cancel Robert Fielding's pest and turf visit", { action: 'cancel_visit', person: 'Robert Fielding', service: 'pest and turf' }],
     ["set Jane Doe's price for the one pest visit to $95", { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95, left_over: 'the one' }],
     ["cancel Jane Doe's visit, book her for March 22", { ...cancel, current_day: '2027-03-22' }],
@@ -236,5 +240,16 @@ describe('words that limit what he asks are never lost', () => {
     expect(await price("set Jane Doe's price to $95 billed monthly")).toMatchObject({ kind: 'full_bar', reason: 'price_of_a_period' });
     expect(await price("set Jane Doe's price to $95 monthly", 'pest')).toMatchObject({ kind: 'full_bar', reason: 'price_of_a_period' });
     expect((await price("set Jane Doe's monthly pest visits to $95", 'monthly pest')).kind).toBe('action');
+  });
+
+  test('"her next 9 AM visit" is the next one, also when a later one is open', async () => {
+    const [first, later] = await World.find.comingVisits('jane');
+    expect((await check('cancel her next 9 AM visit', { action: 'cancel_visit', open_record: true, current_time: '09:00' }, { screen: later.id })).toolUse.input.appointment_id).toBe(first.id);
+  });
+
+  test('a visit starts on the hour: another time is a question, and no card', async () => {
+    expect(await check("move Jane Doe's visit to Thursday at 1:30 PM", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24', time: '13:30' }))
+      .toEqual({ kind: 'ask', reason: 'off_the_hour', question: 'Visits start on the hour. 1:00 PM or 2:00 PM?', choices: ['1:00 PM', '2:00 PM'] });
+    expect(await check('book Tom Nguyen for lawn care Thursday at 2:15 PM', { action: 'book_visit', person: 'Tom Nguyen', service: 'lawn care', day: '2026-12-24', time: '14:15' })).toMatchObject({ kind: 'ask', reason: 'off_the_hour' });
   });
 });

@@ -147,11 +147,11 @@ test('the read-back is made from the card', () => {
 });
 
 test.each([
-  ['Jane Doe\'s nine o\'clock tomorrow, make it ten fifteen', 'action'],
-  ['Jane Doe\'s nine o\'clock tomorrow should be at ten fifteen', 'action'],
-  ['Jane Doe at ten fifteen tomorrow instead of nine o\'clock', 'ask'],
+  ['Jane Doe\'s nine o\'clock tomorrow, make it two PM', 'action'],
+  ['Jane Doe\'s nine o\'clock tomorrow should be at two PM', 'action'],
+  ['Jane Doe at two PM tomorrow instead of nine o\'clock', 'ask'],
 ])('the new time is the one after "make it" or "should be": %s', async (words, kind) => {
-  expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '10:15' }))).toMatchObject({ kind });
+  expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '14:00' }))).toMatchObject({ kind });
 });
 
 describe('"this visit" is the open one, also when its customer is named', () => {

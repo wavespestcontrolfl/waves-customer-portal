@@ -227,7 +227,7 @@ const KIND = /\b(?:pest|lawn|mosquito|termite|rodent|tree|shrub|palm|wdo|flea|ro
 const manyKinds = (service) => new Set((asSaid(norm(service)).match(KIND) || []).map((kind) => kind.replace('shrub', 'tree'))).size > 1;
 
 // "Her next appointment" is the next one booked, whichever is open.
-const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,6}${VISIT}\\b`);
+const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z0-9]+ ){0,6}${VISIT}\\b`);
 
 /** The first visit is the one meant, unless another kind, home or hour fits too: then it is a question. */
 function onlyOne(fits, said) {
@@ -394,7 +394,7 @@ function alreadyBooked(fields, words, visits) {
 // "Cancel her visit" is one visit. "Cancel Jane Doe" may mean everything she has: today's path. So is a question, and any
 // word that is not understood (voice-known-words.js): who is told, the bill, a condition, her plan.
 // "Her visit is canceled" can be a question; "I need it canceled" is none.
-const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
+const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does|(?:will|would|should|shall|must|can|could)(?! (?:you|ya|we)\b))\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 // It removes something, so he must say so: a cancellation needs one of these, not only the absence of another request.
 const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|yank|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
@@ -423,8 +423,17 @@ function pricedByPeriod(fields, words) {
 }
 
 const ONE_ONLY = /\b(?:one|single|1) (?:(?:pest|lawn|mosquito|termite|rodent|tree|shrub|care|control|next|upcoming|regular|monthly|quarterly) ){0,4}(?:visit|appointment|appt|stop|job|service|treatment|time)\b|\b(?:the|for|just|only) one\b(?! (?:in|on|at|over|oh|ten|[a-z]+teen|eleven|twelve|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|\d))/;
-const priceOfOne = (words, pointed) => Boolean(monthOfVisit(words)) || (!pointed && ONE_ONLY.test(norm(words)));
+const AN_HOUR = /\b\d{1,2}:\d\d\b|\b\d{1,2} ?(?:a\.?m|p\.?m|o['’]? ?clock)\b|\b(?:morning|afternoon|evening|noon)\b/i; // "for the one at 9:00 AM"
+const priceOfOne = (words, pointed) => Boolean(monthOfVisit(words)) || (!pointed && (ONE_ONLY.test(norm(words)) || AN_HOUR.test(Words.fold(words))));
 const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
+
+/** Visits start on the hour (the executor refuses another start): the question at once, not a card that cannot work. */
+function offTheHour(time) {
+  const { error, code } = time ? require('./tools').parseTimeWindowStart(time) : {};
+  if (!error) return null;
+  const starts = error.match(/\d+:00 [AP]M/g) || [];
+  return code === 'window_not_on_the_hour' ? ask('off_the_hour', `Visits start on the hour. ${starts.join(' or ')}?`, starts) : bar('time_not_possible');
+}
 
 const BUILD = {
   async cancel_visit(fields, ctx) {
@@ -435,7 +444,7 @@ const BUILD = {
     if (OFF_THE_ROUTE.test(norm(words))) return bar('off_the_route');
     if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
     if ((said.day || visit.date) === visit.date && (!said.time || fields.time === String(visit.time).slice(0, 5))) return bar('already_then');
-    return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
+    return offTheHour(said.time) || call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
   },
   async book_visit(fields, { said, customer, words, now, find }) {
     if (!fields.service) return ask('no_service', 'What service should I book?');
@@ -443,7 +452,7 @@ const BUILD = {
     if (!said.day) return ask('no_day', 'What day should I book it for?');
     if (!said.time) return ask('no_time', 'What time should I book it for?');
     if (fields.amount || /\$|\bdollars?\b|\bbucks\b/i.test(words)) return bar('booking_with_price');
-    return await alreadyBooked(fields, words, await find.openVisits(customer.id, now)) || call('create_appointment', { customer_id: customer.id, scheduled_date: said.day, service_type: fields.service, time_window: said.time });
+    return offTheHour(said.time) || await alreadyBooked(fields, words, await find.openVisits(customer.id, now)) || call('create_appointment', { customer_id: customer.id, scheduled_date: said.day, service_type: fields.service, time_window: said.time });
   },
   async assign_technician(fields, { visit, words }) {
     if (!fields.technician) return ask('no_technician', 'Which technician?');
@@ -643,10 +652,12 @@ const ONLY_IF = /\b(?:if|unless|whether)\b/;
 const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
 // Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
 const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
+// "Will Jane Doe move her visit?", "should I move it?": a question.
+const ASKS = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:will|should|shall|must|did|does|is|are|was|were)(?! (?:you|ya|we)\b)\b/;
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;
 function notAnOrder(fields, words) {
   const said = [fields.message, fields.pets, fields.access_note].map(norm).filter(Boolean).reduce((left, own) => left.replace(own, ' '), norm(words)).replace(JUST_ASKING, ' ');
-  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || ONLY_TOLD.test(said) || WHO_IS_TOLD.test(said)));
+  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || ONLY_TOLD.test(said) || ASKS.test(said) || WHO_IS_TOLD.test(said)));
 }
 
 // Why the fields alone already send the command to today's path, or null.
@@ -778,7 +789,8 @@ const SAY = {
     const also = linked.length ? ` ${linked.length} linked visit${linked.length === 1 ? ' is' : 's are'} canceled too.` : '';
     // The card's line can say that a fee stays or that the office looks at it, and that a message may go: not decided here.
     const bill = contract?.effects?.some((line) => line.kind === 'billing') ? ' The card says what happens to the bill.' : '';
-    return `Cancel ${visit.customer_name}, ${visit.service_type}, ${day(visit.scheduled_date)}.${also}${bill}${contract?.notifies_customer ? ' The card says whether the customer gets a message.' : ''}`;
+    const at = /^\d/.test(visit.window || '') ? ` at ${visit.window.split(/\s*[-–—]/)[0]}` : ''; // two visits on one day differ only here
+    return `Cancel ${visit.customer_name}, ${visit.service_type}, ${day(visit.scheduled_date)}${at}.${also}${bill}${contract?.notifies_customer ? ' The card says whether the customer gets a message.' : ''}`;
   },
   reschedule_appointment(input, card) {
     const from = card.pinned_appointment;
