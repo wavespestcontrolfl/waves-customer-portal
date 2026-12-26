@@ -134,28 +134,28 @@ describe("Ads page Advisor tab", () => {
       }),
     });
     await openAdvisor();
-    const button = await screen.findByRole("button", { name: "Regenerate" });
+    const button = await screen.findByRole("button", { name: "Get advice" });
     fireEvent.click(button);
-    const running = await screen.findByRole("button", { name: "Regenerating..." });
+    const running = await screen.findByRole("button", { name: "Getting advice..." });
     expect(running).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(/few minutes/);
     release();
     expect(await screen.findByText("Fresh report text.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate" })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Get advice" })).not.toBeDisabled());
   });
 
   it("a failed Regenerate shows an inline alert and re-enables the button", async () => {
     stubFetch({ onGenerate: () => ({ ok: false, status: 500, json: async () => ({ error: "advice dispatch failed" }) }) });
     await openAdvisor();
-    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't regenerate the report: advice dispatch failed/);
-    expect(screen.getByRole("button", { name: "Regenerate" })).not.toBeDisabled();
+    fireEvent.click(await screen.findByRole("button", { name: "Get advice" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't get advice: advice dispatch failed/);
+    expect(screen.getByRole("button", { name: "Get advice" })).not.toBeDisabled();
   });
   it("a successful Regenerate clears a failed initial load's alert", async () => {
     stubFetch({ loadFails: true });
     await openAdvisor();
     expect(await screen.findByText("The advisor report did not load.")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Get advice" }));
     await waitFor(() => expect(screen.queryByText("The advisor report did not load.")).not.toBeInTheDocument());
   });
 
@@ -178,8 +178,8 @@ describe("Ads page Advisor tab", () => {
     stubFetch({ historyFails: true, onGenerate: () => new Promise(() => {}) });
     await openAdvisor();
     expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
-    await screen.findByRole("button", { name: "Regenerating..." });
+    fireEvent.click(screen.getByRole("button", { name: "Get advice" }));
+    await screen.findByRole("button", { name: "Getting advice..." });
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
@@ -192,7 +192,7 @@ describe("Ads page Advisor tab", () => {
     });
     const runs = () => fetchMock.mock.calls.filter(([url]) => url === "/api/admin/ads/advisor/generate");
     await openAdvisor();
-    const button = await screen.findByRole("button", { name: "Regenerate" });
+    const button = await screen.findByRole("button", { name: "Get advice" });
     // Two taps in one tick: the second lands before the button re-renders as disabled.
     act(() => {
       button.click();
@@ -200,7 +200,7 @@ describe("Ads page Advisor tab", () => {
     });
     expect(runs()).toHaveLength(1);
     release();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Regenerate" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Get advice" })).toBeEnabled());
     expect(runs()).toHaveLength(1);
   });
 
@@ -221,7 +221,7 @@ describe("Ads page Advisor tab", () => {
     expect(await screen.findByText("Dec 7")).toBeInTheDocument();
     expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Get advice" }));
     expect(await screen.findByText("Dec 14")).toBeInTheDocument();
     expect(screen.getByText("Dec 7")).toBeInTheDocument();
   });
