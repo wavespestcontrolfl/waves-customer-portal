@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
 import {
-  ActionFeedback,
   Badge,
   Button,
   Card,
@@ -40,10 +39,7 @@ function CurrentVisit({ service }) {
     <div className="space-y-1 break-words text-14 text-ink-secondary">
       <p className="text-16 font-medium text-ink-primary">{service.customerName}</p>
       <p>{service.serviceType}<ToldBadge service={service} /></p>
-      {service.scheduledDate && <p>Current visit · {formatETDateOnly(String(service.scheduledDate).slice(0, 10), {
-        weekday: "short", month: "short", day: "numeric", year: "numeric",
-      })}{windowLabel && ` · ${windowLabel}`}</p>}
-      {typeof service.address === "string" && <p>{service.address}</p>}
+      {service.scheduledDate && <p>{formatETDateOnly(String(service.scheduledDate).slice(0, 10), { weekday: "short", month: "short", day: "numeric" })}{windowLabel && `, ${windowLabel}`}</p>}
     </div>
   );
 }
@@ -52,16 +48,46 @@ function manualSubmitLabel(manualConflicts) {
   return Array.isArray(manualConflicts) && manualConflicts.some((c) => c?.badPair) ? "Save anyway" : "Reschedule";
 }
 
+// Whole hours from 6 AM that end by 8 PM.
+const startTimes = (durationMinutes) => Array.from({ length: 14 }, (_, index) => index + 6)
+  .filter((hour) => hour * 60 + durationMinutes <= 20 * 60)
+  .map((hour) => ({ value: `${String(hour).padStart(2, "0")}:00`, label: `${hour % 12 || 12}:00 ${hour >= 12 ? "PM" : "AM"}` }));
+
+// The new day and hour: typed in the fields, or tapped in the open times under them.
+function NewTime({ service, durationMinutes, availability, date, setDate, time, setTime, conflicts, shiftWarning }) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Date"><Input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></Field>
+        <Field label="Start time">
+          <Select value={time} onChange={(event) => setTime(event.target.value)}>
+            {startTimes(durationMinutes).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <SlotConflictNotice
+        conflicts={stripCoversRouteWarning(availability)
+          ? (conflicts || []).filter((conflict) => !conflict.warning)
+          : conflicts}
+        shiftWarning={shiftWarning}
+      />
+      <AvailabilityStrip
+        availability={availability}
+        currentDate={date}
+        currentStart={time}
+        currentTechnicianId={service.technicianId || service.technician_id}
+        onPick={(slot) => { setDate(slot.date); setTime(slot.start); }}
+      />
+    </>
+  );
+}
+
 export default function RescheduleDialogView({
   service,
-  reason,
-  setReason,
-  notes,
-  setNotes,
-  notificationType,
-  setNotificationType,
-  locked,
-  setLocked,
+  reason, setReason,
+  notes, setNotes,
+  notificationType, setNotificationType,
+  locked, setLocked,
   sending,
   timePromise,
   seriesConfirm,
@@ -69,18 +95,8 @@ export default function RescheduleDialogView({
   confirmSeriesMove,
   clearSeriesConfirm,
   reasons,
-  loading,
-  options,
-  optionsError = false,
-  onRetryOptions,
-  windowFor,
-  handleReschedule,
-  showManual,
-  setShowManual,
-  manualDate,
-  setManualDate,
-  manualTime,
-  setManualTime,
+  manualDate, setManualDate,
+  manualTime, setManualTime,
   durationMinutes,
   handleManualReschedule,
   manualConflicts,
@@ -91,16 +107,21 @@ export default function RescheduleDialogView({
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={onClose} layer={1000} aria-label="Reschedule service">
-        <DialogHeader><DialogTitle>Reschedule service</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>Reschedule</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
           <CurrentVisit service={service} />
+          <NewTime
+            service={service} durationMinutes={durationMinutes} availability={manualAvailability}
+            date={manualDate} setDate={setManualDate} time={manualTime} setTime={setManualTime}
+            conflicts={manualConflicts} shiftWarning={manualShiftWarning}
+          />
           <Field label="Reason">
             <Select value={reason} onChange={(event) => setReason(event.target.value)}>
               {reasons.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
             </Select>
           </Field>
-          <Field label="Notes (optional)">
-            <Input value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Additional context..." />
+          <Field label="Notes">
+            <Input value={notes} onChange={(event) => setNotes(event.target.value)} />
           </Field>
           <MoveNotificationSection
             service={service} notificationType={notificationType} setNotificationType={setNotificationType}
@@ -131,80 +152,11 @@ export default function RescheduleDialogView({
               </div>
             </CardBody></Card>
           )}
-          <h3 className="text-18 font-medium">Suggested dates (on route)</h3>
-          {loading ? <ActionFeedback>Finding best dates...</ActionFeedback> : optionsError ? (
-            <div role="alert" className="space-y-2">
-              <p className="text-ui-body">Could not load suggested dates. You can try again, or pick a custom date and time below.</p>
-              {onRetryOptions && <Button className="w-full sm:w-auto" onClick={onRetryOptions}>Retry</Button>}
-            </div>
-          ) : options.length === 0 ? (
-            <p className="text-ui-body text-ink-secondary">No suggested dates on route. Pick a custom date and time below.</p>
-          ) : (
-            <div className="space-y-2">
-              {options.map((option, index) => (
-                <Card key={index}><CardBody className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-ui-body font-medium">{option.displayDate}</div>
-                    <div className="text-ui-body text-ink-secondary">
-                      {windowFor(option.suggestedWindow?.start)?.display || option.suggestedWindow?.display}
-                      {/* A route-checked day says what it adds to the drive (route-dispatcher audit D); the
-                          other days keep the load and same-area counts. */}
-                      {option.driveMinutes != null
-                        ? ` · +${option.driveMinutes} min drive`
-                        : ` · ${option.currentLoad} jobs · ${option.sameAreaServices} same area`}
-                      {option.dayAlreadyLate ? " · already late" : ""}
-                    </div>
-                  </div>
-                  <Button className="w-full sm:w-auto" onClick={() => handleReschedule(option)} disabled={isMoveDisabled(timePromise, sending)}>
-                    {notificationType === "sms" ? "Move and text customer" : "Move here"}
-                  </Button>
-                </CardBody></Card>
-              ))}
-            </div>
-          )}
-          <div className="border-t border-hairline border-zinc-200 pt-3">
-            <Button variant="ghost" onClick={() => setShowManual(!showManual)} aria-expanded={showManual}>
-              {showManual ? "\u25BC" : "\u25B6"} Pick Custom Date &amp; Time
-            </Button>
-            {showManual && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-                <Field label="Date"><Input type="date" value={manualDate} onChange={(event) => setManualDate(event.target.value)} /></Field>
-                <Field label="Start Time">
-                  <Select value={manualTime} onChange={(event) => setManualTime(event.target.value)}>
-                    {Array.from({ length: 14 }, (_, index) => index + 6)
-                      .filter((hour) => hour * 60 + durationMinutes <= 20 * 60)
-                      .map((hour) => {
-                        const value = `${String(hour).padStart(2, "0")}:00`;
-                        const label = `${hour % 12 || 12}:00 ${hour >= 12 ? "PM" : "AM"}`;
-                        return <option key={value} value={value}>{label}</option>;
-                      })}
-                  </Select>
-                </Field>
-                <Button className="sm:col-span-2" onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate}>{manualSubmitLabel(manualConflicts)}</Button>
-              </div>
-            )}
-            {showManual && (
-              <SlotConflictNotice
-                conflicts={stripCoversRouteWarning(manualAvailability)
-                  ? (manualConflicts || []).filter((conflict) => !conflict.warning)
-                  : manualConflicts}
-                shiftWarning={manualShiftWarning}
-                style={{ marginTop: 10 }}
-              />
-            )}
-            {showManual && (
-              <AvailabilityStrip
-                availability={manualAvailability}
-                currentDate={manualDate}
-                currentStart={manualTime}
-                currentTechnicianId={service.technicianId || service.technician_id}
-                onPick={(slot) => { setManualDate(slot.date); setManualTime(slot.start); }}
-                style={{ marginTop: 10 }}
-              />
-            )}
-          </div>
         </DialogBody>
-        <DialogFooter><Button variant="ghost" onClick={onClose}>Cancel</Button></DialogFooter>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate}>{manualSubmitLabel(manualConflicts)}</Button>
+        </DialogFooter>
       </Dialog>
     </UiSurface>
   );

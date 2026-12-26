@@ -39,7 +39,7 @@ async function readBestSlot(search, daypart, signal) {
   return (asked && await readSlot(search, asked, signal)) || readSlot(search, [0, 24], signal);
 }
 
-export default function HeldBestTime({ row }) {
+export default function HeldBestTime({ row, children }) {
   const [slot, setSlot] = useState(null);
   const { kind, overdue, customer_id: customerId, customer_pin: pin, service, daypart } = row;
   const { lat, lng } = pin || {};
@@ -56,5 +56,7 @@ export default function HeldBestTime({ row }) {
       .then((best) => { if (!request.signal.aborted) setSlot(best); }, () => {});
     return () => request.abort();
   }, [wanted, kind, overdue, customerId, lat, lng, service, daypart, date]);
-  return slot ? <div className="u-nums">Best time: {slotLabel(slot)}</div> : null;
+  if (!slot) return children;
+  // An overdue row keeps its red line; for the others the best time already says that none is set.
+  return <>{overdue && children}<span className="block u-nums">Best time {slotLabel(slot)}</span></>;
 }
