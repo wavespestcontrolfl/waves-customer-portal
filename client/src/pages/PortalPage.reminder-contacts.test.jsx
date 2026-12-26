@@ -26,7 +26,7 @@ vi.mock('../components/brand/CustomerDialogHost', async (importOriginal) => ({
 
 import api from '../utils/api';
 import { showCustomerAlert } from '../components/brand/CustomerDialogHost';
-import { ScheduleTab } from './PortalPage';
+import { VisitsTab } from './PortalPage';
 
 const customer = { id: 'c1', firstName: 'Pat', lastName: 'Customer', phone: '9415551234', email: 'pat@example.com', isPrimaryProfile: true, profileLabel: 'Primary', tier: 'Silver', property: {} };
 const prefsOn = { appointmentConfirmation: true, serviceReminder72h: true, serviceReminder24h: true, techEnRoute: true, techArrived: true, appointmentNotifyPrimary: true };
@@ -41,7 +41,7 @@ const person = (over = {}) => ({ id: 'r1', firstName: 'Bob', lastName: 'Example'
 function setup({ contacts = [], reminders = [person()], customerOverride = {} } = {}) {
   api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [profileEntry(contacts)] });
   api.getReminderContacts.mockResolvedValue({ reminderContacts: reminders });
-  return render(<ScheduleTab settingsView="contacts" customer={{ ...customer, ...customerOverride }} properties={[]} onSelectProperty={() => {}} />);
+  return render(<VisitsTab subTab="contacts" customer={{ ...customer, ...customerOverride }} properties={[]} onSelectProperty={() => {}} />);
 }
 
 beforeEach(() => {
@@ -76,7 +76,7 @@ describe('Also gets visit texts (named on a call)', () => {
     api.getReminderContacts
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce({ reminderContacts: [person()] });
-    render(<ScheduleTab settingsView="contacts" customer={customer} properties={[]} onSelectProperty={() => {}} />);
+    render(<VisitsTab subTab="contacts" customer={customer} properties={[]} onSelectProperty={() => {}} />);
     await screen.findByRole('heading', { level: 1, name: 'Who else gets updates' });
     const section = await screen.findByTestId('reminder-contacts');
     expect(within(section).getByRole('alert')).toBeInTheDocument();

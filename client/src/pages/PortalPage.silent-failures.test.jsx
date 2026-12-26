@@ -28,7 +28,7 @@ vi.mock('../utils/api', () => {
 });
 
 import api from '../utils/api';
-import { ScheduleTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
+import { ScheduleTab, VisitsTab, PropertyTab, ServiceTracker, DashboardTab, ServicesTab } from './PortalPage';
 import NotificationBell from '../components/NotificationBell';
 import InstallPrompt from '../components/InstallPrompt';
 import { PortalReadProvider } from '../hooks/usePortalRead';
@@ -241,7 +241,7 @@ describe('schedule survives notification-preference failures', () => {
   ])('the %s screen says its settings failed, tries again, and goes back', async (view, title, read) => {
     api[read].mockRejectedValue(new Error('unavailable'));
     const onSettingsView = vi.fn();
-    render(<ScheduleTab settingsView={view} onSettingsView={onSettingsView} customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<VisitsTab subTab={view} onSubTabChange={onSettingsView} customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /could not be loaded.*Try again/ }));
