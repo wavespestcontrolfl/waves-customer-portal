@@ -29,6 +29,7 @@ const VISIT_QUESTION_RE = /\b(?:address|street|city|zip|name|spell|phone|number|
 const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b| for a total\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
 const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
 const ADDS_RE = /\b(?:plus|extra|additional|add\w*|top)\b/i;
+const LINKS_TOTAL_RE = /\b(?:so|that's|that is|that'll be|comes? to|makes|bringing|altogether|total)\b/i;
 const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:it|that)) \$?\d/i;
 // Staff said the fee is charged when the sentence is made of these words only. One that says anything more ("won't",
 // "without", another job) may be about not charging it.
@@ -44,10 +45,11 @@ const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure per
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
   bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate
-  to day you'll we'll will they got text you're welcome calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
-// An address, a name or a phone number: small words from here, and names, which are written with a capital.
+  to day you'll we'll will they got text you're welcome i'll set calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
+// An address, a name or a phone number: words from here, and names, which are written with a capital. The first word of a
+// sentence always has one, so it is never taken for a name.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
-const inSmallWords = (words, text) => (text.match(/[a-z][a-z'-]*/gi) || []).every((word) => /^[A-Z]/.test(word) || words.has(word));
+const inSmallWords = (words, text) => [...text.matchAll(/[a-z][a-z'-]*/gi)].every(({ 0: word, index }) => (index > 0 && /^[A-Z]/.test(word)) || words.has(word.toLowerCase()));
 // Asking for one of those, or for the time.
 const QUESTION_WORDS = new Set([...ANSWER_WORDS, ..."what what's when how long time make arrive come someone could may give last first best get".split(' ')]);
 
@@ -86,7 +88,7 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   const amounts = amountsIn(said).join();
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
-  if (sum && FEE_75_RE.test(said) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
+  if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
   return saysIncluded(said) && [[price], [price, fee], [fee, price]].some((only) => amounts === only.join());
 }
 
