@@ -1,10 +1,12 @@
 // Owner 2026-12-26: one termite bond (20261226040000) and one gold button per email (20261226040100), run against the
 // migrated PostgreSQL database in a transaction that is rolled back (skips without DATABASE_URL; CI runs it).
+// Also the confirmation email's approved wording on the live copy (20261226233500).
 const SKIP = !process.env.DATABASE_URL;
 
 const knexLib = require('knex');
 const documents = require('../models/migrations/20261226040000_one_termite_bond_and_pest_agreement_price_line');
 const buttons = require('../models/migrations/20261226040100_one_gold_button_per_email');
+const confirmation = require('../models/migrations/20261226233500_confirmation_email_layout_on_live');
 
 const { BOND_KEY, FORMER_REPAIR_BOND_KEY, PEST_KEY, EXISTING_DAMAGE, SWAPS } = documents._copy;
 const { BUTTONS, oneGoldButton } = buttons._copy;
@@ -89,5 +91,37 @@ describe('one gold button (pure)', () => {
       expect(gold(version.blocks)).toEqual([plan.gold]);
       expect(version.blocks.filter((b) => b.variant === 'link').map((b) => b.url_variable)).toContain(plan.link);
     }
+  });
+
+  test('the confirmation email gets its approved wording on the live copy, once, and an edited one is left and named', async () => {
+    const { KEY, BLOCKS } = confirmation._copy;
+    const { version } = await live('email_template', KEY);
+    expect(version.blocks).toEqual(BLOCKS);
+    const row = (label, value) => ({ label, value });
+    const onLive = [
+      { type: 'paragraph', content: 'Hi {{first_name}},' },
+      { type: 'paragraph', content: 'Your {{service_type}} appointment with Waves is confirmed.' },
+      { type: 'details', rows: [row('Service', '{{service_type}}'), row('Day', '{{appointment_day}}'), row('Date', '{{appointment_date}}'), row('Scheduled start', '{{appointment_time}}'), row('Property', '{{property_label}}')] },
+      { type: 'paragraph', content: 'Your technician will arrive within a two-hour window of the scheduled start time.' },
+      { type: 'cta', label: 'View appointment', url_variable: 'customer_portal_url' },
+      { type: 'cta', label: 'Need another time? Reschedule', variant: 'link', url_variable: 'reschedule_url' },
+      { type: 'small_note', content: 'Need to reschedule or have a question? Reply to this email or contact Waves and we will help.' },
+      { type: 'signature', content: 'Thank you,\nThe Waves Team' },
+    ];
+
+    await trx('email_template_versions').where({ id: version.id }).update({ blocks: JSON.stringify(onLive) });
+    await confirmation.up(trx);
+    const after = (await live('email_template', KEY)).version;
+    expect(after.blocks).toEqual(BLOCKS);
+    expect(after).toMatchObject({ version_number: version.version_number + 1, status: 'active', subject: version.subject });
+    await confirmation.up(trx);
+    expect((await live('email_template', KEY)).version.id).toBe(after.id);
+    expect(console.warn).not.toHaveBeenCalled();
+
+    const edited = onLive.slice(0, -2);
+    await trx('email_template_versions').where({ id: after.id }).update({ blocks: JSON.stringify(edited) });
+    await confirmation.up(trx);
+    expect((await live('email_template', KEY)).version).toMatchObject({ id: after.id, blocks: edited });
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('left alone'));
   });
 });

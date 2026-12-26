@@ -152,6 +152,11 @@ schedule inserts) and sometimes the bug (you expected a reminder to send).
   relies on via read-only SELECTs instead (§3, §5).
 - After merging a PR that ships a migration, verify the deploy actually ran
   it (deploy log or `knex_migrations`) before relying on the new schema.
+- A data update that fires only while the old value is still there runs,
+  changes nothing and says nothing when production holds something else (a
+  label check, an office edit, a line break). Take the old value from
+  production, not from the seed; `console.warn` every row it leaves; after
+  the deploy read the rows themselves, not only `knex_migrations`.
 - A migration that keeps an ownership record derives its key from its own
   stamp (`migration.<stamp>.state` in `system_settings`, the
   `migration:<stamp>` audit tag). Stamps are NOT unique across files, so
