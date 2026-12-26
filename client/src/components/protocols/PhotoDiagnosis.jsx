@@ -63,15 +63,15 @@ function PhotoPicker({ photos, busy, waiting, onAdd, onRemove, onRead }) {
 
 /** `line`: the service line it was opened from. `grass`: a visit's own. `use(names)`: on a visit, what that visit has for the findings. */
 export default function PhotoDiagnosis({ line = "", grass = "st_augustine", canSaveExample, use, layer, onClose }) {
-  const lawnGrass = line === "lawn" && grass;
+  const lawnGrass = (line === "lawn" && grass) || "";
   const { photos, busy, error, answer: result, add, remove, diagnose } = useDiagnosis(readPhotos);
-  const [job, setJob] = useState({ serviceType: line, grassType: lawnGrass || "" });
+  const [job, setJob] = useState({ serviceType: line, grassType: lawnGrass });
   const [finding] = result?.findings || [];
   // Which of several photos shows the finding is not known.
   const example = canSaveExample && photos.length === 1 && finding;
   return (
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
-      <PhotoPicker photos={photos} busy={busy} waiting={photos.length > 0 && !result} onAdd={add} onRemove={remove} onRead={() => diagnose({ line })} />
+      <PhotoPicker photos={photos} busy={busy} waiting={photos.length > 0 && !result} onAdd={add} onRemove={remove} onRead={() => diagnose({ line, grassType: lawnGrass })} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Answer result={result} line={line} grass={lawnGrass} use={use} />}</div>
       {result?.shows === "label" && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ line: job.serviceType, grassType: job.grassType })} />]} />}

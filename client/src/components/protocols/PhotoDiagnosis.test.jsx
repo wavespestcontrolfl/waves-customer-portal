@@ -40,7 +40,7 @@ async function diagnose(props, ...names) {
 
 it("reads all the photos once, for the line it was opened from, and says what, how sure and what to check", async () => {
   await diagnose({ line: "tree_shrub" }, "a", "b");
-  expect(sent("/tech/snap-id/diagnose")).toEqual([{ line: "tree_shrub", images: [{ data: "a-data", mediaType: "image/jpeg" }, { data: "b-data", mediaType: "image/jpeg" }] }]);
+  expect(sent("/tech/snap-id/diagnose")).toEqual([{ line: "tree_shrub", grassType: "", images: [{ data: "a-data", mediaType: "image/jpeg" }, { data: "b-data", mediaType: "image/jpeg" }] }]);
   expect(rows("Likely")).toEqual(["Spanish needlesHigh", "Chinch bugsMedium"]);
   expect(rows("Check next")).toEqual(["Look for barbed seeds.", "Part the thatch at the edge."]);
   expect(screen.queryByRole("alert")).toBeNull();
@@ -118,6 +118,12 @@ it("shows our own mix for a lawn with no visit, for the grass picked, and never 
   fireEvent.change(screen.getByLabelText("Grass"), { target: { value: "zoysia" } });
   expect(await screen.findByText("Nothing in the Dec lawn program for it.")).toBeVisible();
   expect(screen.queryByText("Use for dry spots")).toBeNull();
+});
+
+// The label's warnings for a grass need it, and a second read is paid.
+it.each([["the lawn's own grass", { line: "lawn", grass: "zoysia" }, "zoysia"], ["St. Augustine with no visit", { line: "lawn" }, "st_augustine"], ["no grass when the visit's is not known", { line: "lawn", grass: null }, ""]])("sends %s with the first read", async (_when, props, grassType) => {
+  await diagnose(props);
+  expect(sent("/tech/snap-id/diagnose")).toMatchObject([{ line: "lawn", grassType }]);
 });
 
 it("says when our products cannot be loaded", async () => {
