@@ -1669,9 +1669,10 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
 // A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
-function mistingSafetyField(program, effectiveProgramKey, note) {
-  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
-  return { safety: [note, ...program.safety_rules].filter(Boolean).map(String) };
+// `rules`: a visit's own safety lines, in place of the program's.
+function mistingSafetyField(program, effectiveProgramKey, note, rules = program?.safety_rules) {
+  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};
+  return { safety: [note, ...rules].filter(Boolean).map(String) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -1837,9 +1838,9 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide ? {} : mistingSafetyField(visit.safety ? { safety_rules: visit.safety } : program, programKey || match?.programKey, cardNote)),
+    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),
     source: 'Service template',
-    ...(visit.forPest && { forPest: visit.forPest }),
+    forPest: visit.forPest,
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
