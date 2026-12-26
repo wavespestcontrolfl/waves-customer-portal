@@ -245,6 +245,7 @@ test.each([
   ['LESCO Green Flo Phyte Plus 0-0-26 + Micros Liquid Fertilizer', 'lesco-green-flo-phyte-plus-0-0-26'],
   ['LESCO hopper cover for 50 lb spreader', 'lesco-hopper-cover-50-lb'],
   ['LEVEL5 paint and mud mixer 13 in (drill attachment)', 'level5-paint-and-mud-mixer-13-in'],
+  ['LESCO Premium 1 gal handheld sprayer', 'lesco-premium-1-gal-handheld-sprayer'],
   ['LONGADS professional bee suit', 'longads-professional-bee-suit'],
   ['Lichtund soil probe 12 in (T-handle, stainless)', 'lichtund-soil-probe-12-in'],
   ['Little Giant Multi ladder 14 ft reach (300 lb)', 'little-giant-multi-ladder-14-ft-reach'],
@@ -286,8 +287,8 @@ test.each([
   ['Zircon stud finder', 'zircon-stud-finder'],
 ])('%s shows its shelf or tool picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-// No honest shop photo yet: the LESCO 1 gal listing shows the 2 gal, and the others have no exact match.
-test.each(['LESCO Premium 1 gal handheld sprayer', 'LENOX oscillating multi-tool blades (pack)', 'Black+Decker 10 ft tape measure',
+// No honest shop photo yet: none has an exact match.
+test.each(['LENOX oscillating multi-tool blades (pack)', 'Black+Decker 10 ft tape measure',
   'Shovel (blue handle, orange blade)', 'Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'Termite protection notice sticker 5.5x4',
 ])('%s stays blank', (name) => { expect(productThumb(name)).toBeNull(); });
 
