@@ -275,6 +275,17 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
       expect(bell).toHaveBeenCalledTimes(1);
     });
 
+    test('a visit booked again after a cancel rings again, at its own price', async () => {
+      expect((await call('POST', { ...ask(), ownPrice: 80 })).status).toBe(201);
+      await settle();
+      const [first] = await made();
+      await trx('scheduled_services').where({ id: first.id }).update({ status: 'cancelled' });
+      expect((await call('POST', { ...ask(), ownPrice: 90 })).status).toBe(201);
+      await settle();
+      const second = (await made()).find((row) => row.id !== first.id);
+      expect(bell.mock.calls.map(([, , extra]) => extra.dedupeKey)).toEqual([`tech-book:${first.id}`, `tech-book:${second.id}`]);
+    });
+
     test("a monthly member's plan has no price of its own, whatever was typed", async () => {
       await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', waveguard_tier: 'Bronze', monthly_rate: 55 });
       const { body } = await call('GET', null, { query: `?serviceId=${service.id}&repeat=quarterly` });

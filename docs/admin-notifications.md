@@ -1066,7 +1066,7 @@ category `schedule` with `bell: true`, dedupeKey `tech-move-series:<series_moves
 `GATE_TECH_BOOK_SERIES`). One row per booking: category `schedule` with `bell: true`, area Schedule, headline "Schedule — check <name>'s new
 plan" (or visit), why "<Tech> booked a plan from Jan 8, every 3 months.", `detail` the service, the day, the price and the usual price, link
 the customer's record, subject the visit it was booked from, done-when `admin_reviewed`, who `person`, dedupeKey
-`tech-book:<visit id>:<service id>:<day>`. One visit at the usual price rings nothing.
+`tech-book:<new visit id>`. One visit at the usual price rings nothing.
 
 **A technician corrected a customer's name, phone, email or address** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
 category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or name, email, address, or several), why "<Tech>

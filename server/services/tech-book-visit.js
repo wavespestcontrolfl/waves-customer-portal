@@ -121,7 +121,7 @@ function planFields({ repeat, own, listed }) {
 }
 
 const money = (amount) => (amount == null ? 'no set price' : `$${Number(amount).toFixed(2)}`);
-async function ringAdmins(req, { stop, service, day, price, covered }, { repeat, own }) {
+async function ringAdmins(req, { stop, service, day, price, covered, bookedId }, { repeat, own }) {
   const { fitAction, lookupCustomerName, shortDateET } = require('./admin-alert-names');
   const first = shortDateET(`${day}T12:00:00Z`);
   const priceLine = own === undefined ? `Price: ${money(price)}.` : `Price: ${money(own)}, set by the technician. The usual price: ${money(price)}.`;
@@ -137,7 +137,7 @@ async function ringAdmins(req, { stop, service, day, price, covered }, { repeat,
   }, {
     bell: true,
     detail: `${service.name}, ${first}.\n${covered ? 'The monthly membership covers it.' : priceLine}`,
-    dedupeKey: `tech-book:${stop.id}:${service.id}:${day}`,
+    dedupeKey: `tech-book:${bookedId}`, // a visit booked again after a cancel is a new one
     metadata: { technicianId: req.technicianId, customerId: stop.customer_id },
   });
 }
@@ -175,8 +175,11 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
     ...planFields({ ...plan, listed }), sendConfirmation: false, sendConfirmationSms: false, sendTechNotification: false,
     createInvoice: plansLive() || undefined, // as the office's form sends it: the finished visit is billed
   };
+  let bookedId;
+  const answer = res.json.bind(res);
+  res.json = (body) => { bookedId = body?.id; return answer(body); };
   res.on('finish', () => {
-    if (res.statusCode < 300) reportBooking(req, { ...chosen, day, start }, plan);
+    if (res.statusCode < 300) reportBooking(req, { ...chosen, day, start, bookedId }, plan);
   });
   await create(req, res, next);
 }
