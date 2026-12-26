@@ -860,7 +860,7 @@ function PhotosStep({ type, photos, busyPhotos, note, location, chipAnswers, onC
           </button>
         )}
       </div>
-      <div style={{ fontSize: 14, color: SHELL.muted }}>Up to {PHOTO_LIMIT} photos. {remaining} remaining.</div>
+      <div style={{ fontSize: 14, color: SHELL.muted }}>Up to {PHOTO_LIMIT} photos.</div>
 
       {(type === 'lawn' || type === 'tree_shrub' || type === 'palm') && (
         <PhotoIdSubjectChips

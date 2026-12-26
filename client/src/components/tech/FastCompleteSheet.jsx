@@ -87,7 +87,7 @@ import {
 } from '../../lib/protocol-completion-defaults';
 import {
   applyPropertySizedPestRows, applyPropertySizedSpecialtyRows,
-  servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
+  servicedOrActiveStationCount, stationBaitDoseFor, suggestedSpecialtyDose, suggestedStationBaitDose,
   sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
@@ -156,8 +156,9 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResult, BothVisitsCard, baitVisitOn, baitVisitWaits, noPayLinkOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisit,
+  BaitVisitResults, BothVisitsCard, baitVisitsOn, baitVisitsWait, noPayLinkOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
 } from './FastCompleteBothVisits';
+import { STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
@@ -819,7 +820,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
   const reportFlow = service?.reportFlow === true;
-  // With the same stop's bait station visit (service.alsoFinish), one sheet finishes both (FastCompleteBothVisits.jsx).
+  // With the same stop's bait station visits (service.alsoFinish), one sheet finishes them all (FastCompleteBothVisits.jsx).
   const both = useBothVisits({ service, request, operatorId, useContext: useSheetContext });
   const { ctx } = both;
   // Only the report flow renders the confirmable prompts (the edited-report
@@ -904,10 +905,10 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   // tech marked shows there.
   if (submission.done && (!reportFlow || submission.restored)) {
     return (
-      <SavedView stay={baitVisitWaits(submission.bait)} followupBooking={reportFlow && ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView stay={baitVisitsWait(submission.baits)} followupBooking={reportFlow && ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
-          <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResult bait={submission.bait} onPaymentOpen={onPaymentOpen} />
+          <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResults baits={submission.baits} onPaymentOpen={onPaymentOpen} />
         </> : <CustomerTextResult outcome={submission.done.customerText} />}
       </SavedView>
     );
@@ -985,7 +986,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, addedRow(product, visitMethod, set)]));
     setEditingId(product.id);
   }, [ctx, addedRow]);
-  const autoAddBaitRow = useCallback((stationBait) => {
+  const autoAddBaitRow = useCallback((stationBait, forStations = true) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
     if (!product) return false;
@@ -993,7 +994,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => {
       if (prev.some((row) => String(row.productId) === String(product.id))) return prev;
       inserted = true;
-      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations: true }];
+      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations }];
     });
     return inserted;
   }, [ctx.products, serviceType, lane]);
@@ -1779,7 +1780,7 @@ function productNoteFor(ctx, active, sprayMethod) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  return [ctx?.dosageHints?.mixNote, taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
@@ -2219,12 +2220,14 @@ function useTypedRecord(service, request, note = '') {
 
 // The record a report-flow visit keeps: a lane visit's, a typed visit's, or
 // none (a pest visit, whose facts the note gives).
-// A pest visit finished with the stop's bait station visit keeps that visit's record beside its own facts.
+// A pest visit finished with the stop's bait station visits keeps each one's record beside its own facts.
 function useVisitRecord(service, request, note, { ctx, active }) {
-  const bait = baitVisitOn(ctx);
+  const [rodent, termite] = STATION_VISIT_TYPES.map((type) => baitVisitsOn(ctx).find((visit) => visit.type === type));
   const laneState = useLaneRecord(service);
-  const typedState = useTypedRecord(bait || service, request, note);
-  if (bait) return withBaitVisit(typedState, { ctx, active, service, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
+  const typedState = useTypedRecord(rodent?.bait || service, request, note);
+  const termiteState = useTypedRecord(termite?.bait || null, request, note);
+  const parts = [{ visit: rodent, state: typedState }, { visit: termite, state: termiteState }].filter(({ visit }) => visit);
+  if (parts.length) return withBaitVisits(parts, { ctx, active, service, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
   return laneState.lane ? laneState : typedState;
 }
 
@@ -2246,24 +2249,28 @@ function stationServicedCountOf(record) {
   return consumption && !/^none/i.test(consumption) ? 1 : 0;
 }
 
-function useStationBaitAutoAdd({ record, ctx, autoAddBaitRow }) {
-  const stationBait = ctx.dosageHints?.stationBait || null;
-  const count = stationServicedCountOf(record);
+// The bait each station visit on the sheet uses, and how many of its stations took some.
+function useStationBaitAutoAdd({ recordState, ctx, autoAddBaitRow }) {
+  const stationBaits = (recordState.stationBaits || [{ record: recordState.record, stationBait: ctx.dosageHints?.stationBait }])
+    .filter(({ stationBait }) => stationBait).map((one) => ({ ...one, count: stationServicedCountOf(one.record) }));
   const [autoAdded, setAutoAdded] = useState(false);
+  const usedRef = useRef([]);
+  usedRef.current = stationBaits.filter(({ count }) => count > 0);
+  const used = usedRef.current.map(({ stationBait }) => stationBait.productId).join();
   useEffect(() => {
-    if (count > 0 && stationBait && autoAddBaitRow(stationBait)) setAutoAdded(true);
-  }, [count, stationBait, autoAddBaitRow]);
-  return { stationServicedCount: count, baitAutoAdded: autoAdded, stationBait };
+    if (usedRef.current.map(({ stationBait, type }) => autoAddBaitRow(stationBait, type)).some(Boolean)) setAutoAdded(true);
+  }, [used, autoAddBaitRow]);
+  return { stationBaits, baitAutoAdded: autoAdded };
 }
 
-function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked, quickAmounts, onUpdate, onRemove }) {
+function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, locked, quickAmounts, onUpdate, onRemove }) {
   const titleId = useId();
-  const baitRow = stationBait ? rows.find((r) => r.active && String(r.productId) === String(stationBait.productId)) : null;
+  const baitRow = rows.find((r) => r.active && String(r.productId) === String(stationBait.productId));
   if (!baitRow) return null;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
       <div className="tech-visit-section-head">
-        <h3 id={titleId} className="tech-visit-section-title">Bait used</h3>
+        <h3 id={titleId} className="tech-visit-section-title">{title}</h3>
         <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onRemove(baitRow.productId)}>
           Remove
         </Button>
@@ -2274,7 +2281,7 @@ function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked
           rate={rowRate(baitRow, DEFAULT_METHOD)}
           quickAmounts={quickAmounts}
           disabled={locked}
-          suggestedDose={suggestedStationBaitDose(baitRow, stationBait, stationServicedCount)}
+          suggestedDose={suggestedStationBaitDose(baitRow, stationBait, count)}
           onChange={(patch) => onUpdate(baitRow.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(baitRow, DEFAULT_METHOD) } : patch)}
         />
       </fieldset>
@@ -2361,8 +2368,8 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
-  const { stationServicedCount, baitAutoAdded, stationBait } = useStationBaitAutoAdd({
-    record, ctx, autoAddBaitRow: products.autoAddBaitRow,
+  const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
+    recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
   });
   // The one-tap report (GATE_ONE_TAP_REPORT, owner 2026-10-17).
   const oneTap = oneTapOf({ ctx, mode });
@@ -2576,9 +2583,9 @@ function ReportFlowForm({
 
   if (submission.done) {
     return (
-      <SavedView stay={baitVisitWaits(submission.bait)} followupBooking={ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView stay={baitVisitsWait(submission.baits)} followupBooking={ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} base={base} request={request} followupBooking={ctx.followupBooking} />
-        <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResult bait={submission.bait} onPaymentOpen={onPaymentOpen} />
+        <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} /><BaitVisitResults baits={submission.baits} onPaymentOpen={onPaymentOpen} />
       </SavedView>
     );
   }
@@ -2598,17 +2605,17 @@ function ReportFlowForm({
         addonCheck={addonCheck}
         productVoice={productVoice}
         laneCard={recordState.card({ draft, locked, writing })}
-        stationBaitCard={(
+        stationBaitCard={stationBaits.map((bait) => (
           <ReportStationBaitCard
+            key={bait.stationBait.productId}
+            {...bait}
             rows={rows}
-            stationBait={stationBait}
-            stationServicedCount={stationServicedCount}
             locked={locked}
             quickAmounts={ctx.quickAmounts === true}
             onUpdate={products.updateRow}
             onRemove={products.removeRow}
           />
-        )}
+        ))}
         onRetryTrace={trace.failed ? trace.reload : null}
         onRemoveTrace={completeMissing.fix === 'remove_trace' ? removeTrace : null}
         removingTrace={removingTrace}
@@ -2666,7 +2673,7 @@ function ReportFlowForm({
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
-      stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
+      stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
       stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
@@ -2764,7 +2771,7 @@ function ReportStep({
 
 function VisitStepProducts({
   hidden, talk, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, classic, areaAddOnOwn,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, classic, areaAddOnOwn,
 }) {
   if (hidden) return null;
   return (
@@ -2779,7 +2786,7 @@ function VisitStepProducts({
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
           taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1 || talk.on}
-          dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
+          dosageCtx={dosageCtxFor(ctx, stationBaits)}
         />
       ) : (
         <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
@@ -2824,7 +2831,7 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
-  stationServicedCount = 0, baitAutoAdded, outlineReuse,
+  stationBaits, baitAutoAdded, outlineReuse,
   diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -2906,7 +2913,7 @@ function VisitStep({
             hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn}
+            phase1={phase1} stationBaits={stationBaits} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2957,7 +2964,7 @@ function PickerProductPills({ pickerProducts = [], rows, locked, onPick }) {
 function suggestedDoseForRow(row, dosageCtx) {
   if (!row || !dosageCtx) return null;
   return suggestedSpecialtyDose(row, dosageCtx)
-    || suggestedStationBaitDose(row, dosageCtx.dosageHints?.stationBait, dosageCtx.stationServicedCount);
+    || stationBaitDoseFor(row, dosageCtx.stationBaits);
 }
 
 // The products of a general pest visit or re-service, each with its gallons or its amount in sight.

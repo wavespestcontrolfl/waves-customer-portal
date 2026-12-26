@@ -151,13 +151,13 @@ export function autofillContextFrom(data) {
   };
 }
 
-export function dosageCtxFor(ctx, stationServicedCount = 0) {
+export function dosageCtxFor(ctx, stationBaits) {
   return {
     programKey: ctx.programKey,
     visitReason: ctx.visitReason,
     dosageHints: ctx.dosageHints,
     pickerProducts: ctx.pickerProducts,
-    stationServicedCount,
+    stationBaits,
     houseMix: ctx.houseMix === true,
     blankStart: ctx.blankStart === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
