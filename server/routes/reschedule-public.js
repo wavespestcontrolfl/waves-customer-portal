@@ -286,15 +286,18 @@ function applyMoveLimit(limit, full, shown, range) {
 }
 
 // The 30-minute drive limit (owner 2026-12-26, services/scheduling/customer-drive-limit.js) covers a recurring
-// customer's plan visit, boosters included. Missed visits, visits waiting for the customer's pick and one-time
-// visits keep every time.
+// customer's plan visit, boosters included. Free callbacks, included follow-ups, missed visits, visits waiting for
+// the customer's pick and one-time visits keep every time.
 function driveLimitCovers(svc, elig) {
+  if (svc.is_callback || svc.followup_included) return false;
   return !!(svc.is_recurring || svc.recurring_parent_id) && !elig.missed && !awaitingCustomerPick(svc);
 }
 
 // The whole booking range that decides the drive limit for a search, as GET lists it. The late-move limit's own
 // full build is reused; otherwise one is built, only when the search found a far time. Null = nothing to decide, or
-// the build failed: the limit saves drive time and is no promise, so the search then keeps its times.
+// the build failed: the limit saves drive time and is no promise, so the search then keeps its times. The second
+// build buys nothing: the pin lookup is memoized (GATE_RESCHEDULE_CAP_ALL), the forecast is cached, and road lookups
+// belong to full capacity mode only.
 async function driveLimitRange(svc, elig, { limit, fullRange, shown, range, config }) {
   if (!driveLimitCovers(svc, elig)) return null;
   if (fullRange) return applyMoveLimit(limit, fullRange, fullRange, range).availability;

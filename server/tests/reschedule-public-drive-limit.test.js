@@ -41,7 +41,7 @@ jest.mock('../routes/booking', () => ({
 
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
-const { ROUTE_FACTS, routeFacts, MAX_ADDED_DRIVE_MINUTES, MIN_CLOSER_DAYS } = require('../services/scheduling/customer-drive-limit');
+const { ROUTE_FACTS, DRIVE_KNOWN, routeFacts, MAX_ADDED_DRIVE_MINUTES, MIN_CLOSER_DAYS } = require('../services/scheduling/customer-drive-limit');
 const reschedulePublicRouter = require('../routes/reschedule-public');
 
 const day = (n) => etDateString(addETDays(new Date(), n));
@@ -50,10 +50,10 @@ const FAR = day(3);
 const TOKEN = 'a'.repeat(64);
 
 // One offered time as the finder's day list carries it.
-const time = (start, detour, { stops = 1, rain = 0 } = {}) => ({
+const time = (start, detour, { stops = 1, rain = 0, known = true } = {}) => ({
   start_time: start, end_time: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`, detour_minutes: detour,
   technician_id: 'tech-1', nearby: detour <= 15,
-  [ROUTE_FACTS]: routeFacts({ stops_that_day: stops, rain_tier: rain }),
+  [ROUTE_FACTS]: routeFacts({ stops_that_day: stops, rain_tier: rain, [DRIVE_KNOWN]: known }),
 });
 
 // The visit this rule came from: 61 minutes on a busy day, with close days open later.
@@ -154,6 +154,13 @@ describe('GET', () => {
     expect(offered(await call())).not.toContain(`${FAR} 16:00`);
   });
 
+  test('a drive that cannot be measured is not hidden and does not make a closer day', async () => {
+    calendar[day(7)] = [time('09:00', 0, { known: false })];
+    expect(offered(await call())).toContain(`${FAR} 16:00`);
+    calendar = { ...joey(), [FAR]: [time('16:00', 61, { known: false })] };
+    expect(offered(await call())).toContain(`${FAR} 16:00`);
+  });
+
   test('a plan extra visit follows it too', async () => {
     svc.is_recurring = false;
     expect(offered(await call())).not.toContain(`${FAR} 16:00`);
@@ -161,6 +168,8 @@ describe('GET', () => {
 
   test.each([
     ['a one-time visit', () => ({ is_recurring: false, recurring_parent_id: null })],
+    ['a free callback on a plan', () => ({ is_callback: true })],
+    ['an included follow-up on a plan', () => ({ is_recurring: false, followup_included: true })],
     ['a missed visit', () => ({ status: 'pending', scheduled_date: day(-2) })],
     ['a visit waiting for the customer to pick', () => ({ status: 'pending', window_start: null, window_end: null, customer_pick_by: new Date('2099-11-05T01:00:00Z') })],
   ])('%s keeps every time', async (_label, overrides) => {
@@ -172,7 +181,7 @@ describe('GET', () => {
 
   test('nothing about the route is sent to the browser', async () => {
     calendar = joey(2);
-    expect(JSON.stringify((await call()).body)).not.toMatch(/hasVisits|routeFacts|stops_that_day|"wet"/);
+    expect(JSON.stringify((await call()).body)).not.toMatch(/measured|routeFacts|stops_that_day|"wet"/);
   });
 });
 

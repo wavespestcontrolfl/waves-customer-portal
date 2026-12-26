@@ -1424,10 +1424,10 @@ Reschedule drive limit (owner 2026-12-26; no gate; `services/scheduling/customer
 customer's plan visit (boosters included), `GET /api/public/reschedule/:token`, its `find-slots` and the commit route's
 `SLOT_TAKEN` refresh leave out of `availability.days` and `availability.slots` each time that adds more than 30 drive
 minutes to a day that already has visits, while at least 3 closer days stay open. A closer day has visits and a time at 30
-minutes or less that is not forecast wet. Days with no visits yet stay. The limit is decided on the whole booking range
+minutes or less that is not forecast wet. Days with no visits yet stay, and so do times whose drive cannot be measured (a neighbour has no map pin). The limit is decided on the whole booking range
 after the late-move limit, so the two never empty the list, and `moveLimit.noTimeSoon` reads the times left. A search whose
 times are all hidden answers with the closer days of the whole range in `availability` (outside its own `window`) and says so in `summary`. No payload key
-is added. The commit does not apply it: a hidden time already on the customer's screen still books. Missed visits, visits
+is added. The commit does not apply it: a hidden time already on the customer's screen still books. Free callbacks, included follow-ups, missed visits, visits
 waiting for the customer's pick and one-time visits keep every time, as do the texting AI, voice and re-service callers of
 `buildAvailabilityForService`.
 

@@ -16,23 +16,31 @@ const WET_RAIN_TIER = 2;
 // Server-side facts on a day-list time (routes/booking.js toDayBucketSlot). A
 // symbol key, so res.json never sends it.
 const ROUTE_FACTS = Symbol('routeFacts');
+// On the finder candidate: false when a neighbour on the route has no map pin.
+const DRIVE_KNOWN = Symbol('driveKnown');
 
+// find-time scores a leg to a stop with no pin as 0 minutes and reports that leg as null.
+function driveKnown(slot) {
+  return slot.drive_in_minutes !== null && slot.drive_out_minutes !== null;
+}
+
+// measured: the added minutes are real minutes against visits already on the day.
+// wet: rain hurts THIS service at that hour (a service that does well in rain has no wet tier).
 function routeFacts(candidate) {
   return {
-    hasVisits: (candidate.stops_that_day || 0) > 0,
+    measured: (candidate.stops_that_day || 0) > 0 && candidate[DRIVE_KNOWN] !== false,
     wet: (candidate.rain_tier ?? 0) >= WET_RAIN_TIER,
   };
 }
 
-// No facts or no drive number = not judged, so the time stays.
+// Not measured = not judged: the time stays, and its day is not a closer day.
 function isFar(slot) {
-  return slot?.[ROUTE_FACTS]?.hasVisits === true && slot.detour_minutes > MAX_ADDED_DRIVE_MINUTES;
+  return slot?.[ROUTE_FACTS]?.measured === true && slot.detour_minutes > MAX_ADDED_DRIVE_MINUTES;
 }
 
-// A closer time: on a day that has visits, 30 added minutes or less, and not forecast wet.
 function isCloser(slot) {
   const facts = slot?.[ROUTE_FACTS];
-  return !!facts?.hasVisits && !facts.wet
+  return !!facts?.measured && !facts.wet
     && Number.isFinite(slot.detour_minutes) && slot.detour_minutes <= MAX_ADDED_DRIVE_MINUTES;
 }
 
@@ -78,5 +86,5 @@ function applyDriveLimit(whole, shown) {
 }
 
 module.exports = {
-  MAX_ADDED_DRIVE_MINUTES, MIN_CLOSER_DAYS, ROUTE_FACTS, routeFacts, hasFarTime, applyDriveLimit,
+  MAX_ADDED_DRIVE_MINUTES, MIN_CLOSER_DAYS, ROUTE_FACTS, DRIVE_KNOWN, driveKnown, routeFacts, hasFarTime, applyDriveLimit,
 };
