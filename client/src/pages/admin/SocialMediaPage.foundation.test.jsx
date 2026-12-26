@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 
@@ -170,6 +170,17 @@ describe("Social media workspace foundation", () => {
       expect(approveCall[1]).toEqual(expect.objectContaining({ method: "POST" }));
       expect(JSON.parse(approveCall[1].body)).toEqual({ variantIndex: 0 });
     });
+  });
+
+  it("picks campaign channels with buttons and always keeps one", async () => {
+    renderPage();
+    const picks = within(await screen.findByRole("group", { name: "Channels" }));
+    const pressed = () => picks.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+    expect(pressed()).toEqual(["Google", "Facebook", "Instagram"]);
+    fireEvent.click(picks.getByRole("button", { name: "Google" }));
+    fireEvent.click(picks.getByRole("button", { name: "Facebook" }));
+    fireEvent.click(picks.getByRole("button", { name: "Instagram" }));
+    expect(pressed()).toEqual(["Instagram"]);
   });
 
   it("deep-links leaf tabs and restores them with browser history", async () => {
