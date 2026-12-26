@@ -47,7 +47,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it('offers App on both reminder rows and saves each existing channel field', async () => {
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByText('Connected to your Waves app.');
   for (const select of [reminder72(), reminder24()]) {
     expect(within(select).getByRole('option', { name: 'App', exact: true })).toBeEnabled();
@@ -65,7 +65,7 @@ it('offers App on both reminder rows and saves each existing channel field', asy
 
 it('uses one delivery control for optional reports and weather alerts, retaining the report channel when off', async () => {
   prefs = { ...prefs, serviceCompleted: true, serviceCompleteChannel: 'push', weatherAlerts: true };
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   const reports = await screen.findByRole('combobox', { name: 'Delivery method for Service reports' });
   const weather = screen.getByRole('combobox', { name: 'Delivery method for Weather & property alerts' });
   await waitFor(() => expect(within(reports).getByRole('option', { name: 'App', exact: true })).toBeEnabled());
@@ -106,7 +106,7 @@ it.each(['offline', 'ignored'])('restores optional report and weather choices af
       if (failure === 'offline') throw new Error('offline');
       return { success: true, preferences: { ...prefs } };
     });
-    render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
     const reports = await screen.findByRole('combobox', { name: 'Delivery method for Service reports' });
     const weather = screen.getByRole('combobox', { name: 'Delivery method for Weather & property alerts' });
     fireEvent.change(reports, { target: { value: 'sms' } });
@@ -122,7 +122,7 @@ it.each(['offline', 'ignored'])('restores optional report and weather choices af
 it('keeps a stored App report choice visible without offering a new App choice on an unavailable device', async () => {
   prefs = { ...prefs, serviceCompleted: true, serviceCompleteChannel: 'push' };
   api.getCustomerPushStatus.mockResolvedValue({ available: true, enabled: true, registered: true, fresh: false });
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   const reports = await screen.findByRole('combobox', { name: 'Delivery method for Service reports' });
   expect(reports).toHaveValue('push');
   expect(within(reports).getByRole('option', { name: 'App', exact: true })).toBeDisabled();
@@ -135,7 +135,7 @@ it('keeps a stored App report choice visible without offering a new App choice o
 
 it('scopes the visit App shortcut away from billing without enabling a muted category or text/email', async () => {
   prefs.serviceReminder72h = false;
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByText('Connected to your Waves app.');
   expect(screen.queryByRole('button', { name: 'Use app for visit updates' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Manage app notification settings' }));
@@ -415,7 +415,7 @@ it('a rejected receipt-text opt-in leaves the existing opt-out visible', async (
 
 it('requires a fresh connected app before selecting App for reminders', async () => {
   api.getCustomerPushStatus.mockResolvedValue({ available: true, enabled: true, registered: true, fresh: false });
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByText(/Open the app to refresh its connection/);
   expect(within(reminder72()).getByRole('option', { name: 'App', exact: true })).toBeDisabled();
   expect(within(reminder24()).getByRole('option', { name: 'App', exact: true })).toBeDisabled();
@@ -423,7 +423,7 @@ it('requires a fresh connected app before selecting App for reminders', async ()
 });
 
 it('keeps an all-devices off control under Delivery details', async () => {
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByText('Connected to your Waves app.');
   fireEvent.click(screen.getByRole('button', { name: 'Manage app notification settings' }));
   fireEvent.click(screen.getByText('Delivery details'));
@@ -433,7 +433,7 @@ it('keeps an all-devices off control under Delivery details', async () => {
 
 it('offers a way back on when app notifications were turned off for the account', async () => {
   prefs.pushEnabled = false;
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByText('App notifications are off.');
   fireEvent.click(screen.getByRole('button', { name: 'Turn on app notifications' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledWith({ pushEnabled: true }));
@@ -441,7 +441,7 @@ it('offers a way back on when app notifications were turned off for the account'
 
 it('keeps the existing reminder options when app preferences are unavailable', async () => {
   prefs.appPreferencesAvailable = false;
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByRole('combobox', { name: 'Delivery method for 3-day reminder' });
   expect(within(reminder72()).queryByRole('option', { name: 'App', exact: true })).not.toBeInTheDocument();
   expect(within(reminder24()).queryByRole('option', { name: 'App', exact: true })).not.toBeInTheDocument();
@@ -449,7 +449,7 @@ it('keeps the existing reminder options when app preferences are unavailable', a
 });
 
 it('reveals help for every service notification without changing preferences', async () => {
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   await screen.findByRole('combobox', { name: 'Delivery method for request updates' });
   const explanations = [
     ['Appointment updates', 'Bookings, changes and cancellations'],
@@ -475,7 +475,7 @@ it('reveals help for every service notification without changing preferences', a
 
 it('saves Request updates to App and restores Email after a failed save', async () => {
   prefs.requestChannel = 'email';
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   const select = await screen.findByRole('combobox', { name: 'Delivery method for request updates' });
   await waitFor(() => expect(within(select).getByRole('option', { name: 'App', exact: true })).toBeEnabled());
   api.updateNotificationPrefs.mockRejectedValueOnce(new Error('offline'));
@@ -489,7 +489,7 @@ it('saves Request updates to App and restores Email after a failed save', async 
 
 it('does not show an unconfirmed Request updates opt-out during gate rollback', async () => {
   prefs.requestChannel = 'push';
-  render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
+  render(<ScheduleTab settingsView="reminders" customer={customer} onRequestVisit={() => {}} />);
   const select = await screen.findByRole('combobox', { name: 'Delivery method for request updates' });
   api.updateNotificationPrefs.mockResolvedValueOnce({ success: true, preferences: { appPreferencesAvailable: false } });
   fireEvent.change(select, { target: { value: 'email' } });

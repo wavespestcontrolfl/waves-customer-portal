@@ -187,6 +187,32 @@ describe('portal tab history sync', () => {
     expect(await screen.findByText(/no completed visits yet/i)).toBeInTheDocument();
   });
 
+  it.each(['Visit reminders', 'Who else gets updates'])('keeps %s open on the first tap from the Visits nav', async (title) => {
+    api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [{ customerId: 'cust-1', prefs: {}, serviceContacts: [] }] });
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    await screen.findByText(/hello pat/i);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(title) }));
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+  });
+
+  it('keeps the way back from a settings screen when the connection drops', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    render(<BrowserRouter><PortalPage /></BrowserRouter>);
+    await screen.findByText(/hello pat/i);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Visits' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Visit reminders/ }));
+    await screen.findByRole('heading', { level: 1, name: 'Visit reminders' });
+    online.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    await screen.findByText('Saved upcoming visits');
+    const heading = screen.getByRole('heading', { level: 1, name: 'Visit reminders' });
+    fireEvent.click(heading.parentElement.querySelector('button'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Visits' })).toBeInTheDocument();
+  });
+
   it('treats legacy visits spellings as the active view on re-click', async () => {
     window.history.replaceState({}, '', '/?tab=schedule');
     render(<BrowserRouter><PortalPage /></BrowserRouter>);

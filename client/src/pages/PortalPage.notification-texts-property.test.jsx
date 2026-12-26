@@ -48,21 +48,21 @@ afterEach(() => cleanup());
 
 describe('Appointment texts per saved property', () => {
   it('shows the SELECTED house\'s toggles with the quiet-by-default copy and the shared-contacts note', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
-    expect(await screen.findByText('Appointment notifications')).toBeInTheDocument();
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    expect(await screen.findByText('Appointment alerts')).toBeInTheDocument();
     expect(screen.getByText(/Rentals and managed properties start quiet/)).toBeInTheDocument();
     expect(screen.getByText(/On-location contacts are shared across this profile/)).toBeInTheDocument();
     expect(screen.getByText('All alerts off')).toBeInTheDocument();
   });
   it('a toggle saves to the PROFILE with the saved property named', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
-    await screen.findByText('Appointment notifications');
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    await screen.findByText('Appointment alerts');
     fireEvent.click(screen.getByRole('switch', { name: /^Tech en route for/ }));
     await waitFor(() => expect(api.updatePropertyNotificationPrefs).toHaveBeenCalledWith('c1', { techEnRoute: true, propertyId: 'pr' }));
   });
   it('reveals help for every property notification without changing preferences', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
-    await screen.findByText('Appointment notifications');
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    await screen.findByText('Appointment alerts');
     const explanations = [
       ['New appointment', 'Heads-up when a visit is booked'],
       ['72-hour reminder', '3 days before a visit'],
@@ -83,7 +83,7 @@ describe('Appointment texts per saved property', () => {
   });
   // Contacts also get the report text, and the card says so.
   it('says contacts get the report text', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pa" selectedProperty={{ key: 'c1:pa', customerId: 'c1', propertyId: 'pa' }} onSelectProperty={() => {}} />);
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pa" selectedProperty={{ key: 'c1:pa', customerId: 'c1', propertyId: 'pa' }} onSelectProperty={() => {}} />);
     // The promise sits behind a collapsed "What they'll get" dropdown.
     const summary = await screen.findByText('What they’ll get', { selector: 'summary' });
     const details = summary.closest('details');
@@ -95,7 +95,7 @@ describe('Appointment texts per saved property', () => {
     expect(screen.getByText(/Contacts our records list as tenants, and contacts on a property manager's account other than a manager or landlord, get appointment texts only\./)).toBeVisible();
   });
   it('the PRIMARY house reads the profile row copy', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pa" selectedProperty={{ key: 'c1:pa', customerId: 'c1', propertyId: 'pa' }} onSelectProperty={() => {}} />);
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pa" selectedProperty={{ key: 'c1:pa', customerId: 'c1', propertyId: 'pa' }} onSelectProperty={() => {}} />);
     expect(await screen.findByText(/Your primary residence gets every alert/)).toBeInTheDocument();
     expect(screen.getByText('All alerts on')).toBeInTheDocument();
   });
@@ -104,25 +104,27 @@ describe('Appointment texts per saved property', () => {
   // (GitHub codex r0 P2).
   it('a LONE secondary saved property still gets its own toggles', async () => {
     api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [propertyPrefs[1]] });
-    render(<ScheduleTab customer={customer} properties={[entries[1]]} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
-    expect(await screen.findByText('Appointment notifications')).toBeInTheDocument();
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={[entries[1]]} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    expect(await screen.findByText('Appointment alerts')).toBeInTheDocument();
     expect(screen.getByText('Tech en route')).toBeInTheDocument();
     expect(screen.getByText('All alerts off')).toBeInTheDocument();
   });
   it('names the picker entries by HOUSE and moves the five category switches off the profile card', async () => {
-    render(<ScheduleTab customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
-    await screen.findByText('Appointment notifications');
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    await screen.findByText('Appointment alerts');
     // The rental has no label: its relationship chip names it, never "Primary".
     expect(screen.getAllByText('Rental').length).toBeGreaterThan(0);
     expect(screen.queryByText(/Primary residence · 77 Pine Ct/)).not.toBeInTheDocument();
     // The profile card keeps the delivery choice but not the on/off switch.
+    cleanup();
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
     expect(await screen.findByTestId('per-property-techEnRoute')).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'On the way' })).not.toBeInTheDocument();
   });
   it('keeps the delivery choice selectable when the HOUSE enables an alert the profile row has off', async () => {
     api.getNotificationPrefs.mockResolvedValue({ preferences: { ...prefsOf(true), techEnRoute: false, appPreferencesAvailable: false } });
     api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [propertyPrefs[0], { ...propertyPrefs[1], preferences: { ...prefsOf(false), techEnRoute: true } }] });
-    render(<ScheduleTab customer={{ ...customer, email: 'pat@example.com' }} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={{ ...customer, email: 'pat@example.com' }} properties={entries} activePropertyId="c1:pr" selectedProperty={{ key: 'c1:pr', customerId: 'c1', propertyId: 'pr' }} onSelectProperty={() => {}} />);
     await screen.findByTestId('per-property-techEnRoute');
     const row = screen.getByTestId('per-property-techEnRoute').closest('[data-reminder-row]');
     const select = row.querySelector('select');
@@ -132,8 +134,8 @@ describe('Appointment texts per saved property', () => {
   it('a SIBLING profile\'s house keeps that profile\'s identity in the picker', async () => {
     const sibling = { id: 'c2:pc', key: 'c2:pc', customerId: 'c2', propertyId: 'pc', isPrimaryProfile: false, isPrimaryProperty: true, profileLabel: 'Rental - Sandbar Ln', label: null, relationship: null, address: { line1: '9 Sandbar Ln', city: 'Bradenton', state: 'FL', zip: '34205' } };
     api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [...propertyPrefs, { ...sibling, preferences: prefsOf(true), contactsShared: true, serviceContacts: [], maxServiceContacts: 3 }] });
-    render(<ScheduleTab customer={customer} properties={[...entries, sibling]} activePropertyId="c2:pc" selectedProperty={{ key: 'c2:pc', customerId: 'c2', propertyId: 'pc' }} onSelectProperty={() => {}} />);
-    await screen.findByText('Appointment notifications');
+    render(<ScheduleTab settingsView="contacts" customer={customer} properties={[...entries, sibling]} activePropertyId="c2:pc" selectedProperty={{ key: 'c2:pc', customerId: 'c2', propertyId: 'pc' }} onSelectProperty={() => {}} />);
+    await screen.findByText('Appointment alerts');
     expect(screen.getAllByText('Rental - Sandbar Ln').length).toBeGreaterThan(0);
     expect(screen.queryByText(/Primary residence · 9 Sandbar Ln/)).not.toBeInTheDocument();
   });

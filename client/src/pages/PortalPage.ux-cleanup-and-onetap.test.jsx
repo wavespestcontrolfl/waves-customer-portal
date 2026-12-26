@@ -207,7 +207,7 @@ describe('Item 1: Learn removal, top Ask Waves AI bar removal, floating pill rem
     expect(within(sheet).getByRole('button', { name: 'Ask Waves AI' })).toBeInTheDocument();
   });
 
-  it('collapses the duplicate Visits header card while keeping Request Visit in the primary Visits header', async () => {
+  it('collapses the duplicate Visits header card while keeping Request a visit in the primary Visits header', async () => {
     const onRequestVisit = vi.fn();
     render(
       <VisitsTab
@@ -221,7 +221,7 @@ describe('Item 1: Learn removal, top Ask Waves AI bar removal, floating pill rem
     expect(await screen.findByRole('heading', { name: 'Visits' })).toBeInTheDocument();
     expect(screen.queryByText('Schedule status')).toBeNull();
     expect(screen.queryByText(/Appointment timing, confirmation status/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Request Visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Request a visit' }));
     expect(onRequestVisit).toHaveBeenCalledTimes(1);
   });
 

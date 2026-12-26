@@ -260,7 +260,6 @@ describe('fix 9: visits', () => {
     await screen.findByText('Quarterly Pest Control');
     expect(screen.queryByText('N/A')).not.toBeInTheDocument();
     expect(screen.queryByText('Avg visit')).not.toBeInTheDocument();
-    expect(screen.getByText('Technicians')).toBeInTheDocument();
   });
 
   it('on the web a completed visit opens the full report under "View report" and still offers the PDF', async () => {

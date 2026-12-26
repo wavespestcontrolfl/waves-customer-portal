@@ -61,7 +61,7 @@ it('a failed send says so and keeps the button; a network error says the same', 
 it('shows nothing when the payload has no emailResubscribe field', async () => {
   api.getNotificationPrefs.mockResolvedValue({ appPreferencesAvailable: true, pushEnabled: true });
   render(<ScheduleTab customer={customer} onRequestVisit={() => {}} />);
-  await screen.findByText('Connected to your Waves app.');
+  await screen.findByRole('button', { name: /^Visit reminders/ });
   expect(screen.queryByTestId('email-resubscribe')).not.toBeInTheDocument();
 });
 
