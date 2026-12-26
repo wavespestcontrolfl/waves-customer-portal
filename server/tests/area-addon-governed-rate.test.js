@@ -32,11 +32,11 @@ function fakeKnex(tables = {}, { columns = {} } = {}) {
 
 describe('the governed rate, one place', () => {
   test('each chemical add-on resolves its numeric rate by catalog key', () => {
-    expect(governed.governedRateFor(ARENA)).toEqual({ ratePer1000: 0.147, rateUnit: 'oz', productName: 'Arena 50 WDG' });
-    expect(governed.governedRateFor(ACEL)).toEqual({ ratePer1000: 0.184, rateUnit: 'fl_oz', productName: 'Acelepryn Insecticide' });
-    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.45, rateUnit: 'lb', productName: 'Snapshot 2.5TG' });
-    expect(governed.governedRateFor('area_addon_fire_ant_yard')).toEqual({ ratePer1000: 2, rateUnit: 'lb', productName: 'Topchoice Granular Insecticide' });
-    expect(governed.governedRateFor('area_addon_hardscape_weed')).toEqual({ ratePer1000: 16, rateUnit: 'fl_oz', productName: 'Roundup QuikPro SC' });
+    expect(governed.governedRateFor(ARENA)).toEqual({ ratePer1000: 0.2203, highest: 0.294, rateUnit: 'oz', productName: 'Arena 50 WDG' });
+    expect(governed.governedRateFor(ACEL)).toEqual({ ratePer1000: 0.184, highest: 0.184, rateUnit: 'fl_oz', productName: 'Acelepryn Insecticide' });
+    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.45, highest: 3.45, rateUnit: 'lb', productName: 'Snapshot 2.5TG' });
+    expect(governed.governedRateFor('area_addon_fire_ant_yard')).toEqual({ ratePer1000: 2, highest: 2, rateUnit: 'lb', productName: 'Topchoice Granular Insecticide' });
+    expect(governed.governedRateFor('area_addon_hardscape_weed')).toEqual({ ratePer1000: 16, highest: 16, rateUnit: 'fl_oz', productName: 'Roundup QuikPro SC' });
     expect(governed.governedRateFor(SWEEP)).toBeNull();
     expect(governed.isGoverned(ARENA)).toBe(true);
     expect(governed.isGoverned(SWEEP)).toBe(false);
@@ -48,7 +48,7 @@ describe('the governed rate, one place', () => {
   test('feedRate holds the rate back for the wrong grass or an unverified label, and says why; the product rides by ID', () => {
     const arena = active('p-arena', 'Arena 50 WDG', '2026-08-01');
     const acel = active('p-acel', 'Acelepryn Insecticide', '2026-08-01');
-    expect(governed.feedRate(ARENA, { grassType: 'st_augustine', resolution: arena })).toEqual({ ratePer1000: 0.147, rateUnit: 'oz', productName: 'Arena 50 WDG', productId: 'p-arena', productStatus: 'active', productNote: null, withheld: null });
+    expect(governed.feedRate(ARENA, { grassType: 'st_augustine', resolution: arena })).toEqual({ ratePer1000: 0.2203, rateUnit: 'oz', productName: 'Arena 50 WDG', productId: 'p-arena', productStatus: 'active', productNote: null, withheld: null });
     expect(governed.feedRate(ARENA, { grassType: 'bahia', resolution: arena }).withheld).toBe('The rate is for St. Augustine only and the grass on the estimate is not.');
     expect(governed.feedRate(ARENA, { grassType: null, resolution: arena }).withheld).toMatch(/St\. Augustine only/);
     expect(governed.feedRate(ACEL, { resolution: acel }).withheld).toBeNull();
@@ -137,7 +137,7 @@ describe('the schedule feed', () => {
     // Arena is verified; Acelepryn has no catalog row here, so nothing is selectable and its rate is held back (not the catalog default).
     expect(acel.governed).toMatchObject({ ratePer1000: 0.184, rateUnit: 'fl_oz', productName: 'Acelepryn Insecticide', productId: null, productStatus: 'unresolved', withheld: expect.stringContaining('no product can be chosen') });
     expect(sweep.governed).toBeUndefined();
-    expect(own.get('v-own')).toEqual({ key: ARENA, governed: { ratePer1000: 0.147, rateUnit: 'oz', productName: 'Arena 50 WDG', productId: 'p-arena', productStatus: 'active', productNote: null, withheld: null } });
+    expect(own.get('v-own')).toEqual({ key: ARENA, governed: { ratePer1000: 0.2203, rateUnit: 'oz', productName: 'Arena 50 WDG', productId: 'p-arena', productStatus: 'active', productNote: null, withheld: null } });
     expect(own.has(VISIT)).toBe(false);
   });
 
@@ -421,12 +421,12 @@ describe('a row tagged to a chemical add-on must carry its application actuals',
 });
 
 describe('a row recorded above the governed rate is flagged, never blocked', () => {
-  const row = (over) => ({ product_id: 'p', product_name: 'Arena 50 WDG', application_rate: 0.29, rate_unit: 'oz', area_addon_key: ARENA, ...over });
+  const row = (over) => ({ product_id: 'p', product_name: 'Arena 50 WDG', application_rate: 0.35, rate_unit: 'oz', area_addon_key: ARENA, ...over });
 
-  test('the catalog default rate (Arena 0.29 oz) and the catalog ceiling (Acelepryn 0.37 fl oz) are above the governed rates', () => {
+  test('more than the high rate of Arena and the catalog ceiling (Acelepryn 0.37 fl oz) are above the governed rates', () => {
     expect(governed.rateFindings([row({})])).toEqual([expect.objectContaining({
-      code: 'application_limit_exceeded', limitType: 'area_addon_governed_rate', current: 0.29, max: 0.147, productName: 'Arena 50 WDG',
-      message: 'Recorded. The office will review: Arena 50 WDG was recorded at 0.29 oz per 1,000 sq ft, above the governed add-on rate of 0.147.',
+      code: 'application_limit_exceeded', limitType: 'area_addon_governed_rate', current: 0.35, max: 0.294, productName: 'Arena 50 WDG',
+      message: 'Recorded. The office will review: Arena 50 WDG was recorded at 0.35 oz per 1,000 sq ft, above the governed add-on rate of 0.294.',
     })]);
     // The catalog's label range for Acelepryn tops out at 0.37 fl oz: still above the governed 0.184.
     expect(governed.rateFindings([row({ product_name: 'Acelepryn Insecticide', application_rate: 0.37, rate_unit: 'fl oz', area_addon_key: ACEL })])).toHaveLength(1);
@@ -440,22 +440,22 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
   test('a blank, zero or negative rate on the governed product is a finding, never a silent pass', () => {
     for (const rate of [null, undefined, '', 0, '0', -0.2]) {
       expect(governed.rateFindings([row({ application_rate: rate })])).toEqual([expect.objectContaining({
-        code: 'application_limit_exceeded', limitType: 'area_addon_rate_unchecked', reason: 'rate_missing', productName: 'Arena 50 WDG', max: '0.147 oz',
-        message: 'Recorded. The office will review: Arena 50 WDG was recorded for an add-on with no application rate, so it could not be held to the governed rate of 0.147 oz.',
+        code: 'application_limit_exceeded', limitType: 'area_addon_rate_unchecked', reason: 'rate_missing', productName: 'Arena 50 WDG', max: '0.294 oz',
+        message: 'Recorded. The office will review: Arena 50 WDG was recorded for an add-on with no application rate, so it could not be held to the governed rate of 0.294 oz.',
       })]);
     }
   });
 
   test('a rate in a convertible unit is compared in the governed unit (lb to oz, g to oz, gal to fl oz, per acre)', () => {
-    // Arena is governed in oz: 0.01 lb = 0.16 oz is over 0.147; 0.009 lb = 0.144 oz is under.
-    expect(governed.rateFindings([row({ application_rate: 0.01, rate_unit: 'lb' })])).toEqual([expect.objectContaining({
-      limitType: 'area_addon_governed_rate', current: 0.16, max: 0.147,
-      message: 'Recorded. The office will review: Arena 50 WDG was recorded at 0.01 lb per 1,000 sq ft (0.16 oz per 1,000 sq ft), above the governed add-on rate of 0.147.',
+    // Arena is governed in oz: 0.02 lb = 0.32 oz is over 0.294; 0.018 lb = 0.288 oz is under.
+    expect(governed.rateFindings([row({ application_rate: 0.02, rate_unit: 'lb' })])).toEqual([expect.objectContaining({
+      limitType: 'area_addon_governed_rate', current: 0.32, max: 0.294,
+      message: 'Recorded. The office will review: Arena 50 WDG was recorded at 0.02 lb per 1,000 sq ft (0.32 oz per 1,000 sq ft), above the governed add-on rate of 0.294.',
     })]);
-    expect(governed.rateFindings([row({ application_rate: 0.009, rate_unit: 'lb' })])).toEqual([]);
-    // 5 g = 0.1764 oz is over; 4 g = 0.1411 oz is under.
-    expect(governed.rateFindings([row({ application_rate: 5, rate_unit: 'g' })])).toHaveLength(1);
-    expect(governed.rateFindings([row({ application_rate: 4, rate_unit: 'g' })])).toEqual([]);
+    expect(governed.rateFindings([row({ application_rate: 0.018, rate_unit: 'lb' })])).toEqual([]);
+    // 8.5 g = 0.2998 oz is over; the slider's low, medium and high (6.2, 7.3 and 8.3 g) are not.
+    expect(governed.rateFindings([row({ application_rate: 8.5, rate_unit: 'g' })])).toHaveLength(1);
+    expect(governed.rateFindings([6.2, 7.3, 8.3].map((grams) => row({ application_rate: grams, rate_unit: 'g' })))).toEqual([]);
     // Acelepryn is governed in fl oz: 0.002 gal = 0.256 fl oz is over; 0.001 gal = 0.128 fl oz is under.
     const acel = { product_name: 'Acelepryn Insecticide', area_addon_key: ACEL };
     expect(governed.rateFindings([row({ ...acel, application_rate: 0.002, rate_unit: 'gal' })])).toEqual([expect.objectContaining({ limitType: 'area_addon_governed_rate' })]);
@@ -520,7 +520,7 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
     const advisory = { advisory: true, blocks: [{ code: 'application_limit_exceeded', message: 'earlier', productId: 'q' }] };
     const out = await governed.flagRatesAboveGoverned({ svc: { id: VISIT }, record: { id: 'r' }, database: db, advisory, notify });
     expect(out.advisory).toBe(true);
-    expect(out.blocks.map((b) => b.message)).toEqual(['earlier', expect.stringContaining('above the governed add-on rate of 0.147')]);
+    expect(out.blocks.map((b) => b.message)).toEqual(['earlier', expect.stringContaining('above the governed add-on rate of 0.294')]);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify.mock.calls[0][0].findings).toHaveLength(1);
 

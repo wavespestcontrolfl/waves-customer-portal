@@ -102,6 +102,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -861,7 +862,9 @@ const guideRowFields = (planned, guided, added = false) => ({
   ...(added && planned ? { protocolNote: protocolNoteOf(planned) } : {}),
 });
 
-function productRow(product, { planned = null, added = false, weedGroup = false, guided, spotRules = false }) {
+function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId }) {
+  // At the rate this visit's mix sheet was slid to.
+  const planned = atVisitRate(plan, visitId, product.id);
   const rawMethod = startMethodFor(product, planned?.applicationMethod || defaultApplicationMethodForLine(product, 'lawn'));
   // Held the way the server reads it, so the requirements table finds it.
   const method = normalizeApplicationMethod(rawMethod) || rawMethod;
@@ -872,6 +875,7 @@ function productRow(product, { planned = null, added = false, weedGroup = false,
   return {
     product,
     productId: product.id,
+    visitId,
     name: product.name,
     added,
     planned: !!planned,
@@ -992,7 +996,8 @@ function figuringRate(row) {
   // none falls back to the catalog's. A unit the row cannot express still figures nothing.
   const program = (row.spotRule || row.sodSwap) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
   const source = program || resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
-  const rate = Number(source?.rate);
+  // The rate it was mixed at on this visit comes before the catalog's, for a product the plan does not have too.
+  const rate = visitRateIn(row.visitId, row.productId, source?.rateUnit) || Number(source?.rate);
   const rateUnit = String(source?.rateUnit || '').trim();
   if (!(rate > 0) || !rateUnit || isPerBasisUnit(rateUnit) || isMlUnit(rateUnit)) return null;
   // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;
@@ -1141,7 +1146,7 @@ function rowsForPlanned(items, ctx, catalog) {
   return items.map((item) => ({
     ...productRow(
       byId.get(String(item.productId).toLowerCase()) || { id: item.productId, name: item.name || 'Planned product' },
-      { planned: item, spotRules: !!ctx.spotRules },
+      { planned: item, spotRules: !!ctx.spotRules, visitId: ctx.visit?.id },
     ),
     sodSwap: item.sodSwap || null,
   }));
@@ -1158,6 +1163,7 @@ function withVoiceAmountFlags(row, patch) {
 function useProductRows(ctx, catalog, initialDraft = null) {
   const initialProductEdits = initialDraft?.productEdits || null;
   const spotRules = !!ctx.spotRules;
+  const visitId = ctx.visit?.id;
   // The products the technician added, removed or changed himself this session (a later re-read of the holds leaves his choice alone).
   const touched = useRef(new Set());
   const baselineIds = useRef([]);
@@ -1167,7 +1173,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     return applyLawnProductDraft(base, initialProductEdits, {
       catalog,
       // A weed mix row needs its plan item again: the program rate and the water it goes down in work out the ounces.
-      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules }), troubleSource: saved.troubleSource || null }),
+      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules, visitId }), troubleSource: saved.troubleSource || null }),
       touchedSet: touched.current,
     });
   });
@@ -1199,9 +1205,9 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     touched.current.add(String(product.id).toLowerCase());
     // GATE_LAWN_TROUBLE_AREAS: how the row was opened (a guide card or a tech tap) and the place the opening tap named.
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : joinMix(prev, {
-      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}), ...sprayed,
+      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules, visitId }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}), ...sprayed,
     })));
-  }, [spotRules]);
+  }, [spotRules, visitId]);
   const removeRow = useCallback((productId) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.filter((row) => row.productId !== productId));
@@ -2369,7 +2375,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
   const { updateRow, addProduct } = products;
   const { lines, takeOff } = useProductLines({ ctx, catalog, rows, products });
   const notesOf = (row) => rowNotes(row, { ctx, newSod, weedMix, gov, rows });
-  const waitingWeed = waitingWeedEntry({ newSod, addOns: ctx.addOns, weedMix, areas, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, rows });
+  const waitingWeed = waitingWeedEntry({ visitId: ctx.visit?.id, newSod, addOns: ctx.addOns, weedMix, areas, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, rows });
   const line = { ctx, areas, lawnSqft, chinch, chinchTap, gov, locked, notesOf, updateRow };
   return (
     <section className="tech-visit-choice-section">
@@ -2460,14 +2466,14 @@ function useProductLines({ ctx, catalog, rows, products }) {
 
 // The weed mix before it is on the visit: its gallons stand on the sheet, and the first tap adds it. Null when there is a choice to make
 // or a hold to read first (photos not confirmed, new sod, places that take different mixes): the month's list asks that (WeedSpotsEntry).
-function waitingWeedEntry({ newSod, addOns, weedMix, areas, guideCards, guideChecks, gov, catalog, rows }) {
+function waitingWeedEntry({ visitId, newSod, addOns, weedMix, areas, guideCards, guideChecks, gov, catalog, rows }) {
   const on = new Set(rows.map((row) => String(row.productId).toLowerCase()));
   const { showWeed, weedEntry, weedPlaces } = addOnsView({ addOns, weedMix, chinch: null, guideCards, guideChecks, gov, catalog, areas, on });
   const items = weedEntry || [];
   const oneMix = !areas || !weedMix?.byPlace || (weedPlaces?.length === areas.places.length && weedPlaces.every((place) => mixKeyOf(place.items) === mixKeyOf(items)));
   const ready = showWeed && items.length > 0 && oneMix && !gov.locked && !mixOn(items, on) && !items.some((item) => sodLineOf(newSod, item.productId));
   if (!ready) return null;
-  return { items, rows: items.map((item) => ({ ...productRow(item.product, { added: true, planned: item, weedGroup: mixKeyOf(items), spotRules: true }), sprayedGallons: '' })) };
+  return { items, rows: items.map((item) => ({ ...productRow(item.product, { added: true, planned: item, weedGroup: mixKeyOf(items), spotRules: true, visitId }), sprayedGallons: '' })) };
 }
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

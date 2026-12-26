@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { byWater, dialFor, firstUse, fits, groupProducts, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
+import { acreMix, byWater, dialFor, firstUse, fits, groupProducts, mixOf, noDial, rateLimits, sizeOf, usesOf } from "./mixUses";
 
 const use = (site, serviceLines, more) => ({ site, serviceLines, basis: "per_gallon", unit: "fl oz", defaultRate: 1, ...more });
 const lawn = use("lawn", ["lawn"]);
@@ -70,7 +70,7 @@ it("says the label's limits, and when a rate is outside them", () => {
   expect(rateLimits(range, 3.1).error).toBe("Above the label");
   expect(rateLimits(range, 0.5).error).toBe("Below the label");
   expect(rateLimits(range, 0).error).toBe(false);
-  expect(rateLimits({ rateMin: 2, rateMax: 2 }, 2).help).toBe("Label 2");
+  expect(rateLimits({ rateMin: 2, rateMax: 2 }, 2).help).toBe(false);
   expect(rateLimits({ rateMin: 0, rateMax: 0 }, 5)).toEqual({});
 });
 
@@ -82,4 +82,17 @@ it("reads the dial within 3 percent of a rate on the chart, and says why there i
   expect(noDial({ noNumber: { reason: "By hand" }, weighTestOnly: { reason: "Weigh" } })).toBe("By hand");
   expect(noDial({ weighTestOnly: { reason: "Weigh" } })).toBe("Weigh");
   expect(noDial(undefined)).toBeUndefined();
+});
+
+it("keeps a per-acre product inside its label for the area covered", () => {
+  const mites = { defaultRate: 1.18294, perAcre: { min: 236.588, max: 473.176 } };
+  expect(acreMix(mites, "4", "")).toEqual({});
+  expect(acreMix(mites, "4", "600").formatted).toBe("4.73 mL");
+  expect(acreMix(mites, "4", "2000").formatted).toBe("10.86 mL"); // 8 fl oz per acre
+  expect(acreMix(mites, "4", "300")).toEqual({ formatted: "3.26 mL", limit: "Most the label allows per acre" }); // 16 fl oz
+});
+
+it("gives a label's milliliters as they are", () => {
+  const grubs = { basis: "per_1000", unit: "mL", carrierGalPer1000: 2, defaultRate: 10.2 };
+  expect(mixOf({ product: {}, use: grubs, rate: "10.2", carrier: "2", sizes: { gallons: "4" } })).toEqual({ formatted: "20.4 mL", coverageSqft: 2000 });
 });

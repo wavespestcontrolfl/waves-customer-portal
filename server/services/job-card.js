@@ -74,7 +74,7 @@ const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normal
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
-const { loadLawnGrass } = require('./job-card-lawn-grass');
+const { loadLawnGrass, visitGrassProfile } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
@@ -1645,7 +1645,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
-      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, lawnSqft: gate.propertyLawnSqft }, dbh),
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceId: facts.serviceId, lawnSqft: gate.propertyLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -2210,7 +2210,7 @@ function mergeProductLines(lines) {
  * The label text of an area add-on for the card (protocols.json area_addon
  * `labelFacts`) and what the estimate sold (`scope`, the booked
  * area_addon_scope). The rate always shows, with the reason beside it as a warning while the spray check holds, the catalog
- * label is unverified, or a rate bound to one grass (the Arena 2(ee) rate) has
+ * label is unverified, or a rate bound to one grass (the Arena rate) has
  * no matching grass on the visit (owner 2026-11-26: warned, never blocked).
  * Area basis, limit and safety stay. `sold` and
  * `grass` are the "Sold: up to 2,000 sq ft of bed" and "Grass on the estimate:
@@ -2224,7 +2224,7 @@ function soldLine(governed, scope) {
 }
 
 const GRASS_NAMES = { st_augustine: 'St. Augustine' };
-// The grass restriction on a governed rate (the Arena 2(ee) rate is St. Augustine only), or null when it holds or the line has none.
+// The grass restriction on a governed rate (the Arena rate is St. Augustine only), or null when it holds or the line has none.
 // One text for the card and the tank search (owner 2026-11-26: a warning, never a block).
 function governedGrassWarning(governed, scope) {
   const required = governed?.requiresGrass;
@@ -2302,7 +2302,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       role: line.role || 'base',
       conditional: line.selected === false,
       // The primary lawn plan's "if needed" line (takes a Use tick) and the bermuda removal step (its lines tick together).
-      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix,
+      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix, visitAddOn: line.visitAddOn,
       ...(line.bermudaStep ? { bermudaStep: true } : {}),
       line: [line.substitutedFor ? `Substitute for ${line.substitutedFor}` : null, line.source ? `${line.source}: ${describeLine(line.raw)}` : describeLine(line.raw), ...line.extraLines.map(describeLine)].map((r) => clean(r, 120)).filter(Boolean).join(' · '),
       verdict: verdict.verdict,
@@ -2694,7 +2694,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     notes: facts.notes,
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
-    products: cards,
+    products: require('../config/grass-notes').withGrassNotes(cards, lawnGrass),
     ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
@@ -2764,6 +2764,14 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   const minCarrier = strobeHandheldMinCarrier(product, plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000);
   const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
   return { planned, plannedRate, rowCarrier, minCarrier };
+}
+
+// A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
+async function withGrassHold(card, { onLawn, visit, dbh }) {
+  const { lawnHold } = require('../config/grass-notes');
+  if (!onLawn || !lawnHold(card.name)) return card;
+  const reason = lawnHold(card.name, await visitGrassProfile(visit, dbh));
+  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
 }
 
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
@@ -2837,7 +2845,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // The booked area add-ons' rates ride under their service names even when the lawn plan is the amount's source (owner 2026-11-26).
   const governedRows = addonLine?.governedRows || [];
   const plan = protocolLine && !lawnPlan?.error ? null : lawnPlan;
-  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.147 oz, not the catalog's 0.29 oz).
+  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.2203 oz, not the catalog's 0.29 oz).
   const ratePer1000 = plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000;
   const rateUnit = plannedRate?.rateUnit || product.rate_unit;
   // Pest / tree products whose label rate is per gallon of finished spray
@@ -2936,7 +2944,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   }[doseMode]();
   const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
-  return {
+  return withGrassHold({
     productId: product.id,
     name: product.name,
     // The known per-1,000 sq ft rate shows unless a protocol requires a direct dose (e.g. Merit 2F plant-size soil drench, where a catalog turf area rate is a different use).
@@ -2960,7 +2968,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     // from the answer, not its own list snapshot (Codex #4134 r1 P2).
     rig: pickedRig,
     order: packSizes ? orderFor(product, packSizes[product.id], null, { includePricing }) : null,
-  };
+  }, { onLawn: primaryIsLawn, visit: { serviceId, customerId: svc.customer_id }, dbh });
 }
 
 // The spray volume (gal per 1,000 sq ft) a card's own label rate is stated over, or null when the band is not the card's.

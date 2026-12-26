@@ -114,6 +114,8 @@ import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import MixSheet from "../../components/protocols/MixSheet";
+import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
@@ -7498,7 +7500,10 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
   const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
-  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  // Roach, flea and bed bug visits are pest work.
+  const mixLine = ["lawn", "tree_shrub", "mosquito", "termite", "rodent"].includes(card.serviceLine) ? card.serviceLine : "pest";
+  const actionButton = (label, sheet) => <button key={sheet} type="button" onClick={() => setOpenSheet(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>;
+  const tankButton = <>{!card.hideTank && actionButton("Tank", "tank")}{actionButton("Other products", "mix")}{["lawn", "tree_shrub", "pest"].includes(mixLine) && actionButton("Diagnose", "photo")}</>;
   const productCard = (p, Frame = JobCardCollapsible) => (
     <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
@@ -7535,8 +7540,12 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
+      <VisitRatesContext.Provider value={card.serviceId}>
+      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={products.map((p) => p.id)} lines={[mixLine]} onClose={closeSheet} />}
+      {openSheet === "photo" && <VisitDiagnose card={card} colors={D} onOther={() => setOpenSheet("mix")} onClose={closeSheet} />}
+      </VisitRatesContext.Provider>
       {openSheet === "tank" && (
         <StopSheet title="Tank" onClose={closeSheet} D={D}>
           <JobCardMixSection card={card} lawn={lawn} D={D} />
@@ -24953,7 +24962,7 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
   speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
@@ -24982,8 +24991,8 @@ const PRODUCT_DESCRIPTIONS = {
   "medallion sc":
     "fungicide for large patch — different mode of action (FRAC 12)",
   medallion: "fungicide for large patch — different mode of action (FRAC 12)",
-  "torque sc": "fungicide for fall disease prevention (FRAC 3)",
-  torque: "fungicide for fall disease prevention (FRAC 3)",
+  "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
+  armada: "fungicide for fall disease prevention (FRAC 3+11)",
   velista: "fungicide for large patch rescue — SDHI mode of action (FRAC 7)",
   "sedgehammer plus": "kills nutsedge without damaging turf",
   sedgehammer: "kills nutsedge without damaging turf",
