@@ -1906,7 +1906,7 @@ function ComposeTab({ showToast, onPublished }) {
       showToast(
         `Published: ${successes} success, ${skipped} skipped, ${failed} failed`,
       );
-      if (successes) setKept(customContent);
+      if (successes && !failed) setKept(customContent);
       onPublished();
     } catch (e) {
       showToast(`Publish failed: ${e.message}`);

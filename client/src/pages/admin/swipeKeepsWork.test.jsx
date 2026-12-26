@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminPriceChangePage from "./AdminPriceChangePage";
 import BlogPage from "./BlogPage";
+import SettingsPage from "./SettingsPage";
 import SocialMediaPage from "./SocialMediaPage";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
 
@@ -77,9 +78,15 @@ it("Social keeps a written post until it is published, and again when publishing
   await screen.findByText(/^Publish failed/);
   await swipe();
   expect(screen.getByDisplayValue("Written for you")).toBeInTheDocument();
+  // One site took it and one did not: the words for the second are still only here.
+  answers["POST /social-media/publish"] = [200, { platforms: [{ platform: "facebook", success: true }, { platform: "instagram", error: "Down" }] }];
+  publish();
+  await screen.findByText(/1 failed$/);
+  await swipe();
+  expect(screen.getByDisplayValue("Written for you")).toBeInTheDocument();
   answers["POST /social-media/publish"] = [200, { platforms: [{ platform: "facebook", success: true }] }];
   publish();
-  await screen.findByText(/^Published: 1/);
+  await screen.findByText(/^Published: 1.* 0 failed$/);
   await swipe();
   expect(screen.queryByDisplayValue("Written for you")).toBeNull();
 });
@@ -112,4 +119,19 @@ it("home office figures hold the page until they are saved", async () => {
   await screen.findByText(/^Saved\./);
   await swipe();
   expect(open("Next")).toBeInTheDocument();
+});
+
+it("a half-filled cost card holds Settings, beside operating costs that ask for themselves", async () => {
+  answers["GET /auth/me"] = [200, { id: "a1", name: "Synthetic operator", role: "admin" }];
+  answers["GET /revenue/settings"] = [200, { settings: {} }];
+  answers["GET /cost-cards"] = [200, { enabled: true, today: "2026-12-26", technicians: [], vehicles: [{ id: "v1", name: "Sample Truck", status: "active", cards: [] }] }];
+  answers["GET /cost-cards/rates"] = [200, { date: "2026-12-26", technicians: [], vehicles: [] }];
+  render(<MemoryRouter initialEntries={["/admin/settings?tab=operating-costs"]}><SettingsPage /></MemoryRouter>);
+  const loss = await screen.findByLabelText("Loss of value per year");
+  type(loss, "6000");
+  await swipe();
+  expect(loss).toBeInTheDocument();
+  type(loss, "");
+  await swipe();
+  expect(loss).not.toBeInTheDocument();
 });

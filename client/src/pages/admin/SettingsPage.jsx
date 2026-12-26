@@ -1117,7 +1117,7 @@ function OperatingCostsSettingsTab() {
   const enteredAt = row.overhead_entered_at ? formatETDate(row.overhead_entered_at) : null;
 
   return (
-    <div data-swipe-free className="space-y-5">
+    <div className="space-y-5">
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
@@ -1133,7 +1133,7 @@ function OperatingCostsSettingsTab() {
         )}
       </Card>
 
-      <Card>
+      <Card data-swipe-free>
         <CardBody className="divide-y divide-zinc-200">
           {OVH_FIELDS_UI.map((f) => (
             <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">
@@ -1163,7 +1163,7 @@ function OperatingCostsSettingsTab() {
           </div>
         </CardBody>
       </Card>
-      <Card>
+      <Card data-swipe-free>
         <CardHeader>
           <CardTitle>Your own office time</CardTitle>
         </CardHeader>
