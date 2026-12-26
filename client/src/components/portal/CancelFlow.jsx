@@ -41,14 +41,6 @@ const REASONS = [
   { code: 'no_longer_needed', label: 'Not needed' },
   { code: 'other', label: 'Other' },
 ];
-// Scheduler-canonical values (Codex r1 P1): the accept endpoint 409s
-// `preferences_invalid` on anything outside these exact values.
-const DAY_OPTIONS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-  .map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
-const TIME_OPTIONS = [
-  { value: 'morning', label: 'Morning' },
-  { value: 'afternoon', label: 'Afternoon' },
-];
 const HOLD_MAX_DAYS_DEFAULT = 180;
 
 export function reasonLabel(code) {
@@ -67,9 +59,7 @@ export function acceptLabel(action, familyLabel) {
     case 'away_mode': return 'Switch to exterior-only while I\'m away';
     case 'hold': return `Hold ${family} until I'm back`;
     case 'away_pairing': return 'Away Mode on pest, hold on lawn';
-    case 'set_preferences': return 'Update my service days';
     case 'transfer_request': return 'Transfer WaveGuard to my new home';
-    case 'configure_services': return 'Keep the services I still want';
     case 'cadence_or_pause': return 'Ask the office about a pause or schedule change';
     default: return null;
   }
@@ -106,8 +96,6 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   const [cardExpanded, setCardExpanded] = useState(false);
   const [declinedViaCard, setDeclinedViaCard] = useState(false);
   const [resumeDate, setResumeDate] = useState('');
-  const [preferredDay, setPreferredDay] = useState('');
-  const [preferredTime, setPreferredTime] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [outcome, setOutcome] = useState(null);
   // H0 fallback state (gate off).
@@ -200,19 +188,9 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
       showCustomerAlert('Enter the address you are moving to so we can transfer your plan.');
       return;
     }
-    if (action?.type === 'set_preferences' && !preferredDay && !preferredTime) {
-      showCustomerAlert('Pick the day or time window that works better.');
-      return;
-    }
     let params;
     if (needsDate) params = { resumeDate };
     else if (action?.type === 'transfer_request') params = { newAddress: newAddress.trim() };
-    else if (action?.type === 'set_preferences') {
-      params = {
-        ...(preferredDay ? { preferredDay } : {}),
-        ...(preferredTime ? { preferredTime } : {}),
-      };
-    }
     setBusy(true);
     try {
       const res = await api.cancelResolutionAccept({
@@ -304,7 +282,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     impactSeqRef.current += 1; setStage('entry');
     setExcluded([]); setReason(''); setDetails(''); setNewAddress('');
     setSafetyComplaint(false); setPreview(null); setCardExpanded(false);
-    setDeclinedViaCard(false); setResumeDate(''); setPreferredDay(''); setPreferredTime(''); setReceipt(null);
+    setDeclinedViaCard(false); setResumeDate(''); setReceipt(null);
   };
 
   // ---- shared bits -------------------------------------------------------
@@ -557,24 +535,6 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
                 New address
                 <input type="text" value={newAddress} onChange={(e) => setNewAddress(e.target.value)} autoComplete="street-address" className="waves-focus-ring" style={{ ...field, marginTop: 6 }} />
               </label>
-            )}
-            {action.type === 'set_preferences' && (
-              <div style={{ display: 'flex', gap: 8, flexDirection: compact ? 'column' : 'row' }}>
-                <label style={{ display: 'block', marginTop: 10, fontSize: 14, color: B.grayDark, flex: '1 1 0' }}>
-                  Preferred day
-                  <select value={preferredDay} onChange={(e) => setPreferredDay(e.target.value)} className="waves-focus-ring" style={{ ...field, marginTop: 6 }}>
-                    <option value="">No preference</option>
-                    {DAY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-                <label style={{ display: 'block', marginTop: 10, fontSize: 14, color: B.grayDark, flex: '1 1 0' }}>
-                  Preferred time
-                  <select value={preferredTime} onChange={(e) => setPreferredTime(e.target.value)} className="waves-focus-ring" style={{ ...field, marginTop: 6 }}>
-                    <option value="">No preference</option>
-                    {TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-              </div>
             )}
             <div style={pairRow}>
               {label

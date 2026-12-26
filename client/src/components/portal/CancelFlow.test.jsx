@@ -309,36 +309,6 @@ describe('Screen 2 — reason and resolution', () => {
     expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({ reasonCode: 'price', resolutionTemplateId: 'price_offer', resolutionOutcome: 'declined' }));
   });
 
-  it('set_preferences card sends preferredDay/preferredTime as params', async () => {
-    renderFlow();
-    await openReview();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Service' }));
-    api.cancelResolutionPreview.mockResolvedValue({
-      kind: 'card', reasonCode: 'service_experience', scope: [], impact: impact(),
-      card: { templateId: 'sched_prefs', headline: 'Pick days that work', body: 'Tell us what works.', action: { type: 'set_preferences' } },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Show me' }));
-    // Selects carry the scheduler's canonical values, never free text.
-    const daySelect = await screen.findByLabelText('Preferred day');
-    expect(daySelect.tagName).toBe('SELECT');
-    expect(Array.from(daySelect.options).map((o) => o.value)).toEqual(['', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
-    const timeSelect = screen.getByLabelText('Preferred time');
-    expect(timeSelect.tagName).toBe('SELECT');
-    expect(Array.from(timeSelect.options).map((o) => o.value)).toEqual(['', 'morning', 'afternoon']);
-    expect(screen.getByRole('option', { name: 'Afternoon' })).toBeInTheDocument();
-    fireEvent.change(daySelect, { target: { value: 'friday' } });
-    fireEvent.change(timeSelect, { target: { value: 'afternoon' } });
-    api.cancelResolutionAccept.mockResolvedValue({ ok: true, receipt: { reference: 'CR-3', actionType: 'set_preferences', summary: 'Preferences updated.', effects: [], confirmationChannels: [] } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update my service days' }));
-    await screen.findByRole('heading', { name: 'All set' });
-    expect(api.cancelResolutionAccept).toHaveBeenCalledWith({
-      reasonCode: 'service_experience', families: [], templateId: 'sched_prefs',
-      params: { preferredDay: 'friday', preferredTime: 'afternoon' },
-    });
-  });
-
   it('renders the re-service link when the receipt carries reserviceUrl', async () => {
     renderFlow();
     await openReview();
