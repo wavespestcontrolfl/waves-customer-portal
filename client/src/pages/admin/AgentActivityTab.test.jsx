@@ -71,10 +71,10 @@ afterEach(() => {
 });
 
 describe("AgentActivityTab", () => {
-  it("explains itself while the gate is off", async () => {
+  it("says turned off while the gate is off", async () => {
     adminFetch.mockResolvedValue({ available: false, items: [], agents: [], summary: { total: 0 } });
     renderTab();
-    expect(await screen.findByText(/not enabled on this deployment/)).toBeInTheDocument();
+    expect(await screen.findByText("Turned off")).toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/activity?hours=24");
   });
 

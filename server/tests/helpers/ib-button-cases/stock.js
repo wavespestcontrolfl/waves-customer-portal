@@ -4,7 +4,7 @@ const { STOCK_SKU_PREFIX, removeStockRows, uuid } = require('../ib-workflow-fixt
 
 const product = async (cast, h) => {
   const id = uuid();
-  const row = { id, name: `Synthetic Concentrate ${id.slice(0, 6)}`, category: 'insecticide', sku: `${STOCK_SKU_PREFIX}${id.slice(0, 8)}`, formulation: 'G', inventory_unit: 'lb', inventory_on_hand: 10, best_vendor: 'Synthetic supplier', active: true };
+  const row = { id, name: `Synthetic Zorvex Concentrate ${id.slice(0, 6)}`, category: 'insecticide', sku: `${STOCK_SKU_PREFIX}${id.slice(0, 8)}`, formulation: 'G', inventory_unit: 'lb', inventory_on_hand: 10, best_vendor: 'Synthetic supplier', active: true };
   await h.db('products_catalog').insert(row);
   cast.productIds.push(id);
   cast.onRetire((db, failed) => removeStockRows(db, [id], failed));

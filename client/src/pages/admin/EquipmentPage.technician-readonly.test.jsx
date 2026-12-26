@@ -91,7 +91,7 @@ describe('equipment tank mixes', () => {
 describe('equipment maintenance', () => {
   it('shows a read-only fleet: no Dismiss, Record Maintenance or Log Mileage', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage readOnly /></MemoryRouter>);
-    await screen.findByText(/1 Active Alert/);
+    await screen.findByText('1 needs work');
     expect(screen.getByText('Synthetic alert')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByText(VEHICLE.name));
@@ -104,7 +104,7 @@ describe('equipment maintenance', () => {
 
   it('keeps Dismiss, Record Maintenance and Log Mileage for an admin', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
-    await screen.findByText(/1 Active Alert/);
+    await screen.findByText('1 needs work');
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     fireEvent.click(await screen.findByText(VEHICLE.name));
     expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
@@ -113,11 +113,11 @@ describe('equipment maintenance', () => {
 
   it('passes readOnly down from the page for a technician', async () => {
     mountPage('tab=maintenance', 'technician');
-    await screen.findByText(/1 Active Alert/);
+    await screen.findByText('1 needs work');
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
     cleanup();
     mountPage('tab=maintenance', 'admin');
-    await screen.findByText(/1 Active Alert/);
+    await screen.findByText('1 needs work');
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 });
@@ -143,7 +143,7 @@ describe('equipment calibrations', () => {
 describe('equipment direct sections and hidden views', () => {
   it('shows Assets, Maintenance, and Calibrations directly with no secondary group row and preserves aliases', async () => {
     mountPage('tab=fleet', 'admin');
-    await screen.findByText(/1 Active Alert/);
+    await screen.findByText('1 needs work');
     const nav = screen.getByRole('navigation', { name: 'Equipment section' });
     const buttons = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent.trim());
     expect(buttons).toEqual(['Assets', 'Maintenance', 'Calibrations']);

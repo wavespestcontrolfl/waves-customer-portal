@@ -1,7 +1,5 @@
 const mockSendRetryNotice = jest.fn();
 const mockWithCustomerCommsLock = jest.fn(async (database, _customerId, fn) => fn(database));
-const mockIsEnabled = jest.fn(() => false);
-const mockEnroll = jest.fn();
 
 // The dispute-hold read is not what this suite exercises (its db is a queue of
 // canned chains): no active hold. The hold behavior has its own suites.
@@ -20,10 +18,6 @@ jest.mock('../services/payment-lifecycle-email', () => ({
 }));
 jest.mock('../utils/customer-comms-lock', () => ({
   withCustomerCommsLock: (...args) => mockWithCustomerCommsLock(...args),
-}));
-jest.mock('../config/feature-gates', () => ({ isEnabled: (...args) => mockIsEnabled(...args) }));
-jest.mock('../services/automation-enroll', () => ({
-  enrollSequenceFromEvent: (...args) => mockEnroll(...args),
 }));
 jest.mock('../config/twilio-numbers', () => ({ getOutboundNumber: () => '+19415550000' }));
 jest.mock('../services/retry-collectibility', () => ({
@@ -79,7 +73,6 @@ const replayMeta = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockIsEnabled.mockReturnValue(false);
 });
 
 test.each(['2026-09-30T01:00:00Z', new Date('2026-09-30T01:00:00Z'), '2026-09-29'])(
@@ -121,22 +114,24 @@ test('queue insertion and descriptor clearing share the customer comms lock and 
   ]);
 });
 
-test('fresh automation coverage settles the queue without enrollment or branded provider delivery', async () => {
+test.each([
+  ['the retired automation', { automation_enrollments: [query({ first: { id: 'enroll-1' } })] }],
+  ['an earlier retry notice', { automation_enrollments: [query()], email_messages: [query({ first: { id: 'msg-1' } })] }],
+])('a customer told in the last 14 days by %s gets no second email', async (_label, sent) => {
   wire({
     payments: [query({ first: payment })],
     customers: [query({ first: { id: 'cust-1' } })],
     notification_prefs: [query({ first: { payment_issue_channels: ['email'] } })],
-    automation_enrollments: [query({ first: { id: 'enroll-1' } })],
+    ...sent,
   });
 
   await expect(BillingRetryEmail.replayPaymentRetryNotice(replayMeta)).resolves.toMatchObject({
-    sent: true, code: 'AUTOMATION_COVERED', deliveryOutcome: 'accepted',
+    sent: true, code: 'ALREADY_NOTIFIED', deliveryOutcome: 'accepted',
   });
-  expect(mockEnroll).not.toHaveBeenCalled();
   expect(mockSendRetryNotice).not.toHaveBeenCalled();
 });
 
-test('an automation coverage read failure holds the decision before enrollment or provider delivery', async () => {
+test('a failed read of recent notices holds the decision before provider delivery', async () => {
   wire({
     payments: [query({ first: payment })],
     customers: [query({ first: { id: 'cust-1' } })],
@@ -145,9 +140,8 @@ test('an automation coverage read failure holds the decision before enrollment o
   });
 
   await expect(BillingRetryEmail.replayPaymentRetryNotice(replayMeta)).resolves.toMatchObject({
-    sent: false, retryable: true, code: 'AUTOMATION_COVERAGE_UNAVAILABLE', deliveryOutcome: 'not_sent',
+    sent: false, retryable: true, code: 'RECENT_NOTICE_UNAVAILABLE', deliveryOutcome: 'not_sent',
   });
-  expect(mockEnroll).not.toHaveBeenCalled();
   expect(mockSendRetryNotice).not.toHaveBeenCalled();
 });
 
@@ -159,6 +153,7 @@ test('an uncertain provider outcome remains marked and cannot be automatically r
     customers: [query({ first: { id: 'cust-1' } })],
     notification_prefs: [query({ first: { payment_issue_channels: ['email'] } })],
     automation_enrollments: [query({ first: null })],
+    email_messages: [query()],
     sms_log: [modeWrite, markerWrite],
   });
   mockSendRetryNotice.mockImplementationOnce(async ({ beforeProviderHandoff }) => {
@@ -176,7 +171,7 @@ test('an uncertain provider outcome remains marked and cannot be automatically r
   expect(modeWrite.update.mock.invocationCallOrder[0]).toBeLessThan(mockSendRetryNotice.mock.invocationCallOrder[0]);
 });
 
-test('a known not-sent result clears its marker and retries in branded mode without re-enrollment', async () => {
+test('a known not-sent result clears its marker and retries in branded mode', async () => {
   const markerWrite = query();
   const markerClear = query();
   wire({
@@ -196,7 +191,6 @@ test('a known not-sent result clears its marker and retries in branded mode with
     sent: false, retryable: true, code: 'BILLING_EMAIL_RETRY', deliveryOutcome: 'not_sent',
   });
   expect(markerClear.update).toHaveBeenCalled();
-  expect(mockEnroll).not.toHaveBeenCalled();
 });
 
 test('a hold that commits at the lifecycle handoff keeps the obligation pending (coded defer, never a terminal block)', async () => {
@@ -246,6 +240,19 @@ test('legacy NULL preferences retain the direct branded behavior', async () => {
   });
 });
 
+test.each([
+  ['nobody told yet: the email goes', null, 1],
+  ['told in the last 14 days: no second email', { id: 'msg-1' }, 0],
+])('direct failure email, %s', async (_label, earlier, sends) => {
+  const messages = query({ first: earlier });
+  wire({ automation_enrollments: [query()], email_messages: [messages] });
+  mockSendRetryNotice.mockResolvedValue({ ok: true });
+  await BillingRetryEmail.dispatchLegacyFailureEmail({ customerId: 'cust-1', paymentId: 'pay-1', retryDate: payment.next_retry_at });
+  expect(mockSendRetryNotice).toHaveBeenCalledTimes(sends);
+  // A pay-page failure email never counts, so only this rail's own key is read.
+  expect(messages.where).toHaveBeenCalledWith('idempotency_key', 'like', 'payment.retry_notice:%');
+});
+
 test('an explicit Email choice cannot invoke the legacy direct provider owner', async () => {
   wire({ notification_prefs: [query({ first: { payment_issue_channels: ['email'] } })] });
   await expect(BillingRetryEmail.sendPaymentRetryNotice({
@@ -274,7 +281,6 @@ test.each([
   expect(RetryCollectibility.classifyFailedPaymentRetry).toHaveBeenCalledWith({
     payment, customer: currentCustomer, conn: db, ctx: { lookupWarnings: [] },
   });
-  expect(mockEnroll).not.toHaveBeenCalled();
   expect(mockSendRetryNotice).not.toHaveBeenCalled();
 });
 
@@ -286,6 +292,5 @@ test.each(['throw', 'lookup warning'])('unreadable retry eligibility stays retry
   await expect(BillingRetryEmail.replayPaymentRetryNotice(replayMeta)).resolves.toMatchObject({
     sent: false, retryable: true, code: 'PAYMENT_RETRY_ELIGIBILITY_UNAVAILABLE', deliveryOutcome: 'not_sent',
   });
-  expect(mockEnroll).not.toHaveBeenCalled();
   expect(mockSendRetryNotice).not.toHaveBeenCalled();
 });

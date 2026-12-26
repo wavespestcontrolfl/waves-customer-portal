@@ -52,7 +52,7 @@ function useDashboard() {
   return [state, load];
 }
 
-function KeywordRow({ row }) {
+function KeywordRow({ row, hideStanding }) {
   const facts = [row.city, row.mapPack && `Map pack #${row.mapPack}`, row.aiCited && "Named in the AI answer"].filter(Boolean);
   return (
     <li className={`${ROW} flex items-start justify-between gap-3`}>
@@ -61,7 +61,7 @@ function KeywordRow({ row }) {
         {facts.length > 0 && <div className="text-ui-body text-ink-secondary">{facts.join(" · ")}</div>}
       </div>
       <div className="shrink-0 text-right text-ui-body u-nums">
-        <div className="font-medium text-ink-primary">{row.standing}</div>
+        {!hideStanding && <div className="font-medium text-ink-primary">{row.standing}</div>}
         {row.change && <div className={row.tone}>{row.change}</div>}
       </div>
     </li>
@@ -76,6 +76,7 @@ function KeywordList({ rows, totals }) {
     setQuery(event.target.value);
     setShown(PAGE_SIZE);
   };
+  const noneChecked = rows.length > 0 && totals.notChecked >= rows.length;
   const figures = [
     ["Map pack", totals.mapPack],
     totals.notChecked > 0 && ["Not checked", totals.notChecked, "text-amber-700"],
@@ -84,9 +85,11 @@ function KeywordList({ rows, totals }) {
   return (
     <Card className="flex flex-col gap-3 p-4" data-qa="seo-keyword-list">
       <SearchInput aria-label="Search keywords" value={query} onChange={search} />
-      <ChartFigures items={figures} />
+      {noneChecked
+        ? <p className="m-0 text-ui-body text-ink-secondary">None of the {rows.length} searches has been checked yet</p>
+        : <ChartFigures items={figures} />}
       <ul className={`${LIST} grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10`} aria-label="Keywords">
-        {found.slice(0, shown).map((row) => <KeywordRow key={row.key} row={row} />)}
+        {found.slice(0, shown).map((row) => <KeywordRow key={row.key} row={row} hideStanding={noneChecked} />)}
       </ul>
       {found.length === 0 && <p role="status" className="m-0 text-ui-body text-ink-secondary">No matching keywords.</p>}
       {found.length > shown && (

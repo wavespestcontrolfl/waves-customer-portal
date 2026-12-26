@@ -159,7 +159,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     await screen.findByText('Day strip');
     act(() => openCreate());
     fireEvent.click(await screen.findByRole('tab', { name: 'Block' }));
-    const form = within(await screen.findByRole('dialog', { name: 'Schedule Block & Reminder' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Block time' }));
     expect(form.getByLabelText('Date')).toHaveValue('2026-09-12');
     expect(screen.queryByRole('tab', { name: 'Appointment' })).toBeNull();
     expect(writes()).toEqual([]);

@@ -8,7 +8,7 @@ export default function SlideRow({ className, children, ...rest }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     const row = ref.current;
-    const picked = row.querySelector('[aria-pressed="true"]');
+    const picked = row.querySelector('[aria-pressed="true"], .tech-gallons-planned');
     if (!picked) return;
     // The row's own scrollLeft: scrollIntoView would move the sheet too.
     const [item, bounds] = [picked.getBoundingClientRect(), row.getBoundingClientRect()];

@@ -9,12 +9,18 @@ import SlideRow from './SlideRow';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 
-export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint = null, quiet, planned = null, locked, onChange, children = null }) {
+// The gallons offered, with the planned ones and any kept from before as buttons too.
+function choicesWith(options, values) {
+  const missing = [...new Set(values)].filter((value) => value && !options.some(([listed]) => listed === value));
+  return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => a[0] - b[0]);
+}
+
+export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint, quiet, planned, options = GALLON_CHOICES, showPlan, locked, onChange, children }) {
   const askId = useId();
   const { sprayedGallons, gallonsOther = false } = row;
-  // The planned gallons are always one tap, never picked in advance.
-  const choices = !planned || GALLON_CHOICES.some(([value]) => value === planned)
-    ? GALLON_CHOICES : [...GALLON_CHOICES, [planned, gallonsText(planned).replace(' gal', '')]].sort((a, b) => a[0] - b[0]);
+  // The planned gallons are always one tap, never picked in advance: `showPlan` outlines them until one is picked.
+  const choices = choicesWith(options, [planned, !gallonsOther && gallonsOf(row)]);
+  const outlined = showPlan && !gallonsOther && !gallonsOf(row) ? planned : null;
   return (
     <div role="group" aria-labelledby={askId} className="tech-spot-area">
       <div className={quiet ? 'sr-only' : undefined}>
@@ -23,7 +29,7 @@ export default function GallonsPicker({ row, ask = 'How many gallons did you spr
       </div>
       <SlideRow>
         {choices.map(([value, label]) => (
-          <Chip key={value} label={label} disabled={locked} pressed={!gallonsOther && Number(sprayedGallons) === value} onClick={() => onChange({ sprayedGallons: value, gallonsOther: false })} />
+          <Chip key={value} className={value === outlined ? 'tech-gallons-planned' : undefined} label={label} disabled={locked} pressed={!gallonsOther && Number(sprayedGallons) === value} onClick={() => onChange({ sprayedGallons: value, gallonsOther: false })} />
         ))}
         <Chip label="Other" disabled={locked} pressed={gallonsOther} onClick={() => onChange({ gallonsOther: true, ...(gallonsOther ? {} : { sprayedGallons: '' }) })} />
       </SlideRow>

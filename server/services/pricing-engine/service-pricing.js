@@ -32,6 +32,7 @@ const {
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
+  computeLawnReportedCost,
   computeLawnCostFloor,
 } = require('@waves/lawn-cost-floor');
 // Pest post-discount program floor (owner decision 2026-07-09). Tier rows
@@ -1603,14 +1604,14 @@ function normalizeMosquitoAddOnCount(value, key) {
 // ============================================================
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
-// Keeps LESCO 90/10 Nonionic Surfactant 0.25 fl oz per 2026-11-19 ruling; adds 7.8% callback reserve
+// Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
-  // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
-  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($2.27). Antapex is 1 g a visit ($140.64 per
-  // 500 g), the 30 seconds of B&G spray an average home takes inside (owner 2026-12-21).
-  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 0.28, signKit: 1.32 };
+  // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
+  // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
+  // 0.125 fl oz, Antapex 1 g and the sign kit. $2.26 quarterly, $1.94 otherwise.
+  const chemCost = { bifenthrin: 0.302, taurus: 0.324, surfactant: 0.035, antapex: 0.281, signKit: 1.32 };
   const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
   const baseMaterial = roachType === 'german'
     ? 15
@@ -2297,6 +2298,24 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
+// The cost behind the REPORTED lawn margin: the owner's visit minutes and the default callback reserve, never a price input.
+// A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
+function lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus }) {
+  if (costPlus) return floorCosts;
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const reported = computeLawnReportedCost({
+    visits,
+    materialCostPerVisit,
+    laborRate: tune.laborRate,
+    callbackReservePerVisit: tune.callbackReserveDefault,
+    equipmentReservePerVisit: tune.equipmentReserve,
+    adminAnnual: tune.annualAdmin,
+    onSiteMinutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes,
+    driveMinutes: reportingDriveMinutes(),
+  });
+  return Object.fromEntries(Object.entries(reported).map(([key, value]) => [key, roundMoney(value)]));
+}
+
 function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, options = {}) {
   const turfK = lawnSqFt / 1000;
   const tune = lawnCostFloorTuning(visits, property, options);
@@ -2334,7 +2353,7 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
     adminAnnual: tune.annualAdmin,
     targetGrossMargin: tune.targetGrossMargin,
   });
-  return {
+  const floorCosts = {
     annualMaterial: roundMoney(floor.annualMaterial),
     annualLabor: roundMoney(floor.annualLabor),
     annualDrive: roundMoney(floor.annualDrive),
@@ -2342,6 +2361,10 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
     annualCallbackReserve: roundMoney(floor.annualCallbackReserve),
     annualAdmin: roundMoney(floor.annualAdmin),
     annualCost: roundMoney(floor.annualCost),
+  };
+  return {
+    ...floorCosts,
+    reportedCost: lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
     minimumCollectedAnnualPrice: floor.minimumCollectedAnnualPrice,
     laborMinutesPerVisit: roundMoney(floor.laborMinutesPerVisit),
     routeDriveMinutes: tune.routeDriveMinutes,
@@ -2697,7 +2720,7 @@ function priceLawnCare(property, options = {}) {
   const monthly = selected.monthly;
   const annual = selected.annual;
   const perApp = selected.perApp;
-  const selectedCosts = selected.costFloorDetails || {};
+  const selectedCosts = selected.costFloorDetails?.reportedCost || {};
   const selectedAnnualCost = (Number.isFinite(Number(selectedCosts.annualCost)) ? Number(selectedCosts.annualCost) : annualCost)
     + bermudaRemovalCost;
   const margin = annual > 0 ? (annual - selectedAnnualCost) / annual : 0;
@@ -2808,8 +2831,8 @@ function priceLawnCare(property, options = {}) {
       total: roundMoney(selectedAnnualCost),
     },
     minimumCollectedAnnualPrice: selected.minimumCollectedAnnualPrice,
-    pricingMode: selectedCosts.pricingMode || (selected.costFloorApplied ? LAWN_PRICING_V2.pricingMode : undefined),
-    pricingVersion: selectedCosts.pricingVersion || (selected.costFloorApplied ? LAWN_PRICING_V2.pricingVersion : undefined),
+    pricingMode: selected.costFloorDetails?.pricingMode,
+    pricingVersion: selected.costFloorDetails?.pricingVersion,
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
   };
@@ -5213,13 +5236,22 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+// Minutes on site behind the reported mosquito cost (MOSQUITO.visitCost); a full tank exactly used needs no refill.
+function mosquitoCostMinutes(sprayedSqFt, gallons) {
+  const std = MOSQUITO.visitCost;
+  const refills = Math.max(0, Math.ceil(gallons / std.tankGallons - 1e-9) - 1);
+  const minutes = std.fixedMinutes + std.fieldMinutes * sprayedSqFt / std.fieldSqFt + std.refillMinutes * refills;
+  return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
+}
+
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
-  const laborPerVisitCost = laborCost(minutes);
-  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const { driveMinutes, vehicle, callbackReserve } = MOSQUITO.visitCost;
+  const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + driveMinutes) / 60;
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost + vehicle + callbackReserve) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
   return {
     laborPerVisitCost,
-    annualCost: Math.round(annualCostRaw),
+    annualCost: roundMoney(annualCostRaw),
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
   };
@@ -5328,25 +5360,19 @@ function priceMosquito(property, options = {}) {
   const monthly = Math.round(annual / 12 * 100) / 100;
 
   // Cost estimate
-  const treatableThousands = Math.max(1, areaResolution.mosquitoTreatableSqFt / 1000);
   const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const adulticideCost = Math.max(usage.bifenthrinBaseOz, usage.bifenthrinOzPer1000 * treatableThousands) * costs.bifenthrinOz;
-  const igrCost = usage.tekkoProOz * costs.tekkoProOz;
-  const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
+  const sprayedSqFt = lotSqFtUsed * usage.sprayedLotShare;
+  const gallons = sprayedSqFt / usage.sprayedSqFtPerGallon;
+  const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
+  const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: mosquitoCostMinutes(sprayedSqFt, gallons), visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
   );
-  const diagCosting = computeMosquitoAnnualAndMargin({
-    materialPerVisit,
-    minutes: estimatedOnSiteMinutes,
-    visits,
-    addOnCost,
-    annual,
-  });
+  const diagCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: estimatedOnSiteMinutes, visits, addOnCost, annual });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
     const pv = resolveTierPerVisit(idx);
@@ -5380,7 +5406,6 @@ function priceMosquito(property, options = {}) {
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
     pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
-    prodCosting.marginFloorOk ? null : 'margin_below_floor',
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5433,16 +5458,18 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Bifenthrin',
+      adulticide: 'Deltamethrin',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
       laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      vehiclePerVisit: MOSQUITO.visitCost.vehicle,
+      callbackReservePerVisit: MOSQUITO.visitCost.callbackReserve,
       annualCost: prodCosting.annualCost,
     },
     margin: prodCosting.margin,
     marginFloorOk: prodCosting.marginFloorOk,
-    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    // Read-only calibrated duration & shadow diagnostic margin (scheduling's minutes; never mutates laborCost or marginFloorOk).
     estimatedOnSiteMinutes,
     diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
     diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,

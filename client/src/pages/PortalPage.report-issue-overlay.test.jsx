@@ -96,7 +96,7 @@ describe('ReportIssueOverlay mount safety', () => {
   const pickPestIssue = async () => {
     const { fireEvent } = await import('@testing-library/react');
     fireEvent.click(screen.getByRole('button', { name: /pest issue/i }));
-    await screen.findByText('Priority');
+    await screen.findByText('How soon?');
   };
   it('offers the next visit as the stop to wait for when its echo matches the shown house', async () => {
     echo.value = { enabled: true, propertyId: 'pb', closed: false };
@@ -330,7 +330,7 @@ describe('ReportIssueOverlay mount safety', () => {
     );
     await screen.findByRole('button', { name: /submit request/i });
     fireEvent.click(screen.getByRole('button', { name: /pest issue/i }));
-    await screen.findByText('Priority');
+    await screen.findByText('How soon?');
     fireEvent.click(screen.getByRole('button', { name: /urgent/i }));
     expect(screen.getByRole('button', { name: /urgent/i })).toHaveAttribute('aria-pressed', 'true');
 
@@ -343,7 +343,7 @@ describe('ReportIssueOverlay mount safety', () => {
         initialValues={{ category: 'pest_issue', location: '', note: 'From Photo ID', photos: [] }}
       />,
     );
-    await screen.findByText('Priority');
+    await screen.findByText('How soon?');
     expect(screen.getByRole('button', { name: /routine/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: /urgent/i })).toHaveAttribute('aria-pressed', 'false');
   });

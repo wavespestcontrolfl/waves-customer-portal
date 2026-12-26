@@ -163,7 +163,7 @@ describe('demand per technician', () => {
     const groups = deriveDemand({ visits: pest, forecast: { products: [], serviceIds: [] }, mix: resolveHouseMix(catalog), kit: [] });
     expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 2.5, unit: 'fl_oz' });
     expect(groups.get('a').demand.get('surf').qty).toBe(0.25);
-    expect(groups.get('a').demand.get('taurus').qty).toBeCloseTo((0.292 * 2) / 128, 10);
+    expect(groups.get('a').demand.get('taurus').qty).toBeCloseTo((0.3 * 2) / 128, 10);
     expect(groups.get('b').demand.get('cross').qty).toBe(1.25);
     expect([...groups.get('a').demand.get('cross').reasons]).toEqual(['pest_mix']);
     // A roach job is not planned: it only shows as a count.
@@ -207,7 +207,7 @@ describe('demand per technician', () => {
       visit('t3', 'b', 'Quarterly Pest Control', '2026-12-08', { taurus_ok: false }),
     ];
     const groups = deriveDemand({ visits: visitsTaurus, forecast: { products: [], serviceIds: [] }, mix, kit: [] });
-    expect(groups.get('a').demand.get('taurus').qty).toBe(0.292); // one visit of two
+    expect(groups.get('a').demand.get('taurus').qty).toBe(0.3); // one visit of two
     expect(groups.get('a').demand.get('cross').qty).toBe(2.5);
     expect(groups.get('b').demand.has('taurus')).toBe(false);
     const out = planGroups({ groups, products: new Map(), techs }); // the note rides the plan loop, whatever the catalog holds
@@ -752,7 +752,7 @@ describe('buildWeeklyBuyList read wiring', () => {
     expect(taurusModule.projectTaurusEligibility.mock.calls[0][0].map((v) => v.id)).toEqual(['q1', 'q2']);
     expect(list.warnings).toEqual(['Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.']);
     const taurus = list.technicians[0].items.find((i) => i.productId === 'taurus');
-    expect(taurus.needQty).toBe(0.292); // q1 fits, q2 does not
+    expect(taurus.needQty).toBe(0.3); // q1 fits, q2 does not
   });
 
   test('an order already placed or marked ordered is read once for the week and shown on the line', async () => {

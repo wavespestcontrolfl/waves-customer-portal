@@ -153,12 +153,12 @@ describe("EstimateLine send and booking-link actions", () => {
   it("offers no staff accept on an open plan-start quote: only the customer accepts it (codex pre-push P1)", () => {
     renderRow({ estimate: { ...ESTIMATE, source: "plan_start" } });
     openActions();
-    expect(screen.queryByRole("button", { name: "Mark won (verbal yes)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark won" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark annual prepay" })).not.toBeInTheDocument();
     cleanup();
     renderRow();
     openActions();
-    expect(screen.getByRole("button", { name: "Mark won (verbal yes)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark won" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mark annual prepay" })).toBeInTheDocument();
   });
 

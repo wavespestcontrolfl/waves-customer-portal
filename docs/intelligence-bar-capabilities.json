@@ -28355,7 +28355,7 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Dk8FSJFzYI_QU7QIBvM5ui8uazW7fxHafi37ps18dh4",
+      "reviewedFingerprint": "X2MR97l9lwLm1AcY0IUL4P_dlMaPlBfCbK4AbKuGbtk",
       "tools": [],
       "evidence": [
         "server/tests/bid-desk.db.test.js",
@@ -28363,10 +28363,10 @@
         "client/src/pages/admin/BidDeskPage.test.jsx"
       ],
       "permission": "Existing adminAuthenticate + requireAdmin at router level",
-      "approval": "Administrator pastes an email id and clicks Mark as bid; a single explicit click.",
+      "approval": "Administrator pastes an email link or id and clicks Add; a single explicit click.",
       "inputsAndEffects": "One stored email id. Files that email as a bid (source manual) or attaches it to the bid of its thread; no bell, no message, no AI call. Answers 404 when the email does not exist.",
       "exception": {
-        "review": "Bid Desk PR 1: the database, gate and page tests cover the list, detail, typed and confirmed dates, decisions and the mark-by-hand path.",
+        "review": "Bid Desk PR 1: the database, gate and page tests cover the list, detail, typed and confirmed dates, decisions and the mark-by-hand path. PR #11275 (2026-12-26): the box also takes the email's link; the screen posts the id from its id= part, or the text itself when there is none. Same endpoint, method, auth and body shape (email_id). Pinned in BidDeskPage.test.jsx.",
         "reason": "Staff-only bookkeeping on a bid-invite list the intake job filled. It sends nothing to a buyer, a contractor or a customer, calls no AI, and introduces no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
       }
     },

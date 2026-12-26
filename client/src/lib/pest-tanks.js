@@ -20,14 +20,8 @@ export function bandGallons(feet, galPer1000, up = false) {
   return up ? Math.ceil(gallons * 4 - 1e-9) / 4 : quarterDown(gallons);
 }
 export const tankFills = (gallons) => (gallons > FULL_TANK ? [FULL_TANK, ...tankFills(gallons - FULL_TANK)] : [gallons]);
-// What a technician can measure, never over: 1 fl oz and up goes down to the nearest 0.05, less than that to the eighth of a
-// teaspoon (48 to the fl oz). The Job tab shows this and the close-out records it.
-export function amountInTank(perGallon, gallons) {
-  const amount = perGallon * gallons;
-  const steps = amount >= 1 ? 20 : 48;
-  return Math.floor(amount * steps + 1e-9) / steps;
-}
-export const amountFor = (perGallon, gallons) => tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0);
+/** What those gallons take at that rate, in fl oz (owner 2026-12-26: never spoons), the same on the Job tab and the close-out; never over. */
+export const flOzIn = (perGallon, gallons) => Math.floor(perGallon * gallons * 1000 + 1e-6) / 1000;
 
 /** The gallons in each tank, and each product's total for the visit in fl oz. `band`: the sprayer's tested output and mix. */
 export function pestTanks(feet, band = null) {
@@ -37,9 +31,9 @@ export function pestTanks(feet, band = null) {
   return {
     taurusGal,
     crosscheckGal,
-    taurus: amountFor(PER_GALLON.taurus, taurusGal),
-    crosscheck: amountFor(crosscheckPerGal, crosscheckGal),
-    surfactant: amountFor(PER_GALLON.surfactant, crosscheckGal),
+    taurus: flOzIn(PER_GALLON.taurus, taurusGal),
+    crosscheck: flOzIn(crosscheckPerGal, crosscheckGal),
+    surfactant: flOzIn(PER_GALLON.surfactant, crosscheckGal),
   };
 }
 

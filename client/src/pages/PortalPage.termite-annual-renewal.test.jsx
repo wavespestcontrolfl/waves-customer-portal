@@ -50,7 +50,7 @@ describe('termite annual plan renewal card', () => {
     api.getTermiteAnnualPlan.mockResolvedValue({ available: false, reason: 'disabled' });
     render(<MyPlanTab customer={customer} />);
     await waitFor(() => expect(api.getTermiteAnnualPlan).toHaveBeenCalled());
-    expect(screen.queryByText('Termite Annual Plan')).not.toBeInTheDocument();
+    expect(screen.queryByText('Termite annual plan')).not.toBeInTheDocument();
   });
 
   it('shows the renewal date, fee, and a decline control for a live undecided term', async () => {
@@ -59,7 +59,7 @@ describe('termite annual plan renewal card', () => {
       terms: [{ id: 'term-1', termEnd: '2027-05-20', prepayAmount: 450, declined: false, canDecline: true }],
     });
     render(<MyPlanTab customer={customer} />);
-    expect(await screen.findByText('Termite Annual Plan')).toBeInTheDocument();
+    expect(await screen.findByText('Termite annual plan')).toBeInTheDocument();
     expect(screen.getByText('May 20, 2027')).toBeInTheDocument();
     expect(screen.getByText(/\$450\.00 renewal fee/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Don’t renew my plan' })).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe('termite annual plan renewal card', () => {
       ],
     });
     render(<MyPlanTab customer={customer} />);
-    expect(await screen.findAllByText('Termite Annual Plan')).toHaveLength(2);
+    expect(await screen.findAllByText('Termite annual plan')).toHaveLength(2);
     expect(screen.getByText('May 20, 2027')).toBeInTheDocument();
     expect(screen.getByText('August 1, 2027')).toBeInTheDocument();
     const declineButtons = screen.getAllByRole('button', { name: 'Don’t renew my plan' });
@@ -264,7 +264,7 @@ describe('termite annual plan renewal card', () => {
       terms: [{ id: 'term-1', termEnd: '2027-05-20', prepayAmount: 450, declined: false, canDecline: false }],
     });
     render(<MyPlanTab customer={customer} />);
-    await screen.findByText('Termite Annual Plan');
+    await screen.findByText('Termite annual plan');
     expect(screen.queryByRole('button', { name: 'Don’t renew my plan' })).not.toBeInTheDocument();
   });
 

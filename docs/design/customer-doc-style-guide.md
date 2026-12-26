@@ -1,5 +1,14 @@
 # Customer Document Pages — Style Guide
 
+**No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page and customer emails now. Customer documents (estimate, pay, receipt, contract, report, letters, booking) follow it once the owner approves their layouts; until then, leave them as they are.
+
+- Say each thing once. A heading, a chip and a sentence that say the same thing become one heading.
+- Show no row of zeros and no count the customer does not act on. Keep a zero that answers their question, such as $0.00 owed.
+- Put no dot, tag or box around plain words. Say the status in words.
+- Say a failure once, in one line with the way to fix it. Never show a failed or missing number as zero.
+- Use the homeowner's words, never a name from our code or systems.
+- Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
+
 ## Field document standard (owner approved 2026-10-25)
 
 The **Field** design is the layout of the PDFs: white cards on a pale blue

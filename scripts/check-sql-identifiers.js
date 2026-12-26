@@ -505,8 +505,9 @@ async function main() {
     const mergeBase = execFileSync('git', ['merge-base', opts.base, opts.head], {
       cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
+    // The list of every file in the repo is past Node's 1 MiB default.
     changed = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', mergeBase, opts.head], {
-      cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
     }).split('\n').map((s) => s.trim()).filter((f) => TARGET_FILE_RE.test(f));
   } catch (e) {
     console.error(`[sql-identifiers] note: git diff failed (${e.message}) — skipping.`);

@@ -132,11 +132,11 @@ describe("Settings new UI foundation", () => {
   it.each([
     ["general", "Signed in as"],
     ["integrations", "Synthetic provider"],
-    ["gates", "Feature gates"],
+    ["gates", "Switches"],
     ["link-library", "Link library"],
     ["service-reports", "Service coverage"],
     ["blackout-days", "Blackout days"],
-    ["kpi-targets", "KPI targets"],
+    ["kpi-targets", "Targets"],
     ["operating-costs", "Operating costs"],
     ["system", "System info"],
     ["usage", "Portal usage"],
@@ -167,10 +167,10 @@ describe("Settings new UI foundation", () => {
 
   it("preserves the operating-cost save endpoint and numeric payload", async () => {
     mount("operating-costs");
-    const payroll = await screen.findByLabelText("Office payroll");
+    const payroll = await screen.findByLabelText("Office payroll, not technicians");
     fireEvent.change(payroll, { target: { value: "1750.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(call).toBeTruthy();
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750.5 });
@@ -182,7 +182,7 @@ describe("Settings new UI foundation", () => {
     fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 12.5, ownerOfficeHourlyRate: 40 });
   });
@@ -206,7 +206,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.getByText("$53.23")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 2.5, ownerOfficeHourlyRate: 21.29, ownerFieldHourlyRate: 25 });
   });
@@ -305,7 +305,7 @@ describe("Settings new UI foundation", () => {
       url === "/api/admin/settings/service-coverage" && options?.method === "PUT");
     expect(JSON.parse(coverageCall[1].body).config.showMap).toBe(false);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Show duration when reliable" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Duration when reliable" }));
     fireEvent.click(saveButtons[0]);
     await screen.findByText("Visit Timeline settings saved.");
     const timelineCall = fetch.mock.calls.find(([url, options]) =>
@@ -381,7 +381,7 @@ describe("Settings audit fixes", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     // The owner's deep link opens once the profile loads.
-    expect(await screen.findByText("KPI targets", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Targets", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/Could not load your account/)).not.toBeInTheDocument();
   });
 
@@ -405,14 +405,6 @@ describe("Settings audit fixes", () => {
       expect(await screen.findByText(/^9\/30\/2026, 10:30:00\sPM$/)).toBeInTheDocument();
     });
 
-    it("Link Library shows the last sync in Eastern", async () => {
-      override({
-        "/admin/communications/link-library": () => response({ links: [], lastSyncedAt: "2026-10-01T02:30:00.000Z" }),
-      });
-      mount("link-library");
-      expect(await screen.findByText(/website pages last synced 9\/30\/2026, 10:30:00\sPM/)).toBeInTheDocument();
-    });
-
     it("LinkedIn shows refresh copy and the token expiry day in Eastern inside its detail sheet", async () => {
       vi.stubGlobal("scrollTo", vi.fn());
       override({
@@ -431,7 +423,7 @@ describe("Settings audit fixes", () => {
         "/admin/revenue/settings": () => response({ settings: { ovh_office_payroll: "1200", overhead_entered_at: "2026-10-01T02:30:00.000Z" } }),
       });
       mount("operating-costs");
-      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. The dashboard keeps pricing estimates until all 6 are filled/)).toBeInTheDocument();
+      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. Type 0 for none/)).toBeInTheDocument();
     });
   });
 
@@ -536,11 +528,11 @@ describe("Settings audit fixes", () => {
         : undefined),
     });
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1750" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "1750" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.change(screen.getByLabelText("Rent / storage"), { target: { value: "900" } });
     put.resolve();
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates until all 6 are filled/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     expect(screen.getByLabelText("Rent / storage")).toHaveValue(900);
     expect(screen.getAllByText("Unsaved")).toHaveLength(1);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
@@ -549,9 +541,9 @@ describe("Settings audit fixes", () => {
 
   it("refuses out-of-range or >2-decimal operating overhead on the client before calling PUT", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "100000000" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "100000000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/"Office payroll" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
+    expect(await screen.findByText(/"Office payroll, not technicians" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT")).toHaveLength(0);
   });
 
@@ -573,7 +565,7 @@ describe("Settings audit fixes", () => {
 
   it.each([
     ["operating-costs", "/admin/revenue/settings", "Operating costs"],
-    ["kpi-targets", "/admin/kpi-targets", "KPI targets"],
+    ["kpi-targets", "/admin/kpi-targets", "Targets"],
   ])("a failed %s read shows the error with Try again, and the retry loads the form", async (tab, path, title) => {
     let fail = true;
     override({ [path]: (options) => (fail && !options.method ? response({ error: "Read failed" }, 503) : undefined) });
@@ -782,6 +774,11 @@ describe("Settings audit fixes", () => {
 // may flip; turning a gate on needs its name typed before Confirm unlocks, and
 // Confirm sends exactly the card the preview recorded.
 describe("Feature gates flip switch", () => {
+  // A switch that was never set is found by search.
+  async function mountAndSearch() {
+    mount("gates");
+    fireEvent.change(await screen.findByLabelText("Search switches"), { target: { value: "synth" } });
+  }
   const gates = [
     { name: "GATE_SYNTH_FLIP", set: false, value: null, readByCode: true, description: "Synthetic gate.", inverted: false, readsOn: false, flippable: true, notFlippableReason: null },
     // A strict gate holding "on" reads as off, and the switch says so (codex #7732).
@@ -801,14 +798,14 @@ describe("Feature gates flip switch", () => {
     });
   }
 
-  it("shows a two-sentence notice with no code path in it", async () => {
+  it("says that a change restarts the portal, with no code path in it", async () => {
     for (const [flip, how] of [
-      [true, "Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."],
-      [false, "To change a switch, update it in Railway Variables; every change restarts the server."],
+      [true, "Every change restarts the portal."],
+      [false, "Change a switch in Railway. Every change restarts the portal."],
     ]) {
       stubGates(flip);
       mount("gates");
-      expect(await screen.findByText(`Shows each feature switch currently set in Railway. ${how}`)).toBeInTheDocument();
+      expect(await screen.findByText(how)).toBeInTheDocument();
       expect(screen.queryByText(/gates-and-env/)).not.toBeInTheDocument();
       cleanup();
     }
@@ -827,14 +824,15 @@ describe("Feature gates flip switch", () => {
       const path = String(url).replace(/^\/api/, "");
       return path.startsWith("/admin/settings/gates") ? response(mock(path)) : base(url, options);
     });
-    mount("gates");
+    await mountAndSearch();
     expect(await screen.findByText("Shows the week card.")).toBeVisible();
     expect(screen.getByText(full)).not.toBeVisible();
-    // Nothing more to say on the second row, so no Details there.
-    expect(screen.getAllByText("Details")).toHaveLength(1);
-    fireEvent.click(screen.getByText("Details"));
+    expect(screen.getByText("Synth flip")).toBeVisible();
+    expect(screen.getByText("GATE_SYNTH_FLIP")).not.toBeVisible();
+    fireEvent.click(screen.getByLabelText("Details for Synth flip"));
     expect(screen.getByText(full)).toBeVisible();
-    fireEvent.click(screen.getByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    expect(screen.getByText("GATE_SYNTH_FLIP")).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Turn on Synth flip" }));
     expect(await screen.findByText("Restarts.")).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByText(full)).toBeVisible();
   });
@@ -844,26 +842,26 @@ describe("Feature gates flip switch", () => {
       { ...gates[0], name: "GATE_SYNTH_DEFAULT_ON", readsOn: true },
       gates[0],
     ] }) });
-    mount("gates");
+    await mountAndSearch();
     expect(await screen.findByText("Not set, on by default")).toBeInTheDocument();
     expect(screen.getByText("Not set", { exact: true })).toBeInTheDocument();
   });
 
   it("shows no switches unless the server allows flipping", async () => {
     stubGates(false);
-    mount("gates");
-    expect(await screen.findByText("GATE_SYNTH_FLIP")).toBeInTheDocument();
+    await mountAndSearch();
+    expect(await screen.findByText("Synth flip")).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByText(/Takes a mode/)).not.toBeInTheDocument();
   });
 
   it("turns a gate on only after its name is typed, with the previewed ticket", async () => {
     stubGates(true);
-    mount("gates");
+    await mountAndSearch();
     expect(await screen.findByText(/Takes a mode, timestamp or list/)).toBeInTheDocument();
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    expect(screen.getByRole("switch", { name: "Turn on GATE_SYNTH_STRICT" })).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(screen.getByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    expect(screen.getByRole("switch", { name: "Turn on Synth strict" })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("switch", { name: "Turn on Synth flip" }));
     expect(await screen.findByText("The portal restarts briefly.")).toBeInTheDocument();
     const confirm = screen.getByRole("button", { name: "Turn on" });
     expect(confirm).toBeDisabled();
@@ -877,7 +875,7 @@ describe("Feature gates flip switch", () => {
     // switch shows what was written, so the next click turns it back off
     // instead of re-requesting "on" (codex #7732).
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(await screen.findByRole("switch", { name: "Turn off GATE_SYNTH_FLIP" })).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByRole("switch", { name: "Turn off Synth flip" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(/Set to true\. It takes effect when Railway finishes restarting/)).toBeInTheDocument();
   });
 
@@ -885,8 +883,8 @@ describe("Feature gates flip switch", () => {
   // dialog must not offer Confirm again on that card (codex #7732).
   it("ends the card after a failed commit instead of offering Confirm again", async () => {
     stubGates(true, response({ error: "The variable changed since the preview.", code: "target_changed" }, 409));
-    mount("gates");
-    fireEvent.click(await screen.findByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    await mountAndSearch();
+    fireEvent.click(await screen.findByRole("switch", { name: "Turn on Synth flip" }));
     expect(await screen.findByText("The portal restarts briefly.")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "GATE_SYNTH_FLIP" } });
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
@@ -911,8 +909,8 @@ describe("Feature gates flip switch", () => {
       }
       return response(fixtureFor(url, options));
     });
-    mount("gates");
-    fireEvent.click(await screen.findByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    await mountAndSearch();
+    fireEvent.click(await screen.findByRole("switch", { name: "Turn on Synth flip" }));
     expect(await screen.findByText(/Production restart blackout window active \(3:50–4:20 AM ET daily\)/)).toBeInTheDocument();
     const confirm = screen.getByRole("button", { name: "Turn on" });
     expect(confirm).toBeDisabled();
@@ -950,11 +948,11 @@ describe("Settings hardening (Track 3)", () => {
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "1999" } });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Office payroll")).toHaveValue(1999);
+    expect(screen.getByLabelText("Office payroll, not technicians")).toHaveValue(1999);
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Signed in as")).toBeInTheDocument();
@@ -1012,28 +1010,32 @@ describe("Settings hardening (Track 3)", () => {
 });
 
 describe("Settings audit polish (PR C)", () => {
-  it("filters Feature gates by name and description and shows empty state", async () => {
+  it("shows the switches that are set, and search finds the rest by plain name, stored name or description", async () => {
     override({
       "/admin/settings/gates": () => response({
         flipAvailable: false,
         gates: [
-          { name: "GATE_ALPHA_TEST", set: true, value: "true", readsOn: true, readByCode: true, description: "Alpha billing flow" },
+          { name: "GATE_ALPHA_SMS", set: true, value: "true", readsOn: true, readByCode: true, description: "Alpha billing flow" },
           { name: "GATE_BETA_MAIL", set: false, value: null, readsOn: false, readByCode: true, description: "Seasonal postcards" },
         ],
       }),
     });
     mount("gates");
-    expect(await screen.findByText("GATE_ALPHA_TEST")).toBeInTheDocument();
-    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
+    expect(await screen.findByText("Alpha text")).toBeInTheDocument();
+    expect(screen.queryByText("Beta mail")).not.toBeInTheDocument();
+    expect(screen.getByText("1 on. Search finds the 1 not set.")).toBeInTheDocument();
+    expect(screen.getByText("On")).toBeInTheDocument();
 
-    const search = screen.getByLabelText("Search feature gates");
-    fireEvent.change(search, { target: { value: "postcards" } });
-    expect(screen.queryByText("GATE_ALPHA_TEST")).not.toBeInTheDocument();
-    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
-    expect(screen.getByText("Showing 1 of 2 gates.")).toBeInTheDocument();
+    const search = screen.getByLabelText("Search switches");
+    for (const words of ["postcards", "beta mail", "GATE_BETA_MAIL"]) {
+      fireEvent.change(search, { target: { value: words } });
+      expect(screen.queryByText("Alpha text")).not.toBeInTheDocument();
+      expect(screen.getByText("Beta mail")).toBeInTheDocument();
+      expect(screen.getByText("1 of 2 switches")).toBeInTheDocument();
+    }
 
     fireEvent.change(search, { target: { value: "nonexistent-xyz" } });
-    expect(screen.getByText(/No feature gates match/)).toBeInTheDocument();
+    expect(screen.getByText(/No switches match/)).toBeInTheDocument();
   });
 
   it("retries Day start on failed load and warns on unsaved tab switch", async () => {

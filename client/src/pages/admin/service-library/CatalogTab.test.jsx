@@ -88,11 +88,11 @@ describe("service catalog", () => {
     renderPage();
     await row("Ant Trail");
     expect(sections()).toEqual([
-      ["Pest Control2", ["Ant TrailOne-Time · Variable · 30 min", "Roach CleanoutOne-Time · $99 · 30 min"]],
-      ["Tree & Shrub1", ["Palm InjectionWaveGuardRecurring · Quarterly · Variable · 30 min"]],
-      ["Other1", ["Loose VisitOne-Time · Variable · 30 min"]],
-      ["Inactive1", ["Wasp VisitPest Control · One-Time · Variable · 30 min"]],
-      ["Archived1", ["Old PackageTermite · One-Time · Variable · 30 min"]],
+      ["Pest Control2", ["Ant TrailOne-Time, 30 min", "Roach CleanoutOne-Time, $99, 30 min"]],
+      ["Tree & Shrub1", ["Palm InjectionWaveGuardRecurring, Quarterly, 30 min"]],
+      ["Other1", ["Loose VisitOne-Time, 30 min"]],
+      ["Inactive1", ["Wasp VisitPest Control, One-Time, 30 min"]],
+      ["Archived1", ["Old PackageTermite, One-Time, 30 min"]],
     ]);
     expect(search()).not.toHaveAttribute("placeholder");
     expect(screen.getByRole("button", { name: "Add Service" })).toBeEnabled();

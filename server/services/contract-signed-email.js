@@ -9,7 +9,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
-const { wrapEmail, plainText } = require('./email-template');
+const { renderCodeEmail } = require('./email-template-library');
 const { buildContractPDFBuffer } = require('./pdf/contract-pdf');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const {
@@ -24,15 +24,6 @@ const {
   alertBlockedDocumentEmail,
   suppressionReason,
 } = require('./document-email-suppression');
-
-function escapeHtml(value) {
-  return String(value == null ? '' : value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 function firstName(customer = {}) {
   return String(customer.first_name || '').trim() || 'there';
@@ -66,32 +57,23 @@ async function buildSignedCopyEmail(contract, customer = {}) {
 
   const pdf = await buildContractPDFBuffer(contract, customer, { signed: true });
 
-  const lines = [
-    ['Document', escapeHtml(title)],
-    ['Signed by', escapeHtml(signedBy)],
-    ...(thirdParty ? [['Signed on behalf of', escapeHtml(`${behalfCustomer} (${roleLabel})`)]] : []),
-    ['Signed on', escapeHtml(signedOn), true],
-  ];
-
-  const html = wrapEmail({
-    preheader: `Your signed copy of ${escapeHtml(title)}`,
-    heading: 'Your signed copy',
-    intro: `Hi ${escapeHtml(greetingName)}, thank you for signing <strong>${escapeHtml(title)}</strong>. A signed copy is attached to this email for your records.`,
-    lines,
+  const { html, text } = renderCodeEmail({
+    preheader: `Your signed copy of ${title}`,
+    blocks: [
+      { type: 'heading', content: 'Your signed copy' },
+      { type: 'paragraph', content: 'Hi {{first_name}}, thank you for signing {{document_title}}. A signed copy is attached.' },
+      { type: 'details', rows: [
+        { label: 'Signed by', value: '{{signed_by}}' },
+        { label: 'Signed on behalf of', value: '{{on_behalf_of}}' },
+        { label: 'Signed on', value: '{{signed_on}}' },
+      ] },
+      { type: 'small_note', content: `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.` },
+    ],
+    payload: {
+      first_name: greetingName, document_title: title, signed_by: signedBy, signed_on: signedOn,
+      on_behalf_of: thirdParty ? `${behalfCustomer} (${roleLabel})` : '',
+    },
   });
-
-  const text = plainText([
-    `Hi ${greetingName},`,
-    '',
-    `Thank you for signing ${title}. A signed copy is attached to this email for your records.`,
-    '',
-    `Document: ${title}`,
-    `Signed by: ${signedBy}`,
-    ...(thirdParty ? [`Signed on behalf of: ${behalfCustomer} (${roleLabel})`] : []),
-    `Signed on: ${signedOn}`,
-    '',
-    `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
-  ]);
 
   return {
     subject: `Your signed copy: ${title}`,

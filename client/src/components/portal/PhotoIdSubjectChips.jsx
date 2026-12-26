@@ -64,7 +64,7 @@ export default function PhotoIdSubjectChips({ subject, answers, onAnswersChange,
       borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 14,
       display: 'flex', flexDirection: 'column', gap: 16,
     }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, }}>
         A few quick questions (optional)
       </div>
       {showPlantName && (

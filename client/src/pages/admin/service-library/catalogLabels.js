@@ -87,10 +87,9 @@ export function serviceSummary(service) {
   return [
     billingLabel(service.billing_type),
     frequencyLabel(service.frequency),
-    priceLabel(service),
-    variablePriceSuffix(service),
+    Number(service.base_price) > 0 && priceLabel(service),
     service.default_duration_minutes > 0 && `${service.default_duration_minutes} min`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }

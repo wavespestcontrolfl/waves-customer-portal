@@ -27,6 +27,11 @@ const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean
   .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
 // What needs attention, above the application records it is counted from.
+function licenseState({ licensedTechs, expiringLicenses }) {
+  if (!licensedTechs) return { sub: "None on file", alert: true };
+  return expiringLicenses > 0 ? { sub: `${expiringLicenses} expiring soon`, tone: "warn" } : { sub: "All current" };
+}
+
 function DashboardTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
   const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
@@ -41,7 +46,7 @@ function DashboardTab({ token }) {
     <div>
       <CompactStatSummary columns={2} items={[
         { label: "Warnings", value: data.warningCount, tone: data.warningCount > 0 ? "warn" : "neutral" },
-        { label: "Licensed techs", value: data.licensedTechs, sub: data.expiringLicenses > 0 ? `${data.expiringLicenses} expiring soon` : "All current", tone: data.expiringLicenses > 0 ? "warn" : "neutral" },
+        { label: "Licensed techs", value: data.licensedTechs, ...licenseState(data) },
       ]} />
       <CompactStatDisclosure label="Application totals" columns={3} items={[
         { label: "YTD applications", value: data.ytdApplications },
@@ -96,8 +101,10 @@ function ApplicationLogTab({ token }) {
     }
   };
   return <div className="space-y-4">
-    <Card><CardBody className="space-y-3">
-      <ApplicationFilters filters={filters} onChange={(patch) => setFilters((current) => ({ ...current, ...patch, page: 0 }))} />
+    <Card><CardBody className="flex flex-wrap items-end gap-3">
+      <div className="min-w-0 max-md:w-full md:flex-1">
+        <ApplicationFilters filters={filters} onChange={(patch) => setFilters((current) => ({ ...current, ...patch, page: 0 }))} />
+      </div>
       <Button onClick={exportCSV} loading={exporting} className="w-full md:w-auto">Export for DACS</Button>
     </CardBody></Card>
     {exportError && <ActionFeedback error>{exportError}</ActionFeedback>}

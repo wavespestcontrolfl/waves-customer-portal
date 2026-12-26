@@ -15,7 +15,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES, placedOrLegacySql } = require('../stops-ahead');
 const { heldSqlGuard } = require('../visit-hold');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
-const { ownsCampaign } = require('./google-lsa');
+const { ownsCampaign, _private: { customerId } } = require('./google-lsa');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
@@ -127,18 +127,20 @@ async function loadMattWeeks(conn, today) {
 }
 
 async function loadCampaign(conn, today) {
-  const [campaigns, job] = await Promise.all([
+  const [campaigns, jobs] = await Promise.all([
     conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'platform', 'status', 'daily_budget_current', 'metadata'),
     // The last sync that worked. Not the campaign's updated_at: an edit on the Ads page moves that without any new cost.
-    conn('job_health').where({ job_name: 'google-lsa-sync' }).first('last_success_at'),
+    conn('job_health').whereIn('job_name', ['google-lsa-sync', 'google-lsa-leads']).select('job_name', 'last_success_at'),
   ]);
   // Not a row someone typed in, nor one of an earlier account: the sync keeps those, but brings them no new cost.
   const row = campaigns.find(ownsCampaign);
   if (!row) return null;
+  // The day of a job's last good run. The calls come from their own hourly job, so yesterday's are in once that ran today.
+  const ranOn = (name) => { const at = jobs.find((j) => j.job_name === name)?.last_success_at; return at ? etDateString(new Date(at)) : null; };
   const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
   const weekBudget = row.daily_budget_current == null ? null : Number(row.daily_budget_current) * 7; // null = Google sent no budget: unknown, not $0
   return {
-    id: row.id, account: String(meta.lsa_customer_id), status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null, weekBudget,
+    id: row.id, account: String(meta.lsa_customer_id), status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: ranOn('google-lsa-sync'), callsIn: ranOn('google-lsa-leads') === today, weekBudget,
     otherBudget: weekBudget != null && today < PLAN.followFrom && Math.round(weekBudget) !== Math.round(PLAN.weekBudget) ? Math.round(weekBudget) : null,
   };
 }
@@ -170,20 +172,20 @@ function oneCustomerOnce(rows) {
   });
 }
 
-// Leads are matched every hour, but Google's cost comes once a day (6:10 AM). So the totals stop at yesterday, and the
-// cost of a day is null until a sync ran after that day ended (at the 5:30 AM email, yesterday's cost is not in yet).
-async function realAd(conn, campaign, today) {
+// Leads are matched every hour, but Google's cost comes at 5:10 and 6:10 AM. So the totals stop at yesterday, and the
+// cost of a day is null until a sync ran after that day ended (a failed 5:10 sync: the 5:30 AM email has no cost yet).
+async function realAd(conn, campaign, today, end = RUN_END) {
   const [leads, costs] = await Promise.all([
-    conn.raw(REAL_SQL, { account: campaign.account, start: PLAN.start, end: RUN_END }),
-    conn('ad_performance_daily').where({ campaign_id: campaign.id }).whereBetween('date', [PLAN.start, RUN_END]).select(conn.raw("to_char(date, 'YYYY-MM-DD') as date"), 'cost'),
+    conn.raw(REAL_SQL, { account: campaign.account, start: PLAN.start, end }),
+    conn('ad_performance_daily').where({ campaign_id: campaign.id }).whereBetween('date', [PLAN.start, end]).select(conn.raw("to_char(date, 'YYYY-MM-DD') as date"), 'cost'),
   ]);
   const rows = oneCustomerOnce(leads.rows);
   const cost = new Map(costs.map((c) => [c.date, Number(c.cost)]));
   const days = [];
-  for (let date = PLAN.start; date <= today && date <= RUN_END; date = P.addDays(date, 1)) days.push({ date, spend: campaign.syncedOn && date < campaign.syncedOn ? cost.get(date) || 0 : null });
+  for (let date = PLAN.start; date <= today && date <= end; date = P.addDays(date, 1)) days.push({ date, spend: campaign.syncedOn && date < campaign.syncedOn ? cost.get(date) || 0 : null });
   const done = rows.filter((r) => r.date < today);
   return {
-    kind: 'real', days, calls: rows.map(publicCall),
+    kind: 'real', callsIn: campaign.callsIn, days, calls: rows.map(publicCall),
     costUntil: days.filter((d) => d.spend != null).at(-1)?.date || null,
     totals: {
       calls: done.length, spend: days.reduce((sum, d) => sum + (d.spend || 0), 0), missed: done.filter((r) => r.answered === false).length,
@@ -245,13 +247,13 @@ const mattLine = ({ places }, { week, booked, open, rideAlong }) => `Week of ${m
 const limitLine = ({ today, weekBudget }) => (today >= PLAN.followFrom && weekBudget != null ? `The LSA limit is now ${usd(weekBudget)} a week` : null);
 
 // The finished days in one sentence. Google's cost comes a day later than the calls, so the sentence says how far it goes.
-function sumLine({ today, doneDays, ad: { kind, days, totals, costUntil } }) {
+function sumLine({ today, doneDays, ad: { kind, callsIn, days, totals, costUntil } }) {
   if (kind === 'real' && !doneDays) return 'The real ad starts today';
   const last = days.filter((d) => d.date < today).at(-1).date;
   const cost = kind === 'practice' || costUntil === last ? usd(totals.spend) : costUntil ? `${usd(totals.spend)} until ${monthDay(costUntil)}` : 'cost not in yet';
   const dates = days[0].date === last ? monthDay(last) : `${monthDay(days[0].date)} to ${monthDay(last)}`;
   const sales = totals.firstSales ? `, ${usd(totals.firstSales)} first-visit sales` : '';
-  return `${kind === 'real' ? 'Real ad' : 'Practice'}, ${dates}: ${count(totals.calls, 'paid call')}, ${cost}, ${totals.missed} missed, ${count(totals.customers, 'new customer')}${sales}`;
+  return `${kind === 'real' ? 'Real ad' : 'Practice'}, ${dates}: ${count(totals.calls, 'paid call')}, ${cost}, ${totals.missed} missed, ${count(totals.customers, 'new customer')}${sales}${kind === 'real' && !callsIn ? '. The newest calls are not in yet' : ''}`;
 }
 
 function warningLines({ otherBudget, performanceMax, plan }) {
@@ -270,16 +272,45 @@ function panelText(data) {
   };
 }
 
-/** Plain lines for the Morning Ops email. Pure. */
+/** The heading of those lines in the email: from the first day of the real ad they are real numbers, not a simulation. */
+const emailTitle = (now) => (etDateString(now) < PLAN.start ? 'LSA SIMULATION' : 'LOCAL SERVICES AD SO FAR (REAL)');
+
+/** Yesterday's real ad in one line, for as long as the ad runs. Pure. Nothing when it is paused and yesterday was empty,
+ * except in the weeks it should be running: then it says that no money was spent. */
+function realAdLine({ status, ad, date }) {
+  const { spend } = ad.days.find((d) => d.date === date);
+  const calls = ad.calls.filter((c) => c.date === date);
+  const name = `Local Services ad, ${weekday(date)} ${monthDay(date)}`;
+  const cost = `${name}: ${spend == null ? 'cost not in from Google yet' : `${usd(spend)} spent`}`;
+  if (!ad.callsIn) return `${cost}. Its calls are not all in from Google yet.`;
+  if (status !== 'active' && !calls.length && spend === 0) return date <= RUN_END ? `${name}: the ad is paused at Google and spent nothing.` : null;
+  const unmatched = calls.filter((c) => c.answered == null).length;
+  return `${cost}, ${count(calls.length, 'paid call')}, ${calls.filter((c) => c.answered === false).length} missed`
+    + `${unmatched ? ` (${unmatched} not matched to our phone log yet)` : ''}, ${count(calls.filter((c) => c.won).length, 'new customer')}.`;
+}
+
+/** That line for the Agents block, or none before the first real day ended and none when the account is turned off
+ * (GOOGLE_LSA_CUSTOMER_ID=off). Throws on a failed read: never a false $0. */
+async function loadRealAdYesterday({ conn = db, now = new Date() } = {}) {
+  const today = etDateString(now);
+  if (today <= PLAN.start || !customerId()) return [];
+  const campaign = await loadCampaign(conn, today);
+  if (!campaign) throw Object.assign(new Error('no synced Local Services campaign'), { code: 'no campaign' });
+  const date = P.addDays(today, -1);
+  const line = realAdLine({ status: campaign.status, date, ad: await realAd(conn, campaign, today, date) });
+  return line ? [line] : [];
+}
+
+/** Plain lines for the Morning Ops email. Pure. Yesterday's real ad is in the Agents block (realAdLine). */
 function formatLsaSimulationLines(data) {
   if (!data || data.today > EMAIL_LAST_DAY) return [];
   const { ad: { kind }, expected, plan, doneDays } = data;
-  const yesterday = dayLine(data, P.addDays(data.today, -1), `${kind === 'real' ? 'Real ad' : 'Practice'} yesterday`);
+  const yesterday = kind === 'practice' && dayLine(data, P.addDays(data.today, -1), 'Practice yesterday');
   return [
     ...(yesterday ? [yesterday] : []),
     `${sumLine(data)}${kind === 'practice' ? '. No money spent' : ''}`,
     ...(kind === 'practice' ? [openLine(data)] : []),
-    ...(doneDays && expected ? [`Expected by now: ${span(expected.enough.calls)} calls if $${plan.price.pest} is enough, ${span(expected.few.calls)} if it is too low`] : []),
+    ...(doneDays && expected ? [`The practice run expected by now: ${span(expected.enough.calls)} calls if $${plan.price.pest} is enough, ${span(expected.few.calls)} if it is too low`] : []),
     ...(limitLine(data) ? [limitLine(data)] : []),
     `Matt, ${mattLine(data.matt, data.matt.weeks[0]).replace('Week', 'week')}`,
     ...warningLines(data),
@@ -299,5 +330,5 @@ async function loadLsaSimulationLines(conn, now = new Date()) {
 
 module.exports = {
   PLAN, RUN_END, PRACTICE_START, EMAIL_LAST_DAY, LAST_DAY, PAST_DAYS, CALLS_A_DAY, ORDINARY_PICK, CALLERS_SQL, REAL_SQL, mattSql,
-  toCaller, buildLsaSimulation, formatLsaSimulationLines, loadLsaSimulationLines,
+  toCaller, buildLsaSimulation, formatLsaSimulationLines, loadLsaSimulationLines, emailTitle, realAdLine, loadRealAdYesterday,
 };

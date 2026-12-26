@@ -69,8 +69,8 @@
         "USE /api/public/secure-card (rejectUndecodablePath#bb89d3d2)",
         "USE /api/public/secure-card (inline function#8abc12e6)",
         "USE /api/public/track (trackPublicPreparser#b1816382)",
-        "USE /api/public/email-resubscribe (preParserGuard#94f73947)",
-        "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
+        "USE /api/public/email-resubscribe (preParserGuard#21b61e51)",
+        "USE /api/public/lead-drip (preParserGuard#b9d33772)",
         "USE /api/public/home (preLimiterGuard#fcbfa1c4)",
         "USE /api/rate (rejectUndecodablePath#bb89d3d2)",
         "USE /api/review (rejectUndecodablePath#bb89d3d2)",
@@ -406,7 +406,7 @@
       "mount": "/api/public/email-resubscribe",
       "reason": "Emailed 'Turn Waves emails back on?' confirm link (gap #18; owner 2026-11-04 chose confirm email incl. 'a small confirm page', copy approved): GET renders a read-only page, POST (the deliberate tap from that mailbox) lifts the customer's own unsubscribe; 32-byte token stored as sha256 only, 7-day expiry, single use",
       "routes": [
-        "USE /api/public/email-resubscribe (preParserGuard#94f73947)",
+        "USE /api/public/email-resubscribe (preParserGuard#21b61e51)",
         "GET /api/public/email-resubscribe/:token",
         "POST /api/public/email-resubscribe/:token"
       ]
@@ -416,7 +416,7 @@
       "mount": "/api/public/lead-drip",
       "reason": "Emailed 'Already handled / close my file' confirm link from new_lead drip emails (owner 2026-11-29 /grill-me Decision 7/8): read-only GET renders confirm page so mail scanners never mutate state, POST cancels active drip and marks open lead lost ('already_handled'); HMAC-SHA256 signed token ('lead-drip-close:'), 30-day expiry; uniform 404 with privacy headers while GATE_NEW_LEAD_DRIP_EXTENDED is dark",
       "routes": [
-        "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
+        "USE /api/public/lead-drip (preParserGuard#b9d33772)",
         "GET /api/public/lead-drip/close/:token",
         "POST /api/public/lead-drip/close/:token"
       ]

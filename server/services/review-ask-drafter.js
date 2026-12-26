@@ -579,6 +579,8 @@ const INTERACTION_TEXT = {
   tech_home_spoke_with_them: "The customer was home. I talked with them in person; we spoke during the visit.",
   not_home_full_access: "The customer was not home, so I missed them. I had full access to the property.",
   not_home_partial_access: "The customer was not home, so I missed them. I had only partial access to the property.",
+  customer_home: "The customer was home.",
+  customer_not_home: "The customer was not home, so I missed them.",
   met_agent_property_manager: "I met with the agent or property manager on site for access.",
   // Says nothing about who was home: only that a concern was recorded.
   customer_specific_concern: "The customer had a specific concern for this visit.",

@@ -3,7 +3,7 @@
 // checks (gate → customer → payer → already-on-Auto-Pay → saved-method
 // auto-secure → dedup/expiry → mint), the two deliveries (inline hands the
 // link back and sends nothing; sms rides the card_request purpose,
-// operator-initiated; email renders payment.autopay_setup_link through the
+// operator-initiated; email renders autopay.setup_invitation through the
 // template library), the page state machine, and the completion tail.
 
 let mockTableHandlers = {};
@@ -441,11 +441,11 @@ describe('requestAutopaySetupLink — link minting and delivery', () => {
     expect(calls.some((c) => c[0] === 'update' && c[1].sent_at)).toBe(false);
   });
 
-  it('email: sends payment.autopay_setup_link to the account holder through the template library and stamps sent_at', async () => {
+  it('email: sends autopay.setup_invitation to the account holder through the template library and stamps sent_at', async () => {
     const r = await requestAutopaySetupLink({ customerId: 'cust-1', delivery: 'email', trigger: 'admin' });
     expect(r).toEqual(expect.objectContaining({ action: 'sent', channel: 'email', secureUrl: expect.stringMatching(/\/secure\//) }));
     expect(mockSendTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      templateKey: 'payment.autopay_setup_link',
+      templateKey: 'autopay.setup_invitation',
       to: 'pat@example.com',
       payload: expect.objectContaining({ first_name: 'Pat', secure_link: r.secureUrl, expires_on: expect.any(String) }),
       recipientType: 'customer',
@@ -495,7 +495,7 @@ describe('requestAutopaySetupLink — link minting and delivery', () => {
   });
 
   it('email: an inactive or missing template is a dark lever — the link exists but nothing sends', async () => {
-    const disabled = new Error('email template payment.autopay_setup_link is inactive');
+    const disabled = new Error('email template autopay.setup_invitation is inactive');
     disabled.code = 'EMAIL_TEMPLATE_DISABLED';
     mockSendTemplate.mockRejectedValueOnce(disabled);
     expect((await requestAutopaySetupLink({ customerId: 'cust-1', delivery: 'email' })).reason).toBe('email_template_inactive');
@@ -646,7 +646,7 @@ describe('autopayDeliveryPreflight — read-only "could this channel deliver" (r
   it('email: a healthy customer passes through the template library\'s no-send preflight', async () => {
     expect(await autopayDeliveryPreflight({ customerId: 'cust-1', customer: CUSTOMER, delivery: 'email' })).toEqual({ ok: true });
     expect(mockPreflightTemplateSend).toHaveBeenCalledWith(expect.objectContaining({
-      templateKey: 'payment.autopay_setup_link',
+      templateKey: 'autopay.setup_invitation',
       to: 'pat@example.com',
       payload: expect.objectContaining({ first_name: 'Pat', secure_link: 'https://portal.test/secure/preflight-check', expires_on: expect.any(String) }),
     }));
@@ -667,7 +667,7 @@ describe('autopayDeliveryPreflight — read-only "could this channel deliver" (r
   });
 
   it('email: an inactive or missing template is email_template_inactive; a suppressed address carries the library\'s reason', async () => {
-    mockPreflightTemplateSend.mockResolvedValue({ ok: false, reason: 'email template payment.autopay_setup_link is paused', code: 'EMAIL_TEMPLATE_DISABLED' });
+    mockPreflightTemplateSend.mockResolvedValue({ ok: false, reason: 'email template autopay.setup_invitation is paused', code: 'EMAIL_TEMPLATE_DISABLED' });
     expect(await autopayDeliveryPreflight({ customerId: 'cust-1', customer: CUSTOMER, delivery: 'email' }))
       .toEqual({ ok: false, reason: 'email_template_inactive' });
     mockPreflightTemplateSend.mockResolvedValue({ ok: false, reason: 'template not found', code: 'EMAIL_TEMPLATE_UNAVAILABLE' });

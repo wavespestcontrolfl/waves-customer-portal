@@ -322,7 +322,7 @@ describe('application method and area', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'headway')).toEqual({
-      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 6400, areaUnit: 'sqft',
+      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'lb', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 6400, areaUnit: 'sqft',
     });
   });
 

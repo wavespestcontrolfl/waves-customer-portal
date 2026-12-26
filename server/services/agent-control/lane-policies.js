@@ -167,6 +167,7 @@ const LANE_RUNTIME = {
   contact_dictation: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'transcription_contact' },
   address_recovery: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'structured_extraction' },
   tech_dictation: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
+  social_video_words: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
   // Speech to text for Fast Complete voice fill: one provider, no stored output (the words live only inside the request).
   voice_fill_transcription: { side_effect_class: 'draft_for_human', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
   // Optional staff dictation cleanup (GATE_DICTATION_CLEANUP): direct OpenAI Responses call with store:false, fails open to raw transcript.
@@ -231,6 +232,7 @@ const LANE_RUNTIME = {
   // The same packages on Cloudflare Clef (GATE_TYPED_DECISIONS_CLEF, dark): shadow-only, same rules as typed_decisions.
   typed_decisions_clef: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0' },
   treatment_zone: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'property_measurement' },
+  social_video_pictures: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // offline (Codex r18): the caption ladder passes no timeoutMs, so a stalled first Gemini rung never reaches either fallback.
   tech_caption_vision: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // offline (Codex r17): satellite's parallel image fetches and turf OCR's Gemini leg carry no AbortSignal, and the OCR reading
@@ -350,6 +352,7 @@ const LANE_RUNTIME = {
   social_copy: { side_effect_class: 'irreversible_external', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3' },
   // M3 (Codex r23): judgeSocialCopy's verdict is applied unattended — a rejection flips the post to compliance_rejected or parks the GBP action.
   social_judge: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'compliance_check', maturity: 'M3' },
+  social_video_copy: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2' },
   // M2 (Codex r20): captions return to editable textareas; a separate Publish action posts the selected versions.
   tech_caption_copy: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M2' },
   review_ask: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M3' },

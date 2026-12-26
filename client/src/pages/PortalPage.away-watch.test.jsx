@@ -18,18 +18,20 @@ vi.mock('../utils/api', () => ({
 }));
 
 import api from '../utils/api';
+import { openPropertySection } from '../test-property-sections';
 import { PropertyTab } from './PortalPage';
 import { AWAY_WATCH_COPY, awayWatchSummary, awayWatchDayLabel } from '../lib/awayWatchCopy';
 
 const customer = { id: 'cust-1', firstName: 'Pat', lastName: 'Customer', phone: '9415551234', email: 'pat@example.com', tier: 'Gold', property: {} };
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/?tab=property#away-watch'); // opens that section
   vi.clearAllMocks();
   api.getWateringPlan.mockResolvedValue({ available: false });
   api.getServicePreferences.mockResolvedValue({ preferences: {} });
   api.updatePropertyPreferences.mockResolvedValue({ preferences: {}, saved: true });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {  window.history.replaceState(null, '', '/'); cleanup(); vi.restoreAllMocks(); });
 
 const sectionOf = async () => (await screen.findByText(AWAY_WATCH_COPY.description)).closest('section');
 
@@ -86,7 +88,8 @@ describe('Away Watch section on the Property tab', () => {
     api.getPropertyPreferences.mockResolvedValue({ preferences: {}, hasLawnCare: false, awayWatchEnabled: true });
     render(<PropertyTab customer={customer} />);
     await sectionOf();
-    fireEvent.change(screen.getByLabelText('Community Gate'), { target: { value: '#1234' } });
+    await openPropertySection('Getting in');
+    fireEvent.change(screen.getByLabelText('Community gate'), { target: { value: '#1234' } });
     fireEvent.change(screen.getByLabelText(AWAY_WATCH_COPY.fromLabel), { target: { value: '2026-06-01' } });
     fireEvent.change(screen.getByLabelText(AWAY_WATCH_COPY.untilLabel), { target: { value: '2026-09-15' } });
     fireEvent.change(screen.getByLabelText(AWAY_WATCH_COPY.fromLabel), { target: { value: '' } });
@@ -112,7 +115,8 @@ describe('Away Watch section on the Property tab', () => {
     fireEvent.change(screen.getByLabelText(AWAY_WATCH_COPY.untilLabel), { target: { value: '' } });
     failFirst(new Error('network down'));
     // A later edit flushes the queue: the withdrawn pair must not ride it.
-    fireEvent.change(screen.getByLabelText('Community Gate'), { target: { value: '#1234' } });
+    await openPropertySection('Getting in');
+    fireEvent.change(screen.getByLabelText('Community gate'), { target: { value: '#1234' } });
     await waitFor(() => expect(api.updatePropertyPreferences).toHaveBeenCalledTimes(2), { timeout: 3000 });
     const sent = api.updatePropertyPreferences.mock.calls[1][0];
     expect(sent).toMatchObject({ neighborhoodGateCode: '#1234' });

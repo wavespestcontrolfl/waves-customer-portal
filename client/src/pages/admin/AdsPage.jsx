@@ -614,7 +614,7 @@ function useAdvisorActions({ setReport, setLoadError, reloadHistory }, ask) {
       // The list loaded before this run starts with the report it replaced.
       reloadHistory();
     } catch (err) {
-      setGenerateError(`Couldn't regenerate the report: ${err?.message || "request failed"}`);
+      setGenerateError(`Couldn't get advice: ${err?.message || "request failed"}`);
     } finally {
       generatingRef.current = false;
       setGenerating(false);
@@ -650,10 +650,9 @@ function AdvisorHeader({ report, generating, onGenerate }) {
         <div className="text-ink-primary">
           AI campaign advisor{report?.date ? ` · Last run ${formatAdvisorDate(report.date, "long")}` : ""}
         </div>
-        <div>Runs only when you press the button.</div>
       </div>
       <Button onClick={onGenerate} disabled={generating}>
-        {generating ? "Regenerating..." : "Regenerate"}
+        {generating ? "Getting advice..." : "Get advice"}
       </Button>
     </div>
   );
@@ -667,7 +666,7 @@ function AdvisorAlert({ message }) {
   );
 }
 
-// A failed read gets Retry. A failed run does not: Regenerate is its retry.
+// A failed read gets Retry. A failed run does not: Get advice is its retry.
 function AdvisorNotices({ generating, generateError, readError, onRetry }) {
   return (
     <>
@@ -716,7 +715,7 @@ function AdvisorEmptyState({ flagged, unanalysed }) {
       {(unanalysed || flagged) && (
         <div className="text-ui-body text-ink-secondary">
           {unanalysed
-            ? "The advisor did not analyse the campaigns, so there is no advice here. Regenerate once it is available."
+            ? "The advisor did not analyse the campaigns, so there is no advice here. Press Get advice once it is available."
             : "See the flagged items below."}
         </div>
       )}

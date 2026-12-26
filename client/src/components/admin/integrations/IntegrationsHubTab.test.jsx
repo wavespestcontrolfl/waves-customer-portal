@@ -642,14 +642,14 @@ describe("IntegrationsHubTab", () => {
     });
 
     mountHub();
-    expect(await screen.findByText("1,240 texts · 312 calls (30d)")).toBeInTheDocument();
-    expect(screen.getByText("519 ad clicks · 94 conversions sent (30d)")).toBeInTheDocument();
+    expect(await screen.findByText("1,240 texts · 312 calls in 30 days")).toBeInTheDocument();
+    expect(screen.getByText("519 ad clicks · 94 conversions sent in 30 days")).toBeInTheDocument();
     expect(screen.getByText("No count yet")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Twilio"));
     const twilioDialog = screen.getByRole("dialog", { name: "Twilio details" });
     expect(within(twilioDialog).getByText("Activity")).toBeInTheDocument();
-    expect(within(twilioDialog).getByText("1,240 texts · 312 calls (30d)")).toBeInTheDocument();
+    expect(within(twilioDialog).getByText("1,240 texts · 312 calls in 30 days")).toBeInTheDocument();
     fireEvent.click(within(twilioDialog).getByRole("button", { name: "Close" }));
 
     fireEvent.click(screen.getByText("Railway"));

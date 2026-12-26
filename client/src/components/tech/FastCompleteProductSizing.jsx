@@ -56,9 +56,6 @@ export function plannedAmountText(row) {
   return hasAmount(row) && gallons ? `${gallonsText(gallons)} · ${amountText(row.totalAmount, row.amountUnit)}` : rowAmountText(row);
 }
 
-/** The outside tank a house-mix product is sprayed from, or null. */
-export const tankOf = (rows, row) => ['taurus', 'crosscheck'].find((tank) => pestTankRows(rows, tank).some((item) => item.row.productId === row.productId)) || null;
-
 /** The gallons buttons for one outside tank. Not answered, the visit still closes on the planned amounts. */
 export function TankGallons({ tank, rows, locked, onScale }) {
   const { row } = pestTankRows(rows, tank)[0];
@@ -136,7 +133,7 @@ export function sizingUiFor(ctx, rows) {
 
 export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
-  const askFeet = (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
+  const askFeet = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
       {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
@@ -162,6 +159,7 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
     pickerProducts: ctx.pickerProducts,
     stationServicedCount,
     houseMix: ctx.houseMix === true,
+    blankStart: ctx.blankStart === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
     saveHomeFeet: ctx.saveHomeFeet || null,

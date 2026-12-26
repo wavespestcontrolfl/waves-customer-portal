@@ -44,7 +44,6 @@ it("shows a progress chip in the list", async () => {
   route({ "GET /admin/bid-desk/": LIST_ON });
   renderPage("/");
   expect(await screen.findByText("7/12")).toBeInTheDocument();
-  expect(screen.getByText(/14, 7 and 2 days before a confirmed date/)).toBeInTheDocument();
 });
 
 it("starts a checklist from the bid's type, then ticks a line", async () => {

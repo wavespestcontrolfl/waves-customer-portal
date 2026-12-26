@@ -127,17 +127,14 @@ describe('saved home screen in the portal', () => {
     expect(screen.getByRole('heading', { name: 'Updating…' })).toBeInTheDocument();
   });
 
-  it('starts every live read exactly once when the account turns fresh, and shows Pay now and the Refer amount only then', async () => {
-    api.getReferrals.mockResolvedValue({ stats: { total: 1 }, totalEarned: 5000, rewardPerReferral: 25 });
+  it('starts every live read exactly once when the account turns fresh, and shows the balance only then', async () => {
     const { rerender } = view();
     await screen.findByText(/hello pat/i);
     auth.saved = false;
     auth.customer = FRESH_CUSTOMER;
     rerender(<BrowserRouter><PortalPage /></BrowserRouter>);
-    expect(await screen.findByText('Pay now')).toBeInTheDocument();
-    for (const read of ['getBalance', 'getServiceStats', 'getAutopay', 'getReferrals', 'getGoogleReviewCard']) expect(api[read]).toHaveBeenCalledTimes(1);
-    const refer = screen.getAllByRole('button').find((b) => /^refer/i.test(b.textContent.trim()) && !b.closest('nav'));
-    await waitFor(() => expect(refer).toHaveTextContent('$25 credit'));
+    expect(await screen.findByRole('button', { name: /^Balance due/ })).toBeInTheDocument();
+    for (const read of ['getBalance', 'getAutopay', 'getGoogleReviewCard']) expect(api[read]).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('portal-updating')).not.toBeInTheDocument();
   });
 
@@ -147,7 +144,7 @@ describe('saved home screen in the portal', () => {
     view();
     await screen.findByText(/hello pat/i);
     await waitFor(() => expect(api.getBalance).toHaveBeenCalled());
-    for (const read of ['getBalance', 'getServiceStats', 'getAutopay', 'getReferrals']) expect(api[read]).toHaveBeenCalledTimes(1);
+    for (const read of ['getBalance', 'getAutopay']) expect(api[read]).toHaveBeenCalledTimes(1);
   });
 
   it('probes Messages only once the account is fresh and never renders the retired floating chat pill', async () => {

@@ -66,7 +66,7 @@ describe('YTD totals net of partial refunds', () => {
     render(<BillingTab customer={customer} />);
 
     expect(await screen.findByText('−$40.00 refunded')).toBeInTheDocument();
-    expect(screen.getAllByText('$60.00').length).toBeGreaterThan(0);
+    expect(screen.getByText(new RegExp(`\\$60\\.00 paid in ${THIS_YEAR}`))).toBeInTheDocument();
   });
 });
 
@@ -103,11 +103,9 @@ describe('treated lawn area', () => {
   it('shows the stored treated-lawn figure without subtracting beds', async () => {
     render(<PropertyTab customer={customer} />);
 
-    expect(await screen.findByText('Treated Lawn')).toBeInTheDocument();
-    expect(screen.getByText('5,000 sq ft')).toBeInTheDocument();
-    expect(screen.getByText('Beds')).toBeInTheDocument();
-    expect(screen.getByText('800 sq ft')).toBeInTheDocument();
-    expect(screen.queryByText('4,200 sq ft')).not.toBeInTheDocument();
+    const facts = await screen.findByText(/5,000 sq ft/);
+    expect(facts).toHaveTextContent('800 sq ft');
+    expect(screen.queryByText(/4,200 sq ft/)).not.toBeInTheDocument();
   });
 });
 
@@ -133,8 +131,7 @@ describe('expanded visit hydration and pagination', () => {
     // No reportUrl on this fixture → the local fallback summary, never an
     // iframe pointed at "/null".
     expect(document.querySelector('iframe')).toBeNull();
-    // Row header + fallback summary title.
-    expect(screen.getAllByText('Lawn Fertilization Round 2')).toHaveLength(2);
+    expect(screen.getAllByText('Lawn Fertilization Round 2')).toHaveLength(1);
   });
 
   it('offers Load More when the server reports more visits than one page', async () => {

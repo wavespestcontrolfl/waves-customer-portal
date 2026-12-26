@@ -3,8 +3,6 @@ import { hasLeaveGuards } from "../../lib/navigation-guard";
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  Activity,
-  ChevronRight,
   KeyRound,
   RotateCcw,
   Save,
@@ -163,7 +161,7 @@ const SETTINGS_TAB_GROUPS = [
 
 // Per-leaf nav metadata for the sub-tab pill row.
 const SETTINGS_LEAF_META = {
-  general: { label: "General" },
+  general: { label: "Account" },
   "link-library": { label: "Links" },
   integrations: { label: "Integrations" },
   "service-reports": { label: "Reporting" },
@@ -443,7 +441,7 @@ function useGateList() {
 function GateListError({ error, onRetry }) {
   return (
     <ActionFeedback className="flex flex-wrap items-center justify-between gap-3">
-      <span>Could not load gates: {error}</span>
+      <span>Could not load switches: {error}</span>
       <Button onClick={onRetry}>Retry</Button>
     </ActionFeedback>
   );
@@ -461,7 +459,7 @@ function GateSettingBadge({ gate }) {
   // Stray spaces are shown in quotes: readers that do not trim see another value.
   if (gate.value !== gate.value.trim()) return <Badge tone="alert" dot>{`"${gate.value}"`}</Badge>;
   const off = /^(false|off|0|no)$/i.test(gate.value);
-  return <Badge tone={off ? "neutral" : "strong"} dot>{gate.value}</Badge>;
+  return <Badge tone={off ? "neutral" : "strong"} dot>{{ true: "On", false: "Off" }[gate.value] || gate.value}</Badge>;
 }
 
 // The switch shows the variable as the code reads it (the server applies the
@@ -568,7 +566,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
   return (
     <Dialog open onClose={busy ? undefined : onClose} size="md">
       <DialogHeader>
-        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {request.name}</DialogTitle>
+        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {switchLabel(request.name)}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
         {preview && (
@@ -621,29 +619,44 @@ function GateFlipDialog({ request, onClose, onDone }) {
   );
 }
 
-function filterFeatureGates(gates, query) {
+// Words a stored switch name spells in code or in capitals.
+const SWITCH_WORDS = {
+  sms: "text", ib: "Intelligence Bar", gbp: "Google profile", kb: "knowledge", pnl: "P&L", appt: "appointment",
+  auth: "sign-in", mfa: "two-step sign-in", google: "Google", stripe: "Stripe", twilio: "Twilio", waves: "Waves",
+  facebook: "Facebook", instagram: "Instagram", railway: "Railway",
+};
+const SWITCH_CAPITALS = /^(a2a|ach|aeo|ai|aio|api|crm|cta|dacs|epa|eta|faq|gl|gpt|hoa|id|irs|jev|kpi|llm|lsa|mcp|paf|pdf|ppc|qa|rcs|sds|seo|sla|ui|url|voip|wdo)$/;
+
+// "GATE_LEAD_SMS_REPLY" reads "Lead text reply". The stored name is under Details and still finds the row.
+function switchLabel(name) {
+  const words = name.replace(/^GATE_/, "").toLowerCase().split("_")
+    .map((w) => SWITCH_WORDS[w] || (SWITCH_CAPITALS.test(w) ? w.toUpperCase() : w));
+  const label = words.join(" ");
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+// At rest: every switch that is set, on by default, or was just changed here. Search looks through all of them.
+function filterFeatureGates(gates, query, written) {
   const q = query.trim().toLowerCase();
-  if (!q) return gates;
+  if (!q) return gates.filter((g) => g.set || g.readsOn || g.name in written);
   return gates.filter((g) =>
-    `${g.name || ""} ${g.description || ""}`.toLowerCase().includes(q),
+    `${g.name || ""} ${switchLabel(g.name || "")} ${g.description || ""}`.toLowerCase().includes(q),
   );
 }
 
-// One or two plain sentences, with the full note a tap away. The confirm
-// dialog always shows the full description (GateFlipDialog).
+// One or two plain sentences. The stored name, which Railway needs, and the
+// full note are a tap away. The confirm dialog always shows both (GateFlipDialog).
 function GateDescription({ gate: { name, description, summary } }) {
-  if (!description) return null;
   return (
     <>
-      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
-      {summary && summary !== description && (
-        <details>
-          <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
-            Details
-          </summary>
-          <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>
-        </details>
-      )}
+      {description && <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>}
+      <details>
+        <summary aria-label={`Details for ${switchLabel(name)}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+          Details
+        </summary>
+        <p className="break-all pb-1 text-ui-caption text-ink-secondary u-nums">{name}</p>
+        {summary && summary !== description && <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>}
+      </details>
     </>
   );
 }
@@ -652,7 +665,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
-        <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
+        <div className="break-words font-medium text-ink-primary u-nums">{switchLabel(g.name)}</div>
         <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
@@ -671,7 +684,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
           <Switch
             checked={gateReadsOn(g, written)}
             onChange={(next) => setFlipRequest({ name: g.name, value: next ? "true" : "false" })}
-            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${g.name}`}
+            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${switchLabel(g.name)}`}
           />
         )}
       </div>
@@ -680,23 +693,23 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
 }
 
 function FeatureGatesList({ gates, query, setQuery, flipAvailable, written, setFlipRequest }) {
-  const visibleGates = filterFeatureGates(gates, query);
+  const visibleGates = filterFeatureGates(gates, query, written);
   const hasQuery = query.trim().length > 0;
   return (
     <>
       <SearchInput
         className="mb-3"
-        aria-label="Search feature gates"
+        aria-label="Search switches"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
       {hasQuery && (
         <p className="mb-2 text-ui-caption text-ink-secondary u-nums">
-          Showing {visibleGates.length} of {gates.length} gates.
+          {visibleGates.length} of {gates.length} switches
         </p>
       )}
       {visibleGates.length === 0 ? (
-        <ActionFeedback className="min-h-16">No feature gates match “{query.trim()}”.</ActionFeedback>
+        <ActionFeedback className="min-h-16">{hasQuery ? `No switches match “${query.trim()}”.` : "No switches are set."}</ActionFeedback>
       ) : (
         <div className="divide-y divide-zinc-200">
           {visibleGates.map((g) => (
@@ -731,19 +744,19 @@ function FeatureGatesTab() {
       return next;
     });
   }, [gates]);
-  const setCount = (gates || []).filter((g) => g.set).length;
   return (
-    <Card>
+    <Card className="ui-tags-plain">
       <CardHeader>
-        <CardTitle>Feature gates</CardTitle>
-        <p className="mt-1 text-ui-body text-ink-secondary">
-          What each GATE_ variable is set to in Railway now.
-          {gates && ` ${setCount} of ${gates.length} set.`}
-        </p>
+        <CardTitle>Switches</CardTitle>
+        {gates && (
+          <p className="mt-1 text-ui-body text-ink-secondary u-nums">
+            {`${gates.filter((g) => g.readsOn).length} on. Search finds the ${gates.filter((g) => !g.set && !g.readsOn).length} not set.`}
+          </p>
+        )}
       </CardHeader>
       <CardBody>
         {error && <GateListError error={error} onRetry={retry} />}
-        {!gates && !error && <ActionFeedback>Loading gates...</ActionFeedback>}
+        {!gates && !error && <ActionFeedback>Loading switches...</ActionFeedback>}
         {gates && (
           <FeatureGatesList
             gates={gates}
@@ -755,10 +768,7 @@ function FeatureGatesTab() {
           />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
-          Shows each feature switch currently set in Railway.
-          {flipAvailable
-            ? " Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."
-            : " To change a switch, update it in Railway Variables; every change restarts the server."}
+          {flipAvailable ? "Every change restarts the portal." : "Change a switch in Railway. Every change restarts the portal."}
         </p>
         {flipRequest && (
         <GateFlipDialog
@@ -932,19 +942,13 @@ function VisitTimelineSettingsCard() {
         {/* The save sends the whole config: no edit while it runs, or the
             reply would overwrite it unsaved. */}
         <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
-        <Toggle checked={config.enabled !== false} onChange={(value) => update({ enabled: value })} label="Enable Visit Timeline" description="Show one unified customer-facing visit timeline on service reports." />
-        <Toggle checked={config.showOnCustomerReports !== false} onChange={(value) => update({ showOnCustomerReports: value })} label="Show on customer reports" />
-        <Toggle checked={config.showTechnicianEnRoute !== false} onChange={(value) => update({ showTechnicianEnRoute: value })} label="Show technician en route" description="Source: Bouncie." />
-        <Toggle checked={config.showTechnicianOnSite !== false} onChange={(value) => update({ showTechnicianOnSite: value })} label="Show technician on site" description="Source: Bouncie." />
-        <div className="my-3 rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-3">
-          <div className="font-medium text-ink-primary">Service completed is required</div>
-          <div className="mt-1 text-ui-caption text-ink-secondary">
-            Completed reports always show Service completed from Waves report finalization.
-          </div>
-        </div>
-        <Toggle checked={config.showCustomerContact !== false} onChange={(value) => update({ showCustomerContact: value })} label="Show customer contact detail" description="Shown inside Visit Timeline, not as a primary milestone." />
-        <Toggle checked={config.showReportGenerated === true} onChange={(value) => update({ showReportGenerated: value })} label="Show report generated detail" description="Secondary detail only. Hidden by default." />
-        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Show duration when reliable" />
+        <Toggle checked={config.enabled !== false} onChange={(value) => update({ enabled: value })} label="Visit timeline" />
+        <Toggle checked={config.showOnCustomerReports !== false} onChange={(value) => update({ showOnCustomerReports: value })} label="On customer reports" />
+        <Toggle checked={config.showTechnicianEnRoute !== false} onChange={(value) => update({ showTechnicianEnRoute: value })} label="Technician en route" />
+        <Toggle checked={config.showTechnicianOnSite !== false} onChange={(value) => update({ showTechnicianOnSite: value })} label="Technician on site" />
+        <Toggle checked={config.showCustomerContact !== false} onChange={(value) => update({ showCustomerContact: value })} label="Customer contact detail" />
+        <Toggle checked={config.showReportGenerated === true} onChange={(value) => update({ showReportGenerated: value })} label="Report generated detail" />
+        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Duration when reliable" />
         <Field label="Minimum reliable duration" className="my-3 max-w-xs">
           <Input
             type="number"
@@ -953,9 +957,9 @@ function VisitTimelineSettingsCard() {
             onChange={(event) => update({ minimumDurationMinutes: Number(event.target.value) || 5 })}
           />
         </Field>
-        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Show timing note when duration is unavailable" />
-        <Toggle checked={config.showDataSourceNote !== false} onChange={(value) => update({ showDataSourceNote: value })} label="Show data source note" />
-        <Field label="Data source note" className="mt-3">
+        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Timing note when duration is unavailable" />
+        <Toggle checked={config.showDataSourceNote !== false} onChange={(value) => update({ showDataSourceNote: value })} label="Data source note" />
+        <Field label="Data source note text" className="mt-3">
           <Textarea
             rows={2}
             value={config.dataSourceNote || ""}
@@ -977,12 +981,12 @@ function VisitTimelineSettingsCard() {
 // from the pricing inputs: a pricing tweak must never rewrite the P&L view.
 const OVH_MAX = 99999999.99;
 const OVH_FIELDS_UI = [
-  { key: "ovhOfficePayroll", col: "ovh_office_payroll", label: "Office payroll", hint: "admin/CSR wages — NOT tech labor (that's in job costs)", max: OVH_MAX },
-  { key: "ovhRent", col: "ovh_rent", label: "Rent / storage", hint: "office, warehouse, storage units", max: OVH_MAX },
-  { key: "ovhInsurance", col: "ovh_insurance", label: "Business insurance", hint: "GL, workers' comp, umbrella", max: OVH_MAX },
-  { key: "ovhSoftware", col: "ovh_software", label: "Software & subscriptions", hint: "portal hosting, phones, SaaS", max: OVH_MAX },
-  { key: "ovhVehicleFixed", col: "ovh_vehicle_fixed", label: "Vehicles (fixed)", hint: "payments, insurance, registration — fuel rides in job drive costs", max: OVH_MAX },
-  { key: "ovhOtherGa", col: "ovh_other_ga", label: "Other G&A", hint: "banking, professional fees, misc overhead", max: OVH_MAX },
+  { key: "ovhOfficePayroll", col: "ovh_office_payroll", label: "Office payroll, not technicians", max: OVH_MAX },
+  { key: "ovhRent", col: "ovh_rent", label: "Rent / storage", max: OVH_MAX },
+  { key: "ovhInsurance", col: "ovh_insurance", label: "Business insurance", max: OVH_MAX },
+  { key: "ovhSoftware", col: "ovh_software", label: "Software & subscriptions", max: OVH_MAX },
+  { key: "ovhVehicleFixed", col: "ovh_vehicle_fixed", label: "Vehicles, not fuel", max: OVH_MAX },
+  { key: "ovhOtherGa", col: "ovh_other_ga", label: "Other G&A", max: OVH_MAX },
 ];
 
 // The owner's own office time (company_financials owner_office_*): hours a month x an
@@ -1007,14 +1011,14 @@ function overheadSaveFeedback(result, fallbackRow) {
   if (count === OVH_FIELDS_UI.length) {
     return "Saved. All 6 operating costs are entered — the dashboard's EBITDA bridge switches to these entered costs on its next refresh.";
   }
-  return `Saved (${count} of ${OVH_FIELDS_UI.length} entered). The dashboard keeps pricing estimates until all ${OVH_FIELDS_UI.length} are filled — type 0 for a real zero.`;
+  return `Saved (${count} of ${OVH_FIELDS_UI.length} entered). Type 0 for none.`;
 }
 
 function overheadStatusSummary(row, enteredAt) {
   const count = OVH_FIELDS_UI.filter((f) => row[f.col] != null).length;
   const stamp = enteredAt ? ` Last entered ${enteredAt}.` : "";
   if (count === OVH_FIELDS_UI.length) return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp}`;
-  return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp} The dashboard keeps pricing estimates until all ${OVH_FIELDS_UI.length} are filled — type 0 for a real zero.`;
+  return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp} Type 0 for none.`;
 }
 
 function OperatingCostsSettingsTab() {
@@ -1115,13 +1119,7 @@ function OperatingCostsSettingsTab() {
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <CardTitle>Operating costs</CardTitle>
-            <p className="mt-1 text-ui-body text-ink-secondary">
-              Real monthly overhead for the dashboard's adjusted-EBITDA bridge. Separate from the
-              pricing assumptions on purpose — job pricing and the company P&amp;L must not rewrite
-              each other. Until all 6 are entered, the bridge keeps pricing estimates and labels
-              itself accordingly.
-            </p>
-            <p className="mt-2 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
+            <p className="mt-1 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
             <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
@@ -1136,7 +1134,7 @@ function OperatingCostsSettingsTab() {
         <CardBody className="divide-y divide-zinc-200">
           {OVH_FIELDS_UI.map((f) => (
             <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">
-              <Field label={f.label} help={f.hint} className="min-w-0 flex-1 sm:max-w-md">
+              <Field label={f.label} className="min-w-0 flex-1 sm:max-w-md">
                 <Input
                   type="number"
                   step="0.01"
@@ -1165,11 +1163,6 @@ function OperatingCostsSettingsTab() {
       <Card>
         <CardHeader>
           <CardTitle>Your own office time</CardTitle>
-          <p className="mt-1 text-ui-body text-ink-secondary">
-            Office hours x rate are added to the office costs on the dashboard's "Office cost per stop"
-            card. Your field wage is counted for the stops you complete, in the Buyer view's profit and
-            gross margin. Leave a figure blank (or 0) and that time is not counted.
-          </p>
         </CardHeader>
         <CardBody className="divide-y divide-zinc-200">
           {OWNER_OFFICE_FIELDS_UI.map((f) => (
@@ -1332,11 +1325,7 @@ function KpiTargetsSettingsTab() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
-            <CardTitle>KPI targets</CardTitle>
-            <p className="mt-1 text-ui-body text-ink-secondary">
-              Dashboard tiles color against these: green at/above target, amber within the band, red beyond it.
-              "Lower is better" flips the comparison (callback rate, AR days, response speed).
-            </p>
+            <CardTitle>Targets</CardTitle>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
             <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
@@ -1355,7 +1344,7 @@ function KpiTargetsSettingsTab() {
                 <TH>Metric</TH>
                 <TH>Target</TH>
                 <TH>Direction</TH>
-                <TH>Amber band %</TH>
+                <TH>Amber within %</TH>
                 <TH>Last updated</TH>
               </TR>
             </THead>
@@ -1392,7 +1381,7 @@ function KpiTargetsSettingsTab() {
                         <option value="lower">Lower is better</option>
                       </Select>
                     </TD>
-                    <TD data-label="Amber band %">
+                    <TD data-label="Amber within %">
                       <Input
                         type="number"
                         min="0"
@@ -1444,7 +1433,6 @@ function LinkLibraryTab() {
   const { ask, dialog } = useAdminDialogs();
   const [links, setLinks] = useState(null);
   const [partnerData, setPartnerData] = useState({ partners: [], notifyEnabled: false });
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [loadErr, setLoadErr] = useState(null);
   const [notice, setNotice] = useState(null); // { ok, text }
   const [syncing, setSyncing] = useState(false);
@@ -1463,7 +1451,6 @@ function LinkLibraryTab() {
         if (seq !== loadSeq.current) return;
         setLinks(Array.isArray(d.links) ? d.links : []);
         setPartnerData({ partners: Array.isArray(d.allReferralPartners) ? d.allReferralPartners : [], notifyEnabled: d.partnerNotifySmsEnabled === true });
-        setLastSyncedAt(d.lastSyncedAt || null);
       })
       .catch((e) => {
         if (seq === loadSeq.current) setLoadErr(e.message);
@@ -1529,7 +1516,6 @@ function LinkLibraryTab() {
   };
 
   const all = links || [];
-  const sitemapCount = all.filter((l) => l.source === "sitemap").length;
   const q = search.trim().toLowerCase();
   const matches = (l) =>
     q.split(/\s+/).every((t) =>
@@ -1548,18 +1534,12 @@ function LinkLibraryTab() {
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Link library</CardTitle>
           <Button onClick={() => handleSync()} loading={syncing}>
-            {syncing ? "Syncing…" : "Sync website pages now"}
+            {syncing ? "Syncing…" : "Sync"}
           </Button>
         </CardHeader>
         <CardBody className="space-y-3">
-        <p className="text-ui-body text-ink-secondary">
-          Everything here is searchable from the Messages composer's Insert Link button. Synced rows
-          maintain themselves — website pages come from the wavespestcontrol.com sitemap nightly and
-          the Google review links from the office list. Add anything else below.
-        </p>
         <p className="text-ui-caption text-ink-secondary u-nums">
-          {links === null ? (loadErr ? "" : "Loading…") : `${all.length} links (${sitemapCount} website pages)`}
-          {lastSyncedAt && ` · website pages last synced ${formatETDateTime(lastSyncedAt)}`}
+          {links === null ? (loadErr ? "" : "Loading…") : `${all.length} links`}
         </p>
         {loadErr && <ActionFeedback error onRetry={load}>{loadErr}</ActionFeedback>}
         {notice && (
@@ -1579,25 +1559,12 @@ function LinkLibraryTab() {
         <CardHeader><CardTitle>Saved links</CardTitle></CardHeader>
         <CardBody>
         <SearchInput className="mb-3" aria-label="Search links" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {!q && sitemapCount > 0 && (
-          <p className="mb-2 text-ui-caption text-ink-secondary">
-            Plus {sitemapCount} website pages synced from the sitemap — search to find one.
-          </p>
-        )}
         <div className="divide-y divide-zinc-200">
           {visible.map((row) => {
             const synced = row.source !== "manual";
             return (
               <div key={row.key || row.id} className="flex min-h-14 items-center gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium text-ink-primary">{row.name}</div>
-                  <div className="truncate text-ui-caption text-ink-secondary">
-                    {String(row.url).replace(/^https?:\/\//, "")}
-                  </div>
-                </div>
-                <Badge tone={synced ? "strong" : "neutral"} className="shrink-0">
-                  {synced ? "Synced" : LINK_LIBRARY_CATEGORY_LABELS[row.category] || row.category}
-                </Badge>
+                <div className="min-w-0 flex-1 font-medium text-ink-primary">{row.name}</div>
                 {!synced && (
                   <Button
                     variant="ghost"
@@ -1792,12 +1759,6 @@ function BlackoutDaysTab() {
   const header = (
     <CardHeader>
       <CardTitle>Blackout days</CardTitle>
-      <p className="mt-1 text-ui-body text-ink-secondary">
-      Days off. Customers can't book, reschedule into, or be offered these
-      dates anywhere — booking funnel, reschedule links, estimate slots, and
-      Waves AI searches all skip them. You can still schedule manually from
-      dispatch if you choose to.
-      </p>
     </CardHeader>
   );
 
@@ -1821,10 +1782,6 @@ function BlackoutDaysTab() {
       {header}
       <CardBody>
       <h4 className="text-ui-body font-medium text-ink-primary">Weekly days off</h4>
-      <p className="mt-1 text-ui-body text-ink-secondary">
-        Highlighted days are closed every week — removed from all the same
-        customer-facing surfaces as the one-off dates below.
-      </p>
       <div className="my-4 flex flex-wrap gap-2">
         {WEEKDAY_CHIP_LABELS.map((label, dow) => {
           const off = weeklyDaysOff.includes(dow);
@@ -1844,10 +1801,7 @@ function BlackoutDaysTab() {
 
       <h4 className="text-ui-body font-medium text-ink-primary">Holidays</h4>
       <p className="mt-1 text-ui-body text-ink-secondary">
-        The days Google asks Florida businesses about. Each one stays open
-        until you close it here, and a closed holiday is closed every year.
-        Visits already booked on a day you close stay booked unless the
-        nightly auto-dispatch moves them.
+        Closing a day does not cancel booked visits.
       </p>
       <div className="mb-6 mt-2 divide-y divide-zinc-200">
         {holidays.map((h) => (
@@ -1855,7 +1809,7 @@ function BlackoutDaysTab() {
             <div>
               <div className="font-medium text-ink-primary">{h.name}</div>
               <div className="text-ui-caption text-ink-secondary u-nums">
-                Next: {fmtDay(h.date)}
+                {fmtDay(h.date)}
                 {h.observed ? " (observed)" : ""}
                 {h.observedDate ? ` · observed ${fmtDay(h.observedDate)}` : ""}
               </div>
@@ -1888,7 +1842,7 @@ function BlackoutDaysTab() {
       {blackouts.length === 0 ? (
         !loadError && (
           <div className="py-6 text-center text-ink-secondary">
-            No blackout days set — every working day is offered.
+            No blackout days set
           </div>
         )
       ) : (
@@ -1935,7 +1889,7 @@ function DayStartBody({ loaded, value, inUse, saving, saved, error, onValueChang
         <p className="mt-3 text-ui-body text-ink-secondary">
           {inUse
             ? "In use by the nightly auto-dispatch, the 4:20 AM route check and the day reports."
-            : "Not in use yet: it takes effect when the new night rules turn on."}
+            : "Not in use yet"}
         </p>
       )}
       {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
@@ -2000,11 +1954,6 @@ function DayStartTab() {
     <Card>
       <CardHeader>
         <CardTitle>Day start</CardTitle>
-        <p className="mt-1 text-ui-body text-ink-secondary">
-          The time the van leaves the start point. The first visit still starts
-          at 8:00 AM at the earliest; an earlier time lets a farther first stop
-          start at 8:00.
-        </p>
       </CardHeader>
       <CardBody>
         {loading ? (

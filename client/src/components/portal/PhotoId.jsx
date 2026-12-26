@@ -746,7 +746,7 @@ function PickerStep({ items, historyError, loadingHistoryId, onPick, onOpenHisto
       </button>
 
       <section style={{ marginTop: 6 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 8 }}>
           My Photo IDs
         </div>
         {historyError && (
@@ -804,7 +804,7 @@ function PhotosStep({ type, photos, busyPhotos, note, location, chipAnswers, onC
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {shotLabels && (
         <div data-glass="soft" style={{ borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 12 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 6 }}>
             Three photos that help most
           </div>
           <ol style={{ margin: 0, padding: '0 0 0 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -932,7 +932,7 @@ function MetricTile({ label, value }) {
   return (
     <div data-glass="chip" style={{ flex: 1, minWidth: 92, padding: '10px 12px', borderRadius: 8, textAlign: 'center' }}>
       <div data-gt="metric" style={{ fontSize: 22, fontWeight: 700, color: SHELL.text }}>{value}</div>
-      <div style={{ fontSize: 14, color: SHELL.muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginTop: 2 }}>{label}</div>
+      <div style={{ fontSize: 14, color: SHELL.muted, fontWeight: 700, marginTop: 2 }}>{label}</div>
     </div>
   );
 }
@@ -1073,7 +1073,7 @@ function EvidenceList({ title, icon, items }) {
   if (!Array.isArray(items) || items.length === 0) return null;
   return (
     <div>
-      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 6 }}>
         {title}
       </div>
       <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1145,7 +1145,7 @@ function CandidatesSection({ candidates, hasEntry }) {
   if (others.length === 0) return null;
   return (
     <section data-glass="soft" style={{ borderRadius: 8, border: `1px solid ${SHELL.border}`, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, }}>
         Other possibilities
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1200,7 +1200,7 @@ function AboutEntrySection({ entry }) {
           {entry.fact && <div style={{ fontSize: 16, color: SHELL.body, lineHeight: 1.55 }}>{entry.fact}</div>}
           {Array.isArray(entry.look_alikes) && entry.look_alikes.length > 0 && (
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 6 }}>
                 Commonly confused with
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1242,7 +1242,7 @@ function V2Result({ v2, photos, unavailablePhotoIds, onPhotoUnavailable, onRetak
           {answer.subhead && <div style={{ fontSize: 16, fontStyle: 'italic', color: SHELL.muted, marginTop: 2 }}>{answer.subhead}</div>}
         </div>
         {tierLabel && (
-          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{tierLabel}</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, }}>{tierLabel}</div>
         )}
         <ResultPhotos photos={photos} unavailablePhotoIds={unavailablePhotoIds} onPhotoUnavailable={onPhotoUnavailable} />
         {!entry && v2.generic_safety_line && (

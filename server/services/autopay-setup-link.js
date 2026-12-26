@@ -14,7 +14,7 @@
  *   - operator-initiated ONLY (admin button): 'inline' hands the link back
  *     for copy/paste (no comm); 'sms' texts it through the canonical
  *     card_request purpose with operatorInitiated; 'email' sends the
- *     payment.autopay_setup_link email template through the email template
+ *     autopay.setup_invitation email template through the email template
  *     library (audited email_messages row, suppressions, unsubscribe
  *     headers) — never a cron, never an automation trigger.
  *   - tender is card_or_bank with INSTANT bank verification only (same
@@ -25,7 +25,7 @@
  *
  * DARK BY DEFAULT: inert unless GATE_AUTOPAY_SETUP_LINK=true AND (for the
  * SMS delivery) the autopay_setup_link template is active (seeded
- * inactive) AND (for the email delivery) the payment.autopay_setup_link
+ * inactive) AND (for the email delivery) the autopay.setup_invitation
  * email template is active. Already-minted links keep working when the gate is later
  * turned off — the gate governs new links, never strands a customer
  * mid-flow (same rule as the visit lane).
@@ -42,7 +42,7 @@ const { stripSmsUrlScheme } = require('./messaging/sms-link-policy');
 const KIND = 'customer';
 const PURPOSE = 'autopay_setup_link';
 const TEMPLATE_KEY = 'autopay_setup_link';
-const EMAIL_TEMPLATE_KEY = 'payment.autopay_setup_link';
+const EMAIL_TEMPLATE_KEY = 'autopay.setup_invitation';
 const LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // Same completion-claim lease as the visit lane.
 const STALE_CLAIM_MS = 10 * 60 * 1000;
@@ -286,6 +286,8 @@ function setupLinkEmailPayload(customer, secureUrl, expiresAt) {
   return {
     first_name: customer.first_name || 'there',
     secure_link: secureUrl,
+    // True for every lane that gets here: billingLaneSupported.
+    charge_timing_line: "After each completed service, your payment method is charged that service's amount automatically, and you get a receipt every time.",
     expires_on: expiresAt
       ? new Date(expiresAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
       : '',
@@ -394,7 +396,7 @@ async function emailSetupLink({ customer, customerId, request, secureUrl, trigge
       idempotencyKey: `autopay_setup_link_email:${request.id}:${crypto.randomUUID()}`,
       // Stream / suppression group come from the template row
       // (service_operational — an invitation is operational outreach and
-      // must honor that unsubscribe, like autopay.setup_invitation).
+      // must honor that unsubscribe).
       categories: ['autopay_setup_link', 'payment_setup'],
       // Provider rejections echo the recipient address — never log them raw.
       suppressProviderErrorLog: true,

@@ -67,16 +67,16 @@ describe('Home under a saved-property selection', () => {
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} onSavedScopeUnavailable={refresh} />);
     await waitFor(() => expect(api.getGoogleReviewCard).toHaveBeenCalled());
     await waitFor(() => expect(refresh).toHaveBeenCalled());
-    expect(screen.queryByText('Visit Feedback')).not.toBeInTheDocument();
+    expect(screen.queryByText('How was your visit?')).not.toBeInTheDocument();
   });
   it('shows the review card when the echo matches the shown house', async () => {
     api.getGoogleReviewCard.mockResolvedValue({ card: { serviceRecordId: 'rec-1', serviceType: 'Quarterly Pest Control', technicianName: null, reviewLink: 'https://g.page/r/test/review', officeName: 'Bradenton' }, propertyScope: { enabled: true, propertyId: 'pb', closed: false } });
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Visit Feedback')).toBeInTheDocument();
+    expect(await screen.findByText('How was your visit?')).toBeInTheDocument();
   });
   it('PRIMARY house: the local alerts card renders and Home asks for the selected house\'s last visit', async () => {
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pa" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Property Alerts')).toBeInTheDocument();
+    expect(await screen.findByText('Watch this week')).toBeInTheDocument();
     expect(screen.queryByTestId('home-primary-facts-notice')).not.toBeInTheDocument();
     await waitFor(() => expect(api.getServices).toHaveBeenCalledWith({ limit: 1, propertyScoped: 1 }));
   });
@@ -84,8 +84,7 @@ describe('Home under a saved-property selection', () => {
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     expect(await screen.findByTestId('home-primary-facts-notice')).toBeInTheDocument();
     await waitFor(() => expect(api.getPropertyAlerts).toHaveBeenCalled());
-    expect(screen.queryByText('Property Alerts')).not.toBeInTheDocument();
-    expect(screen.queryByText('What to watch this week')).not.toBeInTheDocument();
+    expect(screen.queryByText('Watch this week')).not.toBeInTheDocument();
   });
 
   it('Last Visit follows the echo: a read the server scoped to ANOTHER house is withheld and the list is re-read; a matching echo renders the card', async () => {
@@ -99,15 +98,15 @@ describe('Home under a saved-property selection', () => {
     api.getServices.mockResolvedValue({ services: [visit], propertyScope: { enabled: true, propertyId: 'pa', closed: false } });
     const view = render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} onSavedScopeUnavailable={refresh} />);
     await waitFor(() => expect(refresh).toHaveBeenCalled());
-    expect(screen.queryByText('Last Visit')).not.toBeInTheDocument();
+    expect(screen.queryByText('Last visit')).not.toBeInTheDocument();
     view.unmount();
     api.getServices.mockResolvedValue({ services: [visit], propertyScope: { enabled: true, propertyId: 'pb', closed: false } });
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Last Visit')).toBeInTheDocument();
+    expect(await screen.findByText('Last visit')).toBeInTheDocument();
     expect(screen.getByText('Reviewed closeout for this home.')).toBeInTheDocument();
     expect(screen.queryByText('raw internal note')).not.toBeInTheDocument();
     expect(screen.queryByText('Unabridged project recommendations.')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'View service report' })).toHaveAttribute('href', '/report/report-9?source=portal_home');
+    expect(screen.getByRole('link', { name: 'See report' })).toHaveAttribute('href', '/report/report-9?source=portal_home');
     expect(screen.queryByText(/Open Visits/i)).not.toBeInTheDocument();
   });
 
@@ -124,7 +123,7 @@ describe('Home under a saved-property selection', () => {
       blob: async () => new Blob(['report'], { type: 'application/pdf' }),
     });
     render(<DashboardTab customer={customer} properties={[primary, secondary]} activePropertyId="cust-1:pb" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'View service report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See report' }));
     expect(await screen.findByRole('dialog', { name: 'Service report' })).toBeInTheDocument();
     expect(api.fetchRaw).toHaveBeenCalledWith(expect.stringContaining('/api/documents/service-report/svc-pdf'));
   });
@@ -132,10 +131,10 @@ describe('Home under a saved-property selection', () => {
   it('a selection with NO listed entry (the list read failed while /auth/me resolved a house) withholds the primary\'s facts until confirmed (uncapped codex r1x P1); profile mode shows them', async () => {
     render(<DashboardTab customer={customer} properties={[]} activePropertyId="cust-1:pb" selectedProperty={{ key: 'cust-1:pb', customerId: 'cust-1', propertyId: 'pb' }} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     expect(await screen.findByTestId('home-primary-facts-notice')).toBeInTheDocument();
-    expect(screen.queryByText('Property Alerts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Watch this week')).not.toBeInTheDocument();
     cleanup();
     render(<DashboardTab customer={customer} properties={[]} activePropertyId="cust-1" onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Property Alerts')).toBeInTheDocument();
+    expect(await screen.findByText('Watch this week')).toBeInTheDocument();
     expect(screen.queryByTestId('home-primary-facts-notice')).not.toBeInTheDocument();
   });
   // App property scope (PR 4): the lawn teaser shows under a SECONDARY house

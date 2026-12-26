@@ -97,20 +97,20 @@ describe('resolveRatePrefill for every other product', () => {
       usePestSprayDefault: false, perBasisUnit: true, defaultUnit: 'fl_oz/gal',
     });
     expect(resolveRatePrefill(TAURUS, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' })).toEqual({
-      rate: 0.292, labelMaxRate: 0.8, rateUnit: 'oz', amountUnit: 'oz',
+      rate: 0.3, labelMaxRate: 0.8, rateUnit: 'oz', amountUnit: 'oz',
       usePestSprayDefault: true, perBasisUnit: true, defaultUnit: 'fl_oz/gal',
     });
   });
 
   it('starts Termidor SC at the Taurus amount, and Navigator SC and every other spray blank', () => {
     const start = (name) => resolveRatePrefill({ name, category: 'termiticide / insecticide', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate;
-    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.292, '', 0.292]);
+    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.3, '', 0.3]);
     expect(['Termidor Foam', 'Termidor HE', 'Example Spray'].map(start)).toEqual(['', '', '']);
     const termidor = { name: 'Termidor SC', default_rate: '0.8', default_unit: 'fl_oz/gal' };
     for (const applicationMethod of ['spot_treatment', 'crack_crevice']) {
       expect(resolveRatePrefill(termidor, { applicationMethod, serviceLine: 'pest' })).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
     }
-    expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.292);
+    expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.3);
   });
 
   it('starts fipronil termite work at 0.06%, up to 0.125% on soil only, and a pest + bait visit at the foundation band', () => {

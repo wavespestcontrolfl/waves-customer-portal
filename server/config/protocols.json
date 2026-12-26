@@ -114,7 +114,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nGreen Flo Phyte Plus 0-0-26 ($4.45)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nGreen Flo Phyte Plus 0-0-26 ($4.45)",
           "secondary": "Moisture Manager ($7.45)\n★ Chinch re-check ≥20/sq ft threshold\n★ If the June bifenthrin failed: Arena 50 WDG (Group 4A) ($5.20)",
           "material_cost": "10.96",
           "labor_cost": "26.96",
@@ -235,7 +235,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\nDormant Bermuda: spot treat green weeds only\n★ SDS damage assessment — document dead circles from fall infection",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -331,7 +331,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Moisture Manager ($7.45)\n★ Armyworm re-check — if Bifen failed Jun:\nrotate to chlorantraniliprole (Group 28) ($4.50)\n★ Document PGR response",
           "material_cost": "12.43",
           "labor_cost": "26.96",
@@ -363,7 +363,7 @@
         {
           "visit": 9,
           "month": "Sep",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Dismiss for sedge ($4.36)\n★ Celsius — still too hot for SpeedZone\n★ Fall armyworm check — last scout before PGR ends",
           "material_cost": "15.1",
           "labor_cost": "26.96",
@@ -379,7 +379,7 @@
         {
           "visit": 10,
           "month": "Oct",
-          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern + NIS ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
+          "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nSpeedZone Southern ($5.95)\n★ Armada 50 WDG SDS preventive ($12.41)\nPrimo Maxx PGR LAST ($1.91)",
           "secondary": "★ SDS PREVENTION #1 — apply BEFORE soil temps <70°F\n★ THATCH MEASUREMENT #2: compare to Mar\n★ SpeedZone returns — temps <85°F",
           "material_cost": "44.17",
           "labor_cost": "26.96",
@@ -395,7 +395,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Armada 50 WDG SDS preventive #2 ($12.41)",
           "secondary": "★ SDS PREVENTION #2 — second fall app 4 weeks after Oct\nHigh Mn Combo ($1.33)\nNO Atrazine ever on Bermuda",
           "material_cost": "21.53",
           "labor_cost": "26.96",
@@ -445,7 +445,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ Large patch scout — orange-brown rings w/ dark smoke-ring border\n★ If active: Headway (FRAC 11+3) winter slot ($17.16)",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -541,7 +541,7 @@
         {
           "visit": 7,
           "month": "Jul",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nPrimo Maxx PGR ($1.91)",
           "secondary": "Celsius replaces SpeedZone — too hot (>85°F)\nMoisture Manager if needed ($7.45)\n★ Document PGR response — critical on Zoysia",
           "material_cost": "12.43",
           "labor_cost": "26.96",
@@ -573,7 +573,7 @@
         {
           "visit": 9,
           "month": "Sep",
-          "primary": "BLACKOUT — Celsius WG + NIS broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)",
+          "primary": "BLACKOUT — Celsius WG broadleaf ($3.84)\nK-Flow 0-0-25 ($2.18)",
           "secondary": "Dismiss for sedge ($4.36)\nCelsius — still too hot for SpeedZone\n★ Pre-position for Oct large patch fungicide",
           "material_cost": "8.09",
           "labor_cost": "26.96",
@@ -590,7 +590,7 @@
           "visit": 10,
           "month": "Oct",
           "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\n★ Headway G SC PREVENTIVE (FRAC 11+3) ($17.16)\nChelated Iron Plus ($1.52)",
-          "secondary": "SpeedZone + NIS ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = dethatch",
+          "secondary": "SpeedZone ($5.95) — safe again <85°F\n★ LARGE PATCH PREVENTION #1 — NON-NEGOTIABLE\n★ THATCH MEASUREMENT #2: compare to Mar, >0.5\" = dethatch",
           "material_cost": "91.25",
           "labor_cost": "26.96",
           "tiers": {
@@ -605,7 +605,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Medallion SC (FRAC 12) large patch #2 ($8.90)",
+          "primary": "SpeedZone Southern ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)\n★ Medallion SC (FRAC 12) large patch #2 ($8.90)",
           "secondary": "NO Atrazine on Zoysia\n★ FRAC ROTATION: Medallion (12) follows Headway (11+3)\n★ Large patch window continues Oct-Mar",
           "material_cost": "63.49",
           "labor_cost": "26.96",
@@ -658,7 +658,7 @@
         {
           "visit": 1,
           "month": "Jan",
-          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
+          "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern broadleaf ($5.95)",
           "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ OPTIONAL CLASSIFY: Irrigated vs. Non-irrigated → CRM tag\n★ OPTIONAL CUSTOMER EXPECTATION TALK #1:\n\"Bahia = drought survival turf, not manicured lawn.\nIt will look different than St. ",
           "material_cost": "4.81",
           "labor_cost": "26.96",
@@ -818,7 +818,7 @@
         {
           "visit": 11,
           "month": "Nov",
-          "primary": "SpeedZone Southern + NIS broadleaf ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)",
+          "primary": "SpeedZone Southern broadleaf ($5.95)\nLESCO 0-0-18 Bio KMAG ($7.21)",
           "secondary": "NO Atrazine on Bahia — SpeedZone only\n★ Irrigation winterize (if irrigated)\n★ Non-irrigated: brief visual check only",
           "material_cost": "8.88",
           "labor_cost": "26.96",

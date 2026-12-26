@@ -459,8 +459,8 @@ function expectMosquito({ homeSqFt, stories = 1, lotSqFt, propertyType = 'single
   const annual = perVisit * visits + annualAddOns;
   const monthly = round2(annual / 12);
   // material per visit from the engine's own product assumptions
-  const k = Math.max(1, treatable / 1000);
-  const materialPerVisit = round2(Math.max(M.productUsage.bifenthrinBaseOz, M.productUsage.bifenthrinOzPer1000 * k) * M.productCosts.bifenthrinOz + M.productUsage.tekkoProOz * M.productCosts.tekkoProOz);
+  const gallons = lotUsedSqFt * M.productUsage.sprayedLotShare / M.productUsage.sprayedSqFtPerGallon;
+  const materialPerVisit = round2(gallons * (M.productUsage.polyzoneOz * M.productCosts.polyzoneOz + M.productUsage.tekkoProOz * M.productCosts.tekkoProOz));
   return { footprint, hardscape, treatable, category: cat.key, pricingSqFt, base, pressure: round2(pressure), perVisit, visits, annualAddOns, annual, monthly, materialPerVisit };
 }
 
@@ -1554,9 +1554,10 @@ function runAnnualEconomics() {
     // lawn floor's per-visit reserve and TREE_SHRUB.callbackReservePerVisit —
     // so a --db overlay moves the economics with the price (codex r20 P2).
     { key: 'lawn_care', service: 'lawn_care 9x st_augustine (4,500 sf)', revenuePerVisit: lawn9.perApp, visits: 9, modeledMinutes: lawnCostModeled.modeledMinutes, driveMinutes: lawnCostModeled.driveMinutes, observed: RECORDED_VISIT_SPAN_MINUTES.lawn_care_9x, materialPerVisit: lawnCostModeled.materialPerVisit, callbackReservePerVisit: lawnCostModeled.callbackReservePerVisit },
+    // Owner standard visit (2026-12-25): 25 min at 8,000 sq ft, 10 drive, $5 vehicle + $3 callback reserve.
     // Visits come from the (possibly overlaid) cadence expectMosquito priced with —
     // pricing_config.mosquito_visits can change seasonal9 (codex r23 P2).
-    { key: 'mosquito', service: 'mosquito seasonal9 (8,000 sf lot)', revenuePerVisit: mosq.perVisit, visits: mosq.visits, modeledMinutes: 30, observed: null, materialPerVisit: mosq.materialPerVisit },
+    { key: 'mosquito', service: 'mosquito seasonal9 (8,000 sf lot)', revenuePerVisit: mosq.perVisit, visits: mosq.visits, modeledMinutes: 25, driveMinutes: 10, observed: null, materialPerVisit: mosq.materialPerVisit, callbackReservePerVisit: 8 },
     // Rodent bait setup is waived by any other qualifying service, and a
     // stand-alone rodent program is Bronze — so Silver+ rows (which imply
     // another qualifier) carry no setup fee (codex r2 P2).

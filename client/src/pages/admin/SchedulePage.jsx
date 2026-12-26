@@ -9117,7 +9117,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
   const { dialog, inform } = useVisitDialogs(service.id);
-  const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
   // Immediate reschedule text — admin chooses per move ('none' | 'sms'),
@@ -9126,42 +9125,13 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   const [timePromisePicked, setTimePromisePicked] = useState(false);
   const [locked, setLocked] = useState(() => lockSeed(service));
   const askedTimeFields = lockMoveFields(service, locked);
-  const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [showManual, setShowManual] = useState(false);
-
-  // A failed load must read as a failure, not as "no suggestions": the
-  // dialog shows Retry and points at the custom date picker.
-  const [optionsError, setOptionsError] = useState(false);
-  const optionsSeqRef = useRef(0);
   const sendingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-  const loadOptions = useCallback(() => {
-    const seq = ++optionsSeqRef.current;
-    setLoading(true);
-    setOptionsError(false);
-    return adminFetch(`/admin/dispatch/${service.id}/reschedule-options`)
-      .then((d) => {
-        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
-        setOptions(d.options || []);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
-        setOptions([]);
-        setOptionsError(true);
-        setLoading(false);
-      });
-  }, [service.id]);
-
-  useEffect(() => {
-    loadOptions();
-  }, [loadOptions]);
-
   const notifyCustomer = notificationType === "sms";
 
   // window_end is the visit's SCHEDULING block — it must carry the visit's
@@ -9212,8 +9182,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 
   // Advisory overlap hint for the custom picker — same block derivation the
   // submit uses (windowFor), warn-only (the Reschedule button never keys off
-  // it). Suggested options are left unannotated: the server already ranks
-  // them.
+  // it).
   const manualBlock = windowFor(manualTime);
   const { conflicts: manualConflicts, shiftWarning: manualShiftWarning } = useSlotConflicts({
     serviceId: service.id,
@@ -9223,10 +9192,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     windowEnd: manualBlock?.end,
     durationMinutes,
     excludeServiceIds: [service.id],
-    enabled: showManual && !!manualDate,
+    enabled: !!manualDate,
   });
-  // Advisory open-times box for the picked day — a row only sets the
-  // date and start select, never submits the reschedule.
+  // The open times under the fields: a tapped time only fills the date and
+  // start time, never submits the reschedule.
   const { availability: manualAvailability } = useBestTimes({
     // Same route check as the manual save and the edit form: under
     // GATE_ADMIN_ARRIVAL_WINDOWS the list must not endorse an hour the
@@ -9240,10 +9209,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     excludeServiceIds: [service.id],
     // The reschedule submit can't change assignment, so an unassigned
     // visit's all-tech detours would be unactionable — no tech, no hint.
-    enabled: showManual && !!manualDate && !!(service.technicianId || service.technician_id),
+    enabled: !!manualDate && !!(service.technicianId || service.technician_id),
   });
 
-  // One POST path for the suggested and custom pickers. A 409
+  // The one POST path. A 409
   // COLLECTIVE_MOVE_ACK_REQUIRED (GATE_ADMIN_COLLECTIVE_MOVE: this recurring
   // visit's later visits move with it) is not a failure — the server hands
   // back the previewed set; the modal shows that line, asks once more, and
@@ -9315,36 +9284,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     });
   })();
 
-  const handleReschedule = async (opt) => {
-    // Suggested starts are morning slots, but stay consistent with the
-    // manual path: never submit a midnight-truncated block.
-    const suggestedBlock = windowFor(opt.suggestedWindow?.start);
-    if (!suggestedBlock) {
-      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
-      return;
-    }
-    // Same no-op guard as the manual path: a suggestion can equal the
-    // current slot (the visit excludes itself from conflict checks), and
-    // submitting it would log a reschedule and text an unchanged customer.
-    if (opt.date === currentDateOnly && suggestedBlock.start === currentStart) {
-      await inform("The appointment is already scheduled at that date and time.");
-      return;
-    }
-    await submitReschedule({
-      newDate: opt.date,
-      // Re-derive the block from the visit's own duration — the
-      // suggested window's 2-3h span is arrival copy, not occupancy.
-      newWindow: suggestedBlock,
-      // Server re-derives window_end from the CURRENT row, so a stale
-      // board snapshot can't shrink or expand the visit's block.
-      deriveWindowFromCurrentVisit: true,
-      reasonCode: reason,
-      reasonText: notes,
-      notifyCustomer,
-      ...askedTimeFields,
-    });
-  };
-
   const handleManualReschedule = async () => {
     if (!manualDate) return;
     // No-op guard: submitting the visit's existing slot would log a
@@ -9401,18 +9340,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         confirmSeriesMove={confirmSeriesMove}
         clearSeriesConfirm={() => setSeriesConfirm(null)}
         reasons={REASONS}
-        loading={loading}
-        options={options}
-        optionsError={optionsError}
-        onRetryOptions={loadOptions}
-        windowFor={windowFor}
-        handleReschedule={handleReschedule}
-        showManual={showManual}
-        setShowManual={setShowManual}
         manualDate={manualDate}
-        setManualDate={setManualDate}
+        setManualDate={(value) => { setManualDate(value); setSeriesConfirm(null); }}
         manualTime={manualTime}
-        setManualTime={setManualTime}
+        setManualTime={(value) => { setManualTime(value); setSeriesConfirm(null); }}
         durationMinutes={durationMinutes}
         handleManualReschedule={handleManualReschedule}
         manualConflicts={manualConflicts}

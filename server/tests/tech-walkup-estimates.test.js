@@ -1106,8 +1106,9 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
       body: saveBody,
       now: () => now,
     });
-    expect(saved.token).toBeNull();
-    expect(saved.viewUrl).toBeNull();
+    // A technician previews the customer's page (owner 2026-12-26).
+    expect(saved.token).toBe('tok-abc');
+    expect(saved.viewUrl).toBe('/estimate/tok-abc');
 
     const reopened = await walkup.loadScopedEditSource({
       intakeId: INTAKE_ID,
@@ -1116,7 +1117,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
       isAdmin: false,
       now: () => now,
     });
-    expect(reopened.token).toBeNull();
+    expect(reopened.token).toBe('tok-abc');
 
     const reopenedAdmin = await walkup.loadScopedEditSource({
       intakeId: INTAKE_ID,

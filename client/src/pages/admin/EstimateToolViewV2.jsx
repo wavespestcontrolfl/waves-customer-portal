@@ -9645,7 +9645,7 @@ function EstimateToolViewV2({
                   Save
                 </Button>
               )}
-              <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (
+              {estimate && (
                 <Button
                   variant="primary"
                   size="md"
@@ -9657,7 +9657,7 @@ function EstimateToolViewV2({
                   <ExternalLink size={14} strokeWidth={1.8} aria-hidden />
                   Preview
                 </Button>
-              )}</OfficeOnly>
+              )}
               <Button
                 variant="primary"
                 size="md"
@@ -9755,7 +9755,7 @@ function EstimateToolViewV2({
                 <Card className="p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
-                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}><Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button></OfficeOnly>
+                    <Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button>
                   </div>
                   <p className="text-14 text-zinc-600 mb-4">{savedId ? "Saved pricing. Preview shows the customer document." : "Working pricing. Save this version before previewing or sending."}</p>
                   {presentQuoteRequired ? <p role="status" className="text-14 mb-4">This scope requires a quote review before a firm price can be sent.</p> : (

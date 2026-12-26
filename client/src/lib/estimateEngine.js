@@ -49,6 +49,7 @@ import {
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
+  computeLawnReportedCost,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
 import { setLawnStandardRetired } from '../constants/retiredSaleLabels';
@@ -1281,8 +1282,7 @@ export function collectMarginReviewNotes(E) {
     : Array.isArray(E.recurring?.marginWarnings)
       ? E.recurring.marginWarnings
       : [];
-  for (const w of warnings) {
-    if (!w) continue;
+  for (const w of warnings.filter(Boolean)) {
     if (w.type === "manual_discount_below_margin_floor") {
       const m = pct(w.margin);
       const floor = pct(w.marginFloor);
@@ -1311,19 +1311,21 @@ export function collectMarginReviewNotes(E) {
     }
   }
 
+  const results = E.results || {};
   const lineSignals = [
-    { row: E.results?.pest, name: "Pest Control", floorAnn: E.results?.pest?.floorAnn },
-    { row: E.results?.tsMeta, name: "Tree & Shrub", floorAnn: null },
+    { row: results.pest, name: "Pest Control", floorAnn: results.pest?.floorAnn },
+    { row: results.tsMeta, name: "Tree & Shrub", floorAnn: null },
   ];
+  // Skipped when a discount warning above already covers the mosquito line.
+  if (!notes.some((n) => n.startsWith("Mosquito Control"))) lineSignals.push({ row: results.mqMeta, name: "Mosquito Control", floorAnn: null });
   for (const { row, name, floorAnn } of lineSignals) {
-    if (!row || typeof row !== "object") continue;
-    if (row.belowMarginFloor === true) {
+    if (row?.belowMarginFloor === true) {
       const m = pct(row.finalMargin);
       notes.push(
         `${name}: post-discount margin${m ? ` ${m}` : ""} is below the margin review floor. Price stands as discounted — adjust the line if needed.`,
       );
     }
-    if (row.belowProgramFloor === true) {
+    if (row?.belowProgramFloor === true) {
       const floor = money(floorAnn);
       notes.push(
         `${name}: discounted annual is below the program-floor reference for its cadence${floor ? ` (${floor}/yr)` : ""}.`,
@@ -2235,6 +2237,15 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
     targetGrossMargin: LAWN_PRICING_V2.targetCollectedMarginFloor,
   });
+  // Reported cost and margin: same shared math as the server, never a price input.
+  const reported = computeLawnReportedCost({
+    visits,
+    materialCostPerVisit,
+    laborRate: LAWN_PRICING_V2.laborRateLoaded,
+    callbackReservePerVisit: LAWN_PRICING_V2.callbackReservePerVisitDefault,
+    equipmentReservePerVisit: LAWN_PRICING_V2.equipmentReservePerVisit,
+    adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
+  });
   const pa = Math.ceil(floor.minimumCollectedAnnualPrice / visits);
   const ann = pa * visits;
   return {
@@ -2243,12 +2254,12 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     mo: Math.round(ann / 12 * 100) / 100,
     costFloorAnnual: floor.minimumCollectedAnnualPrice,
     costs: {
-      annualMaterial: Math.round(floor.annualMaterial * 100) / 100,
-      annualLabor: Math.round(floor.annualLabor * 100) / 100,
-      annualDrive: Math.round(floor.annualDrive * 100) / 100,
-      annualCallbackReserve: Math.round(floor.annualCallbackReserve * 100) / 100,
+      annualMaterial: Math.round(reported.annualMaterial * 100) / 100,
+      annualLabor: Math.round(reported.annualLabor * 100) / 100,
+      annualDrive: Math.round(reported.annualDrive * 100) / 100,
+      annualCallbackReserve: Math.round(reported.annualCallbackReserve * 100) / 100,
       annualAdmin: LAWN_PRICING_V2.adminAnnualDefault,
-      total: Math.round(floor.annualCost * 100) / 100,
+      total: Math.round(reported.annualCost * 100) / 100,
       pricingVersion: LAWN_PRICING_V2.pricingVersion,
     },
   };

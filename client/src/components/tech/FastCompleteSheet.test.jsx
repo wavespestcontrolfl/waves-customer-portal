@@ -6,7 +6,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { dropProduct, isOnVisit, openLine, rateBox } from './productLinesTestKit';
+import { dropProduct, isOnVisit, sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -59,20 +59,21 @@ function makeRequest({ rating = { allowed: true, scaleLabels: null }, service = 
 const SERVICE = { id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', address: '123 Main St', timeLabel: '2:00 PM' };
 
 describe('FastCompleteSheet', () => {
-  test('renders the prefilled house pest mix', async () => {
+  test('opens a re-service blank and works the house mix out from the gallons', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
-    // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
-    // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
-    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — .+ gal · 1.25 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — .+ gal · ¾ tsp/ })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
+    sprayBothTanks();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 2 gal · 1.25 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
   });
 
-  test('Didn’t use strikes a prefilled product through instead of removing it; tapping it again restores it', async () => {
+  test('A tap strikes a product through instead of removing it; tapping it again restores it', async () => {
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(isOnVisit('Taurus SC')).toBe(true);
     dropProduct('Taurus SC');
     // Still rendered: struck through, not gone.
@@ -85,12 +86,13 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
 
     // Deselect every default product — now nothing is selected at all.
-    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']) dropProduct(name);
+    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus']) dropProduct(name);
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
     expect(submit.disabled).toBe(true);
 
@@ -111,6 +113,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(within(screen.getByRole('heading', { name: 'Pests targeted' }).closest('section')).getByRole('button', { name: 'Other' }));
@@ -131,10 +134,7 @@ describe('FastCompleteSheet', () => {
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     const taurus = body.products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft', applicationArea: 'Outside' });
-    // At perimeter spray the shared resolver gives the house mix's own rate
-    // for Taurus (0.292 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
-    // showed: a liquid is never recorded in a bare oz.
-    expect(taurus).toMatchObject({ rate: 0.292, rateUnit: 'oz', amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal', amountUnit: 'fl_oz' });
     expect(taurus.targets).toEqual(['Ants', 'Palmetto bugs']);
     expect(body.products.map((p) => p.productId).sort()).toEqual(['surfactant', 'talstar', 'taurus']);
   }, 15000);
@@ -144,6 +144,7 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest({ completeResponse: { success: true, completionAdvisories: [advisory, advisory] } });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -159,6 +160,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={onCompleted} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -191,7 +193,7 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     // The unit follows the method, as the full form's resolver seeds it: at
     // spot treatment Taurus's per-basis label (fl oz/gal) records fl oz.
-    expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(taurus).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // The rate is resolved at the method actually sent, in the label's own
     // unit; the house Taurus row is the house mix's concentration (1.6 fl oz
     // in 4 gal = 0.4 fl oz/gal), not the label band's low end.
@@ -237,6 +239,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -257,6 +260,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -290,6 +294,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -314,6 +319,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={onCompleted} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -340,6 +346,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -361,6 +368,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -384,6 +392,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -410,6 +419,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
@@ -426,6 +436,7 @@ describe('FastCompleteSheet', () => {
     const off = makeRequest({ rating: { allowed: false, scaleLabels: null } });
     const { unmount } = render(<FastCompleteSheet service={SERVICE} request={off} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.queryByText('Activity seen')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -440,6 +451,7 @@ describe('FastCompleteSheet', () => {
     const labelled = makeRequest({ rating: { allowed: true, scaleLabels: ['None', 'Very low', 'Low', 'Moderate', 'Elevated', 'High'] } });
     render(<FastCompleteSheet service={SERVICE} request={labelled} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.getByRole('button', { name: 'Low' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'High' })).toBeTruthy();
   });
@@ -449,33 +461,17 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    openLine('Taurus SC', { mix: true });
-    // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
-    // fl oz per gallon label, so there is no label maximum to be over.
-    expect(rateBox('Taurus SC').value).toBe('0.292');
     expect(screen.queryByText(/label max/)).toBeNull();
-  });
-
-  test('an edited rate above the label maximum shows the recap editor\'s warning', async () => {
-    const request = makeRequest();
-    render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-
-    await screen.findByRole('button', { name: /Taurus SC/ });
-    openLine('Taurus SC', { mix: true });
-    // Spot treatment resolves Taurus's label band 0.2-0.8 fl oz/gal; the house
-    // row opens at the house mix's 0.4 fl oz/gal.
-    expect(rateBox('Taurus SC').value).toBe('0.4');
-    expect(screen.queryByText(/label max/)).toBeNull();
-    fireEvent.change(rateBox('Taurus SC'), { target: { value: '1.2' } });
-    expect(screen.getByText('> label max 0.8')).toBeTruthy();
   });
 
   test('only the house mix starts on the sheet; with no product list, + Other product opens the full form', async () => {
     const request = makeRequest();
     const { unmount } = render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.queryByRole('button', { name: /Advion/ })).toBeNull();
     unmount();
 
@@ -585,6 +581,7 @@ describe('FastCompleteSheet', () => {
   const completeRe = async (service, request = makeRequest()) => {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
@@ -671,6 +668,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-1' }} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.getByText(/Live Customer/)).toBeTruthy();
     expect(screen.getByText('9 Live Ln, Parrish')).toBeTruthy();
   });
@@ -682,12 +680,14 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
     cleanup();
 
     const onViewDetails = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onViewDetails={onViewDetails} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(onViewDetails).toHaveBeenCalledTimes(1);
 
@@ -730,6 +730,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: '+ Swept eaves' }));
     expect(screen.getByRole('button', { name: 'Swept eaves and webs ✕' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
@@ -746,6 +747,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
     expect(screen.queryByRole('checkbox', { name: 'Swept eaves and webs' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ Swept eaves' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));

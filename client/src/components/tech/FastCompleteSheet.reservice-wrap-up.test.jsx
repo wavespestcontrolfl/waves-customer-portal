@@ -8,6 +8,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
 
@@ -64,6 +65,7 @@ function makeRequest({ wrapUp = true, seeds = { exteriorMinutes: 30, interiorMin
 async function openSheet(request, service = SERVICE, props = {}) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} {...props} />);
   await screen.findByRole('button', { name: /Taurus SC/ });
+  sprayBothTanks();
 }
 const tapRequired = () => {
   fireEvent.click(screen.getByRole('button', { name: 'Ants' }));

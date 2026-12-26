@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
+import AdminLink from "./AdminLink";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
 import { formatETDateTime } from "../../lib/timezone";
@@ -271,11 +272,8 @@ function ClickQuality({ data }) {
   const campaigns = data.campaigns || [];
   return (
     <Section title="Click quality" data={data}>
-      <Muted className="[margin-bottom:8px]">
-        Google filters invalid clicks before billing (not dollars charged).
-      </Muted>
       {campaigns.length === 0 ? (
-        <Muted>No Search campaign click data synced yet.</Muted>
+        <Muted>Nothing yet</Muted>
       ) : (
         <ul className="list-none [margin:0] [padding:0]">
           {campaigns.map((c) => {
@@ -340,14 +338,11 @@ function RepeatPaidClickIps({ data }) {
     }
   };
   return (
-    <Section title={`Repeat paid-click IPs (last ${data.windowDays || 7} days)`} data={data}>
-      <Muted className="mb-2">
-        Paid Google Ads clicks logged on wavespestcontrol.com. Never auto-block shared mobile carrier IPs.
-      </Muted>
+    <Section title={`Repeat clicks, last ${data.windowDays || 7} days`} data={data}>
       {repeatIps.length === 0 ? (
-        <Muted>No repeat paid-click IPs logged in the last {data.windowDays || 7} days.</Muted>
+        <Muted>None</Muted>
       ) : (
-        <ul aria-label="Repeat paid-click IPs" className="list-none m-0 p-0">
+        <ul aria-label="Repeat clicks" className="list-none m-0 p-0">
           {repeatIps.map((row) => (
             <RepeatIpRow
               key={row.ipBucket}
@@ -367,7 +362,15 @@ function CardBody({ data }) {
   return (
     <>
       {google.configured === false ? (
-        <Muted>Google Ads is not connected.</Muted>
+        <div className="flex flex-wrap items-center gap-x-2 text-ui-body text-alert-fg">
+          Google Ads is not connected.
+          <AdminLink
+            href="/admin/settings?tab=integrations&category=ads"
+            className="flex min-h-11 items-center font-medium text-[var(--waves-ocean)] underline u-focus-ring"
+          >
+            Connect
+          </AdminLink>
+        </div>
       ) : (
         <>
           <Serving data={google.serving} />

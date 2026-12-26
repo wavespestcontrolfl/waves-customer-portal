@@ -108,7 +108,7 @@ postgres('Inventory product search (live Postgres)', () => {
   });
 
   test('typing a category finds every product the old category dropdown listed for it', async () => {
-    const categories = await trx('products_catalog').whereNotNull('category').select('category').count('* as n').groupBy('category');
+    const categories = await trx('products_catalog').whereNotNull('category').whereNull('merged_into_id').select('category').count('* as n').groupBy('category');
     expect(categories.length).toBeGreaterThan(3);
     for (const { category, n } of categories) {
       const { products } = await search({ search: category });
