@@ -11452,8 +11452,9 @@ worth keeping same-origin (two are empty, the 404 is the generic one).
 Body: `{"f":"<form>","s":"<step>"}` as `text/plain`. The allowlist
 (`FORM_STEPS` in `server/routes/public-form-steps.js`, own-property lookup
 only) is: `quote` (the main quote form on any site) = `view`, `start`,
-`interest`, `frequency`, `family`, `product`, `cadence`, `name`, `email`,
-`phone`, `address`, `lead`; `pest_quiz` and `lawn_quiz` (same list for both) =
+`interest`, `frequency`, `lawn_need` (the one-time lawn question, asked only
+after Lawn Care or Pest + Lawn and One-Time), `family`, `product`, `cadence`,
+`name`, `email`, `phone`, `address`, `lead`; `pest_quiz` and `lawn_quiz` (same list for both) =
 `view`, `start`, `seeing`, `property`, `timeline`, `name`, `email`, `phone`,
 `address`, `lead`, `end_call`, `end_business`, `end_price`, `end_review`,
 `call_tap`, `price_tap`. An unknown form (a prototype name such as `__proto__`
