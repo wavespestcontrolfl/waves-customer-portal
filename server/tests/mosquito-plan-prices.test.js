@@ -151,7 +151,9 @@ describe('a quote already made', () => {
     }
     expect(visits(quote(10000, { ...technician, legacyMosquitoPlanPrices: true }))).toEqual(NEW_10000);
     // One-time mosquito work on the saved page is not a plan.
-    expect(revised({ sendSnapshot: { pricingBundle: { services: [{ key: 'mosquito', isRecurring: false }], oneTimeTotal: 150 } } })).toEqual(NEW_10000);
+    for (const page of [{ services: [{ key: 'mosquito', isRecurring: false }], oneTimeTotal: 150 }, { frequencies: [{ monthly: 60, included: [{ key: 'one_time_mosquito', label: 'One-time mosquito treatment' }] }] }]) {
+      expect(revised({ sendSnapshot: { pricingBundle: page } })).toEqual(NEW_10000);
+    }
     expect(revised({ engineInputs: pest, engineResult: generateEstimate(pest) })).toEqual(NEW_10000);
     process.env.GATE_MOSQUITO_PLAN_PRICES = 'false';
     expect(revised(after)).toEqual(NEW_10000);

@@ -698,7 +698,8 @@ function frozenPageServices(estData, container) {
   const { services = [], frequencies = [] } = estData?.sendSnapshot?.pricingBundle || {};
   const plans = [].concat(services || []).filter((section) => section?.isRecurring !== false)
     .flatMap((section) => [section, ...[].concat(section?.memberKeys || []).map((key) => ({ key }))]);
-  return [].concat(plans, ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
+  return [].concat(plans, ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])))
+    .filter((row) => !/one[-_ ]?time/i.test([row?.key, row?.service, row?.label, row?.name].join(' ')));
 }
 const storedHasMosquito = (rawEstData) => {
   const { recurringServiceKey } = require('./estimates/recurring-service-key');
