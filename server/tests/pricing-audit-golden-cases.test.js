@@ -318,19 +318,11 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
     expect(line(generateEstimate({ ...BASE, services: { wdo: {} } }), 'wdo_inspection').price).toBe(tiers[0].block);
     expect(line(generateEstimate({ ...BASE, legacyWdoFlat: true, services: { wdo: {} } }), 'wdo_inspection').price).toBe(constants.SPECIALTY.wdo.brackets[0].price);
   });
-  test.each(['light', 'moderate', 'heavy', 'severe'])('German roach cleanout %s tier', (severity) => {
-    const exp = audit.expectGermanRoach(severity);
+  test.each(['light', 'moderate', 'heavy', 'severe', undefined])('German roach cleanout is one price whatever the severity word (%s)', (severity) => {
+    const exp = audit.expectGermanRoach();
     const li = line(generateEstimate({ ...BASE, services: { germanRoach: { severity } } }), 'german_roach');
     expect(li.price).toBe(exp.price);
     expect(li.visits).toBe(exp.visits);
-  });
-  test('a missing German roach severity is held as a custom quote instead of defaulting to the cheapest tier', () => {
-    const li = line(generateEstimate({ ...BASE, services: { germanRoach: {} } }), 'german_roach');
-    expect(li.severityWasDefaulted).toBe(false);
-    expect(li.quoteRequired).toBe(true);
-    expect(li.requiresCustomQuote).toBe(true);
-    expect(li.customQuoteReason).toBe('german_roach_severity_required');
-    expect(li.price).toBeNull();
   });
   test.each([1, 5, 6, 10, 11, 15, 16, 20])('foam drill %s points: cost ÷ 0.45 (55%% target margin), no floor', (points) => {
     const exp = audit.expectFoamDrill(points);
@@ -452,8 +444,8 @@ describe("pricing audit — FROZEN golden prices (in-code constants, reviewed 20
     // Owner 2026-12-01 label-aligned palm pricing: insecticide = 1 app/yr; treeAge = full per-visit charge (no 24-month halving).
     ["palm injection insecticide, 4 medium palms", { ...BASE, services: { palmInjection: { treatmentType: "insecticide", palmCount: 4, palmSize: "medium" } } }, "palm_injection", { pricePerPalm: 55, perVisit: 220, annual: 220, monthly: 18.33 }],
     ["palm injection Tree-Age, 1 palm at 12 in DBH", { ...BASE, services: { palmInjection: { treatmentType: "treeAge", palmCount: 1, dbhInches: 12 } } }, "palm_injection", { pricePerPalm: 85, perVisit: 85, annual: 85, monthly: 7.08 }],
-    ["German roach moderate", { ...BASE, services: { germanRoach: { severity: "moderate" } } }, "german_roach", { price: 450, priceAfterDiscount: 450 }],
-    ["German roach severe", { ...BASE, services: { germanRoach: { severity: "severe" } } }, "german_roach", { price: 550, priceAfterDiscount: 550 }],
+    ["German roach moderate", { ...BASE, services: { germanRoach: { severity: "moderate" } } }, "german_roach", { price: 350, priceAfterDiscount: 350 }],
+    ["German roach severe", { ...BASE, services: { germanRoach: { severity: "severe" } } }, "german_roach", { price: 350, priceAfterDiscount: 350 }],
     // New quotes (2026-11-26): the size + construction table; no construction known = the block column. A quote saved before it keeps $250.
     ["WDO inspection 2,000 sf", { ...BASE, services: { wdo: {} } }, "wdo_inspection", { price: 150, priceAfterDiscount: 150 }],
     ["WDO inspection 2,000 sf, saved before the size rule", { ...BASE, legacyWdoFlat: true, services: { wdo: {} } }, "wdo_inspection", { price: 250, priceAfterDiscount: 250 }],

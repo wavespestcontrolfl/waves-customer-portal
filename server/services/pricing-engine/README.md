@@ -560,7 +560,7 @@ tiers, bracket tables, or fixed floors as identified below.
 | BoraCare | 55% | — | gal $91.98, coverage 275 sqft |
 | Pre-slab Termidor | 55% | — | bottle $152.10, 1250 sqft; volume disc 10+ 15% / 5+ 10% |
 | Foam-drill | 55% | none (default floor 0) | cost/margin formula; tiered by treatment points (5/10/15/20) |
-| German roach cleanout (`german_roach`) | fixed tiers | $350/$450/$550 all-in | light/moderate/heavy include 2/3/4 visits; no setup or footprint factor |
+| German roach cleanout (`german_roach`) | fixed | $350 all-in | homes, 2 visits; saved quotes keep their own price and visits; no setup or footprint factor |
 | Bed bug chemical/IPM | 65% gross margin from 35% cost ratio | room 1: cost-ratio price or $400 minimum, with the modifiers; +$349 flat per extra room on that final price (new quotes from 2026-11-26; older quotes: $400 + $250/extra room curve) | 2 visits light; 3 visits moderate/heavy; severe quote |
 | Bed bug heat | — | $1000/$850/$750 by room count | requires equipment and heat scope; post-inspection included |
 | Bed bug hybrid | — | heat base + $175 + $75/room residual add-on | explicit method only; not full heat + full chemical |
@@ -574,7 +574,7 @@ The recurring first-visit cockroach line uses the separate
 `pest_initial_roach` scales in §3. The legacy explicit
 `german_roach_initial` pricer starts at $100 before its urgency and
 recurring-customer modifiers and represents a three-visit compatibility path;
-it is not the active severity-tier cleanout above. Retired from sale
+it is not the active flat-price cleanout above. Retired from sale
 2026-10-25 (owner): the public price feed and the Intelligence Bar estimate
 tool no longer offer it; the engine keeps it only so stored estimates replay
 as sent.

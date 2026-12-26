@@ -6077,13 +6077,13 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       exteriorSourceSuspected: !!o.fleaExteriorSourceSuspected,
     };
   }
-  // ROACH: manual specialty (full $450+ program) vs recurring auto-fire.
+  // ROACH: manual specialty (flat $350, two-visit home cleanout) vs recurring auto-fire.
   // The modular estimate engine auto-adds pest_initial_roach when recurring
   // pest carries any non-none roachType. Do not also inject the older
   // germanRoachInitial service here, or German jobs get billed twice.
   //
   // Standalone Cockroach Treatment routes by the form's roachType selector:
-  //   GERMAN  → priceGermanRoach (3-visit specialty, $450+)
+  //   GERMAN  → priceGermanRoach (two visits, $350; saved quotes keep their own terms)
   //   REGULAR → pricePestInitialRoach('regular', standalone=true) —
   //             single-visit native knockdown using the standalone scale
   //             ($202.50/$239/$289 by footprint).
@@ -6101,11 +6101,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   }
   if (roachServiceSelected) {
     if (standaloneRoachMeta.roachType === 'german') {
-      services.germanRoach = {
-        ...(o.germanRoachSeverity || o.roachSeverity
-          ? { severity: o.germanRoachSeverity || o.roachSeverity, severitySource: 'admin' }
-          : {}),
-      };
+      services.germanRoach = {};
     } else if (sel.has('PEST') && roachType === 'regular') {
       addSkippedService({
         skippedDuplicateRoachLine: true,

@@ -2947,6 +2947,39 @@ describe('resolveTwoVisitSplitInstallment & split billing shape (owner 2026-12-0
     };
   }
 
+  test('a German roach cleanout agreed at two payments of $200 splits for a home and never for a restaurant, before and after visit 1 is written', async () => {
+    const { resolveSoldSplitInstallment } = require('../services/call-booking-catalog');
+    const v2 = makeSplitV2({ quotedPriceUsd: 400, halfQuote: 'You can split it up, so you can do $200 and $200.' });
+    Object.assign(v2.service_request.prices[0], { amount_usd: 400, evidence_quote: 'It takes two treatments and the cost of that is $400.' });
+    v2.service_request.prices[1].amount_usd = 200;
+    const args = { totalPrice: 400, priceSource: 'transcript', catalogRow: { ...ROACH_ROW, service_key: 'german_roach' }, v2Extraction: v2, hasFollowUpPlan: true };
+    const conn = (propertyType) => () => ({ where: () => ({ first: async () => ({ property_type: propertyType }) }) });
+    for (const visit of [{ customer_id: 'c1' }, { customer_id: 'c1', estimated_price: '400.00' }]) {
+      expect(await resolveSoldSplitInstallment(conn('single_family'), visit, args)).toEqual({ totalPrice: 400, visit1Price: 200, visit2Price: 200 });
+      expect(await resolveSoldSplitInstallment(conn('commercial'), visit, args)).toBeNull();
+      expect(await resolveSoldSplitInstallment(conn('single_family'), visit, { ...args, hasFollowUpPlan: false })).toBeNull();
+    }
+    // Two payments on a three-visit cleanout, or with no visit count said, are not two treatments.
+    for (const said of ['It takes three visits and the total is $400.', 'Two treatments, three visits in total, $400.', 'The total for the cleanout is $400.']) {
+      const other = JSON.parse(JSON.stringify(v2));
+      other.service_request.prices[0].evidence_quote = said;
+      expect(await resolveSoldSplitInstallment(conn('single_family'), { customer_id: 'c1' }, { ...args, v2Extraction: other })).toBeNull();
+    }
+    // A caller's question is not the agreed count, and the home price needs no count said.
+    const asked = JSON.parse(JSON.stringify(v2));
+    asked.service_request.prices[0].evidence_quote = 'The total for the cleanout is $400.';
+    asked.service_request.prices.push({ unit: 'one_time', accepted: false, stated_by: 'caller', amount_usd: 300, evidence_quote: 'Could I get two treatments for $300?' });
+    expect(await resolveSoldSplitInstallment(conn('single_family'), { customer_id: 'c1' }, { ...args, v2Extraction: asked })).toBeNull();
+    const home = makeSplitV2({ quotedPriceUsd: 175 });
+    home.service_request.prices[0].evidence_quote = 'The total for the cleanout is $350.';
+    expect(await resolveSoldSplitInstallment(conn('single_family'), { customer_id: 'c1' }, { ...args, totalPrice: 175, v2Extraction: home })).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+    // The booking code reads the split through this one check, both before visit 1 and before visit 2.
+    const src = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
+    expect(src.match(/await resolveSoldSplitInstallment\(trx, /g)).toHaveLength(2);
+    expect(src).not.toContain('resolveTwoVisitSplitInstallment');
+    expect(src).toContain('primaryServiceKey, { twoAgreed: Boolean(splitInstallment) })');
+  });
+
   test('splits agreed $350 two-treatment package into $175 + $175 in both quoted_price_usd orientations', () => {
     for (const totalPrice of [350, 175]) {
       const split = resolveTwoVisitSplitInstallment({

@@ -239,10 +239,10 @@ function buildRows() {
     name: 'German Roach Cleanout Service',
     unit: 'per program',
     values: sweepValues(
-      ['light', 'moderate', 'heavy'].flatMap((severity) => TYPICAL_FOOTPRINTS.map((f) => ({ f, severity }))),
-      ({ f, severity }) => sp.priceGermanRoach({ footprint: f }, { severity }),
+      TYPICAL_FOOTPRINTS,
+      (f) => sp.priceGermanRoach({ footprint: f }),
       (r) => r.total ?? r.price),
-    notes: 'Multi-visit program; visits vary by severity.',
+    notes: 'One price for homes; two visits included.',
   }));
 
   // No german_roach_initial row (owner 2026-10-25, "retire"): the legacy

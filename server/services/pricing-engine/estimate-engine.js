@@ -2914,7 +2914,7 @@ function generateEstimate(rawInput, opts) {
     }));
   } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
     const result = priceGermanRoach(property, {
-      ...serviceOptions(services.germanRoach),
+      soldTerms: input.germanRoachReplay,
       source: 'german_roach_cleanout_selected',
     });
     if (recurringPestRoachType === 'german') {

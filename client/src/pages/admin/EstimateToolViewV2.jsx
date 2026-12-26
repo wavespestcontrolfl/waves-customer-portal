@@ -2198,7 +2198,6 @@ function FirstVisitDiscountControl({
 const DRAFT_ENUM_ALLOWLIST = {
   otLawnType: new Set(["FERT", "WEED", "PEST", "FUNGICIDE"]),
   roachType: new Set(["REGULAR", "GERMAN"]),
-  germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
   termitePlan: new Set(["quarterly", "annual_monitoring"]),
   deadAnimalSanitation: new Set([true]),
@@ -2812,7 +2811,6 @@ function EstimateToolViewV2({
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
-    germanRoachSeverity: "",
     bedbugPrepStatus: "ready",
     bedbugOccupancyType: "singleFamily",
     bedbugEquipment: "INHOUSE",
@@ -5698,7 +5696,6 @@ function EstimateToolViewV2({
         roachType: form.roachType || "REGULAR",
         standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
         germanRoachCleanoutSelected: !!form.svcRoach && form.roachType === "GERMAN",
-        germanRoachSeverity: form.germanRoachSeverity || "",
         onetimeLawnType: form.otLawnType || "FERT",
         commercialPricingMode: form.commercialPricingMode || "manual_quote",
         commercialSubtype: formIsCommercial ? form.commercialSubtype || "" : "",
@@ -9014,27 +9011,8 @@ function EstimateToolViewV2({
                     />
                   </Field>{" "}
                   {form.roachType === "GERMAN" && (
-                    <>
-                      <Field label="Infestation Severity (required)" className="mb-0 mt-2" id="estimate-germanRoachSeverity">
-                        <SelectV2
-                          k="germanRoachSeverity"
-                          options={[
-                            { value: "", label: "Select severity (required)" },
-                            { value: "light", label: "Light — 2 Visits ($350)" },
-                            { value: "moderate", label: "Medium — 3 Visits ($450)" },
-                            { value: "heavy", label: "Heavy — 4 Visits ($550)" },
-                          ]}
-                        />
-                      </Field>
-                      {!form.germanRoachSeverity && !(isCommercialEstimateInput(form) && estimatorNewServicesV1Available) && (
-                        <div className="text-14 text-zinc-600 mt-2" data-testid="german-roach-severity-note">
-                          Pick an infestation severity. Without one, this line is held as a custom quote.
-                        </div>
-                      )}
-                    </>
-                  )}
-                  {form.roachType === "GERMAN" && (
                     <div className="text-14 text-ink-secondary mt-2">
+                      {isCommercialEstimateInput(form) || editMode ? "" : "Two visits, $350. "}
                       German Roach Cleanout is a separate specialty program, not the German version of native cockroach treatment.
                     </div>
                   )}

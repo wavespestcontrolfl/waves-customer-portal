@@ -101,9 +101,9 @@ afterAll(() => {
 });
 
 describe('scope + date math', () => {
-  test('owner scope is cockroach, flea and bed bug — the two-treatment package set', () => {
-    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS]).toEqual(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach']);
-    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS].sort()).toEqual([...require('../services/typed-followup-obligation').TWO_TREATMENT_PACKAGE_KEYS].sort());
+  test('owner scope is the two-treatment package set plus the German roach cleanout', () => {
+    expect([...PACKAGE_FOLLOWUP_SERVICE_KEYS]).toEqual(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach', 'german_roach']);
+    expect(PACKAGE_FOLLOWUP_SERVICE_KEYS.filter((key) => key !== 'german_roach').sort()).toEqual([...require('../services/typed-followup-obligation').TWO_TREATMENT_PACKAGE_KEYS].sort());
     expect(isPackageFollowUpServiceKey('pest_general_quarterly')).toBe(false);
     expect(isPackageFollowUpServiceKey(undefined)).toBe(false);
   });
@@ -232,6 +232,23 @@ describe('ensurePackageFollowUpVisit', () => {
     // workDays and `hours` (GATE_TECH_SHIFT_HOURS): visit 2 uses the calibrated 30m follow-up block (09:00 to 09:30).
     expect(assertAssignableTechnician).toHaveBeenCalledWith('tech-1', { conn: trx, date: '2026-10-19', workDays: true, hours: { startMin: 540, endMin: 570 } });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('a two-visit German roach cleanout books one $0 visit 2; an older quote above the home price books none', async () => {
+    const GERMAN = { id: 'svc-german', service_key: 'german_roach', name: 'German Roach Cleanout Service', category: 'pest_control', follow_up_interval_days: null, default_duration_minutes: 45 };
+    const german = { ...PRIMARY, service_id: 'svc-german', service_type: GERMAN.name, estimated_price: 350 };
+    const { trx } = fakeTrx({ catalog: [GERMAN] });
+    await ensurePackageFollowUpVisit({ trx, primary: german, cols: COLS });
+    expect(createScheduledService).toHaveBeenCalledTimes(1);
+    expect(createScheduledService.mock.calls[0][0].insertData).toMatchObject({
+      scheduled_date: '2026-10-19', service_key_snapshot: 'german_roach', estimated_price: 0, followup_included: true,
+      followup_source_service_id: 'visit-1', create_invoice_on_complete: false,
+    });
+    expect(await ensurePackageFollowUpVisit({ trx, primary: { ...german, estimated_price: 450 }, cols: COLS })).toBeNull();
+    expect(createScheduledService).toHaveBeenCalledTimes(1);
+    const booked = fakeTrx({ catalog: [GERMAN], existingChild: { id: 'child-1', status: 'confirmed' } });
+    await ensurePackageFollowUpVisit({ trx: booked.trx, primary: german, cols: COLS });
+    expect(createScheduledService).toHaveBeenCalledTimes(1);
   });
 
   // The block is the calibrated follow-up duration on visit 2 (30m for cockroach/flea/bed bug, 20m for vehicle roach).

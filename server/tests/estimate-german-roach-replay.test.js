@@ -1,0 +1,160 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({})) }));
+
+const { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout } = require('../services/estimate-german-roach-replay');
+const { generateEstimate } = require('../services/pricing-engine');
+const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
+const { applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
+const { extractEngineInputs } = require('../routes/estimate-public');
+
+// Owner 2026-12-26: a new home quote is $350 for two visits; "Restaurants and saved quotes stay as they are".
+const inputs = (severity) => ({ homeSqFt: 2000, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { germanRoach: severity ? { severity } : {} } });
+const OLD_LEVELS = [['light', 350, 2], ['moderate', 450, 3], ['heavy', 550, 4]];
+const soldRow = (severity, price, visits) => ({
+  service: 'german_roach', name: `German Roach Cleanout Service — ${visits} Visit Program`, price, total: price, visits, severity,
+  pricingModel: 'german_roach_severity_tier_cleanout',
+});
+const saved = (severity, price, visits) => ({ engineInputs: inputs(severity), result: { oneTime: { items: [], specItems: [soldRow(severity, price, visits)] } } });
+const cleanout = (result) => result.lineItems.find((line) => line.service === 'german_roach');
+const mappedCleanout = (result) => [...(result.oneTime?.items || []), ...(result.oneTime?.specItems || [])].find((row) => row.service === 'german_roach');
+
+describe('a new home German roach quote', () => {
+  test.each([undefined, 'light', 'low', 'moderate', 'medium', 'heavy', 'high', 'severe', 'bogus'])('severity %s is $350 for two visits', (severity) => {
+    const line = cleanout(generateEstimate(inputs(severity)));
+    expect(line).toMatchObject({ price: 350, total: 350, visits: 2, label: 'German Roach Cleanout Service — 2 Visit Program' });
+    expect(line.quoteRequired).toBeUndefined();
+  });
+  test('sold terms posted inside the service options never price', () => {
+    const line = cleanout(generateEstimate({ ...inputs(), services: { germanRoach: { soldTerms: { price: 1, visits: 9 } } } }));
+    expect(line).toMatchObject({ price: 350, visits: 2 });
+  });
+});
+
+describe('a saved German roach quote keeps what it was sold with', () => {
+  test.each(OLD_LEVELS)('%s stays $%i with %i visits when the customer opens or accepts it', (severity, price, visits) => {
+    const line = cleanout(generateEstimate(extractEngineInputs(saved(severity, price, visits))));
+    expect(line).toMatchObject({ price, total: price, visits, severity, label: `German Roach Cleanout Service — ${visits} Visit Program` });
+  });
+
+  test.each(OLD_LEVELS)('%s stays $%i with %i visits when staff re-save it or it is replayed', async (severity, price, visits) => {
+    const stored = saved(severity, price, visits);
+    for (const deps of [{ replaySavedPricingKnobs: true }, { storedEstimateData: stored, storedEstimateRow: { status: 'draft', pricing_authority: 'SERVER' } }]) {
+      const out = await serverRecomputeFromEstimateData(JSON.parse(JSON.stringify(stored)), {
+        ...deps, needsSync: () => false, syncConstantsFromDB: async () => {},
+      });
+      expect(out.recomputed).toBe(true);
+      expect(mappedCleanout(out.serverResult)).toMatchObject({ price, visits });
+    }
+  });
+
+  test('the staff preview of a revision reads the same terms, and drops a posted copy', () => {
+    const v1 = { ...inputs(), germanRoachReplay: { price: 1, visits: 1 } };
+    applyUnchangedRevisionPricingKnobs(v1, saved('moderate', 450, 3), { status: 'sent' });
+    expect(cleanout(generateEstimate(v1))).toMatchObject({ price: 450, visits: 3 });
+    const fresh = { ...inputs(), germanRoachReplay: { price: 1, visits: 1 } };
+    applyUnchangedRevisionPricingKnobs(fresh, null);
+    expect(cleanout(generateEstimate(fresh))).toMatchObject({ price: 350, visits: 2 });
+  });
+
+  test('an unsent draft the browser priced sets no price on a revision', async () => {
+    const planted = saved('heavy', 888, 1);
+    const row = { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' };
+    const v1 = inputs();
+    applyUnchangedRevisionPricingKnobs(v1, planted, row);
+    expect(cleanout(generateEstimate(v1))).toMatchObject({ price: 350, visits: 2 });
+    const out = await serverRecomputeFromEstimateData(JSON.parse(JSON.stringify(planted)), {
+      storedEstimateData: planted, storedEstimateRow: row, needsSync: () => false, syncConstantsFromDB: async () => {},
+    });
+    expect(mappedCleanout(out.serverResult)).toMatchObject({ price: 350, visits: 2 });
+  });
+
+  test('a row with no severity (the program before the levels) keeps its own price and visits', () => {
+    const stored = { engineInputs: inputs(), engineResult: { lineItems: [{ service: 'german_roach', name: 'German Roach Cleanout — 3 Visit Program', price: 421, total: 521 }] } };
+    expect(germanRoachSoldTerms(stored)).toEqual({ price: 521, visits: 3, severity: null });
+    expect(cleanout(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 521, total: 521, visits: 3 });
+  });
+
+  test('a staff price raise is read under, so it is not added twice', () => {
+    const raised = { ...soldRow('moderate', 500, 3), enginePrice: 450, engineTotal: 450 };
+    expect(germanRoachSoldTerms({ result: { oneTime: { specItems: [raised] } } })).toMatchObject({ price: 450, visits: 3 });
+  });
+
+  test('inputs with no stored price keep the level they name; a parked or missing row takes the home price', () => {
+    expect(germanRoachSoldTerms({ engineInputs: inputs('moderate') })).toEqual({ price: 450, visits: 3, severity: 'moderate' });
+    expect(germanRoachSoldTerms({ engineInputs: inputs() })).toBeNull();
+    const parked = { engineInputs: inputs(), result: { oneTime: { specItems: [{ service: 'german_roach', price: null, quoteRequired: true }] } } };
+    expect(germanRoachSoldTerms(parked)).toBeNull();
+    expect(cleanout(generateEstimate(extractEngineInputs(parked)))).toMatchObject({ price: 350, visits: 2 });
+  });
+
+  test('a saved request that picked German roaches by type keeps its level, priced the way the request is read', async () => {
+    const request = (options) => ({ engineRequest: { profile: { homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'Single Family' }, selectedServices: ['ROACH'], options } });
+    const heavy = request({ roachType: 'GERMAN', germanRoachSeverity: 'heavy' });
+    expect(germanRoachSoldTerms(heavy)).toEqual({ price: 550, visits: 4, severity: 'heavy' });
+    expect(germanRoachSoldTerms(request({ roachType: 'GERMAN' }))).toBeNull();
+    expect(germanRoachSoldTerms(request({ roachType: 'REGULAR', germanRoachSeverity: 'heavy' }))).toBeNull();
+    const out = await serverRecomputeFromEstimateData(JSON.parse(JSON.stringify(heavy)), {
+      replaySavedPricingKnobs: true, needsSync: () => false, syncConstantsFromDB: async () => {},
+    });
+    expect(mappedCleanout(out.serverResult)).toMatchObject({ price: 550, visits: 4 });
+    const conn = (table) => ({ where: () => ({ first: async () => (table === 'estimates' ? { estimate_data: heavy } : { property_type: 'single_family' }) }) });
+    expect(await soldAsTwoVisitCleanout(conn, { customer_id: 'c1', source_estimate_id: 'e1' })).toBe(false);
+  });
+
+  test('the key is always set, so a copy inside stored or posted inputs never prices', () => {
+    const planted = { engineInputs: { ...inputs(), germanRoachReplay: { price: 1, visits: 1 } }, result: { oneTime: { items: [] } } };
+    expect(germanRoachReplayOverrides(planted)).toHaveProperty('germanRoachReplay', undefined);
+    expect(cleanout(generateEstimate(extractEngineInputs(planted)))).toMatchObject({ price: 350, visits: 2 });
+    const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+    expect(sanitizeClientIdentityFields({ homeSqFt: 1, germanRoachReplay: { price: 1 } })).toEqual({ homeSqFt: 1 });
+  });
+
+  test('a new quote survives its own save and replay unchanged', () => {
+    const mapped = mapV1ToLegacyShape(generateEstimate(inputs()));
+    expect(cleanout(generateEstimate(extractEngineInputs({ engineInputs: inputs(), result: mapped })))).toMatchObject({ price: 350, visits: 2, pricingModel: 'german_roach_flat_cleanout' });
+  });
+
+  test('a restaurant row never pins a home price', () => {
+    expect(germanRoachSoldTerms({ result: { oneTime: { specItems: [{ service: 'german_roach', price: 650, visits: 4, isCommercial: true }] } } })).toBeNull();
+  });
+});
+
+describe('which booked cleanout owes one free visit 2', () => {
+  const conn = (rows) => (table) => ({ where: () => ({ first: async () => rows[table] || null }) });
+  const visit = { customer_id: 'c1', source_estimate_id: 'e1', estimated_price: 350 };
+  const estimate = (row) => ({ estimates: { estimate_data: { result: { oneTime: { specItems: [row] } } } } });
+
+  test.each([['light', 350, 2, true], ['moderate', 450, 3, false], ['heavy', 550, 4, false]])('sold %s at $%i with %i visits: %s', async (severity, price, visits, owed) => {
+    expect(await soldAsTwoVisitCleanout(conn(estimate(soldRow(severity, price, visits))), visit)).toBe(owed);
+  });
+  test('a linked estimate must prove two visits, whatever price the visit carries', async () => {
+    const unpriced = { ...visit, estimated_price: null };
+    const inputsOnly = (severity) => ({ estimates: { estimate_data: { engineInputs: inputs(severity) } }, customers: { property_type: 'single_family' } });
+    expect(await soldAsTwoVisitCleanout(conn(inputsOnly('heavy')), unpriced)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn(inputsOnly()), unpriced)).toBe(true);
+    expect(await soldAsTwoVisitCleanout(conn({ ...inputsOnly('light'), customers: { property_type: 'commercial' } }), unpriced)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: null, quoteRequired: true })), unpriced)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn({ estimates: { estimate_data: { result: { oneTime: { items: [] } } } } }), visit)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn({}), visit)).toBe(false);
+  });
+  test('two agreed payments prove two visits above the home price, but never for a restaurant or an older quote', async () => {
+    const agreed = { twoAgreed: true };
+    const unquoted = { customer_id: 'c1', estimated_price: '400.00' };
+    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'single_family' } }), unquoted, agreed)).toBe(true);
+    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'commercial' } }), unquoted, agreed)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn(estimate(soldRow('heavy', 550, 4))), visit, agreed)).toBe(false);
+  });
+  test('a restaurant quote, or a commercial property with no quote on file, owes none', async () => {
+    expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: 650, visits: 4, isCommercial: true })), visit)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn({ customers: { property_type: 'commercial' } }), { customer_id: 'c1', estimated_price: 350 })).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn({ customer_properties: { property_type: 'commercial' }, customers: { property_type: 'residential' } }), { customer_id: 'c1', property_id: 'p1', estimated_price: 350 })).toBe(false);
+  });
+  test('a home booked with no quote owes one at the home price only', async () => {
+    const home = conn({ customers: { property_type: 'single_family' } });
+    expect(await soldAsTwoVisitCleanout(home, { customer_id: 'c1', estimated_price: '350.00' })).toBe(true);
+    for (const price of [null, undefined, 0, '0.00', '200.00', '175.00', '450.00', '650.00']) expect(await soldAsTwoVisitCleanout(home, { customer_id: 'c1', estimated_price: price })).toBe(false);
+  });
+});

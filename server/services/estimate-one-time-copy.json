@@ -19,8 +19,8 @@
     },
     "assurance": "If they come back, so do we — 100% guaranteed with the Waves Guarantee",
     "terms": "Pay on service day. No recurring schedule, no contract.",
-    "aiTitle": "Waves AI sized this cleanout to your infestation",
-    "aiBody": "We priced this program from how established the activity is — the severity you described — so the visit count fits the job, not a generic average.",
+    "aiTitle": "Waves AI built this cleanout for German roaches",
+    "aiBody": "German roaches rarely clear in one visit, because eggs keep hatching after the first treatment. One price covers every visit listed here, timed to catch that next generation.",
     "askChips": [
       "How do you get rid of German roaches?",
       "How long until the roaches are gone?",
@@ -31,7 +31,7 @@
     "hero": {
       "eyebrow": "Your German roach cleanout",
       "h1": "Hello {first}, your German roach cleanout quote is ready!",
-      "sub": "{Visits} targeted visits, priced from your home and how established the activity is — approve online and pick your first day. Licensed & insured, 100% guaranteed."
+      "sub": "{Visits} targeted visits at one price — approve online and pick your first day. Licensed & insured, 100% guaranteed."
     }
   },
   "one_time_pest": {

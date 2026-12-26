@@ -92,16 +92,18 @@ const { SERVICE_TIME_STANDARDS } = require('./scheduling/service-time-standards'
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
 
 // Owner scope 2026-10-04: cockroach, flea and bed bug (+ vehicle roach 10-06) — the same set as
-// typed-followup-obligation TWO_TREATMENT_PACKAGE_KEYS.
+// typed-followup-obligation TWO_TREATMENT_PACKAGE_KEYS. Plus the German roach cleanout (owner 2026-12-26), which is not in that
+// set: only its two-visit home sale is a two-treatment package (soldAsTwoTreatments below).
 // Log tag for an error: code or name only. A driver message can carry the
 // rejected row's bound values (a customer's service address).
 const errTag = (err) => (err && (err.code || err.name)) || 'error';
 
-const PACKAGE_FOLLOWUP_SERVICE_KEYS = Object.freeze(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach']);
+const PACKAGE_FOLLOWUP_SERVICE_KEYS = Object.freeze(['cockroach_control', 'flea_tick', 'bed_bug_treatment', 'vehicle_german_roach', 'german_roach']);
 const PACKAGE_FOLLOWUP_MINUTES = Object.freeze({
   cockroach_control: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
   flea_tick: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
   vehicle_german_roach: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
+  german_roach: SERVICE_TIME_STANDARDS.germanRoachFollowUp.planMinutes,
   bed_bug_treatment: 30,
 });
 // scheduled_services.source_action is varchar(30).
@@ -127,6 +129,14 @@ function isPackageFollowUpServiceKey(serviceKey) {
   return PACKAGE_FOLLOWUP_SERVICE_KEYS.includes(String(serviceKey || ''));
 }
 
+// Whether this visit 1 was sold as two treatments. Every package key is, except a German roach cleanout sold as the retired
+// 3 or 4 visit program or the 4 visit restaurant program: the office books those visits.
+async function soldAsTwoTreatments(conn, primary, serviceKey, { twoAgreed = false } = {}) {
+  if (!isPackageFollowUpServiceKey(serviceKey)) return false;
+  return serviceKey !== 'german_roach'
+    || require('./estimate-german-roach-replay').soldAsTwoVisitCleanout(conn, primary, { twoAgreed });
+}
+
 // Visit 2's calendar date: visit 1 + interval, ET calendar days anchored at
 // noon so DST seams can't shift the day. No weekend or blackout roll.
 function packageFollowUpDate(primaryDate, intervalDays) {
@@ -140,15 +150,19 @@ function packageFollowUpDate(primaryDate, intervalDays) {
 
 // The catalog row the primary was sold as: service_id first (completion
 // resolution trusts it before any label), then the durable key snapshot.
-// Never the display name. Null when neither names a live package row.
+// Never the display name. Null when neither names a live package row, or
+// when it was not sold as two treatments.
 async function resolvePackageCatalogRow(trx, primary) {
   const cols = ['id', 'service_key', 'name', 'category', 'follow_up_interval_days', 'default_duration_minutes'];
-  if (primary.service_id) {
-    const byId = await trx('services').where({ id: primary.service_id }).first(cols);
-    return byId && isPackageFollowUpServiceKey(byId.service_key) ? byId : null;
-  }
+  const row = primary.service_id
+    ? await trx('services').where({ id: primary.service_id }).first(cols)
+    : await packageRowBySnapshot(trx, primary, cols);
+  return row && await soldAsTwoTreatments(trx, primary, row.service_key) ? row : null;
+}
+
+async function packageRowBySnapshot(trx, primary, cols) {
   const key = String(primary.service_key_snapshot || '').trim();
-  if (!key || !isPackageFollowUpServiceKey(key)) return null;
+  if (!isPackageFollowUpServiceKey(key)) return null;
   const byKey = await trx('services').where({ service_key: key, is_active: true }).whereRaw('is_archived IS NOT TRUE').select(cols);
   return byKey.length === 1 ? byKey[0] : null;
 }
@@ -463,6 +477,7 @@ module.exports = {
   mirrorPrimaryAddressOntoPackageChildren,
   warnOnOverlap,
   isPackageFollowUpServiceKey,
+  soldAsTwoTreatments,
   packageFollowUpDate,
   buildChildInsert,
   PACKAGE_FOLLOWUP_SERVICE_KEYS,

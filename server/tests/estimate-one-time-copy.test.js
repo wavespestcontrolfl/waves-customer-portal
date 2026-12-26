@@ -441,7 +441,7 @@ describe('oneTimeOnlyIntelligenceCopy', () => {
     expect(ai.hero.eyebrow).toBe('Your German roach cleanout');
     expect(ai.hero.h1).toBe('Hello {first}, your German roach cleanout quote is ready!');
     expect(ai.hero.sub).toMatch(/^Two targeted visits/);
-    expect(ai.aiTitle).toBe('Waves AI sized this cleanout to your infestation');
+    expect(ai.aiTitle).toBe('Waves AI built this cleanout for German roaches');
     expect(ai.askChips[0]).toBe('How do you get rid of German roaches?');
     expect(ai.askChips).toContain('What precautions should I follow for pets and children?');
   });
@@ -475,7 +475,7 @@ describe('React /data contract', () => {
     );
     expect(contract.oneTimeBreakdown.items[0].copy.key).toBe('german_roach');
     expect(contract.oneTimeBreakdown.items[0].copy.outcome).toMatch(/Two targeted visits/);
-    expect(contract.oneTimeServiceCopy.aiTitle).toBe('Waves AI sized this cleanout to your infestation');
+    expect(contract.oneTimeServiceCopy.aiTitle).toBe('Waves AI built this cleanout for German roaches');
     expect(contract.askChips[0]).toBe('How do you get rid of German roaches?');
     expect(contract.askChips.length).toBeLessThanOrEqual(6);
   });
@@ -577,8 +577,8 @@ describe('Waves AI intelligence payload', () => {
       { result: { recurring: { services: [] }, oneTime: { items: [{ ...roach2, price: 350, name: roach2.label }] } } },
       { recurringServices: [] },
     );
-    expect(solo.title).toBe('Waves AI sized this cleanout to your infestation');
-    expect(solo.body).toMatch(/visit count fits the job/);
+    expect(solo.title).toBe('Waves AI built this cleanout for German roaches');
+    expect(solo.body).toMatch(/One price covers every visit listed here/);
 
     const plan = buildWaveGuardIntelligencePayload(
       { address: '1 Main St, Bradenton, FL 34203' },
@@ -1101,10 +1101,10 @@ describe('server-rendered page', () => {
     // Hero names the service, with the first name and the visit count filled.
     expect(html).toContain('<div class="eyebrow">Your German roach cleanout</div>');
     expect(html).toContain('<h1>Hello Test, your German roach cleanout quote is ready!</h1>');
-    expect(html).toContain('<p class="hero-sub">Two targeted visits, priced from your home');
+    expect(html).toContain('<p class="hero-sub">Two targeted visits at one price');
     expect(html).toContain('100% guaranteed with the Waves Guarantee');
     expect(html).toContain('Pay on service day. No recurring schedule, no contract.');
-    expect(html).toContain('Waves AI sized this cleanout to your infestation');
+    expect(html).toContain('Waves AI built this cleanout for German roaches');
     expect(html).toContain('data-estimate-ask-prompt="How do you get rid of German roaches?"');
     expect(html).toContain('data-estimate-ask-prompt="What should I do before the first visit?"');
   });
@@ -1130,7 +1130,7 @@ describe('server-rendered page', () => {
     expect(html).not.toContain('class="hero-sub"');
     expect(html).toContain('Gel bait placed where German roaches actually live');
     expect(html).toContain('Nest treatment — physical nest removal is available as an add-on');
-    expect(html).not.toContain('Waves AI sized this cleanout to your infestation');
+    expect(html).not.toContain('Waves AI built this cleanout for German roaches');
   });
 
   test('an engine-backed estimate (no result.oneTime rows) keeps its sold-scope flags on the SSR page', () => {

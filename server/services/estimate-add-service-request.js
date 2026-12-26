@@ -200,6 +200,7 @@ function savedServiceKnobReplayOverrides(estData, addedKey) {
   const termiteKnobs = addedKey === 'termite_bait' ? null : knobReplay.termiteKnobSignalForReplay(estData);
   return {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
+    ...require('./estimate-german-roach-replay').germanRoachReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
     ...(termiteKnobs ? { termitePricingKnobs: termiteKnobs } : {}),
     ...keptTermiteTerms(estData, addedKey),

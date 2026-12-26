@@ -1462,13 +1462,19 @@ function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, mosquito
 
 // A draft keeps the mosquito price list it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
 // compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request. An archived
-// draft is replaced by a new quote, never revised.
+// draft is replaced by a new quote, never revised. A server-priced German roach cleanout stays as sold too; its terms go to the
+// pricer apart from the inputs, which may never carry a price.
 async function termsSoldOnDraft(input, lead) {
   const estimateId = input.estimateId || lead.estimate_id;
   const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
   if (draft?.status !== 'draft' || draft.archived_at) return {};
   const saved = parseStoredJson(draft.estimate_data);
-  return { termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null, mosquitoRule: require('../estimate-floor-signal-replay').quotedMosquitoRule(saved) };
+  const trusted = require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(draft);
+  return {
+    termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
+    mosquitoRule: require('../estimate-floor-signal-replay').quotedMosquitoRule(saved),
+    cleanoutTerms: trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {},
+  };
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {
@@ -1515,7 +1521,7 @@ function unknownServiceKeysError(services = {}) {
   // Retired (owner 2026-10-25): the legacy $100 three-visit German roach
   // initial series. Name the live program so the model re-quotes.
   if (Object.keys(services).includes('germanRoachInitial')) {
-    return 'germanRoachInitial is retired and cannot be quoted. Quote germanRoach (the German roach cleanout, priced by severity) instead.';
+    return 'germanRoachInitial is retired and cannot be quoted. Quote germanRoach (the German roach cleanout, one price for two visits) instead.';
   }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;
@@ -2456,7 +2462,7 @@ function compactAgentLine(line) {
   };
 }
 
-async function computeAgentDraftPreview(input, accountPricing = accountPricingFromContext()) {
+async function computeAgentDraftPreview(input, accountPricing = accountPricingFromContext(), cleanoutTerms) {
   if (!input?.engineInputs || typeof input.engineInputs !== 'object' || Array.isArray(input.engineInputs)) {
     return { error: 'engineInputs must be the exact engine_input returned by compute_estimate' };
   }
@@ -2487,7 +2493,7 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
 
   if (needsSync()) await syncConstantsFromDB(db);
   await resolveAgentActivePlanMembership(accountPricing);
-  let pricingEngineInputs = buildAgentPricingInput(input.engineInputs, accountPricing);
+  let pricingEngineInputs = { ...buildAgentPricingInput(input.engineInputs, accountPricing), ...cleanoutTerms };
   // Transient — never merged into echoed/stored engineInputs (round-trip rule).
   if (operatorAdjustment) {
     pricingEngineInputs = {
@@ -3498,13 +3504,13 @@ async function createAgentEstimateDraft(input, actionContext = {}) {
   if (anchored.error) return anchored;
   const leadContext = await buildAgentEstimateContext(input.leadId);
   if (leadContext?.error) return { error: 'Selected lead evidence could not be loaded' };
-  const accountPricing = accountPricingFromContext(leadContext);
+  const accountPricing = accountPricingFromContext(leadContext), soldTerms = await termsSoldOnDraft(input, leadResult.lead);
   const anchoredInput = {
     ...anchored.input,
-    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, await termsSoldOnDraft(input, leadResult.lead)),
+    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, soldTerms),
     evidenceVerification: verifyAgentEvidenceQuotes(anchored.input.evidence, leadContext),
   };
-  const preview = await computeAgentDraftPreview(anchoredInput, accountPricing);
+  const preview = await computeAgentDraftPreview(anchoredInput, accountPricing, soldTerms.cleanoutTerms);
   if (preview.error) return preview;
 
   if (actionContext.confirmed === true

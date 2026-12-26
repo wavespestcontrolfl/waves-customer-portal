@@ -1369,7 +1369,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     Object.assign(v1Input, require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estimateData));
     Object.assign(v1Input, require('./estimate-new-services-v1-replay').savedNewServicesV1ReplayOverrides(estimateData));
     // Flea interior size basis: a flea package quoted on the ground-floor footprint keeps that basis (owner ruling 2026-11-26).
-    Object.assign(v1Input, require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estimateData));
+    Object.assign(v1Input, require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estimateData), require('./estimate-german-roach-replay').germanRoachReplayOverrides(estimateData));
     // Termite station-cost snapshot (plan 2026-09-03 §A1) — same reader the
     // public replay uses, so the authoritative recompute (membership
     // reconcile, opt-out, admin re-save) keeps a sent install at its quoted

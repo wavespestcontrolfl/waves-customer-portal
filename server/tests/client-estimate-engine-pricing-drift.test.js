@@ -317,7 +317,6 @@ describe('deprecated client estimator pricing drift guards', () => {
       propertyType: 'single_family',
       svcRoach: true,
       roachType: 'GERMAN',
-      roachSeverity: 'light',
       urgency: 'NONE',
       isAfterHours: false,
     };
@@ -328,7 +327,6 @@ describe('deprecated client estimator pricing drift guards', () => {
 
     expect(cleanout).toEqual(expect.objectContaining({
       name: 'German Roach Cleanout Service — 2 Visit Program',
-      severity: 'light',
       price: 350,
       visits: 2,
       setupCharge: 0,
@@ -340,12 +338,8 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(recurringCustomer.oneTime.total).toBe(cleanout.price);
   });
 
-  test('client fallback German Roach Cleanout matches server total across severity tiers', () => {
-    [
-      { roachSeverity: 'light', expected: 350 },
-      { roachSeverity: 'medium', expected: 450 },
-      { roachSeverity: 'heavy', expected: 550 },
-    ].forEach(({ roachSeverity, expected }) => {
+  test('client fallback German Roach Cleanout matches the one server price, whatever severity is passed', () => {
+    ['light', 'medium', 'heavy', ''].forEach((roachSeverity) => {
       const estimate = calculateEstimate({
         homeSqFt: 2800,
         stories: 1,
@@ -358,33 +352,16 @@ describe('deprecated client estimator pricing drift guards', () => {
         isAfterHours: false,
       });
       const cleanout = estimate.oneTime.specItems.find((line) => line.service === 'german_roach');
-      const server = priceGermanRoach({ footprint: 2800 }, { severity: roachSeverity });
+      const server = priceGermanRoach({ footprint: 2800 });
 
-      expect(cleanout.price).toBe(expected);
+      expect(cleanout.price).toBe(350);
       expect(cleanout.price).toBe(server.total);
       expect(cleanout.total).toBe(server.total);
+      expect(cleanout.visits).toBe(server.visits);
+      expect(cleanout.name).toBe(server.label);
+      expect(cleanout.pricingModel).toBe(server.pricingModel);
       expect(estimate.oneTime.total).toBe(server.total);
     });
-
-    const missingEstimate = calculateEstimate({
-      homeSqFt: 2800,
-      stories: 1,
-      lotSqFt: 10000,
-      propertyType: 'single_family',
-      svcRoach: true,
-      roachType: 'GERMAN',
-      roachSeverity: '',
-      urgency: 'NONE',
-      isAfterHours: false,
-    });
-    const missingCleanout = missingEstimate.oneTime.specItems.find((line) => line.service === 'german_roach');
-    const missingServer = priceGermanRoach({ footprint: 2800 }, { severity: '' });
-    expect(missingCleanout.price).toBeNull();
-    expect(missingCleanout.price).toBe(missingServer.price);
-    expect(missingCleanout.quoteRequired).toBe(true);
-    expect(missingCleanout.quoteRequired).toBe(missingServer.quoteRequired);
-    expect(missingCleanout.customQuoteReason).toBe('german_roach_severity_required');
-    expect(missingEstimate.oneTime.total).toBe(0);
   });
 
   test('live admin termite footprint override stays service-scoped', () => {

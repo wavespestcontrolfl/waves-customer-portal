@@ -1143,10 +1143,12 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
     v1Input.trenchingRenewalReplay = undefined;
+    v1Input.germanRoachReplay = undefined;
     clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
+  Object.assign(v1Input, require('./estimate-german-roach-replay').germanRoachReplayOverrides(storedEstimateData));
   const services = v1Input.services || {};
   const { storedMistingRows, storedBoraCareRows, storedPreSlabTermiticideRows } = require('./estimate-result-container');
   const mistingInput = firstDefinedProp(services, ['mosquitoMisting', 'mosquito_misting']);
@@ -1188,6 +1190,7 @@ module.exports = {
   termiticideReplayOverrides,
   pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
+  storedRowTrustedForRevisionReuse,
   keepIntakeMosquitoPrices,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,

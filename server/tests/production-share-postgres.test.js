@@ -203,6 +203,32 @@ postgres('production share credit', () => {
       expect([byVisit(rows, first), byVisit(rows, second)].map((row) => [row.kind, row.creditCents])).toEqual([['multi_visit_job', 15000], ['multi_visit_job', 15000]]);
     });
 
+    it('splits a home German roach cleanout by the visits it was sold with, whatever became of visit 2', async () => {
+      const a = await tech('Sample Alpha');
+      const german = { service_type: 'German Roach Cleanout Service', service_key_snapshot: 'german_roach' };
+      const free = { ...german, estimated_price: '0.00', followup_included: true };
+      const sold = async (price, child) => {
+        const c = await customer();
+        const first = await stop(a, c, day(0), { ...german, estimated_price: price });
+        return [first, child && await stop(a, c, day(3), { ...free, followup_source_service_id: first, ...child })];
+      };
+      const [first, second] = await sold('350.00', { source_action: 'package_followup_auto' });
+      const [cancelled] = await sold('350.00', { source_action: 'package_followup_auto', status: 'cancelled' });
+      const [missing] = await sold('350.00');
+      const [replaced, byOffice] = await sold('350.00', {});
+      const [older] = await sold('450.00', {});
+      const [olderAlone] = await sold('450.00');
+      const [single] = await sold('200.00');
+      const [discounted] = await sold('300.00', { status: 'cancelled' });
+      const [half, otherHalf] = await sold('200.00', { estimated_price: '200.00', followup_included: false });
+      const [homeHalf, homeOther] = await sold('350.00', { estimated_price: '350.00', followup_included: false });
+      const rows = await credits(a);
+      expect([homeHalf, homeOther].map((id) => byVisit(rows, id).creditCents)).toEqual([35000, 35000]);
+      expect([first, second, cancelled, missing, replaced, byOffice].map((id) => byVisit(rows, id).creditCents)).toEqual([17500, 17500, 17500, 17500, 17500, 17500]);
+      expect(byVisit(rows, older)).toMatchObject({ creditCents: 0, needsReview: true });
+      expect([olderAlone, half, otherHalf, single, discounted].map((id) => byVisit(rows, id).creditCents)).toEqual([45000, 20000, 20000, 20000, 15000]);
+    });
+
     it('lists a job whose sold visit count is unknown, or that has more visits than were sold, for review at $0', async () => {
       const a = await tech('Sample Alpha');
       const c1 = await customer();
