@@ -60,7 +60,7 @@ function canToggleEstimateOptions(estimate) {
     !EDIT_REFUSED_SOURCES.includes(estimate.source)
   );
 }
-function canMarkEstimateLost(estimate) {
+export function canMarkEstimateLost(estimate) {
   return (
     !estimate.archivedAt &&
     !estimate.repricePending &&

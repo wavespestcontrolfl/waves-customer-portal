@@ -168,7 +168,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
           (reasonOnly ? reasonOnlyPayload : declinePayload)({ reason, competitorName, competitorPrice, note }),
         ),
       });
-      onSaved();
+      onSaved(reason);
     } catch (err) {
       setActionError("Could not save the reason: " + err.message);
     } finally {

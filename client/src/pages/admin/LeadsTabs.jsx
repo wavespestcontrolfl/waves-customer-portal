@@ -6,7 +6,6 @@ import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import { keepLastList, readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
-import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import React, {
   useState,
   useEffect,
@@ -16,16 +15,15 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
-import LeadDetails from "../../components/admin/LeadDetails";
+import LeadDetails, { formatLeadAddress } from "../../components/admin/LeadDetails";
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
-import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
-import { LeadCharts } from "./quotes/QuoteCharts";
+import PersonRow from "./quotes/PersonRow";
+import { draftHold, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
 import {
   ActionFeedback,
   Badge,
@@ -40,106 +38,18 @@ import {
   Input,
   SearchInput,
   Select,
-  Table,
   TablePagination,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
   Textarea,
   UiSurface,
   cn,
   useConfirmDialog,
 } from "../../components/ui";
 import { LOST_REASONS } from "../../lib/leadLostReasons";
-import { etDateString, formatETDateTime } from "../../lib/timezone";
+import { etDateString } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-const DRAFT_HOLD_LABELS = {
-  large_pool_cage: "Large pool cage",
-  property_type_unresolved: "Confirm home type",
-  stories_estimated: "Confirm stories",
-  home_size_above_public_limit: "Large home (>20k sf)",
-  open_parcel_basis_unconfirmed_footprint: "Confirm bed area",
-  low_confidence_turf_requires_field_verification: "Confirm lawn area",
-  zero_turf_verified: "No turf verified",
-  termite_bait_county_photo_disagree: "Check station count",
-  termite_bait_photo_unavailable: "Check station count",
-  termite_bait_cage_unconfirmed: "Check station count",
-  termite_bait_length_unusual: "Check station count",
-};
-
-function leadDraftSummaryText(preview) {
-  const m = preview?.measurements;
-  const parts = [];
-  if (m?.homeSqFt) parts.push(`${Number(m.homeSqFt).toLocaleString()} sf`);
-  if (m?.lotSqFt) parts.push(`${Number(m.lotSqFt).toLocaleString()} lot`);
-  if (m?.features?.poolCage) {
-    parts.push(m.features.poolCageSqft ? `Cage ${m.features.poolCageSqft} sf` : "Pool cage");
-  }
-  return parts.join(" · ");
-}
-
-function leadDraftPriceText(preview) {
-  if (preview?.monthly > 0) return `$${Math.round(preview.monthly)}/mo`;
-  if (preview?.oneTime > 0) return `$${Math.round(preview.oneTime)}`;
-  return "";
-}
-
-function LeadDraftActionStrip({ lead, openEstimateSend, navigate, onSent }) {
-  const preview = lead.estimate_preview;
-  if (!lead.estimate_id) return null;
-  if (!preview || preview.status !== "draft") {
-    return (
-      <div className="text-ui-body text-ink-secondary">
-        Estimate: {lead.estimate_status || "linked"}
-      </div>
-    );
-  }
-  const summary = leadDraftSummaryText(preview);
-  const price = leadDraftPriceText(preview);
-  const holdLabel = preview.quoteRequiredReason
-    ? (DRAFT_HOLD_LABELS[preview.quoteRequiredReason] || String(preview.quoteRequiredReason).replace(/_/g, " "))
-    : null;
-  return (
-    <div
-      className="mt-1 flex flex-wrap items-center gap-1.5 text-ui-body text-ink-secondary"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <Badge tone={preview.sendReady ? "strong" : "neutral"}>
-        {preview.sendReady ? "Draft ready" : "Draft review"}
-        {price ? ` · ${price}` : ""}
-      </Badge>
-      {summary && <span>{summary}</span>}
-      {!preview.sendReady && holdLabel && <span>· {holdLabel}</span>}
-      {preview.sendReady && openEstimateSend ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="primary"
-          onClick={async () => {
-            const res = await openEstimateSend(lead.estimate_id);
-            if (res && onSent) onSent();
-          }}
-        >
-          Send
-        </Button>
-      ) : (
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => navigate(`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(lead.estimate_id)}`)}
-        >
-          Review
-        </Button>
-      )}
-    </div>
-  );
-}
 
 const leadName = (lead) => [lead.first_name, lead.last_name].filter(Boolean).join(" ");
 
@@ -360,14 +270,8 @@ const STATUSES = [
   "duplicate",
   "handled",
 ];
-// The stages a person picks. The rest are set by the system or older leads: shown on a lead that has one, never offered.
-const PICKED_STATUSES = ["new", "contacted", "estimate_sent", "won", "lost"];
-const stageLabel = (status) => {
-  const words = status.replace(/_/g, " ");
-  return words[0].toUpperCase() + words.slice(1);
-};
 // Timeline badges show plain words, not the stored code ("ai_triage" reads "AI triage").
-const activityLabel = (type) => stageLabel(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
+const activityLabel = (type) => stageWord(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
 // Mirrors the server's expansion of the virtual `open` filter (admin-leads
 // OPEN_LEAD_STATUSES).
 const OPEN_FILTER_STATUSES = [
@@ -394,78 +298,6 @@ function isPageVisible() {
     typeof document === "undefined" || document.visibilityState !== "hidden"
   );
 }
-function LeadStage({ lead, updateLeadStatus, phone }) {
-  return (
-    <Select
-      aria-label={`Stage for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "lead"}`}
-      value={lead.status}
-      onChange={(e) => updateLeadStatus(lead.id, e.target.value, lead.status, lead.updated_at)}
-      className={phone && OPEN_FILTER_STATUSES.includes(lead.status) ? "waves-ice-select" : statusSelectClass(lead.status)}
-    >
-      {STATUSES.filter((s) => PICKED_STATUSES.includes(s) || s === lead.status).map((s) => (
-        <option key={s} value={s}>{stageLabel(s)}</option>
-      ))}
-    </Select>
-  );
-}
-
-function LeadIdentity({ lead, expanded, onExpand, stage, mode, children }) {
-  const phone = mode === "phone";
-  const name = (
-    <Button
-      onClick={(event) => { event.stopPropagation(); onExpand(lead); }}
-      aria-expanded={expanded}
-      variant="ghost"
-      className="lead-name min-h-11 text-left"
-    >
-      {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.phone || lead.email || "Unknown"}
-    </Button>
-  );
-  const source = <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} compact={phone} />;
-  const service = lead.service_interest && (
-    <div className="text-zinc-900 text-ui-body" title={lead.service_interest}>{leadServiceName(lead)}</div>
-  );
-  const received = lead.first_contact_at && (
-    <time dateTime={lead.first_contact_at}>
-      {formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-    </time>
-  );
-  // How a website lead asked for a price, by person (services/lead-quote-paths.js).
-  const quotePath = lead.quote_path_label && (
-    <div className="text-ui-body text-ink-secondary">{lead.quote_path_label}</div>
-  );
-  const followUp = lead.next_follow_up_at && (
-    <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
-  );
-
-  if (phone) {
-    return (
-      <div className="phone-lead">
-        <div className="phone-lead-line">
-          {name}
-          <div onClick={(e) => e.stopPropagation()}>{stage}</div>
-        </div>
-        {service}
-        {quotePath}
-        <div className="phone-lead-info">{source}</div>
-        {followUp}
-        {children}
-      </div>
-    );
-  }
-  return (
-    <>
-      {name}
-      {mode === "compact" && service}
-      {quotePath}
-      {children}
-      {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
-      {followUp}
-      {mode === "compact" && <div className="mt-2">{source}</div>}
-    </>
-  );
-}
-
 function leadEstimateParams(lead) {
   const params = new URLSearchParams({
     tab: "new",
@@ -488,29 +320,6 @@ function leadEstimateParams(lead) {
 function fmtCallDuration(seconds) {
   const s = Math.max(0, Math.round(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-// Main's STATUS_COLORS: only lost/disqualified are a real color (alert
-// red); new/won/estimate_sent are zinc-900/900/700, contacted/
-// estimate_viewed are zinc-600, unresponsive/duplicate are zinc-400 — a
-// weight ladder, not a hue-coded status system. Restored for the stage
-// Select so lost/disqualified read as genuine alerts
-// and the other stages keep their relative weight. Full literal class
-// strings per key (not template-interpolated) so Tailwind's static
-// content scan can find and generate them.
-const STATUS_SELECT_CLASS = {
-  new: "!bg-zinc-900/10 !border-zinc-900/25 !text-zinc-900",
-  contacted: "!bg-zinc-600/10 !border-zinc-600/25 !text-zinc-600",
-  estimate_sent: "!bg-zinc-700/10 !border-zinc-700/25 !text-zinc-700",
-  estimate_viewed: "!bg-zinc-600/10 !border-zinc-600/25 !text-zinc-600",
-  won: "!bg-zinc-900/10 !border-zinc-900/25 !text-zinc-900",
-  lost: "!bg-alert-bg !border-alert-fg/40 !text-alert-fg",
-  unresponsive: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
-  disqualified: "!bg-alert-bg !border-alert-fg/40 !text-alert-fg",
-  duplicate: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
-  handled: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
-};
-function statusSelectClass(status) {
-  return STATUS_SELECT_CLASS[status] || "";
 }
 function LeadBadge({ label, tone = "neutral", className }) {
   // The old inline-styled badge had whiteSpace: "nowrap"; the shared Badge
@@ -719,86 +528,6 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
     </div>
   );
 }
-// Minutes in plain words: "under 1 min", "12 min", "3 h 5 min", "35 d 10 h".
-// A long wait reads as days, never as a clock past 24 hours ("850:19:00").
-function fmtTime(min) {
-  if (min == null) return "--";
-  const numericMinutes = Number(min);
-  if (!Number.isFinite(numericMinutes)) return "--";
-  const total = Math.max(0, Math.round(numericMinutes));
-  if (total < 1) return "under 1 min";
-  const days = Math.floor(total / 1440);
-  const hours = Math.floor((total % 1440) / 60);
-  const minutes = total % 60;
-  if (days) return hours ? `${days} d ${hours} h` : `${days} d`;
-  if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
-  return `${minutes} min`;
-}
-// Short "M/D", pinned to ET so another browser time zone never shows the day before.
-function fmtShortDate(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", {
-    month: "numeric",
-    day: "numeric",
-    timeZone: "America/New_York",
-  });
-}
-// ═══════════════════════════════════════════════════════════════════════════
-// SPEED-TO-LEAD TIMER
-// ═══════════════════════════════════════════════════════════════════════════
-
-// Inject pulse keyframe once (main's stlPulse, unchanged)
-if (
-  typeof document !== "undefined" &&
-  !document.getElementById("speed-to-lead-pulse")
-) {
-  const style = document.createElement("style");
-  style.id = "speed-to-lead-pulse";
-  style.textContent = `@keyframes stlPulse { 0%,100%{opacity:1} 50%{opacity:0.4} }`;
-  document.head.appendChild(style);
-}
-
-function SpeedToLeadTimer({ firstContactAt }) {
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    if (!firstContactAt) return;
-    const start = new Date(firstContactAt).getTime();
-    const tick = () => setElapsed(Math.floor((Date.now() - start) / 1000));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [firstContactAt]);
-  const mins = Math.floor(elapsed / 60);
-  const hours = Math.floor(elapsed / 3600);
-  const displayMinutes = Math.floor((elapsed % 3600) / 60);
-  const secs = elapsed % 60;
-  const hh = String(hours).padStart(2, "0");
-  const mm = String(displayMinutes).padStart(2, "0");
-  const ss = String(secs).padStart(2, "0");
-  // Main's C.green/C.amber are #3F3F46/#52525B (zinc-700/zinc-600) in this
-  // file's local palette, NOT real hues — this admin surface is monochrome
-  // by design (only C.red is a genuine color, reserved for the >=15min
-  // alert). Restored as the exact matching zinc shades, not invented amber.
-  const colorClass =
-    mins < 5
-      ? "text-zinc-700"
-      : mins < 15
-        ? "text-zinc-600"
-        : "text-alert-fg";
-  const shouldPulse = mins >= 5;
-  return (
-    <span
-      className={`text-ui-body font-medium ${colorClass}`}
-      style={{
-        animation: shouldPulse ? "stlPulse 1.5s ease-in-out infinite" : "none",
-      }}
-    >
-      {hh}:{mm}:{ss}
-    </span>
-  );
-}
 // What each popup needs before it can save. The server files a blank new lead.
 const LEAD_FORM_READY = {
   newLead: (form) => ["first_name", "last_name", "phone", "email", "address"].some((key) => form[key]?.trim()),
@@ -833,33 +562,21 @@ function readSourceDrillParams(
 const LEAD_FILTER_KEYS = {
   status: "leadStatus",
   search: "leadSearch",
-  sort: "leadSort",
   page: "leadPage",
   source_name: "source_name",
   start_date: "start_date",
   end_date: "end_date",
   builder_warranty: "builder_warranty",
 };
-const LEAD_PAGE_SIZE = 50;
+const PEOPLE_PER_PAGE = 50;
 const BUILDER_WARRANTY_FILTER_LABELS = {
   expiring: "Builder warranty expiring",
 };
-const LEAD_TABLE_COLUMNS = [
-  { id: "identity", label: "Name", required: true, width: 22 },
-  { id: "source", label: "Source", width: 19 },
-  { id: "service", label: "Service", width: 15 },
-  { id: "urgency", label: "Urgency", width: 8 },
-  { id: "status", label: "Status", required: true, width: 18 },
-  { id: "response", label: "Response", width: 10 },
-  { id: "actions", label: "Actions", required: true, width: 8 },
-];
-const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
-
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
   if (["open", ...STATUSES].includes(status)) return status;
-  if (["lead", "leadId", "search", "leadSearch"].some((key) => params.get(key))) return "";
+  if (["lead", "leadId", "search", "leadSearch", "estimateId", "selectedQuote"].some((key) => params.get(key))) return "";
   return drill?.status ?? "open";
 }
 
@@ -869,7 +586,6 @@ function leadFiltersFromParams(params) {
     status: leadStatusFromParams(params, drill),
     // `search` is what links send (Agent Ops: "follow up with this number").
     search: params.get("leadSearch") || params.get("search") || "",
-    sort: params.get("leadSort") || "first_contact_at",
     page: Math.max(1, Number.parseInt(params.get("leadPage"), 10) || 1),
     source_name: params.get("source_name") || "",
     start_date: params.get("start_date") || drill?.start_date || "",
@@ -885,19 +601,25 @@ function leadListPath(filters, id, search) {
   ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
     if (narrow[key]) params.set(key, narrow[key]);
   });
-  const sortField = { received_oldest: "first_contact_at", source_desc: "source" }[filters.sort] || filters.sort;
-  params.set("sort", sortField);
-  params.set("order", ["name", "source", "received_oldest"].includes(filters.sort) ? "asc" : "desc");
-  params.set("page", filters.page);
-  params.set("limit", String(LEAD_PAGE_SIZE));
   return `/admin/leads?${params}`;
+}
+
+// Every page of the leads asked for, newest first, so a person is on the list wherever their estimate puts them.
+const LEADS_PER_READ = 200;
+const MOST_READS = 5;
+async function readLeads(path) {
+  const read = (page) => adminFetch(`${path}${path.endsWith("?") ? "" : "&"}limit=${LEADS_PER_READ}&page=${page}`);
+  const first = await read(1);
+  const pages = Math.min(MOST_READS, Math.ceil((first.total || 0) / LEADS_PER_READ));
+  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => read(i + 2)));
+  return { ...first, leads: [first, ...rest].flatMap((list) => list.leads || []) };
 }
 
 // The open leads load before the Quotes tab is tapped. Quotes is an owner tab.
 export function warmTab() {
   if (!isAdminLogin()) return undefined;
   const path = leadListPath(leadFiltersFromParams(new URLSearchParams()), "", "");
-  return warmLastList(path, () => adminFetch(path));
+  return warmLastList(path, () => readLeads(path));
 }
 
 function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, onClearFilters }) {
@@ -906,7 +628,7 @@ function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, 
     sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
     BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
     // Only a link sets a stage; say so, because the list has no stage buttons.
-    (filters.status !== "open" || filters.search) && filters.status && stageLabel(filters.status),
+    (filters.status !== "open" || filters.search) && filters.status && stageWord(filters.status),
   ].filter(Boolean);
   const count = details.length;
   if (!count) return null;
@@ -929,16 +651,24 @@ function useLeadCalls(leads, isCurrent) {
   return { callLead, callDialog: dialog };
 }
 
-export function LeadsSection({ newLeadRequest = 0 }) {
+const NONE = [];
+const emptyWords = (selected, search) => {
+  if (selected) return "This estimate is gone.";
+  return search.trim() ? "Nobody found" : "Nobody is waiting";
+};
+const contactOf = ({ lead, estimate }) => ({
+  phone: lead?.phone || estimate?.customerPhone,
+  email: lead?.email || estimate?.customerEmail,
+  address: (lead && formatLeadAddress(lead)) || estimate?.address,
+});
+
+export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = null }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
   const startEstimate = (lead) => navigate(`/admin/pipeline?${leadEstimateParams(lead)}`);
   const [searchParams, setSearchParams] = useSearchParams();
-  const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
-  const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
   const openMessages = useCustomerSms();
-  const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
   // existing per-lead draft silently wins and the text never lands), this
   // is joined onto whatever draft already exists, matching how the
@@ -967,9 +697,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [apptSaving, setApptSaving] = useState(false);
   const [services, setServices] = useState([]);
   const [leads, setLeads] = useState([]);
-  const { callLead, callDialog } = useLeadCalls(leads, (lead) =>
-    pipelineLoadState === "success" && expandedLead === lead.id);
-  const [leadsTotal, setLeadsTotal] = useState(0);
+  // Every open lead read so far: an estimate that a search finds still knows whose it is.
+  const [openLeads, setOpenLeads] = useState([]);
+  const [openEstimates, setOpenEstimates] = useState(null); // the open row of someone with no lead
   const [sources, setSources] = useState([]);
   const [expandedLead, setExpandedLead] = useState(null);
   const expandedLeadRef = useRef(null);
@@ -1031,6 +761,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   );
   const legacyLinkedLeadId = searchParams.get("leadId");
   const linkedLeadId = searchParams.get("lead") || legacyLinkedLeadId;
+  const selectedLeadId = selectedEstimateId ? desk.estimates[0]?.leadId : null;
   const setFilters = useCallback(
     (updater, { clearStage = false } = {}) => {
       setSearchParams(
@@ -1039,12 +770,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           const next =
             typeof updater === "function" ? updater(current) : updater;
           const updated = new URLSearchParams(params);
-          ["from", "to", "status", "lead", "leadId", "search"].forEach((key) =>
+          ["from", "to", "status", "lead", "leadId", "search", "estimateId", "selectedQuote"].forEach((key) =>
             updated.delete(key),
           );
           if (!next.source_name) updated.delete("period_label");
           // Only what differs from the plain list stays in the address.
-          const plain = { status: next.status, page: 1, sort: "first_contact_at" };
+          const plain = { status: next.status, page: 1, };
           for (const [key, param] of Object.entries(LEAD_FILTER_KEYS)) {
             if (next[key] && next[key] !== plain[key]) updated.set(param, String(next[key]));
             else updated.delete(param);
@@ -1140,15 +871,20 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     async ({ silent = false } = {}) => {
       // A word that is still being typed has already changed the stage: wait, and ask once for both.
       if (filters.search !== debouncedSearch) return;
+      // A link to one estimate shows its person: their lead, once the estimate says which it is.
+      if (selectedEstimateId && !selectedLeadId) {
+        if (desk.loaded) { setLeads([]); setPipelineLoadState("success"); }
+        return;
+      }
       // The requested scope depends on the filters, so a slow response
       // from a superseded request (a quick filter change)
       // must never overwrite the current view's rows — only the newest
       // request commits.
       const requestId = ++leadsRequestRef.current;
-      const path = leadListPath(filters, linkedLeadId, debouncedSearch);
+      const path = leadListPath(filters, linkedLeadId || selectedLeadId, debouncedSearch);
       const showList = (list) => {
         setLeads(list.leads || []);
-        setLeadsTotal(list.total || 0);
+        if (filters.status === "open" && !filters.search) setOpenLeads(list.leads || []);
         setConsultationGate(list.consultationLinksEnabled === true);
       };
       try {
@@ -1158,7 +894,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           setPipelineLoadError(null);
           setPipelineLoadState(last ? "held" : "loading");
         }
-        const data = await adminFetch(path);
+        const data = await readLeads(path);
         if (requestId !== leadsRequestRef.current) return; // superseded
         showList(data);
         keepLastList(path, data);
@@ -1183,9 +919,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     },
     [
       linkedLeadId,
+      selectedEstimateId,
+      selectedLeadId,
+      desk.loaded,
       filters.status,
-      filters.sort,
-      filters.page,
       filters.source_name,
       filters.start_date,
       filters.end_date,
@@ -1197,12 +934,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // For a save that can finish after the filters or page have changed.
   const loadLeadsRef = useRef(loadLeads);
   loadLeadsRef.current = loadLeads;
-  // A lead that leaves the list can empty the last page.
-  useEffect(() => {
-    if (pipelineLoadState !== "success") return;
-    const lastPage = Math.max(1, Math.ceil(leadsTotal / LEAD_PAGE_SIZE));
-    if (filters.page > lastPage) setFilters((current) => ({ ...current, page: lastPage }));
-  }, [pipelineLoadState, leadsTotal, filters.page, setFilters]);
   const loadSources = useCallback(async () => {
     try {
       const data = await adminFetch("/admin/leads/sources");
@@ -1238,6 +969,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   useLayoutEffect(() => {
     void loadLeads();
   }, [loadLeads]);
+  // Sending, winning or losing an estimate moves its lead.
+  useEffect(() => {
+    if (desk.saves) void loadLeadsRef.current({ silent: true });
+  }, [desk.saves]);
   useEffect(() => {
     void loadSources();
   }, [loadSources]);
@@ -1349,7 +1084,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadConsultationLink(expandedLead);
   }, [consultationGate, expandedLead, consultationLinks, loadConsultationLink]);
 
-  const expandLead = async (lead) => {
+  const expandLead = (lead) => {
+    setOpenEstimates(null);
     if (expandedLead === lead.id) {
       setActiveLead(null);
       return;
@@ -1366,14 +1102,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, []);
   // `seenUpdatedAt`: the lead's updated_at as shown, so a close that landed again
   // after a reopen is told apart from the one this page showed.
-  const updateLeadStatus = async (leadId, status, seenStatus, seenUpdatedAt) => {
+  const updateLeadStatus = async (lead, status) => {
+    const { id: leadId, status: seenStatus, updated_at: seenUpdatedAt } = lead;
     if (status === "lost") {
       openLostModal(leadId, seenStatus, seenUpdatedAt);
       return;
     }
     if (status === "won") {
       // The list refreshes behind the popup. Booking from the newer row would hide that someone else just booked it.
-      setWonLead(leads.find((row) => row.id === leadId));
+      setWonLead(lead);
       setFormData({ leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt });
       setShowModal("convert");
       return;
@@ -1429,13 +1166,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const deleteLead = async (lead) => {
     const who = leadName(lead) || lead.phone || lead.email || "this lead";
     if (!(await confirm(
-      `This removes ${who} from the pipeline (an admin can recover it). The activity timeline is kept, and existing estimates stay in Estimates.`,
+      `This removes ${who} from Leads (an admin can recover it). Their history and estimates are kept.`,
       { title: "Delete lead", confirmLabel: "Delete lead" },
     ))) return;
     try {
       await adminFetch(`/admin/leads/${lead.id}`, { method: "DELETE" });
       setLeads((rows) => rows.filter((row) => row.id !== lead.id));
-      setLeadsTotal((total) => Math.max(0, total - 1));
       if (expandedLead === lead.id) {
         setActiveLead(null);
         setLeadActivities([]);
@@ -1453,6 +1189,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // Refreshes the open lead's history in place; expandLead would close the lead that is already open.
   const refreshOpenLead = (leadId) => {
     loadLeads();
+    desk.reload();
     if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
   };
   const submitForm = async () => {
@@ -1501,582 +1238,473 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
-  const renderPipeline = () => {
-    const showAllLeads = () => {
-      setFilters({ status: "open", search: "", sort: "first_contact_at", page: 1 });
-      setSourcePeriodLabel("");
-    };
-    const clearFilters = () => {
-      setFilters((current) => ({ search: current.search, sort: current.sort, page: 1 }), { clearStage: true });
-      setSourcePeriodLabel("");
-    };
-    const columnMode = queueLayout;
-    const renderedColumnIds = {
-      phone: ["identity"],
-      compact: ["identity", "status"],
-      full: ALL_LEAD_TABLE_COLUMNS,
-    }[columnMode];
-    const renderedColumnSet = new Set(renderedColumnIds);
-    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) => renderedColumnSet.has(column.id));
-    const renderedColumnWidth = renderedColumns.reduce(
-      (sum, column) => sum + column.width,
-      0,
-    );
+  const leadsOnly = Boolean(linkedLeadId || filters.source_name || filters.start_date || filters.end_date || filters.builder_warranty)
+    || !["", "open"].includes(filters.status);
+  const people = useMemo(
+    () => orderPeople(groupPeople({ leads, openLeads, found: leadsOnly ? NONE : desk.found, estimates: desk.estimates }), desk.typed),
+    [leads, openLeads, leadsOnly, desk.found, desk.estimates, desk.typed],
+  );
+  const shownLeads = useMemo(() => people.map((person) => person.lead).filter(Boolean), [people]);
+  const { callLead, callDialog } = useLeadCalls(shownLeads, () => pipelineLoadState === "success");
+  const lastPage = Math.max(1, Math.ceil(people.length / PEOPLE_PER_PAGE));
+  const page = Math.min(filters.page, lastPage);
+
+  // The estimate and its lead close together, unless the person has another estimate out.
+  const leadToClose = ({ lead, estimates }, estimate) => (
+    estimates.some((e) => e !== estimate && isOutWithCustomer(e)) ? null : lead
+  );
+  const changeStage = (person, stage) => {
+    const { lead, estimate } = person;
+    if (stage === "won" && desk.canWin(estimate)) desk.on.won(estimate);
+    else if (stage === "lost" && desk.canLose(estimate)) desk.on.lost(estimate, leadToClose(person, estimate));
+    else if (lead) updateLeadStatus(lead, stage);
+  };
+  const isOpenRow = ({ key, lead }) => (lead ? expandedLead === lead.id : openEstimates === key);
+  const toggle = (person) => {
+    if (person.lead) { expandLead(person.lead); return; }
+    setActiveLead(null);
+    setOpenEstimates((open) => (open === person.key ? null : person.key));
+  };
+  // A link to one estimate opens its person.
+  const openedEstimate = useRef(null);
+  useEffect(() => {
+    const [person] = people;
+    if (!selectedEstimateId || !person || openedEstimate.current === selectedEstimateId) return;
+    if (selectedLeadId && !person.lead) return;
+    openedEstimate.current = selectedEstimateId;
+    if (!isOpenRow(person)) toggle(person);
+  });
+
+  const leadButtons = (lead) => ({
+    call: lead.phone && { label: "Call", onClick: () => callLead(lead) },
+    text: lead.phone && { label: "Text", onClick: () => messageLead(lead) },
+    estimate: { label: "Estimate", onClick: () => startEstimate(lead) },
+    book: { label: "Book", onClick: () => setApptForm(leadAppointmentDraft(lead, services)) },
+  });
+  // What applies to the estimate comes before what applies to its lead. The lead's own call and text keep its history.
+  const buttonsFor = ({ lead, estimate }) => {
+    const theirs = estimate ? desk.buttons(estimate) : {};
+    if (!lead) return theirs;
+    const own = leadButtons(lead);
+    const held = draftHold(lead, estimate) && { send: null, edit: null, review: { label: "Review", onClick: () => desk.on.edit(estimate) } };
+    const call = desk.typed.list === "call_today" ? theirs.call : null;
+    return { ...theirs, ...own, book: theirs.book || own.book, call: call || own.call, ...held };
+  };
+
+  const consultationFor = (lead) => {
+    // Only while the gate is live (Codex #4709 r3 P1). A closed lead can take no link. Shown from the start, greyed out,
+    // so nothing moves when the check comes back.
+    if (!OPEN_FILTER_STATUSES.includes(lead.status) || consultationGate !== true || consultationLinks[lead.id]?.enabled === false) return null;
+    return consultationLinks[lead.id] || { loading: true };
+  };
+  const renderConsultation = (lead) => {
+    const link = consultationFor(lead);
+    if (!link) return null;
     return (
-      <>
-        <div className="mb-3 grid gap-3">
-          <SearchInput
-            value={filters.search}
-            onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-          />
-          <LeadFilterSummary
-            filters={filters}
-            sourcePeriodLabel={sourcePeriodLabel}
-            phone={phone}
-            onShowAllLeads={showAllLeads}
-            onClearFilters={clearFilters}
-          />
-          <LeadCharts hidden={Boolean(filters.search.trim())} />
-          <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
-            {{
-              loading: "Loading leads…",
-              error: "Lead results unavailable",
-            }[pipelineLoadState] || `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`}
-          </div>
-        </div>
-        {pipelineLoadState === "loading" && (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="p-[40px] text-center text-ink-secondary"
-          >
-            Loading leads…
-          </Card>
-        )}
-        {["held", "success"].includes(pipelineLoadState) && (
-            <HoldUntilFresh held={pipelineLoadState === "held"}><Card className="p-[0px]">
-              <Table
-                className="lead-queue-table table-fixed"
-                data-mode={columnMode}
-                layout="records"
-              >
-                  <colgroup className="hidden xl:table-column-group">
-                    {renderedColumns.map((column) => (
-                      <col
-                        key={column.id}
-                        style={{
-                          width: `${(column.width / renderedColumnWidth) * 100}%`,
-                        }}
-                      />
-                    ))}
-                  </colgroup>
-                <THead className="hidden xl:table-header-group">
-                  <TR>
-                    {renderedColumns.map((column) => (
-                      <TH
-                        key={column.id}
-                        className="text-left text-ink-secondary"
-                        aria-sort={column.id === "source" ? ({ source: "ascending", source_desc: "descending" }[filters.sort] || "none") : undefined}
-                      >
-                        {column.id === "source" ? (
-                          <button type="button" className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 font-sans text-14 font-medium text-ink-secondary u-focus-ring"
-                            aria-label={filters.sort === "source" ? "Sort by source, descending" : "Sort by source, ascending"}
-                            onClick={() => setFilters((f) => ({ ...f, sort: f.sort === "source" ? "source_desc" : "source", page: 1 }))}>
-                            Source
-                            {filters.sort === "source" ? <ArrowUp size={14} aria-hidden="true" /> : filters.sort === "source_desc" ? <ArrowDown size={14} aria-hidden="true" /> : <ArrowUpDown size={14} aria-hidden="true" />}
-                          </button>
-                        ) : column.label}
-                      </TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {leads.map((lead) => {
-                    const isExpanded = expandedLead === lead.id;
-                    const isOpenLead = OPEN_FILTER_STATUSES.includes(lead.status);
-                    // Only while the gate is live (Codex #4709 r3 P1). A closed lead can take no link. Shown from the
-                    // start, greyed out, so the actions beside it do not move when the check comes back.
-                    const consultationLink = isOpenLead && consultationGate === true && consultationLinks[lead.id]?.enabled !== false
-                      ? consultationLinks[lead.id] || { loading: true }
-                      : null;
-                    const stage = <LeadStage lead={lead} updateLeadStatus={updateLeadStatus} phone={columnMode === "phone"} />;
-                    return (
-                      <React.Fragment key={lead.id}>
-                        <TR
-                          className={`lead-queue-record cursor-pointer ${isExpanded ? "bg-zinc-50" : ""}`}
-                          onClick={() => expandLead(lead)}
-                        >
-                          {[
-                            ["identity", <TD key="identity">
-                              <LeadIdentity lead={lead} expanded={isExpanded} onExpand={expandLead}
-                                stage={stage} mode={columnMode}>
-                                <LeadDraftActionStrip lead={lead} openEstimateSend={openEstimateSend}
-                                  navigate={navigate} onSent={loadLeads} />
-                              </LeadIdentity>
-                            </TD>],
-                            ["source", <TD key="source" data-label="Source">
-                                <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
-                            </TD>],
-                            ["service", <TD key="service" data-label="Service" className="text-zinc-900" title={lead.service_interest || undefined}>
-                                <div className="flex flex-wrap items-center gap-[6px]">
-                                  <span>{leadServiceName(lead) || "--"}</span>
-                                  {lead.builder_warranty_expires_on && (
-                                    <LeadBadge
-                                      label={`warranty exp ${String(lead.builder_warranty_expires_on).slice(0, 10)}`}
-                                      tone={"neutral"}
-                                    />
-                                  )}
-                                </div>
-                            </TD>],
-                            ["urgency", <TD key="urgency" data-label="Urgency">
-                                <LeadBadge
-                                  label={lead.urgency || "normal"}
-                                  tone={
-                                    lead.urgency === "urgent"
-                                      ? "alert"
-                                      : "neutral"
-                                  }
-                                  // Main's C.amber (zinc-600) distinguished
-                                  // "high" from normal (muted); restored as
-                                  // an explicit zinc-600 chip rather than
-                                  // reusing "strong" (a different tier
-                                  // elsewhere) or collapsing into neutral.
-                                  className={
-                                    lead.urgency === "high"
-                                      ? "!bg-zinc-600/15 !text-zinc-600"
-                                      : undefined
-                                  }
-                                />
-                            </TD>],
-                            ["status", <TD
-                            key="status"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {stage}
-                            </TD>],
-                            ["response", <TD
-                                key="response"
-                                data-label="Response"
-                                className={
-                                  lead.response_time_minutes != null
-                                    ? lead.response_time_minutes < 15
-                                      ? "text-zinc-700"
-                                      : lead.response_time_minutes < 60
-                                        ? "text-zinc-600"
-                                        : "text-alert-fg"
-                                    : "text-ink-secondary"
-                                }
-                              >
-                                {lead.status === "new" &&
-                                lead.response_time_minutes == null &&
-                                lead.first_contact_at ? (
-                                  <SpeedToLeadTimer
-                                    firstContactAt={lead.first_contact_at}
-                                  />
-                                ) : (
-                                  fmtTime(lead.response_time_minutes)
-                                )}
-                            </TD>],
-                            ["actions", <TD
-                                key="actions"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <Button
-                                  onClick={() => expandLead(lead)}
-                                  aria-expanded={isExpanded}
-                                  className="whitespace-nowrap"
-                                >
-                                  Open
-                                </Button>
-                            </TD>],
-                          ]
-                            .filter(([columnId]) =>
-                              renderedColumnSet.has(columnId),
-                            )
-                            .map(([, cell]) => cell)}
-                        </TR>
-                        {isExpanded && (
-                          <TR className="lead-queue-open">
-                            <TD
-                              colSpan={renderedColumns.length}
-                              className="p-[0px]"
-                            >
-                              <OpenRecordForAsk lead_id={lead.id} />
-                              <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
-                                {/* Two by two on a phone, so nothing is off screen (owner 2026-12-22). Won, Lost and booking are in the stage dropdown. */}
-                                <div role="group" aria-label={`Actions for ${leadName(lead) || "lead"}`} className="mb-3 grid grid-cols-2 gap-2 md:flex">
-                                  {lead.phone && <Button onClick={() => messageLead(lead)}>Message</Button>}
-                                  {lead.phone && <Button onClick={() => callLead(lead)}>Call</Button>}
-                                  <Button onClick={() => startEstimate(lead)}>Create estimate</Button>
-                                  {consultationLink && (
-                                    <Button
-                                      disabled={consultationLink.loading || consultationLink.minting || !consultationLink.available}
-                                      onClick={() => sendConsultationLink(lead)}
-                                    >
-                                      Consultation link
-                                    </Button>
-                                  )}
-                                  {/* Its dropdown is already on Won, so a repeat visit is booked here. */}
-                                  {lead.status === "won" && (
-                                    <Button onClick={() => setApptForm(leadAppointmentDraft(lead, services))}>Add appointment</Button>
-                                  )}
-                                </div>
-                                {/* Why the link is off: a phone has no hover text. */}
-                                {consultationLink?.reason && !consultationLink.available && (
-                                  <p className="mb-3 text-ui-body text-ink-secondary">{consultationLink.reason}</p>
-                                )}
-                                {leadReviewEnabled &&
-                                  linkedHistory &&
-                                  !leadActivitiesLoading && (
-                                    <section
-                                      aria-label="Linked lead history"
-                                      className="mb-4 text-ui-body text-ink-secondary"
-                                    >
-                                      <h4 className="m-0 mb-2 text-ui-body text-zinc-900">
-                                        Linked lead history
-                                      </h4>
-                                      <p className="my-2">
-                                        Review each record’s own calls,
-                                        estimates and activities. Links do not
-                                        merge records or move history.
-                                      </p>
-                                      {linkedHistory.unresolved && (
-                                        <p className="my-2">
-                                          The original record could not be
-                                          resolved. Review this link before
-                                          changing status.
-                                        </p>
-                                      )}
-                                      {[
-                                        ...(linkedHistory.canonical
-                                          ? [
-                                              {
-                                                ...linkedHistory.canonical,
-                                                relationship: "Primary record",
-                                              },
-                                            ]
-                                          : []),
-                                        ...(linkedHistory.original &&
-                                        linkedHistory.original.id !==
-                                          linkedHistory.canonical?.id
-                                          ? [
-                                              {
-                                                ...linkedHistory.original,
-                                                relationship: "Linked original",
-                                              },
-                                            ]
-                                          : []),
-                                        ...(linkedHistory.linked || []).map(
-                                          (record) => ({
-                                            ...record,
-                                            relationship: "Linked record",
-                                          }),
-                                        ),
-                                      ].map((record, index) => (
-                                        <div
-                                          key={`${record.id}-${index}`}
-                                          className="mb-2 flex flex-wrap items-center gap-2"
-                                        >
-                                          <span>
-                                            {record.relationship}:{" "}
-                                            {record.first_name}{" "}
-                                            {record.last_name} ·{" "}
-                                            {record.status
-                                              ? record.status.replace(/_/g, " ")
-                                              : "Unknown status"}
-                                            {record.service_interest
-                                              ? ` · ${record.service_interest}`
-                                              : ""}
-                                          </span>
-                                          <Button
-                                            onClick={() => {
-                                              // Ordinary row expansion is local state. Keep
-                                              // its exact record in history before leaving.
-                                              setSearchParams({
-                                                tab: "leads",
-                                                leadReview: "1",
-                                                lead: lead.id,
-                                              }, { replace: true });
-                                              setSearchParams({
-                                                tab: "leads",
-                                                leadReview: "1",
-                                                lead: record.id,
-                                              });
-                                            }}
-                                          >
-                                            Review record
-                                          </Button>
-                                        </div>
-                                      ))}
-                                      {!linkedHistory.original &&
-                                        !linkedHistory.canonical &&
-                                        !linkedHistory.linked?.length &&
-                                        !linkedHistory.unresolved && (
-                                          <p className="my-2">
-                                            No explicitly linked records.
-                                          </p>
-                                        )}
-                                      {linkedHistory.hasMore && (
-                                        <p className="my-2">
-                                          Showing the 50 most recent linked
-                                          records.
-                                        </p>
-                                      )}
-                                    </section>
-                                  )}{" "}
-                                <div className="flex gap-[16px] flex-wrap mb-[16px]">
-                                  {" "}
-                                  <div className="flex-[1_1_300px]">
-                                    {" "}
-                                    <LeadDetails lead={lead} phone={columnMode === "phone"} read={adminFetch}
-                                      saveHeardAbout={(answer) => saveHeardAbout(lead.id, answer)}
-                                      onWarranty={() => {
-                                        setFormData({
-                                          leadId: lead.id,
-                                          builder_warranty_provider: lead.builder_warranty_provider || "",
-                                          builder_warranty_expires_on: String(lead.builder_warranty_expires_on || "").slice(0, 10),
-                                        });
-                                        setShowModal("builderWarranty");
-                                      }} />
-                                    <LeadOwedPromises leadId={lead.id} />
-                                    {leadCalls.length > 0 && (
-                                      <div className="mt-[12px]">
-                                        <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
-                                          Calls
-                                        </h4>
-                                        {leadCalls.map((call) => (
-                                          <div
-                                            key={call.id}
-                                            className="border-hairline border-zinc-200 rounded-md p-[10px] mb-[8px] text-ui-body text-ink-secondary"
-                                          >
-                                            <div className="mb-[6px]">
-                                              {new Date(
-                                                call.created_at,
-                                              ).toLocaleString()}
-                                              {call.duration_seconds
-                                                ? ` — ${fmtCallDuration(call.duration_seconds)}`
-                                                : ""}
-                                              {call.direction === "outbound"
-                                                ? " (outbound)"
-                                                : ""}
-                                            </div>
-                                            {call.has_recording && (
-                                              <AuthenticatedCallAudio
-                                                recordingId={
-                                                  call.recording_sid || call.id
-                                                }
-                                                className="mb-[6px] text-zinc-900"
-                                              />
-                                            )}
-                                            {call.transcription && (
-                                              <details>
-                                                <summary className="cursor-pointer text-zinc-900 text-ui-body">
-                                                  View transcript
-                                                </summary>
-                                                <div className="mt-[6px] max-h-[180px] overflow-y-auto whitespace-pre-wrap text-zinc-900 text-ui-body">
-                                                  {call.transcription}
-                                                </div>
-                                              </details>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>{" "}
-                                  <div className="flex-[1_1_300px]">
-                                    {" "}
-                                    <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
-                                      Activity Timeline
-                                    </h4>{" "}
-                                    <div className="max-h-[200px] overflow-y-auto">
-                                      {leadActivitiesLoading && (
-                                        <div className="text-ink-secondary text-ui-body">
-                                          Loading activities...
-                                        </div>
-                                      )}
-                                      {!leadActivitiesLoading &&
-                                        leadActivitiesError && (
-                                          <div className="text-alert-fg text-ui-body">
-                                            Activity failed to load:{" "}
-                                            {leadActivitiesError.message ||
-                                              String(leadActivitiesError)}
-                                          </div>
-                                        )}
-                                      {!leadActivitiesLoading &&
-                                        !leadActivitiesError &&
-                                        leadActivities.length === 0 && (
-                                          <div className="text-ink-secondary text-ui-body">
-                                            No activities logged
-                                          </div>
-                                        )}
-                                      {leadActivities.map((a) => (
-                                        <div
-                                          key={a.id}
-                                          // border-left is not a Tailwind
-                                          // utility, and border-hairline
-                                          // sets width+style on all four
-                                          // sides — main's 2px left-side
-                                          // timeline connector needs the
-                                          // side-specific utilities below.
-                                          className="text-ui-body text-ink-secondary border-l-2 border-solid border-zinc-200 pl-[12px] ml-[4px] mb-[4px]"
-                                        >
-                                          {" "}
-                                          <LeadBadge
-                                            label={activityLabel(a.activity_type)}
-                                            tone={"strong"}
-                                            className="mr-[8px]"
-                                          />{" "}
-                                          <span className="text-zinc-900">
-                                            {a.description}
-                                          </span>{" "}
-                                          {leadReviewEnabled && (
-                                            <ContactEvidenceExplanation
-                                              activity={a}
-                                            />
-                                          )}
-                                          {createdActivityNotes(a) && (
-                                            <div className="mt-[2px] text-zinc-900 whitespace-pre-wrap break-words">
-                                              Notes: {createdActivityNotes(a)}
-                                            </div>
-                                          )}
-                                          {(() => {
-                                            if (
-                                              a.activity_type !== "ai_triage" ||
-                                              !a.metadata
-                                            )
-                                              return null;
-                                            let meta = {};
-                                            try {
-                                              meta =
-                                                typeof a.metadata === "string"
-                                                  ? JSON.parse(a.metadata)
-                                                  : a.metadata;
-                                            } catch (e) {}
-                                            const lines = [
-                                              meta.call_summary,
-                                              meta.pain_points &&
-                                                `Concerns: ${meta.pain_points}`,
-                                            ].filter(Boolean);
-                                            if (!lines.length) return null;
-                                            return (
-                                              <div className="mt-[2px] text-zinc-900">
-                                                {lines.join(" — ")}
-                                              </div>
-                                            );
-                                          })()}
-                                          <div className="text-ui-body mt-[2px]">
-                                            {a.performed_by} -{" "}
-                                            {new Date(
-                                              a.created_at,
-                                            ).toLocaleString()}
-                                          </div>{" "}
-                                        </div>
-                                      ))}
-                                    </div>{" "}
-                                  </div>{" "}
-                                </div>
-                                {leadReviewEnabled && (
-                                  <LeadStatusReviewPanel
-                                    reconciliation={leadStatusReview}
-                                  />
-                                )}
-                                {/* AI Suggested Reply */}
-                                {(() => {
-                                  const triageActivity = leadActivities.find(
-                                    (a) =>
-                                      a.activity_type === "ai_triage" &&
-                                      a.metadata,
-                                  );
-                                  if (!triageActivity) return null;
-                                  let meta = {};
-                                  try {
-                                    meta =
-                                      typeof triageActivity.metadata ===
-                                      "string"
-                                        ? JSON.parse(triageActivity.metadata)
-                                        : triageActivity.metadata;
-                                  } catch (e) {}
-                                  if (!meta.suggestedReply) return null;
-                                  return (
-                                    <div className="border-hairline border-zinc-200 rounded-md p-[14px] mb-[14px]">
-                                      {" "}
-                                      <div className="text-ui-body text-zinc-900 font-medium mb-[6px]">
-                                        AI Suggested Reply
-                                      </div>{" "}
-                                      <div className="text-ui-body text-zinc-900 mb-[8px]">
-                                        {meta.suggestedReply}
-                                      </div>
-                                      {meta.serviceInterest && (
-                                        <LeadBadge
-                                          label={meta.serviceInterest}
-                                          tone={"strong"}
-                                          className="mr-[6px]"
-                                        />
-                                      )}
-                                      {meta.urgency &&
-                                        meta.urgency !== "normal" && (
-                                          <LeadBadge
-                                            label={meta.urgency}
-                                            tone={
-                                              meta.urgency === "urgent"
-                                                ? "alert"
-                                                : "neutral"
-                                            }
-                                            className={
-                                              meta.urgency === "urgent"
-                                                ? "mr-[6px]"
-                                                : "mr-[6px] !bg-zinc-600/15 !text-zinc-600"
-                                            }
-                                          />
-                                        )}
-                                      {lead.phone && (
-                                        <Button
-                                          className="mt-[10px]"
-                                          onClick={() => messageLead(lead, meta.suggestedReply)}
-                                        >
-                                          Review reply
-                                        </Button>
-                                      )}
-                                    </div>
-                                  );
-                                })()}
-                                {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
-                                <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(lead)}>Delete lead</Button>
-                              </div>{" "}
-                            </TD>
-                          </TR>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                  {leads.length === 0 && (
-                    <TR>
-                      <TD
-                        colSpan={renderedColumns.length}
-                        className="p-[40px] text-center text-ink-secondary"
-                      >
-                        No leads found
-                      </TD>
-                    </TR>
-                  )}
-                </TBody>
-              </Table>{" "}
-            </Card></HoldUntilFresh>
-        )}
-        {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
-          <TablePagination
-            label="Leads"
-            page={filters.page}
-            totalPages={Math.ceil(leadsTotal / LEAD_PAGE_SIZE)}
-            total={leadsTotal}
-            pageSize={LEAD_PAGE_SIZE}
-            itemLabel="leads"
-            onPageChange={(page) => setFilters((current) => ({ ...current, page }))}
-          />
-        )}
-      </>
+      <div className="mb-3">
+        <Button variant="secondary" disabled={link.loading || link.minting || !link.available} onClick={() => sendConsultationLink(lead)}>
+          Consultation link
+        </Button>
+        {/* Why the link is off: a phone has no hover text. */}
+        {link.reason && !link.available && <p className="mb-0 mt-1 text-ui-body text-ink-secondary">{link.reason}</p>}
+      </div>
     );
   };
+
+  const renderOpenLead = (lead) => (
+    <div>
+      <OpenRecordForAsk lead_id={lead.id} />
+      {renderConsultation(lead)}
+        {leadReviewEnabled &&
+          linkedHistory &&
+          !leadActivitiesLoading && (
+            <section
+              aria-label="Linked lead history"
+              className="mb-4 text-ui-body text-ink-secondary"
+            >
+              <h4 className="m-0 mb-2 text-ui-body text-zinc-900">
+                Linked lead history
+              </h4>
+              <p className="my-2">
+                Review each record’s own calls,
+                estimates and activities. Links do not
+                merge records or move history.
+              </p>
+              {linkedHistory.unresolved && (
+                <p className="my-2">
+                  The original record could not be
+                  resolved. Review this link before
+                  changing status.
+                </p>
+              )}
+              {[
+                ...(linkedHistory.canonical
+                  ? [
+                      {
+                        ...linkedHistory.canonical,
+                        relationship: "Primary record",
+                      },
+                    ]
+                  : []),
+                ...(linkedHistory.original &&
+                linkedHistory.original.id !==
+                  linkedHistory.canonical?.id
+                  ? [
+                      {
+                        ...linkedHistory.original,
+                        relationship: "Linked original",
+                      },
+                    ]
+                  : []),
+                ...(linkedHistory.linked || []).map(
+                  (record) => ({
+                    ...record,
+                    relationship: "Linked record",
+                  }),
+                ),
+              ].map((record, index) => (
+                <div
+                  key={`${record.id}-${index}`}
+                  className="mb-2 flex flex-wrap items-center gap-2"
+                >
+                  <span>
+                    {record.relationship}:{" "}
+                    {record.first_name}{" "}
+                    {record.last_name} ·{" "}
+                    {record.status
+                      ? record.status.replace(/_/g, " ")
+                      : "Unknown status"}
+                    {record.service_interest
+                      ? ` · ${record.service_interest}`
+                      : ""}
+                  </span>
+                  <Button
+                    onClick={() => {
+                      // Ordinary row expansion is local state. Keep
+                      // its exact record in history before leaving.
+                      setSearchParams({
+                        tab: "leads",
+                        leadReview: "1",
+                        lead: lead.id,
+                      }, { replace: true });
+                      setSearchParams({
+                        tab: "leads",
+                        leadReview: "1",
+                        lead: record.id,
+                      });
+                    }}
+                  >
+                    Review record
+                  </Button>
+                </div>
+              ))}
+              {!linkedHistory.original &&
+                !linkedHistory.canonical &&
+                !linkedHistory.linked?.length &&
+                !linkedHistory.unresolved && (
+                  <p className="my-2">
+                    No explicitly linked records.
+                  </p>
+                )}
+              {linkedHistory.hasMore && (
+                <p className="my-2">
+                  Showing the 50 most recent linked
+                  records.
+                </p>
+              )}
+            </section>
+          )}{" "}
+        <div className="flex gap-[16px] flex-wrap mb-[16px]">
+          {" "}
+          <div className="flex-[1_1_300px]">
+            {" "}
+            <LeadDetails lead={lead} read={adminFetch}
+              saveHeardAbout={(answer) => saveHeardAbout(lead.id, answer)}
+              onWarranty={() => {
+                setFormData({
+                  leadId: lead.id,
+                  builder_warranty_provider: lead.builder_warranty_provider || "",
+                  builder_warranty_expires_on: String(lead.builder_warranty_expires_on || "").slice(0, 10),
+                });
+                setShowModal("builderWarranty");
+              }} />
+            <LeadOwedPromises leadId={lead.id} />
+            {leadCalls.length > 0 && (
+              <div className="mt-[12px]">
+                <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
+                  Calls
+                </h4>
+                {leadCalls.map((call) => (
+                  <div
+                    key={call.id}
+                    className="border-hairline border-zinc-200 rounded-md p-[10px] mb-[8px] text-ui-body text-ink-secondary"
+                  >
+                    <div className="mb-[6px]">
+                      {new Date(
+                        call.created_at,
+                      ).toLocaleString()}
+                      {call.duration_seconds
+                        ? ` — ${fmtCallDuration(call.duration_seconds)}`
+                        : ""}
+                      {call.direction === "outbound"
+                        ? " (outbound)"
+                        : ""}
+                    </div>
+                    {call.has_recording && (
+                      <AuthenticatedCallAudio
+                        recordingId={
+                          call.recording_sid || call.id
+                        }
+                        className="mb-[6px] text-zinc-900"
+                      />
+                    )}
+                    {call.transcription && (
+                      <details>
+                        <summary className="cursor-pointer text-zinc-900 text-ui-body">
+                          View transcript
+                        </summary>
+                        <div className="mt-[6px] max-h-[180px] overflow-y-auto whitespace-pre-wrap text-zinc-900 text-ui-body">
+                          {call.transcription}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>{" "}
+          <div className="flex-[1_1_300px]">
+            {" "}
+            <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
+              History
+            </h4>{" "}
+            <div className="max-h-[200px] overflow-y-auto">
+              {leadActivitiesLoading && (
+                <div className="text-ink-secondary text-ui-body">
+                  Loading…
+                </div>
+              )}
+              {!leadActivitiesLoading &&
+                leadActivitiesError && (
+                  <div className="text-alert-fg text-ui-body">
+                    Activity failed to load:{" "}
+                    {leadActivitiesError.message ||
+                      String(leadActivitiesError)}
+                  </div>
+                )}
+              {!leadActivitiesLoading &&
+                !leadActivitiesError &&
+                leadActivities.length === 0 && (
+                  <div className="text-ink-secondary text-ui-body">
+                    No activities logged
+                  </div>
+                )}
+              {leadActivities.map((a) => (
+                <div
+                  key={a.id}
+                  // border-left is not a Tailwind
+                  // utility, and border-hairline
+                  // sets width+style on all four
+                  // sides — main's 2px left-side
+                  // timeline connector needs the
+                  // side-specific utilities below.
+                  className="text-ui-body text-ink-secondary border-l-2 border-solid border-zinc-200 pl-[12px] ml-[4px] mb-[4px]"
+                >
+                  {" "}
+                  <LeadBadge
+                    label={activityLabel(a.activity_type)}
+                    tone={"strong"}
+                    className="mr-[8px]"
+                  />{" "}
+                  <span className="text-zinc-900">
+                    {a.description}
+                  </span>{" "}
+                  {leadReviewEnabled && (
+                    <ContactEvidenceExplanation
+                      activity={a}
+                    />
+                  )}
+                  {createdActivityNotes(a) && (
+                    <div className="mt-[2px] text-zinc-900 whitespace-pre-wrap break-words">
+                      Notes: {createdActivityNotes(a)}
+                    </div>
+                  )}
+                  {(() => {
+                    if (
+                      a.activity_type !== "ai_triage" ||
+                      !a.metadata
+                    )
+                      return null;
+                    let meta = {};
+                    try {
+                      meta =
+                        typeof a.metadata === "string"
+                          ? JSON.parse(a.metadata)
+                          : a.metadata;
+                    } catch (e) {}
+                    const lines = [
+                      meta.call_summary,
+                      meta.pain_points &&
+                        `Concerns: ${meta.pain_points}`,
+                    ].filter(Boolean);
+                    if (!lines.length) return null;
+                    return (
+                      <div className="mt-[2px] text-zinc-900">
+                        {lines.join(" — ")}
+                      </div>
+                    );
+                  })()}
+                  <div className="text-ui-body mt-[2px]">
+                    {a.performed_by} -{" "}
+                    {new Date(
+                      a.created_at,
+                    ).toLocaleString()}
+                  </div>{" "}
+                </div>
+              ))}
+            </div>{" "}
+          </div>{" "}
+        </div>
+        {leadReviewEnabled && (
+          <LeadStatusReviewPanel
+            reconciliation={leadStatusReview}
+          />
+        )}
+        {/* AI Suggested Reply */}
+        {(() => {
+          const triageActivity = leadActivities.find(
+            (a) =>
+              a.activity_type === "ai_triage" &&
+              a.metadata,
+          );
+          if (!triageActivity) return null;
+          let meta = {};
+          try {
+            meta =
+              typeof triageActivity.metadata ===
+              "string"
+                ? JSON.parse(triageActivity.metadata)
+                : triageActivity.metadata;
+          } catch (e) {}
+          if (!meta.suggestedReply) return null;
+          return (
+            <div className="border-hairline border-zinc-200 rounded-md p-[14px] mb-[14px]">
+              {" "}
+              <div className="text-ui-body text-zinc-900 font-medium mb-[6px]">
+                Suggested reply
+              </div>{" "}
+              <div className="text-ui-body text-zinc-900 mb-[8px]">
+                {meta.suggestedReply}
+              </div>
+              {meta.serviceInterest && (
+                <LeadBadge
+                  label={meta.serviceInterest}
+                  tone={"strong"}
+                  className="mr-[6px]"
+                />
+              )}
+              {meta.urgency &&
+                meta.urgency !== "normal" && (
+                  <LeadBadge
+                    label={meta.urgency}
+                    tone={
+                      meta.urgency === "urgent"
+                        ? "alert"
+                        : "neutral"
+                    }
+                    className={
+                      meta.urgency === "urgent"
+                        ? "mr-[6px]"
+                        : "mr-[6px] !bg-zinc-600/15 !text-zinc-600"
+                    }
+                  />
+                )}
+              {lead.phone && (
+                <Button
+                  className="mt-[10px]"
+                  onClick={() => messageLead(lead, meta.suggestedReply)}
+                >
+                  Review reply
+                </Button>
+              )}
+            </div>
+          );
+        })()}
+        {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
+        <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(lead)}>Delete lead</Button>
+    </div>
+  );
+
+  const renderPerson = (person) => {
+    const { key, lead, estimate, estimates } = person;
+    const customerId = lead?.customer_id || estimate?.customerId;
+    return (
+      <PersonRow
+        key={key} person={person} desk={desk} buttons={buttonsFor(person)}
+        service={(lead && leadServiceName(lead)) || estimate?.serviceInterest}
+        contact={contactOf(person)}
+        open={isOpenRow(person)} onToggle={() => toggle(person)} onStage={changeStage}
+        outcomes={desk.outcomes(estimate, leadToClose(person, estimate))}
+      >
+        {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadToClose(person, e)))}</div>}
+        {customerId && <Button variant="ghost" className="-ml-4" onClick={() => desk.openHistory(customerId)}>Customer</Button>}
+        {lead && renderOpenLead(lead)}
+      </PersonRow>
+    );
+  };
+
+  const showAllLeads = () => {
+    setFilters({ status: "open", search: "", page: 1 });
+    setSourcePeriodLabel("");
+  };
+  const clearFilters = () => {
+    setFilters((current) => ({ search: current.search, page: 1 }), { clearStage: true });
+    setSourcePeriodLabel("");
+  };
+  const waiting = pipelineLoadState === "loading" || desk.blank;
+  const held = pipelineLoadState === "held" || desk.held;
+  const renderPipeline = () => (
+    <>
+      <div className="mb-3 grid gap-3">
+        <SearchInput
+          value={filters.search}
+          onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
+        />
+        <LeadFilterSummary
+          filters={filters}
+          sourcePeriodLabel={sourcePeriodLabel}
+          phone={phone}
+          onShowAllLeads={showAllLeads}
+          onClearFilters={clearFilters}
+        />
+        {selectedEstimateId && <Button variant="ghost" className="-ml-4 justify-self-start" onClick={showAllLeads}>All leads</Button>}
+      </div>
+      {desk.above}
+      {waiting && pipelineLoadState !== "error" && (
+        <Card role="status" className="p-10 text-center text-ink-secondary">Loading…</Card>
+      )}
+      {!waiting && pipelineLoadState !== "error" && (
+        <HoldUntilFresh held={held}>
+          <Card className="min-w-0 p-0">
+            {people.slice((page - 1) * PEOPLE_PER_PAGE, page * PEOPLE_PER_PAGE).map(renderPerson)}
+            {people.length === 0 && <div className="p-10 text-center text-14 text-ink-secondary">{emptyWords(selectedEstimateId, filters.search)}</div>}
+          </Card>
+        </HoldUntilFresh>
+      )}
+      {!waiting && people.length > PEOPLE_PER_PAGE && (
+        <TablePagination
+          label="Leads"
+          page={page}
+          totalPages={lastPage}
+          total={people.length}
+          pageSize={PEOPLE_PER_PAGE}
+          itemLabel="leads"
+          onPageChange={(next) => setFilters((current) => ({ ...current, page: next }))}
+        />
+      )}
+      {desk.truncated && <p className="mt-3 text-14 text-ink-secondary">Older estimates are not in this list.</p>}
+    </>
+  );
 
   // ═════════════════════════════════════════════════════════════════════════
   // MODALS
@@ -2483,20 +2111,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   return (
     <UiSurface className="min-w-0 max-w-[1400px] mx-auto text-zinc-900">
       {callDialog}
-      <style>{`
-        .lead-queue-table td { overflow-wrap: anywhere; }
-        .lead-queue-table :is(td, th) { padding-inline: 8px !important; }
-        .lead-queue-table .lead-queue-open, .lead-queue-table .lead-queue-open > td { padding: 0 !important; }
-        @media (max-width: 1279px) {
-          .lead-queue-table, .lead-queue-table > tbody, .lead-queue-table > tbody > tr, .lead-queue-table > tbody > tr > td { display: block; width: 100%; }
-          .lead-queue-record { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
-          .lead-queue-table :is(button, input, select, textarea) { scroll-margin-block: 90px; }
-          .lead-queue-record > td { padding: 0 !important; }
-          .lead-queue-record > td:last-child:not(:only-child) { padding-top: 8px !important; }
-          .lead-queue-record select { width: 100%; }
-          .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
-        }
-      `}</style>
       {pipelineLoadError && (
         <ActionFeedback error onRetry={retryLoad} className="mb-4">
           Quotes data failed to load:{" "}

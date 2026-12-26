@@ -3,10 +3,8 @@
 // and source, so none of those repeat here (admin UI contract, rules 15 and 22).
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
-import { formatPhone } from "../../lib/formatPhone";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { Button } from "../ui";
-import { GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import LeadHeardAbout from "./LeadHeardAbout";
 import { profileTown } from "./LeadSourceCell";
 import { LeadVisitDisclosure } from "./SourceVisitLinks";
@@ -47,7 +45,7 @@ function fmtPreferredDateTime(value) {
 // leads.address may hold either a street-only line or a fully composed
 // "street, City, FL zip" string depending on which intake path wrote the row —
 // only append the city/zip that aren't already present.
-function formatLeadAddress(lead) {
+export function formatLeadAddress(lead) {
   const address = String(lead.address || "").trim();
   const city = String(lead.city || "").trim();
   const zip = String(lead.zip || "").trim();
@@ -87,42 +85,18 @@ function Fact({ label, children }) {
   return <div>{label}: <span className="text-zinc-900">{children}</span></div>;
 }
 
-const CONTACT_ROW = "flex min-h-11 w-fit max-w-full items-center gap-2 text-zinc-900 md:min-h-8";
-
-function ContactLink({ Mark, href, children }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={`${CONTACT_ROW} rounded-sm no-underline u-focus-ring`}>
-      <Mark size={20} />
-      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{children}</span>
-    </a>
-  );
-}
-
-function LeadContact({ lead, extracted }) {
-  const address = formatLeadAddress(lead);
+// Phone, email and address are under the name (PersonRow ContactLines). This is what they leave out.
+function LeadPlaces({ lead, extracted }) {
   const unverified = leadAddressUnverifiedNotice(lead);
-  const others = additionalProperties(extracted).join(" · ");
-  if (![lead.phone, lead.email, address, unverified, others].some(Boolean)) return null;
   return (
-    <div>
-      <h4 className="m-0 text-zinc-900 text-ui-body">Contact</h4>
-      {/* Not a link: Call in the row above dials through the office line. */}
-      {lead.phone && <div className={CONTACT_ROW}><PhoneMark size={20} />{formatPhone(lead.phone)}</div>}
-      {lead.email && (
-        <ContactLink Mark={GmailMark} href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(lead.email)}`}>{lead.email}</ContactLink>
-      )}
-      {address && (
-        <ContactLink Mark={MapsMark} href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}>{address}</ContactLink>
-      )}
-      {unverified && (
-        <div className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-14 text-amber-900">{unverified}</div>
-      )}
-      <Fact label="Also cover">{others}</Fact>
+    <div className="space-y-2 empty:hidden">
+      {unverified && <div className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-14 text-amber-900">{unverified}</div>}
+      <Fact label="Also cover">{additionalProperties(extracted).join("; ")}</Fact>
     </div>
   );
 }
 
-function LeadRequest({ lead, extracted, phone }) {
+function LeadRequest({ lead, extracted }) {
   const quiz = quizAnswerLine(extracted.quiz);
   const quote = [
     extracted.quote_requested && "Quote requested on call",
@@ -139,9 +113,9 @@ function LeadRequest({ lead, extracted, phone }) {
       {quiz && <div>{quiz.name}{quiz.answers ? ": " : ""}<span className="text-zinc-900">{quiz.answers}</span></div>}
       <Fact label="Wants service">{TIMELINE_LABELS[extracted.timeline]}</Fact>
       <Fact label="Preferred time">{extracted.preferred_date_time && fmtPreferredDateTime(extracted.preferred_date_time)}</Fact>
-      {/* A phone row has no room for the time received; a wider row shows it. */}
+      <Fact label="How they asked">{lead.quote_path_label}</Fact>
       <Fact label="Received">
-        {phone && lead.first_contact_at && formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+        {lead.first_contact_at && formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
       </Fact>
       <Fact label="Builder warranty">{warrantyText(lead)}</Fact>
       <Fact label="Monthly value">
@@ -151,28 +125,29 @@ function LeadRequest({ lead, extracted, phone }) {
   );
 }
 
-// The row names the source, a Google profile's town, and says when it is proven. This adds which page or
-// campaign it was (a phone row has no room for it), and why the source was chosen when it is not proven.
-function LeadSourceDetail({ evidence, phone }) {
+// The row names the source. This adds which page, campaign or town it was, and how sure we are.
+function LeadSourceDetail({ evidence }) {
   if (!evidence) return null;
+  const proven = evidence.strength === "proven";
   return (
     <>
-      {phone && !profileTown(evidence) && <Fact label="Source">{evidence.detail}</Fact>}
-      {evidence.strength !== "proven" && evidence.basis && <p className="m-0">{evidence.basis}</p>}
+      <Fact label="Source">{[profileTown(evidence) || evidence.detail, proven && "proven"].filter(Boolean).join(", ")}</Fact>
+      {!proven && evidence.basis && <p className="m-0">{evidence.basis}</p>}
+      {evidence.said && <Fact label={`${evidence.said.who === "caller" ? "Caller" : "Customer"} said`}>{evidence.said.answer}</Fact>}
     </>
   );
 }
 
-export default function LeadDetails({ lead, phone, saveHeardAbout, read, onWarranty }) {
+export default function LeadDetails({ lead, saveHeardAbout, read, onWarranty }) {
   const extracted = parseLeadExtractedData(lead.extracted_data);
   return (
     <section className="space-y-4 text-ui-body text-ink-secondary">
-      <LeadContact lead={lead} extracted={extracted} />
+      <LeadPlaces lead={lead} extracted={extracted} />
       <div className="space-y-2">
         <h4 className="m-0 text-zinc-900 text-ui-body">Details</h4>
-        <LeadRequest lead={lead} extracted={extracted} phone={phone} />
+        <LeadRequest lead={lead} extracted={extracted} />
         <div>
-          <LeadSourceDetail evidence={lead.source_evidence} phone={phone} />
+          <LeadSourceDetail evidence={lead.source_evidence} />
           <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={saveHeardAbout} />
           <LeadVisitDisclosure key={lead.id} id={lead.id} read={read} />
         </div>
