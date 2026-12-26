@@ -1312,10 +1312,13 @@ export function collectMarginReviewNotes(E) {
     }
   }
 
+  const results = E.results || {};
   const lineSignals = [
-    { row: E.results?.pest, name: "Pest Control", floorAnn: E.results?.pest?.floorAnn },
-    { row: E.results?.tsMeta, name: "Tree & Shrub", floorAnn: null },
+    { row: results.pest, name: "Pest Control", floorAnn: results.pest?.floorAnn },
+    { row: results.tsMeta, name: "Tree & Shrub", floorAnn: null },
   ];
+  // Skipped when a discount warning above already covers the mosquito line.
+  if (!notes.some((n) => n.startsWith("Mosquito Control"))) lineSignals.push({ row: results.mqMeta, name: "Mosquito Control", floorAnn: null });
   for (const { row, name, floorAnn } of lineSignals) {
     if (!row || typeof row !== "object") continue;
     if (row.belowMarginFloor === true) {

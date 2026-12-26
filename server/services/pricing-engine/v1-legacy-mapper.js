@@ -1099,6 +1099,9 @@ function mapV1ToLegacyShape(v1Result) {
       tierWasForced: !!mqLI.tierWasForced,
       recommendationReasons: Array.isArray(mqLI.recommendationReasons) ? mqLI.recommendationReasons : [],
       addOns: mqLI.addOns || null,
+      // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
+      belowMarginFloor: mqLI.belowMarginFloor === true,
+      finalMargin: mqLI.finalMargin,
       ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat']),
       ri,
     };

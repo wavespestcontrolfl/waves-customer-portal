@@ -404,6 +404,19 @@ describe("collectMarginReviewNotes — report-only low-margin signals for the es
     expect(notes[2]).toContain("31.0%");
   });
 
+  it("notes a thin mosquito line once: its own signal at the quoted price, the discount warning when there is one", () => {
+    const results = { mqMeta: { belowMarginFloor: true, finalMargin: 0.297 } };
+    const plain = collectMarginReviewNotes({ results });
+    expect(plain).toHaveLength(1);
+    expect(plain[0]).toMatch(/^Mosquito Control: .*29\.7%/);
+    const discounted = collectMarginReviewNotes({
+      results,
+      marginWarnings: [{ service: "mosquito", type: "waveguard_discount_below_margin_floor", margin: 0.22, marginFloor: 0.35 }],
+    });
+    expect(discounted).toHaveLength(1);
+    expect(discounted[0]).toContain("22.0%");
+  });
+
   it("renders manual-discount margin warnings from the mapped payload", () => {
     const notes = collectMarginReviewNotes({
       marginWarnings: [

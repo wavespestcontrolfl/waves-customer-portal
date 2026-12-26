@@ -30,6 +30,15 @@ describe('mosquito', () => {
     expect(LOTS.map((lot) => mosquito(lot, 'monthly12').perVisit)).toEqual([69, 72, 86, 98]);
   });
 
+  test('the saved estimate shape carries the low margin to the office review note', () => {
+    const estimate = generateEstimate({
+      homeSqFt: 2000, lotSqFt: 6000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
+    });
+    const line = estimate.lineItems.find((item) => item.service === 'mosquito');
+    expect(line.belowMarginFloor).toBe(true);
+    expect(mapV1ToLegacyShape(estimate).results.mqMeta).toMatchObject({ belowMarginFloor: true, finalMargin: line.finalMargin });
+  });
+
   test('a margin under the floor is reported and never holds the quote or moves the price', () => {
     const before = mosquito(12000, 'monthly12');
     productCosts.polyzoneOz = POLYZONE * 10;
