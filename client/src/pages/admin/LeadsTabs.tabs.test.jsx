@@ -73,6 +73,13 @@ describe('Quotes tab row', () => {
     expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('mosquito');
   });
 
+  it('opens a new lead from the Dashboard tab', async () => {
+    mount('?tab=dashboard');
+    fireEvent.click(await screen.findByRole('button', { name: 'Lead', exact: true }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
+    expect(route().has('tab')).toBe(false);
+  });
+
   // Bells sent before the Follow-Up tab went away still carry its link.
   it('opens the lead an old Follow-Up link names', async () => {
     mount('?tab=leads&leadsTab=followup&lead=lead-qa');

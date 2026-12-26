@@ -4,6 +4,7 @@
 import React, { Suspense, useCallback, useState } from "react";
 import {
   Archive,
+  CalendarCheck,
   CalendarPlus,
   Check,
   ClipboardList,
@@ -281,4 +282,34 @@ export function ScheduleEstimateDialog({ estimate, onClose, refreshEstimates }) 
       />
     </Suspense>
   );
+}
+
+export function bookingLinkMenuItem(estimate, onLink) {
+  const offered = !estimate.archivedAt && ["sent", "viewed", "accepted"].includes(estimate.status) && estimate.bookingLinkEligible === true;
+  return offered && {
+    key: "send-booking",
+    label: "Send booking link",
+    icon: <CalendarCheck size={16} strokeWidth={1.75} />,
+    disabled: !estimate.customerPhone,
+    title: estimate.customerPhone ? "Text the customer a link to self-schedule" : "No phone on file",
+    onClick: () => onLink(estimate),
+  };
+}
+
+export function canExtendEstimate(estimate) {
+  if (estimate.archivedAt || estimate.fixedBidValidity) return false;
+  if (typeof estimate.extendEligible === "boolean") return estimate.extendEligible;
+  return (
+    ["sent", "viewed", "expired"].includes(estimate.status) &&
+    Boolean(estimate.sentAt || estimate.viewedAt)
+  );
+}
+
+export function extendMenuItem(estimate, onExtend) {
+  return canExtendEstimate(estimate) && {
+    key: "extend",
+    label: estimate.status === "expired" ? "Reopen + extend" : "Extend estimate",
+    icon: <CalendarCheck size={16} strokeWidth={1.75} />,
+    onClick: () => onExtend(estimate),
+  };
 }

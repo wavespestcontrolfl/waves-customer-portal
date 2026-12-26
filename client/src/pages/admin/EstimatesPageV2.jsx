@@ -122,6 +122,9 @@ import {
   markLostMenuItem,
   priorityMenuItem,
   scheduleMenuItem,
+  bookingLinkMenuItem,
+  canExtendEstimate,
+  extendMenuItem,
   useEstimateToggles,
 } from "./estimateRowActions";
 import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
@@ -1474,14 +1477,6 @@ function canMarkEstimateWon(estimate) {
   if (estimate.isCommercialProposal) return true;
   return !!estimate.customerId && !estimate.billByInvoice;
 }
-function canExtendEstimate(estimate) {
-  if (estimate.archivedAt || estimate.fixedBidValidity) return false;
-  if (typeof estimate.extendEligible === "boolean") return estimate.extendEligible;
-  return (
-    ["sent", "viewed", "expired"].includes(estimate.status) &&
-    Boolean(estimate.sentAt || estimate.viewedAt)
-  );
-}
 function isFollowableEstimate(estimate) {
   return (
     !estimate.archivedAt &&
@@ -1560,27 +1555,8 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
         icon: <Send size={16} strokeWidth={1.75} />,
         onClick: () => on.send(estimate),
       },
-    !estimate.archivedAt &&
-      ["sent", "viewed", "accepted"].includes(estimate.status) &&
-      estimate.bookingLinkEligible === true && {
-      key: "send-booking",
-      label: "Send booking link",
-      icon: <CalendarCheck size={16} strokeWidth={1.75} />,
-      disabled: !estimate.customerPhone,
-      title: estimate.customerPhone
-        ? "Text the customer a link to self-schedule"
-        : "No phone on file",
-      onClick: () => on.link(estimate),
-    },
-    canExtendEstimate(estimate) && {
-      key: "extend",
-      label:
-        estimate.status === "expired"
-          ? "Reopen + extend"
-          : "Extend estimate",
-      icon: <CalendarCheck size={16} strokeWidth={1.75} />,
-      onClick: () => on.extend(estimate),
-    },
+    bookingLinkMenuItem(estimate, on.link),
+    extendMenuItem(estimate, on.extend),
     isPickReasonEstimate(estimate) && {
         key: "pick-reason",
         label: "Pick reason",
@@ -2305,7 +2281,10 @@ function EstimatesWorkspace() {
       <PipelineCommandHeader
         activeTab={activeTab}
         onTabChange={selectTab}
-        onNewLead={() => setNewLeadRequest((value) => value + 1)}
+        onNewLead={() => {
+          if (activeTab !== "leads") selectTab("leads"); // its form is on Leads
+          setNewLeadRequest((value) => value + 1);
+        }}
       />
       {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
           leadId as a legacy notification before the tab effect can run. */}

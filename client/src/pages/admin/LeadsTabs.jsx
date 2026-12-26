@@ -732,6 +732,93 @@ const contactOf = ({ lead, estimate }) => ({
   address: (lead && formatLeadAddress(lead)) || estimate?.address,
 });
 
+function LinkedLeadHistory({ linkedHistory, onReview }) {
+  return (
+    <section
+      aria-label="Linked lead history"
+      className="mb-4 text-ui-body text-ink-secondary"
+    >
+      <h4 className="m-0 mb-2 text-ui-body text-zinc-900">
+        Linked lead history
+      </h4>
+      <p className="my-2">
+        Review each record’s own calls,
+        estimates and activities. Links do not
+        merge records or move history.
+      </p>
+      {linkedHistory.unresolved && (
+        <p className="my-2">
+          The original record could not be
+          resolved. Review this link before
+          changing status.
+        </p>
+      )}
+      {[
+        ...(linkedHistory.canonical
+          ? [
+              {
+                ...linkedHistory.canonical,
+                relationship: "Primary record",
+              },
+            ]
+          : []),
+        ...(linkedHistory.original &&
+        linkedHistory.original.id !==
+          linkedHistory.canonical?.id
+          ? [
+              {
+                ...linkedHistory.original,
+                relationship: "Linked original",
+              },
+            ]
+          : []),
+        ...(linkedHistory.linked || []).map(
+          (record) => ({
+            ...record,
+            relationship: "Linked record",
+          }),
+        ),
+      ].map((record, index) => (
+        <div
+          key={`${record.id}-${index}`}
+          className="mb-2 flex flex-wrap items-center gap-2"
+        >
+          <span>
+            {record.relationship}:{" "}
+            {record.first_name}{" "}
+            {record.last_name} ·{" "}
+            {record.status
+              ? record.status.replace(/_/g, " ")
+              : "Unknown status"}
+            {record.service_interest
+              ? ` · ${record.service_interest}`
+              : ""}
+          </span>
+          <Button
+            onClick={() => onReview(record.id)}
+          >
+            Review record
+          </Button>
+        </div>
+      ))}
+      {!linkedHistory.original &&
+        !linkedHistory.canonical &&
+        !linkedHistory.linked?.length &&
+        !linkedHistory.unresolved && (
+          <p className="my-2">
+            No explicitly linked records.
+          </p>
+        )}
+      {linkedHistory.hasMore && (
+        <p className="my-2">
+          Showing the 50 most recent linked
+          records.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = null }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
@@ -1382,109 +1469,19 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
     );
   };
 
+  // Ordinary row expansion is local state. Keep its exact record in history before leaving.
+  const reviewLinkedLead = (from, to) => {
+    setSearchParams({ tab: "leads", leadReview: "1", lead: from }, { replace: true });
+    setSearchParams({ tab: "leads", leadReview: "1", lead: to });
+  };
+
   const renderOpenLead = (lead) => (
     <div>
       <OpenRecordForAsk lead_id={lead.id} />
       {renderConsultation(lead)}
-        {leadReviewEnabled &&
-          linkedHistory &&
-          !leadActivitiesLoading && (
-            <section
-              aria-label="Linked lead history"
-              className="mb-4 text-ui-body text-ink-secondary"
-            >
-              <h4 className="m-0 mb-2 text-ui-body text-zinc-900">
-                Linked lead history
-              </h4>
-              <p className="my-2">
-                Review each record’s own calls,
-                estimates and activities. Links do not
-                merge records or move history.
-              </p>
-              {linkedHistory.unresolved && (
-                <p className="my-2">
-                  The original record could not be
-                  resolved. Review this link before
-                  changing status.
-                </p>
-              )}
-              {[
-                ...(linkedHistory.canonical
-                  ? [
-                      {
-                        ...linkedHistory.canonical,
-                        relationship: "Primary record",
-                      },
-                    ]
-                  : []),
-                ...(linkedHistory.original &&
-                linkedHistory.original.id !==
-                  linkedHistory.canonical?.id
-                  ? [
-                      {
-                        ...linkedHistory.original,
-                        relationship: "Linked original",
-                      },
-                    ]
-                  : []),
-                ...(linkedHistory.linked || []).map(
-                  (record) => ({
-                    ...record,
-                    relationship: "Linked record",
-                  }),
-                ),
-              ].map((record, index) => (
-                <div
-                  key={`${record.id}-${index}`}
-                  className="mb-2 flex flex-wrap items-center gap-2"
-                >
-                  <span>
-                    {record.relationship}:{" "}
-                    {record.first_name}{" "}
-                    {record.last_name} ·{" "}
-                    {record.status
-                      ? record.status.replace(/_/g, " ")
-                      : "Unknown status"}
-                    {record.service_interest
-                      ? ` · ${record.service_interest}`
-                      : ""}
-                  </span>
-                  <Button
-                    onClick={() => {
-                      // Ordinary row expansion is local state. Keep
-                      // its exact record in history before leaving.
-                      setSearchParams({
-                        tab: "leads",
-                        leadReview: "1",
-                        lead: lead.id,
-                      }, { replace: true });
-                      setSearchParams({
-                        tab: "leads",
-                        leadReview: "1",
-                        lead: record.id,
-                      });
-                    }}
-                  >
-                    Review record
-                  </Button>
-                </div>
-              ))}
-              {!linkedHistory.original &&
-                !linkedHistory.canonical &&
-                !linkedHistory.linked?.length &&
-                !linkedHistory.unresolved && (
-                  <p className="my-2">
-                    No explicitly linked records.
-                  </p>
-                )}
-              {linkedHistory.hasMore && (
-                <p className="my-2">
-                  Showing the 50 most recent linked
-                  records.
-                </p>
-              )}
-            </section>
-          )}{" "}
+        {leadReviewEnabled && linkedHistory && !leadActivitiesLoading && (
+          <LinkedLeadHistory linkedHistory={linkedHistory} onReview={(id) => reviewLinkedLead(lead.id, id)} />
+        )}
         <div className="flex gap-[16px] flex-wrap mb-[16px]">
           {" "}
           <div className="flex-[1_1_300px]">

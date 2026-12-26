@@ -122,7 +122,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-card.rounded-md:not(.tech-fie
 }
 /* The last list while its fresh rows load: actions dim, words stay readable. */
 .admin-shell-v2 [data-held] :is(a.ui-control, summary) { opacity: 0.5; }
-.admin-shell-v2 [data-held] .lead-queue-record button.ui-control[aria-expanded] { opacity: 1; }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
 .admin-shell-v2 .admin-mobile-topbar-action:hover { background-color: var(--surface-hover); }
 
@@ -524,44 +523,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   }
   /* Main section rows are words only; size sets them above the second row (owner 2026-12-20). */
   .admin-shell-v2 .waves-section-row .ui-workspace-nav-action { font-size: 16px; }
-  .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record {
-    padding: 9px clamp(9px, 3vw, 14px) 12px;
-    border-color: var(--border-default);
-  }
-  .admin-shell-v2 .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
-  .admin-shell-v2 .phone-lead-line, .admin-shell-v2 .phone-lead-info {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .admin-shell-v2 .phone-lead-line > button[aria-expanded] {
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    padding: 0;
-    min-width: 44px;
-    height: auto;
-    justify-content: flex-start;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    color: var(--waves-ocean);
-  }
-  .admin-shell-v2 .phone-lead-line > button.ui-btn-primary { flex: none; padding-inline: 10px; }
-  .admin-shell-v2 .phone-lead-line select.ui-control {
-    field-sizing: content;
-    min-width: 76px;
-    min-height: 44px;
-    border-radius: 10px;
-    padding-inline: 10px 26px;
-    font-size: 16px;
-    font-weight: 500;
-    text-transform: capitalize;
-  }
-  .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
-  .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
-  .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
 }
 
 /* Dialog and Sheet portal to body. Only inherit the office theme with a mounted staff shell. */
