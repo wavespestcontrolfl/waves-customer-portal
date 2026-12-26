@@ -101,7 +101,7 @@ function StepsCard({ plan }) {
       {plan.based_on ? <p style={{ ...LINE, marginBottom: 14 }}>{plan.based_on}</p> : null}
       <ol className="lawn-steps">
         {plan.steps.map((step) => (
-          <li key={step.when}>
+          <li key={step.what}>
             <h3 style={{ ...HEADING, fontSize: 16 }}>{step.when}</h3>
             <p style={LINE}>{step.what}</p>
           </li>

@@ -146,7 +146,10 @@ function recheckCards(report, contract) {
   const ctx = { grass: contract?.cards?.grass, hasSod: Boolean(contract?.new_sod) };
   const lineOr = (field) => (report.cards[field] && !lineViolations(field, report.cards[field], ctx).length ? report.cards[field] : null);
   const findings = report.cards.findings.filter((finding) => !Object.keys(findingViolations(finding, ctx)).length);
-  return { ...report, cards: { ...report.cards, headline: lineOr('headline'), intro: lineOr('intro'), findings } };
+  // A copy frozen before the steps holds its new-sod dates as `sod`: the same words, as steps.
+  const { sod, ...cards } = report.cards;
+  const plan = sod ? { based_on: sod.based_on, steps: sod.steps.map(({ when, what, note }) => ({ when, what: `${what}. ${note}` })) } : cards.plan;
+  return { ...report, cards: { ...cards, plan, headline: lineOr('headline'), intro: lineOr('intro'), findings } };
 }
 
 /** What a card report adds to the public payload; {} for any other, and for any assessment staff did not create. */

@@ -161,6 +161,11 @@ test('an estimate’s frozen cards are checked again by today’s rules', () => 
   expect(recheckCards(report, row().report_contract)).toEqual(report);
   const stale = { ...report, cards: { ...report.cards, intro: 'We will treat it.', findings: [{ ...report.cards.findings[0], see: 'We guarantee it.' }, report.cards.findings[1]] } };
   expect(recheckCards(stale, row().report_contract).cards).toMatchObject({ intro: null, findings: [report.cards.findings[1]] });
+  // Frozen before the steps: its new-sod dates still print.
+  const { plan, ...before } = report.cards;
+  const sod = { based_on: 'Based on sod laid about November 11.', steps: [{ when: 'After May', what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] };
+  expect(recheckCards({ ...report, cards: { ...before, sod } }, row().report_contract).cards.plan)
+    .toEqual({ based_on: sod.based_on, steps: [{ when: 'After May', what: 'Weed prevention can start. New sod needs one full summer before we use it.' }] });
 });
 
 describe('staff edits', () => {
