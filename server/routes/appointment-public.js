@@ -803,8 +803,8 @@ function dayVisitAddress(v, customer) {
   return formatDigestAddress(v, v) || formatDigestAddress(v, customer) || null;
 }
 
-// `stop`: the services at this visit's own time. A day that holds only those lists nothing: the page names them already.
-async function dayVisitsField(svc, dayKey, stop = [svc]) {
+// `stop`: the services at this visit's own time, when it has several. A day that holds only those lists nothing: the page names them already.
+async function dayVisitsField(svc, dayKey, stop = []) {
   try {
     const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
     if (!listed) return {};
