@@ -191,12 +191,10 @@ async function officeParkedSetupFeeSeries(conn, seriesIds) {
   return !!parked;
 }
 
-const SETUP_LINE_RE = /one-time setup fee/i;
-
 // Cents an invoice's line items bill for a one-time setup fee (the line the
 // completion mint and the office write, "… one-time setup fee"). Unreadable
 // lines count as nothing, so an unclear invoice never retires a fee.
-function setupLineCents(lineItems, setupLineRe = SETUP_LINE_RE) {
+function setupLineCents(lineItems, setupLineRe = /one-time setup fee/i) {
   let lines = lineItems;
   if (typeof lines === 'string') { try { lines = JSON.parse(lines); } catch { lines = []; } }
   return rows(lines)
@@ -336,7 +334,7 @@ async function deferredSetupFeeCovers(conn, estimate, { completingVisitId = null
 // is left alone and null is returned); a negative stamp is a completion
 // mid-mint that bills the fee itself and is never touched here. Failures
 // propagate so the stamp clear and the alert commit or roll back together.
-async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe = SETUP_LINE_RE } = {}) {
+async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe } = {}) {
   if (!parentId || !customerId || !(Number(rawAmount) > 0)) return null;
   // An annual prepay covering the PERFORMED visit waives this fee: it waits,
   // it is not the office's.
@@ -365,7 +363,6 @@ async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId
         .orWhereIn('service_record_id', trx('service_records').select('id').whereIn('scheduled_service_id', seriesVisitIds));
     })
     .whereNotIn('status', ['void', 'cancelled', 'canceled', 'refunded'])
-    .whereRaw('line_items::text ~* ?', [setupLineRe.source])
     .select('id', 'line_items');
   const setupCharges = rows(candidates)
     .map((inv) => ({ invoiceId: String(inv.id), cents: setupLineCents(inv.line_items, setupLineRe) }))
