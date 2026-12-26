@@ -15372,9 +15372,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
           animation: 'requestOverlayIn 0.22s ease',
         }}
       >
-        <header style={{
+        <header data-glass="soft" style={{
           flexShrink: 0,
-          background: 'rgba(255,255,255,0.88)',
           borderBottom: `1px solid ${PORTAL_SHELL.border}`,
           // Full-screen overlay: keep the header below the iOS status bar / notch.
           padding: compact
@@ -15846,10 +15845,9 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               )}
             </div>
 
-            <footer style={{
+            <footer data-glass="soft" style={{
               flexShrink: 0,
               borderTop: '1px solid rgba(255,255,255,0.65)',
-              background: 'rgba(255,255,255,0.88)',
               padding: compact
                 ? '10px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px))'
                 : '14px 18px',
