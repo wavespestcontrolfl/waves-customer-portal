@@ -952,7 +952,7 @@ describe('the fast-context neonicCap', () => {
 });
 
 
-describe('buildTreeShrubFastContext bedSqft (the 13-0-13 row\'s treated-area prefill: a REVIEWED bed area only)', () => {
+describe('buildTreeShrubFastContext bedSqft (the 13-0-13 row\'s treated-area prefill: the reviewed bed area, else this address\'s own size, marked an estimate)', () => {
   const catalog = [cat('snapshot', 'Snapshot 2.5TG', { category: 'herbicide' })];
   const { addressKey } = require('../services/customer-properties');
   const base = { id: 'prop-1', customer_id: 'cust-1', active: true, is_primary: false, address_line1: '100 Example Court', city: 'Bradenton', state: 'FL', zip: '34201' };
@@ -974,14 +974,15 @@ describe('buildTreeShrubFastContext bedSqft (the 13-0-13 row\'s treated-area pre
   test('a reviewed bed area rides the context as a number', async () => {
     expect((await build({ customer_properties: reviewed(1200) })).bedSqft).toBe(1200);
   });
-  test('a legacy bed_sqft that no one reviewed does not prefill, on the property or on the customer', async () => {
-    expect((await build({ customer_properties: { ...base, bed_sqft: 1200 } })).bedSqft).toBeNull();
+  test('a size no one reviewed prefills as an estimate; the customer\'s own figure, which names no address, never does', async () => {
+    expect(await build({ customer_properties: { ...base, bed_sqft: 1200 } })).toMatchObject({ bedSqft: 1200, bedSqftEstimated: true });
+    expect(await build({ customer_properties: reviewed(1200) })).toMatchObject({ bedSqft: 1200, bedSqftEstimated: false });
     const legacyUnreviewed = { ...base, bed_sqft: 1200, service_area_measurements: { addressKey: addressKey(base), areas: { beds: { sqft: 1200, source: 'recorded', reviewedAt: null, reviewedBy: null } } } };
-    expect((await build({ customer_properties: legacyUnreviewed })).bedSqft).toBeNull();
+    expect(await build({ customer_properties: legacyUnreviewed })).toMatchObject({ bedSqft: 1200, bedSqftEstimated: true });
     expect((await build({ customer_properties: { ...base, bed_sqft: null, is_primary: true }, customers: { bed_sqft: 900 } })).bedSqft).toBeNull();
   });
-  test('a review that no longer matches the property (figure or address changed) does not prefill', async () => {
-    expect((await build({ customer_properties: reviewed(1200, 1500) })).bedSqft).toBeNull();
+  test('a figure changed since its review is an estimate; one saved for another address does not prefill', async () => {
+    expect(await build({ customer_properties: reviewed(1200, 1500) })).toMatchObject({ bedSqft: 1500, bedSqftEstimated: true });
     expect((await build({ customer_properties: { ...reviewed(1200), zip: '34202' } })).bedSqft).toBeNull();
   });
   test('no area anywhere, the area gate off, no property, or a failed read is null and the sheet still loads', async () => {

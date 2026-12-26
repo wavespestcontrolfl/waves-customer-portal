@@ -29,7 +29,7 @@ function AddOnProduct({ row, rate, governed, locked, onChange }) {
   return (
     <div className="tech-product-editor" role="group" aria-label={`${row.name} area and rate`}>
       <h4 className="tech-product-editor-name">{row.name}</h4>
-      <Field label="Treated sq ft" className="tech-visit-field">
+      <Field label={row.areaEstimated ? 'Treated sq ft (estimate)' : 'Treated sq ft'} className="tech-visit-field">
         <Input className="tech-visit-control" type="number" inputMode="numeric" min="1" step="1" value={row.areaSqFt ?? ''} disabled={locked} onChange={(e) => change({ areaSqFt: e.target.value })} />
       </Field>
       <Field label={`Rate, ${unitWords(rate.rateUnit)}`} className="tech-visit-field">

@@ -6211,7 +6211,7 @@ staff-created assessment recorded sod that is still rooting; fixed text in
 named. A finding whose stored confidence is missing or unrecognized never names
 a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
-photo cards (nothing writes them yet; a stored card
+photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
 [{ id, title, see, could_be, visit, photos }], healthy,
 sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
@@ -6645,6 +6645,14 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Spot sealing price (`GATE_SEAL_SPOT_PRICE_175`, owner 2026-12-25 "175", dark):
+with the gate on, a new rodent spot repair priced by staff charges $175 for each
+standard or roof spot; a roof spot on a two-story or tile home keeps its higher
+rate ($225, or $337.50 for both), and a whole-home seal keeps its older rates.
+The public price ranges follow it. `/api/public/quote/calculate` sends no spots
+to the sealing pricer, so its answers do not change. Same request and response
+fields. Estimates already made keep their spot prices, on their public estimate
+page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price

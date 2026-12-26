@@ -53,6 +53,16 @@ async function assertBookingRefusals(page, ctx) {
   }), 400);
 }
 
+async function openBookingSteps(page, baseUrl) {
+  // A signed-in customer at a bare /book sees their own visits and is never asked for a service.
+  await page.goto(`${baseUrl}/book`);
+  await page.getByRole('heading', { name: 'Your visits', exact: true }).waitFor();
+  await page.getByRole('heading', { name: /^(Next visits?|No visits scheduled)$/ }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Find my best times/ }).count(), 0);
+  // A link that names a service still opens the booking steps.
+  await page.goto(`${baseUrl}/book?service=pest_control`);
+}
+
 function pickSharedSlot(primaryAvailability, siblingAvailability) {
   const siblingByDate = new Map((siblingAvailability?.days || []).map((d) => [d.date, d]));
   for (const day of (primaryAvailability?.days || [])) {
@@ -104,7 +114,7 @@ module.exports = {
         if (refreshToken) localStorage.setItem('waves_refresh_token', refreshToken);
       }, { token: ctx.customerToken, refreshToken: ctx.customerRefreshToken || '' });
 
-      await page.goto(`${baseUrl}/book`);
+      await openBookingSteps(page, baseUrl);
       await page.getByText(/Using your saved address/).waitFor();
 
       const availResponsePromise = page.waitForResponse((res) => res.url().includes('/api/booking/availability') && res.status() === 200);

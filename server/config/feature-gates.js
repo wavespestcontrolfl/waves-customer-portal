@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_LAWN_ASSESSMENT_CARDS=true (owner 2026-12-24 "ok go", about 15 to 20 cents in paid AI per assessment staff create, dark by default because it spends on paid AI and opens a new customer page: a lawn assessment created in admin or from a visit runs the card analysis [Gemini reads the photos, Claude says what is wrong, code decides what we may promise, fixed checks last] and its report page shows photo cards. Off = today's analysis; any failed step also runs today's analysis. The public form, texted photos and the technician route never use it)
  *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. On: the Same-day jobs box with the office's Link and Unlink, and a finished linked job waits (no invoice, charge, text or email) until the last one of the day is done; then one invoice, one charge, one text and one email go out. A group still waiting when its day ends goes out only when the office taps Send; the office gets a Billing alert at 7 AM. Off = no box, every close sends its own as before; jobs already waiting still go out. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
@@ -67,6 +68,7 @@
  *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
  *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
+ *   GATE_SEAL_SPOT_PRICE_175=true (owner 2026-12-25 "175", $0/mo, dark by default because it raises a price: new rodent spot-repair sealing quotes charge $175 a spot in place of $75 ground and $150 roof [services/pricing-engine/seal-spot-price.js]. Roof spots on a two-story or tile home, whole-home seals, bird boxes, mesh, minimums and the inspection keep their prices; quotes already made keep theirs through the legacySealSpotPrice stamp. Read at call time via sealSpotPrice175Live(), strict 'true'. Off = the old spot prices on new quotes; quotes made at $175 keep it. Kill = unset.)
  *   GATE_MOSQUITO_PLAN_PRICES=true (owner 2026-12-25 "new prices", $0/mo, dark by default because it raises prices: new seasonal and monthly mosquito quotes use the frozen price table by lot size [services/pricing-engine/mosquito-plan-prices.js, monthly $76 to $436 a visit], never above the one-time price for the same lot. Quotes already made, current customers, one-time and commercial mosquito keep their prices through the legacyMosquitoPlanPrices stamp. Read at call time via mosquitoPlanPricesLive(), strict 'true'. Off = the old prices on new quotes; quotes made at the new prices keep them. Kill = unset.)
  *   GATE_PALM_PRICING_V2=true (owner 2026-12-02 "all rec", $0/mo: retires trunk palm nutrition on new quotes, enforces $150 standalone / $95 stacked visit minimum, removes Gold/Platinum $10/palm flat credit [and suppresses its tier-upgrade email bullet], marks insecticide & Tree-Age assessment-only, and enables optional Lethal Bronzing UF lab pass-through [$100 pool / $60 per palm]. Read at call time via palmPricingV2Live(), strict 'true', dark by default; pre-gate quotes replay unchanged via stamped palmPricingV2. Off = V1 palm pricing byte-identical. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
@@ -9484,6 +9486,11 @@ function callScreenPopLive() {
 }
 // GATE_CALL_SCREEN_POP reader, on its own line so gate PRs never conflict.
 module.exports.callScreenPopLive = callScreenPopLive;
+// GATE_SEAL_SPOT_PRICE_175 read at CALL time (owner 2026-12-25 "175", dark by default): strict 'true'.
+function sealSpotPrice175Live() {
+  return process.env.GATE_SEAL_SPOT_PRICE_175 === 'true';
+}
+module.exports.sealSpotPrice175Live = sealSpotPrice175Live;
 // GATE_MOSQUITO_PLAN_PRICES read at CALL time (owner 2026-12-25 "new prices", dark by default): strict 'true'.
 function mosquitoPlanPricesLive() {
   return process.env.GATE_MOSQUITO_PLAN_PRICES === 'true';
@@ -10421,6 +10428,16 @@ function assessmentEstimatePageLive(env = process.env) {
 }
 // GATE_ASSESSMENT_ESTIMATE_PAGE reader, on its own line so gate PRs never conflict.
 module.exports.assessmentEstimatePageLive = assessmentEstimatePageLive;
+
+// GATE_LAWN_ASSESSMENT_CARDS read at CALL time (owner 2026-12-24 "ok go", DARK by default). Strict 'true'.
+// A lawn assessment staff create (sources admin and visit) runs the card analysis (services/lawn-cards/): about
+// 15 to 20 cents each in paid AI, and its customer page shows photo cards. Off = today's analysis. A saved card report
+// keeps its page either way. Turned on after the owner has seen one real result. Kill = unset.
+function lawnAssessmentCardsLive(env = process.env) {
+  return env.GATE_LAWN_ASSESSMENT_CARDS === 'true';
+}
+// GATE_LAWN_ASSESSMENT_CARDS reader, on its own line so gate PRs never conflict.
+module.exports.lawnAssessmentCardsLive = lawnAssessmentCardsLive;
 
 // GATE_TECH_QUICK_LINK_TEXTS read at CALL time (owner 2026-12-21 "ok go, build", DARK by default).
 // Strict 'true'. Lets a technician put a customer's personal link (review, pay balance, report, reschedule, ...) in a
