@@ -8,7 +8,8 @@ import { LawnFor } from "../admin/LawnMixSheet";
 import { ActionFeedback, Select, UiSurface } from "../ui";
 import { GRASSES } from "./IdentifySheet";
 
-const COLORS = {
+// The mix sheet takes its colors from its host.
+const MIX_VARS = {
   "--mix-text": "var(--text-primary)", "--mix-muted": "var(--text-secondary)", "--mix-card": "var(--surface-primary)",
   "--mix-border": "var(--border-default)", "--mix-red": "var(--waves-ring-alert)", color: "var(--mix-text)",
 };
@@ -19,7 +20,7 @@ function Products({ grass, names }) {
   const { data, error, retry } = useSavedAnswer(`/tech/snap-id/lawn-products?grass=${grass}`, `waves_lawn_seen_v1_${grass}_${etDateString().slice(0, 7)}`, (answer) => answer);
   if (!data) return error ? <ActionFeedback error onRetry={retry}>Could not load the products.</ActionFeedback> : <ActionFeedback>Loading</ActionFeedback>;
   const mixes = LawnFor({ card: { products: data.products, lawnGrass: { grassType: grass } }, names });
-  return mixes ? <UiSurface density="touch" style={COLORS}>{mixes}</UiSurface> : <ActionFeedback>{`Nothing in the ${data.month} lawn program for it.`}</ActionFeedback>;
+  return mixes ? <UiSurface density="touch" style={MIX_VARS}>{mixes}</UiSurface> : <ActionFeedback>{`Nothing in the ${data.month} lawn program for it.`}</ActionFeedback>;
 }
 
 export default function LawnProducts({ names }) {
