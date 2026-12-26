@@ -44,29 +44,36 @@ describe.each(cases)('%s', (_name, gentrol, tekko, id, rate) => {
 describe('the stock check', () => {
   const readiness = async (gentrol, tekko) => {
     const { lines } = await resolveVisitProducts({ facts, protocols, catalog: catalog(gentrol, tekko) });
-    return _test.dispatchReadiness({ facts: { serviceId: 's' }, lines: lines.map((line) => ({ ...line, tankNeed: line.selected && line.product.id === 'g' ? { amount: 10.4, unit: 'fl_oz' } : null })), blocks: [], sprayCheck: { verdicts: [] }, tank: { calibrated: true }, isToday: false, now: new Date('2026-12-24T12:00:00Z') });
+    return _test.dispatchReadiness({ facts: { serviceId: 's' }, lines: lines.map((line) => ({ ...line, tankNeed: line.selected && line.product.id === 'g' ? { amount: 2.6, unit: 'fl_oz', gallons: 1 } : null })), blocks: [], sprayCheck: { verdicts: [] }, tank: { calibrated: true }, isToday: false, now: new Date('2026-12-24T12:00:00Z') });
   };
   const held = (result) => result.issues.filter((issue) => issue.status === 'hold').map((issue) => issue.label);
 
   test('no Gentrol, or too little, never holds the visit while Tekko is on hand', async () => {
     expect(held(await readiness(0, 16))).toEqual([]);
-    expect(held(await readiness(4, 16))).toEqual([]);
+    expect(held(await readiness(1, 16))).toEqual([]);
   });
 
   test('a Tekko count too small for the job does not hide a Gentrol shortage', async () => {
-    // 10.4 fl oz of Gentrol at 2.6 a gallon is a 4 gallon job: 8 fl oz of Tekko at 2 a gallon.
-    expect(held(await readiness(4, 0.01))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(4, 7.9))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(4, 8))).toEqual([]);
+    // One B&G: 2.6 fl oz of Gentrol, or 2 of Tekko.
+    expect(held(await readiness(1, 0.01))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(1, 1.9))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(1, 2))).toEqual([]);
   });
 
   test('with neither, or too little Gentrol and no Tekko, it does', async () => {
     expect(held(await readiness(0, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(4, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(1, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
   });
 });
 
 test('the buy list, which reads no stock counts, plans Gentrol and never both', () => {
   const { items } = plannedVisitUse(facts, { catalog: catalog(null, null) });
   expect(items.map((item) => item.productId)).toEqual(['a', 'g']);
+});
+
+test('the German roach mix goes in the 1 gallon B&G only, and the buy list counts one', () => {
+  const rows = protocols.cockroach.visits[0].mixRates.filter((row) => row.perGallon);
+  expect(rows.map((row) => row.sprayers)).toEqual([['bg_1_gal'], ['bg_1_gal'], ['bg_1_gal']]);
+  const { items } = plannedVisitUse(facts, { catalog: catalog(null, null) });
+  expect(items.map((item) => item.need)).toEqual([10, 2.6]);
 });

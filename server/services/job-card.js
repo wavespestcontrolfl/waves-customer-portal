@@ -1802,7 +1802,7 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
   });
   const entries = [own, ...addons].filter(Boolean);
   const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, entries) }));
+    .map((line) => ({ ...line, tankNeed: tankNeedOf(line, entries) }));
   const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
   const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
   // Products are named and none is sure to be used: which ones is settled on site.
@@ -2146,21 +2146,24 @@ function describeLine(raw) {
 }
 
 // A pest or mosquito visit plans no amount, so its least use is one full 4-gallon backpack at the card's own per-gallon mix
-// (the smallest, when rows differ), in the stock unit. Null for an unticked line, one with a planned amount, one no row mixes
-// in that sprayer, or a unit that does not convert: only the low and out marks speak then.
-const BACKPACK = ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === 'flowzone_4_gal');
-function backpackNeed(line, entries) {
+// (the smallest, when rows differ), in the stock unit, or one B&G for a product no row mixes in the backpack (owner 2026-12-26).
+// Null for an unticked line, one with a planned amount, one no row mixes in either, or a unit that does not convert: only the
+// low and out marks speak then.
+const NEED_TANKS = ['flowzone_4_gal', 'bg_1_gal'].map((id) => ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === id));
+function tankNeedOf(line, entries) {
   if (line.selected === false || line.planMix?.amount > 0) return null;
   const unit = line.product.inventory_unit;
-  const amounts = entryMixRateRows(entryForLine(line, entries))
-    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon && row.sprayers?.some((key) => normalizeSprayerKey(key) === BACKPACK.id))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * BACKPACK.gallons, row.perGallon.unit, unit))
+  const rows = entryMixRateRows(entryForLine(line, entries)).filter((row) => String(row.productId) === String(line.product.id) && row.perGallon);
+  const mixedIn = (row, tank) => row.sprayers?.some((key) => normalizeSprayerKey(key) === tank.id);
+  const tank = NEED_TANKS.find((one) => rows.some((row) => mixedIn(row, one)));
+  const amounts = rows.filter((row) => mixedIn(row, tank))
+    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
-  return amounts.length ? { amount: Math.min(...amounts), unit } : null;
+  return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }
 
-// need: what the visit takes, in the stock unit: the plan's amount, else one backpack. shortBy: the planned amount still to
-// order; a line short of a backpack orders no more than usual, since nothing is planned for it.
+// need: what the visit takes, in the stock unit: the plan's amount, else one tank. shortBy: the planned amount still to
+// order; a line short of a tank orders no more than usual, since nothing is planned for it.
 function stockForLine(line) {
   const demandMix = line.selected !== false && line.planMix?.amount > 0 ? line.planMix : null;
   const inventory = buildProductInventorySnapshot(line.product, demandMix);
@@ -2641,7 +2644,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
+    .map((line) => ({ ...line, tankNeed: tankNeedOf(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
     const names = new Map(products.map((p) => [p.id, p.name]));
     Promise.resolve()
@@ -2802,6 +2805,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // Fail closed: no visit row (missing id, unknown id, query failure) means
   // no rig assignment to trust, so no dose — never "any active rig".
   if (!product || !svc) return null;
+  if (require('../config/hand-sprayer-only').handSprayerOnly(product.name)) { gallons = 1; equipmentSystemId = null; }
   // The non-lawn protocol line (primary visit or add-on) that names this
   // product: an add-on's product is judged under that add-on's protocol,
   // not the primary lawn plan (an off-protocol / blackout block of the lawn

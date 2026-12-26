@@ -59,9 +59,10 @@ export const needsLabel = (row, method) => !(Number(row.rateInput ?? row.mixRate
 
 /**
  * The sprayers a product this visit adds goes out of, smallest first: the visit card's own for it, else every sprayer on the card,
- * else the backpack.
+ * else the backpack. Gentrol is for the B&G only (owner 2026-12-26).
  */
 export function sprayersFor(product, { cardDefaults }) {
+  if (/^gentrol\b/i.test(product.name || '')) return SPRAYERS.filter((sprayer) => sprayer.key === 'bg_1_gal');
   const card = cardDefaults?.cardSprayers || [];
   const own = card.filter((row) => String(row.id) === String(product.id));
   const keys = (own.length ? own : card).flatMap((row) => row.sprayers);

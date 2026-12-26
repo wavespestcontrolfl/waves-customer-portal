@@ -83,7 +83,9 @@ const PLAIN = { "--mix-text": "inherit", "--mix-muted": "inherit" };
 const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(step.rate - rate) < Math.abs(steps[best].rate - rate) ? i : best), 0);
 
 // Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
-function UseMix({ product, use, lines, sizes, onSizes }) {
+function UseMix({ product, use, lines, sizes: picked, onSizes }) {
+  // Some go in one sprayer only: nothing to pick.
+  const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
   const [rate, setRate] = useState(String(use.defaultRate ?? ""));
   const [typedWater, setCarrier] = useState(null);
   const size = sizeOf(use);
@@ -101,13 +103,13 @@ function UseMix({ product, use, lines, sizes, onSizes }) {
   const slide = (to) => { setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
   return <>
     {either && <WayPicker way={way} onPick={(way) => onSizes({ way })} />}
-    <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />
+    {!use.sprayer && <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
     {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={slide} name={product.name} />
       {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
     </div>}
-    <RowCard title={(size === "gallons" && "Add to tank") || (size === "sqft" ? "Spread" : "Use")}>
+    <RowCard title={(use.sprayer && `Add to ${SPRAYERS[use.sprayer]}`) || (size === "gallons" && "Add to tank") || (size === "sqft" ? "Spread" : "Use")}>
       {water && <OpenRow name="Water" value={water.text} />}
       <OpenRow name={<span className="flex items-center gap-3"><ProductPhotoById productId={product.id} size={44} enlarge={product.name} />{product.name}</span>}
         value={<output>{mix.formatted}</output>} />

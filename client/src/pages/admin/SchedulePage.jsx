@@ -7362,8 +7362,8 @@ function ProductSheetBody({ right, corner, aside, summary, children }) {
 // `Frame`: a card in the list, or a product's own sheet, which already names it.
 function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, Frame }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // What a short row needs: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
-  const need = p.tankNeed ? `One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
+  // What a short row needs: the plan's amount, even when no dose is stated, or one full tank when none is planned.
+  const need = p.tankNeed ? `One ${p.tankNeed.gallons || 4}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
   // The stock is said once, beside the name, in words (owner 2026-12-26); a problem is red and brings Order with it.
   const lacking = pending ? null : stockProblem(p);
   const stock = lacking || (!pending && p.onHand != null && "In stock");
