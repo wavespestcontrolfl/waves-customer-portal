@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clipForm, createAudioRecorder, guardRecording, pickRecorderMime, requestMicStream, stopQuietly } from '../../hooks/clipRecorder';
+import { isNativeApp } from '../../native/platform';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // The server hears the first 30 seconds (services/ask-voice-clip.js), so recording stops there too.
@@ -7,7 +8,8 @@ const MAX_MS = 30 * 1000;
 const NOT_HEARD = 'We could not hear that. Try again, or type your question.';
 const NO_MIC = 'Your microphone is off for this page. Type your question instead.';
 
-export const canRecord = () => typeof window !== 'undefined' && Boolean(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
+// The customer app asks for no microphone permission (iOS closes an app that opens the mic without one), so not there.
+export const canRecord = () => typeof window !== 'undefined' && !isNativeApp() && Boolean(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
 
 async function sendClip(blob, { token, askToken, signal }) {
   const response = await fetch(`${API_BASE}/public/estimates/${token}/ask-voice`, {
@@ -24,6 +26,9 @@ export default function useAskMic({ token, askToken, onHeard, onProblem }) {
   const [phase, setPhase] = useState('idle');
   // The recording under way: { recorder, abort, keep }. Null at rest.
   const live = useRef(null);
+  // The words arrive seconds later: use the page's callbacks of that moment (its plan picked, its question under way).
+  const latest = useRef(null);
+  latest.current = { onHeard, onProblem };
 
   const cancel = useCallback(() => {
     const session = live.current;
@@ -45,8 +50,8 @@ export default function useAskMic({ token, askToken, onHeard, onProblem }) {
     if (live.current !== session) return;
     live.current = null;
     setPhase('idle');
-    if (words) onHeard(words);
-    else onProblem(problem);
+    if (words) latest.current.onHeard(words);
+    else latest.current.onProblem(problem);
   };
 
   const record = (session, stream) => {
@@ -64,7 +69,7 @@ export default function useAskMic({ token, askToken, onHeard, onProblem }) {
       void send(session, new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }));
     };
     if (!unguard) { release(); return cancel(); }
-    recorder.start();
+    try { recorder.start(); } catch (err) { unguard(); release(); throw err; }
     return setPhase('recording');
   };
 

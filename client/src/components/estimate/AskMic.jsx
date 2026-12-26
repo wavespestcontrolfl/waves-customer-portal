@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Mic, X } from 'lucide-react';
 import useMicMeter, { formatElapsed } from '../../hooks/useMicMeter';
 import { COLORS } from '../../theme-brand';
@@ -13,10 +13,13 @@ const SAY = { starting: 'Starting the microphone', recording: 'Listening', sendi
 
 // The mic inside the estimate's Ask Waves box (owner 2026-12-26). It sits at the box's right end; while the customer
 // talks, a bar covers the whole row (the form is the positioned parent) with cancel, the time and done. The glass theme
-// lifts the text box, so both sit above it. Hidden where the browser cannot record.
+// lifts the text box, so both sit above it. Hidden where the browser cannot record and in
+// the customer app.
 export default function AskMic({ token, askToken, disabled, onHeard, onProblem }) {
   const [supported] = useState(canRecord);
   const { phase, start, cancel, finish } = useAskMic({ token, askToken, onHeard, onProblem });
+  // Another question was asked (a sample one, say): that one wins and the clip is dropped.
+  useEffect(() => { if (disabled) cancel(); }, [disabled, cancel]);
   const { elapsedSeconds } = useMicMeter(null, phase === 'recording');
   if (!supported) return null;
   if (phase === 'idle') {

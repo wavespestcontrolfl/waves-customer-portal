@@ -4,7 +4,7 @@
 
 **Context:** The owner, shown the prices: "Customer mic, $1 a day is fine. Cap."
 
-**Reasoning:** Only the estimate for now: a quick answer there can help win the job. The words stay in the box after the answer, so a customer can see what was heard. Gold stays the page's color for its main action.
+**Reasoning:** Not in the customer app yet: it asks for no microphone permission, so the mic is hidden there until an app update adds it. Only the estimate for now: a quick answer there can help win the job. The words stay in the box after the answer, so a customer can see what was heard. Gold stays the page's color for its main action.
 
 **Reverses:** None.
 
