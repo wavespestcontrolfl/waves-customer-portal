@@ -21,7 +21,7 @@ const OF_HIS_DAY = 'his her their he she they him them with second third fourth 
 // "Tell me", "all right", "at all": how he asks, nothing to do.
 const ONLY_ASKING = /\b(?:(?:tell|remind|give|show) me|let me know|go (?:ahead|on) and|all right|at all)\b/gi;
 const CANCELS = 'cancel skip put push swap switch change new clear before';
-const ENDS_MORE = 'fee fees charge charged refund credit money program subscription services visits appointments stops both too also and them until notify notice message let without quit moved moving sold keep only half don won lose lost miss forget quietly silently pest bug bugs lawn grass yard turf mosquito mosquitoes termite termites rodent rodents tree shrub palm flea roach';
+const ENDS_MORE = 'fee fees charge charged refund credit money program subscription services visits appointments stops both too also and them until notify notice message let without quit moved moving sold keep only half don won lose lost miss forget quietly silently sms texting messaging notification notifications alert pest bug bugs lawn grass yard turf mosquito mosquitoes termite termites rodent rodents tree shrub palm flea roach';
 const STOPS = {
   cancel_visit: set(`${ASKS_MORE.split(/\s+/).filter((word) => !CANCELS.split(' ').includes(word)).join(' ')} ${ENDS_MORE} second third fourth final instead reschedule move`),
   next_stop: set(`${ASKS_MORE} ${OF_HIS_DAY} pest lawn mosquito termite rodent`),
@@ -48,6 +48,16 @@ const CALENDAR_NAME = /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|fe
 // "What does miguel have tomorrow", "where is miguel headed": somebody else's day, also when his name has no capital.
 const SOMEBODY = /\b(?:does|is|has) (?!(?:my|the|there|it|this|that|today|tomorrow|next|on|up|left|in|a|after|coming)\b)([a-z]+) (?:have|has|got|headed|heading|going|working|booked|scheduled|on|do|doing|go|up)\b/;
 
+// The same without a capital: "miguel's schedule", "my schedule in venice", "her next visit with miguel".
+const NOT_A_NAME = set(`a an the this that these my me mine our us i myself you his her him he she they them their today todays tomorrow tomorrows tonight day days now all any total order line front store
+  work whole full entire own real quick coming upcoming next first open actual current daily rest anything something service services treatment christmas new years eve for on in at up of and is s it here there one
+  where what when who so has comes come due booked scheduled the morning afternoon evening noon`);
+const WHOSE_DAY = /\b([a-z]+)(?:(?:['’]?s)? (?:schedule|calendar|route|day|sheet)|['’]s (?:stops?|run|list|board|next|first|last))\b/gi;
+const NEXT_WHAT = /\bnext ([a-z]+) (?:stop|house|job|place|yard)\b/gi; // "my next venice stop"
+const WHERE_OR_WITH = /\b(?:in|near|around|by|with|for) (?:the )?([a-z]+)/gi;
+const WITH = /\bwith (?:the )?([a-z]+)/gi; // a cancellation is a card with the visit on it: only whose visit it is
+const wordsAfter = (pattern, text) => [...text.matchAll(pattern)].flatMap(([, word]) => plain(word)).filter((word) => !NOT_A_NAME.has(word) && !CALENDAR_NAME.test(word));
+
 /** The words of a question that make it another one than the three that code answers. */
 function stopWords(action, { rest, words, fields, customer }) {
   const his = new Set([fields.person, fields.service, fields.street, customer.name].flatMap(plain));
@@ -55,7 +65,8 @@ function stopWords(action, { rest, words, fields, customer }) {
   const named = (words.match(NAMES) || []).flatMap(plain).filter((word) => !CALENDAR_NAME.test(word));
   if (other) return [other[1]];
   if (action === 'next_stop' && /\bhow many\b/.test(rest)) return ['many'];
-  return [...plain(rest).filter((word) => STOPS[action].has(word)), ...named.filter((word) => !saysWhere(word, customer))]
+  const unnamed = [...wordsAfter(action === 'cancel_visit' ? WITH : WHERE_OR_WITH, rest), ...(customer.name ? [] : [WHOSE_DAY, NEXT_WHAT].flatMap((pattern) => wordsAfter(pattern, rest)))];
+  return [...plain(rest).filter((word) => STOPS[action].has(word)), ...[...named, ...unnamed].filter((word) => !saysWhere(word, customer))]
     .filter((word) => !his.has(word) && !his.has(word.replace(/s$/, '')));
 }
 

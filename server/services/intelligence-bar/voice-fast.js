@@ -133,12 +133,14 @@ function namedAs(everyone, fields, words) {
 }
 
 /** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
-function livingAt(found, street, words, person) {
+function livingAt(found, { street, full }, words, person) {
   const said = ` ${norm(words)} `;
   if (!street) return found.filter((c) => norm(c.city) && ['in', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`) || said.includes(` ${norm(c.city)} ${person} `)));
-  const type = new RegExp(` ${street} ([a-z]+) `).exec(said)?.[1]; // "Palm Drive" is not Palm Avenue
+  const after = new RegExp(` ${street}((?: [a-z]+){1,2}?) `).exec(said)?.[1].trim().split(' ') || [];
+  const next = new RegExp(` ${street} ([a-z]+) ([a-z]+) `).exec(said)?.slice(1) || after;
+  const name = streetType(next[0]) ? next.slice(0, 1) : streetType(next[1]) ? next : []; // "Palm Drive" is not Palm Avenue, and "Oak Grove Drive" is not Oak Street
   return found.filter((c) => saidIn(street, words) && [streetKey(c.address_line1), streetKey(c.address_line1).replace(/^\d+ /, '')].includes(street)
-    && (!streetType(type) || saysWhere(type, { address: c.address_line1 })));
+    && [...name, ...norm(full).split(' ')].every((word) => !word || saysWhere(word, { address: c.address_line1, city: c.city })));
 }
 
 async function customerOnScreen(fields, words, screen, find) {
@@ -174,7 +176,7 @@ async function findCustomer(heard, words, screen, find) {
   const open = found.find((c) => String(c.id) === String(screen.customerId));
   const street = streetKey(fields.street);
   const inCity = found.filter((c) => norm(c.city) && norm(c.city) === norm(fields.street) && saidIn(norm(c.city), words)); // the city, in the box of the street
-  const there = inCity.length ? inCity : livingAt(found, street, words, norm(fields.person));
+  const there = inCity.length ? inCity : livingAt(found, { street, full: fields.street }, words, norm(fields.person));
   if (street && there.length !== 1) return bar('street_not_matched');
   const [one] = [there, found].find((list) => list.length === 1) || [fields.open_record && open];
   if (one) return asCustomer(one);
@@ -193,7 +195,7 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
 const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
 const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
-const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|one time|this time)\\b`);
+const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|single|one time|this time)\\b`);
 // "Just this visit" is the open one, and said so.
 const THIS_ONE = new RegExp(`\\b(?:just|only)(?: for)? (?=this (?:one )?${VISIT}\\b)|(?<=\\bthis (?:one )?${VISIT}) only\\b`, 'g');
 // "This visit" is the one open on the screen, also when its customer is named. With no visit of that customer open, it is
@@ -253,7 +255,10 @@ function pickVisit(visits, fields, said, screen) {
   const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
   if (twoWays(said.currentDay, 'date') || twoWays(said.currentTime, 'time')) return ask('two_visits', 'Which visit?', fits.map(visitText));
   const kinds = new Map(fits.map((v) => [`${v.service_type}|${v.property_id || ''}`, v]).reverse());
-  if (kinds.size > 1) return ask('two_visits', 'Which visit?', [...kinds.values()].reverse().map(visitText));
+  // "Tomorrow morning's visit", and there is one at nine and one at ten.
+  const thatDay = new Map(fits.filter((v) => !said.next && v.date === fits[0].date).map((v) => [v.time, v]));
+  const several = [[...kinds.values()].reverse(), [...thatDay.values()]].find((list) => list.length > 1);
+  if (several) return ask('two_visits', 'Which visit?', several.map(visitText));
   return { visit: fits[0] };
 }
 
@@ -577,14 +582,17 @@ async function groundOwnDay(fields, words, { now, find, technicianId }) {
 const ANOTHER_REQUEST = /\d|\b(?:and|if|unless|then|also|but|not|text|call|email|tell|remind|order|request|move|book|cancel|assign|change|make)\b/;
 const FILLER = /\b(?:okay|ok|uh|um|hey|so|well|yeah|yes|alright|actually|please|thanks|thank you|now|oh)\b/g;
 
-// A new price is for every coming visit, so these add nothing to it.
-const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?)\b/g;
+// A new price is for every coming visit, so these add nothing to it. "Only this visit" is the open one (pointsAtVisit reads it).
+const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?|(?:only|just) (?:for )?this (?:one )?(?:visit|appointment|stop))\b/g;
+
+// "No SMS, cancel ...", "for a single visit, set ...": they limit what is asked.
+const LIMITS_IT = /\b(?:no|without|never|sms|texts?|texting|messages?|messaging|notify|notifying|notifications?|alerts?|quietly|silently|single|only|just|one|once|visits?|appointments?|stops?|price|first|last|next|this|that|until|till|except)\b/;
 
 /** "Office called in, so cancel Alice Brandt's visit": it comes before anybody is named, and asks for nothing. */
 function isSmallTalk(fields, words) {
   const [said, left, person] = [words, fields.left_over, fields.person].map(norm);
   const [at, name] = [said.indexOf(left), person ? said.indexOf(person) : -1];
-  return Boolean(left) && at === said.indexOf(left.split(' ')[0]) && at >= 0 && at < 20 && (name < 0 || at + left.length <= name) && !ANOTHER_REQUEST.test(left.replace(/\bso$/, ''));
+  return Boolean(left) && at === said.indexOf(left.split(' ')[0]) && at >= 0 && at < 20 && (name < 0 || at + left.length <= name) && !ANOTHER_REQUEST.test(left.replace(/\bso$/, '')) && !LIMITS_IT.test(left);
 }
 
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */

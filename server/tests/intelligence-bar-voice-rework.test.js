@@ -122,3 +122,33 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check('how long do I have to drive to my next stop', { action: 'next_stop' })).kind).toBe('full_bar');
   });
 });
+
+describe('words that limit what he asks are never lost', () => {
+  const cancel = { action: 'cancel_visit', person: 'Jane Doe' };
+  const price = { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95 };
+  test.each([
+    ["No SMS, cancel Jane Doe's visit", { ...cancel, left_over: 'No SMS' }],
+    ["No SMS, cancel Jane Doe's visit", cancel],
+    ['No SMS, move Jane Doe to Wednesday', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-23', left_over: 'No SMS' }],
+    ["For a single visit, set Jane Doe's pest price to 95 dollars", { ...price, left_over: 'For a single visit' }],
+    ["For a single visit, set Jane Doe's pest price to 95 dollars", price],
+    ["Cancel Jane Doe's appointment on Oak Grove Drive", { ...cancel, street: 'Oak Grove Drive' }],
+    ["Cancel Jane Doe's appointment on Oak Grove Drive", { ...cancel, street: 'Oak' }],
+    ["cancel jane doe's visit with miguel", cancel],
+    ["what's miguel's schedule tomorrow", { action: 'my_schedule', day: '2026-12-22' }],
+    ["what's on miguels schedule tomorrow", { action: 'my_schedule', day: '2026-12-22' }],
+    ["what's on my schedule in venice tomorrow", { action: 'my_schedule', day: '2026-12-22' }],
+    ["what's miguel's next stop", { action: 'next_stop' }],
+    ["what's my next venice stop", { action: 'next_stop' }],
+    ["when is jane doe's next visit with miguel", { action: 'next_visit', person: 'jane doe' }],
+  ])('%s', async (words, fields) => { expect((await check(words, fields)).kind).toBe('full_bar'); });
+  test('the right street still finds her', async () => {
+    expect((await check("Cancel Jane Doe's visit on Oak Street", { ...cancel, street: 'Oak Street' })).toolUse.input).toEqual({ appointment_id: 'jane-pest' });
+  });
+  test('two visits in one morning: which one?', async () => {
+    const comingVisits = async (id) => ['09:00', '10:00'].map((time) => ({ id: `at-${time}`, customer_id: id, date: '2026-12-22', time, service_type: 'Quarterly Pest Control Service', technician_id: World.TECHNICIAN }));
+    const asked = await check("cancel Jane Doe's visit tomorrow morning", { ...cancel, current_day: '2026-12-22', current_time: 'morning' }, { find: { ...World.find, comingVisits } });
+    expect(asked).toMatchObject({ kind: 'ask', reason: 'two_visits' });
+    expect(asked.choices).toHaveLength(2);
+  });
+});

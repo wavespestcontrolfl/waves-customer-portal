@@ -61,7 +61,7 @@ async function run(argv, cwd) {
       const [words, open] = cases[i];
       const screen = World.screenOf(open);
       const fields = await askModel(model, VoiceFast.modelInput(words, { screen: screenText(screen), now: World.NOW }), cwd);
-      const result = fields ? await VoiceFast.ground(fields, { words, screen, now: World.NOW, find: World.find }) : { kind: 'full_bar', reason: 'no_answer' };
+      const result = fields ? await VoiceFast.ground(fields, { words, screen, now: World.NOW, find: World.find, technicianId: World.TECHNICIAN }) : { kind: 'full_bar', reason: 'no_answer' };
       rows[i] = { case: cases[i], fields, result, verdict: score(result, wantOf(cases[i])) };
     }
   }));
