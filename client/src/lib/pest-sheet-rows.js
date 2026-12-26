@@ -60,10 +60,18 @@ export function visitFeet({ visitId, dosageHints }) {
   return pickedFeetByStop.get(visitId) || shownFeetByStop.get(visitId) || (home.known ? home.feet : null);
 }
 
+// Crosscheck over a yard (`sprayedSqft`): the same label limit on the yard's own size. None is known at a nest.
+function yardWarning(row) {
+  const most = Math.floor(row.sprayedSqft / 10 + 1e-9) / 100;
+  return row.sprayedSqft && Number(row.totalAmount) > most ? `Over the label limit for ${row.sprayedSqft.toLocaleString('en-US')} sq ft: ${most} fl oz.` : null;
+}
+
 /** The warning for more Crosscheck than its label allows on this home's band, else null. It never holds Complete (owner 2026-12-26). */
 export function crosscheckWarning(rows, feet) {
   const row = rows.find((item) => item.active && houseMixKey(item.name) === 'crosscheck');
-  if (!feet || !row || row.amountUnit !== 'fl_oz') return null;
+  if (row?.amountUnit !== 'fl_oz') return null;
+  if (row.sprayedSqft !== undefined) return yardWarning(row);
+  if (!feet) return null;
   const most = Math.floor(feet * CROSSCHECK_MAX_FL_OZ_PER_FT * 100 + 1e-9) / 100;
   return Number(row.totalAmount) > most ? `Over the label limit for ${feet} ft: ${most} fl oz.` : null;
 }

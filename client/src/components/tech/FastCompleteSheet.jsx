@@ -594,7 +594,7 @@ function initialSheetRows({
   propertySizedAutofill, dosageHints, topchoiceYearly, serviceId,
 }) {
   if (isNoChemicalTypedVisit(typedType)) return [];
-  const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
+  const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints, topchoiceYearly };
   if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home });
   const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
   // A follow-up's card plans no product, but the sheet still offers what it may use.
