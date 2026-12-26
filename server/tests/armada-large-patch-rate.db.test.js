@@ -21,7 +21,7 @@ test('it is the owner\'s medium large patch rate', () => {
       .where({ 'p.product_name': NAME, 'w.window_key': WINDOWS[0] }).first('p.*', 'w.lawn_protocol_id');
     const window = await trx('lawn_protocol_windows').where({ window_key: WINDOW, lawn_protocol_id: fall.lawn_protocol_id }).first('id');
     await trx('lawn_protocol_products').where({ product_name: NAME, lawn_protocol_window_id: window.id }).del();
-    const { id, lawn_protocol_id: _protocol, ...row } = fall;
+    const { id: _id, lawn_protocol_id: _protocol, ...row } = fall;
     await trx('lawn_protocol_products').insert({ ...row, lawn_protocol_window_id: window.id, gates: JSON.stringify({ frac: '7', trigger: 'sds_damage_jan' }) });
   };
 
