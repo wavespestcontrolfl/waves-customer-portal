@@ -10842,9 +10842,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             in resolveEstimateQuoteRequirement, and exactly those customers
             still need their itemization (codex #3281 r1). It stays glass: the
             Field layout is the emailed / printed PDF only (owner 2026-10-26). */}
-        {data.proposal?.enabled === true
-          ? <ProposalDetailCard proposal={data.proposal} />
-          : null}
+        {authoredProposalOnPage ? <ProposalDetailCard proposal={data.proposal} /> : null}
         <ProposalGuideRows
           proposal={data.proposal}
           token={token}
@@ -10857,17 +10855,19 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             hero) and above the Accept & sign card its wording points to
             ("below"). */}
         {isCommercialProposal ? (
-          <TerminalStateCard
-            state={cta.terminalState}
-            address={estimate.address}
-            quoteReason={quoteRequiredReason}
-            isProposal
-            // The browser PDF's own next-step wording (online signing offered
-            // or not), not the legacy "no online checkout" copy.
-            cta={cta}
-          />
+          <>
+            <TerminalStateCard
+              state={cta.terminalState}
+              address={estimate.address}
+              quoteReason={quoteRequiredReason}
+              isProposal
+              // The browser PDF's own next-step wording (online signing offered
+              // or not), not the legacy "no online checkout" copy.
+              cta={cta}
+            />
+            {promoCode}
+          </>
         ) : null}
-        {isCommercialProposal ? promoCode : null}
         {/* "Accept & sign agreement" (GATE_COMMERCIAL_PROPOSAL_SIGN): only when /data carries
             cta.commercialAgreement — absent with the gate off, so the page is unchanged. */}
         <CommercialAgreementSign
@@ -10879,10 +10879,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         />
         {/* The property facts card: not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
-        {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : null}
-        {quoteOpen && !authoredProposalOnPage ? (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} title="Your property" />
-        ) : null}
+        {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
+          quoteOpen && <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} title="Your property" />
+        )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
             preview={readOnlyPreview}
@@ -10894,8 +10893,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             glassCard={authoredProposalOnPage}
           />
         ) : null}
-        {quoteOpen && !isCommercialProposal ? promoCode : null}
-        {quoteOpen ? <CustomerReviews commercial={authoredProposalOnPage} /> : null}
+        {quoteOpen ? (
+          <>
+            {isCommercialProposal ? null : promoCode}
+            <CustomerReviews commercial={authoredProposalOnPage} />
+          </>
+        ) : null}
       </Page>
     );
   }
