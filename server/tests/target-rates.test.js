@@ -86,3 +86,16 @@ test('Crosscheck keeps its house mix around the home beside its lawn rates, and 
   expect(uses.some(({ site }) => site === 'turf_broadcast')).toBe(false);
   expect([notUsed('Atticus Talak'), notUsed('Atticus Talak 7.9 F'), notUsed('LESCO Crosscheck Plus')]).toEqual([true, true, false]);
 });
+
+test('Gentrol Complete has the label\'s three rates and matches the roach visit; regular Gentrol is one fixed rate', () => {
+  const complete = usesOf('Gentrol Complete EC3');
+  expect(complete['German roaches']).toMatchObject({ basis: 'per_gallon', unit: 'fl oz', defaultRate: 2.6 });
+  expect(complete['German roaches'].steps.map(({ rate }) => rate)).toEqual([1.3, 2.6, 5.2]);
+  expect(complete['Pantry and carpet beetles'].steps.map(({ rate }) => rate)).toEqual([2.6, 5.2]);
+  const rows = JSON.stringify(require('../config/protocols.json')).match(/"product":"Gentrol Complete EC3"[^}]*"perGallon":\{"amount":[\d.]+/g);
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) expect(row).toMatch(/"amount":2\.6$/);
+  const regular = usesOf('Gentrol IGR')['German roaches'];
+  expect(regular.steps).toBeUndefined();
+  expect(regular).toMatchObject({ rateMin: 1, defaultRate: 1, rateMax: 1, unit: 'fl oz' });
+});

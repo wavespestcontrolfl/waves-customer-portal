@@ -74,6 +74,8 @@ const oil = inFourGallons(['Scale and mites'], [5.1, 7.6, 10], OIL);
 // Bora-Care is mixed by parts, so its share of the finished gallon.
 const boraCare = (names, water, note) => each(names, [null, null, round(1 / (water + 1))], { serviceLines: ['termite'], basis: 'per_gallon', unit: 'gal', rateText: `1 part to ${water} of water`, note });
 const gel = (name, spots) => ({ ...target(name, [null, null, 0.5], { serviceLines: ['pest'], basis: 'direct', unit: 'g a spot', rateText: spots }) });
+// EPA 89459-119, 2026-02-04, p.5: maintenance, clean-out and severe. Light pantry beetles start at the clean-out rate.
+const GENTROL_COMPLETE = { ...PER_GALLON, serviceLines: ['pest'], note: 'Indoors only. Wait 21 days before spraying it again. Add it to the tank last. Never bait where you sprayed it.' };
 const T_STORM = { ...HOME_LAWN, note: 'Wait 14 days before spraying it again, at most 4 times a year.' };
 
 module.exports = {
@@ -126,6 +128,14 @@ module.exports = {
     ...each(['Fire ants, whole yard'], [null, null, 0.0344], { serviceLines: ['lawn', 'pest'], basis: 'per_1000', unit: 'lb', rateText: '1.5 lb an acre', note: 'At most 6 lb an acre a year.' }),
   ],
   'Advion Cockroach Gel Bait': [gel('German roaches', '1 to 3 spots per 10 ft, 3 to 5 if heavy'), gel('American roaches', '1 to 3 spots per 10 ft, 3 to 5 if heavy')],
+  'Gentrol Complete EC3': [
+    ...each(['German roaches', 'Bed bugs', 'Crickets', 'Silverfish', 'Earwigs'], [1.3, 2.6, 5.2], GENTROL_COMPLETE),
+    ...each(['Ants'], [1.3, 2.6, 5.2], { ...GENTROL_COMPLETE, warn: 'Not for fire, Pharaoh or harvester ants.' }),
+    ...each(['Spiders'], [1.3, 2.6, 5.2], { ...GENTROL_COMPLETE, warn: 'Not for black widow or brown recluse spiders.' }),
+    ...each(['Pantry and carpet beetles'], [null, 2.6, 5.2], GENTROL_COMPLETE),
+  ],
+  // The regular one, 9% (EPA 2724-351): one rate whatever the infestation (owner 2026-12-26). Not in the catalog today.
+  'Gentrol IGR': each(['German roaches'], [null, null, 1], { ...PER_GALLON, serviceLines: ['pest'], note: '1 gallon covers 1,500 sq ft. Use the mix within 48 hours.' }),
   'Vendetta Plus': [
     { ...gel('German roaches, inside', '4 to 6 spots per 100 sq ft, 12 to 24 if heavy'), unit: 'g a spot', rateMin: 0.25, defaultRate: 0.25, steps: [{ label: 'Low', rate: 0.25 }, { label: 'High', rate: 0.5 }] },
     ...never(['American roaches'], ['pest'], 'Not for American roaches. Use another product.'),
