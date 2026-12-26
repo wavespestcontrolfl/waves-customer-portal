@@ -192,6 +192,7 @@ const INTERACTION_LABELS = {
   customer_home_spoke_with_them: 'Spoke with someone at the home',
   customer_home_no_answer: 'Home — no answer at the door',
   spoke: 'Spoke with someone at the home',
+  customer_home: 'Someone was home during the visit',
   customer_not_home: 'No one was home during the visit',
   no_customer_contact: 'No customer interaction recorded',
   gate_access_used: 'Used the recorded access instructions',

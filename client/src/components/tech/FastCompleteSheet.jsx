@@ -79,6 +79,7 @@ import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTauru
 import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
 import { useTalkRead, useTalkSheet } from './useTalkProducts';
+import { CustomerLine, TipAndBlogLines, useCustomerFromNote } from './TalkVisitLines';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -2330,7 +2331,8 @@ function ReportFlowForm({
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
+  const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk ? '' : diagnosticInspectionUi(service).initialCustomerHome));
+  const pickCustomer = useCustomerFromNote({ enabled: !!talk, note: form.note, initial: service?.initialCustomerHome, setForm, onChange: service?.driveway?.onCustomerHomeChange });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
@@ -2662,7 +2664,7 @@ function ReportFlowForm({
       onFullForm={onFullForm}
       isMobile={isMobile}
       onAddProduct={(product, method) => { const picked = talk?.pick(product); if (picked) products.applyFill(picked, {}); else addProduct(product, method); }}
-      productVoice={productVoice} talk={talk} onNoteBlur={talk ? onNoteBlur : undefined} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
+      productVoice={productVoice} talk={talk} pickCustomer={pickCustomer} onNoteBlur={talk ? onNoteBlur : undefined} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
@@ -2791,33 +2793,32 @@ function VisitStepProducts({
   );
 }
 
-function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locked, mic }) {
-  return (
-    <>
-      {tips && (
-        <TipSection
-          library={tips}
-          tipId={form.tipId}
-          customTip={form.customTip}
-          locked={locked}
-          quiet
-          onPick={tipBlog.pickTip}
-          onCustom={setCustomTip}
-          mic={mic}
-        />
-      )}
-      {(blog.available || form.blogPost) && (
-        <BlogPostSection
-          quiet
-          serviceId={mic?.serviceId}
-          search={blog.search}
-          value={form.blogPost}
-          locked={locked}
-          onChange={tipBlog.changeBlog}
-        />
-      )}
-    </>
-  );
+function VisitTipAndBlogSection({ lines = false, tips, blog, form, setCustomTip, tipBlog, locked, mic }) {
+  // `onPicked` closes the line once something is picked; taking the pick off leaves the list open.
+  const tip = tips && ((onPicked) => (
+    <TipSection
+      library={tips}
+      tipId={form.tipId}
+      customTip={form.customTip}
+      locked={locked}
+      quiet
+      onPick={(id) => { tipBlog.pickTip(id); if (id !== form.tipId) onPicked?.(); }}
+      onCustom={setCustomTip}
+      mic={mic}
+    />
+  ));
+  const post = (blog.available || form.blogPost) && ((onPicked) => (
+    <BlogPostSection
+      quiet
+      serviceId={mic?.serviceId}
+      search={blog.search}
+      value={form.blogPost}
+      locked={locked}
+      onChange={(next) => { tipBlog.changeBlog(next); if (next) onPicked?.(); }}
+    />
+  ));
+  if (lines) return <TipAndBlogLines library={tips} form={form} locked={locked} tip={tip} blog={post} />;
+  return <>{tip && tip()}{post && post()}</>;
 }
 
 // The visit step: talk, products, photos, activity, optional extras,
@@ -2826,7 +2827,7 @@ function VisitStep({
   asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
-  productVoice, talk = null, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
+  productVoice, talk = null, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded, outlineReuse,
   diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
@@ -2916,15 +2917,15 @@ function VisitStep({
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} quiet />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CustomerHomeSection
+          {talk ? <CustomerLine value={form.customerHome} locked={locked} onChange={pickCustomer} /> : <CustomerHomeSection
             title={diagUi.customerHomeTitle}
             includeAgentChoice={diagUi.active}
             value={form.customerHome}
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
-          />
+          />}
           <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>
-            <VisitTipAndBlogSection
+            <VisitTipAndBlogSection lines={!!talk}
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
               mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
             />

@@ -3,7 +3,7 @@
 // and lists what was said, sized for the home's linear feet. docs/design/decisions/2026-12-26-talk-first-pest-products.md
 import React from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
@@ -165,4 +165,60 @@ test.each([
   await open(makeRequest({ context, visit }), { ...props, service: { ...SERVICE, serviceType: visit.serviceType } });
   expect(await screen.findByRole('group', { name: 'Taurus SC' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
+});
+
+test('the customer line fills in from the note, a tap wins over it, and it is what is saved', async () => {
+  const request = makeRequest({ products: SPRAYS });
+  const box = await open(request);
+  const customer = () => within(line('Customer')).getAllByRole('button')[0];
+  expect(customer().textContent).toBe('CustomerNot said');
+  say(box, 'Sprayed Taurus and Crosscheck. Nobody home, gate was locked.');
+  await waitFor(() => expect(customer().textContent).toBe('CustomerNot home, partial access'));
+  fireEvent.click(customer());
+  fireEvent.click(screen.getByRole('button', { name: /^Not home — full access/ }));
+  expect(customer().textContent).toBe('CustomerNot home, full access');
+  say(box, 'Sprayed Taurus and Crosscheck. Customer was home, spoke with them.');
+  expect(customer().textContent).toBe('CustomerNot home, full access');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+  await screen.findByText('Report the customer will see');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+  await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
+  expect(request.calls.find((c) => c.path.endsWith('/complete')).body.customerInteraction).toBe('not_home_full_access');
+});
+
+test('nothing said about the customer holds nothing and saves no answer', async () => {
+  const request = makeRequest({ products: SPRAYS });
+  const box = await open(request);
+  say(box, 'Sprayed Taurus and Crosscheck around the home.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+  await screen.findByText('Report the customer will see');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+  await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
+  expect(request.calls.find((c) => c.path.endsWith('/complete')).body.customerInteraction || '').toBe('');
+});
+
+test('the tip and blog post are one line each, and picking closes the line', async () => {
+  const request = makeRequest();
+  const base = request.getMockImplementation();
+  request.mockImplementation(async (path, options) => {
+    if (path.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'bulbs', label: 'Warm porch bulbs', copy: 'Fewer bugs.' }] }], more: [] };
+    if (path.split('?')[0].endsWith('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Ghost ants after rain', url: 'https://www.wavespestcontrol.com/blog/x/' }] };
+    return base(path, options);
+  });
+  await open(request);
+  const tip = () => within(line('Tip')).getAllByRole('button')[0];
+  await waitFor(() => expect(line('Tip')).toBeTruthy());
+  expect(line('Blog post').textContent).toBe('Blog postNone');
+  expect(screen.queryByText('Fewer bugs.')).toBeNull();
+  if (tip().textContent === 'TipNone') {
+    fireEvent.click(tip());
+    fireEvent.click(await within(line('Tip')).findByRole('button', { name: /Warm porch bulbs/ }));
+  }
+  expect(tip().textContent).toBe('TipWarm porch bulbs');
+  expect(tip().getAttribute('aria-expanded')).toBe('false');
 });

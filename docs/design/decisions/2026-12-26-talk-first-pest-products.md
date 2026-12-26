@@ -13,3 +13,11 @@ Owner, 2026-12-26: the technician should only have to talk. Shown to the owner a
 - **Nothing is guessed.** Words that match no product are asked about under "Check".
 
 Gallons count as sprayed only when said or tapped, as before (2026-12-24).
+
+## The customer, tip and blog post are one line each
+
+Owner, 2026-12-26 ("yes, do this"). On these visits the four home and not-home buttons, the tip and the blog post are one line each; a tap opens the choices.
+
+- **Customer** fills in from the note ("nobody home, gate was locked" is "Not home, partial access"). What the technician picks wins over the note.
+- **Only what was said.** "Nobody home" with nothing about access is "Not home"; "customer was home" with nothing about speaking is "Home". Words that disagree fill in nothing.
+- **Not said** holds nothing, saves no answer and leaves the line off the customer's report. The sheet no longer starts on "Home, spoke with them" on these visits.

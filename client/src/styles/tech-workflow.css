@@ -1050,6 +1050,11 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-brief-warning { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--tech-warn-line); border-radius: var(--tech-card-radius); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 16px; font-weight: 600; line-height: 1.35; }
 .tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }
 .tech-product-lines { margin-top: 8px; }
+/* The talk-first pest sheet's customer, tip and blog post: the name on the left, the answer beside it (TalkVisitLines.jsx). */
+.ui-action.tech-visit-action.tech-visit-product-tile:has(> .tech-talk-line-label) { flex-flow: row nowrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 12px; font-size: 16px; }
+.tech-product-line:has(> .ui-action > .tech-talk-line-label) { margin-top: 8px; }
+.tech-talk-line-label { flex: none; font-weight: 400; color: var(--tech-muted); }
+.tech-talk-line-value { min-width: 0; font-weight: 600; text-align: right; }
 .tech-product-line { display: grid; gap: 8px; min-width: 0; }
 /* The line above already names the product. */
 .tech-product-line-editor .tech-product-editor { padding: 0; border: 0; background: none; box-shadow: none; }
