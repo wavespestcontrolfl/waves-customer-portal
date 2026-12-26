@@ -163,6 +163,30 @@ postgres('the report emails of one stop', () => {
     expect(sent().map((email) => [email.to, kindsIn(email)]).sort()).toEqual([[f.email, ['pest', 'mosquito']], [`tenant-${f.email}`, ['pest', 'mosquito']]].sort());
   }));
 
+  test('a service finished after the email went out does not wait for the last one', () => withStop(['pest', 'mosquito', 'shrub'], async (f) => {
+    await finish(f, 'pest', 61);
+    await run();
+    await finish(f, 'mosquito');
+    await run();
+    expect(sent().map(kindsIn)).toEqual([['pest'], ['mosquito']]);
+  }));
+
+  test('a stop past the run limit is claimed whole, and two runs at once never split it', () => withStop(['pest', 'mosquito', 'shrub'], async (f) => {
+    for (const [i, kind] of ['pest', 'mosquito', 'shrub'].entries()) await finish(f, kind, 3 - i);
+    const now = new Date(Date.now() + 1000);
+    await Promise.all([processDueServiceReportDeliveries({ now, limit: 1 }), processDueServiceReportDeliveries({ now, limit: 1 })]);
+    expect(sent().map(kindsIn)).toEqual([['pest', 'mosquito', 'shrub']]);
+  }));
+
+  test('the stop cannot be read: each service sends its own', () => withStop(['pest', 'mosquito'], async (f) => {
+    const spy = jest.spyOn(require('../models/db'), 'transaction').mockRejectedValueOnce(new Error('fixture'));
+    await finish(f, 'pest', 2);
+    await finish(f, 'mosquito', 1);
+    await run();
+    spy.mockRestore();
+    expect(sent().map(kindsIn)).toEqual([['pest'], ['mosquito']]);
+  }));
+
   test('a cancelled service is not waited for', () => withStop(['pest', 'mosquito'], async (f) => {
     await mockPg('scheduled_services').where({ id: f.visits.mosquito }).update({ status: 'cancelled' });
     await finish(f, 'pest');
@@ -214,11 +238,13 @@ postgres('the report emails of one stop', () => {
     expect(await statuses(f)).toEqual({ pest: 'sent', mosquito: 'sent' });
   }));
 
-  test.each([['the first report', 'pest'], ['another report', 'mosquito']])('stopped between the send and its bookkeeping: %s is never emailed twice', (_, lost) => withStop(['pest', 'mosquito'], async (f) => {
+  test.each([['the first report', 'pest', false], ['another report', 'mosquito', false], ['another report, gate off since,', 'mosquito', true]])('stopped between the send and its bookkeeping: %s is never emailed twice', (_, lost, off) => withStop(['pest', 'mosquito'], async (f) => {
     await finish(f, 'pest', 2);
     await finish(f, 'mosquito', 1);
     await run();
     await mockPg('service_report_deliveries').where({ service_record_id: f.records[lost] }).update({ status: 'queued', next_attempt_at: minutesAgo(1) });
+    // Also once the gate is off again.
+    if (off) delete process.env[GATE];
     await run();
     expect(sent()).toHaveLength(1);
     expect(await statuses(f)).toEqual({ pest: 'sent', mosquito: 'sent' });

@@ -25,44 +25,61 @@ const WAIT_MS = 60 * 60 * 1000;
 const MAX_FILES_LENGTH = 20 * 1024 * 1024;
 const SCAN_LIMIT = 200;
 
-/** `hold`: the delivery ids that wait. `stopOf`: service record id -> the stop its email may be shared with. */
-const emptyPlan = () => ({ hold: [], stopOf: new Map() });
+const deliveries = (conn) => conn('service_report_deliveries as d').join('service_records as r', 'r.id', 'd.service_record_id')
+  .where({ 'd.channel': 'email' })
+  .select('d.id', 'd.service_record_id', 'd.status', 'd.attempts', 'd.created_at', 'd.next_attempt_at', 'r.scheduled_service_id');
 
-function planStop(plan, { own, others }, queued, now) {
-  const visits = new Set([own.id, ...others.map(({ id }) => id)]);
-  const mates = queued.filter((row) => visits.has(row.scheduled_service_id));
-  const due = mates.filter((row) => row.next_attempt_at <= now);
+async function planStop(plan, { own, others }, now, conn) {
+  const mates = await deliveries(conn).whereIn('r.scheduled_service_id', [own.id, ...others.map(({ id }) => id)]);
+  const queued = mates.filter(({ status }) => status === 'queued');
+  const due = queued.filter((row) => row.next_attempt_at <= now);
   // A mate not due on its first try is held for its own reason (lawn advice still being checked): it is worth the wait.
   const open = others.some(({ status }) => !JOIN_INELIGIBLE_STATUSES.includes(status))
-    || mates.some((row) => row.next_attempt_at > now && row.attempts === 0);
-  if (open && now - Math.min(...due.map((row) => row.created_at)) < WAIT_MS) plan.hold.push(...due.map(({ id }) => id));
-  for (const row of due) plan.stopOf.set(row.service_record_id, own.id);
+    || queued.some((row) => row.next_attempt_at > now && row.attempts === 0);
+  // Counted from the stop's first report, sent or not: a report finished later never starts a new hour.
+  if (open && now - Math.min(...mates.map((row) => row.created_at)) < WAIT_MS) plan.hold.push(...due.map(({ id }) => id));
+  const stop = { due: due.map(({ id }) => id) };
+  for (const row of due) plan.stopOf.set(row.service_record_id, stop);
 }
 
-/** What this run of the queue does with each stop. Never throws: a plan that cannot be made is every email on its own. */
+/** `hold`: the delivery ids that wait. `stopOf`: service record id -> its stop, { due: the delivery ids to send together }. */
 async function planStops(now, conn) {
-  if (!oneReportEmailPerStopLive()) return emptyPlan();
+  const plan = { hold: [], stopOf: new Map() };
+  const queued = await deliveries(conn).where({ 'd.status': 'queued' }).where('d.next_attempt_at', '<=', now)
+    .orderBy(['d.next_attempt_at', 'd.created_at']).limit(SCAN_LIMIT);
+  for (const row of queued) {
+    if (plan.stopOf.has(row.service_record_id)) continue;
+    const stop = await stopVisits(row.scheduled_service_id, conn);
+    if (stop.others.length) await planStop(plan, stop, now, conn);
+  }
+  return plan;
+}
+
+/**
+ * The deliveries this run sends, in groups: a stop's together (first finished first), every other one alone. A stop is
+ * claimed whole, past the run's limit if need be, one run at a time. `claim(conn, { hold, only })` is the queue's own.
+ * When that cannot be done nothing was claimed, and every email goes on its own.
+ */
+async function claimStops(now, conn, claim) {
+  if (!oneReportEmailPerStopLive()) return (await claim(conn)).map((delivery) => [delivery]);
   try {
-    const plan = emptyPlan();
-    const queued = await conn('service_report_deliveries as d').join('service_records as r', 'r.id', 'd.service_record_id')
-      .where({ 'd.status': 'queued', 'd.channel': 'email' }).orderBy(['d.next_attempt_at', 'd.created_at']).limit(SCAN_LIMIT)
-      .select('d.id', 'd.service_record_id', 'd.attempts', 'd.created_at', 'd.next_attempt_at', 'r.scheduled_service_id');
-    for (const row of queued.filter(({ next_attempt_at: at }) => at <= now)) {
-      if (plan.stopOf.has(row.service_record_id)) continue;
-      const stop = await stopVisits(row.scheduled_service_id, conn);
-      if (stop.others.length) planStop(plan, stop, queued, now);
-    }
-    return plan;
+    return await conn.transaction(async (trx) => {
+      await trx.raw("SELECT pg_advisory_xact_lock(hashtext('service_report_stop_claim'))");
+      const plan = await planStops(now, trx);
+      const claimed = await claim(trx, { hold: plan.hold });
+      const have = new Set(claimed.map(({ id }) => id));
+      const rest = [...new Set(claimed.flatMap((row) => plan.stopOf.get(row.service_record_id)?.due || []))].filter((id) => !have.has(id));
+      return byStop(rest.length ? [...claimed, ...await claim(trx, { only: rest })] : claimed, plan);
+    });
   } catch (err) {
     logger.warn(`[stop-email] each report sends its own email: ${err.message}`);
-    return emptyPlan();
+    return (await claim(conn)).map((delivery) => [delivery]);
   }
 }
 
-/** The claimed deliveries, a stop's together (first finished first) and every other one alone. */
-function byStop(deliveries, { stopOf }) {
+function byStop(claimed, { stopOf }) {
   const groups = new Map();
-  for (const delivery of [...deliveries].sort((a, b) => a.created_at - b.created_at)) {
+  for (const delivery of [...claimed].sort((a, b) => a.created_at - b.created_at)) {
     const key = stopOf.get(delivery.service_record_id) || delivery.id;
     groups.set(key, [...(groups.get(key) || []), delivery]);
   }
@@ -192,15 +209,20 @@ function sendAll(asked) {
   return new Map([...addresses].map(([to, asks]) => [to, sendToAddress(asks)]));
 }
 
-/** Runs each delivery's own send, with their emails joined. `processOne(delivery, meet)` is the queue's own worker. */
-async function sendStop(deliveries, processOne) {
-  const rendered = meeting(deliveries);
-  const ready = meeting(deliveries);
+/**
+ * Runs each delivery's own send, with their emails joined. `processOne(delivery, meet)` is the queue's own worker.
+ * A first try on its own is the plain send. A retry on its own still looks for a shared email that already carried it,
+ * whatever the gate says now.
+ */
+async function sendStop(group, processOne) {
+  if (group.length === 1 && group[0].attempts <= 1) return [await processOne(group[0])];
+  const rendered = meeting(group);
+  const ready = meeting(group);
   const asked = [];
   let sends;
-  return Promise.all(deliveries.map(async (delivery) => {
+  return Promise.all(group.map(async (delivery) => {
     const sendTemplate = async (args, { agreement }) => {
-      const ask = { args: { ...args, payload: { ...args.payload, record_id: delivery.service_record_id } }, agreement, place: deliveries.indexOf(delivery) };
+      const ask = { args: { ...args, payload: { ...args.payload, record_id: delivery.service_record_id } }, agreement, place: group.indexOf(delivery) };
       asked.push(ask);
       await ready(delivery);
       sends = sends || sendAll(asked);
@@ -215,4 +237,4 @@ async function sendStop(deliveries, processOne) {
   }));
 }
 
-module.exports = { planStops, byStop, sendStop };
+module.exports = { claimStops, sendStop };

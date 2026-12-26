@@ -3,7 +3,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { sendServiceReportV1Email } = require('./email-delivery');
 const { alertServiceReportDeliveryFailed } = require('./failure-alerts');
-const { planStops, byStop, sendStop } = require('./stop-email');
+const { claimStops, sendStop } = require('./stop-email');
 
 const CLAIM_LIMIT = 10;
 const STALE_CLAIM_MS = 30 * 60 * 1000;
@@ -135,7 +135,7 @@ async function recoverStaleServiceReportDeliveryClaims(now = new Date(), knex = 
   }
 }
 
-async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db, hold = []) {
+async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db, { hold = [], only = null } = {}) {
   try {
     const result = await knex.raw(`
       WITH due AS (
@@ -144,6 +144,7 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
         WHERE status = 'queued'
           AND next_attempt_at <= ?
           AND NOT (id = ANY(?::uuid[]))
+          AND (?::uuid[] IS NULL OR id = ANY(?::uuid[]))
         ORDER BY next_attempt_at ASC, created_at ASC
         FOR UPDATE SKIP LOCKED
         LIMIT ?
@@ -157,7 +158,7 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
       FROM due
       WHERE d.id = due.id
       RETURNING d.*
-    `, [now, hold, limit, now, now, now]);
+    `, [now, hold, only, only, only ? only.length : limit, now, now, now]);
     return result.rows || [];
   } catch (err) {
     if (isMissingQueueError(err)) return [];
@@ -522,15 +523,10 @@ async function processDueServiceReportDeliveries({ now = new Date(), limit = CLA
   const recovered = await recoverStaleServiceReportDeliveryClaims(now, knex);
   summary.recovered = recovered.recovered || 0;
 
-  const plan = await planStops(now, knex);
-  const deliveries = await claimDueServiceReportDeliveries(now, limit, knex, plan.hold);
-  summary.claimed = deliveries.length;
+  const groups = await claimStops(now, knex, (conn, which) => claimDueServiceReportDeliveries(now, limit, conn, which));
+  summary.claimed = groups.flat().length;
   const results = [];
-  for (const group of byStop(deliveries, plan)) {
-    results.push(...(plan.stopOf.has(group[0].service_record_id)
-      ? await sendStop(group, (delivery, meet) => processServiceReportDelivery(delivery, knex, meet))
-      : [await processServiceReportDelivery(group[0], knex)]));
-  }
+  for (const group of groups) results.push(...await sendStop(group, (delivery, meet) => processServiceReportDelivery(delivery, knex, meet)));
   for (const result of results) {
     if (result.status === 'sent') summary.sent += 1;
     else if (result.status === 'skipped') summary.skipped += 1;
