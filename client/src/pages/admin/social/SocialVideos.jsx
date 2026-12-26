@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import BoxWithTools from "../../../components/admin/BoxWithTools";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import DictationButton from "../../../components/tech/DictationButton";
-import { ActionFeedback, Button, Card, Textarea } from "../../../components/ui";
+import { ActionFeedback, Button, Card, Textarea, useConfirmDialog } from "../../../components/ui";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../lib/adminFetch";
 import { platformLabel } from "./labels";
@@ -45,6 +45,7 @@ function useSocialVideos() {
 // One press at a time on a card. The list is read again after it, also when it failed: another person may have been first.
 function usePress(video, load) {
   const [state, setState] = useState({ busy: "", error: "" });
+  const [confirm, confirmDialog] = useConfirmDialog();
   const press = async (action, body) => {
     setState({ busy: action, error: "" });
     let error = "";
@@ -59,7 +60,17 @@ function usePress(video, load) {
   const button = (action, label, props = {}, body) => (
     <Button {...props} loading={state.busy === action} disabled={Boolean(state.busy) || props.disabled} onClick={() => press(action, body)}>{label}</Button>
   );
-  return { button, error: state.error };
+  const askReject = async () => {
+    const question = video.status === "posting" ? "It will not be posted anywhere else." : "It will not be posted.";
+    if (await confirm(question, { title: "Reject this video?", confirmLabel: "Reject" })) await press("reject");
+  };
+  const reject = (
+    <>
+      <Button variant="ghost" loading={state.busy === "reject"} disabled={Boolean(state.busy)} onClick={askReject}>Reject</Button>
+      {confirmDialog}
+    </>
+  );
+  return { button, reject, error: state.error };
 }
 
 function PickSites({ platforms, picked, onChange }) {
@@ -78,7 +89,7 @@ function PickSites({ platforms, picked, onChange }) {
 function ReadyVideo({ video, platforms, load }) {
   const [caption, setCaption] = useState(video.caption || "");
   const [left, setLeft] = useState([]);
-  const { button, error } = usePress(video, load);
+  const { button, reject, error } = usePress(video, load);
   const picked = platforms.filter((site) => !left.includes(site));
   return (
     <>
@@ -95,7 +106,7 @@ function ReadyVideo({ video, platforms, load }) {
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         <div className="flex gap-2">
           {button("post", "Post", { variant: "primary", disabled: !picked.length || !caption.trim() }, { platforms: picked, caption })}
-          {button("reject", "Reject", { variant: "ghost" })}
+          {reject}
         </div>
       </div>
     </>
@@ -120,7 +131,7 @@ function stateOf(video) {
 }
 
 function WaitingVideo({ video, load }) {
-  const { button, error } = usePress(video, load);
+  const { button, reject, error } = usePress(video, load);
   const { doing, wrong = [], action } = stateOf(video);
   return (
     <>
@@ -132,7 +143,7 @@ function WaitingVideo({ video, load }) {
         {!doing && (
           <div className="flex gap-2">
             {action && button(action[0], action[1], { variant: "primary" }, action[2])}
-            {button("reject", "Reject", { variant: "ghost" })}
+            {reject}
           </div>
         )}
       </div>

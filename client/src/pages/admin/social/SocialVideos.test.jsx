@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SocialVideos from "./SocialVideos";
 
@@ -77,6 +77,17 @@ it("offers only Reject for something said, and warns before posting twice", asyn
   cleanup();
   show({ status: "posting", posts: [{ platform: "instagram", status: "unsure" }] });
   expect(await screen.findByText("May already be on Instagram. Look there before Retry.")).toBeInTheDocument();
+});
+
+it.each([["ready"], ["held"]])("asks before rejecting a %s video, and keeps it on Cancel", async (status) => {
+  show({ status });
+  await press("Reject");
+  fireEvent.click(await button("Cancel"));
+  expect(sent()).toEqual([]);
+  await press("Reject");
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
+  await waitFor(() => expect(sent()).toEqual([["reject", {}]]));
 });
 
 it("offers nothing to press while a video is posting", async () => {
