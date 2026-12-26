@@ -58,6 +58,7 @@ import { AdminPortalShellContext } from "./tech/fieldPortal";
 import useStaffSession from "../hooks/useStaffSession";
 import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
 import { usesOfficeMessages } from "../hooks/useStaffRole";
+import { isGlassesBridgeAvailable } from "../native/wavesAdminGlasses";
 
 
 // Alert red (owner ruling 2026-09-07, DECISIONS.md): an unread inbound text is
@@ -224,8 +225,8 @@ function MobilePageTitle({ title }) {
   </>;
 }
 
-// A technician's Office button. Extra to the page, so a part that cannot load leaves the page as it is.
-const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
+// A technician's Office button and the spoken commands. Extra to the page, so a part that cannot load leaves the page as it is.
+const FieldCommands = lazyPanel(() => import("./tech/FieldCommands").catch(() => ({ default: () => null })));
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
 const MyWorkId = lazyPanel(() => import("../pages/admin/staff/WorkIdDialog"), { dialog: "Work ID" });
@@ -267,17 +268,18 @@ function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadCo
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <OfficeButtonSlot user={user} pathname={location.pathname} />
+      <FieldCommandsSlot user={user} pathname={location.pathname} />
       <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
 }
 
-// Today has its own (TechFieldShell), which knows the open stop.
-function OfficeButtonSlot({ user, pathname }) {
-  if (user?.role !== "technician" || pathname.toLowerCase().startsWith("/admin/today")) return null;
-  return <Suspense fallback={null}><MessageOffice pathname={pathname} /></Suspense>;
+// Today has its own (TechFieldShell). Only the iPhone app hears commands, so an admin has nothing here anywhere else.
+function FieldCommandsSlot({ user, pathname }) {
+  if (!user || pathname.toLowerCase().startsWith("/admin/today")) return null;
+  if (user.role !== "technician" && !isGlassesBridgeAvailable()) return null;
+  return <Suspense fallback={null}><FieldCommands user={user} pathname={pathname} /></Suspense>;
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {

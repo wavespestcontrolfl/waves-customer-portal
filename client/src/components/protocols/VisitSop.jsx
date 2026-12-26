@@ -51,7 +51,7 @@ function StepReport({ sop, visitId }) {
   </form>;
 }
 
-function VisitSopSheet({ visit, onClose }) {
+export function VisitSopSheet({ visit, onClose }) {
   const [detail, setDetail] = useState({});
   const [attempt, setAttempt] = useState(0);
   const { saving, message, download } = useSopDownload();
