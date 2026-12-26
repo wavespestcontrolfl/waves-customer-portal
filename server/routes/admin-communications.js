@@ -2795,7 +2795,10 @@ router.get('/agent-draft', async (req, res, next) => {
         'ad.suggested_message',
         'ad.reasoning_summary',
         'ad.input_snapshot',
-        'ad.created_at'
+        'ad.created_at',
+        'ad.customer_id',
+        'ad.sms_log_id',
+        's.from_phone as inbound_from_phone'
       )
       .orderBy('ad.created_at', 'desc')
       .limit(1);

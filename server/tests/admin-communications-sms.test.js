@@ -114,6 +114,7 @@ jest.mock('../services/sms-suggest-mode', () => ({
   reopenScheduledSuggestions: jest.fn(async () => 0),
   ignoreParkedSuggestions: jest.fn(async () => 0),
   sweepStaleSuggestionsAfterReply: jest.fn(async () => undefined),
+  threadHasLiveAnswer: jest.fn(async () => null),
   lockSuggestThread: jest.fn(async () => {}),
   suggestionAnchorIsStale: jest.fn(async () => false),
   supersedeStaleDecision: jest.fn(async () => true),
@@ -4230,6 +4231,20 @@ describe('GET /agent-draft — surfaces intended_actions from the published snap
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.draft.intendedActions).toEqual([{ type: 'send_payment_link', note: 'customer asked to pay now' }]);
+    });
+  });
+
+  test.each(['human_answered', 'reply_in_flight', 'newer_inbound'])('a card whose thread moved on (%s) is not offered', async (reason) => {
+    const suggest = require('../services/sms-suggest-mode');
+    suggest.threadHasLiveAnswer.mockResolvedValueOnce(reason);
+    mockAgentDraft(agentDraftRow({ workflow: 'customer_sms_triage', customer_id: 'cust-A', sms_log_id: 'in-1', inbound_from_phone: '+19415550123' }));
+    await withServer(async (baseUrl) => {
+      const res = await get(baseUrl);
+      expect(res.status).toBe(200);
+      expect((await res.json()).draft).toBeNull();
+    });
+    expect(suggest.threadHasLiveAnswer).toHaveBeenLastCalledWith(expect.anything(), {
+      threadLast10: '9415550123', customerId: 'cust-A', inboundSmsLogId: 'in-1',
     });
   });
 
