@@ -582,7 +582,7 @@ function LawnAssessmentCompletionBlock({
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
-  const gaugeInSlots = compact && showQuickSlots && !hasResult;
+  const gaugeInSlots = compact && !hasResult;
   const gaugeInput = (
     <Input
       type="number"
