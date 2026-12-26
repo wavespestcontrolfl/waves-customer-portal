@@ -31216,7 +31216,7 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
-  bundle = require('../services/termite-station-setup').withSetupPreview(bundle, estimate?.estimate_data);
+  bundle = require('../services/termite-station-setup').withSetupPreview(bundle, estimate.estimate_data);
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
   // The per-service one-time pest rule freezes the same way: on a legacy estimate a revision may have added a pest service under the
