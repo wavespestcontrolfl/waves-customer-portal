@@ -30,7 +30,7 @@ function heatLevel(hi) {
 
 const HEAT_TEXT = {
   high: (hi, at) => `Heat index ${hi}°F at ${at}. Drink water every 15 minutes. Rest in the shade.`,
-  extreme: (hi, at) => `Heat index ${hi}°F at ${at} — extreme heat. Drink water every 15 minutes. Rest in the shade often. Watch each other for heat illness.`,
+  extreme: (hi, at) => `Heat index ${hi}°F at ${at}, extreme heat. Drink water every 15 minutes. Rest in the shade often. Watch each other for heat illness.`,
 };
 
 /**

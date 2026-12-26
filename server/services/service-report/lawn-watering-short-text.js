@@ -381,4 +381,62 @@ function humanWateringText(instruction, opts = {}) {
   return null;
 }
 
-module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, KEEP_OFF_LINES };
+// ── Weed-only visit text (GATE_LAWN_WEED_ONLY_TEXT, owner 2026-12-26) ──
+// Celsius, SedgeHammer and Blindside, alone or together (a surfactant beside them changes nothing). Every one of
+// their labels keeps people off until the spray has dried, so the keep-off line is ALWAYS in this text. Times come
+// from the frozen instruction, the same place the report reads them.
+const SEDGE_PRODUCT = /^sedge\s*hammer\b/i;
+const WEED_PRODUCT = /^(?:celsius|blindside)\b/i;
+const ADJUSTED_REENTRY_LINE = 'Check your report for when people and pets can go back on the lawn.';
+
+// 'sedge' | 'weeds' | 'weeds and sedge', or null when the visit used anything else.
+function weedOnlyTreated(products) {
+  const names = (Array.isArray(products) ? products : [])
+    .filter((p) => !(p && p.mode === 'none' && /\bsurfactant\b/i.test(p.name || '')))
+    .map((p) => String((p && p.name) || '').trim());
+  const sedge = names.some((name) => SEDGE_PRODUCT.test(name));
+  const weeds = names.some((name) => WEED_PRODUCT.test(name));
+  if (!names.every((name) => SEDGE_PRODUCT.test(name) || WEED_PRODUCT.test(name))) return null;
+  return [weeds && 'weeds', sedge && 'sedge'].filter(Boolean).join(' and ') || null;
+}
+
+// The watering and mowing sentences, or null for a shape these products do not make.
+function weedOnlySteps(instruction) {
+  const until = instruction.holdUntil && label(instruction.holdUntilLabel);
+  if (!until) return null;
+  const mowUntil = label(instruction.mowHold && instruction.mowHold.untilLabel);
+  const hold = `No watering until ${until}${mowUntil ? `, no mowing until ${mowUntil}` : ''}.`;
+  if (instruction.state === 'hold') return hold;
+  const by = label(instruction.waterInByLabel);
+  const amount = formatInches(instruction.waterInInches);
+  if (instruction.state !== 'hold_then_water_in' || instruction.longWindow !== true || !by || !amount) return null;
+  return `${hold} Then get about ${amount} of water by ${by}. ${COUNTS}`;
+}
+
+/**
+ * @param {object} instruction  frozen buildWateringInstruction result
+ * @param {{techFirstName?: string|null, reentryRule?: string|null, reentryAdjusted?: boolean, petProfile?: object|null}} [opts]
+ * @returns {{ body: string, steps: string }|null}  `steps` is the body without its greeting, for a template that
+ *   has its own lead. null = not a weed-only visit. The keep-off line is never trimmed: only the greeting and the
+ *   pets' names shorten, and only when that saves a segment.
+ */
+function weedOnlyText(instruction, opts = {}) {
+  const treated = weedOnlyTreated(instruction && instruction.products);
+  const steps = treated && weedOnlySteps(instruction);
+  if (!steps) return null;
+  const tech = cleanTechFirstName(opts.techFirstName);
+  const keepOff = lawnKeepOffLines(opts.reentryRule || 'dry', opts.petProfile);
+  const lines = opts.reentryAdjusted ? [ADJUSTED_REENTRY_LINE] : [keepOff.primary, keepOff.countFallback, keepOff.generic];
+  const did = `${tech ? 'I' : 'We'} treated ${treated}${treated === 'weeds' && instruction.state === 'hold' ? ' in your lawn' : ''} today.`;
+  const leads = tech ? [`Hey, it's ${tech} with Waves.`, `${tech} at Waves:`] : ["Hey, it's Waves.", 'Waves:'];
+  const options = lines.flatMap((line) => leads.map((lead) => {
+    const rest = ascii(`${did} ${line} ${steps}`);
+    const body = `${lead} ${rest}`;
+    return { body, steps: rest, segments: countSegments(body).segmentCount };
+  }));
+  const fewest = Math.min(...options.map((option) => option.segments));
+  const { body, steps: rest } = options.find((option) => option.segments === fewest);
+  return { body, steps: rest };
+}
+
+module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText, KEEP_OFF_LINES };

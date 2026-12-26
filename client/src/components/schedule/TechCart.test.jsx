@@ -94,12 +94,12 @@ describe('the technician cart', () => {
     expect(await screen.findByText('Ordered')).toBeTruthy();
   });
 
-  it('Add on the schedule fills the cart, then minus and plus change the same line', async () => {
+  it('Order on the schedule fills the cart, then minus and plus change the same line', async () => {
     tech([]);
     const item = { productId: 'a', name: 'Synthetic spray', note: 'Low', share: 0.2, order: { cart: true, orderSize: size, onList: null, request: null } };
     answers.post = { restockRequest: { id: 'r-a', status: 'open', unit: 'oz', requestedQuantity: 10, createdAt: '2026-12-23T10:00:05Z' }, request: { id: 'r-a', status: 'open', source: 'tech_cart', unit: 'oz', requested_quantity: '20', updated_at: '2026-12-23T10:00:09Z' } };
     mount(false, <StockOrderRow readiness={{ issues: [], stock: [item], ordersReadAt: '2026-12-23T10:00:00Z' }} onOpen={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic spray' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Order Synthetic spray' }));
     expect(await screen.findByText('In the cart, 10 oz')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'One more Synthetic spray' }));
     await screen.findByLabelText('2 on the order list');

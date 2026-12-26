@@ -73,7 +73,7 @@ const cardFor = (url) => {
         ...(governedOn ? { governed: { sold: "Fixture bed treatment", rate: "0.5 oz per 1,000 sq ft", area: "500 sq ft", limit: "2 per year" } } : {}) },
       ...STEP_IDS.map((id) => optionCard(id, `Fixture ${id}`, { bermudaStep: true })),
       // A product with its own dose turns the cards into one-line rows.
-      ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0,
+      ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0, order: { quantity: 1, unit: "oz", packSize: "1.25 oz" },
         labelFacts: ["Wind up to 10 mph", "EPA 1-2"], yearUse: { text: "1 of 2 used this year", alert: null, details: ["At least 28 days between treatments"] },
         lawnDose: { dry: false, sqft: null, waterGal: null, rate: { ratePer1000: 0.028, unit: "oz", galPer1000: 2 }, reason: "Weeds", required: [], notes: [], skip: null } })] : []),
     ],
@@ -145,7 +145,8 @@ describe("a lawn stop's one screen", () => {
     expect(screen.getByRole("heading", { name: "Fixture account" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Service sections" })).toBeNull();
     expect(screen.getByLabelText("Use Fixture optional")).toBeInTheDocument();
-    expect(await screen.findByText("September visit")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument(); // the steps are one tap away
+    expect(screen.queryByText("September visit")).toBeNull();
     expect(await screen.findByText("1.25 of 4 lb per 1,000")).toBeInTheDocument();
     expect(asked("/treatment-plans/")).toHaveLength(1);
     cleanup();
@@ -164,12 +165,13 @@ describe("a lawn stop's one screen", () => {
     dosed = true;
     await mount();
     const name = await screen.findByRole("button", { name: "Certainty" });
-    expect(name.closest("[data-line]")).toHaveTextContent("Out");
+    // Out or low, the row itself has Order (owner 2026-12-26).
+    expect(within(screen.getByText("Out of stock")).getByRole("button", { name: "Order" })).toBeInTheDocument();
     expect(screen.queryByText("Wear gloves.")).toBeNull();
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
     expect(sheet.getByText("Wear gloves.")).toBeInTheDocument();
-    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Label: Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
+    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
     expect(sheet.getByRole("button", { name: "Label" })).toBeInTheDocument();
     fireEvent.click(sheet.getByLabelText("Use Certainty Turf Herbicide"));
     await waitFor(() => expect(lastCardIds()).toEqual(["cert"]));
@@ -307,13 +309,13 @@ describe("Use ticks on the one screen", () => {
   it("while a tick is re-read the protocol shows nothing from the old card", async () => {
     protocolOn = true;
     await mount();
-    expect(await screen.findByText("September visit")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument();
     hold = deferred();
     fireEvent.click(await screen.findByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    expect(screen.queryByText("September visit")).toBeNull();
+    expect(screen.queryByRole("button", { name: "SOP" })).toBeNull();
     await act(async () => { hold.release(); });
-    expect(await screen.findByText("September visit")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "SOP" })).toBeInTheDocument();
   });
 
   it("while a tick is re-read a governed add-on row shows no rate from the old card", async () => {
@@ -413,15 +415,15 @@ describe("Use ticks on the one screen", () => {
     await mount();
     await screen.findByLabelText("Use Fixture optional");
     fireEvent.click(document.getElementById("job-card-product-opt"));
-    fireEvent.click(await screen.findByRole("button", { name: "Add to order list" }));
-    expect(screen.getByRole("button", { name: "Tap again to add" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Order" }));
+    expect(screen.getByRole("button", { name: "Tap again" })).toBeInTheDocument();
     hold = deferred();
     fireEvent.click(screen.getByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    expect(screen.queryByRole("button", { name: /Add to order list|Tap again to add/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Order$|Tap again/ })).toBeNull();
     await act(async () => { hold.release(); });
-    expect(await screen.findByRole("button", { name: "Add to order list" })).not.toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Tap again to add" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Order" })).not.toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Tap again" })).toBeNull();
   });
 
   it("a tick clears the Tank search's product and result, and the next search reads the same ticks", async () => {

@@ -50,17 +50,18 @@ describe('dispatch readiness', () => {
     expect(button.querySelector('svg').getAttribute('class')).toContain('cloud-rain');
   });
 
-  it('scrolls the names when several products share a caution, and keeps one name still', () => {
-    const several = { kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG, Blindside Herbicide', heading: 'Wind caution', names: ['Celsius WG', 'Blindside Herbicide'] };
-    const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [several, { status: 'hold', label: 'No lawn size on file' }] }} onOpen={() => {}} />);
-    const button = screen.getByRole('button', { name: `No lawn size on file · ${several.label}. Open Job Card` });
-    const names = screen.getByTestId('caution-names');
-    expect(names.textContent).toBe('Celsius WGBlindside Herbicide'.repeat(2));
-    expect(button.textContent).toBe(`No lawn size on fileWind caution ·${names.textContent}`);
-    rerender(<DispatchReadinessStrip readiness={{ issues: [several] }} onOpen={() => {}} compact />);
-    expect(screen.getByRole('button').textContent).toBe(several.label);
-    rerender(<DispatchReadinessStrip readiness={{ issues: [{ kind: 'weather', status: 'caution', label: 'Wind caution · Blindside Herbicide' }] }} onOpen={() => {}} />);
-    expect(screen.queryByTestId('caution-names')).toBeNull();
+  it('scrolls every product with a caution, words they share still and differing words beside each name', () => {
+    const issue = (own) => ({ kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG, Blindside Herbicide', product: 'Celsius WG', words: 'Over 10.',
+      several: [{ product: 'Celsius WG', words: 'Over 10.' }, { product: 'Blindside Herbicide', words: own }] });
+    const open = vi.fn();
+    const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} />);
+    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGBlindside'.repeat(2));
+    fireEvent.click(screen.getByRole('button', { name: /Celsius WG.*Blindside.*Over 10\./ }));
+    expect(open).toHaveBeenCalledOnce();
+    rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 15.')] }} onOpen={open} />);
+    expect(screen.getByTestId('caution-products').textContent).toBe('Celsius WGOver 10.BlindsideOver 15.'.repeat(2));
+    rerender(<DispatchReadinessStrip readiness={{ issues: [issue('Over 10.')] }} onOpen={open} compact />);
+    expect(screen.queryByTestId('caution-products')).toBeNull();
   });
 
   // Low is a reminder to order (owner 2026-12-21), not something to check before the visit.

@@ -11969,3 +11969,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar blog publishing (`GATE_IB_BLOG_PUBLISH`, owner 2026-12-24): no public route changes.** `POST /api/admin/content/blog/:id/publish-astro` and `/merge-astro` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar social posts (`GATE_IB_SOCIAL_POST`, owner 2026-12-24): no public route changes.** `POST /api/admin/social-media/publish` keeps its guards, body, response and status codes; the Intelligence Bar calls the same function in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Weed-only lawn visit text (`GATE_LAWN_WEED_ONLY_TEXT`, owner 2026-12-26): no public route changes.** The gate changes the words of the lawn watering text sent when a visit is completed; the report page, its payload and every token route keep their responses and status codes. The new gate is read only by `lawn-watering-sms.js`.

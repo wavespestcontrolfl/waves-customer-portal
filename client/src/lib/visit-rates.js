@@ -1,0 +1,85 @@
+// client/src/lib/visit-rates.js
+//
+// How strong this visit mixed each product: the Low, Medium or High a technician slid to on the visit's mix sheets, or the one the sheet
+// opened at. The finish screen records that strength (owner 2026-12-26). Kept on the phone for two days, so a reload between the mixing
+// and the finish does not lose it; it holds ids and rates only, and signing out clears it (adminAuth.js).
+import { VISIT_RATES_KEY } from './visit-rates-key';
+
+const KEEP_MS = 48 * 60 * 60 * 1000;
+let memory = {};
+let unsaved = false; // the phone would not store the last change, so this page's own copy is the newer one
+
+function readAll() {
+  if (unsaved) return memory;
+  try { memory = JSON.parse(localStorage.getItem(VISIT_RATES_KEY) || '{}') || {}; } catch { /* storage unavailable: this page's own copy */ }
+  return memory;
+}
+function writeAll(all) {
+  memory = Object.fromEntries(Object.entries(all).filter(([, { at }]) => Date.now() - at < KEEP_MS));
+  try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); unsaved = false; } catch { unsaved = true; }
+}
+
+const unitKey = (unit) => String(unit || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/^lbs$/, 'lb');
+const idKey = (id) => String(id).toLowerCase();
+const isRate = (rate) => Number(rate?.amount) > 0 && Boolean(rate.unit);
+
+/**
+ * Keeps `rates`, `{ [productId]: { label, amount, unit, per: 'gallon' | '1000', carrier } }`, for the visit. A rate that was only shown
+ * (`moved` false) never stands over one already kept: the visit's own sheet comes before a look in the calculator.
+ */
+export function keepVisitRates(visitId, rates, moved) {
+  const found = Object.entries(rates || {}).filter(([, rate]) => isRate(rate));
+  if (!visitId || !found.length) return;
+  const all = readAll();
+  const had = all[visitId]?.rates || {};
+  const fresh = found.filter(([id]) => moved || !had[idKey(id)]);
+  if (!fresh.length) return;
+  writeAll({ ...all, [visitId]: { at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
+}
+
+/** The rate kept for one product of the visit, or null. */
+export function visitRate(visitId, productId) {
+  const kept = visitId && productId ? readAll()[visitId] : null;
+  const rate = kept && Date.now() - kept.at < KEEP_MS ? kept.rates?.[idKey(productId)] : null;
+  return isRate(rate) ? rate : null;
+}
+
+const DRY = { g: 1, oz: 28.3495, lb: 453.592 };
+const WET = { ml: 1, tsp: 4.92892, fl_oz: 29.5735, gal: 3785.41 };
+/** An amount in another unit of its own kind, or null: a weight never becomes a liquid. */
+function inUnit(amount, from, to) {
+  if (from === to) return Number(amount);
+  const share = [DRY, WET].map((units) => units[from] / units[to]).find((ratio) => ratio > 0);
+  return share ? Math.round(amount * share * 10000) / 10000 : null;
+}
+
+/** What went in each gallon, `{ amount, unit }`, or null for a product not mixed by the gallon. A small liquid measure reads in fl oz. */
+export function visitGallonRate(visitId, productId) {
+  const rate = visitRate(visitId, productId);
+  const gallons = rate?.per === '1000' ? Number(rate.carrier) : 1;
+  if (!rate || !(gallons > 0)) return null;
+  const unit = rate.unit in WET ? 'fl_oz' : rate.unit;
+  return { amount: Math.round((inUnit(rate.amount, rate.unit, unit) / gallons) * 10000) / 10000, unit };
+}
+
+/** The rate this visit mixed a product at, in a finish screen row's own unit ("g/gal", or "oz" per 1,000 sq ft), or null. */
+export function visitRateIn(visitId, productId, rateUnit) {
+  const [base, per] = unitKey(rateUnit).split('/');
+  const kept = per === 'gal' ? visitGallonRate(visitId, productId) : visitRate(visitId, productId);
+  if (!kept || (per !== 'gal' && kept.per !== '1000') || (per && !/^gal$|^1000/.test(per))) return null;
+  return inUnit(kept.amount, kept.unit, base);
+}
+
+/** A lawn plan item at the rate this visit mixed it: its amount goes with it. As it was when nothing was kept for it. */
+export function atVisitRate(planned, visitId, productId) {
+  const had = Number(planned?.ratePer1000);
+  const rate = had > 0 ? visitRateIn(visitId, productId, planned.rateUnit) : null;
+  if (!rate || /\/gal/i.test(planned.rateUnit)) return planned;
+  const { carrier } = visitRate(visitId, productId);
+  return {
+    ...planned,
+    ratePer1000: rate,
+    ...(Number(carrier) > 0 && { carrierGalPer1000: carrier }),
+    ...(Number(planned.amount) > 0 && { amount: Math.round(planned.amount * (rate / had) * 1000) / 1000 }),
+  };
+}

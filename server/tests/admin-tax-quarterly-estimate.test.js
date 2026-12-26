@@ -132,14 +132,28 @@ describe('GET /admin/tax/revenue/quarterly-estimate', () => {
     expect(queues.tax_filing_calendar).toBeUndefined();
   });
 
-  test('the estimate note says what is left out and that the payment may be overstated, with no guarantee and no database table', async () => {
+  test('the estimate note says what is subtracted, with no guarantee and no database table', async () => {
     stageRevenueWindow();
     stage('expenses', { total: '5000' });
     const res = await get('/admin/tax/revenue/quarterly-estimate?quarter=Q1&year=2026');
-    expect(res.body.note).toContain('Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so the recommendation may overstate the payment.');
-    // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on, and fee reversals can
-    // make the left-out fees negative: no "only", no promise about the direction of the error.
+    expect(res.body.note).toContain("Stripe's fees and equipment depreciation are subtracted, as on the P&L; depreciation counts once for the year and is not annualized.");
+    // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on: no "only", no promise about the direction of the error.
     expect(res.body.note).not.toMatch(/Deductions count|never underpayment|not low|-table\b|[a-z]+\.[a-z]+_[a-z_]+/);
+  });
+
+  test('Stripe fees and depreciation come off, and a one-time purchase is taken once, not times twelve months over three', async () => {
+    stageRevenueWindow();
+    stage('expenses', { total: '5000' });
+    stage('stripe_payout_transactions', { total: '1000' });
+    stage('equipment_register', [
+      { annual_depreciation: '3650', placed_in_service_date: '2025-01-01' },
+      { depreciation_method: 'section_179', section_179_elected: true, section_179_amount: '10000', purchase_cost: '10000', placed_in_service_date: '2026-02-01' },
+      { annual_depreciation: '9999', placed_in_service_date: '2026-07-01' }, // bought after Q1: not in Q1's estimate
+    ]);
+    const { body } = await get('/admin/tax/revenue/quarterly-estimate?quarter=Q1&year=2026');
+    expect(body.ytdExpenses).toBe(16900); // 5000 + 1000 fees + 10 a day for 90 days + 10000
+    expect(body.estimatedNetIncome).toBe(13100);
+    expect(body.annualizedNet).toBe(82350); // (30000 - 6000) x 4, less 13650 for the year
   });
 
   test('Q2 credits prior filed/paid 1040-ES payments against the required cumulative', async () => {

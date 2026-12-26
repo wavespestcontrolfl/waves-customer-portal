@@ -12,6 +12,9 @@
 //   dryBeforeRain  the label ADVISES hours to dry before rain ("Avoid making applications when rainfall
 //                  is expected before the product has sufficient time to dry (minimum 4 hours)"). A
 //                  caution above 60% and the Warning level above 80%, like every rain rule; never a hold.
+//   dryWarnOnly    the same dry time, read in the label audit of 2026-12-26 (owner: "these are only warnings for the
+//                  tech"). The spray check and the storm alert read it as dryBeforeRain; auto-dispatch
+//                  (dry-time.js) does not, so it never changes a visit's start time.
 //   waterIn        rain or irrigation after the application helps (granules, root-zone products). No
 //                  rain check.
 //   heat           a label temperature line (owner 2026-10-29, plan page "Spray Weather Warnings",
@@ -40,7 +43,14 @@ const DRY_4H = 'Avoid making applications when rainfall is expected before the p
 const LABEL_RAIN_RULES = Object.freeze({
   '53883-279': { product: 'Taurus SC', label: '053883-00279-20200617.pdf', duringRain: { page: 16, quote: 'Do not make treatments during times of precipitation.' } },
   '93182-23': { product: 'Navigator SC', label: '093182-00023-20240708.pdf', duringRain: { page: 19, quote: 'DO NOT make treatments during times of precipitation.' } },
-  '91234-145': { product: 'Atticus Talak 7.9 F', label: '083520-00003-20130321.pdf', olderLabel: true, duringRain: { page: 3, quote: 'Do not make applications during rain.' }, wind: { mph: 10, services: /\btermite\b/i, label: '091234-00145-20261105.pdf', page: 8, quote: 'Do not make on-grade applications when sustained wind speeds are above 10 mph (at application site) at nozzle end height.', text: 'no on-grade spraying above 10 mph' } },
+  // The wind line is from the label filed 2026-11-05 (091234-00145-20261105.pdf).
+  '91234-145': {
+    product: 'Atticus Talak 7.9 F',
+    label: '083520-00003-20130321.pdf',
+    olderLabel: true,
+    duringRain: { page: 3, quote: 'Do not make applications during rain.' },
+    wind: { mph: 10, services: /\btermite\b/i, page: 8, quote: 'Do not make on-grade applications when sustained wind speeds are above 10 mph (at application site) at nozzle end height.', text: 'no on-grade spraying above 10 mph' },
+  },
   // Read 2026-11-18 from the label PDF the catalog row's label_url names (SiteOne item D00001542; PDF pages). Owner 2026-11-18:
   // LESCO Crosscheck Plus is the house bifenthrin now; the Talak rule above stays for old records and leftover stock.
   '10404-120': {
@@ -220,44 +230,204 @@ const LABEL_RAIN_RULES = Object.freeze({
   // Turf uses water in (p53, p68). The bark-spray rule ("Do not apply to wet bark, during rainfall or if
   // rain is expected within 4 hours", p64) covers tree trunk sprays only, which no job card plans.
   '59639-152': { product: 'Arena 50 WDG', label: '059639-00152-20210723.pdf', waterIn: { page: 68, quote: 'Follow application with sufficient irrigation or rainfall to move the active ingredient through the thatch.' } },
-  // Wind lines read 2026-12-26 from each label (PDF pages), for every catalog spray that had none (owner 2026-12-26: "check all the labels").
-  // Wind only: rain keeps the Waves rule of the service.
-  '59639-226': { product: 'Certainty Turf Herbicide', label: '059639-00226-20241107.pdf', wind: { mph: 10, page: 20, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' } },
-  // Dismiss, Dismiss NXT and Armada also name a 3 mph minimum, which the check does not judge.
-  '101563-284': { product: 'Dismiss', label: '000279-03295-20240718.pdf', wind: { mph: 10, page: 9, quote: 'Applicators may spray only when wind speed is between 3 and 10 mph.' } },
-  '101563-315': { product: 'Dismiss NXT', label: '101563-00315-20260401.pdf', wind: { mph: 10, page: 9, quote: 'Applicators may spray only when wind speed is between 3 - 10 mph.' } },
-  '101563-142': { product: 'Armada 50 WDG', label: '101563-00142-20250724.pdf', wind: { mph: 10, page: 9, quote: 'During application, the Sustained Wind Speed […] must register between 3 and 10 miles per hour.' } },
-  '101563-196': { product: 'Tetrino Insecticide', label: '101563-00196-20240827.pdf', wind: { mph: 10, page: 6, quote: 'Applications are prohibited when the wind speed exceeds 10 miles per hour.' } },
-  '2217-1031': { product: 'SpeedZone Southern', label: '002217-01031-20240809.pdf', wind: { mph: 10, page: 8, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' } },
-  '100-1658': { product: 'Recognition', label: '000100-01658-20240216.pdf', wind: { mph: 10, page: 20, quote: 'To minimize drift to non-target plants, DO NOT spray if winds are above 10 mph' } },
-  '7969-272': { product: 'Drive XLR8', label: '007969-00272-20191101.pdf', wind: { mph: 10, page: 4, quote: 'DO NOT apply when wind speeds are greater than 10 mph at the application site.' } },
-  '42750-320': { product: 'Bifenamite 2SC', label: '042750-00320-20191129.pdf', wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' } },
-  '100-1084': { product: 'Fusilade II', label: '000100-01084-20260715.pdf', wind: { mph: 15, page: 14, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
-  '10404-43': { product: 'LESCO Three-Way', label: '010404-00043-20211102.pdf', wind: { mph: 15, page: 6, quote: 'Do not apply when wind species exceed 15 miles per hour at the application site.' } },
-  '91234-75': { product: 'Torocity', label: '091234-00075-20260929.pdf', wind: { mph: 15, page: 6, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' } },
-  '91234-309': { product: 'Vendra II', label: '091234-00309-20250324.pdf', wind: { mph: 15, page: 9, quote: 'Do not apply when w speeds exceed 15 miles per hour at the application site.' } },
-  '1001-87': { product: 'Torque SC', label: '001001-00087-20131115.pdf', wind: { mph: 15, page: 7, quote: 'Do not apply when wind velocity exceeds 15 mph.' } },
-  '100-1680': { product: 'Acelepryn Xtra', label: '000100-01680-20230626.pdf', wind: { mph: 15, orMore: true, page: 10, quote: 'AVOID APPLICATIONS DURING GUSTY WIND CONDITIONS (i.e., 15 mph or greater).', text: 'avoid spraying at 15 mph or more' } },
-  '101563-143': { product: 'Suspend PolyZone', label: '101563-00143-20261022.pdf', wind: { mph: 15, page: 10, quote: 'Do not apply when the wind speed is greater than 15 mph' } },
-  '53883-389': { product: 'Cyzmic CS', label: '053883-00389-20260731.pdf', wind: { mph: 15, orMore: true, page: 13, quote: 'DO NOT make outdoor broadcast applications to ornamentals when wind speed is 15 mph or greater.', text: 'no broadcast spraying at 15 mph or more' } },
-  // A granule: the label's number is about drift to water.
-  '432-1217': { product: 'Topchoice Granular', label: '000432-01217-20180320.pdf', wind: { mph: 10, page: 4, quote: 'Apply this pesticide when the potential for drift to nearby bodies of water is minimal (wind speed is 10 mph or less and the wind is blowing away from the body of water).', text: 'no spreading near water above 10 mph' } },
-  // Bifenthrin labels with a stricter line for mosquito and on-grade termite work.
-  '279-3206': {
-    product: 'Talstar P',
-    label: '000279-03206-20240805.pdf',
-    wind: [
-      { mph: 10, services: /\bmosquito/i, page: 7, quote: 'Do not apply when wind speed exceeds 10 mph' },
-      { mph: 10, services: /\btermite\b/i, page: 10, quote: 'Do not make on-grade applications when sustained wind speeds are above 10 mph (at application site) at nozzle end height.', text: 'no on-grade spraying above 10 mph' },
-    ],
+  // Label audit 2026-12-26: pages of the EPA files read that day.
+  '59639-226': {
+    product: 'Certainty',
+    label: '059639-00226-20241107.pdf',
+    wind: { mph: 10, page: 20, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '101563-315': {
+    product: 'Dismiss NXT',
+    label: '101563-00315-20260401.pdf',
+    dryWarnOnly: { hours: 24, page: 7, quote: 'Best weed control results will be obtained when no rainfall or irrigation occurs within 24 hours after application.' },
+    wind: { mph: 10, page: 9, quote: 'Applicators must only spray when wind speed is 10 miles per hour or less.' },
+  },
+  '279-3295': {
+    product: 'Dismiss',
+    label: '000279-03295-20240718.pdf',
+    wind: { mph: 10, page: 9, quote: 'Applicators may spray only when wind speed is between 3 and 10 mph.' },
+  },
+  '7969-272': {
+    product: 'Drive XLR8',
+    label: '007969-00272-20191101.pdf',
+    dryWarnOnly: { hours: 24, page: 7, quote: 'For best results, DO NOT water or irrigate for 24 hours after application.' },
+    wind: { mph: 10, page: 4, quote: 'DO NOT apply when wind speeds are greater than 10 mph at the application site.' },
+  },
+  '100-1658': {
+    product: 'Recognition',
+    label: '000100-01658-20240216.pdf',
+    wind: { mph: 10, page: 21, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '2217-1031': {
+    product: 'SpeedZone Southern',
+    label: '002217-01031-20240809.pdf',
+    wind: { mph: 10, page: 8, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '10404-43': {
+    product: 'LESCO Three-Way',
+    label: '010404-00043-20211102.pdf',
+    dryWarnOnly: { hours: 4, page: 7, quote: 'do not apply if rain is expected within 4 hours after the application' },
+    heat: { aboveF: 90, page: 7, quote: 'Avoid broadcast applications when air temperature exceeds 90°F.', text: 'no broadcast spraying above 90°F', action: 'Spot spray only, or come back in a cooler hour.' },
+    wind: { mph: 15, page: 6, quote: 'Do not apply when wind species exceed 15 miles per hour at the application site.' },
+  },
+  '100-1084': {
+    product: 'Fusilade II',
+    label: '000100-01084-20260715.pdf',
+    wind: { mph: 15, page: 14, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' },
+  },
+  '91234-309': {
+    product: 'Vendra II',
+    label: '091234-00309-20250324.pdf',
+    wind: { mph: 15, page: 9, quote: 'Do not apply when wind speeds exceed 15 mph at the application site.' },
+  },
+  '91234-75': {
+    product: 'Torocity',
+    label: '091234-00075-20260929.pdf',
+    wind: { mph: 15, page: 6, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' },
+  },
+  '62719-542': {
+    product: 'Dimension 2EW',
+    label: '062719-00542-20210702.pdf',
+    wind: { mph: 15, page: 51, quote: 'Do not apply when wind speeds exceed 15 miles per hour at the application site.' },
+  },
+  '7969-210': {
+    product: 'Termidor SC',
+    label: '007969-00210-20240430.pdf',
+    duringRain: { page: 7, quote: 'DO NOT make treatments while precipitation is occurring.' },
+  },
+  '499-563': {
+    product: 'Termidor Foam',
+    label: '000499-00563-20160411.pdf',
+    duringRain: { page: 5, quote: 'DO NOT apply in any area during precipitation' },
   },
   '53883-118': {
     product: 'Bifen I/T',
     label: '053883-00118-20260901.pdf',
+    duringRain: { page: 7, quote: 'Do not make applications during rain.' },
+    dryWarnOnly: { hours: 4, page: 7, quote: DRY_4H },
     wind: [
       { mph: 10, services: /\bmosquito/i, page: 27, quote: 'Do not apply when wind speed exceeds 10 MPH.' },
       { mph: 15, page: 7, quote: 'Do not apply when the wind speed is greater than 15 mph.' },
     ],
+  },
+  '279-3206': {
+    product: 'Talstar P',
+    label: '000279-03206-20240805.pdf',
+    duringRain: { page: 3, quote: 'Do not make applications during rain.' },
+    wind: [
+      { mph: 10, services: /\btermite\b/i, page: 10, quote: 'Do not make on-grade applications when sustained wind speeds are above 10 mph (at application site) at nozzle end height.', text: 'no on-grade spraying above 10 mph' },
+      { mph: 10, services: /\bmosquito/i, page: 7, quote: 'Do not apply when wind speed exceeds 10 mph' },
+    ],
+  },
+  '53883-389': {
+    product: 'Cyzmic CS',
+    label: '053883-00389-20260731.pdf',
+    duringRain: { page: 13, quote: 'Do not make applications during rain.' },
+    dryWarnOnly: { hours: 4, page: 13, quote: DRY_4H },
+    wind: { mph: 15, orMore: true, page: 13, quote: 'DO NOT make outdoor broadcast applications to ornamentals when wind speed is 15 mph or greater.', text: 'no broadcast spraying on shrubs at 15 mph or more' },
+  },
+  '101563-143': {
+    product: 'Suspend Polyzone',
+    label: '101563-00143-20261022.pdf',
+    duringRain: { page: 10, quote: 'Do not make applications during rain.' },
+    dryWarnOnly: { hours: 4, page: 10, quote: DRY_4H },
+    wind: { mph: 15, page: 10, quote: 'Do not apply when the wind speed is greater than 15 mph' },
+  },
+  '91234-243': {
+    product: 'Adjourn SC',
+    label: '091234-00243-20260929.pdf',
+    duringRain: { page: 5, quote: 'Do not make applications during rain.' },
+    dryWarnOnly: { hours: 4, page: 5, quote: DRY_4H },
+    wind: { mph: 15, page: 5, quote: 'DO NOT apply when the wind speed is greater than 15 mph.' },
+  },
+  '101563-196': {
+    product: 'Tetrino',
+    label: '101563-00196-20240827.pdf',
+    wind: { mph: 10, page: 6, quote: 'Applications are prohibited when the wind speed exceeds 10 miles per hour.' },
+  },
+  '100-1680': {
+    product: 'Acelepryn Xtra',
+    label: '000100-01680-20230626.pdf',
+    wind: { mph: 15, orMore: true, page: 10, quote: 'AVOID APPLICATIONS DURING GUSTY WIND CONDITIONS (i.e., 15 mph or greater).', text: 'avoid spraying at 15 mph or more' },
+  },
+  '86203-11-59639': {
+    product: 'Safari 20 SG',
+    label: '086203-00011-20170810.pdf',
+    wind: { mph: 10, page: 13, quote: 'Do not apply when wind velocity exceeds 10 mph.' },
+  },
+  '53883-514': {
+    product: 'Quali-Pro Imidacloprid 2F',
+    label: '066222-00203-20131203.pdf',
+    wind: { mph: 15, page: 27, quote: 'Do not apply when winds are greater than 15 mph and avoid gusty and windless conditions.' },
+  },
+  '5481-643-101563': {
+    product: 'Dylox 420 SL',
+    label: '000432-01464-20140918.pdf',
+    wind: { mph: 10, page: 4, quote: 'For ground boom applications, apply with nozzle height no more than 4 feet above the ground or crop canopy and when wind speed is 10 mph or less at the application site', text: 'no boom spraying above 10 mph' },
+  },
+  '5481-641-101563': {
+    product: 'Dylox 6.2 G',
+    label: '000432-01308-20150120.pdf',
+    duringRain: { page: 4, quote: 'Do not make applications during rain.' },
+  },
+  '101563-130': {
+    product: 'Kontos',
+    label: '101563-00130-20251113.pdf',
+    wind: { mph: 15, page: 4, quote: 'Do not apply when winds are greater than 15 mph and avoid gusty and windless conditions.' },
+  },
+  '42750-320': {
+    product: 'Bifenamite 2SC',
+    label: '042750-00320-20191129.pdf',
+    wind: { mph: 10, page: 6, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '70051-9-59807': {
+    product: 'Azatin O',
+    label: '070051-00009-20220926.pdf',
+    dryWarnOnly: { hours: 24, page: 8, quote: 'Do not apply if rain is forecast within the next 24 hours.' },
+  },
+  '101563-388': {
+    product: 'Talstar XTRA granules',
+    label: '101563-00388-20260612.pdf',
+    duringRain: { page: 3, quote: 'Do not make applications during rain.' },
+    wind: { mph: 15, page: 3, quote: 'Do not apply when the wind speed is greater than 15 mph.' },
+  },
+  '228-610-9198': {
+    product: 'Andersons Grubout Plus',
+    label: '000228-00610-20260219.pdf',
+    duringRain: { page: 5, quote: 'Do not make applications during rain.' },
+    heavyRain: { page: 6, quote: 'Do not apply if heavy rain is expected.' },
+    wind: { mph: 15, page: 5, quote: 'Do not apply when the wind speed is greater than 15 mph.' },
+  },
+  '432-1217': {
+    product: 'Topchoice',
+    label: '000432-01217-20180320.pdf',
+    wind: { mph: 10, page: 4, quote: 'Apply this pesticide when the potential for drift to nearby bodies of water is minimal (wind speed is 10 mph or less and the wind is blowing away from the body of water).', text: 'not near water above 10 mph' },
+  },
+  '101563-142': {
+    product: 'Armada 50 WDG',
+    label: '101563-00142-20250724.pdf',
+    duringRain: { page: 8, quote: 'Do not apply during rain.' },
+    wind: { mph: 10, page: 9, quote: 'must register between 3 and 10 miles per hour.', text: 'no boom spraying above 10 mph' },
+  },
+  '91234-262': {
+    product: 'Atticus Gunner',
+    label: '091234-00262-20220705.pdf',
+    wind: { mph: 10, page: 6, quote: 'DO NOT apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
+  '1001-87': {
+    product: 'Torque SC',
+    label: '001001-00087-20131115.pdf',
+    wind: { mph: 15, page: 7, quote: 'Do not apply when wind velocity exceeds 15 mph.' },
+  },
+  '100-1481': {
+    product: 'Advion Fire Ant Bait',
+    label: '000100-01481-20200417.pdf',
+    dryWarnOnly: { hours: 3, page: 9, quote: 'Rainfall or irrigation within 2 to 3 hours after application may reduce effectiveness and a repeat application within 7 days may be necessary to achieve the desired level of control.' },
+  },
+  '100-1483': {
+    product: 'Advion Insect Granule',
+    label: '000100-01483-20191219.pdf',
+    duringRain: { page: 6, quote: 'allow grass that is wet with dew, rainfall or irrigation to dry before application.', text: 'put it on dry grass' },
   },
 });
 
@@ -291,12 +461,12 @@ const NAMED_RULES = Object.freeze([
   },
 ]);
 
-// EPA numbers a registration had before it moved to its current company (EPA PPLS transfer history). A catalog row or a jug can
-// still carry the old one; it is the same product, so it reads the same rule.
-const FORMER_NUMBERS = Object.freeze({
+// The other EPA number of a registration that moved to a new company (EPA PPLS transfer history): the same product, so it
+// reads the rule above. A catalog row or a jug can carry either one.
+const SAME_REGISTRATION = Object.freeze({
   '432-1507': '101563-141', // Celsius WG
   '279-3411': '101563-327', // Blindside
-  '279-3295': '101563-284', // Dismiss
+  '101563-284': '279-3295', // Dismiss
   '279-3383': '101563-315', // Dismiss NXT
   '432-1513': '101563-142', // Armada
   '432-1514': '101563-143', // Suspend PolyZone
@@ -307,7 +477,7 @@ const FORMER_NUMBERS = Object.freeze({
 // A registered product by its EPA number only; a name match is for a product with no registration.
 function labelRainRuleFor(product) {
   const key = String(product?.epa_reg_number || '').trim();
-  if (/^\d/.test(key)) return LABEL_RAIN_RULES[FORMER_NUMBERS[key] || key] || null;
+  if (/^\d/.test(key)) return LABEL_RAIN_RULES[SAME_REGISTRATION[key] || key] || null;
   const name = String(product?.name || '');
   return NAMED_RULES.find((entry) => entry.name.test(name))?.rule || null;
 }

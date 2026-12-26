@@ -1,4 +1,5 @@
 import { AlertTriangle, CloudRain, HelpCircle, Package } from 'lucide-react';
+import { fieldName } from '../../lib/field-names';
 import { cn } from '../ui';
 import './phoneSchedule.css';
 
@@ -10,30 +11,51 @@ function stripIcon(issues) {
   return has('low') ? Package : HelpCircle;
 }
 
-// Two or more products with one caution: the heading stays put and the names scroll past it, the Day ticker's own loop
-// (owner 2026-12-26). It stops while pressed or hovered, and is a swipe under prefers-reduced-motion.
-function StripWords({ issues, label, compact }) {
-  const several = !compact && issues.find(issue => issue.names?.length > 1);
-  if (!several) return <span className={compact ? 'truncate' : ''}>{label}</span>;
-  const still = issues.filter(issue => issue !== several).map(issue => issue.label).join(' · ');
-  const group = several.names.map(name => <span key={name} className="shrink-0 whitespace-nowrap">{name}</span>);
-  return (
-    <span className="flex-1 min-w-0">
-      {still && <span className="block">{still}</span>}
-      <span className="flex items-center gap-1">
-        <span className="shrink-0">{several.heading} ·</span>
-        <span className="schedule-status-ticker flex-1 min-w-0" data-testid="caution-names">
-          <span className="schedule-status-ticker__track" style={{ '--ticker-duration': `${Math.max(10, several.names.length * 4)}s` }}>
-            <span className="schedule-status-ticker__group">{group}</span>
-            <span className="schedule-status-ticker__group schedule-status-ticker__clone" aria-hidden="true">{group}</span>
-          </span>
-        </span>
+// Two or more products with a caution scroll past in the Day ticker's own loop (owner 2026-12-26). It stops while pressed or
+// hovered, and is a swipe under prefers-reduced-motion. Words they all share stay still below; else each carries its own.
+function ScrollingProducts({ several, words }) {
+  const shared = several.every((item) => item.words === words);
+  const group = several.map((item) => (
+    <span key={item.product} className="shrink-0 whitespace-nowrap">
+      <span className="phone-gauge-title block">{fieldName(item.product)}</span>
+      {!shared && <span className="block text-14 text-alert-fg">{item.words}</span>}
+    </span>
+  ));
+  return <>
+    <span className="schedule-status-ticker block" data-testid="caution-products">
+      <span className="schedule-status-ticker__track" style={{ '--ticker-duration': `${several.length * (shared ? 5 : 8)}s` }}>
+        <span className="schedule-status-ticker__group">{group}</span>
+        <span className="schedule-status-ticker__group schedule-status-ticker__clone" aria-hidden="true">{group}</span>
       </span>
     </span>
+    {shared && <span className="block text-14 text-alert-fg">{words}</span>}
+  </>;
+}
+
+// The weather's own sentence, in the shape of a low product's row: the short name, then small red words.
+function WeatherWords({ issue, onOpen, className }) {
+  return (
+    <button type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }}
+      className={cn('phone-stock-info block w-full', className)}>
+      {issue.several ? <ScrollingProducts several={issue.several} words={issue.words} /> : <>
+        {issue.product && <span className="phone-gauge-title block">{fieldName(issue.product)}</span>}
+        <span className="block text-14 text-alert-fg">{issue.words}</span>
+      </>}
+    </button>
   );
 }
 
-export default function DispatchReadinessStrip({ readiness, onOpen, compact = false, iconOnly = false, className }) {
+export default function DispatchReadinessStrip({ readiness, onOpen, ...props }) {
+  const said = props.compact || props.iconOnly ? null : (readiness?.issues || []).find((issue) => issue.words);
+  if (!said || !onOpen) return <ReadinessStrip readiness={readiness} onOpen={onOpen} {...props} />;
+  const issues = readiness.issues.filter((issue) => issue !== said);
+  return <>
+    <WeatherWords issue={said} onOpen={onOpen} className={props.className} />
+    {issues.length > 0 && <ReadinessStrip readiness={{ ...readiness, issues }} onOpen={onOpen} {...props} />}
+  </>;
+}
+
+function ReadinessStrip({ readiness, onOpen, compact = false, iconOnly = false, className }) {
   if (!readiness || !onOpen) return null;
   // What makes it red is said first: on the desktop grid the end of a long strip is cut off.
   const issues = [...(readiness.issues || [])].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
@@ -60,7 +82,7 @@ export default function DispatchReadinessStrip({ readiness, onOpen, compact = fa
       aria-label={`${label}. Open Job Card`}
     >
       {(issues.length > 0 || iconOnly) && <Icon size={14} className="shrink-0" aria-hidden="true" />}
-      {!iconOnly && <StripWords issues={issues} label={label} compact={compact} />}
+      {!iconOnly && <span className={compact ? 'truncate' : ''}>{label}</span>}
     </button>
   );
 }

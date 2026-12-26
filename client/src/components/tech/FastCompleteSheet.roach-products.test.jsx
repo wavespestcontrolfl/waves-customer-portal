@@ -85,7 +85,7 @@ describe('a German roach cleanout', () => {
 
   test('the infestation sets the whole tank: Antapex 10, 20 or 30 g, Gentrol 1.3, 2.6 or 5.2 fl oz per gallon, before or after the gallons', async () => {
     const sheet = await openVisit('german');
-    tapIn(ANTAPEX, 'Moderate');
+    tapIn(ANTAPEX, 'Medium');
     shows(ANTAPEX, '20 g per gallon');
     tapGallons(ANTAPEX, '2');
     shows(ANTAPEX, '2 gal · 40 g');
@@ -113,7 +113,7 @@ describe('a German roach cleanout', () => {
     tapGallons(ANTAPEX, '1');
     expect(isOnVisit(GENTROL)).toBe(false);
     // The level tapped while it was off counts too.
-    tapIn(ANTAPEX, 'Moderate');
+    tapIn(ANTAPEX, 'Medium');
     tapProduct(GENTROL);
     shows(GENTROL, '1 gal · 2.6 fl oz');
     // With Antapex off, Gentrol asks the gallons and the level itself.
