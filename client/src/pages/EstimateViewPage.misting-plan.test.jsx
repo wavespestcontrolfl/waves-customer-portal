@@ -131,10 +131,8 @@ describe('estimate page: mosquito misting system plan', () => {
     expect(text()).not.toContain('fog-and-go');
   });
 
-  it('shows the Waves AI card as the system layout: System, Nozzles and Risers tiles', async () => {
+  it('prices from the system layout: System, Nozzles and Risers', async () => {
     await renderPage(payload());
-    expect(text()).toContain('Priced from your system layout');
-    expect(text()).toContain('Your price is set by your system size and your nozzle and riser count.');
     expect(text()).toContain('Standard, 55-gallon');
     expect(text()).toContain('Nozzles');
     expect(text()).toContain('Risers');

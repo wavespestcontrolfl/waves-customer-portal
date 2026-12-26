@@ -60,6 +60,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcas
 import { canSaveNative, canShareNative, saveBlobNative, saveUrlNative, shareUrlNative } from '../native/nativeFile';
 import PropertySection, { PropertySections } from '../components/portal/PropertySection';
 import { accessSummary, hoaSummary, mowingSummary, notesSummary, pestVisitSummary, petsSummary, propertyFacts, scheduleSummary, sprinklerSummary } from '../components/portal/propertySummaries';
+import { preferredHalfDay } from '../lib/preferredHalfDay';
 import { captureCameraPhoto } from '../native/camera';
 import { maybeAskForAppRating } from '../native/appRating';
 import ReferInviteForm, { REFER_CONTACT_ID } from '../components/portal/ReferInviteForm';
@@ -8147,9 +8148,6 @@ const hasAnswer = (value) => (typeof value === 'string' ? value.trim() !== '' : 
 
 // Shows a question My Property no longer asks, only to a customer who had answered it.
 const IfAnswered = ({ value, children }) => (hasAnswer(value) ? children : null);
-
-// The portal asks for a half day. Rows saved from the older four windows show as the half they fall in.
-const preferredHalfDay = (time) => ({ early_morning: 'morning', midday: 'afternoon' }[time] || time);
 
 // HOA questions the portal no longer asks: one box replaced them (owner 2026-12-26).
 const RETIRED_HOA_FIELDS = [

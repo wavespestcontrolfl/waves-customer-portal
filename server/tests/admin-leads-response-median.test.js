@@ -105,13 +105,13 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
       const body = await res.json();
       // Baseline date is exposed for the UI (ET 2026-07-01).
       expect(body.speedToLeadSince).toContain('2026-07-01');
-      // The open-backlog query applies a first_contact_at >= baseline floor,
-      // matching the exposed date (so pre-reset leads are excluded).
+      // The open-backlog query floors first_contact_at a week before the exposed
+      // date: a restart drops nobody who still waits.
       const floor = captured.openWheres.find(
         (c) => c[0] === 'where' && c[1] === 'first_contact_at' && c[2] === '>=',
       );
       expect(floor).toBeTruthy();
-      expect(new Date(floor[3]).toISOString()).toBe(body.speedToLeadSince);
+      expect(Date.parse(body.speedToLeadSince) - new Date(floor[3])).toBe(7 * 86400000);
       // Internal / test leads never count, as on the dashboard's waiting queue.
       const testNames = captured.openWheres.find((c) => c[0] === 'whereNotIn');
       expect(testNames?.[1]?.sql).toMatch(/first_name.*last_name/);

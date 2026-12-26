@@ -326,7 +326,7 @@ describe('estimate page: the "Not ready yet?" link', () => {
 
   it('no link when the server did not offer the sheet', async () => {
     await renderPage(payload());
-    await screen.findByText('Questions about this estimate? Ask Waves');
+    await screen.findByRole('heading', { name: 'Questions?' });
     expect(screen.queryByText(LINK)).toBeNull();
   }, 20000);
 
@@ -356,14 +356,14 @@ describe('estimate page: the "Not ready yet?" link', () => {
     it('stays closed when softExit is false/absent', async () => {
       window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
       await renderPage(payload());
-      await screen.findByText('Questions about this estimate? Ask Waves');
+      await screen.findByRole('heading', { name: 'Questions?' });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     }, 20000);
 
     it('stays closed on readOnlyPreview (verified staff preview)', async () => {
       window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
       await renderPage(payload({ softExit: true, verifiedStaffPreview: true }));
-      await screen.findByText('Questions about this estimate? Ask Waves');
+      await screen.findByRole('heading', { name: 'Questions?' });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     }, 20000);
 

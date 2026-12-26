@@ -54,7 +54,7 @@ const startTimes = (durationMinutes) => Array.from({ length: 14 }, (_, index) =>
   .map((hour) => ({ value: `${String(hour).padStart(2, "0")}:00`, label: `${hour % 12 || 12}:00 ${hour >= 12 ? "PM" : "AM"}` }));
 
 // The new day and hour: typed in the fields, or tapped in the open times under them.
-function NewTime({ service, durationMinutes, availability, date, setDate, time, setTime, conflicts, shiftWarning }) {
+export function NewTime({ service, durationMinutes, availability, date, setDate, time, setTime, conflicts, shiftWarning }) {
   return (
     <>
       <div className="grid grid-cols-2 gap-3">

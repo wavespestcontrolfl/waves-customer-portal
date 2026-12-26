@@ -629,10 +629,10 @@ async function loadLeadReachById(leads, { conn = db } = {}) {
 //   live    = their first request was a call a person picked up: answered at once;
 //   minutes = to the first contact that certainly happened, at its latest possible time, so never faster than proven;
 //   unclear = nothing certain, but something may have been a person's.
-function answerOf(leads, index) {
-  const [first] = leads;
+// `first` starts the clock at a later request of theirs: what came before it is no answer to it.
+function answerOf(leads, index, first = leads[0]) {
   const askedAt = asMs(first.first_contact_at);
-  const sids = new Set(leads.map((l) => l.twilio_call_sid).filter(Boolean).map(String));
+  const sids = new Set(leads.slice(leads.indexOf(first)).map((l) => l.twilio_call_sid).filter(Boolean).map(String));
   const customers = new Set(leads.map((l) => idOrNull(l.customer_id)).filter(Boolean));
   const theirs = (w) => !w.customerId || (w.customerId !== AMBIGUOUS_CUSTOMER && (!customers.size || customers.has(w.customerId)));
   const keys = uniq(leads.flatMap((l) => [usablePhoneKey(l.phone) && `phone:${usablePhoneKey(l.phone)}`, leadEmail(l.email) && `email:${leadEmail(l.email)}`]));
@@ -666,8 +666,9 @@ async function callOwners(conn, calls) {
   return new Map(calls.map((w) => [w, byId.get(w.stampedTo) || bySid.get(w.sid)]).filter(([, owner]) => owner));
 }
 
-/** Each person's first answer. `people` are lists of one person's leads (the columns loadLeadReachById needs), oldest first. */
-async function loadPersonAnswers(people, { conn = db } = {}) {
+/** Each person's first answer. `people` are lists of one person's leads (the columns loadLeadReachById needs), oldest first.
+ * `each`: a list per person instead, the first answer after each request. */
+async function loadPersonAnswers(people, { conn = db, each = false } = {}) {
   const cohort = people.flat();
   if (!cohort.length) return [];
   const { texts, calls, emails, estimates } = await loadWitnesses(conn, cohort);
@@ -683,7 +684,7 @@ async function loadPersonAnswers(people, { conn = db } = {}) {
     if (!owner || owner.line === w.key) push(index.byKey, w.key, w);
   }
   for (const e of estimates) push(index.estimates, e.leadId, e);
-  return people.map((leads) => answerOf(leads, index));
+  return people.map((leads) => (each ? leads.map((first) => answerOf(leads, index, first)) : answerOf(leads, index)));
 }
 
 // A missing lead or an inconclusive time must never be reported as an unanswered lead.

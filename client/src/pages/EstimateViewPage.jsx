@@ -99,7 +99,6 @@ import { firstVisitLabel } from '../components/estimate/CommercialFirstVisitPick
 import ConsumerNoticeSign, { ConsumerNoticeHint, CONSUMER_NOTICE_HINT } from '../components/estimate/ConsumerNoticeSign';
 import EstimateProposalDocument, { proposalGuaranteeScope } from './EstimateProposalDocument';
 import { copyAllowedInScope, guaranteeScope, serviceGuaranteeScope, withoutClaimsOutsideScope } from '@estimate-copy-claims';
-import { estimateCopyFor } from '../lib/estimate-copy';
 import {
   commercialGlassActive,
   glassCopyActive,
@@ -125,7 +124,6 @@ import { quoteRequiredReasonNote, quoteRequiredReasonText } from '../lib/quoteDi
 import { loadStripeSdk } from '../lib/stripeLoader';
 import useModalFocus from '../hooks/useModalFocus';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
-import { canonicalShareUrl, shareDocumentLink } from '../components/DocumentActionBar';
 import { fmtMoney, fmtMoneySigned } from '../lib/money';
 import { proposalHasAuthoredTerms } from '../lib/proposal-sections';
 import { formatETDate, formatETDateTime } from '../lib/timezone';
@@ -276,21 +274,9 @@ const TERMINAL_HERO = {
   expired: { h1: 'This estimate has expired', eyebrow: null },
 };
 
-// Small uppercase section kicker — same treatment as "How often?" /
-// "Customize your visit" so every card opens with a matching subheader.
-const SECTION_KICKER_STYLE = {
-  fontSize: 14,
-  fontWeight: 700,
-  color: ESTIMATE_MUTED,
-  textTransform: 'uppercase',
-  letterSpacing: '0.12em',
-  marginBottom: 8,
-};
-
 const BOOKING_SECTION_ID = 'estimate-booking-section';
 const PRICE_SECTION_ID = 'estimate-price-section';
 const PAYMENT_SECTION_ID = 'estimate-payment-section';
-const ASK_SECTION_ID = 'estimate-ask-section';
 const REVIEW_SECTION_ID = 'estimate-review-section';
 const SLOT_ISSUE_SECTION_ID = 'estimate-slot-issue';
 
@@ -302,17 +288,6 @@ function scrollToPriceSection() {
 function scrollToBookingSection() {
   const el = typeof document !== 'undefined' ? document.getElementById(BOOKING_SECTION_ID) : null;
   if (el) el.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-}
-
-// Scrolls to the Ask box and moves keyboard focus onto it (the box is focusable by script,
-// tabIndex -1), so the next Tab lands in the question field instead of walking the booking
-// controls in between. The box itself takes the focus, not the field: focusing the field
-// would open the on-screen keyboard over a link that only says where the box is.
-function scrollToAskSection() {
-  const el = typeof document !== 'undefined' ? document.getElementById(ASK_SECTION_ID) : null;
-  if (!el) return;
-  el.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-  el.focus({ preventScroll: true });
 }
 
 // Once a slot is picked the approve CTAs land on the payment step (the actual
@@ -1039,220 +1014,79 @@ function IntelligenceVisual({ mistingLayout, mistingFailed, onMistingError, excl
 const isIntelligencePhotoReplaced = ({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto }) => (
   (Boolean(mistingLayout?.imageUrl) && !mistingFailed) || hasExclusionStudio(exclusionStudio) || (!roofPointsFailed && hasRoofPoints(roofPoints)) || hasFieldFindingPhoto(fieldFindingPhoto)
 );
-function WaveGuardIntelligenceCard({ intelligence, address, copy, showYourWork = null, lockInCta = null, mistingLayout = null, roofPoints, exclusionStudio = null, fieldFindingPhoto = null, noVisitLine }) {
-  const phone = useIsMobile(560);
+// One fact per row: what it is on the left (and where it came from, when the
+// server says), the value on the right.
+function FactRows({ facts }) {
+  return (
+    <dl style={{ margin: 0 }}>
+      {facts.map((fact, i) => (
+        <div
+          key={`${fact.label}-${fact.value}`}
+          style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 16,
+            padding: '12px 0', borderTop: i === 0 ? 0 : `1px solid ${ESTIMATE_BORDER}`,
+            fontSize: 16, lineHeight: 1.35, color: ESTIMATE_TEXT,
+          }}
+        >
+          <dt style={{ fontWeight: 500 }}>
+            {fact.label}
+            {fact.source ? <span style={{ display: 'block', fontSize: 14, fontWeight: 400, color: ESTIMATE_MUTED }}>{fact.source}</span> : null}
+          </dt>
+          <dd style={{ margin: 0, textAlign: 'right' }}>{fact.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const intelligenceNoteStyle = { margin: '8px 0 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 };
+const listOf = (value) => (Array.isArray(value) ? value : []);
+
+// The label a looked-up fact uses for the same thing as a priced one.
+const LOOKED_UP_AS = { Home: 'Home size', Lot: 'Lot size', 'Pool/Lanai': 'Pool', 'Treatable lawn': 'Treatable turf' };
+
+// Each fact once. Where the lookup and the estimate agree, the looked-up fact prints, with its source.
+// Where they differ, the one the price was built on prints. The rest of both lists follows.
+function propertyFacts(lookedUpFacts, pricedFacts) {
+  const lookedUp = listOf(lookedUpFacts);
+  const priced = listOf(pricedFacts);
+  const same = (fact, metric) => fact.label === LOOKED_UP_AS[metric.label];
+  const agree = (fact, metric) => same(fact, metric) && (fact.value === metric.value || fact.value.startsWith(`${metric.value} (`));
+  return [
+    ...lookedUp.filter((fact) => !priced.some((metric) => same(fact, metric) && !agree(fact, metric))),
+    ...priced.filter((metric) => !lookedUp.some((fact) => agree(fact, metric))),
+  ];
+}
+
+function IntelligenceNotes({ showYourWork, signals }) {
+  const lines = [showYourWork?.parcelLine, showYourWork?.qualityNote, ...signals].filter(Boolean);
+  return lines.map((line) => <p key={line} style={intelligenceNoteStyle}>{line}</p>);
+}
+
+// "How we priced it": the picture of the property and the facts behind the price.
+function WaveGuardIntelligenceCard({ intelligence, address, showYourWork = null, mistingLayout = null, roofPoints, exclusionStudio, fieldFindingPhoto = null, noVisitLine = null, title = 'How we priced it' }) {
   const [mistingFailed, setMistingFailed] = useState(false); const [roofPointsFailed, setRoofPointsFailed] = useState(false);
   const [failedSatelliteUrl, setFailedSatelliteUrl] = useState(null);
   const findingCard = <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="card" />;
   if (!intelligence) return findingCard;
   const photoReplaced = isIntelligencePhotoReplaced({ mistingLayout, mistingFailed, exclusionStudio, roofPoints, roofPointsFailed, fieldFindingPhoto });
-  const metrics = Array.isArray(intelligence.metrics) ? intelligence.metrics : [];
-  const signals = Array.isArray(intelligence.signals) ? intelligence.signals : [];
+  const facts = propertyFacts(showYourWork?.facts, intelligence.metrics);
+  const signals = listOf(intelligence.signals);
   const satelliteUrl = showYourWork?.overlaySatelliteUrl || intelligence.satelliteUrl;
   const showNoVisitLine = Boolean(noVisitLine) && Boolean(satelliteUrl) && !photoReplaced && failedSatelliteUrl !== satelliteUrl;
-  const showYourWorkFacts = Array.isArray(showYourWork?.facts) ? showYourWork.facts : [];
+  if (!facts.length && !signals.length && !satelliteUrl && !photoReplaced) return findingCard;
   return (
     <>{findingCard}<section style={estimateCard()}>
-      <div style={{ marginBottom: 12 }}>
-        <div style={SECTION_KICKER_STYLE}>
-          {intelligence.eyebrow || copy?.aiEyebrow || 'Waves AI'}
-        </div>
-        <h2 style={{
-          fontFamily: FONTS.serif,
-          fontSize: 24,
-          fontWeight: 500,
-          lineHeight: 1.2,
-          color: ESTIMATE_TEXT,
-          margin: 0,
-          letterSpacing: 0,
-        }}>
-          {intelligence.title || copy?.aiTitle || 'Waves AI reviewed your property before pricing this estimate'}
-        </h2>
-      </div>
-
-      <p className="gc-lead" style={{
-        margin: satelliteUrl || photoReplaced || metrics.length ? '0 0 14px' : '0',
-        color: '#3F4A65',
-        fontSize: 14,
-        lineHeight: 1.5,
-      }}>
-        {intelligence.body || copy?.aiBody || 'We reviewed the available property details and pricing rules before preparing this estimate.'}
-      </p>
-
+      <h2 style={{ fontFamily: FONTS.serif, fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: ESTIMATE_TEXT, margin: '0 0 8px' }}>
+        {title}
+      </h2>
       <IntelligenceVisual mistingLayout={mistingLayout} mistingFailed={mistingFailed} onMistingError={() => setMistingFailed(true)} exclusionStudio={exclusionStudio} roofPoints={roofPoints} roofPointsFailed={roofPointsFailed} onRoofPointsError={() => setRoofPointsFailed(true)} satelliteUrl={satelliteUrl} onSatelliteError={() => setFailedSatelliteUrl(satelliteUrl)} address={address} />
-
-      {showNoVisitLine ? (
-        <div data-testid="no-visit-line" style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
-          {noVisitLine}
-        </div>
-      ) : null}
-
+      {showNoVisitLine ? <div data-testid="no-visit-line" style={intelligenceNoteStyle}>{noVisitLine}</div> : null}
       {showYourWork?.overlaySatelliteUrl && !photoReplaced ? (
-        <div style={{ marginTop: 8, fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.5 }}>
-          Red outline: your property boundary from county records.
-        </div>
+        <div style={intelligenceNoteStyle}>Red outline: your property boundary from county records.</div>
       ) : null}
-
-      {metrics.length ? (
-        <div className="gc-ai-metrics" style={{
-          display: 'grid',
-          // 3 metrics = one row of 3 (owner 2026-07-10 — auto-fit orphaned
-          // the third tile onto its own row); any other count keeps the
-          // responsive auto-fit grid (4 wraps 2×2 on phones).
-          gridTemplateColumns: metrics.length === 3
-            ? 'repeat(3, 1fr)'
-            : 'repeat(auto-fit, minmax(132px, 1fr))',
-          gap: 12,
-          marginTop: 16,
-        }}>
-          {metrics.map((metric) => (
-            <div
-              key={`${metric.label}-${metric.value}`}
-              style={estimateInnerBox({ padding: phone ? '10px 10px' : '12px 12px' })}
-            >
-              <div style={{
-                fontSize: 14,
-                color: ESTIMATE_MUTED,
-                textTransform: 'uppercase',
-                letterSpacing: phone ? '0.03em' : '0.06em',
-                marginBottom: 2,
-              }}>
-                {metric.label}
-              </div>
-              <div style={{
-                fontFamily: FONTS.serif,
-                fontSize: 16,
-                fontWeight: 500,
-                color: ESTIMATE_TEXT,
-              }}>
-                {metric.value}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      {/* "Show your work" trust block — mirrors the server-rendered
-          .ai-show-work section (facts with friendly source labels, the
-          county parcel match line, and the confirm-on-site quality note). */}
-      {showYourWork ? (
-        <div style={{
-          display: 'grid',
-          gap: 12,
-          marginTop: 16,
-          paddingTop: 16,
-          borderTop: `1px solid ${ESTIMATE_BORDER}`,
-        }}>
-          <div style={{
-            fontSize: 14,
-            color: ESTIMATE_MUTED,
-            textTransform: 'uppercase',
-            letterSpacing: '0.08em',
-            fontWeight: 700,
-          }}>
-            Where these details came from
-          </div>
-          {showYourWorkFacts.length ? (
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: 8,
-            }}>
-              {showYourWorkFacts.map((fact) => (
-                <div
-                  key={`${fact.label}-${fact.value}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    background: COLORS.white,
-                    border: `1px solid ${ESTIMATE_BORDER}`,
-                    borderRadius: 10,
-                    padding: '12px 12px',
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{
-                      fontSize: 14,
-                      color: ESTIMATE_MUTED,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.08em',
-                      marginBottom: 4,
-                    }}>
-                      {fact.label}
-                    </div>
-                    <div style={{
-                      fontFamily: FONTS.serif,
-                      fontSize: 18,
-                      fontWeight: 500,
-                      color: ESTIMATE_TEXT,
-                    }}>
-                      {fact.value}
-                    </div>
-                  </div>
-                  <span style={{
-                    flex: 'none',
-                    padding: '4px 8px',
-                    borderRadius: 999,
-                    background: '#E3F5FD',
-                    color: '#065A8C',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    lineHeight: 1,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
-                    whiteSpace: 'nowrap',
-                  }}>
-                    {fact.source}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {showYourWork.parcelLine ? (
-            <p style={{ margin: 0, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-              {showYourWork.parcelLine}
-            </p>
-          ) : null}
-          {showYourWork.qualityNote ? (
-            <p style={{ margin: 0, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-              {showYourWork.qualityNote}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {signals.length ? (
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 12,
-          marginTop: 16,
-        }}>
-          {signals.map((signal) => (
-            <div
-              key={signal}
-              style={{
-                border: `1px solid ${ESTIMATE_BORDER}`,
-                /* glass accent blue — the walker recolors text but never
-                   border-left, so the old #009CDE survived under glass */
-                borderLeft: '4px solid #0A7EC2',
-                borderRadius: 10,
-                background: COLORS.white,
-                padding: '12px 12px',
-                color: '#3F4A65',
-                fontSize: 16,
-                lineHeight: 1.5,
-              }}
-            >
-              {signal}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      {lockInCta}
+      {facts.length ? <FactRows facts={facts} /> : null}
+      <IntelligenceNotes showYourWork={showYourWork} signals={signals} />
     </section></>
   );
 }
@@ -1274,69 +1108,30 @@ const ESTIMATE_ASK_PROMPTS = [
   'Who is Waves?',
 ];
 
-// Returning-visitor strip. Renders only when the
-// payload carries `returnVisit` (second or later VISIT, sessionized server-
-// side). Every change line is server-named from a durable stamp; the strip
-// never says "something changed" on its own — and never claims "nothing
-// changed" either (pre-push codex P1: only two stamps are recognized, so an
-// empty list proves nothing). The empty state just says the page is current. "Text this to someone" is the
-// CUSTOMER'S share sheet (navigator.share, else an sms: draft on their phone)
-// — never a Waves-sent message.
-// `showAsk` — the page passes whether an Ask Waves bar actually renders on
-// this presentation: regulated certificate surfaces (WDO / pre-treatment)
-// carry no ask bar by contract, and the review-before-booking branch renders
-// none, so the action would scroll nowhere (GH codex P1 on #3708).
-export function ReturnVisitStrip({ returnVisit, onAsk = scrollToAskSection, showAsk = true }) {
-  if (!returnVisit || Number(returnVisit.visitNumber) < 2) return null;
+// What changed on the estimate since the customer last opened it. Renders only
+// for changes the server named from a durable stamp, so it never says
+// "something changed" on its own.
+export function ReturnVisitStrip({ returnVisit }) {
+  const changes = Array.isArray(returnVisit?.changes) ? returnVisit.changes.filter((c) => c && c.label) : [];
+  if (!changes.length || Number(returnVisit.visitNumber) < 2) return null;
   const lastDate = returnVisit.lastVisitAt ? new Date(returnVisit.lastVisitAt) : null;
-  const lastDisplay = lastDate && !Number.isNaN(lastDate.getTime())
-    ? formatETDate(lastDate, { month: 'long', day: 'numeric' })
-    : null;
-  const changes = Array.isArray(returnVisit.changes) ? returnVisit.changes.filter((c) => c && c.label) : [];
-  const since = lastDisplay ? ` since ${lastDisplay}` : '';
-  // The page's ONE share mechanism (DocumentActionBar's), with the sms:
-  // draft as this control's fallback: canonical origin + pathname, so an
-  // ?intent=accept or staff-preview marker never rides the shared link (GH
-  // codex r6 P1). The href is the same canonical sms: draft for a plain tap.
-  const pageUrl = typeof window !== 'undefined' ? canonicalShareUrl() : '';
-  const smsHref = `sms:?&body=${encodeURIComponent(pageUrl)}`;
-  const share = async (e) => {
-    e.preventDefault();
-    await shareDocumentLink({ title: 'My Waves estimate', fallback: 'sms', skipWebShareInNativeShell: true });
-  };
-  const actionStyle = {
-    background: 'none', border: 'none', padding: '6px 10px', fontSize: 14, fontWeight: 600,
-    color: COLORS.glassNavy, textDecoration: 'underline', cursor: 'pointer',
-  };
+  const since = lastDate && !Number.isNaN(lastDate.getTime())
+    ? `Changed since ${formatETDate(lastDate, { month: 'long', day: 'numeric' })}`
+    : 'Changed since the last visit';
   return (
-    <section data-glass="card" aria-label="Another look" style={{ ...estimateCard(), display: 'grid', gap: 8 }}>
-      {/* Estimate-level wording, never "you": the link may be opened by a
-          spouse or bookkeeper after the share action, and views carry no
-          viewer identity (GH codex P2 on #3708). */}
-      <div style={{ ...HEADER_EYEBROW_STYLE }}>Another look</div>
-      {changes.length ? (
-        <>
-          <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-            This is visit {returnVisit.visitNumber} to this estimate &mdash; here&rsquo;s what&rsquo;s changed on it{since}:
-          </div>
-          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 16, color: COLORS.glassNavy, lineHeight: 1.5 }}>
-            {changes.map((c, i) => <li key={`${c.kind}-${c.at || i}`}>{c.label}</li>)}
-          </ul>
-        </>
-      ) : (
-        <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-          This is visit {returnVisit.visitNumber} to this estimate{lastDisplay ? ` (the last one was ${lastDisplay})` : ''} &mdash; the estimate below is current as of today.
-        </div>
-      )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-        <a href={smsHref} onClick={share} style={actionStyle}>Text this to someone</a>
-        {showAsk ? <button type="button" onClick={onAsk} style={actionStyle}>Ask a question</button> : null}
-      </div>
+    <section data-glass="card" aria-label="What changed" style={estimateCard()}>
+      <h2 style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.2, color: ESTIMATE_TEXT, margin: '0 0 8px' }}>{since}</h2>
+      <ul style={{ margin: 0, paddingLeft: 20, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
+        {changes.map((c, i) => <li key={`${c.kind}-${c.at || i}`}>{c.label}</li>)}
+      </ul>
     </section>
   );
 }
 
-export function EstimateAskBar({ token, askToken, selectedFrequency, serviceMode = 'recurring', chips, preview = false, glassCard = false }) {
+const askContactLink = { color: ESTIMATE_TEXT, fontWeight: 600, whiteSpace: 'nowrap' };
+
+export function EstimateAskBar({
+  estimate = null, token, askToken, selectedFrequency, serviceMode = 'recurring', chips, preview = false, glassCard = false }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [asking, setAsking] = useState(false);
@@ -1387,35 +1182,18 @@ export function EstimateAskBar({ token, askToken, selectedFrequency, serviceMode
   }, [asking, askToken, question, selectedFrequency, serviceMode, token, preview]);
 
   return (
-    <section id={ASK_SECTION_ID} tabIndex={-1} {...(glassCard ? { 'data-glass': 'card' } : {})} style={{ ...estimateCard(), display: 'grid', gap: 12, scrollMarginTop: 76, outline: 'none' }}>
-      <div>
-        <div style={{
-          fontSize: 14,
-          color: ESTIMATE_MUTED,
-          letterSpacing: '0.12em',
-          textTransform: 'uppercase',
-          fontWeight: 700,
-          marginBottom: 8,
-        }}>
-          Ask Waves
-        </div>
-        <h2 style={{
-          fontFamily: FONTS.serif,
-          fontSize: 24,
-          fontWeight: 500,
-          lineHeight: 1.2,
-          color: ESTIMATE_TEXT,
-          margin: 0,
-          letterSpacing: 0,
-        }}>
-          {glassCopyActive() ? GLASS_COPY.askTitle : 'Ask Waves'}
-        </h2>
-        {glassCopyActive() ? (
-          <p style={{ margin: '8px 0 0', fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
-            {GLASS_COPY.askExcerpt}
-          </p>
-        ) : null}
-      </div>
+    <section id="estimate-ask-section" {...(glassCard ? { 'data-glass': 'card' } : {})} style={{ ...estimateCard(), display: 'grid', gap: 12, scrollMarginTop: 76, outline: 'none' }}>
+      <h2 style={{
+        fontFamily: FONTS.serif,
+        fontSize: 24,
+        fontWeight: 500,
+        lineHeight: 1.2,
+        color: ESTIMATE_TEXT,
+        margin: 0,
+        letterSpacing: 0,
+      }}>
+        Questions?
+      </h2>
 
       <form
         onSubmit={(event) => {
@@ -1445,19 +1223,18 @@ export function EstimateAskBar({ token, askToken, selectedFrequency, serviceMode
         />
         <button
           type="submit"
+          data-glass="chip"
           disabled={preview || asking || !question.trim()}
           style={{
             minHeight: 48,
-            border: 0,
+            border: `1px solid ${ESTIMATE_BUTTON_BG}`,
             borderRadius: 10,
             padding: '0 20px',
-            background: ESTIMATE_BUTTON_BG,
-            color: COLORS.white,
+            background: COLORS.white,
+            color: ESTIMATE_BUTTON_BG,
             fontSize: 16,
             fontWeight: 700,
             cursor: asking || !question.trim() ? 'not-allowed' : 'pointer',
-            // Stay clearly navy while disabled — at 0.65 the button read
-            // as gray next to the other brand buttons.
             opacity: asking || !question.trim() ? 0.8 : 1,
           }}
         >
@@ -1509,7 +1286,7 @@ export function EstimateAskBar({ token, askToken, selectedFrequency, serviceMode
       </div>
 
       <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, textAlign: 'center' }}>
-        Prefer to read it yourself? See exactly what we apply and why:{' '}
+        See exactly what we apply and why:{' '}
         <a
           href={WAVES_PRODUCTS_SAFETY_URL}
           target="_blank"
@@ -1518,6 +1295,10 @@ export function EstimateAskBar({ token, askToken, selectedFrequency, serviceMode
         >
           Products &amp; Safety
         </a>
+      </div>
+      <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5, textAlign: 'center' }}>
+        Or <a href={estimateTextHref(estimate)} style={askContactLink}>text us</a>
+        {' '}or call <a href={`tel:${WAVES_PHONE_TEL}`} style={askContactLink}>{WAVES_PHONE_DISPLAY}</a>
       </div>
 
       {answer ? (
@@ -4152,26 +3933,13 @@ export function SoftExitSheet({ token, expiresAt = null, changeEligible = true, 
 // The sentence is the owner-approved one, word for word (decision page, 2026-11-21). "First
 // visit" and "Each visit after that" name bills; the unit on every price stays "per
 // application" (AGENTS.md). Change these words only on the owner's word.
-export function PriceFollowUps({ firstVisit = null, onAsk = null }) {
-  if (!firstVisit && !onAsk) return null;
+export function PriceFollowUps({ firstVisit = null }) {
+  if (!firstVisit) return null;
   return (
-    <div data-price-follow-ups="" style={{ display: 'grid', gap: 4, justifyItems: 'center', textAlign: 'center', margin: '4px 0 12px' }}>
-      {firstVisit ? (
-        <div data-first-visit-line="" style={{ fontSize: 16, color: ESTIMATE_TEXT, lineHeight: 1.5 }}>
-          First visit: <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(firstVisit.total)}</strong>
-          {` (${fmtMoney(firstVisit.firstApplication)} application + ${fmtMoney(firstVisit.setup)} one-time setup).`}
-          {` Each visit after that: ${fmtMoney(firstVisit.firstApplication)}.`}
-        </div>
-      ) : null}
-      {onAsk ? (
-        <button
-          type="button"
-          onClick={onAsk}
-          style={{ background: 'none', border: 'none', padding: '8px 12px', fontSize: 14, fontWeight: 600, color: ESTIMATE_BODY, textDecoration: 'underline', cursor: 'pointer' }}
-        >
-          Questions about this estimate? Ask Waves
-        </button>
-      ) : null}
+    <div data-first-visit-line="" style={{ fontSize: 16, color: ESTIMATE_TEXT, lineHeight: 1.5, textAlign: 'center', margin: '4px 0 12px' }}>
+      First visit: <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(firstVisit.total)}</strong>
+      {` (${fmtMoney(firstVisit.firstApplication)} application + ${fmtMoney(firstVisit.setup)} one-time setup).`}
+      {` Each visit after that: ${fmtMoney(firstVisit.firstApplication)}.`}
     </div>
   );
 }
@@ -9928,7 +9696,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     pricing?.oneTimeBreakdown?.items || [],
     estimate?.regulatedCertificateSurface === true,
   );
-  const copy = estimateCopyFor(serviceCategory);
   // Glass copy pack — null unless glass is active; every service category
   // has a pack now (unknown categories fall back to the property-generic
   // bundle pack), and every use below still falls back to the standard copy
@@ -10004,19 +9771,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       : withCity.replace(/\s*as soon as \{date\}/gi, '').replace(/\{date\}/g, 'soon');
   };
   const headline = fillGlassTokens(glassPack?.heroH1) || UNIVERSAL_HEADLINE;
-  // The server's intelligence.title/body outrank the static copy fallbacks in
-  // WaveGuardIntelligenceCard, so the glass headline has to be applied to the
-  // intelligence payload itself — metrics/signals/satellite stay untouched.
-  // The same one-time pack outranks the glass hero pack for the Waves AI
-  // card (where it carries AI copy) and the Ask Waves chips, so the card
-  // describes the service actually quoted instead of the generic pest plan.
-  const intelligenceDisplay = isRegulatedCertificateSurface
-    ? null
-    : oneTimeServiceCopy?.aiTitle && estimate.intelligence
-    ? { ...estimate.intelligence, title: oneTimeServiceCopy.aiTitle, body: oneTimeServiceCopy.aiBody }
-    : glassPack?.aiTitle && estimate.intelligence
-    ? { ...estimate.intelligence, title: fillGlassTokens(glassPack.aiTitle), body: glassPack.aiBody }
-    : estimate.intelligence;
+  const intelligenceDisplay = isRegulatedCertificateSurface ? null : estimate.intelligence;
   const askChips = oneTimeServiceCopy?.askChips?.length
     ? oneTimeServiceCopy.askChips
     : (glassPack?.askChips || pricing.askChips);
@@ -10815,12 +10570,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           eyebrowOverride={stateHero ? stateHero.eyebrow : (glassPack?.eyebrow || null)}
         />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
-        {/* Returning-visitor strip: the server projects it for any accept-active
-            row, which includes quote-required presentations that land here
-            (GH codex P2 on #3708). The Ask action follows this branch's own
-            ask-bar condition below. */}
+        {/* The server projects changes for any accept-active row, which includes
+            quote-required presentations that land here (GH codex P2 on #3708). */}
         {data.returnVisit
-          ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={showAskBar && !isRegulatedCertificateSurface} />
+          ? <ReturnVisitStrip returnVisit={data.returnVisit} />
           : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
@@ -10880,10 +10633,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {/* The property facts card: not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
         {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
-          quoteOpen && <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} title="Your property" />
+          quoteOpen && <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
         )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
+            estimate={estimate}
             preview={readOnlyPreview}
             token={token}
             askToken={estimate.askToken}
@@ -10958,8 +10712,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <>
       {!isRegulatedCertificateSurface ? (
         <>
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} copy={copy} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
+          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
           <EstimateAskBar
+            estimate={estimate}
             preview={readOnlyPreview}
             token={token}
             askToken={estimate.askToken}
@@ -10997,9 +10752,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           subline={fillGlassTokens(glassPack?.heroSub) || null}
         />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
-        {/* aiPanelBlock below renders the Ask bar on this branch (regulated
-            certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11012,11 +10765,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     );
   }
 
-  // Below Accept (owner 2026-12-03): direct Text Us to the estimate's own
+  // Below Accept, on the pages with no Questions card (the website's own frame and
+  // the regulated certificate pages): direct Text Us to the estimate's own
   // sending line with only a short human ref (never the secret token).
   // Declared before reviewContent so both review and configure paths read it
   // cleanly without a TDZ ReferenceError.
-  const textUsBelowAccept = (
+  const textUsBelowAccept = websiteMode || isRegulatedCertificateSurface ? (
     <EstimateTextUsBar
       estimate={estimate}
       pdfDocumentMode={pdfDocumentMode}
@@ -11026,7 +10780,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       replacingPaymentMethod={replacingPaymentMethod}
       staleQuoteNote={staleQuoteNote}
     />
-  );
+  ) : null;
 
   const reviewContent = (
     <>
@@ -11567,7 +11321,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
       {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
 
-      {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}
+      {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} /> : null}
 
       {slotIssueInBooking ? null : slotIssueBanner}
 
@@ -11615,11 +11369,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           <div id={PRICE_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {renderQuoteDetailCards()}
             <WhatYouPayBox box={whatYouPay} />
-            <PriceFollowUps
-              firstVisit={firstVisitLine}
-              // The link exists only where this layout renders the Ask bar at its end.
-              onAsk={glassContent && !isRegulatedCertificateSurface ? scrollToAskSection : null}
-            />
+            <PriceFollowUps firstVisit={firstVisitLine} />
           </div>
 
           {/* Waves AI panel + Ask bar render AFTER the price/plan (matches the
@@ -11703,7 +11453,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             <>
               <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
                 address={estimate.address}
-                copy={copy}
                 showYourWork={data.showYourWork || null}
                 mistingLayout={data.mistingLayout || null}
                 roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto}
@@ -11712,7 +11461,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               <CustomerReviews />
               {!isRegulatedCertificateSurface ? (
                 <EstimateAskBar
-            preview={readOnlyPreview}
+                  estimate={estimate}
+                  preview={readOnlyPreview}
                   token={token}
                   askToken={estimate.askToken}
                   selectedFrequency={selectedFrequency}

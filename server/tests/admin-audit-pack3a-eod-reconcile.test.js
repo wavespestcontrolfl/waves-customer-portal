@@ -122,7 +122,7 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
                 }
                 return [
                   { id: 'v-old', customer_id: 'c-1', service_type: 'Lawn Care', scheduled_date: '2026-11-01', status: 'pending', source_estimate_id: null, first_name: 'Sam', last_name: 'Backlog', technician_id: 't-1', tech_name: 'Tech One' },
-                  { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', source_estimate_id: 'est-1', first_name: 'Pat', last_name: 'Combined' },
+                  { id: 'v-comb', customer_id: 'c-2', service_type: 'Mosquito', scheduled_date: '2026-11-02', status: 'confirmed', arrived_at: new Date('2026-11-02T14:00:00Z'), window_start: '09:00:00', window_end: '10:30:00', estimated_duration_minutes: 90, source_estimate_id: 'est-1', first_name: 'Pat', last_name: 'Combined' },
                 ];
               });
             }
@@ -178,6 +178,8 @@ describe('Pack 3a — admin-command-center pagination, sort, invoice badge & EOD
           expect(page.visits.map((visit) => visit.employee)).toEqual([{ id: 't-1', name: 'Tech One', role: 'technician' }, null]);
           expect(page.visits[0].metadata).toMatchObject({ invoiceId: 'inv-draft-1', invoiceStatus: 'draft' });
           expect(page.visits[1].metadata).toMatchObject({ invoiceId: 'inv-comb-1', invoiceStatus: 'paid' });
+          expect(page.visits.map((visit) => visit.metadata.arrived)).toEqual([false, true]);
+          expect(page.visits[1].metadata).toMatchObject({ windowStart: '09:00:00', windowEnd: '10:30:00', estimatedDuration: 90 });
           const listCalls = callsByTable.filter((x) => x.table === 'scheduled_services as s')[1].calls;
           expect(listCalls).toContainEqual(['orderBy', 's.scheduled_date', 'asc']);
           expect(listCalls).toContainEqual(['offset', 50]);

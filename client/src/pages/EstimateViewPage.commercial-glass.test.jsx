@@ -243,10 +243,10 @@ describe('commercial first visit on the proposal page', () => {
 });
 
 describe('residential estimate page is unchanged', () => {
-  it('keeps the property card, the reviews and the questions, and never the proposal card', async () => {
+  it('keeps the property facts, the reviews and the questions, and never the proposal card', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(residentialQuotePayload())));
     render(<EstimateViewPage />);
-    await screen.findByText('Sample property review title');
+    expect(await screen.findByRole('heading', { name: 'How we priced it' })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'What neighbors say' })).toBeInTheDocument();
     expect(screen.getByLabelText('Ask Waves about this estimate')).toBeInTheDocument();
     expect(screen.queryByTestId('proposal-next-steps')).not.toBeInTheDocument();

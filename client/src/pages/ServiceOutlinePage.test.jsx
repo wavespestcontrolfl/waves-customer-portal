@@ -367,7 +367,7 @@ describe('ServiceOutlinePage drawn sections', () => {
   });
 
   // GATE_TS_OUTLINE: a Tree & Shrub packet names its program; two treatment cards share the fertilizer icon.
-  it('names the Tree & Shrub program in the badge and the tab title, and draws cards that share an icon', async () => {
+  it('names the Tree & Shrub program in the tab title, and draws cards that share an icon', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const content = {
       ...v13Content(),
@@ -387,8 +387,6 @@ describe('ServiceOutlinePage drawn sections', () => {
     };
     renderWith(content);
     await screen.findByRole('heading', { level: 2, name: 'Treatments That May Be Used' });
-    expect(screen.getByText('Tree & Shrub Program')).toBeInTheDocument();
-    expect(screen.queryByText('Lawn Care Program')).not.toBeInTheDocument();
     // The tab title is set in an effect after the packet renders: wait for it (CI ran the check before the effect).
     await waitFor(() => expect(document.title).toBe('Your Tree & Shrub Program Overview | Waves'));
     const cards = within(sectionOf('Treatments That May Be Used')).getAllByRole('listitem');
@@ -399,7 +397,6 @@ describe('ServiceOutlinePage drawn sections', () => {
   it('a packet with no service line stays the lawn program', async () => {
     renderWith(v13Content());
     await screen.findByRole('heading', { level: 2, name: 'Your Year At A Glance' });
-    expect(screen.getByText('Lawn Care Program')).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('Your Lawn Care Program Overview | Waves'));
   });
 
@@ -426,7 +423,6 @@ describe('ServiceOutlinePage drawn sections', () => {
     };
     renderWith(content);
     await screen.findByRole('heading', { level: 2, name: 'Your Year At A Glance' });
-    expect(screen.getByText('Pest Control Program')).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('Your Pest Control Program Overview | Waves'));
     const rows = [...sectionOf('Your Year At A Glance').querySelectorAll('details')];
     expect(rows.map((row) => row.querySelector('summary span').textContent)).toEqual(['Winter', 'Spring', 'Summer', 'Fall']);
@@ -457,7 +453,6 @@ describe('ServiceOutlinePage drawn sections', () => {
     };
     renderWith(content);
     await screen.findByRole('heading', { level: 2, name: 'Your Year At A Glance' });
-    expect(screen.getByText('Mosquito Program')).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('Your Mosquito Program Overview | Waves'));
     const rows = [...sectionOf('Your Year At A Glance').querySelectorAll('details')];
     expect(rows.map((row) => row.querySelector('summary span').textContent)).toEqual(['Winter', 'Spring', 'Summer', 'Fall']);

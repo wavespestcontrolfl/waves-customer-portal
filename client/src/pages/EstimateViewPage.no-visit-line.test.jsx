@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // The "no visit needed" sentence on the customer estimate page (owner 2026-11-22, option B: under the satellite photo in
-// the Waves AI card). The server decides who gets it and sends the words (GET /api/estimates/:token/data `noVisitLine`).
+// the "How we priced it" card). The server decides who gets it and sends the words (GET /api/estimates/:token/data `noVisitLine`).
 // The card prints them only while the satellite photo itself is the picture on the card: a card with no photo, a card
 // whose photo did not load, and a card whose photo a staff-made picture replaced (roof points), never show them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateViewPage from './EstimateViewPage';
 
@@ -40,8 +40,8 @@ async function renderPage(data) {
   });
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => data })));
   render(<EstimateViewPage />);
-  // The loading screen already has an h1, so wait for words that only the loaded estimate prints: the card's lead.
-  await screen.findByText(LEAD);
+  // The loading screen already has an h1, so wait for the address, which only the loaded estimate prints.
+  await screen.findAllByText(/77 Preview Lane/);
 }
 
 class VisibleObserver {
@@ -67,15 +67,14 @@ const roofPoints = {
 // True when `later` comes after `earlier` in the document.
 const follows = (later, earlier) => Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-describe('estimate page: the "no visit needed" sentence on the Waves AI card', () => {
-  it('prints the words the server sent, once, under the satellite photo; the lead stays as it is', async () => {
+describe('estimate page: the "no visit needed" sentence on the "How we priced it" card', () => {
+  it('prints the words the server sent, once, under the satellite photo', async () => {
     await renderPage(payload());
     const photo = await screen.findByAltText('Satellite view of 77 Preview Lane');
     const line = screen.getByTestId('no-visit-line');
     expect(line).toHaveTextContent(LINE);
     expect(line.textContent).toBe(LINE);
     expect(follows(line, photo)).toBe(true);
-    expect(screen.getByText(LEAD)).toBeInTheDocument();
     expect(document.body.textContent.split(LINE)).toHaveLength(2);
   });
 
@@ -98,7 +97,6 @@ describe('estimate page: the "no visit needed" sentence on the Waves AI card', (
 
   it('prints nothing when the card has no satellite photo', async () => {
     await renderPage(payload({ satelliteUrl: null }));
-    expect(screen.getByText(LEAD)).toBeInTheDocument();
     expect(screen.queryByTestId('no-visit-line')).toBeNull();
     expect(document.body.textContent).not.toContain(LINE);
   });
@@ -117,5 +115,30 @@ describe('estimate page: the "no visit needed" sentence on the Waves AI card', (
     expect(await screen.findByTestId('roof-points-card')).toBeInTheDocument();
     expect(screen.queryByTestId('no-visit-line')).toBeNull();
     expect(document.body.textContent).not.toContain(LINE);
+  });
+});
+
+describe('estimate page: the facts on the "How we priced it" card', () => {
+  it('prints each fact once and keeps the ones only the service has', async () => {
+    const data = payload({ extra: { showYourWork: { facts: [{ label: 'Home size', value: '2,150 sq ft', source: 'County records' }] } } });
+    data.estimate.intelligence.metrics = [{ label: 'Home', value: '2,150 sq ft' }, { label: 'Termite perimeter', value: '210 linear ft' }];
+    await renderPage(data);
+    expect(screen.getAllByText('2,150 sq ft')).toHaveLength(1);
+    expect(screen.getByText('Termite perimeter')).toBeInTheDocument();
+    expect(screen.getByText('210 linear ft')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Home size', '2,150 sq ft', 'Home', '2,150 sq ft', '2,150 sq ft', true],
+    ['Home size', '2,150 sq ft', 'Home', '2,400 sq ft', '2,400 sq ft', false],
+    ['Treatable turf', '4,000 sq ft (bounded by your county parcel area)', 'Treatable lawn', '4,000 sq ft', '4,000 sq ft (bounded by your county parcel area)', true],
+    ['Pool', 'Yes', 'Pool/Lanai', 'Yes (Medium cage)', 'Yes (Medium cage)', false],
+  ])('%s looked up as "%s", priced as %s "%s": prints only "%s"', async (label, value, metricLabel, metricValue, printed, sourced) => {
+    const data = payload({ extra: { showYourWork: { facts: [{ label, value, source: 'County records' }] } } });
+    data.estimate.intelligence.metrics = [{ label: metricLabel, value: metricValue }];
+    await renderPage(data);
+    const facts = screen.getByText(printed).closest('dl');
+    expect(facts.querySelectorAll('dd')).toHaveLength(1);
+    expect(within(facts).queryAllByText('County records')).toHaveLength(sourced ? 1 : 0);
   });
 });
