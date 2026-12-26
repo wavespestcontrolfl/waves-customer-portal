@@ -631,7 +631,8 @@ async function extendEstimate({
     // estimate drives customer comms (one thread per group).
     if (estimate.estimate_group_id) {
       const updatedSiblingRows = await trx('estimates')
-        .where({ estimate_group_id: estimate.estimate_group_id })
+        // Never a sibling that prices lawn work Waves does not do (owner 2026-12-26), read from the locked rows.
+        .where({ estimate_group_id: estimate.estimate_group_id }).whereNotIn('id', lockedGroup.filter((row) => estimateSellsRetiredLawnWork(row.estimate_data, row)).map((row) => row.id))
         .whereNot({ id: estimate.id })
         .whereNull('archived_at')
         .whereNull('price_locked_at')
@@ -661,8 +662,6 @@ async function extendEstimate({
         // (isEstimateExtensionRequestEligible), and a grouped sibling's extension, from the customer or from
         // staff, must not bring it back with the waiver past that date. It keeps its expiry and its status.
         .whereRaw(require('./plan-offer-estimate').PLAN_OFFER_ABSENT_SQL)
-        // Nor one that prices lawn work Waves does not do (owner 2026-12-26), read from the locked rows.
-        .whereNotIn('id', lockedGroup.filter((row) => estimateSellsRetiredLawnWork(row.estimate_data, row)).map((row) => row.id))
         // Atomic belt to the pre-mutation verdict (uncapped codex P0 r20):
         // while the gate is on a sibling that fails the authority predicate
         // is never revived, whatever raced between the verdict and here.
