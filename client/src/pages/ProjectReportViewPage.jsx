@@ -598,9 +598,7 @@ export default function ProjectReportViewPage() {
         {!isCertificate && (
         <div data-glass="card" style={cardStyle}>
           {followupRows(data).map(([label, value]) => (
-            <p key={label} style={{ margin: 0, fontSize: 16, lineHeight: 1.5, color: ESTIMATE_BODY }}>
-              <strong style={{ color: ESTIMATE_TEXT }}>{label}:</strong> {value}
-            </p>
+            <p key={label} style={{ margin: 0, fontSize: 16, lineHeight: 1.5, color: ESTIMATE_BODY }}><strong style={{ color: ESTIMATE_TEXT }}>{label}:</strong> {value}</p>
           ))}
 
           {/* Findings — suppressed whenever the AI-drafted sectioned
