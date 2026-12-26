@@ -116,13 +116,31 @@ describe('lead estimate automation gate', () => {
     ['One-Time Lawn Fertilization', 'fertilizer'],
     ['One-Time Lawn Insect Control', 'pest'],
     ['One-Time Lawn Fungus Control', 'fungicide'],
-    ['One-Time Lawn Care', 'weed'],
+    ['One-time lawn treatment for weeds', 'weed'],
   ])('%s prices as a one-time lawn %s treatment', (label, treatmentType) => {
     expect(mapServiceInterestToEstimateServices(label))
       .toMatchObject({ supported: true, services: { oneTimeLawn: { treatmentType } } });
     expect(Object.keys(mapServiceInterestToEstimateServices(label).services)).toEqual(['oneTimeLawn']);
     expect(mapServiceInterestToEstimateServices(`One-Time Pest Control + ${label}`).services)
       .toEqual({ oneTimePest: {}, oneTimeLawn: { treatmentType } });
+  });
+
+  // Owner 2026-12-26: an unclear lead waits for the office's pick, with no price, never quoted as weeds.
+  test.each(['One-Time Lawn Care', 'One-time lawn treatment, no weeds', 'One-Time Pest Control + One-Time Lawn Care'])('%s waits for the office to pick the treatment', async (serviceInterest) => {
+    const intake = {
+      email: 'lead@example.com', serviceInterest, fullAddress: '123 Main St, Venice, FL 34285',
+      normalizedAddress: { line1: '123 Main St', city: 'Venice', state: 'FL', zip: '34285' },
+    };
+    const readiness = evaluateLeadEstimateAutomationReadiness({ phone: '+19415550199', intake });
+    const draft = await buildAutomatedLeadDraftEstimate({ readiness, intake, body: { homeSqFt: 2200, lotSqFt: 15000 }, measurements: null });
+    expect(draft.automation).toMatchObject({ status: 'manual_review_required', generated: false, quoteRequiredReason: 'lawn_treatment_not_picked', services: { oneTimeLawn: {} } });
+    expect(draft.estimateData.engineResult).toBeUndefined();
+    // The estimate form opens with the service on and no treatment picked, from the draft or from the interest text alone.
+    for (const data of [draft.estimateData, {}]) {
+      const flags = draftRequestedServicesFromEstimate({ service_interest: serviceInterest }, data);
+      expect(flags.svcOnetimeLawn).toBe(true);
+      expect(flags.otLawnType).toBeUndefined();
+    }
   });
 
   test('one-time lawn drafts: weeds and fertilizer are one price, insects and fungus 20% more', async () => {

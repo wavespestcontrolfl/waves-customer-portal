@@ -80,16 +80,18 @@ enum API {
 
         var errorDescription: String? {
             switch self {
-            case .http(let code, let body): return Self.message(status: code, body: body)
-            case .network(let e): return "Network error: \(e.localizedDescription)"
-            case .decoding(let e): return "Decoding error: \(e.localizedDescription)"
+            case .http(_, let body): return Self.message(body: body)
+            case .network: return "Can't reach Waves. Check your signal, then tap Tap to Pay again."
+            case .decoding: return Self.plainFailure
             case .unauthorized: return "This payment timed out. Close this and tap Tap to Pay again."
             }
         }
 
+        private static let plainFailure = "Something went wrong. Close this and tap Tap to Pay again."
+
         // The terminal routes answer { error, code }. The common codes get a
-        // next step; any other shows the server's own text, not raw JSON.
-        private static func message(status: Int, body: String) -> String {
+        // next step; any other shows the server's own text, or a plain line when it sent none.
+        private static func message(body: String) -> String {
             struct ServerError: Decodable { let error: String?; let code: String? }
             let parsed = body.data(using: .utf8).flatMap { try? JSONDecoder().decode(ServerError.self, from: $0) }
             switch parsed?.code {
@@ -103,7 +105,7 @@ enum API {
                 return "Your sign-in ended. Sign in again on the portal page, then tap Tap to Pay again."
             default:
                 if let text = parsed?.error, !text.isEmpty { return text }
-                return "HTTP \(status): \(body)"
+                return plainFailure
             }
         }
     }

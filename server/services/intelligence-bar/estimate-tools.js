@@ -1454,19 +1454,21 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, termitePlan = null) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, mosquitoRule } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...mosquitoRule, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
-// A draft sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
+// A draft keeps the mosquito price list it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
 // compute_estimate may already have put today's plan on the inputs, so the saved draft decides, not the request. An archived
 // draft is replaced by a new quote, never revised.
-async function termitePlanSoldOnDraft(input, lead) {
+async function termsSoldOnDraft(input, lead) {
   const estimateId = input.estimateId || lead.estimate_id;
   const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
-  return draft?.status === 'draft' && !draft.archived_at && soldQuarterlyBait(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
+  if (draft?.status !== 'draft' || draft.archived_at) return {};
+  const saved = parseStoredJson(draft.estimate_data);
+  return { termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null, mosquitoRule: require('../estimate-floor-signal-replay').quotedMosquitoRule(saved) };
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {
@@ -3499,7 +3501,7 @@ async function createAgentEstimateDraft(input, actionContext = {}) {
   const accountPricing = accountPricingFromContext(leadContext);
   const anchoredInput = {
     ...anchored.input,
-    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, await termitePlanSoldOnDraft(input, leadResult.lead)),
+    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, await termsSoldOnDraft(input, leadResult.lead)),
     evidenceVerification: verifyAgentEvidenceQuotes(anchored.input.evidence, leadContext),
   };
   const preview = await computeAgentDraftPreview(anchoredInput, accountPricing);

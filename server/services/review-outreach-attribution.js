@@ -1,5 +1,17 @@
 'use strict';
 
+// How far a review ask got. The live /rate/<token> flow (review-gate.js) records score / category / submitted_at, NOT the
+// legacy rating / rated_at / redirected_to_google (those belong to the older review-public.js submitRating path), so BOTH
+// families count. A bare 8-10 score TAP stores category='promoter' with no submitted_at and no Google redirect
+// (review-gate.js /score): that draft must NOT count as rated, promoter or Google-directed, so the live-flow promoter is
+// gated on submitted_at.
+const ASK_STEPS_SQL = {
+  sent: '(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)',
+  opened: '(opened_at IS NOT NULL OR submitted_at IS NOT NULL OR rated_at IS NOT NULL)',
+  rated: '(submitted_at IS NOT NULL OR rated_at IS NOT NULL)',
+  reviewed: "(redirected_to_google = true OR (category = 'promoter' AND submitted_at IS NOT NULL))",
+};
+
 /**
  * Deduplicated 1:1 attribution of linked live Google reviews to the newest
  * prior sent review ask for that customer within 30 days (owner 2026-12-15
@@ -111,6 +123,7 @@ function formatOutreachAnalytics({
 }
 
 module.exports = {
+  ASK_STEPS_SQL,
   loadAttributedGoogleReviews,
   tallyAttributedGoogleReviews,
   formatOutreachAnalytics,

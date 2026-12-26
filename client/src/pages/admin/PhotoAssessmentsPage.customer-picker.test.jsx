@@ -11,6 +11,7 @@ import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+vi.mock("../../components/dashboard/ChartsTab", () => ({ default: () => null }));
 
 const CUSTOMER = {
   id: "cccccccc-0000-4000-8000-000000000003", firstName: "Synthetic", lastName: "Customer",

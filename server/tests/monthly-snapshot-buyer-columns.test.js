@@ -132,21 +132,21 @@ describe('the owner and the owner\'s field time', () => {
 
   test('minutes: standard on-site minutes of every service in a stop, plus one 20-minute drive per physical stop', async () => {
     const db = makeDb({ service_records: stops });
-    expect(await cols.ownerFieldMinutes(db, 't1', '2026-10-01', '2026-10-31')).toEqual({ minutes: (45 + 20) + (25 + 20) + (30 + 20), stops: 3 });
+    expect(await cols.ownerFieldMinutes(db, 't1', '2026-10-01', '2026-10-31')).toEqual({ minutes: (55 + 20) + (30 + 20) + (30 + 20), stops: 3 });
   });
 
   test('the drive is the configured Average Drive Time, read once through job-costing, not a fixed 20', async () => {
     mockDrive = 30;
     const db = makeDb({ service_records: stops });
-    expect(await cols.ownerFieldMinutes(db, 't1', '2026-10-01', '2026-10-31')).toEqual({ minutes: (45 + 30) + (25 + 30) + (30 + 30), stops: 3 });
+    expect(await cols.ownerFieldMinutes(db, 't1', '2026-10-01', '2026-10-31')).toEqual({ minutes: (55 + 30) + (30 + 30) + (30 + 30), stops: 3 });
     expect(jobCosting.refreshDriveTimeSetting).toHaveBeenCalledTimes(1);
   });
 
   test('hours and allowance: hundredths of an hour x the rate in effect; no rate counts 0; an unresolvable owner is unavailable', async () => {
     const results = { technicians: [{ id: 't1', phone: OWNER, employment_type: null }], service_records: stops };
     expect(await cols.ownerFieldTime(makeDb(results), { owner_field_hourly_rate: '25.00' }, '2026-10-01', '2026-10-31'))
-      .toEqual({ hours: 2.67, allowance: 66.75, onPayroll: false }); // 160 min = 2.67 h; 267 x 2500 cents
-    expect(await cols.ownerFieldTime(makeDb(results), null, '2026-10-01', '2026-10-31')).toEqual({ hours: 2.67, allowance: 0, onPayroll: false });
+      .toEqual({ hours: 2.92, allowance: 73, onPayroll: false }); // 175 min = 2.92 h; 292 x 2500 cents
+    expect(await cols.ownerFieldTime(makeDb(results), null, '2026-10-01', '2026-10-31')).toEqual({ hours: 2.92, allowance: 0, onPayroll: false });
     const none = makeDb({ technicians: [], service_records: stops });
     expect(await cols.ownerFieldTime(none, { owner_field_hourly_rate: '25.00' }, '2026-10-01', '2026-10-31')).toEqual({ hours: null, allowance: null, onPayroll: false });
     expect(await cols.ownerFieldTime(none, {}, '2026-10-01', '2026-10-31')).toEqual({ hours: null, allowance: 0, onPayroll: false });
@@ -154,7 +154,7 @@ describe('the owner and the owner\'s field time', () => {
 
   test('an owner on payroll: the hours are reported, no allowance is charged', async () => {
     const db = makeDb({ technicians: [{ id: 't1', phone: OWNER, employment_type: 'w2' }], service_records: stops });
-    expect(await cols.ownerFieldTime(db, { owner_field_hourly_rate: '25.00' }, '2026-10-01', '2026-10-31')).toEqual({ hours: 2.67, allowance: 0, onPayroll: true });
+    expect(await cols.ownerFieldTime(db, { owner_field_hourly_rate: '25.00' }, '2026-10-01', '2026-10-31')).toEqual({ hours: 2.92, allowance: 0, onPayroll: true });
   });
 });
 

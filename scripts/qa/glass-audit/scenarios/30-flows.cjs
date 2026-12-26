@@ -373,13 +373,13 @@ const login = {
 // ---------------------------------------------------------------------------
 const FAKE_TOKEN = 'glass-audit-fake-session-token';
 
-// /auth/me never answers → useAuth stays `loading` → "Loading your portal" card.
+// /auth/me never answers → useAuth stays `loading` → "Opening your account" card.
 // The promise deliberately never settles: the runner awaits handle() inside
 // its route callback, and a late fulfill against a closed context would
 // reject after the capture is done.
 const appAuthLoading = {
   id: 'app-auth-loading', family: 'auth', surface: 'customer', role: 'customer (session check)', route: '/ (auth pending)',
-  url: '/', ready: 'Loading your portal', settle: 900,
+  url: '/', ready: 'Opening your account', settle: 900,
   localStorage: { waves_token: FAKE_TOKEN },
   handle: ({ method, path }) => (method === 'GET' && path === '/api/auth/me' ? new Promise(() => {}) : null),
   notes: 'GET /api/auth/me is intentionally left pending (never resolves) so the session-check card stays on screen.',

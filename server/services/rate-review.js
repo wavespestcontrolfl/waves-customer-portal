@@ -999,7 +999,7 @@ const CADENCE_REKEY = Object.freeze({
 // than at today's list: the retired pest curve (services.pest.version),
 // frozen floors/minimums, legacy rodent posture, termite knob snapshots.
 const REPLAY_PIN_KEYS = ['manualDiscount', 'serviceSpecificDiscounts', 'serviceSpecificCredits', 'pestProgramFloorArmed', 'pestProgramFloorPerVisit',
-  'lawnProgramMinimumMonthly', 'lawnMinimumPerVisitAfterDiscount', 'legacyPricingRules', 'legacyTwoStoryRoof', 'legacyRodentAudit1202', 'rodentAudit1202CurrentServices', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'useLawnCostFloor', 'lawnCostPlusList', 'lawnCostPlusListBasis', 'commercialFloorsArmedServices', 'legacyCommercialAutoPrice', 'legacyCommercialAutoPriceServices', 'rodentWaveguardPostureReplay', 'termitePricingKnobs', 'mistingPricingKnobs', 'preSlabTermiticidePricingKnobs', 'preSlabLargeRulesReplay', 'trenchingTermiticidePricingKnobs', 'trenchingRenewalReplay', 'boraCarePricingKnobs', 'foamPricingKnobs', 'foamRecurringPricingKnobs'];
+  'lawnProgramMinimumMonthly', 'lawnMinimumPerVisitAfterDiscount', 'legacyPricingRules', 'legacyTwoStoryRoof', 'legacyRodentAudit1202', 'rodentAudit1202CurrentServices', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'useLawnCostFloor', 'lawnCostPlusList', 'lawnCostPlusListBasis', 'commercialFloorsArmedServices', 'legacyCommercialAutoPrice', 'legacyCommercialAutoPriceServices', 'rodentWaveguardPostureReplay', 'termitePricingKnobs', 'mistingPricingKnobs', 'preSlabTermiticidePricingKnobs', 'preSlabLargeRulesReplay', 'trenchingTermiticidePricingKnobs', 'trenchingRenewalReplay', 'boraCarePricingKnobs', 'foamPricingKnobs', 'foamRecurringPricingKnobs'];
 const REPLAY_PIN_SERVICE_KEYS = Object.freeze({ pest: ['version', 'pricingVersion'], lawn: ['programMinimumMonthly', 'useLawnCostFloor', 'costPlusList'] });
 
 // `activeFamilies`: the customer's plan lines TODAY, as
@@ -1218,6 +1218,8 @@ async function replayEstimate(estimate, { familyKey, cadence, activeFamilies, so
     const replayInputs = listReplayInputs(inputs, { familyKey, cadence, activeFamilies, savedPriorQualifying });
     // Today's rates, on the station length the quote was sold on.
     replayInputs.termiteBaitWalls = require('./termite-bait-length-source').savedBaitWalls(data);
+    // Current mosquito customers keep the price list they bought from (owner 2026-12-25).
+    Object.assign(replayInputs, require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(data));
     if (soldMix) {
       const pins = soldPosturePins(data, inputs);
       for (const key of SOLD_POSTURE_KEYS) if (pins[key]) replayInputs[key] = pins[key];

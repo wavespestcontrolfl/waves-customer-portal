@@ -317,7 +317,7 @@ function coVisitWork(chain, stop) {
  */
 function rawEstimateMinutes(stop) {
   // A planned row's stored estimate is usually the legacy 60 default; the
-  // co-visit sum must add planned minutes (pest 25 + lawn 20), not defaults.
+  // co-visit sum must add planned minutes (such as pest 30 + lawn 25), not defaults.
   const planned = plannedWorkMinutes(stop);
   if (planned != null) return planned;
   const raw = 'raw_estimate_minutes' in stop ? stop.raw_estimate_minutes : stop.estimated_duration_minutes;

@@ -1,12 +1,11 @@
 // =========================================================================
 // Fixed, client-owned copy + config for the lawn / tree-shrub / palm Photo
 // ID workup (L5 — renders only when the server sends `data.v2.kind ===
-// "workup"`, per PLANT-ENGINE-CONTRACT.md §6.7, and the subject chips /
-// guided shots per lawn-ts-photo-id-scope-20260927.md §5).
+// "workup"`, per PLANT-ENGINE-CONTRACT.md §6.7, and the guided
+// shots per lawn-ts-photo-id-scope-20260927.md §5).
 //
 // Everything exported here is either:
-//   - a client-side question label / chip config for the capture flow
-//     (never sent to the customer as a "finding" — these are OUR questions), or
+//   - the photo tips for the capture flow, or
 //   - one of the small set of FIXED section headings / phrase templates the
 //     scope and contract name explicitly for the workup card.
 // Every other string the workup card renders is payload text from the
@@ -44,146 +43,6 @@ export const GUIDED_SHOT_LABELS = {
   ],
 };
 
-// A tap on "Not sure" either sends the literal `not_sure` enum value (only
-// where the engine's own chip enum has one — recent_application) or omits
-// the key entirely (every other question — the engine treats missing chips
-// the same as "not sure": "chips … all optional … unknown keys ignored").
-export const NOT_SURE_VALUE = '__not_sure__';
-export const NOT_SURE_LABEL = 'Not sure';
-
-// type: 'string' (sent as-is) | 'number' (Number(value)) | 'boolean'
-// ('true'/'false' strings -> JS boolean) — matches the JSON types in the
-// contract's §6.7 example (`watering_days: 3`, `spreading: true`).
-export const CHIP_QUESTIONS = {
-  lawn: [
-    {
-      key: 'watering_days', type: 'number', label: 'Watering, days per week', notSureValue: null,
-      options: [
-        { value: '0', label: '0' },
-        { value: '1', label: '1' },
-        { value: '2', label: '2' },
-        { value: '3', label: '3+' },
-      ],
-    },
-    {
-      key: 'recent_application', type: 'string', label: 'Anything applied in the last 2 weeks, by anyone', notSureValue: 'not_sure',
-      options: [
-        { value: 'fertilizer', label: 'Fertilizer' },
-        { value: 'weed_control', label: 'Weed control' },
-        { value: 'insect_control', label: 'Insect control' },
-        { value: 'none', label: 'None' },
-      ],
-    },
-    {
-      key: 'onset', type: 'string', label: 'When did it start', notSureValue: null,
-      options: [
-        { value: 'days', label: 'Days' },
-        { value: 'weeks', label: 'Weeks' },
-        { value: 'months', label: 'Months' },
-      ],
-    },
-    {
-      key: 'spreading', type: 'boolean', label: 'Is it spreading', notSureValue: null,
-      options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
-    },
-    {
-      key: 'light', type: 'string', label: 'Light', notSureValue: null,
-      options: [
-        { value: 'full_sun', label: 'Full sun' },
-        { value: 'part_shade', label: 'Part shade' },
-        { value: 'shade', label: 'Shade' },
-      ],
-    },
-    {
-      key: 'pets', type: 'boolean', label: 'Do pets use this area', notSureValue: null,
-      options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
-    },
-    // No `grass_type` chip: PhotoIdSheet has no client-side signal for the
-    // account's grass type on file (that lives server-side in
-    // lawn-grass-context.js and is never passed down into this component
-    // today), so per the scope's own fallback ("or omit the chip if it
-    // cannot") the chip is omitted entirely rather than asking a customer
-    // whose grass type IS on file to re-enter it, or guessing at a UI-only
-    // "on file" signal. See the PR body for this decision.
-  ],
-  tree_shrub: [
-    {
-      key: 'watering', type: 'string', label: 'Watering', notSureValue: null,
-      options: [
-        { value: 'irrigation', label: 'Irrigation' },
-        { value: 'hand', label: 'By hand' },
-        { value: 'rain', label: 'Rain only' },
-      ],
-    },
-    {
-      key: 'recently_planted', type: 'boolean', label: 'Recently planted (under 6 months)', notSureValue: null,
-      options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
-    },
-    {
-      key: 'where_started', type: 'string', label: 'Where it started', notSureValue: null,
-      options: [
-        { value: 'whole', label: 'Whole plant' },
-        { value: 'one_side', label: 'One side' },
-        { value: 'lower', label: 'Lower' },
-        { value: 'top', label: 'Top' },
-      ],
-    },
-  ],
-  palm: [
-    {
-      key: 'fronds', type: 'string', label: 'Which fronds', notSureValue: null,
-      options: [
-        { value: 'oldest', label: 'Oldest' },
-        { value: 'newest', label: 'Newest' },
-        { value: 'all', label: 'All' },
-        { value: 'spear', label: 'The spear' },
-      ],
-    },
-    {
-      key: 'recently_planted', type: 'boolean', label: 'Recently planted (under 6 months)', notSureValue: null,
-      options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
-    },
-    {
-      key: 'fruit_dropping', type: 'boolean', label: 'Fruit dropping early', notSureValue: null,
-      options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
-    },
-  ],
-};
-
-const PLANT_NAME_LIMIT = 80;
-
-// Converts this session's tap answers into the engine's `chips` object.
-// Unanswered / "not sure with no enum value" questions are simply left out
-// — "chips … may be {}", "unknown keys ignored" (contract §2/§3).
-export function buildChipsPayload(subject, answers = {}) {
-  const questions = CHIP_QUESTIONS[subject] || [];
-  const chips = {};
-  for (const q of questions) {
-    const raw = answers[q.key];
-    if (raw === undefined || raw === null || raw === '') continue;
-    if (raw === NOT_SURE_VALUE) {
-      if (q.notSureValue) chips[q.key] = q.notSureValue;
-      continue;
-    }
-    if (q.type === 'number') chips[q.key] = Number(raw);
-    else if (q.type === 'boolean') chips[q.key] = raw === 'true';
-    else chips[q.key] = raw;
-  }
-  if (subject === 'tree_shrub' || subject === 'palm') {
-    // No search over a small local list yet (scope §5 / assignment): the
-    // customer types a free plant name instead. `plant_slug` stays null —
-    // never guessed from the free-text name — and `plant_name` is an extra
-    // key the engine's chip parser ignores today (contract: "unknown keys
-    // ignored"), carried along so a later PR can read it once search lands.
-    chips.plant_slug = null;
-    const name = String(answers.plant_name || '').trim().slice(0, PLANT_NAME_LIMIT);
-    if (name) chips.plant_name = name;
-  }
-  return chips;
-}
-
-export { PLANT_NAME_LIMIT };
-
 // ---- Workup card fixed copy (PLANT-ENGINE-CONTRACT.md §6.2, §6.5) --------
 
 export const LOCAL_FIT_LABELS = {
@@ -213,7 +72,8 @@ export function subjectPlantChipText(plant, subjectType) {
   return `${noun}: ${plant.common_name}${phrase ? ` — ${phrase}` : ''}`;
 }
 
-// evidence.chips readable phrases (assignment: "Evidence we have (photo
+// evidence.chips readable phrases: the answers saved with older
+// identifications, from when the photos step asked questions (assignment: "Evidence we have (photo
 // count + chips as readable phrases)"). Only chip keys/values this table
 // defines are ever rendered — an unrecognized key or value is skipped
 // rather than guessed at.

@@ -2,13 +2,13 @@
 //
 // The products on a general pest visit and a pest re-service (owner 2026-12-26): one fixed unit each (never teaspoons), the gallons in
 // sight under each spray, and a re-service that starts blank, with no home size behind it.
-import { houseMixKey, pestTankRows } from './fast-complete-dosage';
+import { houseMixKey, pestGallonsPatches, pestTankRows } from './fast-complete-dosage';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { UNIT_CHOICES, hasAmount, rowAmount } from './fast-complete-products';
 import { gallonsOf } from './lawn-weed-gallons';
 import { flOzNumber } from './mix-amount';
 import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
-import { perGallonOf } from './spray-gallons';
+import { gallonsPatch, perGallonOf } from './spray-gallons';
 
 export const PEST_GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [4, '4'], [6, '6'], [8, '8']];
 
@@ -71,8 +71,40 @@ export function crosscheckWarning(rows, feet) {
 /** The outside tank a row is sprayed from, or null. */
 export const pestTankOf = (rows, row) => ['taurus', 'crosscheck'].find((tank) => pestTankRows(rows, tank).some((item) => item.row.productId === row.productId)) || null;
 
+const ON = { active: true, waiting: false };
+// The products of a roach visit's one tank that are on the visit, or still wait for its gallons.
+const tankMates = (rows, row) => (row.sharedTank ? rows.filter((item) => item.sharedTank && (item.active || item.waiting)) : []);
+const ownGallons = (row, patch) => gallonsPatch(row, eachGallon(row, row.methodInput), patch);
+
+/** What tapped gallons change: this product, and everything mixed in the same tank. */
+export function gallonsPatches(rows, row, each, patch) {
+  const mates = tankMates(rows, row);
+  if (mates.length) return Object.fromEntries(mates.map((item) => [item.productId, { ...ownGallons(item, patch), ...ON }]));
+  const tank = pestTankOf(rows, row);
+  if (!tank) return { [row.productId]: { ...gallonsPatch(row, each, patch), ...ON } };
+  const patches = pestGallonsPatches(rows, tank, patch);
+  // The first tap on a tank puts everything mixed in it on the visit.
+  return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
+}
+
+export const LEVEL_NAMES = ['Low', 'Moderate', 'High'];
+
+// Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
+function strengthPatch(row, amount) {
+  if (row.amountTyped) return { mixRate: String(amount) };
+  return gallonsPatch(row, { amount, unit: eachGallon(row, row.methodInput).unit }, {});
+}
+
+/** What a tapped infestation level changes: this spray's strength, and everything's in the same tank, taken off or not. */
+export function levelPatches(rows, row, level) {
+  const mixed = row.sharedTank ? rows.filter((item) => item.sharedTank && item.levels) : [row];
+  return Object.fromEntries(mixed.map((item) => [item.productId, strengthPatch(item, item.levels[level])]));
+}
+
 /** Whether another product on the visit asks this one's gallons: the surfactant goes in the Crosscheck tank. */
 export function sharesGallons(rows, row) {
+  const mates = tankMates(rows, row);
+  if (mates.length) return mates[0] !== row;
   const [lead] = pestTankRows(rows, pestTankOf(rows, row));
   return Boolean(pestTankOf(rows, row) && lead.row !== row && (lead.row.active || lead.row.waiting));
 }
@@ -80,6 +112,8 @@ export function sharesGallons(rows, row) {
 /** Taking a product off or back on. The surfactant goes with Crosscheck: it is mixed in the same tank. */
 export function tapPatches(rows, row) {
   const change = { active: !row.active, waiting: false };
+  const mate = change.active && tankMates(rows, row).find((item) => item !== row && gallonsOf(item));
+  if (mate) return { [row.productId]: { ...ownGallons(row, { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther }), ...change } };
   const mates = houseMixKey(row.name) === 'crosscheck' ? pestTankRows(rows, 'crosscheck').map((item) => item.row) : [row];
   return Object.fromEntries([row, ...mates].map((item) => [item.productId, change]));
 }

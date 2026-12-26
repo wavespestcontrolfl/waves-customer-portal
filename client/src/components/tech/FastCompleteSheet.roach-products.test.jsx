@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+// The products of a cockroach visit (owner 2026-12-26): one tank inside, its strength by how bad the infestation is, the optional ones off.
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ROACH_CATALOG, ROACH_VISITS } from '../../dev-preview/roach-visits';
+import { amountIn, isOnVisit, productLine, tapGallons, tapProduct } from './productLinesTestKit';
+
+vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
+vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
+
+import FastCompleteSheet from './FastCompleteSheet';
+
+vi.setConfig({ testTimeout: 30000 });
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const ANTAPEX = 'Atticus Antapex WSG';
+const GENTROL = 'Gentrol Complete EC3';
+const GEL = 'Advion Evolution Cockroach Gel Bait';
+const GRANULE = 'Advion Insect Granule';
+const CROSSCHECK = 'LESCO Crosscheck Plus';
+
+// Each visit has its own id: the feet around a home are kept by visit.
+let visits = 0;
+async function openVisit(key, { feet = 215, pestBand = null } = {}) {
+  const { serviceType, serviceKey, typedType, defaults, schema } = ROACH_VISITS[key];
+  visits += 1;
+  const id = `svc-roach-${visits}`;
+  const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
+  const bodies = [];
+  const answers = [
+    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand } }],
+    ['/default-products', defaults],
+    ['/tech-rating-allowed', { allowed: false }],
+    ['/tech-tips', { available: false }],
+    ['/blog-posts', { available: false, posts: [] }],
+    ['/photos', { photos: [] }],
+    ['/treatment-zone', { enabled: true, treatmentZone: null }],
+    ['/typed-facts', { available: true, status: 'read', type: typedType, values: { activity_level: 'Heavy', areas_treated: 'Kitchen' }, heard: {}, unclearFields: [] }],
+    ['/generate-report', { report: 'WHAT WE FOUND\nRoaches.\n\nWHAT WE DID AND WHY\nWe treated the kitchen.' }],
+    ['/complete', { success: true }],
+  ];
+  const request = async (path, options) => {
+    if (path.endsWith('/complete')) bodies.push(JSON.parse(options.body));
+    return answers.find(([ending]) => path.split('?')[0].endsWith(ending))?.[1] || {};
+  };
+  const service = { id, customerName: 'Pat Jones', serviceType, address: '123 Main St', timeLabel: '9:00 AM', reportFlow: true, laneFlow: false, laneKey: null, typedFlow: true, typedType, typedSchema: schema, traceEligible: false };
+  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
+  await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
+  return { bodies };
+}
+
+const tapIn = (name, label) => fireEvent.click(within(productLine(name)).getByRole('button', { name: label }));
+const shows = (name, text) => expect(within(productLine(name)).getByText(text)).toBeTruthy();
+const hasGallons = (name) => !!within(productLine(name)).queryByRole('group', { name: 'Gallons sprayed' });
+
+async function sentProducts({ bodies }) {
+  fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Heavy roaches in the kitchen.' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
+  fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+  const send = await screen.findByRole('button', { name: 'Send and finish' }, { timeout: 10000 });
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  return Object.fromEntries(bodies[0].products.map((row) => [row.productId, row]));
+}
+
+describe('a German roach cleanout', () => {
+  test('one tap on the gallons fills both products of the tank, and both go on the record', async () => {
+    const sheet = await openVisit('german');
+    shows(GENTROL, 'Same tank');
+    shows(GENTROL, '1.3 fl oz per gallon');
+    expect(hasGallons(GENTROL)).toBe(false);
+    expect(isOnVisit(GEL)).toBe(false);
+    expect(screen.queryByLabelText('Feet around home')).toBeNull();
+    tapGallons(ANTAPEX, '2');
+    shows(ANTAPEX, '2 gal · 20 g');
+    shows(GENTROL, '2 gal · 2.6 fl oz');
+    const sent = await sentProducts(sheet);
+    expect(Object.keys(sent).sort()).toEqual(['antapex', 'gentrol']);
+    expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', applicationMethod: 'spot_treatment' });
+    expect(sent.gentrol).toMatchObject({ totalAmount: 2.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+  });
+
+  test('the infestation sets the whole tank: Antapex 10, 20 or 30 g, Gentrol 1.3, 2.6 or 5.2 fl oz per gallon, before or after the gallons', async () => {
+    const sheet = await openVisit('german');
+    tapIn(ANTAPEX, 'Moderate');
+    shows(ANTAPEX, '20 g per gallon');
+    tapGallons(ANTAPEX, '2');
+    shows(ANTAPEX, '2 gal · 40 g');
+    shows(GENTROL, '2 gal · 5.2 fl oz');
+    tapIn(ANTAPEX, 'High');
+    shows(ANTAPEX, '2 gal · 60 g');
+    shows(GENTROL, '2 gal · 10.4 fl oz');
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
+    expect(sent.gentrol).toMatchObject({ totalAmount: 10.4, amountUnit: 'fl_oz', rate: 5.2 });
+  });
+
+  test('a typed amount stays when the level changes', async () => {
+    await openVisit('german');
+    tapGallons(ANTAPEX, '1');
+    fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '25' } });
+    tapIn(ANTAPEX, 'High');
+    shows(ANTAPEX, '25 g');
+    shows(ANTAPEX, '30 g per gallon');
+  });
+
+  test('a product taken off stays off when the gallons change, and takes the tank\'s gallons when it comes back', async () => {
+    await openVisit('german');
+    tapProduct(GENTROL);
+    tapGallons(ANTAPEX, '1');
+    expect(isOnVisit(GENTROL)).toBe(false);
+    // The level tapped while it was off counts too.
+    tapIn(ANTAPEX, 'Moderate');
+    tapProduct(GENTROL);
+    shows(GENTROL, '1 gal · 2.6 fl oz');
+    // With Antapex off, Gentrol asks the gallons and the level itself.
+    tapProduct(ANTAPEX);
+    expect(hasGallons(GENTROL)).toBe(true);
+    tapIn(GENTROL, 'High');
+    shows(GENTROL, '1 gal · 5.2 fl oz');
+  });
+
+  test('the gel is one tap and its grams', async () => {
+    const sheet = await openVisit('german');
+    tapGallons(ANTAPEX, '1');
+    tapProduct(GEL);
+    shows(GEL, '0.5 g per spot');
+    fireEvent.change(amountIn(productLine(GEL)), { target: { value: '12' } });
+    expect((await sentProducts(sheet)).gel).toMatchObject({ totalAmount: 12, amountUnit: 'g', applicationMethod: 'bait_placement' });
+  });
+});
+
+describe('the other cockroach visits', () => {
+  test('palmetto bugs: Crosscheck is planned for the home at the house strength, the granules in pounds at their rate', async () => {
+    const sheet = await openVisit('palmetto');
+    expect(screen.getByLabelText('Feet around home').value).toBe('215');
+    shows(CROSSCHECK, '0.625 fl oz per gallon');
+    shows(CROSSCHECK, '1¾ gal · 1.09 fl oz');
+    shows(GRANULE, '2.3 lb per 1,000 sq ft');
+    expect(isOnVisit(ANTAPEX)).toBe(false);
+    fireEvent.change(amountIn(productLine(GRANULE)), { target: { value: '2.3' } });
+    const sent = await sentProducts(sheet);
+    expect(Object.keys(sent).sort()).toEqual(['crosscheck', 'granule']);
+    expect(sent.granule).toMatchObject({ totalAmount: 2.3, amountUnit: 'lb' });
+  });
+
+  test('palmetto bugs: a tested sprayer that puts out more mixes Crosscheck weaker', async () => {
+    await openVisit('palmetto', { pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25, lowered: true, note: 'Crosscheck is mixed weaker.' } });
+    shows(CROSSCHECK, '0.25 fl oz per gallon');
+  });
+
+  test('palmetto bugs at a home with no size on file: the feet are asked', async () => {
+    await openVisit('palmetto', { feet: null });
+    expect(screen.getByText('Linear feet missing')).toBeTruthy();
+  });
+
+  test('a follow-up offers Antapex and the gel, both off, and no growth regulator', async () => {
+    await openVisit('followup');
+    expect([isOnVisit(ANTAPEX), isOnVisit(GEL)]).toEqual([false, false]);
+    expect(screen.queryByRole('group', { name: /Gentrol|Tekko/ })).toBeNull();
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    shows(ANTAPEX, '½ gal · 5 g');
+  });
+
+  test('a vehicle: Tekko Pro shares the tank', async () => {
+    await openVisit('vehicle');
+    tapGallons(ANTAPEX, '½');
+    shows(ANTAPEX, '½ gal · 5 g');
+    shows('Tekko Pro IGR', '½ gal · 1 fl oz');
+  });
+});

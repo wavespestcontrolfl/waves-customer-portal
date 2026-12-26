@@ -3,8 +3,8 @@
 /**
  * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
  *
- * Copies saved estimate property measurements (homeSqFt, turfSqFt, bedSqFt,
- * atticSqFt, mosquitoSqFt, palmCount, treeCount) into the JSONB column
+ * Copies saved estimate property measurements (homeSqFt, groundSqFt, turfSqFt, bedSqFt,
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount, baitStations) into the JSONB column
  * `customer_properties.service_area_measurements.estimateSizing` keyed by
  * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
  * reviewed `areas`, or `fertilizerMap`.
@@ -15,9 +15,14 @@ const { addressKey } = require('./customer-properties');
 const { normStreet, normalizeZip } = require('./customer-property-address-keys');
 const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
+const { dateOnlyString } = require('../utils/date-only');
+const { savepointRead } = require('../utils/savepoint-read');
+const { etDateString } = require('../utils/datetime-et');
+const { isOneTimeLawnName } = require('../config/one-time-lawn-names');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
+  groundSqFt: [200, 200000],
   turfSqFt: [100, 1000000],
   bedSqFt: [50, 500000],
   atticSqFt: [100, 200000],
@@ -25,9 +30,12 @@ const BOUNDS = Object.freeze({
   palmCount: [1, 500],
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
+  baitStations: [1, 80],
+  visitPerimeterFt: [40, 20000],
 });
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const positiveFeet = (value) => (Number(value) > 0 ? Number(value) : null);
 const errCode = (err) => err?.code || err?.name || 'error';
 
 function parseJsonObject(raw) {
@@ -76,6 +84,38 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
   ], BOUNDS.palmTreatmentCount);
 }
 
+// The ground floor: its own size, else the living area over its floors. A condo's living area says nothing about it, and neither does
+// a home's with no floor count: `profiles` are the pricing engine's, which then write one floor (the lookup marks its own guess
+// 'default') and a footprint that is just the living area again.
+function groundFloorSizes(inputs, profiles) {
+  const all = [...inputs, ...profiles];
+  if (all.some((source) => /condo/i.test(source.propertyType || '') || source.footprintUnknown === true)) return [];
+  const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
+  // The estimator form saves the lookup's guessed floor count with no mark on it; the profile beside it says it was a guess.
+  const guessed = all.filter((source) => source.storiesSource === 'default').map((source) => Number(source.stories) || 1);
+  const floors = (source) => (source.storiesSource === 'default' || guessed.includes(Number(source.stories)) ? 0 : Number(source.stories));
+  // `footprint` first: an estimate edited after its lookup recomputes it and still carries the lookup's footprintSqFt.
+  const guessedGround = all.filter((source) => source.storiesSource === 'default').map(living);
+  const footprints = all.flatMap((source) => [source.footprint, source.footprintSqFt]).filter((size) => !guessedGround.includes(Number(size)));
+  if ([...inputs, ...profiles.filter((source) => source.storiesSource || source.storiesAssumed === false)].some((source) => floors(source) > 0)) {
+    return [...footprints, ...all.map((source) => (floors(source) > 0 ? living(source) / floors(source) : null))];
+  }
+  return footprints.filter((footprint) => !all.some((source) => living(source) === Number(footprint)));
+}
+
+// The measured distance around the home a quote was costed with, never one worked out from its footprint nor a condo's.
+function measuredPerimeters(inputs, profiles) {
+  if ([...inputs, ...profiles].some((source) => /condo/i.test(source.propertyType || '') || source.unitScoped === true)) return [];
+  return [...inputs.flatMap((source) => [source.perimeterLF, source.perimeterLf]),
+    ...profiles.filter((source) => source.perimeterSource === 'property_perimeter').map((source) => source.perimeter)];
+}
+
+function quotedBaitStations(data) {
+  const [result, engineResult] = [data.result, data.engineResult].map(parseJsonObject);
+  const lines = [result.lineItems, engineResult.lineItems, result.recurring?.services].filter(Array.isArray).flat();
+  return lines.find((line) => Number(line?.stations) > 0 && (line.service === 'rodent_bait' || isRodentBait(line.name || '')))?.stations ?? result.results?.rodBait?.stations;
+}
+
 function setBoundedField(out, key, candidates) {
   const value = firstBoundedInt(candidates, BOUNDS[key]);
   if (value !== null) out[key] = value;
@@ -107,6 +147,11 @@ function extractEstimateSizing(estimateData) {
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
   ]);
+  const [quoteInputs, quoteProfiles] = [[inp, eng, engSingle, draftEng, reqProf], [prop, resProp, engProp]];
+  setBoundedField(out, 'groundSqFt', groundFloorSizes(quoteInputs, quoteProfiles));
+  // For visit minutes only: the closeout dosage hints read `perimeterFt`, and a quote's number never sets a spray amount.
+  setBoundedField(out, 'visitPerimeterFt', measuredPerimeters(quoteInputs, quoteProfiles));
+  setBoundedField(out, 'baitStations', [quotedBaitStations(data)]);
   setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
     inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
@@ -169,6 +214,10 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const homeSqFt = boundedInt(est.homeSqFt, BOUNDS.homeSqFt);
   if (homeSqFt !== null) out.homeSqFt = homeSqFt;
+
+  setBoundedField(out, 'groundSqFt', [est.groundSqFt]);
+  setBoundedField(out, 'baitStations', [est.baitStations]);
+  setBoundedField(out, 'visitPerimeterFt', [est.visitPerimeterFt]);
 
   const atticSqFt = boundedInt(est.atticSqFt, BOUNDS.atticSqFt);
   if (atticSqFt !== null) out.atticSqFt = atticSqFt;
@@ -394,8 +443,8 @@ async function readSizingTables(conn, customerIds) {
       .whereIn('customer_id', customerIds)
       .where({ active: true })
       .select(
-        'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'zip',
-        'property_sqft', 'bed_sqft', 'palm_count', 'service_area_measurements',
+        'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip',
+        'property_sqft', 'bed_sqft', 'palm_count', 'linear_ft_perimeter', 'property_type', 'service_area_measurements',
       );
     const turfs = await c('customer_turf_profiles')
       .whereIn('customer_id', customerIds)
@@ -541,6 +590,98 @@ async function attachHoldEstimateSizing(conn, fallbackRows, customerById, rowMet
   }
 }
 
+const isRodentBait = (name) => /rodent.*bait/i.test(name) && !/commercial/i.test(name);
+const isLawn = (name) => /lawn|turf/i.test(name);
+const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name) && !isOneTimeLawnName(name);
+// A visit still being tried has a stand-in id ('__candidate__') the database cannot compare.
+const isBooked = (id) => /^[0-9a-f-]{36}$/i.test(id || '');
+const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
+
+// The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has. A condo keeps the
+// flat minutes its quote was costed with, whatever its building measures.
+async function attachGroundSizes(conn, rows, rowMeta) {
+  const { addressKey: lookupKey, getStoredGroundSizes } = require('./property-lookup/lookup-cache');
+  const whole = ({ address_line1: street, property_type: type }) => street && !/condo/i.test(type || '');
+  const homes = rows.filter((row) => isPest(row.service_type || '') && whole(rowMeta.get(row)?.prop || {})).map((row) => {
+    const { address_line1: street, address_line2: unit, city, state, zip } = rowMeta.get(row).prop;
+    return { row, hash: lookupKey([[street, unit].filter(Boolean).join(' '), city, state || 'FL', zip].filter(Boolean).join(', ')).hash };
+  });
+  if (!homes.length) return;
+  const sizes = await savepointRead(conn, (c) => getStoredGroundSizes(c, [...new Set(homes.map(({ hash }) => hash))]));
+  for (const { row, hash } of homes) {
+    const found = sizes.get(hash) || {};
+    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? row.property_sizing?.visitPerimeterFt ?? found.perimeterFt;
+    const groundSqFt = row.property_sizing?.groundSqFt ?? boundedInt(found.groundSqFt, BOUNDS.groundSqFt);
+    if (perimeterFt || groundSqFt) addFacts(row, { ...(groundSqFt ? { groundSqFt } : {}), ...(perimeterFt ? { perimeterFt } : {}) });
+  }
+}
+
+// A lawn visit's stored pattern and its date decide spreader or sprayer (scheduling/lawn-visit-method.js). Few schedule reads carry the
+// pattern, and the route simulations' own rows drop the date.
+async function attachLawnPatterns(conn, rows) {
+  const lawns = rows.filter((row) => row.id && isLawn(row.service_type || '') && row.property_sizing?.turfSqFt);
+  if (!lawns.length) return;
+  const stored = await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', lawns.map((row) => row.id).filter(isBooked)).select('id', 'recurring_pattern', 'scheduled_date'));
+  const byId = new Map(stored.map((visit) => [String(visit.id), visit]));
+  for (const row of lawns) {
+    const { recurring_pattern: lawnPattern, scheduled_date: lawnDate } = byId.get(String(row.id)) || {};
+    const date = dateOnlyString(row.scheduled_date || lawnDate);
+    addFacts(row, { ...(lawnPattern ? { lawnPattern } : {}), ...(date ? { lawnDate: date } : {}) });
+  }
+}
+
+const VISIT_PLACE = ['id', 'customer_id', 'property_id', 'technician_id', 'service_address_line1', 'service_address_line2',
+  'service_address_city', 'service_address_zip', 'scheduled_date', 'service_type'].map((column) => `scheduled_services.${column}`);
+const NOT_DONE = ['cancelled', 'skipped', 'rescheduled', 'no_show'];
+const CUSTOMER_PLACE = ['address_line1', 'address_line2', 'city', 'zip'].map((column) => `customers.${column} as customer_${column}`);
+
+// A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), whether the same technician has a pest
+// visit at that home that day, and whether it installs them: no station on the map before that day and no other bait visit there before it. A row may lack
+// its date, technician or address; the stored visit fills those in. The map is the main home's: another property of the same customer
+// goes by its own quote and visits.
+async function attachBaitFacts(conn, rows, rowMeta) {
+  const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
+  if (!bait.length) return;
+  const { stationRowsOnVisitDay } = require('./termite-stations');
+  const { samePlace } = require('./auto-dispatch/current-conflict');
+  const { excludeHeld } = require('./visit-hold');
+  const customerIds = [...new Set(bait.map((row) => row.customer_id))];
+  const [stations, booked] = await savepointRead(conn, async (c) => {
+    const visits = () => c('scheduled_services').leftJoin('customers', 'scheduled_services.customer_id', 'customers.id').select(...VISIT_PLACE, ...CUSTOMER_PLACE);
+    const own = await visits().whereIn('scheduled_services.id', bait.map((row) => row.id).filter(isBooked));
+    const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
+    return [
+      await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
+      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+        .whereNotIn('scheduled_services.status', NOT_DONE),
+      sameDays: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
+        .whereNotIn('scheduled_services.status', NOT_DONE) },
+    ];
+  });
+  const pest = booked.sameDays.filter((row) => isPest(row.service_type || ''));
+  for (const row of bait) {
+    const stored = booked.own.find(({ id }) => String(id) === String(row.id));
+    const visit = { ...row, ...stored, technician_id: row.technician_id ?? stored?.technician_id, scheduled_date: row.scheduled_date || stored?.scheduled_date };
+    const day = dateOnlyString(visit.scheduled_date);
+    const place = rowMeta.get(row);
+    const mainHome = place ? place.prop.is_primary !== false : !row.property_id && !row.service_address_line1;
+    const own = !mainHome ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
+    const baitStations = boundedInt(stationRowsOnVisitDay(own, day).length, BOUNDS.baitStations);
+    const here = (other) => String(other.customer_id) === String(visit.customer_id) && samePlace(other, visit);
+    const baitWithPest = pest.some((other) => dateOnlyString(other.scheduled_date) === day
+      && (other.technician_id ?? null) === (visit.technician_id ?? null) && here(other));
+    const baitInstall = !own.some((station) => etDateString(new Date(station.created_at)) < day)
+      && !booked.earlier.some((other) => String(other.id) !== String(row.id) && dateOnlyString(other.scheduled_date) < day && here(other));
+    addFacts(row, { ...(baitStations ? { baitStations } : {}), ...(baitInstall ? { baitInstall } : {}), baitWithPest, baitDay: day });
+  }
+}
+
+/** The bait visit as it would be on `day` with `beside`, the technician's other visits at that home. */
+function baitVisitBeside(visit, day, beside) {
+  if (visit.property_sizing?.baitWithPest === undefined) return visit;
+  return { ...visit, property_sizing: { ...visit.property_sizing, baitDay: day, baitWithPest: beside.some((other) => isPest(other.service_type || '')) } };
+}
+
 /**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
  * Matches `row.property_id` first, then stamped `service_address_*`, else primary;
@@ -567,6 +708,9 @@ async function attachPropertySizing(conn, rows) {
     if (estimateFallbackPending.length) {
       await attachHoldEstimateSizing(conn, estimateFallbackPending, customerById, rowMeta);
     }
+    await attachGroundSizes(conn, customerPending, rowMeta);
+    await attachBaitFacts(conn, customerPending, rowMeta);
+    await attachLawnPatterns(conn, [...initialUnsized].filter((r) => r));
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
@@ -578,5 +722,6 @@ module.exports = {
   sizingFromPropertyRow,
   syncPropertySizingFromEstimate,
   attachPropertySizing,
+  baitVisitBeside,
   _internals: { BOUNDS, boundedInt, parseJsonObject, sameEstimateAddress, sizingValuesEqual },
 };

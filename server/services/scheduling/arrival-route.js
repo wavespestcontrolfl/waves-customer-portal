@@ -154,19 +154,24 @@ function foldVisitUnit(target, stored, siblings) {
     && String(row.window_start || '').slice(0, 5) === String(stored.window_start || '').slice(0, 5)
     && !underWay(row));
   if (!clean) return null;
+  // Moved to another day or technician, a bait check has the visits moving with it beside it, not the ones it was booked with.
+  const { baitVisitBeside } = require('../property-sizing-sync');
+  const day = dateOnly(target.scheduled_date);
+  const stays = day === dateOnly(stored.scheduled_date) && (target.technician_id || null) === (stored.technician_id || null);
+  const moved = (row) => (stays ? row : baitVisitBeside({ ...row, scheduled_date: target.scheduled_date }, day, [target, ...siblings]));
   // The tapped member keeps its own row untouched: its work is resolved per
   // candidate window by buildPlacementTarget, exactly as for a visit alone
   // (so the offered hours and the picked-hour verdict agree, and a pending
   // length change counts). The siblings' work is added there. Every member's service is kept for the technician capability
   // checks, which must cover the whole combo.
   return {
-    ...target,
+    ...moved(target),
     memberIds: [stored.id, ...siblings.map(row => row.id)],
     // baseWorkDuration as groupRouteStops calls it for any member of a stop:
     // owner planning minutes apply to the siblings without pre-baking
     // per-member ramp (evaluateArrivalPlacement attaches ramp once per stop);
     // only the tapped row is exempt, as every target is.
-    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(row), 0),
+    siblingWorkMinutes: siblings.reduce((sum, row) => sum + baseWorkDuration(moved(row)), 0),
     memberServices: [target, ...siblings].map(row => ({ service_type: row.service_type, service_id: row.service_id, ...(row.service_key_snapshot ? { service_key_snapshot: row.service_key_snapshot } : {}) })),
   };
 }
