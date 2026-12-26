@@ -45,18 +45,22 @@ function isChangeNotice(input) {
   return CHANGE_NOTICE_TYPES.has(input.metadata?.original_message_type) || CHANGE_NOTICE_ENTRY_POINTS.has(input.entryPoint);
 }
 
-const last10Sql = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10)`;
+// The stored number as phoneIdentityKey reads it: a US number in any format is its ten digits, and a foreign one ('+' with
+// another country code) is NULL, so it can never match a US number that shares its last ten digits.
+const usNumberSql = (column) => `CASE WHEN REGEXP_REPLACE(${column}, '[^0-9]', '', 'g') ~ '^1[0-9]{10}$'
+    OR (TRIM(${column}) NOT LIKE '+%' AND REGEXP_REPLACE(${column}, '[^0-9]', '', 'g') ~ '^[0-9]{10}$')
+  THEN RIGHT(REGEXP_REPLACE(${column}, '[^0-9]', '', 'g'), 10) END`;
 
 // The number itself texted us, called us, or spoke with a person who called it.
 function phoneContact(conn, last10, since) {
   return [
     conn('sms_log').where({ direction: 'inbound' }).where('created_at', '>=', since)
       .whereRaw("COALESCE(message_type, '') NOT LIKE 'job\\_%'")
-      .whereRaw(`${last10Sql('from_phone')} = ?`, [last10]),
+      .whereRaw(`${usNumberSql('from_phone')} = ?`, [last10]),
     conn('call_log').where({ direction: 'inbound' }).where('created_at', '>=', since)
-      .modify((q) => whereNotSandboxCall(q)).whereRaw(`${last10Sql('from_phone')} = ?`, [last10]),
+      .modify((q) => whereNotSandboxCall(q)).whereRaw(`${usNumberSql('from_phone')} = ?`, [last10]),
     conn('call_log').where({ direction: 'outbound' }).where('created_at', '>=', since)
-      .whereRaw(personCallBackSql('call_log')).modify((q) => whereNotSandboxCall(q)).whereRaw(`${last10Sql('to_phone')} = ?`, [last10]),
+      .whereRaw(personCallBackSql('call_log')).modify((q) => whereNotSandboxCall(q)).whereRaw(`${usNumberSql('to_phone')} = ?`, [last10]),
   ];
 }
 

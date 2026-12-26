@@ -10,7 +10,7 @@ jest.mock('../services/messaging/send-window', () => ({
 }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn() }));
 
-const { randomUUID } = require('crypto');
+const { randomInt, randomUUID } = require('crypto');
 const db = require('../models/db');
 const gates = require('../config/feature-gates').gates;
 const TwilioService = require('../services/twilio');
@@ -18,8 +18,9 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 const { customerJustEngaged } = require('../services/messaging/recent-engagement');
 
 jest.setTimeout(60000);
-const PHONE = '+19415550188';
-const SPOUSE = '+19415550189';
+// A number per run: the lookup is by number, and other suites share this database.
+const PHONE = `+1941${randomInt(2000000, 9999998)}`;
+const SPOUSE = `+1941${Number(PHONE.slice(5)) + 1}`;
 const EMAIL = 'sample.customer@example.com';
 const hoursAgo = (h) => new Date(Date.now() - h * 60 * 60 * 1000);
 
@@ -70,6 +71,14 @@ postgres('a customer who was just in touch', () => {
     await add('emails', { gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: EMAIL, customer_id: customerId, label_ids: JSON.stringify(['SPAM']), received_at: hoursAgo(1) });
     await add('service_requests', { customer_id: customerId, category: 'other', subject: 'Office note', created_at: hoursAgo(1) });
     expect(await engaged()).toBe(false);
+  });
+
+  test('a foreign number with the same last ten digits is somebody else; the same number in another format is not', async () => {
+    const from = (phone) => add('sms_log', { direction: 'inbound', from_phone: phone, to_phone: '+19415550100', message_body: 'Hi', status: 'received', created_at: hoursAgo(1) });
+    await from(`+44${PHONE.slice(2)}`);
+    expect(await engaged()).toBe(false);
+    await from(`(${PHONE.slice(2, 5)}) ${PHONE.slice(5, 8)}-${PHONE.slice(8)}`);
+    expect(await engaged()).toBe(true);
   });
 
   test('another person on the account who was not in touch is not texted at night', async () => {

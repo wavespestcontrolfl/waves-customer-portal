@@ -616,15 +616,22 @@ describe('resolveConfirmationChannel — new client gets text AND email', () => 
       expect(AppointmentEmail.sendAppointmentConfirmationEmail).not.toHaveBeenCalled();
     });
 
-    test('a customer who was just in touch gets the confirmation at night (owner 2026-12-26)', async () => {
+    test('the confirmation goes at night when someone it is addressed to was just in touch (owner 2026-12-26)', async () => {
       const engagement = require('../services/messaging/recent-engagement');
       const logger = require('../services/logger');
-      const inTouch = jest.spyOn(engagement, 'customerJustEngaged').mockResolvedValue(true);
+      const inTouch = jest.spyOn(engagement, 'customerJustEngaged').mockImplementation(async ({ phone }) => phone === '+19415550002');
+      const held = expect.stringContaining('outside 8AM-8PM ET send window');
       try {
         tableAwareDb({ completedRow: { id: 'done-1' }, customerPhone: '+19415550001' });
+        getAppointmentContacts.mockImplementation(() => [{ phone: '+19415550001', role: 'primary' }]);
         await run();
-        expect(inTouch).toHaveBeenCalledWith({ customerId: 'c1', phone: '+19415550001' });
-        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('outside 8AM-8PM ET send window'));
+        expect(logger.info).toHaveBeenCalledWith(held);
+
+        // The spouse the notice also goes to is the one who called.
+        logger.info.mockClear();
+        getAppointmentContacts.mockImplementation(() => [{ phone: '+19415550001', role: 'primary' }, { phone: '+19415550002', role: 'service' }]);
+        await run();
+        expect(logger.info).not.toHaveBeenCalledWith(held);
       } finally {
         inTouch.mockRestore();
       }

@@ -383,11 +383,16 @@ function reminderSendWindowHold(channel, { smsEnabled = true } = {}) {
   return !isWithinSendWindowET();
 }
 
-// The confirmation's hold: a customer who was just in touch gets it at any hour (owner 2026-12-26).
+// The confirmation's hold: someone it is addressed to who was just in touch gets it at any hour (owner 2026-12-26).
+// The shared sender judges each number again, and safeSendAppointment queues the others for the window's open.
 async function confirmationHeldForMorning(customerId, channel, prefs) {
   if (!reminderSendWindowHold(channel, { smsEnabled: prefs.smsEnabled })) return false;
-  const customer = await db('customers').where({ id: customerId }).first('phone');
-  return !(await require('./messaging/recent-engagement').customerJustEngaged({ customerId, phone: customer?.phone }));
+  const customer = await db('customers').where({ id: customerId }).first();
+  if (!customer) return true;
+  const { customerJustEngaged } = require('./messaging/recent-engagement');
+  const { allowedContacts } = await resolveNoticeContacts(customer, prefs.raw, 'confirmation', 'appointment_confirmation');
+  const inTouch = await Promise.all(allowedContacts.map((contact) => customerJustEngaged({ customerId, phone: contact.phone })));
+  return !inTouch.includes(true);
 }
 
 // Office-lane hand-off with a VERIFIED result (codex on-merge round):
