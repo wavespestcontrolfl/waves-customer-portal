@@ -24,6 +24,7 @@ import { Switch, UiSurface } from "../../components/ui";
 import { PinnedWorkspaceLinks, WorkspaceGroup, WorkspaceLink } from "../../components/admin/AdminWorkspaceNavigation";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
+import useWalkupSetup from "../../hooks/useWalkupSetup";
 
 function FieldViewRow({ navigation }) {
   const fieldView = navigation.fieldView === true;
@@ -95,7 +96,8 @@ function MenuItemRow({ item }) {
 function MenuDirectory({ role }) {
   const office = role === "admin";
   const scoreboard = useTechScoreboardAvailability(role === "technician").status === "ready";
-  const menu = getAdminMobileMenu(role, { scoreboard });
+  const estimates = useWalkupSetup(role === "technician")?.enabled === true;
+  const menu = getAdminMobileMenu(role, { scoreboard, estimates });
   return (
     <div className={office ? "office-menu" : undefined}>
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">
