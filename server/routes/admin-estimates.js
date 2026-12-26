@@ -5260,8 +5260,7 @@ router.get('/', async (req, res, next) => {
       ,
       acceptanceRecordIds,
       soldByById,
-      lastCalledById,
-      lastCallOutcomeById,
+      lastCalledById, lastCallOutcomeById,
       stillDecidingById, handledById, leadById,
     ] = await Promise.all([
       (async () => {
