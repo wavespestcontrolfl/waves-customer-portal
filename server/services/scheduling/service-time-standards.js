@@ -53,7 +53,8 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   stingingInsect: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
   honeyBee: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   assessment: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
-  wdoInspection: Object.freeze({ planMinutes: 60, workMinutes: 55 }),
+  // Owner 2026-12-26: 45 for every WDO, whatever the home's size, attic or construction.
+  wdoInspection: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   deadAnimal: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
   smallPestJob: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
 });
@@ -179,20 +180,14 @@ const BAIT_STATIONS_DEFAULT = 5;
 
 /** Rodent bait stations (owner 2026-12-25): the first visit installs them; a check added to a same-day pest visit skips the setup. */
 function rodentBaitMinutes(sizing, { install = false, day = null } = {}) {
-  const { baitStations, baitWithPest, baitInstall, baitDay } = sizing || {};
+  const { baitStations, baitWithPest, baitInstall, baitDay, baitPestInside } = sizing || {};
   const n = positiveMeasure(baitStations) ?? BAIT_STATIONS_DEFAULT;
   if (install || baitInstall) return 10 + 4 * n;
-  // Tried on another day, the visit leaves its pest visit behind.
-  return (baitWithPest && (!day || day === baitDay) ? 2 : 6) + 2 * n;
+  // Tried on another day, the visit leaves its pest visit behind, unless the pest service is inside the same visit.
+  return (baitPestInside || (baitWithPest && (!day || day === baitDay)) ? 2 : 6) + 2 * n;
 }
 
 function sizedAtticMinutes(kind, measurements) {
-  if (kind === 'wdoInspection') {
-    const homeSqFt = positiveMeasure(measurements.homeSqFt);
-    if (homeSqFt) return homeSqFt < 1500 ? 45 : (homeSqFt <= 2500 ? 60 : 90);
-    const atticSqFt = positiveMeasure(measurements.atticSqFt);
-    return atticSqFt ? Math.max(45, Math.round(35 + (atticSqFt / 1000) * 12)) : null;
-  }
   const atticSqFt = positiveMeasure(measurements.atticSqFt);
   if (!atticSqFt) return null;
   const walk = 20 + (atticSqFt / 1000) * 5;
@@ -224,7 +219,7 @@ const SIZED_HANDLERS = Object.freeze({
 
 const PEST_KINDS = new Set([...Object.keys(PEST_FIELD_MINUTES), ...FIRST_OR_ONE_TIME_PEST, 'pest']);
 const LAWN_KINDS = new Set(['recurringLawn', 'monthlyLawn', 'lawnRound', 'lawn']);
-const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'wdoInspection', 'attic']);
+const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'attic']);
 
 /**
  * Property-sized route planning minutes for routine services when property

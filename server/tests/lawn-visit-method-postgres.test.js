@@ -6,7 +6,8 @@
  */
 const { randomUUID } = require('node:crypto');
 const { SPREADER_MONTHS } = require('../services/scheduling/lawn-visit-method');
-const { attachPropertySizing } = require('../services/property-sizing-sync');
+const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
+const { attachPropertySizing, attachAddOnVisits } = require('../services/property-sizing-sync');
 const { addressKey } = require('../services/property-lookup/lookup-cache');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -194,5 +195,28 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sized({ ...first })).toMatchObject({ baitInstall: true });
     await trx('termite_stations').where({ customer_id: customerId }).update({ created_at: '2039-01-10T15:00:00Z' });
     expect((await sized({ ...first })).baitInstall).toBeUndefined();
+  });
+
+  test('a service booked inside a visit is sized for the home and adds its own minutes, on every copy of the visit', async () => {
+    const { visit } = await home({ lookup: LOOKUP });
+    const [pest, next, plain] = ['2040-04-10', '2040-07-10', '2040-07-11'].map((scheduled_date) => ({ ...visit('Quarterly Pest Control Service'), scheduled_date }));
+    await trx('scheduled_services').insert([pest, next, plain]);
+    const line = (row, service_name) => ({ scheduled_service_id: row.id, service_name });
+    await trx('scheduled_service_addons').insert([line(pest, 'Quarterly Rodent Bait Station Service'), line(next, 'Quarterly Rodent Bait Station Service'),
+      line(next, 'Quarterly Mosquito Control Service'), line(next, 'Termite Bond Service (1-Year Term)')]);
+    const rows = [{ ...pest }, { ...next }, { ...next, window_start: '13:00' }, { ...plain }];
+    await attachPropertySizing(trx, rows);
+    const saved = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'true';
+    try {
+      const alone = plannedWorkMinutes(rows[3]);
+      // The first bait service installs the stations (30); the next one is a check beside its pest visit (12). Mosquito 30, the bond nothing.
+      expect(rows.map((row) => plannedWorkMinutes(row) - alone)).toEqual([30, 42, 42, 0]);
+      const flat = [{ ...pest }, { ...next }, { ...plain }];
+      await attachAddOnVisits(trx, flat);
+      expect(flat.map(plannedWorkMinutes)).toEqual([42, 72, 30]);
+    } finally {
+      if (saved === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = saved;
+    }
   });
 });

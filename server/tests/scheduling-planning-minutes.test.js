@@ -58,7 +58,7 @@ describe('planning minutes table', () => {
     ['Lawn Assessment', {}, 25],
     ['Waves Assessment', {}, 25],
     ['Termite Inspection', {}, 25],
-    ['WDO Inspection Service', {}, 60],
+    ['WDO Inspection Service', {}, 45],
     ['Rodent Control', {}, 30],
     ['Rodent Trapping Service', {}, 45],
     ['Rodent Trapping Follow-Up Visit Service', {}, 20],

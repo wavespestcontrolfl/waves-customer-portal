@@ -91,9 +91,9 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 5000 })).toBe(23);
     expect(sizedServiceMinutes('mosquito', { mosquitoSqFt: 15000 })).toBe(38);
 
-    // Attic: Assessment, Rodent, WDO (+10 form), Rodent Trapping (min 30)
+    // Attic: Assessment, Rodent, Rodent Trapping (min 30); a WDO has no size (owner 2026-12-26)
     expect(sizedServiceMinutes('assessment', { atticSqFt: 1800 })).toBe(29);
-    expect(sizedServiceMinutes('wdoInspection', { atticSqFt: 3000 })).toBe(71);
+    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200, atticSqFt: 3000 })).toBeNull();
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 1000 })).toBe(30);
     expect(sizedServiceMinutes('rodentTrapping', { atticSqFt: 3000 })).toBe(35);
 

@@ -652,7 +652,10 @@ async function attachBaitFacts(conn, rows, rowMeta) {
     const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
     return [
       await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
-      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds)
+        // Bait booked as its own visit, or inside another one.
+        .where((q) => q.where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+          .orWhereIn('scheduled_services.id', c('scheduled_service_addons').where('service_name', 'ilike', '%rodent%bait%').select('scheduled_service_id')))
         .whereNotIn('scheduled_services.status', NOT_DONE),
       sameDays: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
         .whereNotIn('scheduled_services.status', NOT_DONE) },
@@ -683,14 +686,61 @@ function baitVisitBeside(visit, day, beside) {
 }
 
 /**
+ * The services booked inside each visit (`scheduled_service_addons`), as visits of their own at the same home and day, so each one is
+ * sized and planned by the rules its own visit would have (owner 2026-12-26).
+ */
+async function readAddOnVisits(conn, rows) {
+  const visits = rows.filter((row) => row && isBooked(row.id) && !row.property_sizing?.addOnVisits);
+  if (!visits.length) return [];
+  const lines = await savepointRead(conn, (c) => c('scheduled_service_addons').whereIn('scheduled_service_id', [...new Set(visits.map((row) => row.id))])
+    .orderBy('id').select('scheduled_service_id', 'service_name', 'recurring_pattern'));
+  // One visit can be here twice: as booked, and as the visit being moved.
+  return visits.flatMap((visit) => lines.filter((line) => String(line.scheduled_service_id) === String(visit.id)).map((line) => {
+    const { property_sizing: _sizing, notes: _notes, is_callback: _callback, followup_included: _followUp, ...place } = visit;
+    return { visit, addOn: { ...place, service_type: line.service_name, ...(line.recurring_pattern ? { recurring_pattern: line.recurring_pattern } : {}) } };
+  }));
+}
+
+// They ride on the visit's sizing, the one field every copy of a route stop keeps.
+function putAddOnsOnVisits(found) {
+  for (const { visit, addOn } of found) {
+    const inside = [visit, ...found.filter((other) => other.visit === visit).map((other) => other.addOn)];
+    if (isRodentBait(addOn.service_type) && inside.some((line) => isPest(line.service_type || ''))) addFacts(addOn, { baitPestInside: true });
+  }
+  for (const { visit, addOn } of found) {
+    const { service_type, is_recurring, is_new_visit, recurring_pattern, property_sizing } = addOn;
+    addFacts(visit, { addOnVisits: [...(visit.property_sizing?.addOnVisits || []), { service_type, is_recurring, is_new_visit, recurring_pattern, property_sizing }] });
+    if (isRodentBait(visit.service_type || '') && isPest(service_type)) addFacts(visit, { baitPestInside: true });
+  }
+}
+
+/** The services inside each visit, without home sizes: for reads that plan every visit at its flat time (fail-open). */
+async function attachAddOnVisits(conn, rows) {
+  if (!conn || !Array.isArray(rows) || !rows.length) return rows;
+  try {
+    putAddOnsOnVisits(await readAddOnVisits(conn, rows));
+  } catch (err) {
+    logger.warn(`[property-sizing-sync] add-on load failed code=${errCode(err)}`);
+  }
+  return rows;
+}
+
+/**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
  * Matches `row.property_id` first, then stamped `service_address_*`, else primary;
  * customerless live holds and unsized fields fill from `source_estimate_id`.
+ * The services booked inside a visit are sized with it and ride on `property_sizing.addOnVisits`.
  */
 async function attachPropertySizing(conn, rows) {
   if (!conn || !Array.isArray(rows) || !rows.length) return rows;
-  const initialUnsized = new Set(rows.filter((r) => r && !r.property_sizing));
-  const customerPending = rows.filter(
+  const unsized = rows.filter((r) => r && !r.property_sizing);
+  const addOns = await readAddOnVisits(conn, rows).catch((err) => {
+    logger.warn(`[property-sizing-sync] add-on load failed code=${errCode(err)}`);
+    return [];
+  });
+  const pending = [...rows, ...addOns.map(({ addOn }) => addOn)];
+  const initialUnsized = new Set([...unsized, ...addOns.map(({ addOn }) => addOn)]);
+  const customerPending = pending.filter(
     (r) => initialUnsized.has(r) && r.customer_id != null && String(r.customer_id).trim() !== '',
   );
   try {
@@ -702,7 +752,7 @@ async function attachPropertySizing(conn, rows) {
       customerById = indexes.customerById;
       for (const row of customerPending) rowMeta.set(row, attachSizingToRow(row, indexes));
     }
-    const estimateFallbackPending = rows.filter(
+    const estimateFallbackPending = pending.filter(
       (r) => initialUnsized.has(r) && r.source_estimate_id != null && String(r.source_estimate_id).trim() !== '',
     );
     if (estimateFallbackPending.length) {
@@ -714,6 +764,7 @@ async function attachPropertySizing(conn, rows) {
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
+  putAddOnsOnVisits(addOns);
   return rows;
 }
 
@@ -722,6 +773,7 @@ module.exports = {
   sizingFromPropertyRow,
   syncPropertySizingFromEstimate,
   attachPropertySizing,
+  attachAddOnVisits,
   baitVisitBeside,
   _internals: { BOUNDS, boundedInt, parseJsonObject, sameEstimateAddress, sizingValuesEqual },
 };
