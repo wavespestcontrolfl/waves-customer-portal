@@ -345,7 +345,7 @@ const CODE_TALK = new RegExp(`\\b(?:to get into|the|a|an|is|to|his|her|their|hoa
 // "<name>'s garage code changed": the only wording whose name may be dropped. Anything more after the code ("... back door entry") may be a way in.
 const NAMED_CODE = new RegExp(`^(?:\\w+ ){0,3}codes? ?(?:\\b(?:is|are|was|has|now|new|changed|updated?|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b ?)*$`);
 
-const WAY_IN = /\b(?:entry|entrance)\b/;
+const WAY_IN = /\b(?:entry|entrance|keys? (?:is|are|under|behind))\b/; // "the key is under the mat"
 
 // Nothing but words about the code itself: "driveway gate", "Tom Nguyen's garage code changed". "Main entry is the back door" is a way in.
 function onlyTheCode(text, fields) {
