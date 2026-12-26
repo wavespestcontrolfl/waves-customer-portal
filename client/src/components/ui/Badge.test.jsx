@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -112,4 +113,12 @@ describe('Button variants', () => {
     expect(button).toHaveClass('bg-zinc-900', 'px-4', 'text-12');
     expect(warn).toHaveBeenCalledTimes(2);
   });
+});
+
+it('shows no tag dot on a screen of plain words', () => {
+  const css = readFileSync('src/styles/ui-workspace.css', 'utf8');
+  document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
+  render(<><div className="ui-tags-plain"><Badge>Protocols</Badge></div><Badge>Done</Badge></>);
+  expect(screen.getByText('Protocols').firstChild).not.toBeVisible();
+  expect(screen.getByText('Done').firstChild).toBeVisible();
 });

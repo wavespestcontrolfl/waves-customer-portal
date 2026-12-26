@@ -75,6 +75,8 @@
 @keyframes ui-action-spin { to { transform: rotate(360deg); } }
 /* Tag dot. The ring is the only motion and runs only on an active tag. */
 .ui-tag-dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+/* A screen whose tags are plain words: no dot. Several pages use it (admin contract, No clutter). */
+.ui-tags-plain .ui-tag-dot { display: none; }
 .ui-tag-dot--active::after {
   content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor;
   animation: ui-tag-ping 1.8s ease-out infinite;
