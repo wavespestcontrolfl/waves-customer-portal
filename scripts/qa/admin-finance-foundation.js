@@ -154,6 +154,7 @@ function fixtures(state) {
         ],
       }),
     ],
+    ["GET /api/admin/accounting/status", () => ({ enabled: false })],
     [
       "GET /api/admin/banking/charts",
       () => ({
