@@ -538,6 +538,16 @@ describe('POST / — admin create — Auto technician choice (GATE_UNASSIGNED_VI
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('Auto-assign failed'));
   });
 
+  test('gate on: Auto is asked for someone who may also do the station services booked next, which are not saved on this visit', async () => {
+    process.env.GATE_UNASSIGNED_VISIT_GUARD = 'true';
+    resolveOfficeAutoTechnician.mockResolvedValue({ technicianId: 'tech-no-absence', result: 'assigned', reason: 'only_assignable' });
+    const station = { serviceId: null, serviceName: 'Termite Bait Stations', name: 'Termite Bait Stations' };
+    const { status } = await post({ ...body, sameTechnicianServices: [station] });
+    expect(status).toBe(201);
+    expect(resolveOfficeAutoTechnician).toHaveBeenCalledWith(expect.objectContaining({ serviceAddons: [station] }));
+    expect(JSON.stringify(inserts)).not.toContain('Termite Bait Stations');
+  });
+
   test('gate on, Auto finds nobody: the visit still saves, unassigned, and the response says why', async () => {
     process.env.GATE_UNASSIGNED_VISIT_GUARD = 'true';
     resolveOfficeAutoTechnician.mockResolvedValue({ technicianId: null, result: 'unassigned', reason: 'several_assignable' });

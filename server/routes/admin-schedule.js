@@ -9549,7 +9549,8 @@ async function scheduleCreateHandler(req, res, next) {
       // (customer_properties.id). Absent → the sole-property anchor below.
       propertyId,
       // The WDO price the screen showed for a blank WDO line (wdoPriceCheck in the pricing below).
-      wdoExpectedPrice,
+      // sameTechnicianServices: the bait station services booked next for the same technician; Auto picks someone who may do them too.
+      wdoExpectedPrice, sameTechnicianServices,
     } = req.body;
     // Reassigned below when a residential lawn 9x series is written as rounds.
     let { recurringPattern, recurringIntervalDays } = req.body;
@@ -10173,7 +10174,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (!resolvedTechId) {
         const auto = await require('../services/scheduling/office-auto-technician').resolveOfficeAutoTechnician({
           date: scheduledDate, windowStart, windowEnd, durationMinutes: duration,
-          serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons,
+          serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons: [serviceAddons, sameTechnicianServices].flat().filter(Boolean),
           customerId, lat: bookingProperty?.lat ?? customer?.latitude ?? null, lng: bookingProperty?.lng ?? customer?.longitude ?? null,
           // The selected property's ZIP leads the territory pick (GATE_TERRITORY_ROUTING): a
           // secondary property with no pin must not read as the main one's coordinates.

@@ -16,6 +16,7 @@ const json = (body, status = 200) => ({ ok: status < 400, status, json: async ()
 const service = (id, service_key, name, base_price) => ({ id, service_key, name, base_price, billing_type: 'recurring', frequency: 'quarterly', default_duration_minutes: 30 });
 const CATALOG = [
   service('p', 'pest_general_quarterly', 'Pest plan', 117), service('t', 'termite_bait_quarterly', 'Termite stations', 99),
+  { ...service('s', 'termite_bait_quarterly', 'Seasonal stations', 60), frequency: 'seasonal_feb_oct' },
   service('r', 'rodent_bait_quarterly', 'Rodent stations', 89), service('l', 'lawn_care_recurring', 'Lawn plan', 70),
 ];
 
@@ -66,7 +67,14 @@ it.each([
   const { posts, save } = await book(['Pest plan', 'Termite stations'], { replies: [json({ id: 'visit-1', autoAssign })] });
   await save(2);
   expect(posts[0].assignmentMode).toBe('auto');
+  expect(posts[0].sameTechnicianServices.map(({ name }) => name)).toEqual(['Termite stations']);
   expect([posts[1].assignmentMode, posts[1].technicianId]).toEqual(expected);
+});
+
+it('books every station service, also two of one kind on different schedules', async () => {
+  const { posts, save } = await book(['Pest plan', 'Termite stations', 'Seasonal stations']);
+  await save(3);
+  expect(posts.map(({ serviceType }) => serviceType).sort()).toEqual(['Pest plan', 'Seasonal stations', 'Termite stations']);
 });
 
 it('a station visit that did not save is retried alone', async () => {

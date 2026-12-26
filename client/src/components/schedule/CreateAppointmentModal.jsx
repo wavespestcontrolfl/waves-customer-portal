@@ -2025,19 +2025,29 @@ const stationOf = (line, live) => live.find((kind) => STATION_KEYS[kind].test(li
 // The pest visits that open the sheet: a plan, a one-time treatment or a first visit.
 const isPestVisit = (line) => /^(pest_(general|control|recurring|onetime|initial)|one_time_pest_control$)/.test(lineKeyOf(line));
 
-/** One station group each for termite and rodent, or none when no pest visit of this booking would finish them. */
+/** The termite and rodent station services as groups of their own, or none when no pest visit of this booking would finish them. */
 export function splitStationLines(rows, live, groupLines) {
   const others = rows.filter((line) => !stationOf(line, live));
   const groups = groupLines(others);
   if (others.length === rows.length || !groups.some((group) => isPestVisit(group.lines[0]))) return groupLines(rows);
-  const stations = live.map((station) => [station, rows.filter((line) => stationOf(line, live) === station)]);
-  return [...groups, ...stations.filter(([, lines]) => lines.length).map(([station, lines]) => ({ ...groupLines(lines)[0], station }))];
+  const stations = live.flatMap((station) => {
+    const lines = rows.filter((line) => stationOf(line, live) === station);
+    return lines.length ? groupLines(lines).map((group) => ({ ...group, station })) : [];
+  });
+  return [...groups, ...stations];
 }
 
-/** Auto picks a technician free at that time, and the pest visit just took one: its stations go to the same person. */
+/**
+ * One technician for the pest visit and its stations. Auto picks for the pest visit among those who may do them all;
+ * the stations then go to that person, whom Auto would find busy at that time.
+ */
 export function stationTechnician(group, groups, savedOf) {
-  const pest = group.station && groups.find((one) => !one.station && isPestVisit(one.lines[0]));
-  const auto = pest && savedOf(pest)?.autoAssign;
+  const stations = groups.filter((one) => one.station);
+  const pest = stations.length && groups.find((one) => !one.station && isPestVisit(one.lines[0]));
+  if (group === pest) {
+    return { sameTechnicianServices: stations.flatMap((one) => one.lines).map((line) => ({ serviceId: line.id || null, serviceName: line.name, name: line.name })) };
+  }
+  const auto = group.station && pest && savedOf(pest)?.autoAssign;
   if (!auto) return {};
   return auto.technicianId ? { assignmentMode: 'choose', technicianId: auto.technicianId } : { assignmentMode: 'unassigned' };
 }
@@ -2049,7 +2059,7 @@ function nextVisitLines(preview, labelOf) {
 }
 
 function groupKey(group) {
-  if (group.station) return `station:${group.station}`;
+  if (group.station) return `station:${group.station}:${groupKey({ ...group, station: null })}`;
   if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
   if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
   // Seasonal groups are split ONE PER LINE, so the cadence alone would
