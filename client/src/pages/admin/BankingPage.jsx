@@ -1,3 +1,4 @@
+import MockCharts from "./mock-charts";
 // admin-ui-standard: v1
 import { PayeeName } from "../../components/admin/BrandLogo";
 import {
@@ -51,6 +52,7 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import { reportError } from "../../lib/reportError";
+const MockTab = () => <MockCharts of="bank" />;
 const API = import.meta.env.VITE_API_URL || "/api";
 
 function adminFetch(path, options = {}) {
@@ -148,7 +150,8 @@ function payoutStartAmount(attempts, method, limit) {
 }
 const BANKING_SECTIONS = [
   { key: "payouts", label: "Payouts" },
-  { key: "cashflow", label: "Cashflow" },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "forecast", label: "Forecast" },
   { key: "exports", label: "Exports" },
 ];
 // Cash has two views. Forecast is owner only (useCashForecastAvailable).
@@ -160,8 +163,8 @@ const CASH_VIEWS = [
 // "reconciliation", opens Payouts.
 const BANKING_NAV = new Map([
   ["payouts", { activeKey: "payouts", views: [], View: PayoutsTab }],
-  ["cashflow", { activeKey: "cashflow", views: CASH_VIEWS, View: CashFlowTab }],
-  ["forecast", { activeKey: "cashflow", views: CASH_VIEWS, View: CashForecastTab }],
+  ["dashboard", { activeKey: "dashboard", views: [], View: MockTab }],
+  ["forecast", { activeKey: "forecast", views: [], View: CashForecastTab }],
   ["exports", { activeKey: "exports", views: [], View: ExportsTab }],
 ]);
 // Cashflow periods come as "2026-12" (a month) or "2026-12-14" (the day a week starts on).

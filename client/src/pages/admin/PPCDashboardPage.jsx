@@ -1,3 +1,4 @@
+import MockCharts from "./mock-charts";
 // admin-ui-standard: v1
 import { useState, useEffect, useMemo, useCallback } from "react";
 import AdminLink from "../../components/admin/AdminLink";
@@ -395,22 +396,9 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
     <UiSurface className="flex flex-col gap-5 pb-8">
       <CampaignsLoadState phase={phase} onRetry={load} />
 
-      {hasCampaigns && (
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-          <KpiTile label="7-day spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />
-          <KpiTile label="Reported value (7d)" value={fmtMoney(totals.revenue)} sub="ad-platform conversion value, not booked revenue" metric="revenue" />
-          <KpiTile label="Reported ROAS" value={overallROAS} metric="roas" toneClass={roasToneClass(roasNum)} />
-          <KpiTile label="Conversions" value={fmt(totals.conversions)} sub={`${fmt(totals.clicks)} clicks`} />
-          <KpiTile label="Cost per reported conversion" value={overallCPL} sub={totals.cplUnavailable ? "unavailable: LSA includes PMax" : undefined} />
-          <KpiTile label="Avg CTR" value={overallCTR} />
-        </div>
-      )}
-
-      <AdsResultsCard />
+      <MockCharts of="ppc" />
       {hasCampaigns && <CampaignsCard campaigns={campaigns} />}
-      {hasCampaigns && <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />}
       <AdsHealthCard />
-      <Breakdowns30dCard campaigns={campaigns} />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />
     </UiSurface>
   );
