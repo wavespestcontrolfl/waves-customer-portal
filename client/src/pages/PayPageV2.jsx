@@ -840,11 +840,10 @@ function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bank
               {saveRequired
                 ? 'A payment method on file is required for recurring service, so this one is saved after you pay. '
                 : 'Only if you check the box to save it before you pay. '}
-              You can remove a saved method anytime in the Waves app or your customer portal, or by
-              emailing billing@wavespestcontrol.com or calling us.
+              You can remove a saved method anytime in the Waves app or your customer portal, or by emailing billing@wavespestcontrol.com or calling us.
             </PayFaqItem>
           )}
-            {bankFormReady && (
+          {bankFormReady && (
           <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
             You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
             in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
