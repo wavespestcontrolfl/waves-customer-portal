@@ -14,7 +14,7 @@ export function onReturnToApp(run) {
   };
 }
 
-// The visit on site while the Today page is open, for the glasses menu in the top bar.
+// The visit on site while today's route is open, for the glasses menu in the top bar.
 let currentVisit = null;
 const visitListeners = new Set();
 function publishVisit(next) {
@@ -22,7 +22,7 @@ function publishVisit(next) {
   visitListeners.forEach((listener) => listener());
 }
 const listenToVisit = (listener) => { visitListeners.add(listener); return () => visitListeners.delete(listener); };
-/** { id, customerName } of the visit on site, or null (also when Today is not open). */
+/** { id, customerName } of the visit on site, or null (also when no route is open). */
 export const useCurrentGlassesVisit = () => useSyncExternalStore(listenToVisit, () => currentVisit);
 
 /** The member of the current stop that is on site, or null. */

@@ -135,7 +135,7 @@ describe('report flow, voice fill on: products from the note', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // confirming is not a change to what the report was written from
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
@@ -153,7 +153,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(payload.productsApplied).toContain('Advion Ant Bait Gel');
     expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
     // the report was written from these rows: nothing is stale
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Advion Ant Bait Gel — 5 g' }));
     fireEvent.click(completeButton());

@@ -100,6 +100,9 @@ import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch
 import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
+import SavedCloseouts from "./SavedCloseouts";
+import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
+import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
@@ -116,7 +119,6 @@ import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
 import useReadAgain from "../../hooks/useReadAgain";
-import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useOfflineStatus } from "../../lib/adminOfflineCore";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
@@ -1192,9 +1194,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     onReplayed: refreshScheduleSilently,
   });
 
-  // The day the phone saved, or one that did not load, gives way by itself once Waves answers.
-  useVisiblePageRefresh(refreshScheduleSilently, { enabled: Boolean(offlineSnapshotAt || error) });
-
   // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
   // A new date or view drops any pending Book it lookup with the old rows
@@ -1340,6 +1339,14 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     });
   }, []);
 
+  // The sheet of each kind of closeout. A saved one names its kind; with its visit not on this day it has no details and no form.
+  const fastSheetOpeners = useRef({ lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, assessment: setAssessmentFastService,
+    termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService,
+    lawn: setLawnFastService, lawn_visit: setLawnFastService, pest: setPestFastService, report: setPestFastService });
+  const openSavedCloseout = (service, kind) => fastSheetOpeners.current[kind]({ ...service, savedCompletionKind: kind, fastCompletionRecoveryReportFlow: kind === "report" });
+  const fastSheetOpen = Boolean(pestFastService || treeShrubFastService || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService);
+  const detailsOf = (service) => (service?.fastCompletionRecoveryOnly ? undefined : () => setDetailService(service));
+
   // `fullForm` skips the Tree & Shrub sheet: the ?completeService deep link is
   // where TechHomePage's own sheet sends its "Full form" escape, and the sheet
   // mounted here uses it for the same escape.
@@ -1349,8 +1356,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // (owner 2026-10-09). Plain Close returns to it; any action that changes the
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
-  const fastSheetBehindDetails = !!(detailService && (pestFastService || treeShrubFastService
-    || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService));
   const closeFastSheetsBehindDetails = () => {
     [setPestFastService, setTreeShrubFastService, setLawnReserviceFastService, setShortFormService, setLawnFastService, setAssessmentFastService].forEach((set) => set(null));
   };
@@ -1421,6 +1426,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   });
 
   const handleComplete = useCallback((service, { fullForm = false } = {}) => {
+    if (service.fastCompletionRecoveryOnly) return;
     // A durable resume marker means CompletionPanel already committed this
     // closeout and owes a replay — it bypasses the project-backed guard (a
     // cut-over typed visit can still carry a leftover linked project, and
@@ -1449,14 +1455,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     // lawn re-service, tree & shrub, lawn, then pest and the specialty visits,
     // owner 2026-10-05 and 2026-10-08). A sheet's "Full form" button comes
     // back here with fullForm: true.
-    const openSheet = fullForm ? null : {
-      lawn_reservice: setLawnReserviceFastService,
-      tree_shrub: setTreeShrubFastService,
-      termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService,
-      lawn: setLawnFastService,
-      assessment: setAssessmentFastService,
-      pest: setPestFastService,
-    }[fastCompleteSheetFor(service, { stationMapOff, stationSheetOn })];
+    const openSheet = fullForm ? null : fastSheetOpeners.current[fastCompleteSheetFor(service, { stationMapOff, stationSheetOn })];
     if (openSheet) {
       openSheet(service);
       return;
@@ -1468,6 +1467,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     searchParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
   });
 
+  useSpokenCloseStop({ data, loading, error, staffId: fastCompleteOperatorId, setViewMode, setDate, onClose: handleComplete });
   const closeProjectEditor = async () => {
     if (projectEditorDirty && !(await confirm("Discard unsaved report edits?", { confirmLabel: "Discard edits" }))) return;
     setContinueProjectId(null);
@@ -1476,6 +1476,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   };
 
   const holds = useScheduleHolds({ services: data?.services, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
+  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: refreshScheduleSilently });
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return;
@@ -1885,6 +1886,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {onDayBoard && (
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
+          <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
@@ -2072,7 +2074,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(treeShrubFastService)}
+          onViewDetails={detailsOf(treeShrubFastService)}
           suspended={!!detailService}
         />
       )}
@@ -2081,7 +2083,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         row={lawnReserviceFastService}
         setRow={setLawnReserviceFastService}
         onClose={closeFastSheet(setLawnReserviceFastService)}
-        onViewDetails={() => setDetailService(lawnReserviceFastService)}
+        onViewDetails={detailsOf(lawnReserviceFastService)}
         onCompleted={(service, response) => finishRoutedSheet(service, invoicedSheetResponse(service, response))}
         {...routedSheetProps}
       />
@@ -2091,7 +2093,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         row={shortFormService}
         setRow={setShortFormService}
         onClose={closeFastSheet(setShortFormService)}
-        onViewDetails={() => setDetailService(shortFormService)}
+        onViewDetails={detailsOf(shortFormService)}
         onCompleted={finishRoutedSheet}
         {...routedSheetProps}
       />
@@ -2102,14 +2104,15 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         row={lawnFastService}
         setRow={setLawnFastService}
         onClose={closeFastSheet(setLawnFastService)}
-        onViewDetails={() => setDetailService(lawnFastService)}
+        onViewDetails={detailsOf(lawnFastService)}
         onCompleted={finishRoutedSheet}
       />
       {assessmentFastService && (
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
           service={{
-            id: assessmentFastService.id,
+            // `recoveryOnly`: a saved closeout whose visit is not on this day can be sent again or dropped, never started over.
+            id: assessmentFastService.id, recoveryOnly: assessmentFastService.fastCompletionRecoveryOnly === true,
             customerName: assessmentFastService.customer_name || assessmentFastService.customerName,
             serviceType: assessmentFastService.service_type || assessmentFastService.serviceType,
             address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",
@@ -2149,7 +2152,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(assessmentFastService)}
+          onViewDetails={detailsOf(assessmentFastService)}
           suspended={!!detailService}
         />
       )}
@@ -2180,7 +2183,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(pestFastService)}
+          onViewDetails={detailsOf(pestFastService)}
           suspended={!!detailService}
         />
       )}
@@ -2433,7 +2436,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           onCompleteService={(svc) => {
             // Complete from Details over an open fast sheet: back to that sheet,
             // its entries intact, rather than opening a second completion.
-            if (fastSheetBehindDetails) {
+            if (detailService && fastSheetOpen) {
               setDetailService(null);
               return;
             }

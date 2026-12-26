@@ -350,7 +350,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     await screen.findByRole('region', { name: 'Bait used' }, { timeout: 5000 });
     setBaitAmount();
-    await press('Write again');
+    await press('Rewrite');
     await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/generate-report'))).toHaveLength(2), { timeout: 5000 });
     await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
     await waitFor(() => expect(button('Send and finish both').disabled).toBe(false), { timeout: 5000 });
