@@ -53,7 +53,7 @@ describe('customer login recovery', () => {
   it('uses account-neutral copy after a success-shaped send response', async () => {
     await reachCodeStep();
 
-    expect(screen.getByText('If you receive a code at (941) 555-0123, enter it below.')).toBeInTheDocument();
+    expect(screen.getByText('If you receive a code at (941) 555-0123, enter it here.')).toBeInTheDocument();
     expect(screen.queryByText(/code sent/i)).not.toBeInTheDocument();
   });
 

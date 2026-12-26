@@ -82,3 +82,16 @@ it('tells the customer when switching to another property fails', async () => {
   await waitFor(() => expect(dialog.alert).toHaveBeenCalledWith('We could not switch to that property just now. Please try again.'));
   expect(screen.queryByText(/Switching/)).not.toBeInTheDocument();
 });
+
+it('stays on the contacts screen when another property is picked there', async () => {
+  window.history.replaceState({}, '', '/?tab=visits');
+  api.getPropertyNotificationPrefs.mockResolvedValue({ properties: auth.properties.map((p) => ({ id: p.id, customerId: p.id, preferences: {}, serviceContacts: [] })) });
+  auth.switchProperty.mockImplementation(async (id) => { auth.customer = auth.properties.find((p) => p.id === id); return true; });
+  render(<BrowserRouter><PortalPage /></BrowserRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Who else gets updates/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose which property you are viewing' }));
+  fireEvent.click(screen.getByRole('option', { name: /2 Second Ave/ }));
+  await waitFor(() => expect(auth.switchProperty).toHaveBeenCalledWith('property-2'));
+  await waitFor(() => expect(screen.queryByText(/Switching/)).not.toBeInTheDocument());
+  expect(await screen.findByRole('heading', { level: 1, name: 'Who else gets updates' })).toBeInTheDocument();
+});

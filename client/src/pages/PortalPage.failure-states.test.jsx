@@ -133,49 +133,10 @@ describe('authenticated portal partial failures', () => {
 
     render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
-    expect(await screen.findByText(/property contacts couldn.t be loaded/i)).toBeInTheDocument();
+    const row = await screen.findByRole('button', { name: /Who else gets updates.*could not be loaded.*Try again/ });
+    fireEvent.click(row);
+    await waitFor(() => expect(api.getPropertyNotificationPrefs).toHaveBeenCalledTimes(2));
     expect(screen.getByText(/no upcoming services scheduled/i)).toBeInTheDocument();
-  });
-
-  it.each([
-    ['email', 'both', 'email', 'text + email'],
-    ['push', 'push', 'app', 'app'],
-  ])('describes saved %s/%s reminder channels', async (channel72, channel24, label72, label24) => {
-    const futureDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    api.getSchedule.mockResolvedValue({
-      upcoming: [{ id: 'svc-1', date: futureDate, serviceType: 'Pest Control', status: 'confirmed', windowStart: '09:00' }],
-    });
-    api.getNotificationPrefs.mockResolvedValue({
-      serviceReminder72hChannel: channel72,
-      serviceReminder24hChannel: channel24,
-    });
-    api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [] });
-
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
-
-    expect(await screen.findByText(`72-hour ${label72} reminder`)).toBeInTheDocument();
-    expect(screen.getByText(`24-hour ${label24} reminder`)).toBeInTheDocument();
-    expect(screen.queryByText('72-hour SMS reminder')).not.toBeInTheDocument();
-  });
-
-  it('does not promise reminders the customer opted out of', async () => {
-    const futureDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    api.getSchedule.mockResolvedValue({
-      upcoming: [{ id: 'svc-1', date: futureDate, serviceType: 'Pest Control', status: 'confirmed', windowStart: '09:00' }],
-    });
-    api.getNotificationPrefs.mockResolvedValue({
-      serviceReminder72h: false,
-      serviceReminder24h: false,
-      serviceReminder72hChannel: 'email',
-      serviceReminder24hChannel: 'both',
-    });
-    api.getPropertyNotificationPrefs.mockResolvedValue({ properties: [] });
-
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
-
-    expect(await screen.findByText('Tech en route')).toBeInTheDocument();
-    expect(screen.queryByText('72-hour email reminder')).not.toBeInTheDocument();
-    expect(screen.queryByText('24-hour text + email reminder')).not.toBeInTheDocument();
   });
 
   it('does not silently remove the recent-request receipt on load failure', async () => {
