@@ -163,13 +163,13 @@ describe('standard job costing', () => {
         ['Mosquito Misting Service Plan', 25],
         ['Mosquito Misting Plan', 25],
         ['Mosquito Misting Refill', 20],
-        ['Tree & Shrub Service', 25],
-        ['Commercial Tree & Shrub', 25],
+        ['Tree & Shrub Service', 28],
+        ['Commercial Tree & Shrub', 28],
         ['Palm Injection', 25],
         ['Palm Injection Treatment', 25],
-        ['WDO Inspection', 55],
-        ['WDO Inspection (Real Estate)', 55],
-        ['Wood-Destroying Organism Inspection', 55],
+        ['WDO Inspection', 45],
+        ['WDO Inspection (Real Estate)', 45],
+        ['Wood-Destroying Organism Inspection', 45],
         ['Wasp Nest Removal', 30],
         ['Lawn Care Wasp Removal', 30],
         ['Bee Removal', 30],
@@ -209,10 +209,10 @@ describe('standard job costing', () => {
       for (const [name, expectedMinutes] of specialtyCases) {
         expect(standardLaborMinutesFor(name)).toBe(expectedMinutes);
       }
-      // Verify end-to-end costing picks up the specialty standard minutes (55m WDO -> 55/60 * 35 = 32.08).
+      // Verify end-to-end costing picks up the specialty standard minutes (45m WDO -> 45/60 * 35 = 26.25).
       const wdo = await cost(fakeDb(withSvc({ service_type: 'WDO Inspection' })));
-      expect(wdo.laborHours).toBe(0.92);
-      expect(wdo.labor_cost).toBe(32.08);
+      expect(wdo.laborHours).toBe(0.75);
+      expect(wdo.labor_cost).toBe(26.25);
     });
 
     test('unstandardized variable-duration jobs keep their measured time', async () => {

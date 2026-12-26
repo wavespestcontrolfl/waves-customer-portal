@@ -2765,7 +2765,7 @@ function cardPins(approved, wantsSeriesShift) {
   };
 }
 
-async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, roadSpender = null, approved }) {
+async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, movesWholePlan, roadSpender = null, approved }) {
   const service = await loadServiceWithCustomer(serviceId);
   if (!service) return { ok: false, reason: 'not_found' };
   if (!isValidReason(reasonCode)) return { ok: false, reason: 'bad_reason' };
@@ -3062,7 +3062,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
             ...(roadSpender ? { roadSpender } : {}),
             sourceSurface: 'quick_move',
             // The scope this branch decided (wantsSeriesShift); the rebooker judges it again on the locked anchor.
-            expectScope: 'series',
+            expectScope: 'series', movesWholePlan,
             qualityDates: rebookerQualityDates,
             // The intent is recorded WITH the operation (durable): the live
             // pass sends Quick Move's own moved-SMS (claimed on the row
@@ -3369,7 +3369,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
       id: job.id, ok: true, newDate: target.date, newWindow, smsSent: sms.sent, smsReason: sms.sent ? null : sms.reason,
       // applySeriesMoveEffects already broadcast this stop's board update; a
       // caller that emits one per moved stop must skip it (no double emit).
-      ...(shiftedOccurrences ? { boardBroadcastBySeriesEffects: true } : {}),
+      ...(shiftedOccurrences ? { boardBroadcastBySeriesEffects: true, seriesMoveId } : {}),
       ...(memberWarnings.length ? { warnings: memberWarnings } : {}),
       // The repair the alert names must match the actual failure (codex
       // #3609 r34): a parent-retarget failure has ZERO stragglers — every

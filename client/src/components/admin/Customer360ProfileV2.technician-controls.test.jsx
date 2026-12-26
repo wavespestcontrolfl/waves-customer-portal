@@ -142,16 +142,16 @@ describe('Edit for a technician', () => {
   const openEditor = async () => {
     mount('technician', {});
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    return screen.findByRole('dialog', { name: 'Edit contact' });
+    return screen.findByRole('dialog', { name: 'Edit customer' });
   };
 
-  it('has the phone and the email only, and saves just the one that changed', async () => {
+  it('has the name, phone, email and address only, and saves just the one that changed', async () => {
     const dialog = await openEditor();
-    expect(within(dialog).getAllByRole('textbox').map((box) => box.id && dialog.querySelector(`label[for="${box.id}"]`).textContent)).toEqual(['Phone', 'Email']);
+    expect(within(dialog).getAllByRole('textbox').map((box) => box.id && dialog.querySelector(`label[for="${box.id}"]`).textContent)).toEqual(['First name', 'Last name', 'Phone', 'Email', 'Address', 'Unit', 'City', 'ZIP']);
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'avery@example.invalid' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit contact' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).toBeNull());
     expect(putCalls().map(([url, options]) => [String(url).replace(/^.*\/admin/, '/admin'), JSON.parse(options.body)]))
       .toEqual([['/admin/customers/customer-a/contact', { email: 'avery@example.invalid' }]]);
   });

@@ -4992,7 +4992,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             )}
           </Button>
         )}
-        {/* The call bridge, booking and billing are office work: a technician corrects the phone or email and sends messages. */}
+        {/* The call bridge, booking and billing are office work: a technician corrects the name, phone, email or address and sends messages. */}
         {!isAdmin && <CustomerContactEditor key={c.id} customer={c} onSaved={() => onContactDecided()} />}
         {isAdmin && (
           <>

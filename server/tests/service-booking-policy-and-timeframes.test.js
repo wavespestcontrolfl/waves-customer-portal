@@ -15,7 +15,6 @@ const {
   _internals: durInternals,
 } = require('../services/pricing-engine/service-duration');
 const { tableMinutes } = require('../services/scheduling/planning-minutes');
-const { sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
 const { bookingServiceFor } = require('../routes/estimate-public');
 
 describe('server-side service booking policy (service-booking-policy.js)', () => {
@@ -164,9 +163,6 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(tableMinutes({ service_type: 'Cockroach Treatment Service', followup_included: true })).toBe(30);
     expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service' })).toBe(45);
     expect(tableMinutes({ service_type: 'Flea & Tick Treatment Service', followup_included: true })).toBe(30);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 1200 })).toBe(45);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 2000 })).toBe(60);
-    expect(sizedServiceMinutes('wdoInspection', { homeSqFt: 3200 })).toBe(90);
     expect(estimateLineOnSiteMinutes({ service: 'honey_bee_removal' })).toBe(45);
     expect(estimateLineOnSiteMinutes({ service: 'palm_injection', palmCount: 4 })).toBe(42);
   });

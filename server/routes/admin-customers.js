@@ -5158,7 +5158,7 @@ const customerUpdateHandler = async (req, res, next) => {
   }
 };
 router.put('/:id', requireAdmin, customerUpdateHandler);
-// Phone and email alone, also for a technician whose route the customer is on (services/tech-customer-contact.js).
+// Name, phone, email and address alone, also for a technician whose route the customer is on (services/tech-customer-contact.js).
 router.put('/:id/contact', (req, res, next) => {
   require('../services/tech-customer-contact').saveContact(req, res, next, { save: customerUpdateHandler, isEmailLike }).catch(next);
 });

@@ -1,4 +1,4 @@
-// Real migrated PostgreSQL, synthetic committed records removed afterwards. A technician corrects the phone or email of a
+// Real migrated PostgreSQL, synthetic committed records removed afterwards. A technician corrects the name, phone, email or address of a
 // customer on their route through the real route and the office's real save (owner 2026-12-26).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -17,7 +17,7 @@ const { etDateString } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
-postgres('a technician corrects a phone or email against migrated PostgreSQL', () => {
+postgres('a technician corrects a customer record against migrated PostgreSQL', () => {
   let db;
   const made = { customers: [], technicians: [] };
 
@@ -74,14 +74,27 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     const phone = number();
     const email = `new-${row.id}@example.invalid`;
     const saved = await put(`/${row.id}/contact`, {
-      phone: `(${phone.slice(2, 5)}) ${phone.slice(5, 8)}-${phone.slice(8)}`, email: email.toUpperCase(), firstName: 'Changed', monthlyRate: 1, active: false, addressLine1: '9 Other St',
+      phone: `(${phone.slice(2, 5)}) ${phone.slice(5, 8)}-${phone.slice(8)}`, email: email.toUpperCase(), monthlyRate: 1, active: false, state: 'GA', waveguardTier: 'Gold', payerId: 1,
     });
     expect(saved).toEqual({ status: 200, body: { success: true } });
-    expect(await stored(row.id)).toMatchObject({ phone, email, first_name: 'Synthetic', active: row.active, address_line1: '1 Test Way', monthly_rate: row.monthly_rate });
+    expect(await stored(row.id)).toMatchObject({ phone, email, first_name: 'Synthetic', active: row.active, address_line1: '1 Test Way', state: row.state, waveguard_tier: row.waveguard_tier, payer_id: row.payer_id, monthly_rate: row.monthly_rate });
     const [note, ...more] = await bell(row.id);
     expect(more).toEqual([]);
     expect(note.title).toBe("Customers — check Synthetic Contact's new phone and email");
     expect(note.detail).toContain(`Phone: ${row.phone} to ${phone}.`);
+  });
+
+  test('saves a corrected name and address, on the main home too, and tells the admins each change', async () => {
+    const row = await customer({ address_line2: 'Apt 4', city: 'Bradenton', state: 'FL', zip: '34205' });
+    await db('customer_properties').insert({ customer_id: row.id, is_primary: true, active: true, address_line1: '1 Test Way', address_line2: 'Apt 4', city: 'Bradenton', state: 'FL', zip: '34205' });
+    await onRoute(row);
+    expect(await put(`/${row.id}/contact`, { lastName: 'Married', addressLine1: '22 New Rd', addressLine2: '', city: 'Venice', zip: '34285' })).toEqual({ status: 200, body: { success: true } });
+    const home = { address_line1: '22 New Rd', address_line2: null, city: 'Venice', zip: '34285' };
+    expect(await stored(row.id)).toMatchObject({ first_name: 'Synthetic', last_name: 'Married', phone: row.phone, ...home });
+    expect(await db('customer_properties').where({ customer_id: row.id, is_primary: true }).first()).toMatchObject(home);
+    const [note] = await bell(row.id);
+    expect(note.title).toBe("Customers — check Synthetic Married's new name and address");
+    expect(note.detail).toContain('Last name: Contact to Married. Address: 1 Test Way to 22 New Rd. Unit: Apt 4 to none. City: Bradenton to Venice. ZIP code: 34205 to 34285.');
   });
 
   test('the bell reports what this save changed, not another save that landed at the same moment', async () => {
@@ -116,7 +129,8 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     expect((await stored(mine.id)).phone).toBe(mine.phone);
   });
 
-  test.each([[{}], [{ phone: '' }], [{ email: ' ' }], [{ email: 'nobody' }], [{ phone: '12' }], [{ phone: { a: 1 } }]])('refuses %j and changes nothing', async (body) => {
+  test.each([[{}], [{ phone: '' }], [{ email: ' ' }], [{ email: 'nobody' }], [{ phone: '12' }], [{ phone: { a: 1 } }],
+    [{ firstName: ' ' }], [{ addressLine1: '' }], [{ addressLine2: null }], [{ zip: '3428' }], [{ city: 'x'.repeat(201) }]])('refuses %j and changes nothing', async (body) => {
     const row = await customer();
     await onRoute(row);
     expect((await put(`/${row.id}/contact`, body)).status).toBe(400);
