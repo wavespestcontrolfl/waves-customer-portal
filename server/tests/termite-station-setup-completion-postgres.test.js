@@ -141,7 +141,8 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).update({ autopay_payment_method_id: null }).catch(() => {});
   await drop('payment_methods', { id: f.pmId });
   await drop('technicians', { id: f.techId });
-  await drop('customers', { id: f.customerId });
+  // Not swallowed: a customer that cannot be deleted means a test left a visit or a quote in the shared database, where another suite counts it.
+  await mockPg('customers').where({ id: f.customerId }).del();
 }
 
 async function complete(f, serviceId, overrides = {}) {
@@ -779,6 +780,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       const { id: _id, ...root } = await visitRow(f.rootId);
       const [later] = await mockPg('scheduled_services').insert({ customer_id: root.customer_id, service_id: root.service_id, service_type: root.service_type,
         source_estimate_id: f.estimateId, scheduled_date: root.scheduled_date, status: 'pending', is_recurring: true, estimated_price: YEAR }).returning('*');
+      f.setupVisitId = later.id;
       expect(await setupOwedAtVisit(mockPg, later)).toBeNull();
     });
 
