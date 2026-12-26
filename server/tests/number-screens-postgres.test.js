@@ -75,7 +75,19 @@ postgres('The screens against migrated PostgreSQL', () => {
   });
   const times = async (n, make) => { const made = []; for (let i = 0; i < n; i += 1) made.push(await make(i)); return made; };
 
+  // What other suites left behind is in every screen alike, so each number is what this test added to it.
+  const agreed = async () => {
+    const shown = {};
+    for (const [key, , run] of SCREEN_CHECKS) {
+      const { off, line } = await run(trx, now);
+      expect({ off, line }).toEqual({ off: false, line: expect.stringMatching(/: the screens agree on \$?[\d,]+\.$/) });
+      shown[key.replace('number_screens_', '')] = Number(line.replace(/^.* agree on|[^\d]/g, ''));
+    }
+    return shown;
+  };
+
   test('every number agrees when the screens count alike', async () => {
+    const before = await agreed();
     const [pat] = await times(4, () => customer());
     await times(5, () => customer({ pipeline_stage: 'new_lead', monthly_rate: null, waveguard_tier: null })); // an active record that is no customer
     await add('payments', { customer_id: pat, payment_date: last('10'), amount: 600, status: 'paid', processor: 'stripe', description: 'Synthetic' });
@@ -84,23 +96,23 @@ postgres('The screens against migrated PostgreSQL', () => {
     await times(4, () => add('estimates', { customer_id: pat, customer_name: 'Pat Fixture', token: randomUUID(), status: 'accepted', accepted_at: `${last('10')}T15:00:00Z`, monthly_total: 40 }));
     await times(4, () => add('service_records', { customer_id: pat, service_date: last('10'), service_type: 'Pest Control', status: 'completed', revenue: 90 }));
     await times(4, () => add('google_reviews', { google_review_id: randomUUID(), location_id: WAVES_LOCATIONS[0].id, reviewer_name: 'Pat', star_rating: 5, review_created_at: `${last('10')}T15:00:00Z` }));
-    const shown = {};
-    for (const [key, , run] of SCREEN_CHECKS) shown[key.replace('number_screens_', '')] = await run(trx, now);
-    expect(shown).toEqual({
-      customers: { off: false, line: 'Active customers: the screens agree on 4.' },
-      plans: { off: false, line: 'Customers on a plan: the screens agree on 4.' },
-      recurring: { off: false, line: 'Recurring revenue a month: the screens agree on $160.' },
-      collected: { off: false, line: 'Money collected since last month: the screens agree on $600.' },
-      leads: { off: false, line: 'Leads since last month: the screens agree on 4.' },
-      won: { off: false, line: 'Quotes won since last month: the screens agree on 4.' },
-      visits: { off: false, line: 'Visits done since last month: the screens agree on 4.' },
-      reviews: { off: false, line: 'Google reviews since last month: the screens agree on 4.' },
-    });
+    const after = await agreed();
+    expect(Object.fromEntries(Object.entries(after).map(([key, n]) => [key, n - before[key]])))
+      .toEqual({ customers: 4, plans: 4, recurring: 160, collected: 600, leads: 4, won: 4, visits: 4, reviews: 4 });
   });
 
-  test('a review taken off Google that one screen still counts is named with each number', async () => {
-    await times(4, () => add('google_reviews', { google_review_id: randomUUID(), location_id: WAVES_LOCATIONS[0].id, reviewer_name: 'Pat', star_rating: 5, review_created_at: `${last('10')}T15:00:00Z`, missing_since: now }));
-    expect(await check('reviews')).toEqual({ off: true, line: 'Google reviews since last month: the screens differ (Dashboard 0, Reviews 0, Waves AI charts 4).' });
+  test('a screen that starts to count differently is named with each number', async () => {
+    const page = require('../services/review-charts');
+    const own = page.reviewCharts;
+    const counts = jest.spyOn(page, 'reviewCharts').mockImplementation(async (...args) => {
+      const charts = await own(...args);
+      return { ...charts, buckets: charts.buckets.map((bucket, i, all) => (i === all.length - 1 ? { ...bucket, reviews: bucket.reviews + 40 } : bucket)) };
+    });
+    const { off, line } = await check('reviews');
+    counts.mockRestore();
+    expect(off).toBe(true);
+    const [, dashboard, reviews, charts] = line.match(/^Google reviews since last month: the screens differ \(Dashboard (\d+), Reviews (\d+), Waves AI charts (\d+)\)\.$/).map(Number);
+    expect([reviews - dashboard, charts - dashboard]).toEqual([40, 0]);
   });
 
   test('plan customers who all left within a month are named', async () => {
