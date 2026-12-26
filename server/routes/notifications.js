@@ -6,7 +6,7 @@ const db = require('../models/db');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled, accountSavedProperties } = require('../services/account-properties');
 const PropertyTexts = require('../services/property-notification-prefs');
 const rateLimit = require('express-rate-limit');
-const { gateEnvValue } = require('../config/feature-gates');
+const { gateEnvValue, appAlertsInviteLive } = require('../config/feature-gates');
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const AccountMembershipEmail = require('../services/account-membership-email');
@@ -233,6 +233,23 @@ const APP_FIRST_CHOICE_COLUMNS = {
   serviceCompleteChannel: ['service_complete_channel', 'service_complete_channel_explicit'],
   paymentConfirmationChannel: ['payment_receipt_channel', 'payment_receipt_channel_explicit'],
 };
+
+// The visit updates whose channel the customer set themselves (GATE_APP_ALERTS_INVITE).
+// The app's invite moves only the others to the app; without this list it never asks.
+// 'sms' is the only seeded value, so any other stored channel was a choice even where it
+// predates its marker. Request updates default to email, where a NULL marker is an
+// unknown older choice and only false is an untouched default.
+const VISIT_CHOICE_COLUMNS = {
+  appointmentConfirmationChannel: ['appointment_confirmation_channel', 'appointment_confirmation_channel_explicit'],
+  ...Object.fromEntries(Object.entries(APP_FIRST_CHOICE_COLUMNS).filter(([key]) => key !== 'paymentConfirmationChannel')),
+};
+
+function visitChannelsChosen(prefs, channelPrefs) {
+  const keys = Object.entries(VISIT_CHOICE_COLUMNS)
+    .filter(([, [column, marker]]) => channelPrefs[marker] === true || (channelPrefs[column] || 'sms') !== 'sms')
+    .map(([key]) => key);
+  return prefs.request_channel_explicit === false ? keys : [...keys, 'requestChannel'];
+}
 
 function channelValue(value, appPreferences = false) {
   return value === 'push' && appPreferences ? 'push' : CHANNEL_VALUES.includes(value) ? value : 'sms';
@@ -641,6 +658,7 @@ async function loadPreferencePayload(req) {
     // Email/Both offer keys on the ACCOUNT having an address — not on the
     // currently-selected property row alone.
     channelEmailAvailable: accountHasEmail,
+    ...(appPreferencesAvailable(req) && appAlertsInviteLive(req.customerId) ? { visitChannelsChosen: visitChannelsChosen(prefs, channelPrefs) } : {}),
     // Never changes emailEnabled; absent unless the holder's address carries a customer unsubscribe.
     ...(emailResubscribe ? { emailResubscribe } : {}),
     ...(emailBounce ? { emailBounce } : {}),

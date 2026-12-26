@@ -9,6 +9,7 @@ import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptional
 import { useBiometricLock } from './BiometricGate';
 import { ensurePushSubscription, isPushEnabled, syncPushSubscription } from '../lib/push-subscribe.js';
 import { isNativeApp, nativePushConnectionState, nativePushPermissionState, requestNativePushPermission } from '../native/nativePush.js';
+import { APP_ALERTS_ALLOWED_EVENT } from '../native/appAlerts.js';
 import { isWavesAdminApp } from '../native/platform';
 import { setInAppBadge } from '../native/wavesAdminPush';
 import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
@@ -199,6 +200,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [pushOn, setPushOn] = useState(false);
   const [pushEnabling, setPushEnabling] = useState(false);
   const [pushError, setPushError] = useState(null);
+  const [pushDenied, setPushDenied] = useState(false); // customer app: alerts refused on this phone
   const biometricLocked = useBiometricLock();
   const routerNavigate = useOptionalNavigate();
   const pushPromptRequested = useRef(false);
@@ -366,7 +368,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
     if (isNativeApp()) {
       nativePushConnectionState()
-        .then((state) => setPushOn(state === 'granted'))
+        .then((state) => { setPushOn(state === 'granted'); setPushDenied(state === 'denied'); })
         .catch(() => setPushOn(false));
     }
   }, [open, type]);
@@ -382,16 +384,17 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     try {
       if (type === 'customer' && isNativeApp()) {
         const result = await requestNativePushPermission();
+        setPushDenied(result === 'denied');
+        if (result === 'denied') return false;
         if (result !== 'granted') {
           const errors = {
-            denied: 'Notifications are off. Enable them for Waves in your device Settings, then try again.',
             setup_unavailable: 'The Waves app did not respond to notification setup. Close and reopen the app, then try again.',
             permission_unavailable: 'Waves did not receive a notification permission response. Check Waves in your device’s notification Settings, then try again.',
           };
           throw new Error(errors[result] || 'This device could not connect for app notifications. Check your connection and try again.');
         }
         setPushOn(true);
-        return;
+        return true;
       }
       // Pass apiBase so push enrollment hits the same backend the rest
       // of the bell talks to. Without this, ensurePushSubscription
@@ -409,11 +412,20 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
   };
 
+  // The customer's own tap (not the silent reconnect below): the invite then offers to move visit updates to the app.
+  const allowOnThisPhone = async () => {
+    if (await handleEnablePush()) window.dispatchEvent(new Event(APP_ALERTS_ALLOWED_EVENT));
+  };
+  // The phone sheet and the wide panel show the same strip.
+  const customerPushStrip = showPushStrip && (
+    <PushEnableStrip enabling={pushEnabling} error={pushError} denied={pushDenied} onClick={allowOnThisPhone} />
+  );
+
   // This bell mounts inside the authenticated customer portal. After Face ID
   // unlock it only reconnects a device that already allowed notifications (a
   // silent re-register, no popup). A device that has not been asked yet gets
   // Apple's permission popup only after the customer taps "Allow on this phone" in
-  // the drawer, so the popup never arrives cold. This ref avoids overlapping
+  // the drawer or "Turn on alerts" on Home (AppAlertsInvite), so it never arrives cold. This ref avoids overlapping
   // attempts when lock/foreground changes happen during the same mount.
   useEffect(() => {
     if (type !== 'customer' || !isNativeApp() || biometricLocked || pushPromptRequested.current) return;
@@ -853,14 +865,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               </div>
             </div>
 
-            {showPushStrip && (
-              <PushEnableStrip
-                customer
-                enabling={pushEnabling}
-                error={pushError}
-                onClick={handleEnablePush}
-              />
-            )}
+            {customerPushStrip}
 
             {/* Notification list — overscroll containment keeps the sheet's
                 scroll from chaining to the page behind it on iOS. */}
@@ -986,14 +991,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               </div>
             </div>
 
-            {showPushStrip && (
-              <PushEnableStrip
-                customer
-                enabling={pushEnabling}
-                error={pushError}
-                onClick={handleEnablePush}
-              />
-            )}
+            {customerPushStrip}
 
             {/* Notification List */}
             <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
@@ -1116,14 +1114,19 @@ const CUSTOMER_STRIP_COPY = {
   button: 'Allow on this phone',
   busy: 'Turning on…',
 };
+// Refused on this phone: only its Settings can turn alerts back on, so no button.
+const CUSTOMER_STRIP_DENIED = {
+  title: 'Alerts are off for Waves on this phone',
+  body: 'To get them, open your phone’s Settings, tap Waves, then Notifications.',
+};
 const CUSTOMER_STRIP_LOOK = {
   bg: CUSTOMER_SURFACE.soft, border: CUSTOMER_SURFACE.softBorder, text: CUSTOMER_SURFACE.text,
   muted: CUSTOMER_SURFACE.muted, button: CUSTOMER_SURFACE.text, pad: '14px 20px', titleSize: 15,
   bodySize: 14, bodyLine: 1.4, buttonSize: 14, buttonWeight: 600, buttonRadius: 10, minHeight: 44,
 };
 
-function PushEnableStrip({ enabling, error, onClick }) {
-  const copy = CUSTOMER_STRIP_COPY;
+function PushEnableStrip({ enabling, error, denied, onClick }) {
+  const copy = denied ? CUSTOMER_STRIP_DENIED : CUSTOMER_STRIP_COPY;
   const look = CUSTOMER_STRIP_LOOK;
   return (
     <div style={{
@@ -1139,7 +1142,7 @@ function PushEnableStrip({ enabling, error, onClick }) {
       <div style={{ marginBottom: 8, color: look.muted, fontSize: look.bodySize, lineHeight: look.bodyLine }}>
         {copy.body}
       </div>
-      <button
+      {!denied && <button
         onClick={onClick}
         disabled={enabling}
         style={{
@@ -1155,7 +1158,7 @@ function PushEnableStrip({ enabling, error, onClick }) {
         }}
       >
         {enabling ? copy.busy : copy.button}
-      </button>
+      </button>}
       {error && (
         <div style={{ marginTop: 8, color: '#C8312F', fontSize: 14, lineHeight: 1.4 }}>
           {error}
