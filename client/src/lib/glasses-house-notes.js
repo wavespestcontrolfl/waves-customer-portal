@@ -10,6 +10,18 @@ const KIND = 'house_note';
 const SCRATCH = 'house_note_scratch';
 const TRIES = 3;
 
+// Did this phone put the words of a note in the home note? true / false, by the note's id; "scratch that" may come much later,
+// and the same words can have been there before. Undefined when nobody knows any more.
+const ADDED = 'waves:glasses-notes-added';
+function addedHere() {
+  try { return new Map(JSON.parse(localStorage.getItem(ADDED))); } catch { return new Map(); }
+}
+function rememberAdded(id, added) {
+  const all = addedHere();
+  all.delete(id);
+  try { localStorage.setItem(ADDED, JSON.stringify([...all, [id, added]].slice(-50))); } catch { /* then it is not known */ }
+}
+
 const isMine = (item) => Boolean(item.takenBy) && item.takenBy === getAdminUser()?.id;
 // Somebody else can sign in while a save waits for the server, and every request goes out under the sign-in of that moment.
 function stillMine(item) {
@@ -46,15 +58,20 @@ async function addToHomeNote(item, words) {
     if (editable === false) throw Object.assign(new Error('read only'), { status: 403 });
     const before = note?.body || '';
     // In the note already: an earlier save whose answer got lost, or somebody wrote the same. Nobody knows which, so no Undo.
-    if (before.split('\n').includes(words)) return null;
+    if (before.split('\n').includes(words)) {
+      if (!addedHere().get(item.id)) rememberAdded(item.id, false);
+      return null;
+    }
     const body = underNote(before, words);
     if (body.length > HOME_NOTE_MAX) throw Object.assign(new Error('full'), { full: true });
     stillMine(item);
+    rememberAdded(item.id, true); // before the request: its answer can get lost
     try {
       const saved = await put(stopId, body, note, customerId);
       if (!saved?.note) throw new Error('Could not confirm the save.');
       return { note: saved.note, customerId, before };
     } catch (err) {
+      if (changedMeanwhile(err)) rememberAdded(item.id, false);
       if (!changedMeanwhile(err) || attempt === TRIES) throw err;
     }
   }
@@ -88,7 +105,7 @@ async function saveOne(item) {
 }
 
 // The last line with exactly these words. Nothing to do when it is not there: never saved, or taken out already.
-async function takeOutOfHomeNote(item, words) {
+async function takeOutOfHomeNote(item, words, added) {
   const { stopId, customerId: takenFor } = item;
   for (let attempt = 1; ; attempt += 1) {
     const { note, customerId, editable } = await adminFetch(visitNotePath(stopId));
@@ -96,6 +113,7 @@ async function takeOutOfHomeNote(item, words) {
     const lines = (note?.body || '').split('\n');
     const at = lines.lastIndexOf(words);
     if (at < 0) return;
+    if (added === undefined) throw Object.assign(new Error('unsure'), { unsure: true });
     if (editable === false) throw Object.assign(new Error('read only'), { status: 403 });
     stillMine(item);
     try {
@@ -112,15 +130,17 @@ async function scratchOne(item, target) {
   try {
     shown.words = await readWords(item);
     stillMine(item);
+    // Only words that this phone put there. A note still on the phone goes last: until then "Keep the note" keeps it.
+    const added = target?.status === 'saved_local' ? false : addedHere().get(item.note);
+    if (added !== false) await takeOutOfHomeNote(item, shown.words, added);
     if (target) await deleteGlassesQueueItem(target.id);
-    // A note that was never tried is on the phone only. Any other one can be in the home's note.
-    if (target?.status !== 'saved_local') await takeOutOfHomeNote(item, shown.words);
     await deleteGlassesQueueItem(item.id);
     announce(item.stopId);
     return { ...shown, saved: true, scratched: item.note };
   } catch (err) {
     if (err.signedOut) return null;
     await markGlassesQueueItem(item.id, 'failed', 'Not scratched');
+    if (err.unsure) return { ...shown, saved: false, reason: 'These words are in the home note, but Waves cannot tell if you just added them. Open the visit to take them out.' };
     const forGood = err.otherHome || [403, 404, 422].includes(err.status);
     return { ...shown, saved: false, reason: forGood ? 'These words are still in the home note, and you can no longer change it here. Tell the office.' : 'Not scratched yet. Waves tries again when you open the app with a signal.' };
   }

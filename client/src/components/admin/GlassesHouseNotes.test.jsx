@@ -27,6 +27,7 @@ const answer = (status, body) => new Response(JSON.stringify(body), { status, he
 const homeNote = (body, revision = 1) => ({ id: 'note-1', body, revision });
 
 beforeEach(() => {
+  localStorage.removeItem('waves:glasses-notes-added');
   signedIn = 'staff-1'; queue = []; saves = []; posted = []; beforeSave = null; words = {};
   homes = { 'visit-a': { note: null, customerId: 'home-a', editable: true }, 'visit-b': { note: homeNote('Side gate sticks.'), customerId: 'home-b', editable: true } };
   window.webkit = { messageHandlers: { wavesAdmin: { postMessage: (msg) => {
@@ -180,12 +181,41 @@ describe('notes spoken into the glasses', () => {
     expect(queue).toEqual([]);
   });
 
-  it('that failed once can be in the home note all the same: thrown away there too', async () => {
-    queue = [{ ...item('1'), status: 'failed' }, scratch('2', '1')]; words = { 1: 'Bathy dog.', 2: 'Bathy dog.' };
-    homes['visit-a'].note = homeNote('Bathy dog.', 1);
+  it('whose save got no answer can be in the home note all the same: thrown away there too', async () => {
+    queue = [item('1')]; words = { 1: 'Bathy dog.', 2: 'Bathy dog.' };
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => { const got = await fetch(url, options); if (options?.method === 'PUT') throw new TypeError('Load failed'); return got; }));
+    expect((await saveHouseNotes())[0].saved).toBe(false);
+    vi.stubGlobal('fetch', fetch);
+    expect(homes['visit-a'].note.body).toBe('Bathy dog.');
+    queue.push(scratch('2', '1'));
     await saveHouseNotes();
     expect(homes['visit-a'].note).toBeNull();
     expect(queue).toEqual([]);
+  });
+
+  it('thrown away never take a line that was there before, also with the same words', async () => {
+    homes['visit-b'].note = homeNote('Two cats inside.', 2);
+    queue = [item('1', 'visit-b')]; words = { 1: 'Two cats inside.', 2: 'Two cats inside.' };
+    await saveHouseNotes();
+    queue = [scratch('2', '1', 'visit-b')];
+    await saveHouseNotes();
+    expect(homes['visit-b'].note.body).toBe('Two cats inside.');
+    expect(saves).toEqual([]);
+    expect(queue).toEqual([]);
+  });
+
+  it('not saved yet and not thrown away yet are still there after "Keep the note"', async () => {
+    homes['visit-a'].status = 500;
+    queue = [item('1')]; words = { 1: 'Bathy dog.', 2: 'Bathy dog.' };
+    await saveHouseNotes();
+    queue.push(scratch('2', '1'));
+    render(<GlassesHouseNotes available />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep the note' }));
+    await waitFor(() => expect(queue.map((entry) => entry.id)).toEqual(['1']));
+    delete homes['visit-a'].status;
+    await saveHouseNotes();
+    expect(homes['visit-a'].note.body).toBe('Bathy dog.');
   });
 
   it('that cannot be thrown away say so and wait on the phone', async () => {
