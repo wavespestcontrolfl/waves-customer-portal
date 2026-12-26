@@ -626,14 +626,15 @@ describe('auto-growing composer', () => {
     expect(box).toHaveValue('日本語');
   });
 
-  it('at rest shows only the Waves face; a tap shows photo and mic; a press outside hides them; typing swaps the mic for Ask', async () => {
+  it('at rest shows the Waves face, its name and the mic; a tap adds the photo button; a press outside hides it; typing swaps the mic for Ask', async () => {
     const ref = createRef();
     render(<MemoryRouter><RouteHarness paletteRef={ref} /></MemoryRouter>);
     const photo = () => screen.queryByRole('button', { name: 'Add a photo' });
     expect(photo()).not.toBeInTheDocument();
     const box = screen.getByLabelText('Ask Waves AI');
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Waves AI');
     expect(document.querySelector('.ask-bar [data-icon="waves-face"]')).toBeVisible();
+    expect(document.querySelector('.ask-bar__mic')).toBeVisible();
     fireEvent.focus(box);
     expect(box).toHaveAttribute('placeholder', 'Waves AI');
     expect(photo()).toBeInTheDocument();
@@ -644,6 +645,7 @@ describe('auto-growing composer', () => {
     fireEvent.pointerDown(document.body);
     fireEvent.pointerUp(document.body);
     await waitFor(() => expect(photo()).not.toBeInTheDocument());
+    expect(document.querySelector('.ask-bar__mic')).toBeVisible();
     fireEvent.change(box, { target: { value: 'Which stops have no tech?' } });
     expect(photo()).toBeInTheDocument();
     expect(document.querySelector('.ask-bar__mic')).not.toBeVisible();

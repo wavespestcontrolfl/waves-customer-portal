@@ -1047,11 +1047,11 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
           onKeyDown={handleKeyDown}
           onPaste={notePastedText}
           onDrop={notePastedText}
-          placeholder={barHint(panelShown, inUse)}
+          placeholder={panelShown ? "Ask a follow-up" : "Waves AI"}
           enterKeyHint="send"
         />
         {!loading && (
-          <AskBarTools shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
+          <AskBarTools shown resting={!inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micKey}
@@ -1094,12 +1094,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     )}
     {askSlot ? createPortal(bar, askSlot) : bar}
   </>;
-}
-
-// At rest the box shows only the Waves face; its words come up once it is tapped.
-function barHint(panelShown, inUse) {
-  if (panelShown) return "Ask a follow-up";
-  return inUse ? "Waves AI" : undefined;
 }
 
 const NO_ACTIVITY = [];

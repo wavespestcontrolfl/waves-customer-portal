@@ -39,8 +39,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); delete window.MediaRecorder; });
 
+// The mic is the first tap: nothing touches the box before it (owner 2026-12-26).
 async function record(button) {
-  fireEvent.focus(screen.getByLabelText('Ask Waves AI'));
   const mic = await screen.findByRole('button', { name: 'Tap to talk' });
   await act(async () => { fireEvent.click(mic); });
   const end = await screen.findByRole('button', { name: button });
