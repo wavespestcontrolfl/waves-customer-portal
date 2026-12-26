@@ -16,12 +16,13 @@ const WET_RAIN_TIER = 2;
 // Server-side facts on a day-list time (routes/booking.js toDayBucketSlot). A
 // symbol key, so res.json never sends it.
 const ROUTE_FACTS = Symbol('routeFacts');
-// On the finder candidate: false when a neighbour on the route has no map pin.
+// On the finder candidate: false when a neighbour on the route has no map pin, or the day's visits could not be read.
 const DRIVE_KNOWN = Symbol('driveKnown');
 
 // find-time scores a leg to a stop with no pin as 0 minutes and reports that leg as null.
-function driveKnown(slot) {
-  return slot.drive_in_minutes !== null && slot.drive_out_minutes !== null;
+// `occupancy` null = its read failed, so a held quote time could pass for a visit.
+function driveKnown(slot, occupancy) {
+  return !!occupancy && slot.drive_in_minutes !== null && slot.drive_out_minutes !== null;
 }
 
 // measured: the added minutes are real minutes against visits already on the day.

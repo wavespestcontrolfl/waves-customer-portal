@@ -2790,7 +2790,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       }),
       start_label: minToTime12(startMin),
       end_label: minToTime12(endMin),
-      detour_minutes: slot.detour_minutes, [DRIVE_KNOWN]: driveKnown(slot),
+      detour_minutes: slot.detour_minutes, [DRIVE_KNOWN]: driveKnown(slot, occupiedByDate),
       reason: proximityReason(slot.detour_minutes),
       technician_id: slot.technician.id,
       rank: slot.rank,

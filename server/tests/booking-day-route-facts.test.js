@@ -51,3 +51,10 @@ test('a day with committed visits, an empty day, a held quote time and a neighbo
   });
   expect(JSON.stringify(days)).not.toMatch(/measured|wet/);
 });
+
+test('when the day\'s visits cannot be read, no time is judged', async () => {
+  listOccupiedWindows.mockRejectedValue(new Error('read failed'));
+  const { days } = await buildBookingAvailability({ lat: 27.5, lng: -82.5, duration: 60, rangeFrom: NO_PIN, rangeTo: HOLD_ONLY, config: CONFIG, today: new Date() });
+  expect(days).toHaveLength(4);
+  expect(days.some((d) => d.slots.some((s) => s[ROUTE_FACTS].measured))).toBe(false);
+});
