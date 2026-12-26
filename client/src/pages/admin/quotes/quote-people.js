@@ -24,8 +24,11 @@ export function isOpenEstimate(e) {
 
 export const isOutWithCustomer = (e) => Boolean(e) && !e.archivedAt && OUT.includes(e.status);
 
-// The lead an estimate belongs to: its own link first, then the customer, then the phone. Two different customers who
-// share a phone stay two rows.
+const fullName = (lead) => [lead.first_name, lead.last_name].filter(Boolean).join(" ").trim().toLowerCase();
+const samePerson = (a, b) => a.id === b.id || Boolean((a.customer_id && a.customer_id === b.customer_id) || (fullName(a) && fullName(a) === fullName(b)));
+
+// The lead an estimate belongs to: its own link first, then the customer, then a phone that only one person has. Two
+// different people who share a phone stay two rows, and an estimate with nothing but that phone is a row of its own.
 function leadFinder(leads) {
   const by = { estimate: new Map(), id: new Map(), customer: new Map(), phone: new Map() };
   const add = (map, key, lead) => { if (key && !map.has(key)) map.set(key, lead); };
@@ -33,7 +36,10 @@ function leadFinder(leads) {
     add(by.id, lead.id, lead);
     add(by.estimate, lead.estimate_id, lead);
     add(by.customer, lead.customer_id, lead);
-    add(by.phone, phoneKey(lead.phone), lead);
+    const phone = phoneKey(lead.phone);
+    const known = by.phone.get(phone);
+    if (known && !samePerson(known, lead)) by.phone.set(phone, null);
+    add(by.phone, phone, lead);
   });
   return (e) => {
     const linked = by.estimate.get(e.id) || by.id.get(e.leadId) || by.customer.get(e.customerId);

@@ -24,6 +24,16 @@ describe("who is one person", () => {
     expect(group({ leads: [lead("l1", { phone: "+19415550101", customer_id: "c1" })], found: rows, estimates: rows })).toHaveLength(4);
   });
 
+  it("gives an estimate to a lead by phone only when one person has that phone", () => {
+    const phone = { phone: "+19415550101" };
+    const rows = [estimate("e1", { customerPhone: "+19415550101" })];
+    const keys = (leads) => group({ leads, openLeads: leads, found: rows, estimates: rows }).map((p) => [p.key, p.estimate?.id]);
+    const [ann, bea] = [lead("l1", { ...phone, first_name: "Ann" }), lead("l2", { ...phone, first_name: "Bea" })];
+    for (const leads of [[ann, bea], [bea, ann], [ann, bea, ann]]) expect(keys(leads)).toContainEqual(["phone:9415550101", "e1"]);
+    // Someone who asked twice is one person.
+    expect(keys([ann, lead("l3", { ...phone, first_name: "ann" })])).toContainEqual(["lead:l1", "e1"]);
+  });
+
   it("puts every estimate of a person in one row, and speaks for the one that is open", () => {
     const rows = [estimate("lost", { customerId: "c1", status: "declined", createdAt: "2026-12-24T15:00:00Z" }), estimate("open", { customerId: "c1" })];
     const [person, ...rest] = group({ found: [rows[1]], estimates: rows });

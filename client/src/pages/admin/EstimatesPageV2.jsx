@@ -1539,6 +1539,14 @@ function estimateProblems(e, on) {
   ].filter(Boolean);
 }
 
+const canTextFollowUp = (e) => Boolean(e.customerPhone) && canFollowUp(e);
+const followUpMenuItem = (estimate, onFollow) => canTextFollowUp(estimate) && {
+  key: "follow-up",
+  label: "Follow up",
+  icon: <MessageSquare size={16} strokeWidth={1.75} />,
+  onClick: () => onFollow(estimate),
+};
+
 // Everything that can be done with one estimate. The row of buttons above it holds what is used most.
 function estimateMenuItems(estimate, on, toggles, navigate) {
   return [
@@ -1559,6 +1567,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       icon: <Send size={16} strokeWidth={1.75} />,
       onClick: () => on.send(estimate),
     },
+    followUpMenuItem(estimate, on.follow),
     bookingLinkMenuItem(estimate, on.link),
     extendMenuItem(estimate, on.extend),
     isPickReasonEstimate(estimate) && {
@@ -1714,7 +1723,7 @@ function estimateButtons(e, on, locks, list) {
     book: button(canScheduleEstimate(e), "Book", on.book),
     call: phone && { label: "Call", disabled: locks.isBusy(`call:${e.id}`), onClick: () => on.call(e) },
     text: button(phone, "Text", on.text),
-    follow: button(phone && canFollowUp(e), "Follow up", on.follow),
+    follow: button(canTextFollowUp(e), "Follow up", on.follow),
     // Clearing the unsent drafts is sending or deleting each one.
     remove: button(list === "drafts" && e.status === "draft", "Delete", on.remove),
     copy: button(open && Boolean(e.token), "Copy", on.copy),

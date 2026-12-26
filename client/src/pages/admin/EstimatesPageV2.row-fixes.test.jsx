@@ -280,6 +280,28 @@ it("Follow up leaves once staff followed up, and returns when the customer opens
   expect(container.querySelectorAll("[data-person]")).toHaveLength(4);
 });
 
+it("an older estimate can still be followed up from its own menu when a newer draft speaks for the row", async () => {
+  const same = { customerId: "customer-out" };
+  listRows = [quote("out", "Ann Customer", { ...same, status: "viewed", viewedAt: ago(DAY), lastViewedAt: ago(DAY) })];
+  draftRows = [quote("new", "Ann Customer", { ...same, status: "draft", sentAt: null, createdAt: ago(DAY / 2) })];
+  const { container } = renderPage(1440);
+  await rowShown(container, "out");
+  const row = within(rowOf(container, "out"));
+  expect(row.queryByRole("button", { name: "Follow up" })).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "History" }));
+  const menus = await row.findAllByRole("button", { name: /^Actions for estimate / });
+  expect(menus).toHaveLength(2);
+  const offers = [];
+  for (const menu of menus) {
+    fireEvent.click(menu);
+    const actions = await screen.findByRole("dialog", { name: "Actions" });
+    offers.push(Boolean(within(actions).queryByRole("button", { name: "Follow up" })));
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Actions" })).toBeNull());
+  }
+  expect(offers.sort()).toEqual([false, true]);
+});
+
 it("an accepted quote leaves All once its own visit is booked, stays under Won, and search still finds it", async () => {
   listRows = [
     quote("booked", "Booked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: true }),
