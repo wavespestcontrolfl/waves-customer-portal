@@ -84,6 +84,21 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     expect(note.detail).toContain(`Phone: ${row.phone} to ${phone}.`);
   });
 
+  test('the bell reports what this save changed, not another save that landed at the same moment', async () => {
+    const row = await customer();
+    await onRoute(row);
+    const req = { params: { id: row.id }, body: { phone: number() }, technician: mockStaff, technicianId: mockStaff.id, techRole: 'technician' };
+    const { phone } = req.body;
+    // The office saves another number right after this save commits and before the bell is written.
+    const save = async (request, res) => {
+      request.committedSave = { before: row, after: { ...row, phone } };
+      await db('customers').where({ id: row.id }).update({ phone: number() });
+      res.json({ success: true });
+    };
+    await require('../services/tech-customer-contact').saveContact(req, { json: () => {} }, null, { save, isEmailLike: () => true });
+    expect((await bell(row.id))[0].detail).toContain(`Phone: ${row.phone} to ${phone}.`);
+  });
+
   test('a customer off their route is refused, and the full edit stays with the office', async () => {
     const mine = await customer();
     const other = await customer();

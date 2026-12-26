@@ -11,8 +11,6 @@ const { isTechnicianRequest, technicianServicesCustomer } = require('./technicia
 const FIELDS = ['phone', 'email'];
 const OTHER_CUSTOMER = 'contact_exists_on_another_account';
 
-const readContact = (id) => db('customers').where({ id }).whereNull('deleted_at').first('first_name', 'last_name', ...FIELDS);
-
 // The phone and email in the request, or why they cannot be saved.
 function contactIn(body, isEmailLike) {
   const sent = {};
@@ -28,11 +26,11 @@ function contactIn(body, isEmailLike) {
   return { sent };
 }
 
-async function tellAdmins(req, before) {
+// `before` and `after` are the save's own locked rows: another save landing at the same moment is not in them.
+async function tellAdmins(req, { before, after }) {
   const customerId = req.params.id;
   try {
-    const after = await readContact(customerId);
-    const changed = FIELDS.filter((field) => (before[field] || '') !== (after?.[field] || ''));
+    const changed = FIELDS.filter((field) => (before[field] || '') !== (after[field] || ''));
     if (!changed.length) return;
     const { fitAction } = require('./admin-alert-names');
     const name = [after.first_name, after.last_name].filter(Boolean).join(' ') || 'a customer';
@@ -59,8 +57,8 @@ async function tellAdmins(req, before) {
 /** PUT /admin/customers/:id/contact. `save` and `isEmailLike` are the office's own. */
 async function saveContact(req, res, next, { save, isEmailLike }) {
   if (!(await technicianServicesCustomer(req, req.params.id))) return res.status(403).json({ error: 'That customer is not on your route.' });
-  const before = await readContact(req.params.id);
-  if (!before) return res.status(404).json({ error: 'Customer not found' });
+  const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first('id');
+  if (!customer) return res.status(404).json({ error: 'Customer not found' });
   const { sent, problem } = contactIn(req.body, isEmailLike);
   if (problem) return res.status(400).json({ error: problem });
   req.body = sent;
@@ -68,7 +66,7 @@ async function saveContact(req, res, next, { save, isEmailLike }) {
   res.json = (body) => {
     // The office is told whose number it is; a technician may not see that customer.
     if (body?.error === OTHER_CUSTOMER) return answer({ error: `Another customer has that ${body.field}. Ask the office.` });
-    if (body?.success && isTechnicianRequest(req)) void tellAdmins(req, before);
+    if (body?.success && isTechnicianRequest(req) && req.committedSave) void tellAdmins(req, req.committedSave);
     return answer(body);
   };
   return save(req, res, next);
