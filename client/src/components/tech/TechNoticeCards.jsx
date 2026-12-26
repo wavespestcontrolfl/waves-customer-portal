@@ -230,23 +230,44 @@ function PhotoNotice({ n, view, tools, busy, onDismiss }) {
   );
 }
 
-// The 7 PM reminder. A visit started on an earlier day has its own row or card on the page, so it is only counted here.
+const clockOf = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+// What the truck says about a visit still open. Never that the work was done.
+function truckLine(truck) {
+  if (!truck) return '';
+  return truck.minutes ? `Truck there ${truck.minutes} min, from ${clockOf(truck.from)}` : 'Truck not seen at this address';
+}
+// The truck's minutes fill in the time on site, unless another visit at the same door shares them.
+const ownMinutes = (truck) => (truck?.minutes && truck.minutes < 1000 && !truck.shared ? truck.minutes : null);
+
+// A visit the truck never reached is more likely to be moved than finished: Open offers both.
+const visitStep = (a, visit, truck) => (truck?.seen === false ? a.open(visit) : a.finish(visit, ownMinutes(truck)));
+
+// The evening reminder. A visit started on an earlier day has its own row or card on a technician's page, so it is only
+// counted here. An admin's page has no such rows (`earlierOnPage` false), so there Show lists them.
 function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
+  const [showEarlier, setShowEarlier] = useState(false);
   const { visit_ids: today = [], carryover_ids: earlier = [] } = n.payload;
   const left = (n.visits || []).filter((v) => v.status !== 'completed');
   const listedBelow = (v) => !today.includes(v.id) && ['en_route', 'on_site'].includes(v.status);
-  const rows = left.filter((v) => !listedBelow(v));
+  const rows = left.filter((v) => showEarlier || !listedBelow(v));
   const below = left.length - rows.length;
+  const truck = n.payload.truck || {};
   const named = today.length + earlier.length > 0;
   return (
     <NoticeCard {...view} onDismiss={onDismiss}>
       {rows.map((v) => (
         <div key={v.id} className="tf-notice-visit">
-          <p><strong>{v.customerName || 'Customer'}</strong>{dot(today.includes(v.id) ? formatTimeWindow(v.windowStart) : photoDay({ scheduled_date: v.date }), v.serviceType)}</p>
-          <NoticeButtons label={v.customerName || 'this visit'} actions={[tools.actions.finish(v)]} busy={busy} />
+          <p><strong>{v.customerName || 'Customer'}</strong>{dot(today.includes(v.id) ? formatTimeWindow(v.windowStart) : photoDay({ scheduled_date: v.date }), v.serviceType)}{truck[v.id] && <>{'\n'}<span>{truckLine(truck[v.id])}</span></>}</p>
+          <NoticeButtons label={v.customerName || 'this visit'} actions={[visitStep(tools.actions, v, truck[v.id])]} busy={busy} />
         </div>
       ))}
-      {below > 0 && <p>{`${below} from earlier days, listed on this page.`}</p>}
+      {below > 0 && tools.earlierOnPage && <p>{`${below} from earlier days, listed on this page.`}</p>}
+      {below > 0 && !tools.earlierOnPage && (
+        <div className="tf-notice-visit">
+          <p>{`${below} from earlier days`}</p>
+          <NoticeButtons label="earlier days" actions={[{ key: 'earlier', label: 'Show', run: () => setShowEarlier(true) }]} busy={busy} />
+        </div>
+      )}
       {named && !left.length && <p>Nothing left to finish here.</p>}
       {!named && <p>{bodyOf(n)}</p>}
       {n.payload.clock_out && <StillClockedIn busy={busy} />}

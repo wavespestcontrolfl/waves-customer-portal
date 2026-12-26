@@ -293,7 +293,7 @@ describe('dedupe — one text per technician per ET day', () => {
     let notifChain;
     db.mockImplementation((table) => {
       if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
-      if (table === 'tech_notifications') { notifChain = chain(); return notifChain; }
+      if (table === 'tech_notifications') { notifChain = notifChain || chain(); return notifChain; }
       return chain();
     });
     await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
@@ -430,7 +430,7 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
     let notifChain;
     db.mockImplementation((table) => {
       if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue(rows) });
-      if (table === 'tech_notifications') { notifChain = chain(); return notifChain; }
+      if (table === 'tech_notifications') { notifChain = notifChain || chain(); return notifChain; }
       return chain();
     });
     await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') });
@@ -939,6 +939,22 @@ describe('owner banner', () => {
     // Push only, to the owner's own admin user alone.
     expect(opts).toEqual({ pushOnly: true, adminOnly: true, onlyUserIds: ['tech-a'] });
     expect(released()).toBe(false);
+  });
+
+  test('the card the tap opens is written first; when it cannot be written the banner still goes out', async () => {
+    seed();
+    await runTechOpenVisitNudge({ now: NOW });
+    const card = notifChains.flatMap((c) => c.update.mock.calls.map(([row], i) => ({ row, at: c.update.mock.invocationCallOrder[i] })))[0];
+    expect(card.row).toMatchObject({ read: false, dismissed_at: null });
+    expect(JSON.parse(card.row.payload)).toMatchObject({ visit_ids: ['v1'] });
+    expect(card.at).toBeLessThan(triggerNotification.mock.invocationCallOrder[0]);
+    triggerNotification.mockClear();
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services as s') return chain({ select: jest.fn().mockResolvedValue([visitRow({ id: 'v1', techId: 'tech-a' })]) });
+      return chain(table === 'tech_notifications' ? { update: jest.fn().mockRejectedValue(new Error('down')) } : {});
+    });
+    expect(await runTechOpenVisitNudge({ now: NOW })).toMatchObject({ sent: 1 });
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 
   test('no device accepts it (sent 0): the same text goes out, once, and the slot stays claimed', async () => {

@@ -247,3 +247,16 @@ it.each([["a technician", FieldNotices], ["an admin", AlertCards]])("opens the c
   expect(intoView).toHaveBeenCalledTimes(1);
   delete Element.prototype.scrollIntoView;
 });
+
+it("an admin's evening card can show the visits left open on earlier days, which their page lists nowhere else", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n8", type: "tech_open_visit_nudge", message: "Open", created_at: new Date().toISOString(),
+    payload: { visit_ids: ["visit-9"], carryover_ids: ["visit-7"] }, visits: [VISIT, { ...VISIT, id: "visit-7", date: "2026-12-01", status: "on_site", customerName: "Riley Example" }] }] };
+  Element.prototype.scrollIntoView = vi.fn();
+  show({}, "/admin/dispatch?tab=schedule&notices=1", AlertCards);
+  expect(await screen.findByText("1 from earlier days")).toBeInTheDocument();
+  expect(screen.queryByText("Riley Example")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show" }));
+  expect(screen.getByText("Riley Example")).toBeInTheDocument();
+  expect(screen.queryByText("1 from earlier days")).toBeNull();
+  delete Element.prototype.scrollIntoView;
+});

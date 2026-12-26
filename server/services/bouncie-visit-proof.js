@@ -18,7 +18,7 @@
  */
 
 const defaultDb = require('../models/db');
-const { loadTruckStops } = require('./bouncie-truck-stops');
+const { loadTruckStops, loadTruckTrips } = require('./bouncie-truck-stops');
 const { distanceMeters } = require('./gps-arrival-detector');
 const { usablePin, etDayBounds, dayBeforeMapping } = require('./visit-gps-context');
 const { stampedAddressDiverges } = require('./stamped-address');
@@ -30,6 +30,8 @@ const MAX_VISITS = 10;
 const MATCH_RADIUS_METERS = 175;
 const AGREEMENT_TOLERANCE_MINUTES = 15;
 const STOP_MAX_GAP_METERS = 150;
+// The truck moved along the same street and parked again: still one time there.
+const SAME_TIME_THERE_MS = 10 * 60 * 1000;
 
 function resolveVisitPin(visit) {
   const visitPin = usablePin(visit.visit_lat, visit.visit_lng);
@@ -185,19 +187,12 @@ async function loadStopsForVisit(conn, visit, stopCache, nowMs) {
   return { stops: dedupeStops(lists), trackerRemapped: false };
 }
 
-async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn = defaultDb, now = new Date() } = {}) {
-  const clampedDays = Math.min(Math.max(Math.round(Number(days) || DEFAULT_DAYS), 1), MAX_DAYS);
-  const toDate = etDateString(now);
-  const fromDate = etDateString(addETDays(now, -clampedDays));
-
-  const visits = await conn('scheduled_services as ss')
+// Visits with the pins and the tracker resolveVisitPin and the truck reads need.
+function visitsWithPins(conn) {
+  return conn('scheduled_services as ss')
     .leftJoin('technicians as t', 'ss.technician_id', 't.id')
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
     .leftJoin('customer_properties as cp', 'ss.property_id', 'cp.id')
-    .where('ss.customer_id', customerId)
-    .whereBetween('ss.scheduled_date', [fromDate, toDate])
-    .orderBy('ss.scheduled_date', 'desc')
-    .limit(MAX_VISITS)
     .select(
       'ss.id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.property_id',
       'ss.arrived_at', 'ss.completed_at', 'ss.actual_start_time', 'ss.actual_end_time',
@@ -209,6 +204,74 @@ async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn 
       'c.latitude as customer_lat', 'c.longitude as customer_lng',
       'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
     );
+}
+
+// Each time the truck stood at the pin, from its trips in time order. `endMs` is null while it has not left, or when the
+// next trip begins somewhere else (a lost trip: nobody knows when it left).
+function timesAtPin(trips, pin) {
+  const times = [];
+  trips.forEach((trip, i) => {
+    const away = distanceMeters(pin.lat, pin.lng, trip.endLat, trip.endLng);
+    if (away === null || away > MATCH_RADIUS_METERS) return;
+    const next = trips[i + 1];
+    const gap = next ? distanceMeters(trip.endLat, trip.endLng, next.startLat, next.startLng) : null;
+    const endMs = gap !== null && gap <= STOP_MAX_GAP_METERS ? next.startMs : null;
+    const last = times[times.length - 1];
+    if (last?.endMs && trip.endMs - last.endMs <= SAME_TIME_THERE_MS) last.endMs = endMs;
+    else times.push({ startMs: trip.endMs, endMs });
+  });
+  return times;
+}
+
+/**
+ * What the truck says about one visit: { from, to, minutes } (the time there nearest the arrival, else the longest),
+ * { seen: false } when the truck drove that day and never stood at the pin, or null when it cannot say. Facts about the
+ * truck only: a truck at the door does not prove the work was done.
+ */
+function truckTimeFor(visit, trips) {
+  const pin = resolveVisitPin(visit);
+  if (!pin || !trips.length) return null;
+  const times = timesAtPin(trips, pin);
+  if (!times.length) return { seen: false };
+  const arrivedMs = visitStartMs(visit);
+  const rank = (t) => (arrivedMs === null ? -((t.endMs ?? t.startMs) - t.startMs) : Math.abs(t.startMs - arrivedMs));
+  const best = times.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+  if (best.endMs === null) return null;
+  return { from: toIso(best.startMs), to: toIso(best.endMs), minutes: Math.max(1, Math.round((best.endMs - best.startMs) / 60000)) };
+}
+
+/** truckTimeFor for each visit id, on the day it was arrived at (else its own day). A visit the truck cannot speak for is left out. */
+async function truckTimesForVisits(visitIds, { conn = defaultDb, now = new Date() } = {}) {
+  if (!visitIds.length) return {};
+  const visits = await visitsWithPins(conn).whereIn('ss.id', visitIds);
+  const tripsOf = new Map();
+  const out = {};
+  for (const visit of visits) {
+    const imei = String(visit.bouncie_imei || '').trim();
+    const arrivedMs = visitStartMs(visit);
+    const day = arrivedMs === null ? etCalendarDayOf(visit.scheduled_date) : etDateString(new Date(arrivedMs));
+    if (!imei || !day || dayBeforeMapping(day, visit.bouncie_imei_changed_at)) continue;
+    const key = `${imei}:${day}`;
+    if (!tripsOf.has(key)) {
+      const { startMs: fromMs, endMs: toMs } = etDayBounds(day);
+      tripsOf.set(key, await loadTruckTrips(conn, imei, { fromMs, toMs, now: now.getTime() }));
+    }
+    const time = truckTimeFor(visit, tripsOf.get(key));
+    if (time) out[visit.id] = time;
+  }
+  return out;
+}
+
+async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn = defaultDb, now = new Date() } = {}) {
+  const clampedDays = Math.min(Math.max(Math.round(Number(days) || DEFAULT_DAYS), 1), MAX_DAYS);
+  const toDate = etDateString(now);
+  const fromDate = etDateString(addETDays(now, -clampedDays));
+
+  const visits = await visitsWithPins(conn)
+    .where('ss.customer_id', customerId)
+    .whereBetween('ss.scheduled_date', [fromDate, toDate])
+    .orderBy('ss.scheduled_date', 'desc')
+    .limit(MAX_VISITS);
 
   if (!visits.length) {
     return {
@@ -239,6 +302,8 @@ async function getCustomerVisitGpsProof({ customerId, days = DEFAULT_DAYS, conn 
 
 module.exports = {
   getCustomerVisitGpsProof,
+  truckTimeFor,
+  truckTimesForVisits,
   compareGpsToVisit,
   pickBestMatchingStop,
   summarizeVisitProof,

@@ -43,7 +43,8 @@
  * Waves Admin phone banner (the open_visits_nudge trigger, pushOnly to his own
  * admin user, a tap opens Schedule) instead of the text. The banner counts only
  * when a device accepted it (push sent > 0); otherwise the same text goes out,
- * so the nudge is never lost. Never both.
+ * so the nudge is never lost. Never both. Both open the same card every technician gets, with a Finish button per visit:
+ * until 2026-12-26 his row was saved as a dismissed marker, so his tap opened Schedule with nothing to finish.
  *
  * Carry-over (owner 2026-11-02): the reminder also names every re-service
  * (callback or pest/lawn re-service) still open from the last 30 days before
@@ -219,6 +220,7 @@ function groupByTechnician(rows) {
       status: row.status,
       windowStart: row.window_start,
       day: row.scheduled_day,
+      arrivedAt: row.arrived_at,
       serviceTypes: row.service_type ? [row.service_type] : [],
       customerFirst: row.cust_first_name,
       customerLast: row.cust_last_name,
@@ -480,26 +482,62 @@ function cardHeadline(visits, carry) {
     : `${carry.length} ${carryNoun}${carry.length === 1 ? '' : 's'} from earlier days still open`;
 }
 
+// When the truck was at each visit (bouncie-visit-proof.js), so the card can say it and Finish can fill in the minutes.
+// Two visits of one customer that day share the truck's time, so neither gets it as its own minutes. Best effort.
+// Today's visits and those arrived at today are read; what an earlier card knew is kept for a visit still listed.
+async function truckTimes(techId, now, visits, carry) {
+  const etDate = etDateString(now);
+  try {
+    const listed = [...visits, ...carry].flatMap((stop) => stop.ids);
+    const fresh = [...visits, ...carry.filter((stop) => stop.arrivedAt && etDateString(new Date(stop.arrivedAt)) === etDate)].flatMap((stop) => stop.ids);
+    const earlier = await db('tech_notifications').where({ technician_id: techId, type: NOTIFICATION_TYPE })
+      .whereRaw("payload->'truck' IS NOT NULL").orderBy('created_at', 'desc').first('payload');
+    const known = Object.fromEntries(Object.entries(earlier?.payload?.truck || {}).filter(([id]) => listed.includes(id)));
+    const read = await require('./bouncie-visit-proof').truckTimesForVisits(fresh, { now });
+    const shared = Object.keys(read).length ? await db('scheduled_services as s')
+      .join('scheduled_services as o', function sameDoorSameDay() {
+        this.on('o.customer_id', 's.customer_id').andOn('o.scheduled_date', 's.scheduled_date').andOn('o.id', '<>', 's.id');
+      })
+      .whereIn('s.id', Object.keys(read)).whereNotIn('o.status', ['cancelled', 'skipped', 'rescheduled', 'no_show'])
+      .whereRaw('(s.visit_id IS NULL OR o.visit_id IS DISTINCT FROM s.visit_id)')
+      .distinct('s.id') : [];
+    for (const { id } of shared) read[id].shared = true;
+    return { ...known, ...read };
+  } catch (err) {
+    logger.warn(`[tech-open-visit-nudge] truck times not read for ${techId}: ${errTag(err)}`);
+    return {};
+  }
+}
+
+// The day's marker row becomes the card a tapped reminder opens.
+async function writeCard(tech, visits, now, carryovers, clock) {
+  const etDate = etDateString(now);
+  const carry = carryovers || [];
+  const headline = cardHeadline(visits, carry);
+  const truck = await truckTimes(tech.id, now, visits, carry);
+  return db('tech_notifications')
+    .where({ dedupe_key: dedupeKeyFor(tech.id, etDate), type: NOTIFICATION_TYPE })
+    .update({
+      message: [`${headline}.`, ...bodyLines(visits, carry), ...clock.lines].join('\n'),
+      payload: JSON.stringify({ headline, ...nudgePayload(visits, carryovers), ...(Object.keys(truck).length && { truck }), ...clock.payload }),
+      read: false,
+      dismissed_at: null,
+      updated_at: new Date(),
+    });
+}
+
 // Every tech but the owner (tech-line.js / tech-visit-notifications.js
 // pattern — staff-only, never a customer thread): the day's marker row
 // becomes a tech-home card, kept until "Got it", then one best-effort push.
 // The card is the durable copy, so a push that reaches no device still
 // leaves the reminder on the tech home. `quiet` leaves out the push.
-async function cardNudge(tech, visits, etDate, carryovers = null, { quiet = false } = {}) {
+async function cardNudge(tech, visits, now, carryovers = null, { quiet = false } = {}) {
+  const etDate = etDateString(now);
   const carry = carryovers || [];
   const headline = cardHeadline(visits, carry);
   const clock = await clockPart(tech.id);
   try {
-    const updated = await db('tech_notifications')
-      .where({ dedupe_key: dedupeKeyFor(tech.id, etDate), type: NOTIFICATION_TYPE })
-      .update({
-        message: [`${headline}.`, ...bodyLines(visits, carry), ...clock.lines].join('\n'),
-        payload: JSON.stringify({ headline, ...nudgePayload(visits, carryovers), ...clock.payload }),
-        read: false,
-        dismissed_at: null,
-        updated_at: new Date(),
-      });
-    if (!updated) return false;
+    if (!await writeCard(tech, visits, now, carryovers, clock)) return false;
     // Sent after 9 PM: this card takes over from the clock-out reminder already on Today.
     if (clock.payload.clock_out) {
       await db('tech_notifications').where({ dedupe_key: `tech_clock_out_reminder:${tech.id}:${etDate}` })
@@ -564,7 +602,11 @@ async function deliverNudge(techId, etDate, now, { quiet = false } = {}) {
     return false;
   }
   const cell = ownerCell(live.tech);
-  if (quiet || !cell) return cardNudge(live.tech, live.visits, etDate, live.carryovers, { quiet });
+  if (quiet || !cell) return cardNudge(live.tech, live.visits, now, live.carryovers, { quiet });
+  // What the tap opens. A reminder with no card behind it still goes out. The owner's banner does not mention the time
+  // clock, so neither does his card, and his 9 PM clock-out reminder stays.
+  await writeCard(live.tech, live.visits, now, live.carryovers, VISITS_ONLY)
+    .catch((err) => logger.error(`[tech-open-visit-nudge] card write failed for ${techId}: ${errTag(err)}`));
   // The banner first; the text only when no device took it. Never both.
   if (await bannerNudge(live.tech, live.visits, live.carryovers, etDate)) return true;
   if (!enabled()) return false;
