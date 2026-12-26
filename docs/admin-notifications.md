@@ -1057,7 +1057,7 @@ nothing and sends the customer nothing. If the bell cannot be written, the techn
 **A technician corrected a customer's phone or email** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
 category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or email, or both), why "<Tech>
 changed the phone on the record.", `detail` the old and the new value, link and subject the customer, done-when `admin_reviewed`, who
-`person`, no dedupeKey: two changes are two rows. A save that changes nothing rings nothing.
+`person`, dedupeKey `tech-contact:<customer id>:<time>`: two changes are two rows. A save that changes nothing rings nothing.
 
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit

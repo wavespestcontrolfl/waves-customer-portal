@@ -47,6 +47,7 @@ async function tellAdmins(req, { before, after }) {
     }, {
       bell: true,
       detail: changed.map((field) => `${field === 'phone' ? 'Phone' : 'Email'}: ${before[field] || 'none'} to ${after[field]}.`).join(' '),
+      dedupeKey: `tech-contact:${customerId}:${Date.now()}`, // one notice per change
       metadata: { technicianId: req.technicianId, customerId },
     });
   } catch (err) {
