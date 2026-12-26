@@ -31,3 +31,6 @@ export const CUSTOMER_SURFACE = {
 // Shared business contact constants (previously re-declared per page).
 export const WAVES_PHONE_DISPLAY = '(941) 297-5749';
 export const WAVES_PHONE_TEL = '+19412975749';
+
+// Every notes box in the customer portal opens at this height (two lines), owner 2026-12-26.
+export const NOTES_BOX_HEIGHT = 90;
