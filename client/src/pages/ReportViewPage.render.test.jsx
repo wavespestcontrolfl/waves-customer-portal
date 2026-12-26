@@ -65,7 +65,7 @@ describe('ReportViewPage — temporary load failures', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/couldn.t load that service report/i)).toBeInTheDocument();
+    expect(await screen.findByText(/can.t load your report/i)).toBeInTheDocument();
     expect(screen.queryByText(/report not found/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

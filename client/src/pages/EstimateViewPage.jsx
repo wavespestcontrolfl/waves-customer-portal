@@ -986,11 +986,7 @@ function headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail,
   return [nameLine, clean(address), contactPair].filter(Boolean);
 }
 
-// `headingAs` lets a state that already owns the page's h1 keep this framing
-// without a second one. It is presentation-identical -- only the element
-// changes -- and exists because the load-error state below renders its own h1
-// on the state card.
-function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null, headingAs: HeadingTag = 'h1' }) {
+function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null }) {
   const firstName = customerFirstName || 'there';
   const headlineText = String(headline || UNIVERSAL_HEADLINE).replace('{first}', firstName);
   const phoneDisplay = formatCustomerPhone(customerPhone);
@@ -1014,7 +1010,7 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
             "· {service}" suffix instead of stacking both. */}
         {eyebrowOverride || `Your estimate${serviceLabel ? ` · ${serviceLabel}` : ''}`}
       </div>
-      <HeadingTag style={{
+      <h1 style={{
         fontSize: s.h1Size,
         fontWeight: 500,
         letterSpacing: '-0.01em',
@@ -1023,7 +1019,7 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
         margin: 0,
       }}>
         {headlineText}
-      </HeadingTag>
+      </h1>
       {subline ? (
         <p style={{ margin: s.subMargin, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.45, maxWidth: '62ch' }}>
           {subline}
@@ -9835,14 +9831,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   }
   if (loadError) {
     return (
-      // The header stays: it is NOT blank on a failed load — Header falls back
-      // to "there" for the name and to UNIVERSAL_HEADLINE, so removing it
-      // deleted the page's framing from the outage state. What it must not do
-      // is render a second `h1`, since the state card now carries one (the
-      // `r2b` evidence run measured h1:2 here), so it renders the same copy as
-      // a <p>.
       <Page website={websiteMode}>
-        <Header customerFirstName={null} address={null} headingAs="p" />
         <PublicLoadError resource="estimate" onRetry={() => loadEstimate().catch(() => {
           setLoadError(true);
           setLoading(false);

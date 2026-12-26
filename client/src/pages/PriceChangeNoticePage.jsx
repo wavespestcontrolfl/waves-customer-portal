@@ -230,17 +230,13 @@ export default function PriceChangeNoticePage() {
     : error === 'temporary'
       ? (
         <CustomerColumn>
-          <PublicStateCard state="error" title="We couldn&rsquo;t load that pricing notice" onRetry={() => setLoadAttempt(a => a + 1)}>
-            This looks temporary. Your link is still valid&mdash;check your connection and try again.
-          </PublicStateCard>
+          <PublicStateCard state="error" resource="pricing notice" onRetry={() => setLoadAttempt(a => a + 1)} />
         </CustomerColumn>
       )
     : error === 'notfound' || !data
       ? (
         <CustomerColumn>
-          <PublicStateCard state="not-found" title="Notice not found" contact="call">
-            This link is no longer available. If you have a question about your service pricing, give us a call — we're happy to help.
-          </PublicStateCard>
+          <PublicStateCard state="not-found" resource="pricing notice" />
         </CustomerColumn>
       )
       : (

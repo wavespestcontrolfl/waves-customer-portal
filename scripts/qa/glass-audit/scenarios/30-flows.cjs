@@ -71,7 +71,7 @@ const appointment = {
     },
     { name: 'confirmed', ready: "Confirmed. We'll see you then", handle: apptHandle({ ...APPT_BASE, confirmed: true, confirmable: false }) },
     { name: 'cancelled', ready: 'This appointment was cancelled', handle: apptHandle({ ...APPT_BASE, state: 'cancelled', tech: null, plan: null, weather: null, confirmable: false, rescheduleToken: null }) },
-    { name: 'error', ready: "We couldn't load that appointment", handle: () => serverError() },
+    { name: 'error', ready: 'load your appointment', handle: () => serverError() },
   ],
 };
 
@@ -291,7 +291,7 @@ const serviceOutline = {
   handle: ({ method, path }) => (method === 'GET' && path === `/api/service-outlines/${OUTLINE_TOKEN}` ? ok({ packet: OUTLINE_PACKET }) : null),
   states: [
     { name: 'default' },
-    { name: 'error', ready: "We couldn't load your program overview", handle: () => serverError() },
+    { name: 'error', ready: 'load your plan details', handle: () => serverError() },
   ],
 };
 

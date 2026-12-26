@@ -46,8 +46,8 @@ describe('public customer links distinguish temporary failures from dead links',
     ['/prep/token-1', '/prep/:token', <PrepGuidePage />, 'prep guide'],
     ['/price-change/token-1', '/price-change/:token', <PriceChangeNoticePage />, 'pricing notice'],
     ['/pay/statement/token-1', '/pay/statement/:token', <StatementPayPage />, 'statement'],
-    ['/report/project/token-1', '/report/project/:token', <ProjectReportViewPage />, 'project report'],
-    ['/pest-report/token-1', '/pest-report/:token', <PestReportViewPage />, 'pest report'],
+    ['/report/project/token-1', '/report/project/:token', <ProjectReportViewPage />, 'report'],
+    ['/pest-report/token-1', '/pest-report/:token', <PestReportViewPage />, 'report'],
     ['/newsletter/archive/issue-1', '/newsletter/archive/:id', <NewsletterArchivePage />, 'newsletter issue'],
     ['/estimate/token-1', '/estimate/:token', <EstimateViewPage />, 'estimate'],
   ])('shows a retryable temporary state for %s', async (path, pattern, element, resource) => {
@@ -55,8 +55,9 @@ describe('public customer links distinguish temporary failures from dead links',
     vi.stubGlobal('fetch', fetchMock);
     renderRoute(path, pattern, element);
 
-    expect(await screen.findByText(new RegExp(`couldn.t load that ${resource}`, 'i'))).toBeInTheDocument();
-    expect(screen.getByText(/link is still valid/i)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`can.t load your ${resource}`, 'i'))).toBeInTheDocument();
+    expect(screen.getByText(/link still works/i)).toBeInTheDocument();
+    expect(screen.queryByText(/estimate is ready/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
@@ -79,6 +80,6 @@ describe('public customer links distinguish temporary failures from dead links',
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(/couldn.t load that estimate/i)).toBeInTheDocument();
+    expect(await screen.findByText(/can.t load your estimate/i)).toBeInTheDocument();
   });
 });

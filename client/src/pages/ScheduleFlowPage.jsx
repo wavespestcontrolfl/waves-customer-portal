@@ -252,22 +252,6 @@ function SkeletonCard() {
   );
 }
 
-function NotFoundCard({ title, body }) {
-  return (
-    <PublicStateCard state="not-found" title={title}>
-      {body}
-    </PublicStateCard>
-  );
-}
-
-function LoadErrorCard({ title, onRetry }) {
-  return (
-    <PublicStateCard state="error" contact="row" title={title} onRetry={onRetry}>
-      This looks temporary. Your link is still valid&mdash;try again in a moment, or text or call us.
-    </PublicStateCard>
-  );
-}
-
 function HelpCard({ children }) {
   return (
     <Card data-glass="soft" style={{ background: S.page }}>
@@ -1806,8 +1790,7 @@ function InspectionSuccessCard({ result, serviceName = 'free consultation' }) {
 const FLOWS = {
   reschedule: {
     endpoint: 'reschedule',
-    notFound: { title: "We couldn't find that appointment", body: "This link may have expired. Text or call us and we'll get you scheduled." },
-    loadErrorTitle: "We couldn't load that appointment",
+    resource: 'appointment',
     // A card when the loaded state cannot proceed to the picker, else null.
     blocked: (data, { token }) => (data?.state !== 'reschedulable'
       ? <><IneligibleCard data={data} /><RescheduleRequestCard token={token} data={data} /></>
@@ -1859,8 +1842,7 @@ const FLOWS = {
   },
   reservice: {
     endpoint: 'reservice',
-    notFound: { title: "We couldn't find that link", body: "This link may have expired. Text or call us and we'll get your re-service scheduled." },
-    loadErrorTitle: "We couldn't load your re-service options",
+    resource: 'page',
     blocked: (data) => {
       if (data?.state === 'not_eligible') return <NotEligibleCard data={data} />;
       if (data?.state === 'already_booked') return <ReserviceCoveredView data={data} />;
@@ -1890,8 +1872,7 @@ const FLOWS = {
   },
   inspection: {
     endpoint: 'inspection',
-    notFound: { title: "We couldn't find that link", body: "This link may be out of date. Text or call us and we'll get a time on the calendar." },
-    loadErrorTitle: "We couldn't load your consultation options",
+    resource: 'page',
     // `data` here is this flow's own GET/availability response, and `ctx`
     // (token, mergeData) is inspection-only — the other flows' `blocked`
     // never reads a second argument.
@@ -1954,8 +1935,7 @@ const ASSESSMENT_NAME = 'free Waves Assessment';
 FLOWS.assessment = {
   ...FLOWS.inspection,
   endpoint: 'estimate-assessment',
-  notFound: { title: "We couldn't find that estimate", body: "This link may be out of date. Text or call us and we'll get a time on the calendar." },
-  loadErrorTitle: "We couldn't load your assessment times",
+  resource: 'estimate',
   // The server answers gone (not offered for this estimate) and already_booked; no address or area states.
   blocked: (data) => {
     if (!data) return null;
@@ -2539,8 +2519,8 @@ function ScheduleFlowPage({ flow }) {
   };
 
   if (loading) return <Page><SkeletonCard /></Page>;
-  if (notFound) return <Page><NotFoundCard title={cfg.notFound.title} body={cfg.notFound.body} /></Page>;
-  if (loadError) return <Page><LoadErrorCard title={cfg.loadErrorTitle} onRetry={load} /></Page>;
+  if (notFound) return <Page><PublicStateCard state="not-found" resource={cfg.resource} /></Page>;
+  if (loadError) return <Page><PublicStateCard state="error" resource={cfg.resource} onRetry={load} /></Page>;
   // BackToAccountButton: native app + signed in only (never when locked).
   if (result) return <Page><cfg.Success result={result} data={data} /><BackToAccountButton /></Page>;
   // Inspection only: raised from the commit's out_of_area response — a STOP

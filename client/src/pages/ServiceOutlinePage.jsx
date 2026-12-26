@@ -11,7 +11,6 @@ import {
 } from "../components/portal/OutlineSectionsView";
 import { useGlassSurface } from "../glass/glass-engine";
 import { PublicStateCard } from "../components/brand";
-import { WAVES_SUPPORT_PHONE_DISPLAY } from "../constants/business";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -25,23 +24,17 @@ function LoadingState() {
   );
 }
 
-// Every terminal state keeps a forward action (audit S2-2): the phone number
-// is rendered as visible digits (desktop readers can't tap tel: links), and
-// transient failures get a Try again. `gone` (404/410) skips the retry — a
-// dead token can't recover, so the copy points at a resend instead.
-function ErrorState({ kind, message, onRetry }) {
+// `gone` (404/410) skips the retry: a dead link can't recover.
+function ErrorState({ kind, onRetry }) {
   const gone = kind === "gone";
   return (
     <div data-glass-clear="" className="flex-1 bg-waves-page px-4 py-10">
       <div className="mx-auto max-w-3xl">
         <PublicStateCard
-          state={gone ? "expired" : "error"}
-          title={gone ? "This outline link has expired" : "We couldn't load your program overview"}
+          state={gone ? "not-found" : "error"}
+          resource="plan details"
           onRetry={gone ? undefined : onRetry}
-          contact="call"
-        >
-          {message}
-        </PublicStateCard>
+        />
       </div>
     </div>
   );
@@ -86,12 +79,7 @@ export default function ServiceOutlinePage() {
       .catch((err) => {
         if (cancelled) return;
         const kind = err.kind === "gone" ? "gone" : "transient";
-        setError({
-          kind,
-          message: kind === "gone"
-            ? `This link may have expired or isn't valid. Call us at ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll resend it — or check your texts for a newer link.`
-            : "This is usually a brief connection hiccup. Try again in a moment, or give us a call and we'll walk you through your program.",
-        });
+        setError({ kind });
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -109,7 +97,6 @@ export default function ServiceOutlinePage() {
     return (
       <ErrorState
         kind={error.kind}
-        message={error.message}
         onRetry={() => setRetryNonce((n) => n + 1)}
       />
     );

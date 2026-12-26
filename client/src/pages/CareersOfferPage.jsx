@@ -1053,7 +1053,7 @@ function OfferPage({ token }) {
     );
   }
   if (error === 'temporary' || !usableOffer(data)) {
-    return <Column><PublicLoadError resource="offer link" onRetry={() => setLoadAttempt((a) => a + 1)} /></Column>;
+    return <Column><PublicLoadError contact="none" resource="offer link" onRetry={() => setLoadAttempt((a) => a + 1)} /></Column>;
   }
   if (CLOSED_STATES.includes(data.state)) return <ClosedState data={data} />;
   if (ANSWERED_STATES.includes(data.state)) {
