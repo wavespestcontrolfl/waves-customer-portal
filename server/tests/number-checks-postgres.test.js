@@ -57,8 +57,18 @@ postgres('The numbers against migrated PostgreSQL', () => {
   const pay = (customer_id, payment_date, amount, fields = {}) => add('payments', { customer_id, payment_date, amount, status: 'paid', processor: 'stripe', description: 'Synthetic', ...fields });
   const bank = (txn_date, amount, fields = {}) => add('bank_transactions', { account_label: 'fixture', account_type: 'bank', source: 'plaid', direction: 'credit', description: 'Synthetic', row_hash: randomUUID(), status: 'unmatched', txn_date, amount, ...fields });
   const stripe = (created_at_stripe, amount, fields = {}) => add('stripe_payout_transactions', { stripe_txn_id: `txn_${randomUUID()}`, type: 'payment', amount, fee: 0, net: amount, created_at_stripe, ...fields });
+  // One bill for several visits closed together.
+  const onePacket = async (customer_id, visits, invoice_id) => {
+    const visit_id = await add('service_visits', { customer_id, scheduled_date: '2003-06-20', stop_base_key: randomUUID(), created_by: 'fixture' });
+    const packet_id = await add('visit_completion_packets', { visit_id, idempotency_key: randomUUID(), request_hash: 'fixture', payload: '{}' });
+    for (const scheduled_service_id of visits) await add('visit_completion_packet_items', { packet_id, scheduled_service_id, invoice_id, derived_idempotency_key: randomUUID() });
+  };
   // The rows of the database under test are not this test's: only the made-up feed counts.
-  const ownFeed = () => trx('bank_transactions').del();
+  const ownFeed = async () => {
+    await trx('bank_transactions').del();
+    await trx('stripe_sync_state').del();
+    await trx('stripe_sync_state').insert({ sync_type: 'balance_transactions', last_sync_at: '2003-06-30T00:00:00Z' }); // 8 PM on June 29
+  };
 
   test('money in: a bank payment that cleared 9 days after Stripe took it agrees; a payment only one side has does not', async () => {
     await ownFeed();
@@ -102,6 +112,35 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_money_in')).line).toMatch(/30 days: \$321\. 1 payment in the portal is not on Stripe's list; 1 payment has another amount at Stripe\./);
   });
 
+  test("money in: Stripe's list is judged only up to the last day it was read to the end, and an old list breaks the check", async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const pat = await customer('Pat');
+    await pay(pat, '2003-06-29', 70);
+    expect((await check('number_money_in')).off).toBe(false);
+    await pay(pat, '2003-06-28', 71);
+    expect((await check('number_money_in')).line).toMatch(/1 payment in the portal is not on Stripe's list/);
+    await trx('stripe_sync_state').update({ last_sync_at: '2003-06-26T00:00:00Z' });
+    await expect(check('number_money_in')).rejects.toMatchObject({ code: "Stripe's list ends 2003-06-24" });
+  });
+
+  test('money in: a disputed payment is in the portal; a linked deposit of another amount, a personal one or a check\'s own proves nothing', async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const [pat, sam] = [await customer('Pat'), await customer('Sam')];
+    await pay(pat, '2003-06-12', 70, { status: 'disputed' });
+    await stripe('2003-06-12T15:00:00Z', 70);
+    expect((await check('number_money_in')).off).toBe(false);
+    const payout = await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
+    await bank('2003-06-20', 400, { matched_payout_id: payout, status: 'matched_payout' });
+    await bank('2003-06-13', 65, { suggestion: JSON.stringify({ personal: true }) });
+    await pay(sam, '2003-06-12', 65, { processor: null });
+    const used = await bank('2003-06-13', 66);
+    await add('check_deposits', { customer_id: pat, amount_cents: 6600, received_date: '2003-05-20', status: 'deposited', bank_transaction_id: used });
+    await pay(sam, '2003-06-12', 66, { processor: null });
+    expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank; 2 check, Zelle or cash payments with no deposit of that amount \(Sam Fixture, Sam Fixture\)/);
+  });
+
   test('money in: a check for two bills is one deposit; a deposit already used or taken back proves nothing', async () => {
     await ownFeed();
     await bank('2003-06-28', 1);
@@ -118,7 +157,9 @@ postgres('The numbers against migrated PostgreSQL', () => {
 
   test('money owed: a part payment is already taken off; an evening payment counts, also beside an old bill of the same amount', async () => {
     if (!await trx('gl_accounts').where({ code: require('../services/accounting/coa-seed').SYSTEM_CODES.ACCOUNTS_RECEIVABLE }).first()) return;
-    const [pat, sam] = [await customer('Pat'), await customer('Sam')];
+    const [pat, sam, lee] = [await customer('Pat'), await customer('Sam'), await customer('Lee')];
+    await bill(lee, { total: 100 });
+    await pay(lee, '2003-06-10', 102.9, { base_amount_cents: 10000 }); // with the card fee
     const half = await bill(pat, { total: 100, amount_paid: 50, status: 'partially_paid' });
     await pay(pat, '2003-06-10', 50, { metadata: JSON.stringify({ invoice_id: half, partial_payment: true }) });
     await bill(sam, { total: 77.33, status: 'paid', paid_at: '2003-03-01T15:00:00Z', created_at: '2003-02-20T12:00:00Z' });
@@ -127,6 +168,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
     const { line } = await check('number_money_owed');
     expect(line).not.toMatch(/Pat Fixture/);
     expect(line).toMatch(/Sam Fixture T-/);
+    expect(line).toMatch(/Lee Fixture T-/);
   });
 
   test('money owed: an open bill with a payment of its amount and no other bill to go to', async () => {
@@ -184,7 +226,8 @@ postgres('The numbers against migrated PostgreSQL', () => {
   test('leads answered: only an answer on record counts; someone who only booked is told apart', async () => {
     const lead = (first_name, fields = {}) => add('leads', { first_name, last_name: 'Fixture', phone: `+1202555${1000 + serial++}`, status: 'new', lead_type: 'form_submission', first_contact_at: '2003-06-20T15:00:00Z', ...fields });
     expect((await check('number_leads_answered')).line).toBe('Leads answered, since 2003-06-10: 0 of 0. Nobody is without an answer.');
-    await lead('Waits');
+    await lead('Late', { status: 'contacted', first_contact_at: '2003-06-30T05:00:00Z' }); // 1 AM today
+    await lead('Waits', { first_contact_at: '2003-06-30T01:00:00Z' }); // 9 PM yesterday
     await lead('Marked', { status: 'contacted' });
     await lead('Booked', { status: 'won' });
     expect((await check('number_leads_answered')).line).toBe('Leads answered, since 2003-06-10: 0 of 3 (1 booked with no answer on record). 1 of the 2 not answered was marked contacted or closed.');
@@ -230,6 +273,11 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_price')).line).not.toMatch(/differ/);
     await bill(pat, { scheduled_service_id: await done(), subtotal: 109 });
     expect((await check('number_price')).line).toMatch(/1 of 2 bills differ from the visit's price \(Pat Fixture T-/);
+    const together = [await done(), await done()];
+    const invoice_id = await bill(pat, { scheduled_service_id: together[0], subtotal: 180 });
+    expect((await check('number_price')).line).toMatch(/2 of 3 bills differ/);
+    await onePacket(pat, together, invoice_id);
+    expect((await check('number_price')).line).toMatch(/1 of 3 bills differ/);
   });
 
   test('stock: a hand change with no record is named, a changed unit is not compared, and it is never called proven', async () => {
