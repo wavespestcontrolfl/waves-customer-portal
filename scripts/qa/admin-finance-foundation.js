@@ -155,22 +155,10 @@ function fixtures(state) {
       }),
     ],
     [
-      "GET /api/admin/banking/cash-flow",
+      "GET /api/admin/banking/charts",
       () => ({
-        periods: [
-          {
-            period: "2026-09-01",
-            label: "Sep 1",
-            money_in: 5000,
-            money_out: 1000,
-            revenue: 5000,
-            expenses: 1000,
-            inflow: 5000,
-            outflow: 1000,
-            net: 4000,
-          },
-        ],
-        summary: { total_in: 5000, total_out: 1000, net: 4000 },
+        unit: "month", unfinished: true, buckets: [["08-01", "08-31", 5000, 1000], ["09-01", "09-08", 1400, 900]].map(([from, to, money, spent]) => ({ start: `2026-${from}`, end: `2026-${to}`, in: money, out: spent })),
+        categories: [{ name: "Supplies", total: 1500 }, { name: "Insurance", total: 340 }], stripeFees: 60,
       }),
     ],
     [
@@ -664,7 +652,7 @@ async function views(page, server, state, report, device) {
     .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   await waitForFonts(page);
-  for (const section of ["Payouts", "Cashflow", "Exports"]) {
+  for (const section of ["Payouts", "Dashboard", "Exports"]) {
     await bankSection(page, section);
     await widths(page, state, `Banking ${section}`);
     await shot(
