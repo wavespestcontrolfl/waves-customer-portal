@@ -6631,6 +6631,11 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Spot sealing price (`GATE_SEAL_SPOT_PRICE_175`, owner 2026-12-25 "175", dark):
+with the gate on, a new rodent sealing repair charges $175 for each standard or
+roof spot, and the public price ranges follow it. Same request and response
+fields. Estimates already made keep their spot prices, on their public estimate
+page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price

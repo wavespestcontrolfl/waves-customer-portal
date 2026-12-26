@@ -116,6 +116,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoWaterFlat',
   // Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
   'legacyMosquitoPlanPrices',
+  // Spot sealing at $175 (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
+  'legacySealSpotPrice',
   // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
   'pluggingV2Replay',
   'pluggingPricingKnobs',

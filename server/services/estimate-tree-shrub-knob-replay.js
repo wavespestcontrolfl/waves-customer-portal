@@ -1121,18 +1121,20 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   }
 }
 
-// Mosquito kept on a revised quote stays on the price list it was quoted from (owner 2026-12-25: new prices are for new quotes); mosquito
-// added to a quote without it takes today's.
-function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
+// Mosquito or spot sealing kept on a revised quote stays on the price list it was quoted from (owner 2026-12-25: new prices are for new
+// quotes); either one added to a quote without it takes today's.
+function applySavedPriceLists(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
+  delete v1Input.legacySealSpotPrice;
+  if (services.exclusion) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedSealRule(storedEstimateData));
   if (services.mosquito) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedMosquitoRule(storedEstimateData));
 }
 
 // A technician's walk-up preview names no estimate to revise; `estimateId` is the server's own link to the one it will save over.
-async function keepIntakeMosquitoPrices(v1Input, estimateId) {
+async function keepIntakePriceLists(v1Input, estimateId) {
   if (!estimateId) return;
   const row = await require('../models/db')('estimates').where({ id: estimateId }).first('status', 'sent_at', 'pricing_authority', 'estimate_data');
-  if (row && storedRowTrustedForRevisionReuse(row)) applySavedMosquitoPlanPrices(v1Input, v1Input.services || {}, row.estimate_data);
+  if (row && storedRowTrustedForRevisionReuse(row)) applySavedPriceLists(v1Input, v1Input.services || {}, row.estimate_data);
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve
@@ -1171,7 +1173,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData);
   applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
   applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
-  applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData);
+  applySavedPriceLists(v1Input, services, storedEstimateData);
   return v1Input;
 }
 
@@ -1188,7 +1190,7 @@ module.exports = {
   termiticideReplayOverrides,
   pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
-  keepIntakeMosquitoPrices,
+  keepIntakePriceLists,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,
   NEUTRAL_TREE_SHRUB_KNOBS,

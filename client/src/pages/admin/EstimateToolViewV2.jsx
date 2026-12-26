@@ -1693,15 +1693,19 @@ export function roofStyleReset() {
   return { exclRoofStyle: "", exclBarrelEaveFt: "" };
 }
 
+// The flat price a spot repair charges per spot when the server sends one (owner 2026-12-25); a whole-home seal keeps the older rates.
+const spotRepairPrice = (form, sealSpotPrice) => (form.exclSealScope === "whole_home" ? null : sealSpotPrice);
+const exclusionStandardLabel = (spotPrice) => `Standard — $${spotPrice || 75}/pt`;
+
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
 // the label names the base rate and the rise so it never shows a rate the engine will not charge.
-export function exclusionRoofHighLabel(form, exclusionPricingV2 = false) {
+export function exclusionRoofHighLabel(form, exclusionPricingV2 = false, spotPrice = null) {
   const tile = ["flat_tile", "barrel_tile"].includes(form?.exclRoofStyle);
   const twoStory = Number(form?.stories) >= 2;
   const storyText = exclusionPricingV2 ? "+50% two-story" : "+30% two-story";
   const tileText = exclusionPricingV2 ? "1.5x tile rate applies" : "tile rate applies";
   if (tile) return twoStory ? `Roof/High — ${tileText}, ${storyText}` : `Roof/High — ${tileText}`;
-  return twoStory ? `Roof/High — $150/pt, ${storyText}` : "Roof/High — $150/pt";
+  return twoStory ? `Roof/High — $150/pt, ${storyText}` : `Roof/High — $${spotPrice || 150}/pt`;
 }
 
 // A saved roof style pick cannot be regenerated while the server has not confirmed the gate is on: the request would
@@ -4563,7 +4567,7 @@ function EstimateToolViewV2({
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(null); const spotPrice = spotRepairPrice(form, sealSpotPrice);
   // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
   // Only an explicit false hides the option; an older server or a failed read keeps it, and a
   // reopened estimate that already carries bahia still shows it.
@@ -4670,7 +4674,7 @@ function EstimateToolViewV2({
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
-        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true };
+        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true, sealSpotPrice: Number(body?.sealSpotPrice) || null };
       } catch {
         return { ok: false, data: null };
       }
@@ -4689,7 +4693,7 @@ function EstimateToolViewV2({
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
-      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true);
+      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true); setSealSpotPrice(waveguardRow.sealSpotPrice);
       // ALL THREE rows or nothing (codex #3591 r55 local P1): applying a
       // partial set leaves module defaults beside live values — the sidebar
       // could advertise a Silver/discounted posture the server's disabled
@@ -9324,7 +9328,7 @@ function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
+                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher spotPrice={spotPrice} form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
@@ -9333,10 +9337,10 @@ function EstimateToolViewV2({
                   )}
                   <p className="text-14 text-zinc-400 font-medium">Wire Mesh Points</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Standard — $75/pt" id="estimate-exclStandardWireMesh" className="mb-4">
+                    <Field label={exclusionStandardLabel(spotPrice)} id="estimate-exclStandardWireMesh" className="mb-4">
                       <InputV2 k="exclStandardWireMesh" type="number" min="0" />
                     </Field>
-                    <Field label={exclusionRoofHighLabel(form, exclusionPricingV2.available)} id="estimate-exclAdvancedWireMesh" className="mb-4">
+                    <Field label={exclusionRoofHighLabel(form, exclusionPricingV2.available, spotPrice)} id="estimate-exclAdvancedWireMesh" className="mb-4">
                       <InputV2 k="exclAdvancedWireMesh" type="number" min="0" />
                     </Field>
                   </div>

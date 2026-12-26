@@ -162,11 +162,11 @@ describe('a quote already made', () => {
 
   test('a technician\'s walk-up preview shows the price its save will keep', async () => {
     const db = require('../models/db');
-    const { keepIntakeMosquitoPrices } = require('../services/estimate-tree-shrub-knob-replay');
+    const { keepIntakePriceLists } = require('../services/estimate-tree-shrub-knob-replay');
     const preview = async (row, id = 'est-1') => {
       db.mockImplementation(() => { const q = { where: () => q, first: async () => row }; return q; });
       const posted = { ...input(10000), operatorAdjustmentsAllowed: false };
-      await keepIntakeMosquitoPrices(posted, id);
+      await keepIntakePriceLists(posted, id);
       return visits(line(generateEstimate(posted)));
     };
     const saved = { status: 'draft', pricing_authority: 'SERVER', estimate_data: made(false) };

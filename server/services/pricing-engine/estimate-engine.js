@@ -2058,7 +2058,7 @@ function generateEstimate(rawInput, opts) {
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
-    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input),
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -3371,7 +3371,7 @@ function generateEstimate(rawInput, opts) {
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
         stories: services.exclusion.stories || property.stories || 1,
-        legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'),
+        legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input),
         legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'), exclusionPricingV2: require('./exclusion-pricing-v2').resolveExclusionPricingV2(input), sameDayWholeHomeEligible: require('./exclusion-pricing-v2').resolveSameDayWholeHomeEligible(input),
         ...wholeHomeSeal,
         ...(wholeHomeSeal ? { roofType: exclusionRoofType(wholeHomeSeal.roofType) } : {}),
@@ -4375,7 +4375,7 @@ function generateEstimate(rawInput, opts) {
   // that keeps the lines but drops pricingMetadata (the public wizard, the browser fallback) still replays them under
   // the rules that priced them.
   for (const line of lineItems) {
-    if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) line.legacyTwoStoryRoof = legacyTwoStoryRoof(input, line.service);
+    if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) Object.assign(line, { legacyTwoStoryRoof: legacyTwoStoryRoof(input, line.service), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input) });
     stampRodentAudit1202OnLine(line, input); require('./exclusion-pricing-v2').stampExclusionPricingV2OnLine(line, input);
     if (line && WDO_FLAT_SERVICES.has(line.service)) line.legacyWdoFlat = legacyWdoFlat(input, line.service);
     if (line && SPECIALTY_1126_SERVICES.has(line.service)) line.legacySpecialty1126 = legacySpecialty1126(input, line.service);

@@ -721,6 +721,25 @@ function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
   return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
 }
 
+// Spot sealing at $175 a spot (new quotes only, owner 2026-12-25): a priced or input-only sealing quote with no stamp was made
+// before it and keeps its price.
+function savedLegacySealSpotPriceSignal(estData) {
+  const { flag } = readRuleStamp(estData, 'legacySealSpotPrice');
+  return { legacySealSpotPrice: flag ?? (storedRequestsExclusion(estData) ? true : undefined) };
+}
+
+const isSealingRow = (row) => /rodent.*exclusion|^exclusion$/i.test([row?.service, row?.key, row?.name, row?.label].find(Boolean) || '');
+// The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
+function quotedSealRule(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const rows = [].concat(container.lineItems || [], container.specItems || [], container.oneTime?.items || [], container.oneTime?.specItems || [],
+    estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items || []);
+  if (!rows.some(isSealingRow) && !storedRequestsExclusion(estData)) return {};
+  const { QUOTED_ON_OLD_SPOT_PRICE } = require('./pricing-engine/seal-spot-price');
+  return { [QUOTED_ON_OLD_SPOT_PRICE]: savedLegacySealSpotPriceSignal(estData).legacySealSpotPrice ?? true };
+}
+
 // The price list a revised quote's mosquito plan stays on, for the engine's own input; empty when the quote had no mosquito.
 function quotedMosquitoRule(storedEstimateData) {
   if (!storedHasMosquito(storedEstimateData)) return {};
@@ -926,6 +945,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
   ['legacyMosquitoPlanPrices', (data) => savedLegacyMosquitoPlanPricesSignal(data).legacyMosquitoPlanPrices],
+  ['legacySealSpotPrice', (data) => savedLegacySealSpotPriceSignal(data).legacySealSpotPrice],
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
@@ -1188,7 +1208,7 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
-  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData));
+  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData), savedLegacySealSpotPriceSignal(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
@@ -1250,8 +1270,10 @@ module.exports = {
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
   savedLegacyMosquitoPlanPricesSignal,
+  savedLegacySealSpotPriceSignal,
   storedHasMosquito,
   quotedMosquitoRule,
+  quotedSealRule,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,

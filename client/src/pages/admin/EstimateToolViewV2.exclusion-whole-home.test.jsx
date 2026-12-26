@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
+import { PIN_CATEGORIES, pinPriceLabel } from "../../lib/exclusionStudioModel";
 import EstimateToolViewV2, { exclusionRoofHighLabel, exclusionScopeReset, wholeHomeRegenerateBlock } from "./EstimateToolViewV2";
 
 function jsonResponse(body) {
@@ -106,6 +107,18 @@ describe("Whole-home rodent seal choice", () => {
 });
 
 describe("Saved whole-home picks and new estimates", () => {
+  it("a spot repair shows the $175 spot price on the form and in the studio; whole home shows the older rate it uses", async () => {
+    const { container, getByText } = await openExclusion({ data: {}, exclusionWholeHome: true, sealSpotPrice: 175 });
+    await waitFor(() => expect(getByText("Standard — $175/pt")).toBeTruthy());
+    expect(getByText("Roof/High — $175/pt")).toBeTruthy();
+    fireEvent.change(container.querySelector("#estimate-exclSealScope"), { target: { value: "whole_home" } });
+    await waitFor(() => expect(getByText("Standard — $75/pt")).toBeTruthy());
+    expect(getByText("Roof/High — $150/pt")).toBeTruthy();
+    const labels = (price) => ["standard_point", "roof_high_point", "standard_bird_box"].map((key) => pinPriceLabel(PIN_CATEGORIES[key], price));
+    expect(labels(175)).toEqual(["$175", "$175+", "$150"]);
+    expect(labels(null)).toEqual(["$75", "$150+", "$150"]);
+  });
+
   it("blocks regenerating a saved Whole home pick until the gate read confirms it", () => {
     const saved = { svcExclusion: true, exclSealScope: "whole_home" };
     expect(wholeHomeRegenerateBlock(saved, false)).toMatch(/Whole home seal is not confirmed available/);
@@ -151,5 +164,8 @@ describe("Saved whole-home picks and new estimates", () => {
     await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")?.value).toBe("whole_home"));
     expect(exclusionRoofHighLabel({ stories: 2, exclRoofStyle: "flat_tile" }, true)).toBe("Roof/High — 1.5x tile rate applies, +50% two-story");
     expect(exclusionRoofHighLabel({ stories: 2, exclRoofStyle: "flat_tile" }, false)).toBe("Roof/High — tile rate applies, +30% two-story");
+    // $175 a spot (owner 2026-12-25): only the plain one-story roof spot changes its label.
+    expect(exclusionRoofHighLabel({ stories: 1 }, true, 175)).toBe("Roof/High — $175/pt");
+    expect(exclusionRoofHighLabel({ stories: 2 }, true, 175)).toBe("Roof/High — $150/pt, +50% two-story");
   });
 });

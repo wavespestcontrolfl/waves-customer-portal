@@ -727,6 +727,7 @@
   "GATE_SAVE_TIME_PROMISE_GUARD": ["Choose time promise when saving visits", "Makes staff choose how the time was agreed when saving a visit, and previews the customer text."],
   "GATE_SCHEDULE_QUALITY_MEASUREMENTS": ["Route quality checks and alerts", "Checks planned routes, posts route problem cards on Dispatch and lets Ask Waves report gaps, without moving visits."],
   "GATE_SCHEDULING_CAPACITY": ["Full-route booking capacity", "Books from 8 AM to 6 PM using real job lengths and the whole day's route."],
+  "GATE_SEAL_SPOT_PRICE_175": ["Sealing repairs at $175 a spot", "Prices each spot on a new rodent sealing repair at $175, and quotes already made keep their prices."],
   "GATE_SECOND_TECH_LOWS": ["Fixes for having a second technician", "Counts only field staff and their work days in utilization, and stops loose name matching for technicians."],
   "GATE_SECURE_PLAN_CHOICE": ["Plan choice on card request page", "Lets customers choose pay per visit or annual prepay on the secure card page."],
   "GATE_SELF_BOOKING": ["Online self-booking", "Lets people book visits online, including after an estimate, and lets the phone AI and drafted messages offer times."],
