@@ -2,7 +2,7 @@
 // Expired estimate card: when the /data 404 body is the eligible-expired one
 // (extensionRequestEligible + expiresAt), the card says plainly that the
 // estimate expired, shows the sent and expiry dates in ET, and offers the
-// self-serve reopen. Any other 404 keeps the old "Estimate unavailable" copy.
+// self-serve reopen. Any other 404 gets the card every Waves page shows for a dead link.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -37,13 +37,13 @@ describe('EstimateViewPage expired card', () => {
       extensionSelfServe: true,
     });
     render(<EstimateViewPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Your estimate expired' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'This estimate has expired' })).toBeInTheDocument();
     expect(screen.getByText(/Your estimate from Oct 28 expired on Nov 4\./)).toBeInTheDocument();
     expect(screen.getByText(/Tap below to reopen it for 7 days\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reopen my estimate' })).toBeInTheDocument();
     const phone = screen.getByRole('link', { name: '(941) 297-5749' });
     expect(phone).toHaveAttribute('href', expect.stringMatching(/^tel:/));
-    expect(screen.queryByText(/Estimate unavailable/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/can’t find that estimate/)).not.toBeInTheDocument();
   });
 
   it('shows the call-us line, never "Request sent", when the server did not reopen it', async () => {
@@ -69,18 +69,19 @@ describe('EstimateViewPage expired card', () => {
     expect(await screen.findByText(/Your estimate expired on Nov 4\./)).toBeInTheDocument();
   });
 
-  it('keeps the old copy and shows no button for a bare 404', async () => {
+  it('shows the shared dead-link card and no reopen for a bare 404', async () => {
     stub404({ error: 'Estimate not found' });
     render(<EstimateViewPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Estimate unavailable' })).toBeInTheDocument();
-    expect(screen.getByText(/This link may have expired or isn't valid\./)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'We can’t find that estimate' })).toBeInTheDocument();
+    expect(screen.getByText(/This link may be old or mistyped\./)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button')).not.toBeInTheDocument());
   });
 
-  it('keeps the old copy for an eligible 404 without an expiry date', async () => {
+  it('offers the reopen without a date when the server sent none', async () => {
     stub404({ error: 'Estimate not found', extensionRequestEligible: true });
     render(<EstimateViewPage />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Estimate unavailable' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Request an extension' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'This estimate has expired' })).toBeInTheDocument();
+    expect(screen.queryByText(/expired on/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen my estimate' })).toBeInTheDocument();
   });
 });

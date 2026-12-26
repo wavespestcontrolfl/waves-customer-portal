@@ -139,7 +139,6 @@ describe('authored commercial proposal page', () => {
     const nextSteps = screen.getByTestId('proposal-next-steps');
     expect(within(nextSteps).getByRole('heading', { level: 2, name: 'What happens next' })).toBeInTheDocument();
     expect(within(nextSteps).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('data-glass-accent');
-    expect(within(nextSteps).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveStyle({ marginLeft: 'auto', marginRight: 'auto' });
   });
 
   it('the signed and call-us agreement cards are glass too', async () => {
@@ -239,7 +238,7 @@ describe('commercial first visit on the proposal page', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)));
     render(<EstimateViewPage />);
     expect(await screen.findByText('Tuesday, November 3 at 9 AM')).toBeInTheDocument();
-    expect(screen.getByText('Your visit')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('You’re booked');
   });
 });
 

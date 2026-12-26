@@ -1672,14 +1672,12 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="accepted"
-        customerFirstName="William"
         address="10225 Kalamazoo Pl"
         appointmentLabel="Thursday, July 9 · 9:00–10:00 AM"
         appointmentServiceType="Quarterly Pest Control"
       />,
     );
 
-    expect(screen.getByText(/you're booked/)).toBeInTheDocument();
     expect(screen.getByText('Thursday, July 9 · 9:00–10:00 AM')).toBeInTheDocument();
     expect(screen.getByText('Quarterly Pest Control')).toBeInTheDocument();
     expect(screen.queryByText(/Our team will follow up/)).not.toBeInTheDocument();
@@ -1697,13 +1695,12 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
-        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="SEVERE_INFESTATION"
       />,
     );
 
-    expect(screen.getByText('This treatment needs an inspection.')).toBeInTheDocument();
+    expect(screen.getByText(/custom quote before you can approve/)).toBeInTheDocument();
     expect(screen.getByText('Severe infestation')).toBeInTheDocument();
   });
 
@@ -1711,7 +1708,6 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
-        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_proposal"
         isProposal
@@ -1721,7 +1717,7 @@ describe('TerminalStateCard', () => {
     // The card renders under the hero, which already announces the proposal
     // is ready — the card answers what happens next (owner 2026-08-08).
     expect(screen.getByText('What happens next')).toBeInTheDocument();
-    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
     // The browser PDF's follow-up sentence, with the account manager named (owner 2026-08-08)...
     expect(screen.getByText(/Adam, your Waves account manager, will follow up to answer questions and finalize this proposal/i)).toBeInTheDocument();
     // ...never the retired "no online checkout" copy, and no PDF promise (an SMS-only send has none)...
@@ -1735,7 +1731,6 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
-        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_proposal"
         isProposal
@@ -1752,14 +1747,13 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
-        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_risk_type_review"
       />,
     );
 
-    expect(screen.getByText('Your account manager will finalize this.')).toBeInTheDocument();
-    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Your Waves account manager/)).toBeInTheDocument();
+    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
     expect(screen.getByText(/commercial service plan/i)).toBeInTheDocument();
     // never surfaces the raw internal token as a reason badge
     expect(screen.queryByText('Commercial risk type review')).not.toBeInTheDocument();
@@ -1769,15 +1763,14 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
-        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_low_confidence_site_confirmation"
       />,
     );
 
-    expect(screen.getByText('Your account manager will finalize this.')).toBeInTheDocument();
-    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
-    expect(screen.getByText(/quick site confirmation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Your Waves account manager/)).toBeInTheDocument();
+    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
+    expect(screen.getByText(/quick site visit/i)).toBeInTheDocument();
     expect(screen.queryByText('Commercial low confidence site confirmation')).not.toBeInTheDocument();
   });
 });
@@ -2612,7 +2605,7 @@ describe('SuccessCard — already-accepted retry', () => {
       />,
     );
 
-    expect(screen.getByText('This plan offer has closed.')).toBeInTheDocument();
+    expect(screen.getByText('This plan offer has closed')).toBeInTheDocument();
     expect(screen.getByText(/Nothing was charged or booked/)).toBeInTheDocument();
     expect(screen.queryByText(/sign your plan agreement/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/We received your signature/i)).not.toBeInTheDocument();

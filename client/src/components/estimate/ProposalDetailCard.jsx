@@ -43,7 +43,7 @@ const amtStyle = {
   fontVariantNumeric: 'tabular-nums',
 };
 
-export default function ProposalDetailCard({ proposal, pdfEmailed = false }) {
+export default function ProposalDetailCard({ proposal }) {
   // Programs-mode proposals (slice 1A-ii) have no top-level buildings —
   // either itemization renders the card.
   const programs = Array.isArray(proposal?.programs) ? proposal.programs : [];
@@ -94,16 +94,8 @@ export default function ProposalDetailCard({ proposal, pdfEmailed = false }) {
 
   return (
     <div data-glass="card" data-testid="proposal-detail-card" style={estimateCard()}>
-      <div style={{ fontSize: 22, lineHeight: 1.35, fontWeight: 600, color: W.navy, marginBottom: 4 }}>
+      <div style={{ fontSize: 22, lineHeight: 1.35, fontWeight: 600, color: W.navy, marginBottom: 14 }}>
         {proposal.title || 'Commercial Service Proposal'}
-      </div>
-      <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 14 }}>
-        {/* Only reference the emailed PDF when one was actually delivered —
-            an SMS-only send or failed email leg must not recreate the
-            "check the email we sent" dead end this card exists to fix. */}
-        {pdfEmailed
-          ? 'Everything in your formal proposal, itemized — the emailed PDF carries this same detail.'
-          : 'Everything in your formal proposal, itemized.'}
       </div>
 
       {propertyScopeItems.length ? (
