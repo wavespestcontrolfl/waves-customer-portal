@@ -4695,9 +4695,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
       </DialogBody>
       {!result && (
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={running}>
-            Close without cancelling
-          </Button>
+          <Button variant="ghost" onClick={onClose} disabled={running}>Close without cancelling</Button>
           {preview?.eligible && (
             <Button onClick={confirm} disabled={running}>
               {running ? "Working…" : `Cancel & refund ${fmtCurrency(preview.refundTotal)} now`}
@@ -8060,7 +8058,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
-        const [way, look] = open ? ["Close", "ghost"] : ["Edit", "primary"];
+        const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
             <div className="flex items-start justify-between gap-2">
@@ -8078,7 +8076,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 )}
               </div>
               {isAdmin && contact.phone && (
-                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{open ? <X size={20} aria-hidden /> : way}</Button>
+                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{face}</Button>
               )}
             </div>
             {open && (
