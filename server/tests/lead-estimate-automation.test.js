@@ -7,6 +7,7 @@ const {
   hasConcreteServiceInterest,
   mapServiceInterestToEstimateServices,
 } = require('../services/lead-estimate-automation');
+const { draftRequestedServicesFromEstimate } = require('../services/estimate-draft-requested-services');
 const leadWebhookRouter = require('../routes/lead-webhook');
 
 describe('lead estimate automation gate', () => {
@@ -107,6 +108,43 @@ describe('lead estimate automation gate', () => {
       services: {},
       unsupportedReason: 'lawn_aeration_plugging_requires_manual_scope',
     });
+  });
+
+  // The website's one-time lawn question: each pick reaches the engine as its own treatment, and never adds a pest visit.
+  test.each([
+    ['One-Time Lawn Weed Control', 'weed'],
+    ['One-Time Lawn Fertilization', 'fertilizer'],
+    ['One-Time Lawn Insect Control', 'pest'],
+    ['One-Time Lawn Fungus Control', 'fungicide'],
+    ['One-Time Lawn Care', 'weed'],
+  ])('%s prices as a one-time lawn %s treatment', (label, treatmentType) => {
+    expect(mapServiceInterestToEstimateServices(label))
+      .toMatchObject({ supported: true, services: { oneTimeLawn: { treatmentType } } });
+    expect(Object.keys(mapServiceInterestToEstimateServices(label).services)).toEqual(['oneTimeLawn']);
+    expect(mapServiceInterestToEstimateServices(`One-Time Pest Control + ${label}`).services)
+      .toEqual({ oneTimePest: {}, oneTimeLawn: { treatmentType } });
+  });
+
+  test('one-time lawn drafts: weeds and fertilizer are one price, insects and fungus 20% more', async () => {
+    const quote = async (serviceInterest) => {
+      const intake = {
+        email: 'lead@example.com', serviceInterest, fullAddress: '123 Main St, Venice, FL 34285',
+        normalizedAddress: { line1: '123 Main St', city: 'Venice', state: 'FL', zip: '34285' },
+      };
+      const readiness = evaluateLeadEstimateAutomationReadiness({ phone: '+19415550199', intake });
+      const draft = await buildAutomatedLeadDraftEstimate({ readiness, intake, body: { homeSqFt: 2200, lotSqFt: 15000 }, measurements: null });
+      const [line] = draft.estimateData.engineResult.lineItems;
+      return { price: line.price, flags: draftRequestedServicesFromEstimate({ service_interest: serviceInterest }, draft.estimateData) };
+    };
+    const [weeds, fert, insects, fungus] = await Promise.all([
+      'One-Time Lawn Weed Control', 'One-Time Lawn Fertilization', 'One-Time Lawn Insect Control', 'One-Time Lawn Fungus Control',
+    ].map(quote));
+    expect(weeds.price).toBeGreaterThan(115);
+    expect(fert.price).toBe(weeds.price);
+    expect(insects.price).toBe(Math.round(weeds.price * 1.2));
+    expect(fungus.price).toBe(insects.price);
+    // The estimate builder opens on the same pick.
+    expect([weeds, fert, insects, fungus].map((q) => q.flags.otLawnType)).toEqual(['WEED', 'FERT', 'PEST', 'FUNGICIDE']);
   });
 
   test('generates draft estimate data for a ready lead without sending it', async () => {
