@@ -10,7 +10,6 @@ import {
   Badge,
   Button,
   Card as UiCard,
-  Checkbox,
   Input,
   Select,
   Textarea,
@@ -361,24 +360,16 @@ function ChannelToggles({ channels, onChange }) {
     onChange(next.length ? next : [channel]);
   };
   return (
-    <div className="flex gap-2 flex-wrap">
+    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Channels">
       {CAMPAIGN_CHANNELS.map((channel) => (
-        <label
+        <Button
           key={channel}
-          className={cn(
-            "inline-flex items-center gap-1.5 px-2.5 py-2 rounded-md border-hairline text-ui-body cursor-pointer",
-            channels.includes(channel)
-              ? "border-zinc-900 bg-zinc-50 text-zinc-900"
-              : "border-zinc-300 bg-white text-ink-secondary",
-          )}
+          aria-pressed={channels.includes(channel)}
+          onClick={() => toggle(channel)}
+          className="!px-2"
         >
-          <Checkbox
-            type="checkbox"
-            checked={channels.includes(channel)}
-            onChange={() => toggle(channel)}
-          />
-          {platformLabel(channel, { gbp: "Google" })}
-        </label>
+          <SourceLabel kind={channel}>{platformLabel(channel, { gbp: "Google" })}</SourceLabel>
+        </Button>
       ))}
     </div>
   );
