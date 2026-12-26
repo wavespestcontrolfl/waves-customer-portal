@@ -1,0 +1,77 @@
+[
+  {
+    "id": "6f4d1e25bd843a88ffc7eb64",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/dashboard/pinned-charts.js",
+      "line": 20,
+      "handler": "pinChart"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "jifO04LUk3I6MO7HzDWestVILHMjcaMNY8Is-i2jXZs",
+    "tools": [],
+    "evidence": [
+      "client/src/components/dashboard/PinnedCharts.test.jsx",
+      "server/tests/admin-intelligence-bar-chart.test.js"
+    ],
+    "exception": {
+      "review": "Charts in the Waves AI bar (owner 2026-12-25): same three requests the old chart box made, reviewed with the tests listed as evidence.",
+      "reason": "The Pin button under a chart the Intelligence Bar made (make_chart). The tap is the approval; no bar tool pins and none is claimed."
+    }
+  },
+  {
+    "id": "746b508ac48b0e75c0f3442a",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/dashboard/pinned-charts.js",
+      "line": 25,
+      "handler": "unpinChart"
+    },
+    "operation": {
+      "method": "DELETE",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "xnc5HeAN6ppLfYgRY6ps2DOjbGsjUfvRjgAgaPWrC18",
+    "tools": [],
+    "evidence": [
+      "client/src/components/dashboard/PinnedCharts.test.jsx",
+      "server/tests/admin-intelligence-bar-chart.test.js"
+    ],
+    "exception": {
+      "review": "Charts in the Waves AI bar (owner 2026-12-25): same three requests the old chart box made, reviewed with the tests listed as evidence.",
+      "reason": "The Unpin button under a pinned chart on the Dashboard. It removes one of the person's own saved charts; no bar tool does it and none is claimed."
+    }
+  },
+  {
+    "id": "f24dd4db9ea2e8ff0b6e62a4",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/dashboard/pinned-charts.js",
+      "line": 13,
+      "handler": "loadPinned"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "t3QvltDgrM-vvQ6E-FWfuZ0AqsuskjlDEHcgubSlvF0",
+    "tools": [],
+    "evidence": [
+      "client/src/components/dashboard/PinnedCharts.test.jsx",
+      "server/tests/admin-intelligence-bar-chart.test.js"
+    ],
+    "exception": {
+      "review": "Charts in the Waves AI bar (owner 2026-12-25): same three requests the old chart box made, reviewed with the tests listed as evidence.",
+      "reason": "Lists the charts this person pinned. Pinning keeps a chart the Intelligence Bar itself made (make_chart); the bar has no tool to list them and none is claimed."
+    }
+  }
+]
