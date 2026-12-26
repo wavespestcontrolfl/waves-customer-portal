@@ -296,6 +296,24 @@ const { OPEN_LEAD_STATUSES, scopeToProspects, handledStatusRefusal, unlessHandle
 // ANALYTICS (must be before /:id to avoid param catch)
 // ═══════════════════════════════════════════════════════════════════════════
 
+// The usual (median) wait for a first answer from one of us, from the contact records (services/speed-to-lead.js) and
+// counted from the fresh start; a few answers a week late do not move it. The mean stays for anyone who wants it.
+// Beside it, the answers of the last 7 days, whenever the person asked. No figure when the read fails.
+async function responseTimes(start, end, nowMs) {
+  try {
+    const [answers, recent] = await Promise.all([answersBetween(start, end), answersBetween(new Date(nowMs - 60 * 86400000))]);
+    const waits = answers.filter((a) => a.at != null && !a.live).map((a) => a.minutes);
+    return {
+      avgResponseTime: waits.length ? Math.round(waits.reduce((sum, minutes) => sum + minutes, 0) / waits.length) : null,
+      medianResponseTime: usualWait(answers),
+      recentMedianResponseTime: usualWait(recent.filter((a) => a.at >= nowMs - 7 * 86400000)),
+    };
+  } catch (err) {
+    logger.warn('[leads] response times unavailable', { code: err?.code || 'unknown' });
+    return { avgResponseTime: null, medianResponseTime: null, recentMedianResponseTime: null };
+  }
+}
+
 // GET /api/admin/leads/analytics/overview — top-level funnel stats
 router.get('/analytics/overview', async (req, res, next) => {
   try {
@@ -325,20 +343,8 @@ router.get('/analytics/overview', async (req, res, next) => {
     const active = leads.filter(l => !['won', 'lost', 'unresponsive', 'disqualified', 'duplicate', 'handled'].includes(l.status)).length;
     const conversionRate = total > 0 ? Math.round(won / total * 1000) / 10 : 0;
 
-    // The usual (median) wait for a first answer from one of us, from the contact records (services/speed-to-lead.js) and
-    // counted from the fresh start; a few answers a week late do not move it. The mean stays for anyone who wants it.
-    // Beside it, the answers of the last 7 days, whenever the person asked.
     const nowMs = Date.now();
-    let [avgResponseTime, medianResponseTime, recentMedianResponseTime] = [null, null, null];
-    try {
-      const [answers, recent] = await Promise.all([answersBetween(start, end), answersBetween(new Date(nowMs - 60 * 86400000))]);
-      const waits = answers.filter((a) => a.at != null && !a.live).map((a) => a.minutes);
-      avgResponseTime = waits.length ? Math.round(waits.reduce((sum, minutes) => sum + minutes, 0) / waits.length) : null;
-      medianResponseTime = usualWait(answers);
-      recentMedianResponseTime = usualWait(recent.filter((a) => a.at >= nowMs - 7 * 86400000));
-    } catch (err) {
-      logger.warn('[leads] response times unavailable', { code: err?.code || 'unknown' });
-    }
+    const { avgResponseTime, medianResponseTime, recentMedianResponseTime } = await responseTimes(start, end, nowMs);
 
     // The median above only sees people who were answered, so someone nobody contacted
     // drops out of it. Beside it, the same cohort judged by real person contact

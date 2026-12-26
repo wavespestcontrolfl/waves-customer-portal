@@ -64,8 +64,8 @@ function steps({ steps: { asked, contacted, sent, opened, won } }) {
 
 // How soon each person who asked heard back from one of us, as a share of everyone. Someone we picked up for as they called has a row of their own.
 const SPEED_ROWS = [
-  ["live", "Picked up live"], ["five", "Within 5 min"], ["hour", "Within 1 hour"], ["day", "Same day"], ["later", "Later"],
-  ["booked", "Booked, no contact on record"], ["unclear", "Not clear"], ["none", "Not answered"],
+  ["live", "Picked up live"], ["five", "Within 5 min"], ["hour", "Within 1 hour"], ["day", "Same day"], ["later", "Next day or later"],
+  ["booked", "Booked, no reply on record"], ["unclear", "Not clear"], ["none", "Not answered"],
 ];
 const RARE = ["booked", "unclear"]; // no row when there is nobody in it
 const startDay = (since) => day(since, { year: "numeric" });
@@ -74,28 +74,27 @@ function speedRows({ people }, counts) {
     .map(([key, label]) => row(key, label, counts[key], { none: CHART_ALERT, live: CHART_BAR_SOFT }[key], `${counts[key]} (${pct(counts[key], people)}%)`));
 }
 const nobodyYet = ({ since }) => ({ say: since ? `Nobody asked since ${startDay(since)}` : "Nobody asked yet" });
-function speed({ speed: all }) {
+function speed({ speed: all, buckets }) {
   if (!all.people) return nobodyYet(all);
   return {
     say: all.real.none ? `${all.real.none} of ${count(all.people, "person").replace("persons", "people")} got no answer` : "Everyone got an answer",
-    rows: speedRows(all, all.real), note: `${all.since ? `Since ${startDay(all.since)}. ` : ""}Calls from a personal phone are not on record`,
+    rows: speedRows(all, all.real), whole: all.people,
+    note: `${all.since > buckets[0].start ? `Counting from ${startDay(all.since)}. ` : ""}Personal phone calls are not counted`,
   };
 }
 function officeSpeed({ speed: all }) {
   if (!all.people) return nobodyYet(all);
   const { live, five, hour } = all.office;
-  return { say: `In open hours, ${pct(live + five + hour, all.people)}% heard back within 1 hour`, rows: speedRows(all, all.office) };
+  return { say: `${pct(live + five + hour, all.people)}% answered within 1 hour, counting open hours only`, rows: speedRows(all, all.office), whole: all.people };
 }
 
 // A week or month with nobody answered has no point: at zero it would read as an instant answer.
 function usualWait(feed) {
   const known = feed.buckets.filter((b) => b.speed.minutes != null);
   if (!known.length) return { say: "No first answer yet" };
-  const [first, now] = [known[0].speed.minutes, known.at(-1).speed.minutes];
-  let verb = "takes";
-  if (known.length > 1 && first !== now) verb = now < first ? "is down to" : "is up to";
   return {
-    say: `First answer ${verb} ${duration(now)}`, unfinished: feed.unfinished && known.length > 1 && known.at(-1) === feed.buckets.at(-1),
+    say: `Missed calls and messages: ${duration(known.at(-1).speed.minutes)} to first answer`,
+    unfinished: feed.unfinished && known.length > 1 && known.at(-1) === feed.buckets.at(-1),
     line: known.map((b) => ({ ...timeOf(b, feed), amount: b.speed.minutes, value: duration(b.speed.minutes), text: shortTime(b.speed.minutes) })),
   };
 }
@@ -105,7 +104,7 @@ const NAMES = 12;
 function stillWaiting({ waiting }, { onLead }, now = Date.now()) {
   if (!waiting.length) return { say: "Nobody is waiting" };
   return {
-    say: waiting.length === 1 ? "1 person is waiting" : `${waiting.length} people are waiting`,
+    say: waiting.length === 1 ? "1 person is waiting now" : `${waiting.length} people are waiting now`,
     rows: waiting.slice(0, NAMES).map(({ leadId, name, askedAt }) => {
       const minutes = Math.max(0, Math.round((now - Date.parse(askedAt)) / 60000));
       return { ...row(leadId, name, minutes, CHART_ALERT, duration(minutes)), onPick: () => onLead(leadId) };
@@ -158,10 +157,10 @@ const CHARTS = [
   ["Won and lost", "estimates accepted declined expired", wonLost],
   ["Value", "money dollars worth", value],
   ["Steps", "funnel leads", steps],
+  ["Still waiting", "speed names not answered need today", stillWaiting],
   ["Speed", "time minutes first contact lead", speed],
   ["Office hours", "speed time first contact lead", officeSpeed],
   ["Usual wait", "speed time minutes first contact", usualWait],
-  ["Still waiting", "speed names not answered need today", stillWaiting],
   ["Open", "need today", null],
   ["Lost reasons", "why", lostReasons],
   ["Services", "win rate best", services],

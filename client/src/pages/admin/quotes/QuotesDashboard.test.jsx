@@ -31,11 +31,11 @@ describe("quoteSlides", () => {
   it("opens each card with what it shows, with no gray line, and a note only where the count needs one", () => {
     const slides = slidesOf();
     expect(Object.values(slides).map((s) => s.say)).toEqual([
-      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "10 of 50 people got no answer", "In open hours, 70% heard back within 1 hour", "First answer is down to 22 min", "2 people are waiting", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
+      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "2 people are waiting now", "10 of 50 people got no answer", "70% answered within 1 hour, counting open hours only", "Missed calls and messages: 22 min to first answer", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
     ]);
     for (const slide of Object.values(slides)) expect(slide.sub).toBeUndefined();
     expect(Object.values(slides).filter((s) => s.note).map((s) => [s.name, s.note])).toEqual([
-      ["Speed", "Since Dec 27, 2026. Calls from a personal phone are not on record"],
+      ["Speed", "Counting from Dec 27, 2026. Personal phone calls are not counted"],
     ]);
   });
 
@@ -49,7 +49,7 @@ describe("quoteSlides", () => {
     const buckets = [bucket("2026-11-26", "2026-12-04", 2, 1, 30), bucket("2026-12-05", "2026-12-11", 2, 1, 30), bucket("2026-12-12", "2026-12-12", 1, 0, null)];
     const { "Won and lost": counts, "Usual wait": wait } = slidesOf({ unit: "week", unfinished: false, buckets });
     expect(counts.line.map((p) => p.name)).toEqual(["Nov 26 to Dec 4", "Dec 5 to 11", "Dec 12"]);
-    expect(wait.say).toBe("First answer takes 30 min");
+    expect(wait.say).toBe("Missed calls and messages: 30 min to first answer");
     expect(wait.line).toHaveLength(2); // no first contact is no point, not an instant answer
   });
 
@@ -65,11 +65,11 @@ describe("quoteSlides", () => {
   it("shows how soon everyone who asked was answered, each person in one row, with a rare row only when it is used", () => {
     const { Speed } = slidesOf();
     expect(Speed.rows.map((r) => [r.label, r.value])).toEqual([
-      ["Picked up live", "20 (40%)"], ["Within 5 min", "5 (10%)"], ["Within 1 hour", "5 (10%)"], ["Same day", "5 (10%)"], ["Later", "5 (10%)"], ["Not answered", "10 (20%)"],
+      ["Picked up live", "20 (40%)"], ["Within 5 min", "5 (10%)"], ["Within 1 hour", "5 (10%)"], ["Same day", "5 (10%)"], ["Next day or later", "5 (10%)"], ["Not answered", "10 (20%)"],
     ]);
     const one = { since: null, people: 1, real: counts({ booked: 1 }), office: counts({ booked: 1 }) };
-    expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer", note: "Calls from a personal phone are not on record" });
-    expect(slidesOf({ speed: one }).Speed.rows.map((r) => r.label)).toContain("Booked, no contact on record");
+    expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer", note: "Personal phone calls are not counted" });
+    expect(slidesOf({ speed: one }).Speed.rows.map((r) => r.label)).toContain("Booked, no reply on record");
   });
 
   it("names who still waits and for how long", () => {
@@ -77,7 +77,7 @@ describe("quoteSlides", () => {
     expect(slidesOf()["Still waiting"].rows.map((r) => [r.label, r.value])).toEqual([["Pat Fixture", "6 hours"], ["Sam Fixture", "3 hours"]]);
     vi.useRealTimers();
     const many = Array.from({ length: 14 }, (_, i) => ({ leadId: `l${i}`, name: "Pat Fixture", askedAt: "2026-12-26T12:00:00Z" }));
-    expect(slidesOf({ waiting: many })["Still waiting"]).toMatchObject({ say: "14 people are waiting", note: "And 2 more" });
+    expect(slidesOf({ waiting: many })["Still waiting"]).toMatchObject({ say: "14 people are waiting now", note: "And 2 more" });
     expect(slidesOf({ waiting: [] })["Still waiting"]).toEqual(expect.objectContaining({ say: "Nobody is waiting" }));
   });
 
@@ -95,7 +95,7 @@ describe("quoteSlides", () => {
 
   it("finds a card by its name, what it says and its rows", () => {
     const find = (typed) => Object.values(slidesOf()).filter((s) => slideMatches(s, typed)).map((s) => s.name);
-    expect(find("speed")).toEqual(["Speed", "Office hours", "Usual wait", "Still waiting"]);
+    expect(find("speed")).toEqual(["Still waiting", "Speed", "Office hours", "Usual wait"]);
     expect(find("  First CONTACT ")).toEqual(["Speed", "Office hours", "Usual wait"]);
     expect(find("pat fixture")).toEqual(["Still waiting"]);
     expect(find("price")).toEqual(["Lost reasons"]);
@@ -147,7 +147,7 @@ describe("QuotesDashboard", () => {
     await screen.findByText("40 won, 18 lost");
     const box = screen.getByRole("searchbox", { name: "Search charts" });
     fireEvent.change(box, { target: { value: "speed" } });
-    expect(screen.getByText("First answer is down to 22 min")).toBeInTheDocument();
+    expect(screen.getByText("Missed calls and messages: 22 min to first answer")).toBeInTheDocument();
     expect(screen.queryByText("40 won, 18 lost")).toBeNull();
     fireEvent.change(box, { target: { value: "xyz" } });
     expect(screen.getByText("No charts match.")).toBeInTheDocument();
