@@ -182,7 +182,10 @@ describe('which booked cleanout owes one free visit 2', () => {
     const rows = (extra) => ({ estimates: { estimate_data: { engineInputs: { ...inputs(), ...extra } } }, customers: { property_type: null } });
     expect(await soldAsTwoVisitCleanout(conn(rows({})), visit)).toBe(true);
     expect(await soldAsTwoVisitCleanout(conn(rows({ isCommercial: true })), visit)).toBe(false);
-    expect(await soldAsTwoVisitCleanout(conn(rows({ propertyType: 'commercial' })), visit)).toBe(false);
+    for (const propertyType of ['commercial', 'restaurant']) expect(await soldAsTwoVisitCleanout(conn(rows({ propertyType })), visit)).toBe(false);
+    const request = (propertyType) => ({ estimates: { estimate_data: { engineRequest: { profile: { propertyType }, options: { germanRoachCleanoutSelected: true } } } } });
+    expect(await soldAsTwoVisitCleanout(conn(request('single_family')), visit)).toBe(true);
+    expect(await soldAsTwoVisitCleanout(conn(request('restaurant')), visit)).toBe(false);
   });
   test('a row with no price yet, or a commercial one by any marker, owes none', async () => {
     for (const row of [{ quoteRequired: true, price: null }, { requiresCustomQuote: true }, { price: 0 }, { commercialPricingMode: 'auto_estimate' }]) {

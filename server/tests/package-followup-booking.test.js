@@ -266,13 +266,26 @@ describe('ensurePackageFollowUpVisit', () => {
       expect(createScheduledService).toHaveBeenCalledTimes(1);
       const home = { ...german, property_id: 'home-1', service_address_line1: '1 Sample St' };
       for (const byHand of [{ property_id: 'home-1' }, { property_id: null, service_address_line1: '1 sample st ' }, {}]) {
+        raiseAdminAlert.mockClear();
         await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: [byHand] }), primary: home });
+        expect(raiseAdminAlert).toHaveBeenCalledTimes(1); // the office checks the one it finds
       }
       await bookCleanoutFollowUpOnEstimateLink({ trx: fakeTrx().trx, primary: PRIMARY }); // another package: got its own with visit 1
       expect(createScheduledService).toHaveBeenCalledTimes(1);
       const elsewhere = [{ property_id: 'home-2', service_address_line1: '1 Sample St' }, { property_id: null, service_address_line1: '2 Sample St' }];
       await bookCleanoutFollowUpOnEstimateLink({ trx: quoted(2, { otherVisits: elsewhere }), primary: home });
       expect(createScheduledService).toHaveBeenCalledTimes(2);
+    });
+
+    test('a check that fails books nothing and asks the office', async () => {
+      const trx = quoted(2);
+      const broken = Object.assign((table) => {
+        const chain = trx(table);
+        return table === 'scheduled_services' ? { ...chain, where: () => { throw new Error('db down'); } } : chain;
+      }, { transaction: async (fn) => fn(broken) });
+      expect(await bookCleanoutFollowUpOnEstimateLink({ trx: broken, primary: german })).toBeNull();
+      expect(createScheduledService).not.toHaveBeenCalled();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     });
 
     test('the late link reads visit 1 under a lock, and every late link asks', async () => {

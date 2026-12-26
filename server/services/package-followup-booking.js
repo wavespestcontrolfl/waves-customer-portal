@@ -239,15 +239,14 @@ async function raiseAfterCommit(raise, visitId, ...trxs) {
   await raise().catch(onFail);
 }
 
-// Visit 2 of a cleanout failed to book. The other packages are asked for again at visit 1's closeout; this key is not one of
-// them (most of its programs owe no second visit), so the office is told now.
+// No linked visit 2. This key has no reminder at visit 1's closeout (most of its programs owe no visit 2), so the office is told now.
 async function cardForUnbookedCleanout(trx, primary) {
   const row = await trx.transaction((sp) => resolvePackageCatalogRow(sp, primary)).catch(() => null);
   if (row?.service_key !== 'german_roach') return;
   const date = dateOnly(primary.scheduled_date);
   await raiseAfterCommit(() => require('./admin-alert-compose').raiseAdminAlert('schedule_conflict', {
-    area: 'Schedule', action: 'Book visit 2 of a German roach cleanout',
-    why: `The cleanout covers two visits, and visit 2 could not be booked with visit 1 on ${date}. It is free and goes about two weeks later.`,
+    area: 'Schedule', action: 'Check visit 2 of a German roach cleanout',
+    why: `The cleanout covers two visits, and no visit 2 is linked to visit 1 on ${date}. If none is booked yet, book it free, about two weeks later.`,
     severity: 'needs-you', who: 'person', subject: { type: 'visit', id: String(primary.id) }, doneWhen: 'visit_booked',
     link: `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(primary.id)}`,
   }, { dedupeKey: `package_followup_unbooked:${primary.id}`, metadata: { customer_id: primary.customer_id, scheduled_service_id: primary.id } }), primary.id, trx);
@@ -353,17 +352,18 @@ function mayShareHome(a, b) {
 
 // A German roach cleanout owes visit 2 only by its estimate, so one linked to its estimate after it was booked is asked again
 // here, in the caller's transaction. The office may have booked visit 2 by hand by then: another open cleanout visit at the same
-// home on or after visit 1 stops it. The other packages got theirs with visit 1. Never throws.
+// home on or after visit 1 stops it, and the office checks. The other packages got theirs with visit 1. Never throws.
 async function bookCleanoutFollowUpOnEstimateLink({ trx, primary }) {
   const due = await trx.transaction(async (sp) => {
     const row = await resolvePackageCatalogRow(sp, primary);
-    if (row?.service_key !== 'german_roach') return false;
+    if (row?.service_key !== 'german_roach') return null;
     const others = await sp('scheduled_services').where({ customer_id: primary.customer_id, service_id: row.id })
       .where('scheduled_date', '>=', dateOnly(primary.scheduled_date)).whereNot({ id: primary.id })
       .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES).select('property_id', 'service_address_line1');
-    return !others.some((other) => mayShareHome(primary, other));
-  }).catch((err) => logger.error(`[package-followup] visit 2 check after the estimate link failed for ${primary?.id}: ${errTag(err)}`));
-  return due ? ensurePackageFollowUpVisit({ trx, primary }) : null;
+    return others.some((other) => mayShareHome(primary, other)) ? 'check' : 'book';
+  }).catch((err) => { logger.error(`[package-followup] visit 2 check after the estimate link failed for ${primary?.id}: ${errTag(err)}`); return 'check'; });
+  if (due === 'check') await cardForUnbookedCleanout(trx, primary);
+  return due === 'book' ? ensurePackageFollowUpVisit({ trx, primary }) : null;
 }
 
 // The same for a visit 1 already saved, locked so a cancel or a move cannot land between the read and visit 2.
@@ -521,8 +521,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 
 module.exports = {
   ensurePackageFollowUpVisit,
-  bookCleanoutFollowUpOnEstimateLink,
-  bookFollowUpAfterEstimateLink,
+  bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink,
   hasLivePackageChild,
   assertNoLivePackageChildLocked,
   mirrorPrimaryAddressOntoPackageChildren,

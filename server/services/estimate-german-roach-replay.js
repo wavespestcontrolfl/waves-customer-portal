@@ -79,8 +79,9 @@ function germanRoachSoldTerms(estData) {
 
 const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
 
-async function atCommercialProperty(conn, visit) {
-  const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
+async function atCommercialProperty(conn, visit, data) {
+  const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
+  if ([data.engineInputs, data.inputs, data.engineRequest?.profile].some((one) => isCommercialProperty(one || {}, data.engineRequest?.options))) return true;
   const property = visit.property_id && await conn('customer_properties').where({ id: visit.property_id }).first('property_type');
   const typed = property?.property_type ? property : await conn('customers').where({ id: visit.customer_id }).first('property_type');
   return normalizePropertyType(typed?.property_type) === 'commercial';
@@ -97,7 +98,7 @@ async function soldAsTwoVisitCleanout(conn, visit) {
   if (rows.length) return !rows.some(isCommercialRow) && provenVisitsOf(rows.find(isSoldHomeRow) || {}) === 2;
   const request = cleanoutRequest(data);
   if (!request || (SPECIALTY.germanRoach.legacyTiers[request.severity] || SPECIALTY.germanRoach).visits !== 2) return false;
-  return !(await atCommercialProperty(conn, visit));
+  return !(await atCommercialProperty(conn, visit, data));
 }
 
 module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };
