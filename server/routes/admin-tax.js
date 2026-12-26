@@ -1427,7 +1427,7 @@ router.get('/revenue/quarterly-estimate', async (req, res, next) => {
       quarter,
       ...est,
       dueDate: dueDates[quarter],
-      note: `Rough projection, not the IRS Form 2210 annualized-income worksheet (which uses periods ending Mar/May/Aug/Dec and factors 4/2.4/1.5/1). Assumes a flat 22% federal bracket (no standard deduction or QBI). SE tax is 15.3% on 92.35% of net earnings; 50% of SE tax is deducted before income tax. YTD net income (deductible expenses; sales tax collected excluded from revenue) is annualized over ${est.monthsElapsed} calendar months, the annual liability is spread ${qNum}/4 cumulative, and 1040-ES payments recorded as PAID on the filing calendar through Q${qNum} ${year} are credited. Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so the recommendation may overstate the payment. Consult CPA for precise figures.`,
+      note: `Rough projection, not the IRS Form 2210 annualized-income worksheet (which uses periods ending Mar/May/Aug/Dec and factors 4/2.4/1.5/1). Assumes a flat 22% federal bracket (no standard deduction or QBI). SE tax is 15.3% on 92.35% of net earnings; 50% of SE tax is deducted before income tax. YTD net income (deductible expenses and Stripe's fees; sales tax collected excluded from revenue) is annualized over ${est.monthsElapsed} calendar months, the annual liability is spread ${qNum}/4 cumulative, and 1040-ES payments recorded as PAID on the filing calendar through Q${qNum} ${year} are credited. Stripe's fees and equipment depreciation are subtracted, as on the P&L; depreciation counts once for the year and is not annualized. Consult CPA for precise figures.`,
     });
   } catch (err) { next(err); }
 });

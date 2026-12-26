@@ -129,6 +129,30 @@ describeOrSkip('Staff search reach', () => {
     expect(new Set([...first.results, ...second.results].map((r) => r.slug)).size).toBe(4);
   });
 
+  test('the appointment list reads named visits of any day, and never another technician\'s', async () => {
+    const [tech] = await db('technicians')
+      .insert({ name: 'Search Reach Named', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('*');
+    const yesterday = etDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const [mine, other] = await db('scheduled_services').insert([tech.id, null].map((technician_id) => ({
+      customer_id: target, technician_id, scheduled_date: yesterday, service_type: 'General Pest Control', status: 'completed',
+    }))).returning('*');
+    try {
+      const path = (ids) => `/schedule/list?ids=${ids}&from=2000-01-01&status=all&limit=100`;
+      const both = await get(path(`${mine.id},${other.id},not-a-visit`));
+      expect(both.services.map((s) => s.id).sort()).toEqual([mine.id, other.id].sort());
+      expect(both.services[0].customerName).toBe(`Quill ${tag}`);
+      expect((await get(path('not-a-visit'))).services).toEqual([]);
+      const techToken = jwt.sign({ technicianId: tech.id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin${path(`${mine.id},${other.id}`)}`, {
+        headers: { Authorization: `Bearer ${techToken}` },
+      });
+      expect((await res.json()).services.map((s) => s.id)).toEqual([mine.id]);
+    } finally {
+      await db('scheduled_services').whereIn('id', [mine.id, other.id]).del();
+      await db('technicians').where({ id: tech.id }).del();
+    }
+  });
+
   test('a technician search page and its total count only what a technician may read', async () => {
     const [tech] = await db('technicians')
       .insert({ name: 'Search Reach Tech', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('*');

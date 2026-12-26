@@ -1,0 +1,3 @@
+[
+  {"id":"1fd989acf27cda1dfdaf8453","module":"SavedCloseouts.jsx","ui":{"file":"client/src/pages/admin/SavedCloseouts.jsx","line":18,"handler":"useOffDayVisits"},"operation":{"method":"GET","endpoint":"/admin/schedule/list","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"FgcK0g_lP0C60nICBS5po9vzjLICks1laWYy40qJZYo","exception":{"review":"client/src/pages/admin/SavedCloseouts.test.jsx; server/tests/staff-search-reach-postgres.test.js","reason":"Reads the customer and service of closeouts this phone still holds, to name them in the list. It changes nothing, and the saved closeouts exist only on the phone. The bar already reads appointments through the same endpoint. No parity is claimed."}}
+]

@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { paymentNetSql } = require('../customer-lifetime-revenue');
 const { MONTHLY_LANE_SQL } = require('../billing-lane');
 const { computeMrrBreakdown } = require('../mrr-breakdown');
 const { pendingPrepayIds } = require('../mrr-snapshot');
@@ -681,15 +682,15 @@ async function getRevenueBreakdown(input) {
     const rows = await db('payments').where({ status: 'paid' }).whereNull('payments.payer_id').whereBetween('payment_date', [from, to])
       .leftJoin('customers', 'payments.customer_id', 'customers.id')
       .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
-        db.raw('SUM(payments.amount) as total'), db.raw('COUNT(*) as payments'))
+        db.raw(`SUM(${paymentNetSql()}) as total`), db.raw('COUNT(*) as payments'))
       .groupBy('customers.id', 'customers.first_name', 'customers.last_name', 'customers.waveguard_tier')
-      .orderByRaw('SUM(payments.amount) DESC').limit(20);
+      .orderByRaw(`SUM(${paymentNetSql()}) DESC`).limit(20);
     return { group_by, period: { from, to }, rows: rows.map(r => ({ id: r.id, name: `${r.first_name} ${r.last_name}`, tier: r.waveguard_tier, total: parseFloat(r.total || 0), payments: parseInt(r.payments) })) };
   }
 
   if (group_by === 'month') {
     const rows = await db('payments').where({ status: 'paid' }).whereBetween('payment_date', [from, to])
-      .select(db.raw("TO_CHAR(payment_date, 'YYYY-MM') as month"), db.raw('SUM(amount) as total'), db.raw('COUNT(*) as payments'))
+      .select(db.raw("TO_CHAR(payment_date, 'YYYY-MM') as month"), db.raw(`SUM(${paymentNetSql()}) as total`), db.raw('COUNT(*) as payments'))
       .groupByRaw("TO_CHAR(payment_date, 'YYYY-MM')").orderByRaw("TO_CHAR(payment_date, 'YYYY-MM')");
     return { group_by, rows: rows.map(r => ({ month: r.month, total: parseFloat(r.total || 0), payments: parseInt(r.payments) })) };
   }
