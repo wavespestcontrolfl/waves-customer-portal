@@ -130,7 +130,7 @@ const recordOf = (visitId) => mockPg('service_records').where({ scheduled_servic
 const texts = () => sendCustomerMessage.mock.calls.filter(([m]) => m.purpose === 'service_completion').map(([m]) => m.appointmentId);
 
 postgres('two or more services finished at one stop', () => {
-  const { otherServices } = require('../services/stop-reports');
+  const { otherServices, sameStopPayload } = require('../services/stop-reports');
   beforeAll(() => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 6 } });
@@ -162,6 +162,15 @@ postgres('two or more services finished at one stop', () => {
     delete process.env.GATE_ONE_TEXT_PER_STOP;
     expect(await listed(f, 'pest')).toEqual([await linkTo(f, 'lawn'), await linkTo(f, 'mosquito')]);
     expect(await listed(f, 'mosquito')).toEqual([await linkTo(f, 'pest'), await linkTo(f, 'lawn')]);
+  }));
+
+  test('the report payload carries the list only for the customer, and only when there is one', () => withStop(['pest', 'lawn'], {}, async (f) => {
+    await finish(f, 'pest');
+    const record = await recordOf(f.ids.pest);
+    expect(await sameStopPayload(record, {}, mockPg)).toEqual({ sameStopServices: [{ name: KINDS.lawn[1], reportPath: null }] });
+    expect(await sameStopPayload(record, { internalOnly: true }, mockPg)).toEqual({});
+    await mockPg('scheduled_services').where({ id: f.ids.lawn }).update({ status: 'cancelled' });
+    expect(await sameStopPayload(record, {}, mockPg)).toEqual({});
   }));
 
   test('any service can be the first', () => withStop(['pest', 'lawn'], {}, async (f) => {

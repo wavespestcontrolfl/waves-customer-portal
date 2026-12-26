@@ -440,6 +440,7 @@ module.exports = {
   isConfigured,
   ownsCampaign,
   runDailySync,
+  rebuildWindow, // the days the performance_max_present mark speaks for
   getCustomer, // the lead match (google-lsa-leads.js) reads through the same account
   _private: {
     customerId,
@@ -447,7 +448,6 @@ module.exports = {
     sumMetricsByDay,
     tallyLeadsByDay,
     mapPerformanceRow,
-    rebuildWindow,
     DEFAULT_CUSTOMER_ID,
   },
 };

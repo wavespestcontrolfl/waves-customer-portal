@@ -3,6 +3,7 @@
 import { formatETDateOnly } from "../../lib/timezone";
 import { CHART_BAR } from "./chartPrimitives";
 
+export const ENOUGH = 10; // fewer than this cannot name a winner
 export const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 export const row = (key, label, amount, color = CHART_BAR, value = `${amount}`) => ({ key, label, amount, color, value });
 

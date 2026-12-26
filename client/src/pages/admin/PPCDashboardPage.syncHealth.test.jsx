@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PPCDashboardPage from "./PPCDashboardPage";
 
@@ -19,8 +20,12 @@ function stubFetch(routes) {
   }));
 }
 const ok = (body) => ({ ok: true, body });
-const RESULTS_URL = "/api/admin/ads/results?period=90d";
-const NO_RESULTS = ok({ rows: [], totals: { leads: 0 } });
+const CHARTS_URL = "/api/admin/ads/charts?period=90d";
+const CHARTS = ok({
+  unit: "week", unfinished: false, buckets: [{ start: "2026-12-12", end: "2026-12-18", spend: 400, budget: 500 }],
+  campaigns: [{ key: "google_lsa", name: null, platform: "google_lsa", spend: 0, leads: 1, costKnown: false }],
+  steps: { leads: 1, booked: 0, paid: 0 }, services: [{ name: "Pest Control", leads: 1 }],
+});
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
@@ -30,10 +35,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("PPC dashboard load errors and Integrations hub link", () => {
   it("a failed campaigns read says so instead of the empty state, keeps the other cards, and retries", async () => {
-    const routes = { "/api/admin/ads/campaigns": { ok: false, status: 403, body: { error: "Forbidden" } }, [RESULTS_URL]: NO_RESULTS };
+    const routes = { "/api/admin/ads/campaigns": { ok: false, status: 403, body: { error: "Forbidden" } }, [CHARTS_URL]: CHARTS };
     stubFetch(routes);
     const reads = (url) => fetch.mock.calls.filter(([called]) => called === url);
-    render(<PPCDashboardPage />);
+    render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Campaigns did not load.");
     expect(screen.queryByText("0 active")).not.toBeInTheDocument();
     // Ad health and Call matching have their own reads: one failed read does not hide them.
@@ -43,32 +48,37 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
 
     routes["/api/admin/ads/campaigns"] = ok({ campaigns: [CAMPAIGN] });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Google Search Ads")).toBeInTheDocument();
+    expect(await screen.findByText("Synthetic campaign 1")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     // The retry read campaigns only: the other cards stayed in place.
     expect(reads("/api/admin/ads/health")).toHaveLength(1);
-    expect(reads(RESULTS_URL)).toHaveLength(1);
+    expect(reads(CHARTS_URL)).toHaveLength(1);
   });
 
-  it("still shows paid source results with no synced campaigns", async () => {
-    stubFetch({
-      "/api/admin/ads/campaigns": ok({ campaigns: [] }),
-      [RESULTS_URL]: ok({
-        rows: [{ date: "2026-12-15", campaign: "(no campaign)", platform: "google_lsa", leads: 1 }], totals: { leads: 1 },
-      }),
-    });
-    render(<PPCDashboardPage />);
-    expect(await screen.findByRole("button", { name: "Show days for (no campaign) · Google LSA" })).toBeInTheDocument();
+  it("still shows the charts with no synced campaigns", async () => {
+    stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [] }), [CHARTS_URL]: CHARTS });
+    render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
+    expect(await screen.findByText("$400 spent, $100 under budget")).toBeInTheDocument();
+    expect(screen.getByText("Google LSA, campaign not known")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Campaigns" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open call matching" })).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledWith("/api/admin/ads/health", expect.anything());
+  });
+
+  it("reads the charts again for another time, and says so when they cannot be read", async () => {
+    stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [CHARTS_URL]: CHARTS, "/api/admin/ads/charts?period=6m": { ok: false } });
+    render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
+    await screen.findByText("$400 spent, $100 under budget");
+    fireEvent.change(screen.getByRole("combobox", { name: "Time" }), { target: { value: "6m" } });
+    expect(await screen.findByText("The charts could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("$400 spent, $100 under budget")).not.toBeInTheDocument();
+    expect(screen.getByText("Synthetic campaign 1")).toBeInTheDocument();
   });
 
   it("shows no alert when every load succeeds", async () => {
-    stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [RESULTS_URL]: NO_RESULTS });
-    render(<PPCDashboardPage />);
-    await screen.findByText("Google Search Ads");
-    expect(await screen.findByText("No ad spend or leads in this period.")).toBeInTheDocument();
+    stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [CHARTS_URL]: CHARTS });
+    render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
+    await screen.findByText("Synthetic campaign 1");
+    expect(await screen.findByText("$400 spent, $100 under budget")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

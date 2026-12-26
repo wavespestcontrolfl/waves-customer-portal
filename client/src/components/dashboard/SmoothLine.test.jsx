@@ -48,6 +48,13 @@ describe("SmoothLine", () => {
     expect(screen.getByText("17")).not.toHaveClass("-translate-y-full");
   });
 
+  it("leaves a gap in a second line where its figure is not known, never a zero", () => {
+    const points = [[3, 5], [4, 5], [4, null], [6, 7], [5, 7]].map(([value, soft], i) => day(i + 1, value, { soft }));
+    const { container } = render(<SmoothLine points={points} />);
+    const lines = [...container.querySelectorAll(".waves-line-soft")].map((path) => [...path.getAttribute("d").matchAll(/[M ](\d+),/g)].map((m) => Number(m[1])));
+    expect(lines.map((xs) => [xs[0], xs.at(-1)])).toEqual([[10, 30], [70, 90]]);
+  });
+
   it("never swings past a high or a low", () => {
     const heights = [...curve([{ x: 0, y: 50 }, { x: 10, y: 10 }, { x: 20, y: 90 }]).matchAll(/,(-?[\d.]+)/g)].map((m) => Number(m[1]));
     expect(Math.min(...heights)).toBe(10);

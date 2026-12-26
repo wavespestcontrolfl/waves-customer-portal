@@ -105,4 +105,10 @@ async function otherServices(service, conn) {
   }
 }
 
-module.exports = { joinStop, otherServices, sharesText };
+/** The report payload's `sameStopServices` key, or nothing: an internal-only report and a stop of one service carry none. */
+async function sameStopPayload(service, reportData, conn) {
+  const sameStopServices = reportData.internalOnly ? [] : await otherServices(service, conn);
+  return sameStopServices.length ? { sameStopServices } : {};
+}
+
+module.exports = { joinStop, otherServices, sameStopPayload, sharesText };

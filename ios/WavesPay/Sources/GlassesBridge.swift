@@ -569,20 +569,44 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
+    // For "scratch that". Not kept when the app closes: then he uses Undo on the phone.
+    private var lastNote: (id: String, stopId: String, words: String)?
+    private var lastCommandAt = Date.distantPast
+
     private func keepNote(
         _ said: String, stopId: String, home: String?, owner: (staffId: String?, customerId: String?), _ stillCounts: @escaping @MainActor () -> Bool
     ) async {
+        if HouseNotes.throwsAway(said) { return await scratchLastNote(stopId: stopId, home: home, owner: owner, stillCounts) }
         let words = HouseNotes.noteText(said)
         guard !words.isEmpty else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.nothingHeard.rawValue) }
+        let kept: GlassesQueuedCapture
         do {
-            _ = try offlineQueue.enqueue(
+            kept = try offlineQueue.enqueue(
                 data: Data(words.utf8), kind: HouseNotes.kind, contentType: "text/plain", stopId: stopId, note: home,
                 takenBy: owner.staffId, customerId: owner.customerId
             )
         } catch { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSaved.rawValue) }
+        lastNote = (kept.id, stopId, words)
         notifyQueueChanged()
         reportNote(stopId: stopId, failure: nil)
         _ = await sayForNote("\(WavesLine.noteKept) \(words)", stillCounts)
+    }
+
+    // "Scratch that": only the last note of this visit, and only once.
+    private func scratchLastNote(
+        stopId: String, home: String?, owner: (staffId: String?, customerId: String?), _ stillCounts: @escaping @MainActor () -> Bool
+    ) async {
+        guard let last = lastNote, last.stopId == stopId else { return sayFailure(WavesLine.nothingToScratch, title: "Nothing was scratched") }
+        do {
+            _ = try offlineQueue.enqueue(
+                data: Data(last.words.utf8), kind: HouseNotes.scratchKind, contentType: "text/plain", stopId: stopId, note: last.id,
+                takenBy: owner.staffId, customerId: owner.customerId
+            )
+        } catch { return sayFailure("The note could not be scratched. Open Waves Admin with a signal.", title: "Nothing was scratched") }
+        lastNote = nil
+        notifyQueueChanged()
+        reportNote(stopId: stopId, failure: nil)
+        _ = await sayForNote(WavesLine.noteScratched, stillCounts)
     }
 
     // With commands on (GlassesCommands): "Note, ..." is a note for the open visit, anything else is a command and needs no
@@ -616,7 +640,15 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         case nil: return
         case .failure(let failure): sayFailure(HouseNotes.nothingRan(failure), title: "Waves did not hear you")
         case .success(let said):
-            guard HouseNotes.isForTheOpenVisit(said) else { return commands.ask(said, visitId: away == nil ? stopId : nil) }
+            // "Scratch that" and a misheard "No, the ..." belong to the note only while no command came in between: after a question
+            // from Waves they can be the answer.
+            let isNote = HouseNotes.isForTheOpenVisit(said) || (HouseNotes.throwsAway(said) && lastNote != nil)
+                || (HouseNotes.startsLikeANote(said) && Date().timeIntervalSince(lastCommandAt) > 120)
+            guard isNote else {
+                lastNote = nil
+                lastCommandAt = Date()
+                return commands.ask(said, visitId: away == nil ? stopId : nil)
+            }
             guard let stopId, away == nil else { return reportNote(stopId: stopId, failure: away) }
             guard owner.staffId != nil else { return reportNote(stopId: stopId, failure: HouseNotes.Failure.notSignedIn.rawValue) }
             await keepNote(said, stopId: stopId, home: home, owner: owner, stillCounts)
@@ -1007,6 +1039,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func pauseForHandoff() {
         generation += 1
+        lastNote = nil
         commands.end()
         voice.stop()
         voiceTimer?.invalidate(); voiceTimer = nil

@@ -2864,10 +2864,7 @@ router.get('/:token/data', async (req, res, next) => {
       // Live views only — pdf/static/sms_preview renders never mount the scene,
       // so the print pipeline stays byte-identical.
       if (mode === 'live') {
-        v1Data.glassDefault = true;
-        // GATE_ONE_TEXT_PER_STOP: the stop's other services, each with its own report.
-        const sameStop = v1Data.internalOnly ? [] : await require('../services/stop-reports').otherServices(service, db);
-        if (sameStop.length) v1Data.sameStopServices = sameStop;
+        Object.assign(v1Data, { glassDefault: true }, await require('../services/stop-reports').sameStopPayload(service, v1Data, db));
       }
       // The writer-rules state this PDF payload was built in: the report page
       // shows it on its root, and the renderer prints only once it matches

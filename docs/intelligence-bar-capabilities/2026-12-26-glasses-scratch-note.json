@@ -1,0 +1,25 @@
+[
+  {
+    "id": "0cfa7cd34b26df9499d37772",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/lib/glasses-house-notes.js",
+      "line": 94,
+      "handler": "takeOutOfHomeNote"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Dx8XwKfRzEL87ou8j-BvD74LuFlNtVEy0stPaJ-mTcA",
+    "evidence": [
+      "client/src/components/admin/GlassesHouseNotes.test.jsx"
+    ],
+    "exception": {
+      "review": "\"Scratch that\" from the glasses: source review plus GlassesHouseNotes.test.jsx (only the line with the same words, never over a newer note, waits on the phone when refused).",
+      "reason": "The same staff read and write as \"Speak note\" on the visit (/admin/schedule/:id/home-note) with its stale check. It takes out the words the signed-in person spoke into their glasses at that visit. Staff-only note; nothing goes to a customer. Parity remains unsupported and unverified."
+    }
+  }
+]
