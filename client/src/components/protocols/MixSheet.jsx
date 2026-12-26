@@ -262,13 +262,20 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
 const pickRules = ({ rules }) => rules;
 
 const MOST = 8;
+// "gra" starts a word of "Fire Ant Granules"; "0-0-18" and "2,4-D" are words of their own.
+function startsWord(text, typed) {
+  const said = (text || "").toLowerCase();
+  const first = typed.trim().toLowerCase().split(/\s+/)[0];
+  for (let at = said.indexOf(first); at >= 0; at = said.indexOf(first, at + 1)) if (!/[a-z0-9]/.test(said[at - 1] || "")) return true;
+  return false;
+}
 // A product by part of its name or of what is in it; this service's first.
 function ProductSearch({ products, lines, value, onPick }) {
   const [typed, setTyped] = useState("");
   const picked = products.find(({ id }) => id === value);
   const mine = (product) => usesOf(product).some((use) => fits(use, lines));
   const found = picked ? [] : productSearch(products.map((product) => ({ ...product, product: product.name, searchAlias: product.activeIngredient })), typed)
-    .filter(({ name, activeIngredient }) => [name, activeIngredient].some((text) => ` ${text || ""}`.toLowerCase().match(/[^a-z0-9]+[a-z0-9]+/g)?.some((word) => word.replace(/[^a-z0-9]/g, "").startsWith(typed.trim().toLowerCase().split(/\s+/)[0]))))
+    .filter(({ name, activeIngredient }) => [name, activeIngredient].some((text) => startsWord(text, typed)))
     .sort((a, b) => mine(b) - mine(a)).slice(0, MOST);
   return <>
     <SearchInput aria-label="Product" density="comfortable" className="min-h-12" value={picked ? picked.name : typed} onChange={({ target }) => { onPick(""); setTyped(target.value); }} />

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
-import { visitGallonRate } from "../../lib/visit-rates";
+import { keepVisitRates, visitGallonRate } from "../../lib/visit-rates";
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
@@ -26,4 +26,21 @@ it("keeps what the sheet opened at, then what the technician slid to, for every 
   cleanup();
   open();
   expect(screen.getByRole("slider").value).toBe("2");
+});
+
+it("the same mix open twice moves together, so the visit shows what the finish records", () => {
+  render(<VisitRatesContext.Provider value="v1"><ServiceMixSheet card={card} colors={{}} /><ServiceMixSheet card={card} colors={{}} /></VisitRatesContext.Provider>);
+  const [onVisit, over] = screen.getAllByRole("slider");
+  fireEvent.change(over, { target: { value: "2" } });
+  expect(onVisit.value).toBe("2");
+  expect(screen.getAllByText("Add 30 g")).toHaveLength(2);
+  fireEvent.change(onVisit, { target: { value: "0" } });
+  expect(over.value).toBe("0");
+  expect(visitGallonRate("v1", "a")).toEqual({ amount: 10, unit: "g" });
+});
+
+it("another visit's change moves nothing here", () => {
+  open();
+  keepVisitRates("v2", { a: { label: "High", amount: 30, unit: "g", per: "gallon" } }, true);
+  expect(screen.getByRole("slider").value).toBe("1");
 });

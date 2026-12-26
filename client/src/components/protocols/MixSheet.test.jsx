@@ -378,3 +378,13 @@ it("names the one sprayer a product goes in", async () => {
   choose("Product", "Gentrol Q");
   expect(rows("Add to 1 gallon B&G")[0]).toBe("Gentrol Q0.5 fl oz");
 });
+
+it("finds a fertilizer by its grade and a product by an ingredient with a comma", async () => {
+  const more = [{ ...PRODUCTS[0], id: "k", name: "LESCO 0-0-18 Bio KMAG" }, { ...PRODUCTS[0], id: "d", name: "Broadleaf D", activeIngredient: "2,4-D, dicamba" }];
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [...PRODUCTS, ...more] });
+  await open(["lawn"]);
+  for (const [text, name] of [["0-0-18", more[0].name], ["kmag", more[0].name], ["2,4-d", more[1].name]]) {
+    fireEvent.change(search(), { target: { value: text } });
+    expect(screen.getByRole("button", { name })).toBeVisible();
+  }
+});
