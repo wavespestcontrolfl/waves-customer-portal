@@ -60,17 +60,23 @@ function Chart({ slide: { name, line, columns, rows, sub, floor, whole, unfinish
   return rows?.length > 0 ? <Rows rows={rows} label={sub || name} whole={whole} /> : null;
 }
 
+// The headline and the gray line, for the whole chart or for the point tapped.
+function wordsOf(slide, column) {
+  if (!column) return [slide.say, slide.sub];
+  return column.sub ? [column.value, `${column.name}, ${column.sub}`] : [`${column.name}: ${column.value}`];
+}
+
 function Slide({ slide, active }) {
   const [ref, draw] = useDraw(active);
   const [picked, setPicked] = useState(null);
   const column = (slide.line || slide.columns)?.find(({ key }) => key === picked);
-  const { tone, sub } = column || slide;
-  const picking = column && (sub ? column.value : `${column.name}: ${column.value}`);
+  const { tone } = column || slide;
+  const [say, sub] = wordsOf(slide, column);
   return (
     <div ref={ref} role="group" aria-label={slide.name} data-chart-draw={draw} inert={active ? undefined : ""} className="px-4 pb-4 pt-3">
       <div aria-live="polite" className={slide.sub ? "min-h-[76px] pb-3" : "min-h-[60px] pb-2"}>
-        <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{picking || slide.say}</div>
-        {sub && <div className="mt-1 text-14 text-[var(--text-secondary)]">{column && `${column.name}, `}{sub}</div>}
+        <div className={cn("u-nums text-22 font-semibold leading-tight", tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</div>
+        {sub && <div className="mt-1 text-14 text-[var(--text-secondary)]">{sub}</div>}
       </div>
       <Chart slide={slide} picked={column ? picked : null} onPick={setPicked} />
       {(slide.legend || slide.note) && (
