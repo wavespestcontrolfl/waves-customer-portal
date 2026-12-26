@@ -1103,12 +1103,14 @@ const MOSQUITO = {
     polyzoneOz: { catalogProductName: 'Suspend Polyzone', per: 'oz' },
     summitDunkTablet: { catalogProductName: 'Summit Mosquito Dunk Tablets', per: 'count' },
   },
-  // One 3-gal mist-blower tank a visit, as service_product_usage holds it: the card's 1.1 fl oz of PolyZone and 1 fl oz of
-  // Tekko Pro per gallon over 4,500 sq ft of foliage. Flat at every lot size: the shrubs and shade sprayed are not a known
-  // share of the lot, so a big or heavily planted yard costs more than this shows.
+  // Reported cost only (owner 2026-12-25, "it depends on lot size", moderate landscaping as the standard): 20% of the lot is
+  // sprayed, at the written card's 1,500 sq ft a gallon, in whole gallons. The oz figures are per mixed gallon. The tech's
+  // mixing card is separate and does not read this.
   productUsage: {
-    polyzoneOz: 3.3,
-    tekkoProOz: 3,
+    sprayedLotShare: 0.20,
+    sprayedSqFtPerGallon: 1500,
+    polyzoneOz: 1.1,
+    tekkoProOz: 1,
   },
   addOns: {
     in2CareStation: { price: r(39), cost: 13.14, label: 'Mosquito Station' },

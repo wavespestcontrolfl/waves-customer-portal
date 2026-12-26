@@ -20,8 +20,17 @@ const HARD = {
 };
 
 describe('mosquito', () => {
-  test('a visit costs the card mix, $19.77, at every lot size', () => {
-    for (const lot of LOTS) expect(mosquito(lot, 'monthly12').costs.materialPerVisit).toBe(19.77);
+  test('a visit costs the card mix on 20% of the lot, in whole gallons', () => {
+    const gallons = { 5000: 1, 7500: 1, 10000: 2, 15000: 2, 20000: 3, 30000: 4, 43560: 6 };
+    for (const [lot, count] of Object.entries(gallons)) {
+      expect(mosquito(Number(lot), 'monthly12').costs.materialPerVisit).toBeCloseTo(count * 6.59, 1);
+    }
+  });
+
+  test('the sprayed share is of the lot, not the area left after the house and hardscape', () => {
+    const line = priceMosquito({ lotSqFt: 15100, mosquitoTreatableSqFt: 12000 }, { tier: 'monthly12' });
+    expect(line.mosquitoTreatableSqFt).toBe(12000); // 2 gallons if this were the base
+    expect(line.costs.materialPerVisit).toBe(19.77); // 3 gallons
     expect(mosquito(12000, 'monthly12').costs.adulticide).toBe('Deltamethrin');
   });
 
@@ -32,7 +41,7 @@ describe('mosquito', () => {
 
   test('the saved estimate shape carries the low margin to the office review note', () => {
     const estimate = generateEstimate({
-      homeSqFt: 2000, lotSqFt: 6000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
+      homeSqFt: 2000, lotSqFt: 43560, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
     });
     const line = estimate.lineItems.find((item) => item.service === 'mosquito');
     expect(line.belowMarginFloor).toBe(true);

@@ -5353,9 +5353,9 @@ function priceMosquito(property, options = {}) {
   // Cost estimate
   const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const adulticideCost = usage.polyzoneOz * costs.polyzoneOz;
-  const igrCost = usage.tekkoProOz * costs.tekkoProOz;
-  const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
+  const gallons = Math.max(1, Math.ceil(lotSqFtUsed * usage.sprayedLotShare / usage.sprayedSqFtPerGallon));
+  const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
+  const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
   const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
