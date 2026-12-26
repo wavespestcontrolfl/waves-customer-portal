@@ -9,9 +9,9 @@
 const tokens = (text) => [...String(text || '').matchAll(/(?:(?<!\S)[.-](?=\p{N}))?[\p{L}\p{M}\p{N}\p{S}#%&@*]+(?:['’.,:/-][\p{L}\p{M}\p{N}\p{S}#%&@*]+)*/gu)]
   .map((m) => ({ word: m[0].toLowerCase().replace(/[’']s$/, '').normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '') || m[0], raw: m[0].toLowerCase(), index: m.index, end: m.index + m[0].length }));
 
-const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
+const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer homeowner';
 const ASKS = {
-  message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up`.split(' ')),
+  message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up line out`.split(' ')),
   note: new Set(`${COMMON} add tack here put stick jot log file down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
 };
 // After "that": these begin his sentence ("that we're late" says "We're late"), and with those "that" belongs to it ("that won't
@@ -27,8 +27,8 @@ const notAMessage = (text) => A_THING.test(text) || TOLD_TO_WAVES.test(text);
 // "text Jane Doe I can be there at 3" says "I can" to the customer.
 const LEADS_IN = new Set('i you can could need want'.split(' '));
 const VERB = new Set('text texted send message sms tell let shoot drop give fire add put stick jot log make save keep leave write take'.split(' '));
-const PERSON = new Set(['her', 'him', 'them', 'customer', 'guy', 'lady']);
-const TO_THE_MESSAGE = new Set('that to saying say says real fast and tell text texted send message sms note let her him them know please a quick needs gets heads up um uh so hey ok okay by over via as from me for this the following my screen on onto under with through at in profile account record file'.split(' '));
+const PERSON = new Set(['her', 'him', 'them', 'customer', 'homeowner', 'guy', 'lady']);
+const TO_THE_MESSAGE = new Set('that to saying say says real fast line and tell text texted send message sms note let her him them know please a quick needs gets heads up um uh so hey ok okay by over via as from me for this the following my screen on onto under with through at in profile account record file'.split(' '));
 // Around the request these change what he wants: a condition, a time, a second request, words still to be written, somebody else too.
 const CHANGES_IT = new Set(`if unless when once after before until till later tonight morning afternoon evening tomorrow today noon oclock then also but not dont never
   ask remind write draft schedule email call cancel move reschedule book order change both all everyone everybody every each other another too except instead something anything whatever read delete`.split(/\s+/));
@@ -40,6 +40,9 @@ function withoutSmallTalk(before, words) {
   const end = before.findLastIndex(({ end: at }, i) => i < before.length - 1 && /^[.?!]\s/.test(words.slice(at)));
   return end >= 0 && !DOES_MORE.test(before.slice(0, end + 1).map(({ word }) => word).join(' ')) ? before.slice(end + 1) : before;
 }
+// "Before I pass out, save a house note ...", "one last thing, ...", "I've got her account up, ...": it changes nothing about the
+// request. The card comes now, which is before whatever he does next.
+const LEAD_IN = /^(?:(?:uh|um|hey|man|ugh|ok|okay|alright|all right|so|yeah|yo)[\s,.]+)*(?:before (?:i|we) (?!tell|text|call|send|ask|say|let)(?:[a-z'’]+ ){1,4}?(?:[a-z'’]+,|(?=(?:text|send|shoot|fire|save|add|put|stick|jot|make|leave)\b))|(?:one (?:last|more|other) thing|real quick|quick one|last one)\b,?|i(?:['’]ve| have) got (?:her|his|their|this) [a-z]+ (?:up|open),)\s*/i;
 function plainRequest(kind, all, names, words, start) {
   const before = withoutSmallTalk(all, words);
   if (!before.length || before.some(({ word, raw }) => (CHANGES_IT.has(word) || /\d/.test(word)) && !names.has(word) && !names.has(raw))) return false;
@@ -116,7 +119,8 @@ function saidExactly(kind, value, words, known) {
   const [start] = starts;
   if (said[start - 1]?.raw === 'that' && AFTER_THAT.has(wanted[0].word)) return null; // "that won't work" without its "that"
   const isRequest = ({ word }) => ASKS[kind].has(word) || names.has(word);
-  const before = said.slice(0, start);
+  const from = LEAD_IN.exec(words)?.[0].length || 0;
+  const before = said.slice(0, start).filter(({ index }) => index >= from);
   const after = said.slice(start + wanted.length);
   const { end } = said[start + wanted.length - 1];
   if (/\bat one\b/i.test(`${words.slice(0, said[start].index)}|${words.slice(end)}`)) return null; // "text her at one that ...": a time, and the card sends now

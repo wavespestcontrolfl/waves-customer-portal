@@ -150,4 +150,13 @@ describe('a fresh set, 2026-12-26', () => {
   test('"how long a drive" is another question', async () => {
     expect((await check('how long do I have to drive to my next stop', { action: 'next_stop' })).kind).toBe('full_bar');
   });
+  test.each([
+    ["Before I lose my voice, send Karen Whitlock a message that my sprayer pump quit so I'm running behind", "my sprayer pump quit so I'm running behind", true],
+    ['One last thing, drop Karen Whitlock a line by text: the gate is latched', 'the gate is latched', true],
+    ['before she calls, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
+    ['before I text Tom Nguyen, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
+    ['once I leave, text Karen Whitlock that the gate is latched', 'the gate is latched', false],
+  ])('what he says before the request: %s', async (words, message, sent) => {
+    expect((await check(words, { action: 'text_customer', person: 'Karen Whitlock', message })).kind === 'action').toBe(sent);
+  });
 });
