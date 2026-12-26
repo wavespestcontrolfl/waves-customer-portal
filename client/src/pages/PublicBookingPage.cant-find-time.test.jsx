@@ -141,7 +141,7 @@ describe("PublicBookingPage \"Can't find a time?\" block (GATE_BOOK_PREFERRED_TI
     fireEvent.change(within(block).getByLabelText('Your name'), { target: { value: 'Pat Sample' } });
     fireEvent.change(within(block).getByLabelText('Mobile phone'), { target: { value: '(941) 555-0100' } });
     fireEvent.change(within(block).getByLabelText('Preferred day'), { target: { value: futureDay(6) } });
-    fireEvent.click(within(block).getByLabelText('Afternoon'));
+    fireEvent.click(within(block).getByRole('button', { name: 'Afternoon' }));
     fireEvent.change(within(block).getByLabelText(/Anything else/), { target: { value: 'Cortez' } });
     fireEvent.click(within(block).getByRole('button', { name: 'Send request' }));
 
@@ -155,6 +155,28 @@ describe("PublicBookingPage \"Can't find a time?\" block (GATE_BOOK_PREFERRED_TI
     });
     // The only other calls are the page's own reads: no capture-intent staging.
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/booking/capture-intent'))).toBe(false);
+  });
+
+  it('offers Morning and Afternoon only; tapping the picked one again clears it, and neither is sent as any time', async () => {
+    const fetchMock = stubFetch({ config: { enabled: true, preferred_time: true }, empty: true });
+    await reachStep2();
+    const block = await screen.findByTestId('cant-find-time');
+    const group = within(block).getByRole('group', { name: /Time of day/ });
+    const choices = within(group).getAllByRole('button');
+    expect(choices.map((b) => b.textContent)).toEqual(['Morning', 'Afternoon']);
+    choices.forEach((b) => expect(b).toHaveAttribute('aria-pressed', 'false'));
+    fireEvent.click(choices[0]);
+    expect(choices[0]).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(choices[0]);
+    expect(choices[0]).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.change(within(block).getByLabelText('Your name'), { target: { value: 'Pat Sample' } });
+    fireEvent.change(within(block).getByLabelText('Mobile phone'), { target: { value: '9415550100' } });
+    fireEvent.change(within(block).getByLabelText('Preferred day'), { target: { value: futureDay(6) } });
+    fireEvent.click(within(block).getByRole('button', { name: 'Send request' }));
+    await within(block).findByText('Got it — our team will text you to set a time.');
+    const call = fetchMock.mock.calls.find(([u]) => String(u).includes('/booking/preferred-time'));
+    expect(JSON.parse(call[1].body).time_of_day).toBe('any');
   });
 
   it('date limits are Eastern-calendar days, whatever the browser clock says, and the booking attribution rides along', async () => {
