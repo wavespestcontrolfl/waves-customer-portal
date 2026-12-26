@@ -545,7 +545,7 @@ describe("CustomerSmsPanel", () => {
     const { rerender } = render(
       <CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} isAdmin={false} markReadOnOpen={false} />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550101&customerId=cust-a&action=sms#tab=sms",
@@ -554,7 +554,7 @@ describe("CustomerSmsPanel", () => {
     rerender(
       <CustomerSmsPanel customer={{ firstName: "Unlinked", phone: "+19415550103" }} open onClose={vi.fn()} />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550103&action=sms#tab=sms",
@@ -700,7 +700,7 @@ describe("CustomerSmsPanel", () => {
     adminFetch.mockResolvedValue({ comms: [] });
     const onClose = vi.fn();
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={onClose} />);
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     fireEvent.click(screen.getByRole("link", { name: "Open full conversation" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -758,7 +758,7 @@ describe("CustomerSmsPanel", () => {
         onClose={vi.fn()}
       />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550199&fromNumber=%2B19412975749&action=sms#tab=sms",

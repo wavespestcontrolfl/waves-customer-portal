@@ -215,7 +215,6 @@ function RepeatingBills({ bills, onChanged }) {
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
       <div style={heading}>Repeating bills</div>
-      {bills.length === 0 && <div style={{ ...muted, marginTop: 8 }}>No bill repeats monthly in the bank feed yet.</div>}
       {bills.map((b) => (
         <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
           <div>

@@ -416,12 +416,10 @@ function ServiceBucketCard({ bucket }) {
 }
 
 function SpecificServiceListCard({ services }) {
+  if (services.length === 0) return null;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
       <h2 className="m-0 text-18 font-medium text-ink-primary">By service</h2>
-      {services.length === 0 ? (
-        <div className="text-ui-body text-ink-secondary">No service breakdown rows yet.</div>
-      ) : (
         <ul className="list-none m-0 p-0">
           {services.map((s, i) => (
             <li key={s.service || i} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2 text-ui-body u-nums">
@@ -442,7 +440,6 @@ function SpecificServiceListCard({ services }) {
             </li>
           ))}
         </ul>
-      )}
     </UiCard>
   );
 }

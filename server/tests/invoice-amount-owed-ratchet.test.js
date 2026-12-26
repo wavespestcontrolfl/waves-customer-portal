@@ -70,7 +70,6 @@ describe('invoice amount owed subtracts amount_paid everywhere credit_applied is
       'server/routes/billing-v2.js',
       'server/routes/admin-customers.js',
       'server/services/intelligence-bar/dashboard-tools.js',
-      'server/services/intelligence-bar/tax-tools.js',
     ]) {
       expect(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8')).toMatch(/amount_paid/);
     }

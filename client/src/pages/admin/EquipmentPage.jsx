@@ -438,7 +438,7 @@ function EquipmentForm({
           {field("asset_tag", "Asset tag")}
           {field("status", "Status", "text", withCurrent(STATUSES, e.status))}
           {e.category !== "vehicle" && choice("assigned_vehicle_id", "Truck", truckOptions)}
-          {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" help="What this tool is, matching the checklist item it satisfies" className="min-w-0">
+          {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" className="min-w-0">
               <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}

@@ -680,7 +680,7 @@ describe('Linked lead history preview', () => {
   it('requires explicit preview opt-in', async () => {
     linkedFixture();
     mount('/admin/pipeline?lead=lead-qa');
-    await screen.findByText('Nothing yet');
+    await screen.findByRole('heading', { name: 'History' });
     expect(screen.queryByRole('region', { name: 'Linked lead history' })).not.toBeInTheDocument();
     expect(calls.some(c => c.path.includes('leadReview=1'))).toBe(false);
   });

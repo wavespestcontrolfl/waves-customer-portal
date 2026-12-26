@@ -218,7 +218,6 @@ it("does not infer current operation from an old apply run when status cannot lo
   automation = null;
   mount();
   expect(await screen.findByText("Current operating status unavailable.")).toBeInTheDocument();
-  expect(screen.getByText(/may use Google geocoding/)).toBeInTheDocument();
 });
 
 

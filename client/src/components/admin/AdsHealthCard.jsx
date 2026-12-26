@@ -270,11 +270,9 @@ function SearchSafeguards({ data }) {
 function ClickQuality({ data }) {
   if (!data) return null;
   const campaigns = data.campaigns || [];
+  if (!data.error && campaigns.length === 0) return null;
   return (
     <Section title="Click quality" data={data}>
-      {campaigns.length === 0 ? (
-        <Muted>Nothing yet</Muted>
-      ) : (
         <ul className="list-none [margin:0] [padding:0]">
           {campaigns.map((c) => {
             const high = c.invalidClicks >= 10 && c.invalidClickRatePct >= 25;
@@ -292,7 +290,6 @@ function ClickQuality({ data }) {
             );
           })}
         </ul>
-      )}
     </Section>
   );
 }

@@ -14,7 +14,10 @@ const { toE164, isValidNanpNumber } = require('../../utils/phone');
 const { cleanValidEmailOrNull } = require('../../utils/intake-normalize');
 const leadAttribution = require('../lead-attribution');
 const { scopeToProspects, unlessHandledSince } = require('../lead-statuses');
-const { answersBetween } = require('../speed-to-lead');
+const { answersBetween, usualWait } = require('../speed-to-lead');
+const { quoteSteps } = require('../quote-charts');
+const { excludeInternalTestLeads } = require('../lead-waiting-queue');
+const { INTERNAL_TEST_CUSTOMERS } = require('../internal-test-customers');
 
 const LEAD_STATUSES = [
   'new',
@@ -77,7 +80,7 @@ Use for: "which leads haven't been contacted in 48 hours?", "stale leads", "lead
   },
   {
     name: 'get_lead_funnel',
-    description: `Get the lead funnel: count at each pipeline stage and conversion rates between stages.
+    description: `Get the lead funnel, as the Quotes dashboard counts it: of the people who first asked in the period, how many got at least as far as each step (asked, contacted, estimate sent, estimate opened, won), and the share of the step before. Also every lead of the period by its status now.
 Use for: "show me the funnel", "where are leads getting stuck?", "stage conversion rates"`,
     input_schema: {
       type: 'object',
@@ -88,7 +91,7 @@ Use for: "show me the funnel", "where are leads getting stuck?", "stage conversi
   },
   {
     name: 'get_source_performance',
-    description: `Compare lead source performance: leads generated, conversion rate, cost, CPA, ROI for each source.
+    description: `Compare lead source performance, as the Leads page's Sources table does: leads, conversion rate, cost, CPA, revenue and ROI for each source. cpa and roi_pct are null when no cost is on record.
 Use for: "which source converts best?", "Google Ads ROI?", "compare referrals vs paid leads", "cost per acquisition by source"`,
     input_schema: {
       type: 'object',
@@ -346,92 +349,64 @@ async function getStaleLeads(input, readCustomerIds = []) {
 }
 
 
+const share = (part, whole) => (whole > 0 ? Math.round(part / whole * 100) : null);
+
 async function getLeadFunnel(days) {
-  const since = new Date(Date.now() - days * 86400000).toISOString();
+  const now = new Date();
+  const from = new Date(now - days * 86400000);
+  const [steps, statuses] = await Promise.all([
+    quoteSteps({ from, before: now }),
+    excludeInternalTestLeads(db('leads').whereNull('deleted_at').where('first_contact_at', '>=', from).modify(scopeToProspects), db)
+      .select('status', db.raw('COUNT(*)::int as count')).groupBy('status'),
+  ]);
 
-  const stages = await db('leads').whereNull('deleted_at').where('first_contact_at', '>=', since)
-    .modify(scopeToProspects)
-    .select('status', db.raw('COUNT(*) as count'))
-    .groupBy('status').orderByRaw('COUNT(*) DESC');
-
-  const countMap = {};
-  stages.forEach(s => { countMap[s.status] = parseInt(s.count); });
-
-  const funnelOrder = ['new', 'contacted', 'estimate_sent', 'estimate_viewed', 'won'];
-  const funnel = funnelOrder.map((stage, i) => {
-    const count = countMap[stage] || 0;
-    const prevCount = i > 0 ? (countMap[funnelOrder[i - 1]] || 0) : count;
-    return {
-      stage,
-      count,
-      conversion_from_prev: i > 0 && prevCount > 0 ? Math.round(count / prevCount * 100) : null,
-    };
-  });
-
-  const total = Object.values(countMap).reduce((s, c) => s + c, 0);
+  const counts = Object.entries(steps);
+  const funnel = counts.map(([stage, count], i) => ({
+    stage, count, conversion_from_prev: i > 0 ? share(count, counts[i - 1][1]) : null,
+  }));
 
   return {
     period_days: days,
+    people_who_asked: steps.asked,
     funnel,
-    total_leads: total,
-    lost: countMap.lost || 0,
-    unresponsive: countMap.unresponsive || 0,
-    disqualified: countMap.disqualified || 0,
-    bottleneck: funnel.slice(1).reduce((worst, s) =>
-      s.conversion_from_prev !== null && (worst === null || s.conversion_from_prev < worst.conversion_from_prev) ? s : worst, null),
+    bottleneck: funnel.filter((s) => s.conversion_from_prev !== null).sort((a, b) => a.conversion_from_prev - b.conversion_from_prev)[0] || null,
+    leads_by_status_now: Object.fromEntries(statuses.map(({ status, count }) => [status, count])),
   };
 }
 
 
+// Each lead source's usual minutes to an answer (speed-to-lead.js), by the source of the person's first request.
+async function usualWaitBySource(from) {
+  const answers = await answersBetween(from);
+  const rows = await db('leads').whereIn('id', answers.map((a) => a.leads[0].id)).select('id', 'lead_source_id');
+  const sourceOf = new Map(rows.map((row) => [row.id, row.lead_source_id]));
+  return (sourceId) => usualWait(answers.filter((a) => sourceOf.get(a.leads[0].id) === sourceId));
+}
+
 async function getSourcePerformance(days) {
-  const since = new Date(Date.now() - days * 86400000).toISOString();
-
-  const sources = await db('leads')
-    .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
-    .whereNull('leads.deleted_at')
-    .where('leads.first_contact_at', '>=', since)
-    .modify(scopeToProspects)
-    .select(
-      'lead_sources.name as source',
-      'lead_sources.channel',
-      db.raw('COUNT(*) as total'),
-      db.raw("COUNT(*) FILTER (WHERE leads.status = 'won') as won"),
-      db.raw("COUNT(*) FILTER (WHERE leads.status = 'lost') as lost"),
-      db.raw('AVG(leads.response_time_minutes) as avg_response'),
-      db.raw("SUM(CASE WHEN leads.status = 'won' THEN COALESCE(leads.monthly_value, 0) * 12 + COALESCE(leads.initial_service_value, 0) ELSE 0 END) as revenue"),
-    )
-    .groupBy('lead_sources.name', 'lead_sources.channel')
-    .orderByRaw('COUNT(*) DESC');
-
-  // Get costs per source
-  const costs = await db('lead_sources').where('is_active', true)
-    .select('name', 'monthly_cost').catch(() => []);
-  const costMap = {};
-  costs.forEach(c => { costMap[c.name] = parseFloat(c.monthly_cost || 0); });
-
-  const months = Math.max(1, Math.ceil(days / 30));
+  const from = new Date(Date.now() - days * 86400000);
+  const [results, waitOf, noSource] = await Promise.all([
+    leadAttribution.calculateAllSourceROI(from, new Date(), { includeInactive: true, excludeCustomerNames: INTERNAL_TEST_CUSTOMERS }),
+    usualWaitBySource(from),
+    excludeInternalTestLeads(db('leads').whereNull('deleted_at').whereNull('lead_source_id').where('first_contact_at', '>=', from).modify(scopeToProspects), db)
+      .count('* as count').first(),
+  ]);
 
   return {
     period_days: days,
-    sources: sources.map(s => {
-      const totalLeads = parseInt(s.total);
-      const won = parseInt(s.won);
-      const cost = (costMap[s.source] || 0) * months;
-      const revenue = parseFloat(s.revenue || 0);
-      return {
-        source: s.source || 'Unknown',
-        channel: s.channel,
-        total_leads: totalLeads,
-        won,
-        lost: parseInt(s.lost),
-        conversion_rate: totalLeads > 0 ? Math.round(won / totalLeads * 100) : 0,
-        avg_response_min: s.avg_response ? Math.round(parseFloat(s.avg_response)) : null,
-        estimated_cost: Math.round(cost),
-        estimated_revenue: Math.round(revenue),
-        cpa: won > 0 ? Math.round(cost / won) : null,
-        roi: cost > 0 ? Math.round((revenue - cost) / cost * 100) : null,
-      };
-    }),
+    sources: results.filter((r) => r.totalLeads > 0 || r.totalCost > 0).map((r) => ({
+      source: r.source.name,
+      channel: r.source.channel,
+      total_leads: r.totalLeads,
+      won: r.conversions,
+      conversion_rate: share(r.conversions, r.totalLeads),
+      usual_response_min: waitOf(r.source.id),
+      cost: r.totalCost,
+      revenue: r.totalRevenue,
+      cpa: r.conversions > 0 && r.totalCost > 0 ? r.costPerAcquisition : null,
+      roi_pct: r.totalCost > 0 ? r.roi : null,
+    })).sort((a, b) => b.total_leads - a.total_leads),
+    leads_with_no_source: parseInt(noSource.count),
   };
 }
 
