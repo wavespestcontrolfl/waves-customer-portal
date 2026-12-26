@@ -696,8 +696,10 @@ const storedHasMosquito = (rawEstData) => {
   const { recurringServiceKey } = require('./estimates/recurring-service-key');
   const estData = normalizeStored(rawEstData);
   const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
-  // The oldest saved results hold only the plan's summary row or its price tiers.
-  const summary = [].concat(container.recurring?.services || []).some((row) => row && recurringServiceKey(row) === 'mosquito');
+  // The oldest saved results hold only the plan's summary row or its price tiers; a sent quote can hold only its frozen page.
+  const frozen = container.result || container.lineItems || container.recurring || container.results ? null : estData?.sendSnapshot?.pricingBundle;
+  const sections = [].concat(frozen?.services || [], ...[].concat(frozen?.frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
+  const summary = [].concat(container.recurring?.services || [], sections).some((row) => row && recurringServiceKey(row) === 'mosquito');
   return summary || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
 };
 
@@ -709,6 +711,13 @@ function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
   const line = storedMosquitoLine(container);
   if (typeof line?.legacyMosquitoPlanPrices === 'boolean') return { legacyMosquitoPlanPrices: line.legacyMosquitoPlanPrices };
   return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
+}
+
+// The price list a revised quote's mosquito plan stays on, for the engine's own input; empty when the quote had no mosquito.
+function quotedMosquitoRule(storedEstimateData) {
+  if (!storedHasMosquito(storedEstimateData)) return {};
+  const { QUOTED_ON_OLD_PRICES } = require('./pricing-engine/mosquito-plan-prices');
+  return { [QUOTED_ON_OLD_PRICES]: savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices ?? true };
 }
 
 // Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
@@ -1234,6 +1243,7 @@ module.exports = {
   savedLegacyMosquitoWaterFlatSignal,
   savedLegacyMosquitoPlanPricesSignal,
   storedHasMosquito,
+  quotedMosquitoRule,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,

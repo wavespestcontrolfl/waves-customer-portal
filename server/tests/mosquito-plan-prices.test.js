@@ -141,7 +141,9 @@ describe('a quote already made', () => {
     const pest = { ...HOME, lotSqFt: 10000, services: { pest: { frequency: 'quarterly' } }, legacyMosquitoPlanPrices: true };
     const { recurring, results } = unstamped(before).result;
     const named = (name) => ({ result: { recurring: { ...recurring, services: [{ name, mo: 69 }] } } });
-    const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }, named('Monthly Mosquito Program (12 visits)'), named('Seasonal Mosquito Program (9 visits)')];
+    const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }, named('Monthly Mosquito Program (12 visits)'), named('Seasonal Mosquito Program (9 visits)'),
+      ...[{ services: [{ key: 'mosquito' }], frequencies: [{ monthly: 69 }] }, { frequencies: [{ monthly: 69, included: [{ label: 'Monthly Mosquito Program (12 visits)' }] }] }]
+        .map((pricingBundle) => ({ sendSnapshot: { pricingBundle } }))];
     for (const kept of [before, unstamped(before), ...oldest]) {
       expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
       expect(revised(kept, technician)).toEqual(OLD_10000);

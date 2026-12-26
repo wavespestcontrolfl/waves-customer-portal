@@ -1125,10 +1125,7 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
 // added to a quote without it takes today's.
 function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
-  const { storedHasMosquito, savedLegacyMosquitoPlanPricesSignal } = require('./estimate-floor-signal-replay');
-  if (!services.mosquito || !storedHasMosquito(storedEstimateData)) return;
-  const { QUOTED_ON_OLD_PRICES } = require('./pricing-engine/mosquito-plan-prices');
-  v1Input[QUOTED_ON_OLD_PRICES] = savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices ?? true;
+  if (services.mosquito) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedMosquitoRule(storedEstimateData));
 }
 
 // A technician's walk-up preview names no estimate to revise; `estimateId` is the server's own link to the one it will save over.
