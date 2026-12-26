@@ -7619,7 +7619,7 @@ function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
   const phone = useIsMobile();
   const openBrief = () => { onClose(); onBrief(service); };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
       {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
       <button type="button" onClick={onClose} style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}>Close</button>
     </div>
