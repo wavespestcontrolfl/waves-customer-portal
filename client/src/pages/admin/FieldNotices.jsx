@@ -17,7 +17,7 @@ import { UiSurface, cn } from "../../components/ui";
 import ToDoRows from "./toDo/ToDoRows";
 import "../../components/tech/tech-field.css";
 
-// A failed read keeps a known line and never says "no line": see TechHomePage's fetchTechLine.
+// A failed read keeps a known line and never says "no line".
 function useTechLine() {
   const [line, setLine] = useState({ unknown: true });
   const [round, failed] = useReadAgain();

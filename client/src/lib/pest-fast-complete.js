@@ -3,7 +3,7 @@
 // The one rule for "this pest visit opens the Fast Complete sheet in its report
 // flow", used by the technician home page and, since owner 2026-10-05, by admin
 // Dispatch (the owner completed a regular quarterly pest visit from Dispatch and
-// got the long form). Moved out of TechHomePage so the two surfaces cannot drift.
+// got the long form). One module, so no surface drifts.
 //
 // GATE_FAST_COMPLETE_REPORT (owner "ok go" 2026-10-01): `fastCompleteReportEnabled`
 // rides the schedule row, true only while the gate is live and the visit is not a
@@ -20,7 +20,7 @@ const TERMINAL_SERVICE_STATUSES = new Set(['completed', 'cancelled', 'skipped', 
 // pay link or a review ask. `visit` carries { serviceKey, isCallback } (the sheet's context visit).
 export const isReserviceVisit = (visit) => visit?.serviceKey === 'pest_re_service' || visit?.isCallback === true;
 
-// Pest control services get the lightweight ServiceRecapModal instead of the
+// Pest control services get the pest Fast Complete sheet instead of the
 // heavy CreateProjectModal. completionProfile.category is the services-table
 // backed signal (the schedule API attaches it).
 export function isPestControlService(service) {

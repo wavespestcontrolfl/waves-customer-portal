@@ -37,9 +37,17 @@ module.exports = {
     await db('scheduled_services').where({ id: fixture.appointmentId }).update({ scheduled_date: etDateString() });
     await page.evaluate(token => localStorage.setItem('waves_admin_token', token), ctx.techToken);
     await page.setViewportSize({ width: 390, height: 844 });
+    // Photos is in the stop's More menu on Schedule, where an old Today link lands.
+    const openPhotos = async () => {
+      await page.getByRole('button', { name: 'More actions for QA Customer', exact: true }).click();
+      const photos = page.getByRole('group', { name: 'Visit tools' }).getByRole('button', { name: 'Photos', exact: true });
+      await photos.waitFor();
+      // The menu ignores a press in its first 350 ms, so the tap that opened it cannot also choose.
+      await page.waitForTimeout(500);
+      await photos.click();
+    };
     await page.goto(`${baseUrl}/admin/today`);
-    await page.getByRole('button', { name: /QA Customer/ }).click();
-    await page.getByRole('button', { name: /Photos/ }).click();
+    await openPhotos();
     await page.getByRole('heading', { name: 'Service Photos', exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Attached (1)', exact: true }).waitFor();
     await page.getByLabel('Choose service photo').setInputFiles({ name: 'qa-ui-retry.png', mimeType: 'image/png', buffer });
@@ -51,10 +59,9 @@ module.exports = {
     await page.screenshot({ path: path.join(artifactDir, 'tech-photos-desktop.png'), fullPage: false });
     await page.getByRole('button', { name: 'Close service photos', exact: true }).click();
     await page.getByRole('heading', { name: 'Service Photos', exact: true }).waitFor({ state: 'hidden' });
-    // The open visit lives in the URL (?visit=), so a reload lands back in it.
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await page.getByRole('heading', { name: 'QA Customer', exact: true }).waitFor();
-    await page.getByRole('button', { name: /Photos/ }).click();
+    await openPhotos();
     await page.getByRole('heading', { name: 'Attached (1)', exact: true }).waitFor();
     await db('scheduled_services').where({ id: fixture.appointmentId }).update({ scheduled_date: fixture.nextDate });
     return { unauthorizedStatuses: [403, 403, 403], interruptedUploadStatus: 500, persistedAfterFailure: 0,

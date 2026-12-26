@@ -402,7 +402,7 @@ async function main() {
     await techDesktop.getByRole('heading', { name: 'Customers', exact: true }).waitFor();
     await shot(techDesktop, 'technician-desktop-1440');
     check('Technician desktop gets only permitted Daily links and Manage groups',
-      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/today'
+      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers'
       && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Company'
       && await techDesktop.getByRole('navigation', { name: 'Admin sections' }).count() === 0);
 

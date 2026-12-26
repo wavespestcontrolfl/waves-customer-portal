@@ -5,9 +5,9 @@ import { getAdminAuthToken } from '../../lib/adminAuth';
 import { FIELD_BOOKMARK_META } from '../../lib/adminBookmarkMeta';
 import { ADMIN_FONT, AUTH, authPrimaryButton } from '../admin/adminAuthStyles';
 
-// The standalone /tech portal shell is retired: the field workspace lives at
-// /admin/today. Installed PWAs, push notifications and old bookmarks still open
-// /tech/*, so every such URL maps to its /admin/today equivalent forever. The
+// The standalone /tech portal shell is retired. Installed PWAs, push
+// notifications and old bookmarks still open /tech/*, so every such URL maps to
+// its /admin/today address forever, and App.jsx sends those on to Schedule. The
 // old icon opens /tech alone: that goes to /admin, which lands a technician on
 // Schedule, with no signal too (lib/fieldView.js).
 function targetOf({ pathname, search, hash }) {

@@ -1,7 +1,7 @@
 // client/src/lib/lawn-fast-complete.js
 //
 // The one rule for "this visit may open the lawn Fast Complete sheet", used by
-// admin Dispatch and the Today page (/admin/today), through
+// Schedule, through
 // shouldOpenLawnFastComplete in lib/dispatchCompletionRouting.js.
 //
 // GATE_LAWN_FAST_COMPLETE: `lawnFastCompleteEnabled` rides the schedule payload

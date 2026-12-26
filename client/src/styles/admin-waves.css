@@ -682,7 +682,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 
 /* Complete Service overlays opened inside Waves Admin V2 (Fast Complete lanes,
    photos, photo marks, and treatment zone). Strictly scoped to .admin-shell-v2
-   so the separate /admin/today technician workspace keeps its own look. */
+   so other surfaces keep their own look. */
 .admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
   --tech-page: var(--surface-page);
   --tech-bg: var(--surface-primary);

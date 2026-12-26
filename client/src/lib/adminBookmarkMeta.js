@@ -33,8 +33,8 @@ export const ADMIN_BOOKMARK_META = {
   themeColor: "#18181B",
 };
 
-// The technician field workspace inside the admin shell keeps the field
-// manifest identity while using the unified "Waves Admin" name (owner 2026-12-19).
+// The signed-out /tech landing (TechPortalRedirect) installs the field
+// manifest identity, using the unified "Waves Admin" name (owner 2026-12-19).
 export const FIELD_BOOKMARK_META = {
   manifest: "/manifest.tech.json",
   appTitle: "Waves Admin",
@@ -70,6 +70,7 @@ export function routerPath(pathname) {
   return decodedPath(pathname).toLowerCase();
 }
 
+// The removed Today page. Old links to it go on to Schedule (App.jsx).
 export function isFieldPath(pathname) {
   const path = routerPath(pathname);
   return path === "/admin/today" || path.startsWith("/admin/today/");
@@ -164,10 +165,6 @@ function applyBookmark(meta, { adminApp }) {
 
 export function applyAdminBookmarkMeta() {
   applyBookmark(ADMIN_BOOKMARK_META, { adminApp: true });
-}
-
-export function applyFieldBookmarkMeta() {
-  applyBookmark(FIELD_BOOKMARK_META, { adminApp: true });
 }
 
 export function restoreBookmarkMeta(snapshot) {

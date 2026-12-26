@@ -124,6 +124,7 @@
  *   GATE_CALL_SCREEN_VOIP_C_VOICEMAIL=true (owner 2026-12-18 "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: routes non-bypassed unknown out-of-area +1 NANP callers outside regional SWFL area codes 941/239/813/727/656/863 with BOTH STIR/SHAKEN C-level attestation (/-C$/) AND exact nonFixedVoip line type directly to Waves voicemail via buildSilentVoicemailTwiML instead of press-1, stopping live call-center reps from pressing 1 while letting any rare real caller leave a transcribed voicemail. Named kill-switch risk: a real caller routed to voicemail. Zero extra Twilio Lookups. Read at call time via callScreenVoipCVoicemailLive(); dark by default. Kill = unset.)
  *   GATE_LEAD_CALL_FALLBACK=true (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo: routes bare CALL replies during weekday office hours Mon-Fri 8 AM-5 PM ET to Virginia first (from WAVES_CSR_NUMBER_MAP / VIRGINIA_PHONE, 18 s timeout), falls back to Adam's cell if unanswered, and sends one 1-segment GSM-7 fallback text when the final staff ring goes unanswered (8 AM-8 PM ET, idempotent per root ring row, capped at <=3 automated outbound texts per phone in 24 h). Read at call time via leadCallFallbackLive(); dark by default; off = byte-identical Adam-only ring with no fallback text. Kill = unset.)
  *   GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT=true (owner 2026-12-14 "build now", $0/mo: adds a default-OFF tech toggle on single-service quotes and on the active On Site Waves Assessment job card so a customer accepting on site can choose "Treat today while tech is here" instead of booking a future day. Holds assessment auto-closeout for 30 minutes while armed (ends immediately if the tech starts another stop), creates a fresh paid Visit 1 already on_site via createScheduledService (preserving Oct 21 protection against adopting assessment rows), suppresses duplicate booking/reminder/arrival texts, quietly closes the original free assessment post-commit, and notifies the tech. Read at call time via estimateConvertOnsiteAssessmentLive(); dark by default. Kill = unset.)
+ *   GATE_APP_ALERTS_INVITE=true (owner 2026-12-26: the customer app shows its own "Know when we're coming" screen before the phone's notification pop-up, and a yes moves visit updates from text to the app; needs GATE_CUSTOMER_APP_NOTIFICATIONS; APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST narrows it to named customers)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
  *   GATE_CARD_DETAILS_SYNC=true (owner 2026-11-05, Stripe audit: Stripe's card account updater renews saved cards and the portal never heard, so Auto Pay skipped a renewed card it read as expired. On, the payment_method.automatically_updated webhook and a daily 8:31 AM ET job re-read the card from Stripe and refresh the stored expiry, last four, brand and funding (services/card-details-sync.js). Sends nothing to a customer. Read at boot; dark by default in production; off = nothing is read or written. Kill switch: unset.)
  *   GATE_CALL_LIVE_ASSIST=true (owner 2026-11-16 "ok build all, use haiku", live-call suite parts 13 and 14: on the Live call panel, each call shows what the caller is asking for, the price and the next open times. While someone watches the panel, a Claude Haiku 5.5 read of the last 3 minutes runs at most once per 45 seconds and 12 times per call. The price is the pricing engine's own text; the open times come from the booking engine at the customer's account address or the address the caller said, and can call the paid Google geocoder. Text on the staff screen only; nothing reaches a customer. Off = no model call, no lookup, panel unchanged. Kill: unset)
@@ -8667,6 +8668,17 @@ function visitLiveActivityAllowlist() {
 // VISIT_LIVE_ACTIVITY_CUSTOMER_ALLOWLIST readers, on their own lines so gate PRs never conflict.
 module.exports.visitLiveActivityAllowlist = visitLiveActivityAllowlist;
 module.exports.visitLiveActivityAllowlistStatus = visitLiveActivityAllowlistStatus;
+
+// GATE_APP_ALERTS_INVITE read at CALL time, for one customer. APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST (comma-separated
+// customer ids) only ever NARROWS it, with the three states of the dunning allowlist above (unset = everyone; valid
+// ids = only those customers; set with no valid id = nobody). For the first test on the owner's phone.
+function appAlertsInviteLive(customerId) {
+  if (!gateEnvValue('GATE_APP_ALERTS_INVITE')) return false;
+  const allow = customerAllowlistStatus(process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST);
+  return !allow.configured || allow.valid.includes(String(customerId).toLowerCase());
+}
+// GATE_APP_ALERTS_INVITE reader, on its own line so gate PRs never conflict.
+module.exports.appAlertsInviteLive = appAlertsInviteLive;
 
 // GATE_RESCHEDULE_CAP_ALL read at CALL time (so a flip needs no redeploy); strict 'true', dark (security audit run 3, owner 2026-11-05).
 // See the header entry. Consulted by scheduling/customer-move-limits.js and routes/reschedule-public.js.

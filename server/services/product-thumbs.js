@@ -100,11 +100,13 @@ const ALSO = {
   // LESCO prints one bag for a whole line, so several names share a picture. Each name here was seen in a shop in that bag; any other stays blank.
   'lesco-professional-fertilizer-bag': ['lesco 44 0 0', 'lesco elite 0 0 28 am', 'lesco elite 0 0 50 am', 'lesco 8 0 12 palm tropical ornamental fertilizer',
     'lesco 24 0 11 with polyplus opti', 'lesco 13 0 13 60 polyplus landscape', 'lesco 13 24 6 landscape starter', 'lesco 15 0 15 30 polyplus',
-    'lesco 16 4 8 50 polyplus opti', 'lesco 20 2 10 30 polyplus', 'lesco 7 1 7 40 polyplus'],
+    'lesco 16 4 8 50 polyplus opti', 'lesco 20 2 10 30 polyplus', 'lesco 7 1 7 40 polyplus',
+    'lesco 0 0 16 palm tropical ornamental fertilizer 510513', 'lesco 0 0 18 bio kmag 1 fe 1 mg 1 mn 2 17 s organic turf granular fertilizer', 'lesco 0 0 62 am mop turfgrass soluble fertilize', 'lesco 17 0 10 50 crn mini granular', 'lesco 24 0 10 75 polyplus opti45 spar tech 10 cl mop turfgrass granular fertilizer 50 lb bag', 'lesco 8 0 10 100 polyplus landscape', 'lesco 9 0 24 56 polyplus', 'lesco black out 0 0 24 am spar tech'],
   'lesco-polyplus-opti-bag': ['lesco 10 0 22 50 polyplus opti45'],
   'lesco-nos-plus-bag': ['lesco 24 2 11 50 nos plus bio'],
   'lesco-nos-bag': ['lesco 24 0 11 50 nos'],
-  'lesco-fertilizer-plus-pre-emergent-bag': ['lesco dimension 0 21 18 0 10', 'lesco stonewall 0 0 7', 'lesco stonewall 0 43 0 0 7', 'lesco stonewall 0 43 0 0 8 am'],
+  'lesco-fertilizer-plus-pre-emergent-bag': ['lesco dimension 0 21 18 0 10', 'lesco stonewall 0 0 7', 'lesco stonewall 0 43 0 0 7', 'lesco stonewall 0 43 0 0 8 am',
+    'lesco stonewall 0 37 18 0 10', 'lesco stonewall 0 43 15 0 15 50 polyplus opti45 pre emergent plus fertilizer'],
   'lesco-fertilizer-plus-herbicide-bag': ['lesco atrazine 0 92 20 0 20'],
   // Equipment page: the machines we run.
   'invatech-italia-mister-duster': ['invatech italia mister duster backpack mist sprayer'],
@@ -112,6 +114,26 @@ const ALSO = {
   'udor-kappa-18-12-hp': ['udor kappa 18 12 hp volt diaphragm pump'],
   'hannay-electric-hose-reel': ['hannay powered hose reel', 'hannay reel'],
   'quali-pro-ppz-14-3': ['quali pro ppz 14 3 propiconazole'],
+  // Shop pictures of the tools and supplies we bought (2026-12-25).
+  'apple-macbook-air-13-2020-m1': ['apple macbook air 13 in 2020 m1 8 gb 256 gb'],
+  'jt-eaton-pro-line-extension-pole-20-ft': ['jt eaton pro line aluminum extension pole 20 ft'],
+  'maboltx-hopper-cover-lesco-80-lb': ['maboltx hopper cover for lesco 80 lb spreader'],
+  'oakley-meta-hstn-clear': ['oakley meta hstn camera glasses clear transitions grey'],
+  'ray-ban-meta-wayfarer-gen-3-shiny-black': ['ray ban meta wayfarer gen 3 camera glasses shiny black transitions grey'],
+  'rhino-usa-hitch-tightener': ['rhino usa 2 inch anti rattle hitch tightener'],
+  'sandisk-128gb-high-endurance-microsd': ['sandisk 128gb high endurance microsd card dash cam'],
+  'viofo-a229-plus-2ch-dash-cam': ['viofo a229 plus 2ch dash cam front cab'],
+  'yakima-backswing': ['yakima backswing 2 inch swing away hitch adapter'],
+  'flocked-nitrile-gloves': ['chemical resistant gloves flocked nitrile pair'],
+  'evo-express': ['evo express rodent bait station'],
+  'jt-eaton-double-jeopardy': ['jt eaton double jeopardy glue board 72 pack'],
+  'lesco-20-0-0-crn-plus-micros': ['lesco 20 0 0 60 crn plus micros turfgrass liquid fertilizer'],
+  'lesco-green-flo-6-0-0': ['lesco green flo 6 0 0 10 ca'],
+  'lesco-8-0-10-opti45-palm-tropical': ['lesco 8 0 10 50 polyplus opti45 spar tech 1 fe 1 mg 1 mn 0 1 b kmag palm tropical ornamental granular fertilizer'],
+  'lesco-nutra-tech-0-0-20': ['lesco nutra tech 0 0 20 k acetate turfgrass liquid fertilizer'],
+  'lesco-nutra-tech-micronutrient-package': ['lesco nutra tech t o micronutrient package'],
+  'sod-pods-floratam-64-count': ['sod pods st augustine floratam grass plugs 64 count'],
+  'gopherhawk-gopher-mole-trap': ['gopherhawk gopher mole trap set'],
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

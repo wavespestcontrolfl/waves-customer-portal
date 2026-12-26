@@ -25,10 +25,6 @@ const LOADERS = {
   customers: [() => import('../pages/admin/CustomersPageV2')],
   menu: [() => import('../pages/admin/MorePage')],
   dashboard: [() => import('../pages/admin/DashboardPageV2')],
-  today: [
-    () => import('../pages/admin/TodayShell'),
-    () => import('../pages/tech/TechHomePage'),
-  ],
   projects: [() => import('../pages/admin/ProjectsPage')],
   timetracking: [() => import('../pages/admin/TimeTrackingPage')],
   invoices: [() => import('../pages/admin/AdminInvoicesPage')],
@@ -133,13 +129,10 @@ function runLoaders(key, loaders = LOADERS) {
   return true;
 }
 
-const TODAY_ROUTE_RE = /^\/admin\/today(?:\/|$)/;
-
 export function routePreloadKeyForPath(pathname, { isMobile = false } = {}) {
   const clean = String(pathname || '').split(/[?#]/)[0];
   const path = routerPath(clean).toLowerCase().replace(/\/+$/, '') || '/';
   if (path === '/admin') return isMobile ? 'schedule' : 'dashboard';
-  if (TODAY_ROUTE_RE.test(path)) return 'today';
   if (ROUTE_PRELOAD_KEYS.has(path)) return ROUTE_PRELOAD_KEYS.get(path);
   return null;
 }

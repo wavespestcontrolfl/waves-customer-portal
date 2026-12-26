@@ -32,8 +32,7 @@
 //
 // Single source of truth for BOTH completion surfaces (codex P1 on
 // #3611): the full CompletionPanel (admin dispatch) seeds complete
-// product rows with the totals; ServiceRecapModal (the tech portal's
-// primary pest completion, also the admin quick lane) pre-selects the
+// product rows with the totals; the pest recap pre-selects the
 // same three products — its payload records rates only, so the totals
 // live on the full form. Everything stays editable/deselectable on both.
 

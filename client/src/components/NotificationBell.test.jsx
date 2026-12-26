@@ -430,8 +430,11 @@ describe('NotificationBell panel', () => {
     const turnOn = await screen.findByRole('button', { name: 'Allow on this phone' });
     expect(native.request).not.toHaveBeenCalled();
 
+    const allowed = vi.fn();
+    window.addEventListener('waves:app-alerts-allowed', allowed, { once: true });
     await act(async () => { fireEvent.click(turnOn); });
     expect(native.request).toHaveBeenCalledTimes(1);
+    expect(allowed).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Allow on this phone' })).toBeNull();
   });
 
@@ -481,10 +484,9 @@ describe('NotificationBell panel', () => {
     render(<NotificationBell type="customer" />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /notifications/i })); });
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Allow on this phone' })); });
-    expect(screen.getByText('Notifications are off. Enable them for Waves in your device Settings, then try again.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Allow on this phone' })).toBeEnabled();
-    expect(native.request).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Alerts are off for Waves on this phone')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow on this phone' })).toBeNull();
+    expect(native.request).not.toHaveBeenCalled();
   });
 
   it.each([['admin', true], ['customer', false]])('draws the solid bell for staff only (%s)', async (type, solid) => {

@@ -1,8 +1,7 @@
 import * as RouterDom from "react-router-dom";
 import { getAdminUser } from "../lib/adminAuth";
 
-// Server-verified staff role handed down by AdminLayoutV2 (`user.role`) or
-// TechFieldShell (`techRole`) via Outlet context — never trusting a spoofed
+// Server-verified staff role handed down by AdminLayoutV2 (`user.role`) via Outlet context — never trusting a spoofed
 // localStorage role when the shell has verified the session. Falls back to the
 // cached user ONLY when rendered outside the shell (e.g. isolated unit tests).
 export function useStaffContext() {
@@ -17,8 +16,7 @@ export function useStaffContext() {
   return context;
 }
 
-// The verified profile either shell hands down: AdminLayoutV2 as `user`, TechFieldShell as `staffProfile`. Null
-// outside both shells, where the saved copy counts.
+// The verified profile AdminLayoutV2 hands down as `user`. Null outside the shell, where the saved copy counts.
 export function staffProfileFrom(context) {
   const verified = [context?.user, context?.staffProfile].find((profile) => profile?.role);
   return verified || (context?.techRole ? { role: context.techRole } : null);

@@ -398,8 +398,7 @@ function slotDurationMinutes(start, end) {
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
 // What the lawn re-service, termite, trapping and mosquito sheets read from the schedule row: its labels, and
-// the visit the user opened, checked against the live context (the same fields
-// TechHomePage routes the sheet with).
+// the visit the user opened, checked against the live context.
 function onSiteAtOf(row) {
   return [row?.onSiteAt, row?.arrivedAt, row?.arrived_at, row?.actualStartTime, row?.actual_start_time, row?.checkInTime, row?.check_in_time].find(Boolean) || null;
 }
@@ -1347,9 +1346,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const fastSheetOpen = Boolean(pestFastService || treeShrubFastService || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService);
   const detailsOf = (service) => (service?.fastCompletionRecoveryOnly ? undefined : () => setDetailService(service));
 
-  // `fullForm` skips the Tree & Shrub sheet: the ?completeService deep link is
-  // where TechHomePage's own sheet sends its "Full form" escape, and the sheet
-  // mounted here uses it for the same escape.
+  // `fullForm` skips the Tree & Shrub sheet: the sheet's own "Full form" button
+  // comes back here with it.
   // A Fast Complete sheet's own close: put the sheet away, and refresh the
   // schedule when the sheet says its row may be stale.
   // A fast sheet left mounted (suspended) behind the appointment details sheet
@@ -1386,7 +1384,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     suspended: !!detailService,
   };
   // The props a Fast Complete sheet is opened with, for a schedule row: one builder per sheet
-  // (the lawn sheet's, lawnSheetService, is shared with the Today page).
+  // (the lawn sheet's, lawnSheetService, has its own module).
   // `a || b` over a row's snake_case and camelCase spellings, as the sheets were always given them.
   const pickOf = (row, ...keys) => keys.reduce((found, key) => found || row[key], undefined);
   const pestSheetService = (row) => ({
@@ -1400,7 +1398,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     address: shortAddress(row.address) || row.address || "",
     timeLabel: serviceWindowLabel(row) || "", onSiteAt: onSiteAtOf(row),
     // The visit the user opened, checked against the live context
-    // (same fields TechHomePage routes the sheet with).
     routedCustomerId: pickOf(row, 'customerId', 'customer_id') || null,
     routedScheduledDate: pickOf(row, 'scheduledDate', 'scheduled_date') || null,
     routedPropertyId: "propertyId" in row ? row.propertyId : undefined,
@@ -1411,8 +1408,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     // Only an exact true turns the customer recap on (see the sheet).
     recapEnabled: row.fastCompleteRecapEnabled === true,
     // The report flow, with what the sheet reads of it from the row
-    // (a lane visit's lane, a typed visit's form, the trace step), as
-    // TechHomePage passes it. Never forced on: a station visit whose
+    // (a lane visit's lane, a typed visit's form, the trace step). Never forced on: a station visit whose
     // station map turns on or unread while the sheet is open drops
     // out of the report flow, and the sheet then blocks and points
     // to the full form (Codex P2 on #6140).
@@ -2047,7 +2043,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
             // The visit the user opened, checked against the live context
-            // (same fields TechHomePage routes the sheet with).
             routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
             routedScheduledDate: treeShrubFastService.scheduledDate || treeShrubFastService.scheduled_date || null,
             routedPropertyId: "propertyId" in treeShrubFastService ? treeShrubFastService.propertyId : undefined,
