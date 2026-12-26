@@ -135,7 +135,7 @@ async function recoverStaleServiceReportDeliveryClaims(now = new Date(), knex = 
   }
 }
 
-async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db, { hold = [], only = null } = {}) {
+async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db, { only = null } = {}) {
   try {
     const result = await knex.raw(`
       WITH due AS (
@@ -143,7 +143,6 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
         FROM service_report_deliveries
         WHERE status = 'queued'
           AND next_attempt_at <= ?
-          AND NOT (id = ANY(?::uuid[]))
           AND (?::uuid[] IS NULL OR id = ANY(?::uuid[]))
         ORDER BY next_attempt_at ASC, created_at ASC
         FOR UPDATE SKIP LOCKED
@@ -158,7 +157,7 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
       FROM due
       WHERE d.id = due.id
       RETURNING d.*
-    `, [now, hold, only, only, only ? only.length : limit, now, now, now]);
+    `, [now, only, only, only ? only.length : limit, now, now, now]);
     return result.rows || [];
   } catch (err) {
     if (isMissingQueueError(err)) return [];
@@ -523,7 +522,7 @@ async function processDueServiceReportDeliveries({ now = new Date(), limit = CLA
   const recovered = await recoverStaleServiceReportDeliveryClaims(now, knex);
   summary.recovered = recovered.recovered || 0;
 
-  const groups = await claimStops(now, knex, (conn, which) => claimDueServiceReportDeliveries(now, limit, conn, which));
+  const groups = await claimStops(now, knex, (conn, which) => claimDueServiceReportDeliveries(now, limit, conn, which), limit);
   summary.claimed = groups.flat().length;
   const results = [];
   for (const group of groups) results.push(...await sendStop(group, (delivery, meet) => processServiceReportDelivery(delivery, knex, meet)));

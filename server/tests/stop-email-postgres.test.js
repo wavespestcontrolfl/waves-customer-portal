@@ -178,6 +178,15 @@ postgres('the report emails of one stop', () => {
     expect(sent().map(kindsIn)).toEqual([['pest', 'mosquito', 'shrub']]);
   }));
 
+  test('waiting stops that fill the run neither go early nor hold up the next report', () => withStop(['pest', 'mosquito'], (first) => withStop(['pest', 'mosquito'], (second) => withStop(['shrub'], async (third) => {
+    await finish(first, 'pest', 9);
+    await finish(second, 'pest', 8);
+    await finish(third, 'shrub', 7);
+    await processDueServiceReportDeliveries({ now: new Date(Date.now() + 1000), limit: 1 });
+    expect(sent().map(({ to }) => to)).toEqual([third.email]);
+    expect([await statuses(first), await statuses(second)]).toEqual([{ pest: 'queued' }, { pest: 'queued' }]);
+  }))));
+
   test('the stop cannot be read: each service sends its own', () => withStop(['pest', 'mosquito'], async (f) => {
     const spy = jest.spyOn(require('../models/db'), 'transaction').mockRejectedValueOnce(new Error('fixture'));
     await finish(f, 'pest', 2);
