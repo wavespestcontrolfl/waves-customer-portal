@@ -9,17 +9,21 @@ const spokenLines = (script) => script.split('\n').filter((line) => line.include
 describe('planCut', () => {
   it('drops the start, an um and a long pause, and moves the words to match', () => {
     const plan = rounded(planCut(say(['This', 2], ['um,', 2.4], ['is', 2.8], ['it.', 3.2], ['Now', 6])));
-    expect(plan.keep).toEqual([{ start: 1.88, end: 2.42 }, { start: 2.68, end: 3.62 }, { start: 5.88, end: 6.42 }]);
+    expect(plan.keep).toEqual([{ start: 1.88, end: 2.4 }, { start: 2.7, end: 3.62 }, { start: 5.88, end: 6.42 }]);
     expect(plan.words).toEqual([
-      { text: 'This', start: 0.12, end: 0.42 }, { text: 'is', start: 0.66, end: 0.96 }, { text: 'it.', start: 1.06, end: 1.36 }, { text: 'Now', start: 1.6, end: 1.9 },
+      { text: 'This', start: 0.12, end: 0.42 }, { text: 'is', start: 0.62, end: 0.92 }, { text: 'it.', start: 1.02, end: 1.32 }, { text: 'Now', start: 1.56, end: 1.86 },
     ]);
-    expect(plan.seconds).toBe(2.02);
+    expect(plan.seconds).toBe(1.98);
   });
 
-  it('keeps a short pause and never keeps the same moment twice', () => {
+  it('keeps a short pause', () => {
     expect(planCut(say(['one', 1], ['two', 1.8])).keep).toHaveLength(1);
-    const { keep } = planCut(say(['one', 1, 1.3], ['uh', 1.31, 1.4], ['two', 1.41, 1.7]));
-    expect(keep[1].start).toBeGreaterThanOrEqual(keep[0].end);
+  });
+
+  it('takes the sound of an um out also when it sits tight between two words', () => {
+    const plan = planCut(say(['This', 1, 1.3], ['um', 1.31, 1.4], ['works', 1.41, 1.8]));
+    expect(rounded(plan.keep)).toEqual([{ start: 0.88, end: 1.31 }, { start: 1.4, end: 1.92 }]);
+    expect(rounded(planCut(say(['one', 1, 1.3], ['uh', 1.28, 1.45], ['two', 1.42, 1.7])).keep)).toEqual([{ start: 0.88, end: 1.3 }, { start: 1.42, end: 1.82 }]);
   });
 
   it('keeps nothing of a clip with only ums, or of words without times', () => {

@@ -47,7 +47,8 @@ async function hearWords(sound) {
   return heard.timedWords;
 }
 
-async function makeVideo(row, dir) {
+// Each stored file is named in `stored` before it is sent, so a failed edit can take back what it left.
+async function makeVideo(row, dir, stored) {
   const file = (name) => path.join(dir, name);
   await downloadTo(row.clip_key, file('clip'));
   await extractSound(file('clip'), file('sound.mp3'));
@@ -58,6 +59,7 @@ async function makeVideo(row, dir) {
   await coverOf(file('video.mp4'), file('poster.jpg'));
   const base = row.clip_key.replace(/\.\w+$/, `-${row.attempts}`);
   const keys = { cut_key: `${base}-cut.mp4`, video_key: `${base}.mp4`, poster_key: `${base}.jpg` };
+  stored.push(...Object.values(keys));
   await uploadFrom(keys.cut_key, file('cut.mp4'), 'video/mp4');
   await uploadFrom(keys.video_key, file('video.mp4'), 'video/mp4');
   await uploadFrom(keys.poster_key, file('poster.jpg'), 'image/jpeg');
@@ -70,14 +72,17 @@ const finish = (knex, row, change) => knex('social_videos').where({ id: row.id, 
 
 async function editOne(row, knex) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'social-edit-'));
+  const stored = [];
+  const takeBack = () => Promise.all(stored.map((key) => deleteObject(key).catch(() => {})));
   try {
-    const { keys, words, seconds } = await makeVideo(row, dir);
+    const { keys, words, seconds } = await makeVideo(row, dir, stored);
     const saved = await finish(knex, row, {
       ...keys, words: JSON.stringify(words), seconds, status: 'held', problems: JSON.stringify([{ text: 'Not checked for private details' }]),
     });
-    if (!saved) await Promise.all(Object.values(keys).map((key) => deleteObject(key).catch(() => {})));
+    if (!saved) await takeBack();
   } catch (err) {
     if (!(err instanceof EditProblem)) logger.error(`[social-videos] edit of ${row.id} failed: ${err.message}`);
+    await takeBack();
     const text = err instanceof EditProblem ? err.message : NOT_MADE;
     await finish(knex, row, { status: 'failed', problems: JSON.stringify([{ text }]) });
   } finally {

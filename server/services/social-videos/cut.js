@@ -9,29 +9,34 @@ const PAD = 0.12;
 const FILLER = /^(u+h+m*|u+m+|e+r+m*|h+m+|m{2,})$/i;
 const letters = (text) => text.replace(/[^\p{L}\p{N}]/gu, '');
 
+const isFiller = (word) => FILLER.test(letters(word.text));
+
 function planCut(words) {
+  const fillers = words.filter((word) => word.text && isFiller(word));
+  // How far a word's part reaches: PAD on each side, but never into an um.
+  const from = (word) => Math.max(word.start - PAD, ...fillers.filter((um) => um.start < word.start).map((um) => Math.min(um.end, word.start)));
+  const until = (word) => Math.min(word.end + PAD, ...fillers.filter((um) => um.end > word.end).map((um) => Math.max(um.start, word.end)));
+  const fillerBetween = (before, after) => fillers.some((um) => um.start < after.start && um.end > before.end);
   const spoken = words
-    .filter((word) => word.text && word.end > word.start && !FILLER.test(letters(word.text)))
+    .filter((word) => word.text && word.end > word.start && !isFiller(word))
     .sort((a, b) => a.start - b.start);
   const keep = [];
   const placed = [];
   let dropped = 0;
   for (const word of spoken) {
     const last = keep.at(-1);
-    if (last && word.start - last.lastWord <= MAX_PAUSE && !fillerBetween(words, last.lastWord, word.start)) {
-      last.end = word.end + PAD;
+    if (last && word.start - last.lastWord.end <= MAX_PAUSE && !fillerBetween(last.lastWord, word)) {
+      last.end = until(word);
     } else {
-      const start = Math.max(last?.end || 0, word.start - PAD);
+      const start = Math.max(last?.end || 0, from(word));
       dropped += start - (last?.end || 0);
-      keep.push({ start, end: word.end + PAD });
+      keep.push({ start, end: until(word) });
     }
-    keep.at(-1).lastWord = word.end;
+    keep.at(-1).lastWord = word;
     placed.push({ text: word.text, start: word.start - dropped, end: word.end - dropped });
   }
   return { keep: keep.map(({ start, end }) => ({ start, end })), words: placed, seconds: keep.reduce((sum, part) => sum + part.end - part.start, 0) };
 }
-
-const fillerBetween = (words, from, to) => words.some((word) => word.start >= from && word.end <= to && FILLER.test(letters(word.text)));
 
 const LINE_CHARS = 18;
 const GROUP_CHARS = 2 * LINE_CHARS;

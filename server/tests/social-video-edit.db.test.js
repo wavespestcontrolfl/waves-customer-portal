@@ -7,6 +7,7 @@ const path = require('path');
 
 const mockStorage = new Map();
 const mockHear = jest.fn();
+const mockRefuse = jest.fn();
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/llm/gemini-transcribe', () => ({ transcribeGeminiClip: mockHear }));
 jest.mock('../services/service-report/recap-transcode', () => {
@@ -14,7 +15,7 @@ jest.mock('../services/service-report/recap-transcode', () => {
   return {
     ...jest.requireActual('../services/service-report/recap-transcode'),
     downloadTo: async (key, file) => promises.writeFile(file, mockStorage.get(key)),
-    uploadFrom: async (key, file) => { mockStorage.set(key, await promises.readFile(file)); },
+    uploadFrom: async (key, file) => { mockRefuse(key); mockStorage.set(key, await promises.readFile(file)); },
     deleteObject: async (key) => { mockStorage.delete(key); },
   };
 });
@@ -41,6 +42,7 @@ postgres('the edit of a social clip', () => {
   beforeEach(async () => {
     process.env.GATE_SOCIAL_VIDEOS = 'true';
     mockStorage.clear();
+    mockRefuse.mockReset();
     mockHear.mockReset().mockResolvedValue(TALK);
     await db('social_videos').del();
   });
@@ -111,6 +113,21 @@ postgres('the edit of a social clip', () => {
       expect(Number(format.duration)).toBeCloseTo(1.58, 0);
       expect(JSON.stringify(format.tags)).not.toContain('27.4');
       expect([done.cut_key, done.poster_key].every((key) => mockStorage.has(key))).toBe(true);
+    });
+
+    it('takes back what it stored when the storage refuses the next file', async () => {
+      await filmed();
+      mockRefuse.mockImplementation((key) => { if (key.endsWith('.jpg')) throw new Error('storage is down'); });
+      await runEdits();
+      expect(await row()).toMatchObject({ status: 'failed', cut_key: null, video_key: null });
+      expect([...mockStorage.keys()]).toEqual([`clips/${id}.mov`]);
+    });
+
+    it('makes a video of one short word', async () => {
+      await filmed();
+      mockHear.mockResolvedValue(heard([{ text: 'Gone.', start: 1, end: 1.1 }]));
+      await runEdits();
+      expect((await row()).status).toBe('held');
     });
 
     it('says when nobody talks', async () => {

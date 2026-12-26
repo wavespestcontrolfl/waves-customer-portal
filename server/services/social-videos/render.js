@@ -32,7 +32,7 @@ async function dress(cut, { words, headline }, out) {
   return runFfmpeg([...QUIET, '-i', cut, '-i', LOGO, '-filter_complex', graph, '-map', '[v]', '-map', '0:a', '-map_metadata', '-1', ...encode(21), '-c:a', 'copy', '-movflags', '+faststart', out]);
 }
 
-// The picture shown before the video plays: the headline is up by then.
-const coverOf = (video, out) => runFfmpeg([...QUIET, '-ss', '0.5', '-i', video, '-frames:v', '1', '-vf', 'scale=540:-1', '-q:v', '3', out]);
+// The picture shown before the video plays: its first, with the headline already up.
+const coverOf = (video, out) => runFfmpeg([...QUIET, '-i', video, '-frames:v', '1', '-vf', 'scale=540:-1', '-q:v', '3', out]);
 
 module.exports = { extractSound, joinParts, dress, coverOf };
