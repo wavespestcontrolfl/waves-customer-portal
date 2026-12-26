@@ -1047,7 +1047,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
           onKeyDown={handleKeyDown}
           onPaste={notePastedText}
           onDrop={notePastedText}
-          placeholder={panelShown ? "Ask a follow-up" : "Waves AI"}
+          placeholder={barHint(panelShown)}
           enterKeyHint="send"
         />
         {!loading && (
@@ -1095,6 +1095,9 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     {askSlot ? createPortal(bar, askSlot) : bar}
   </>;
 }
+
+// The bar says its name before it is tapped: the Schedule search under it has the same face and mic.
+const barHint = (panelShown) => (panelShown ? "Ask a follow-up" : "Waves AI");
 
 const NO_ACTIVITY = [];
 // What unfolds under the box. `admin-palette-dialog` gives the legacy inline

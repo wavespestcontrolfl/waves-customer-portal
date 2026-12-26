@@ -978,10 +978,7 @@ export default function AgentEstimatePage() {
                   <div className="ask-bar !mb-0">
                     <div className="ask-bar__line">
                       <WavesFace className="ask-bar__face" />
-                      <textarea
-                        aria-label="Ask AI"
-                        data-own-mic="true"
-                        rows={4}
+                      <textarea aria-label="Ask AI" data-own-mic="true" rows={4}
                         value={intelligence.prompt}
                         onChange={(event) => intelligence.setPrompt(event.target.value)}
                         onKeyDown={(event) => {
@@ -1011,8 +1008,7 @@ export default function AgentEstimatePage() {
                     </div>
                   )}
 
-                  <Button variant="primary"
-                    type="button"
+                  <Button variant="primary" type="button"
                     disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}
                     onClick={() => intelligence.submit()}
                     className="flex w-full items-center justify-center gap-2"
