@@ -267,7 +267,8 @@ function acceptedEstimateVolumes(est, accepted) {
 // Gallons of mix per square foot of attic floor: the accepted estimate's own, else the pricing engine's wood in a standard attic at the
 // label's coverage. The sheet plans the gallons with it, so they move when the technician corrects the attic size.
 function mixGalPerAtticSqFt({ atticFloorSqFt, atticSource }, { estimatedFinishedGal }) {
-  if (atticSource === 'accepted_estimate' && estimatedFinishedGal) return estimatedFinishedGal / atticFloorSqFt;
+  // An accepted estimate sold by its wood, not its attic: its gallons are the job's, whatever attic size is on file.
+  if (estimatedFinishedGal) return atticSource === 'accepted_estimate' ? estimatedFinishedGal / atticFloorSqFt : null;
   const { woodMultiplierStandard, finishedSqFtPerGal } = SPECIALTY.boraCare.atticV2;
   return woodMultiplierStandard / finishedSqFtPerGal;
 }

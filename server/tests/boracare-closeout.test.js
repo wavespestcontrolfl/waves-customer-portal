@@ -213,6 +213,9 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     expect(hints.atticSource).toBe('property_lookup');
     // Still preserves the accepted estimate's calculated concentrate hint (8 / 2 = 4 gal)
     expect(hints.estimatedConcentrateGal).toBe(4);
+    // Those gallons are the job's: the attic size on file never works out others.
+    expect(hints.estimatedFinishedGal).toBe(8);
+    expect(hints.mixGalPerAtticSqFt).toBeNull();
   });
 
   test('screens free-text treatment fields through customer-copy and access-code guards while allowing clean text and chips', () => {

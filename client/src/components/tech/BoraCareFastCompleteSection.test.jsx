@@ -185,6 +185,8 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     expect(plannedMixGallons({ atticFloorSqFt: '1554' }, hints)).toBe(13.6);
     expect(plannedMixGallons({ atticFloorSqFt: '3108' }, hints)).toBe(27.2);
     expect(plannedMixGallons({ atticFloorSqFt: '' }, hints)).toBe(13.6);
+    // Sold by its wood: the estimate's gallons, whatever attic size is on file.
+    expect(plannedMixGallons({ atticFloorSqFt: '1400' }, { mixGalPerAtticSqFt: null, estimatedFinishedGal: 8 })).toBe(8);
     expect(plannedMixGallons({ atticFloorSqFt: '' }, { mixGalPerAtticSqFt: 0.00875 })).toBeNull();
   });
 
