@@ -206,6 +206,15 @@ test('the section shows on a quiet day too', () => {
   expect(email.html).toContain('ALERTS AND REPLIES');
 });
 
+test('a number that differs from its second record shows on a quiet day, and the subject does not say OK', () => {
+  const number = (off, line) => ({ key: line, label: line, ok: true, items: [], meta: { number: { off, line } } });
+  const compose = (checks) => composeMorningOpsAuditEmail({ checks, isFriday: false, priorState: { seenKeys: [] }, autoDispatchNote: 'x', nowDate: NOW });
+  const off = compose([number(true, 'Stock: 1 differs.'), number(false, 'Fine.')]);
+  expect(off.subject).toMatch(/^FIX 1/);
+  expect(off.text).toContain('DO THE NUMBERS AGREE:\n- Stock: 1 differs.\n- 1 of 11 numbers agree');
+  expect(compose([number(false, 'Fine.')]).subject).toMatch(/^OK/);
+});
+
 test('an old alert that rang again yesterday counts as rung yesterday, once', () => {
   const old = alert({ created_at: '2026-11-01T13:00:00Z', meta: { rungAt: '2026-12-27T15:00:00.000Z' } });
   const both = alert({ meta: { rungAt: '2026-12-27T18:00:00.000Z' } });
