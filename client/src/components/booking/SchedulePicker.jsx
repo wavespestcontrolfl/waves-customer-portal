@@ -174,12 +174,11 @@ export function rankBestTimes(slots, days) {
 // Route-ranked top picks. The ranked list is already sorted by the slot
 // engine's score (detour minutes + days-out) — surfacing it is the whole
 // point. Copy stays privacy-safe: never another customer's name or address.
-// `title` / `intro` default to the route-fit copy; null hides one (the
-// estimate look-ahead shows the soonest times, which are not route picks).
+// `title` null hides the heading (the estimate look-ahead shows the soonest
+// times, which are not route picks).
 export function PickerBestTimes({
   slots, days, onPick, frame,
-  title = 'Our best times for you',
-  intro = 'These fit our route near you best — easiest for everyone.',
+  title = 'Best times for you',
   selectedSlot = undefined,
   formatWhen = null,
 }) {
@@ -189,12 +188,18 @@ export function PickerBestTimes({
   return (
     <Section frame={frame}>
       {title ? <SectionTitle>{title}</SectionTitle> : null}
-      {intro ? <div className="wpk-intro">{intro}</div> : null}
       <div className="wpk-best-row">
         {picks.map(({ s: slot, day, nearby }) => {
           const stamped = { ...slot, date: day.date, fullDate: day.fullDate };
           const picked = trackPressed && selectedSlot ? sameSlot(selectedSlot, stamped) : false;
-          const whenText = formatWhen ? formatWhen(stamped, day) : `${day.fullDate} · ${slot.start_label}`;
+          const whenText = formatWhen ? formatWhen(stamped, day) : `${day.fullDate}, ${slot.start_label}`;
+          const why = [
+            nearby ? 'A technician is nearby that day' : null,
+            // Rain marker: only ≥40%
+            Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
+              ? `${Math.round(day.rainChance ?? slot.rainChance)}% rain`
+              : null,
+          ].filter(Boolean).join(' · ');
           return (
             <button
               type="button"
@@ -207,15 +212,9 @@ export function PickerBestTimes({
             >
               <span>
                 <span className="wpk-best-when">{whenText}</span>
-                <span className="wpk-best-why">
-                  {nearby ? "We're servicing a property close to you that day" : 'Available appointment'}
-                  {/* Rain marker: appended only ≥40% */}
-                  {Number.isFinite(day.rainChance ?? slot.rainChance) && (day.rainChance ?? slot.rainChance) >= 40
-                    ? ` · ${Math.round(day.rainChance ?? slot.rainChance)}% rain`
-                    : ''}
-                </span>
+                {why ? <span className="wpk-best-why">{why}</span> : null}
               </span>
-              <span className="wpk-best-go">{picked ? 'Picked' : 'Pick →'}</span>
+              <span className="wpk-best-go">{picked ? 'Picked' : 'Pick'}</span>
             </button>
           );
         })}
@@ -286,7 +285,7 @@ export function PickerTimesPanel({
   selectedSlot,
   onSelect,
   submitError = null,
-  intro = 'Tap a time, then confirm. Your technician arrives within a two-hour window of the start time.',
+  intro = 'We arrive within 2 hours of the time you pick.',
   emptyDay = "No open times this day — pick another day above, or text Waves and we'll fit you in.",
   pickedExtra = null,
   slotDetail = null,
@@ -364,18 +363,19 @@ export function SchedulePickerStyles() {
       }
       .wpk-empty-day { font-size: 15px; color: ${S.body}; line-height: 1.55; }
 
+      .wpk-head + .wpk-best-row { margin-top: 10px; }
       .wpk-best-row { display: flex; flex-direction: column; gap: 8px; }
       .wpk-best-chip {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
         text-align: left; font: inherit; cursor: pointer;
-        background: #FFFBEA; border: 1px solid #F5D76E; border-radius: 12px;
+        background: ${S.surface}; border: 1px solid ${S.border}; border-radius: 12px;
         padding: 12px 14px; color: ${S.text};
       }
-      .wpk-best-when { display: block; font-size: 15px; font-weight: 700; }
+      .wpk-best-when { display: block; text-wrap: balance; font-size: 15px; font-weight: 700; }
       .wpk-best-why { display: block; font-size: 14px; font-weight: 500; color: ${S.muted}; margin-top: 2px; }
       .wpk-best-go {
         flex: 0 0 auto; font-size: 14px; font-weight: 700; color: ${COLORS.glassNavy};
-        background: ${COLORS.yellow}; border-radius: 999px; padding: 7px 13px; white-space: nowrap;
+        background: ${COLORS.white}; border: 1px solid rgba(4, 57, 94, .25); border-radius: 999px; padding: 6px 13px; white-space: nowrap;
       }
 
       .wpk-dow, .wpk-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -446,8 +446,7 @@ export function SchedulePickerStyles() {
  * - `empty`  node rendered instead of the times panel when there are no days
  * - `frame`  'card' (glass card sections) | 'inner' (white inner boxes — the
  *   estimate's own card grammar)
- * - `bestTitle` / `bestIntro`  the strip's heading and intro; null hides one
- *   (left out: the route-fit copy)
+ * - `bestTitle`  the strip's heading; null hides it
  */
 export default function SchedulePicker({
   availability,
@@ -465,7 +464,6 @@ export default function SchedulePicker({
   empty = null,
   frame = 'card',
   bestTitle,
-  bestIntro,
 }) {
   const days = availability?.days || [];
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -479,7 +477,6 @@ export default function SchedulePicker({
           slots={rankedSlots}
           days={days}
           title={bestTitle}
-          intro={bestIntro}
           onPick={(slot, day) => {
             // slot is the day panel's own row (no date/fullDate fields of
             // its own) — stamp them from the day so the page's confirm and

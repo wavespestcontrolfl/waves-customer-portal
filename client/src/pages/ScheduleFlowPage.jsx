@@ -351,64 +351,28 @@ function EmptyTimesCard({ aiFiltered, data, inspectionLike, isReservice, resolve
   );
 }
 
-// ───────────────────────────── Ask Waves card ─────────────────────────────
-// The estimate's Ask Waves card (owner 2026-09-03: the estimate is the
-// template; 2026-09-04: the reschedule marquee becomes this card). Same
-// anatomy and `waves-ask-*` classes as the service report's card: eyebrow,
-// heading, intro, input + button, stacked example rows. The answer here is
-// the search's summary line, and while a search filters the calendar the
-// status row carries the "Show all open times" reset — it is the state
-// indicator, so it can't be dismissed away.
+// ───────────────────────────── Look for another time ─────────────────────────────
+// Open times come first and the search last (owner 2026-12-26). This wraps the
+// picker: what a search found, and the "Show all open times" reset while it
+// filters the calendar, sit above the times; the search box sits under them.
 
-const ASK_PROMPTS = ['Tomorrow morning', 'This weekend', 'Next week', 'Saturday', 'Late afternoon'];
+const ASK_PROMPTS = ['Tomorrow morning', 'This weekend', 'Next week'];
 
 // The page's list request state when no search or reset runs (listRequest).
 const NO_LIST_REQUEST = { controller: null, reset: false };
 
-// busy: the page books a time. resetting: "Show all open times" runs; it
-// brings the address on file, so no search may cancel it.
-function AskCard({ onSearch, aiFiltered, onShowAll, closed, busy, resetting }) {
+const SEARCH_CHIP = {
+  minHeight: 44, padding: '0 14px', border: `1px solid ${S.softBorder}`, borderRadius: 10,
+  background: '#fff', color: S.text, font: 'inherit', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+};
+
+function TimeSearchBox({ ask, asking, off, error }) {
   const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [notice, setNotice] = useState(null); // { text, isError }
-  // No search starts while one runs, while the page books a time, or while
-  // a reset runs.
-  const off = asking || busy || resetting;
-  // "Show all open times" may cancel a search, never a booking or its own
-  // reset: a second tap would drop the first reset's answer, which may bring
-  // the address on file (pre-push P1 on b4fc39b372).
-  const showAllOff = busy || resetting;
-
-  const ask = async (text) => {
-    const q = String((text ?? question) || '').trim();
-    if (!q || off) return;
-    setAsking(true);
-    setNotice(null);
-    try {
-      const res = await onSearch(q);
-      setNotice(res?.summary ? { text: res.summary, isError: false } : null);
-    } catch (err) {
-      // A search the page cancelled (a change of address, a booking's
-      // answer) ends quietly: it did not fail (pre-push P1 on a488a185ee).
-      if (err?.name === 'AbortError') return;
-      setNotice({ text: `I couldn't search right now. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll find a time.`, isError: true });
-    } finally {
-      setAsking(false);
-    }
-  };
-
-  // The page closed its search until a reload (see searchClosed).
-  if (closed) return null;
-
   return (
-    <section data-glass="card" className="waves-ask-card" data-schedule-ask="" aria-label="Waves AI — search for a day or time" style={estimateCard({ display: 'grid', gap: 12 })}>
-      <div data-gt="eyebrow" className="waves-ask-eyebrow" style={{ ...DOC_EYEBROW, marginBottom: 0 }}>Waves AI</div>
+    <section data-glass="card" className="waves-ask-card" data-schedule-ask="" aria-label="Look for another time" style={estimateCard({ display: 'grid', gap: 12 })}>
       <h2 className="waves-ask-title" style={{ fontFamily: FONTS.serif, fontSize: 24, fontWeight: 500, lineHeight: 1.2, color: S.text, margin: 0 }}>
-        Search for a day or time
+        Look for another time
       </h2>
-      <p className="waves-ask-intro" style={{ margin: 0, fontSize: 16, color: S.body, lineHeight: 1.5 }}>
-        Tell us when works — a day, a time of day, or both — and we&apos;ll show the openings that match.
-      </p>
       <div className="waves-ask-form" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, alignItems: 'center' }}>
         <input
           id="schedule-ask-input"
@@ -416,77 +380,89 @@ function AskCard({ onSearch, aiFiltered, onShowAll, closed, busy, resetting }) {
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              ask();
-            }
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            ask(question);
           }}
           placeholder="Anything next Tuesday afternoon"
           maxLength={500}
           aria-label="Search for a service date or time"
           style={{ minHeight: 48, padding: '12px 16px', fontSize: 16, border: `1px solid ${S.softBorder}`, borderRadius: 10, background: '#fff', color: S.text, font: 'inherit', boxSizing: 'border-box', width: '100%' }}
         />
-        <button
-          data-glass-accent=""
-          type="button"
-          onClick={() => ask()}
-          disabled={off || !question.trim()}
-          style={{ minHeight: 48, padding: '0 20px', border: 0, borderRadius: 10, background: COLORS.yellow, color: S.text, font: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
-        >
+        <button type="button" data-glass="chip" onClick={() => ask(question)} disabled={off || !question.trim()} style={{ ...SEARCH_CHIP, minHeight: 48, padding: '0 20px', fontSize: 16 }}>
           {asking ? 'Checking…' : 'Search'}
         </button>
       </div>
-      <div data-glass="soft" role="list" className="waves-ask-list" aria-label="Example searches" style={{ display: 'grid', padding: '0 14px', borderRadius: 10, background: S.soft, border: `1px solid ${S.softBorder}` }}>
-        {ASK_PROMPTS.map((prompt, i) => (
+      <div role="list" aria-label="Example searches" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {ASK_PROMPTS.map((prompt) => (
           <div key={prompt} role="listitem">
-            <button
-              type="button"
-              className="waves-ask-row"
-              data-first={i === 0 ? '' : undefined}
-              onClick={() => ask(prompt)}
-              disabled={off}
-              style={{
-                display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: 12,
-                width: '100%', minHeight: 44, padding: '10px 0', border: 0,
-                borderTop: i === 0 ? 0 : '1px solid rgba(4, 57, 94, 0.12)', borderRadius: 0,
-                background: 'transparent', color: S.text, font: 'inherit', fontSize: 14, fontWeight: 500,
-                lineHeight: 1.35, textAlign: 'left', cursor: off ? 'not-allowed' : 'pointer', opacity: off ? 0.65 : 1,
-              }}
-            >
-              <span>{prompt}</span>
-              <span aria-hidden="true" className="waves-ask-go" style={{ fontSize: 14, fontWeight: 600, color: S.body }}>Search ›</span>
-            </button>
+            <button type="button" data-glass="chip" onClick={() => ask(prompt)} disabled={off} style={SEARCH_CHIP}>{prompt}</button>
           </div>
         ))}
       </div>
-      {(notice || aiFiltered) ? (
-        <div role="status" data-glass="soft" style={{ ...SOFT_NOTE, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-          <span>{notice ? notice.text : 'Showing the times that match your search.'}</span>
+      {error ? <div role="alert" style={{ fontSize: 16, lineHeight: 1.5, color: S.text }}>{error}</div> : null}
+    </section>
+  );
+}
+
+// busy: the page books a time. resetting: "Show all open times" runs; it
+// brings the address on file, so no search may cancel it.
+// session: the page counts it up to start the search over (a reset, another
+// lane). The picker inside must not remount with it, so no key on this one.
+function TimeSearch({ session, onSearch, aiFiltered, onShowAll, closed, busy, resetting, children }) {
+  const topRef = useRef(null);
+  const [search, setSearch] = useState({ session });
+  // What a search of an earlier session left behind no longer counts.
+  const { asking = false, summary = null, error = null } = search.session === session ? search : {};
+  // No search starts while one runs, while the page books a time, or while
+  // a reset runs.
+  const off = asking || busy || resetting;
+  // "Show all open times" may cancel a search, never a booking or its own
+  // reset: a second tap would drop the first reset's answer, which may bring
+  // the address on file (pre-push P1 on b4fc39b372). Off while a booking runs:
+  // the reset drops that booking's answer, and a reset that then failed would
+  // leave the refused time picked with no message (pre-push P1 on 6d7d98d317).
+  const showAllOff = busy || resetting;
+
+  const ask = async (text) => {
+    const q = String(text || '').trim();
+    if (!q || off) return;
+    const finish = (result) => setSearch((now) => (now.session === session ? { session, ...result } : now));
+    setSearch({ session, asking: true });
+    try {
+      const res = await onSearch(q);
+      finish({ summary: res?.summary });
+      // The answer shows above the times; the search box is below them.
+      topRef.current?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
+    } catch (err) {
+      // A search the page cancelled (a change of address, a booking's
+      // answer) ends quietly: it did not fail (pre-push P1 on a488a185ee).
+      finish(err?.name === 'AbortError' ? {} : { error: `I couldn't search right now. Text or call ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll find a time.` });
+    }
+  };
+
+  // closed: the page closed its search until a reload (see searchClosed).
+  return (
+    <>
+      <div ref={topRef} />
+      {!closed && (summary || aiFiltered) ? (
+        <div role="status" data-glass="soft" style={{ ...SOFT_NOTE, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+          <span>{summary || 'Showing the times that match your search.'}</span>
           {aiFiltered ? (
-            // Off while a booking runs: the reset drops that booking's
-            // answer, and a reset that then failed would leave the refused
-            // time picked with no message (pre-push P1 on 6d7d98d317).
             <button
               type="button"
               onClick={onShowAll}
               disabled={showAllOff}
-              style={{ border: 0, background: 'transparent', color: COLORS.glassNavy, font: 'inherit', fontSize: 14, fontWeight: 700, textDecoration: 'underline', cursor: showAllOff ? 'not-allowed' : 'pointer', opacity: showAllOff ? 0.65 : 1, whiteSpace: 'nowrap', padding: 0 }}
+              style={{ border: 0, background: 'transparent', color: COLORS.glassNavy, font: 'inherit', fontSize: 14, fontWeight: 700, textDecoration: 'underline', cursor: showAllOff ? 'not-allowed' : 'pointer', opacity: showAllOff ? 0.65 : 1, whiteSpace: 'nowrap', minHeight: 44, padding: 0 }}
             >
               Show all open times
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              aria-label="Dismiss"
-              style={{ border: 0, background: 'transparent', color: S.body, fontSize: 14, lineHeight: 1, padding: '2px 4px', cursor: 'pointer' }}
-            >
-              <Icon name="close" size={14} strokeWidth={2} />
-            </button>
-          )}
+          ) : null}
         </div>
       ) : null}
-    </section>
+      {children}
+      {closed ? null : <TimeSearchBox key={session} ask={ask} asking={asking} off={off} error={error} />}
+    </>
   );
 }
 
@@ -539,13 +515,12 @@ function recurringNoteCopy(data, selectedSlot) {
   if (!collective) {
     return changesSeries
       ? 'This time is far enough ahead of your current date that your following visits will shift to match it — your regular schedule follows the new date.'
-      : 'Only this visit will move — the rest of your regular service schedule stays the same.';
+      : 'Your other visits stay the same.';
   }
   // A same-date selection is a time-only move — the server's shouldReanchor
   // never shifts the series for it, so the note must not promise a shift the
   // commit won't perform (codex P1).
-  if (sameDay) return "Only this visit will move — a same-day time change doesn't shift the rest of your plan.";
-  if (oneOff) return 'Only this visit will move — the rest of your regular service schedule stays the same.';
+  if (sameDay || oneOff) return 'Your other visits stay the same.';
   // "Re-anchors around the new date", not "shifts by the same amount":
   // month-based patterns re-derive the ordinal/weekday from the new
   // anchor (first-Thursday → first-Sunday), so sibling deltas differ from
@@ -988,7 +963,7 @@ function CustomerPickTimesCard({ ranked, submitting, busy, error, showError, onB
     <Card data-testid="customer-pick-times">
       <SchedulePickerStyles />
       <CardTitle>Times that fit our route</CardTitle>
-      <div className="wpk-intro">These fit our route near you best — easiest for everyone. Tap one to book it.</div>
+      <div className="wpk-intro">Tap one to book it.</div>
       {showError && error ? <div className="wpk-error" role="alert">{error}</div> : null}
       <div className="wpk-best-row">
         {chips.map((pick) => {
@@ -1098,9 +1073,8 @@ function RescheduleHero({ data, selectedSlot }) {
           </h2>
         ) : (
           <>
-            <div data-gt="eyebrow" style={DOC_EYEBROW}>Reschedule</div>
             <h1 style={{ margin: 0, fontFamily: FONTS.serif, fontSize: 'clamp(30px, 5vw, 40px)', fontWeight: 500, lineHeight: 1.1, color: S.text }}>
-              Hey {data.customerFirstName || 'there'}, {data.missed ? 'looks like we missed each other' : "let's pick a new time"}
+              {data.missed ? `Hey ${data.customerFirstName || 'there'}, looks like we missed each other` : 'Pick a new time'}
             </h1>
           </>
         )}
@@ -1125,7 +1099,7 @@ function RescheduleHero({ data, selectedSlot }) {
           )}
         </div>
         {data.isRecurring ? (
-          <div data-glass="soft" style={{ ...SOFT_NOTE, marginTop: 14 }}>
+          <div data-testid="plan-note" style={{ marginTop: 14, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
             {recurringNoteCopy(data, selectedSlot)}
           </div>
         ) : null}
@@ -1323,7 +1297,6 @@ function ReserviceHero({
       <div style={{ margin: '8px 2px 20px' }}>
         {/* No status badge here (owner 2026-09-04: drop "Free with your plan") —
             the intro line already carries the no-charge promise. */}
-        <div data-gt="eyebrow" style={DOC_EYEBROW}>Re-service</div>
         <h1 style={{ margin: 0, fontFamily: FONTS.serif, fontSize: 'clamp(30px, 5vw, 40px)', fontWeight: 500, lineHeight: 1.1, color: S.text }}>
           {data?.customerFirstName ? `Hi ${data.customerFirstName} — ` : ''}{copy.heading} between visits?
         </h1>
@@ -1717,17 +1690,16 @@ function EmailPickCard({ slot, movedNotice, error: submitError, showError, submi
   );
 }
 
-function InspectionHero({ data, details, onDetails, onChangeAddress, topCard = null, eyebrow = 'Free consultation' }) {
+function InspectionHero({ data, details, onDetails, onChangeAddress, topCard = null, visitName = 'Free consultation' }) {
   const lead = data?.lead || {};
   return (
     <>
       <div style={{ margin: '8px 2px 20px' }}>
-        <div data-gt="eyebrow" style={DOC_EYEBROW}>{eyebrow}</div>
         <h1 style={{ margin: 0, fontFamily: FONTS.serif, fontSize: 'clamp(30px, 5vw, 40px)', fontWeight: 500, lineHeight: 1.1, color: S.text }}>
           {lead.first_name ? `Hi ${lead.first_name} — ` : ''}pick a time for us to stop by
         </h1>
         <div style={{ marginTop: 12, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
-          {data?.durationMinutes ? `About ${data.durationMinutes} minutes. ` : ''}We arrive in a 2-hour window.
+          {visitName}{data?.durationMinutes ? `, about ${data.durationMinutes} minutes` : ''}. We arrive within 2 hours of the time you pick.
         </div>
       </div>
       {topCard}
@@ -1963,7 +1935,7 @@ FLOWS.assessment = {
     if (data.state === 'already_booked') return <InspectionCoveredCard data={data} serviceName={ASSESSMENT_NAME} />;
     return null;
   },
-  Hero: (props) => <InspectionHero {...props} onChangeAddress={null} eyebrow="Free Waves Assessment" />,
+  Hero: (props) => <InspectionHero {...props} onChangeAddress={null} visitName="Free Waves Assessment" />,
   Success: ({ result }) => <InspectionSuccessCard result={result} serviceName={ASSESSMENT_NAME} />,
 };
 
@@ -2095,7 +2067,7 @@ function ScheduleFlowPage({ flow }) {
   // answer. Requests made after this take the fresh controller.
   // The page's rule: each search, reset or change of address supersedes
   // when it starts, so the latest one wins. A booking and a search or reset
-  // never overlap: while a booking runs, no search or reset starts (AskCard
+  // never overlap: while a booking runs, no search or reset starts (TimeSearch
   // `busy`, pre-push P1 on 833e0337bd), and while a search or reset runs, no
   // booking starts (`listing`). A reset can bring another address, and a
   // booking from the calendar it replaces would book that address (pre-push
@@ -2298,7 +2270,7 @@ function ScheduleFlowPage({ flow }) {
       signal,
     });
     const body = await res.json().catch(() => ({}));
-    // A superseded search fails as the browser's own abort does (AskCard).
+    // A superseded search fails as the browser's own abort does (TimeSearch).
     if (signal.aborted) throw new DOMException('search superseded', 'AbortError');
     if (flow === 'reservice' && body.code === 'LOCATION_REVIEW_REQUIRED') {
       showReserviceLocationReview();
@@ -2640,9 +2612,15 @@ function ScheduleFlowPage({ flow }) {
       {flow === 'reservice' && !selectedLane ? (
         <Card><p style={{ margin: 0, fontSize: 14, color: S.body }}>Choose a service above to see available times.</p></Card>
       ) : (<>
-        {flow === 'reservice' && data?.location_review_required
-          ? null
-          : <AskCard key={aiSession} onSearch={runAiSearch} aiFiltered={aiFiltered} onShowAll={showAllTimes} closed={searchClosed} busy={submitting} resetting={listing.reset} />}
+        <TimeSearch
+          session={aiSession}
+          onSearch={runAiSearch}
+          aiFiltered={aiFiltered}
+          onShowAll={showAllTimes}
+          closed={searchClosed || (flow === 'reservice' && data?.location_review_required)}
+          busy={submitting}
+          resetting={listing.reset}
+        >
         <div ref={pickerRef} />
         <SchedulePicker
           availability={data?.availability}
@@ -2699,6 +2677,7 @@ function ScheduleFlowPage({ flow }) {
             />
           )}
         />
+        </TimeSearch>
       </>)}
       </CustomerPickGate>
       <RescheduleRequestCard token={token} data={data} />

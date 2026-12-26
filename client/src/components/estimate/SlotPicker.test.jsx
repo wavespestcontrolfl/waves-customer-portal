@@ -576,12 +576,12 @@ describe('SlotPicker look-ahead (the next 2 weeks are full)', () => {
     expect(await screen.findByText('The next 2 weeks are full. Here are open times after that:')).toBeInTheDocument();
     const chips = pickChips();
     expect(chips).toHaveLength(3);
-    expect(chips[0]).toMatch(/Saturday, November 21 · 9:00 AM/);
-    expect(chips[1]).toMatch(/Sunday, November 22 · 11:00 AM/);
-    expect(chips[2]).toMatch(/Sunday, December 6 · 9:00 AM/);
+    expect(chips[0]).toMatch(/Saturday, November 21, 9:00 AM/);
+    expect(chips[1]).toMatch(/Sunday, November 22, 11:00 AM/);
+    expect(chips[2]).toMatch(/Sunday, December 6, 9:00 AM/);
     expect(screen.queryByText(/No open slots in the next 14 days/)).not.toBeInTheDocument();
     // The soonest times, not route picks: the strip drops its route-fit copy.
-    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.queryByText('Best times for you')).not.toBeInTheDocument();
     expect(screen.queryByText(/fit our route near you best/)).not.toBeInTheDocument();
     const wide = wideCalls(fetchMock);
     expect(wide).toHaveLength(1);
@@ -602,8 +602,8 @@ describe('SlotPicker look-ahead (the next 2 weeks are full)', () => {
     });
     renderPicker({ website: true });
     expect(await screen.findByText('The next 2 weeks are full. Here are open times after that:')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Saturday, November 21 ·/ })).toBeInTheDocument();
-    expect(screen.queryByText('Our best times for you')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Saturday, November 21,/ })).toBeInTheDocument();
+    expect(screen.queryByText('Best times for you')).not.toBeInTheDocument();
     expect(screen.queryByText(/fit our route near you best/)).not.toBeInTheDocument();
   });
 
@@ -679,7 +679,7 @@ describe('SlotPicker look-ahead (the next 2 weeks are full)', () => {
     renderPicker();
     await screen.findByText('The next 2 weeks are full. Here are open times after that:');
     const chips = pickChips();
-    expect(chips[0]).toMatch(/Saturday, November 21 · 9:00 AM/);
+    expect(chips[0]).toMatch(/Saturday, November 21, 9:00 AM/);
     expect(chips[1]).toMatch(/November 22/);
     expect(chips[2]).toMatch(/December 6/);
     expect(dateCalls(fetchMock)).toHaveLength(1);
@@ -992,7 +992,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     expect(screen.queryByText(dayLabel(staleYmd))).not.toBeInTheDocument();
 
     // Clicking "Clear search" remounts WavesAIScheduleSearch (fresh key) so input/summary reset.
-    fireEvent.click(screen.getByRole('button', { name: /Clear search/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Show all open times/i }));
     await screen.findByText(dayLabel(initialYmd));
     const mountAfter = screen.getByRole('button', { name: 'run-date-search' }).getAttribute('data-search-mount');
     expect(Number(mountAfter)).toBeGreaterThan(Number(mountBefore));
@@ -1097,7 +1097,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     );
 
     // Top 3 slots show full 2-hour arrival windows; search, 14-day grid, and 90-day date finder stay collapsed.
-    const firstPick = await screen.findByRole('button', { name: /Monday, June 1 · 9:00 AM–11:00 AM/i });
+    const firstPick = await screen.findByRole('button', { name: /Monday, June 1, 9:00 AM–11:00 AM/i });
     expect(firstPick).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByRole('button', { name: 'run-date-search' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/pick one that works for you/i)).not.toBeInTheDocument();
@@ -1111,7 +1111,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     expect(screen.getByRole('button', { name: 'run-date-search' })).toBeInTheDocument();
     expect(screen.getByRole('listbox', { name: 'Days with open times' })).toBeInTheDocument();
     expect(screen.getByLabelText(/pick one that works for you/i)).toBeInTheDocument();
-    expect(screen.getAllByText('Our best times for you')).toHaveLength(1);
+    expect(screen.getAllByText('Best times for you')).toHaveLength(1);
   });
 
   it('website mode auto-expands "See more days & times" when the selected slot is outside the Top 3', async () => {
@@ -1172,7 +1172,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
       />,
     );
 
-    expect(await screen.findByRole('button', { name: /Monday, June 1 · 1:00 PM–3:00 PM/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Monday, June 1, 1:00 PM–3:00 PM/i })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -1189,8 +1189,8 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     );
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole('button', { name: /Monday, June 1 · 1:00 PM–3:00 PM/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Friday, June 5 · 1:00 PM–3:00 PM/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Monday, June 1, 1:00 PM–3:00 PM/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Friday, June 5, 1:00 PM–3:00 PM/i })).toBeInTheDocument();
   });
 
   it('reconciles onFirstSlotDate and triggers 90-day look-ahead when excludedSlotKeys removes the sole 14-day opening', async () => {

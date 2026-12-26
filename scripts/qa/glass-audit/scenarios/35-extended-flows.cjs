@@ -182,7 +182,7 @@ module.exports = [
     role: 'public token',
     route: '/inspection/:token',
     url: `/inspection/${INSPECT_TOKEN}`,
-    ready: 'Free consultation',
+    ready: 'We arrive within 2 hours',
     settle: 900,
     handle: getOnly(`/api/public/inspection/${INSPECT_TOKEN}`, () => ok({
       state: 'ok',
@@ -204,7 +204,7 @@ module.exports = [
     role: 'public token',
     route: '/estimate/:token/assessment',
     url: `/estimate/${ASSESS_TOKEN}/assessment`,
-    ready: 'Free Waves Assessment',
+    ready: 'We arrive within 2 hours',
     settle: 900,
     handle: getOnly(`/api/public/estimate-assessment/${ASSESS_TOKEN}`, () => ok({
       state: 'ok',

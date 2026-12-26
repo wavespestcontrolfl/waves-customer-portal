@@ -99,8 +99,7 @@ describe('assessment flow (estimate token)', () => {
   it('loads from its own API and names the visit a free Waves Assessment, with no address change', async () => {
     const fetchMock = stubFetch({ get: jsonResponse({ ...okPayload(), durationMinutes: 45 }) });
     renderPage();
-    expect(await screen.findByText('Free Waves Assessment')).toBeInTheDocument();
-    expect(screen.getByText(/About 45 minutes/)).toBeInTheDocument();
+    expect(await screen.findByText(/Free Waves Assessment, about 45 minutes/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Different address/i })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/public/estimate-assessment/sampleestimatetoken1'))).toBe(true);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/public/inspection/'))).toBe(false);

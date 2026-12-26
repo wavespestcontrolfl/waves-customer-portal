@@ -73,6 +73,9 @@ const PRIMARY_CTA = {
   cursor: 'pointer',
   textDecoration: 'none',
 };
+const QUIET_CTA = { ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}` };
+// The visit's facts under the date: a plain list with thin lines, no boxes.
+const FACT_ROW = { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '14px 0', borderTop: `1px solid ${S.softBorder}` };
 
 // "Before your lawn visit": the server sends `lawnPrep` only for an upcoming lawn treatment at the customer's home. It
 // says whether pets are on file, plus `wateringLine` (one server-chosen, owner-approved sentence that follows the live
@@ -121,11 +124,12 @@ function Card({ children, style, ...rest }) {
   );
 }
 
-function ContactRow() {
+// `quiet`: the page already has its one gold button.
+function ContactRow({ quiet = false }) {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-      <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_SMS_TEL} {...(quiet ? { 'data-glass': 'chip', style: { ...QUIET_CTA, flex: 1 } } : { 'data-glass-accent': '', style: { ...PRIMARY_CTA, flex: 1 } })}>Text Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...QUIET_CTA, flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -216,10 +220,7 @@ function TechBlock({ tech }) {
   if (!tech) return null;
   const name = tech.firstName || 'Your technician';
   return (
-    <div data-glass="soft" style={{
-      display: 'flex', alignItems: 'center', gap: 12, marginTop: 8,
-      background: S.soft, border: `1px solid ${S.softBorder}`, borderRadius: 8, padding: 14,
-    }}>
+    <div style={{ ...FACT_ROW, alignItems: 'center', gap: 12 }}>
       {tech.photoUrl ? (
         <img
           src={tech.photoUrl}
@@ -264,11 +265,7 @@ function PlanNote({ plan, grouped }) {
   // service count, so it stays; the one-time sentence is suppressed.
   if (grouped && !plan.isRecurring) return null;
   return (
-    <div data-glass="soft" style={{
-      display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 8,
-      background: S.soft, border: `1px solid ${S.softBorder}`, borderRadius: 8, padding: 14,
-      fontSize: 14, color: S.body, lineHeight: 1.5,
-    }}>
+    <div style={{ ...FACT_ROW, fontSize: 14, color: S.body, lineHeight: 1.5 }}>
       <Icon name="refresh" size={16} style={{ flexShrink: 0, color: WEATHER_BLUE, marginTop: 1 }} />
       <span>
         {plan.isRecurring ? (
@@ -372,7 +369,7 @@ function ConfirmedLine({ data }) {
 
 function moveNote(visits) {
   const own = ownDayVisit(visits);
-  if (!own) return 'Open times near your route, one tap to move — no call needed.';
+  if (!own) return null;
   const name = [own.service, own.address].filter(Boolean).join(' at ');
   return `This moves your ${name}. To move another visit that day, text or call us.`;
 }
@@ -591,49 +588,24 @@ function AppointmentPageInner({ token }) {
             start, and the sentence dangles without a range above it. */}
         {appt.arrivalWindow ? (
           <div style={{ fontSize: 16, color: S.body, lineHeight: 1.5, marginTop: 12 }}>
-            Your technician arrives any time inside this 2-hour window — no waiting on a whole morning.
+            {data.tech?.firstName || 'Your technician'} arrives any time in this 2-hour window.
           </div>
         ) : null}
-
-        {data.weather?.stormy ? (
-          <div data-glass="soft" style={{
-            display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 12,
-            background: S.soft, border: `1px solid ${S.softBorder}`, borderRadius: 8, padding: 14,
-            fontSize: 14, color: S.body, lineHeight: 1.5,
-          }}>
-            <Icon name="cloudRain" size={16} style={{ flexShrink: 0, color: WEATHER_BLUE, marginTop: 1 }} />
-            <span>
-              <strong style={{ color: S.text, fontWeight: 600 }}>Storms are possible that day.</strong>{' '}
-              If we need to re-time your visit around heavy rain, you'll get a text with your new
-              time — treatments need a few dry hours to bond and work as designed.
-            </span>
-          </div>
-        ) : null}
-
-        <TechBlock tech={data.tech} />
-        <PlanNote plan={data.plan} grouped={!!data.service?.visit} />
 
         {/* The server's confirmable flag mirrors the POST guard exactly
             (pending only, not dispatch-owned) — rendering on anything less
             offers a button that deterministically 409s. */}
         {!data.confirmable || data.confirmed ? null : (
-          <>
-            <button
-              type="button"
-              data-glass-accent=""
-              data-glass-size="primary"
-              onClick={confirm}
-              disabled={confirming}
-              style={{ ...PRIMARY_CTA, marginTop: 16, opacity: confirming ? 0.5 : 1, cursor: confirming ? 'default' : 'pointer' }}
-            >
-              {confirming ? 'Confirming…' : 'Confirm this appointment'}
-            </button>
-            <div style={{ fontSize: 14, color: S.muted, marginTop: 10, textAlign: 'center', lineHeight: 1.5 }}>
-              {canPickOnline
-                ? "Time doesn't work? Pick a different one below — no call needed."
-                : "Time doesn't work? Text or call us and we'll sort it out."}
-            </div>
-          </>
+          <button
+            type="button"
+            data-glass-accent=""
+            data-glass-size="primary"
+            onClick={confirm}
+            disabled={confirming}
+            style={{ ...PRIMARY_CTA, marginTop: 16, opacity: confirming ? 0.5 : 1, cursor: confirming ? 'default' : 'pointer' }}
+          >
+            {confirming ? 'Confirming…' : 'Confirm this appointment'}
+          </button>
         )}
         {confirmError ? (
           <div style={{
@@ -643,6 +615,22 @@ function AppointmentPageInner({ token }) {
             {confirmError}
           </div>
         ) : null}
+
+        <div style={{ marginTop: 16 }}>
+          {data.weather?.stormy ? (
+            <div style={{ ...FACT_ROW, fontSize: 14, color: S.body, lineHeight: 1.5 }}>
+              <Icon name="cloudRain" size={16} style={{ flexShrink: 0, color: WEATHER_BLUE, marginTop: 1 }} />
+              <span>
+                <strong style={{ color: S.text, fontWeight: 600 }}>Storms are possible that day.</strong>{' '}
+                If we need to re-time your visit around heavy rain, you'll get a text with your new
+                time — treatments need a few dry hours to bond and work as designed.
+              </span>
+            </div>
+          ) : null}
+
+          <TechBlock tech={data.tech} />
+          <PlanNote plan={data.plan} grouped={!!data.service?.visit} />
+        </div>
 
         {data.calendarEligible ? (
           <a
@@ -681,10 +669,10 @@ function AppointmentPageInner({ token }) {
           <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, marginBottom: 8 }}>
             Need a different time?
           </div>
-          <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-            {moveNote(data.dayVisits)}
-          </div>
-          <a href={`/reschedule/${data.rescheduleToken}`} data-glass-accent="" data-glass-size="primary" style={{ ...PRIMARY_CTA, marginTop: 16 }}>
+          {moveNote(data.dayVisits) ? (
+            <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>{moveNote(data.dayVisits)}</div>
+          ) : null}
+          <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>
         </Card>
@@ -708,7 +696,7 @@ function AppointmentPageInner({ token }) {
         <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
           Text or call {WAVES_SUPPORT_PHONE_DISPLAY} and our team will help.
         </div>
-        <ContactRow />
+        <ContactRow quiet />
       </Card>
     </Page>
   );
