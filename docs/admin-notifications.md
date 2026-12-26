@@ -323,7 +323,9 @@ customer's message by this rule.
    technician's list (`server/services/tech-text-card.js`), each with its own push. A visit with no departure or arrival
    marked ("Leave now") is never folded, capped or counted as folded (`TechNoticeFeed.jsx`).
    Tax deadlines, the Sunbiz report, the monthly close and the weekly tax report are the owner's alone
-   (`metadata.ownerOnly`).
+   (`metadata.ownerOnly`). So are the pay alerts (Mercury payments and key) and the production share refund alerts
+   (owner 2026-12-26). The other `payroll` alerts, about hours (timesheets to approve, truck clock-in and clock-out,
+   missed time), stay with the office too.
 2. **Clear yourself.** An emitter that re-raises a stable key closes it when its
    done-when holds (`server/services/admin-alert-episodes.js`). The relevance sweep
    (`server/services/admin-alert-relevance.js`) is the backstop for one-shot classes, and
