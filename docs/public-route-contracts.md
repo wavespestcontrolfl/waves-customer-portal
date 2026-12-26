@@ -6612,6 +6612,12 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
+Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
+dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
+monthly mosquito plan from the frozen table by lot size, and the public price
+ranges follow it. Same request and response fields. Estimates already made keep
+their prices through the saved `legacyMosquitoPlanPrices` stamp, on their public
+estimate page too. No route, auth, token or rate-limit change.
 Water proximity and dock inputs (owner 2026-12-01, "mosquito flat 10" + "gis 50ft"):
 `/api/public/quote/calculate` reads optional `waterProximity`, `waterDistance`,
 and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`, backed
