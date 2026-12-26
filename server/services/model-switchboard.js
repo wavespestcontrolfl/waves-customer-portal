@@ -493,6 +493,7 @@ const LANES = [
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Sequential ladder, not a fan-out: analyzePhoto tries Gemini, then the
   // prior Gemini, and reaches Claude VISION only when both miss.
+  L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
   L('tech_caption_vision', 'Tech social caption · photo read', 'tech-social-caption.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
   // Satellite confidence stays 'single_model'; V2 retains one source's
@@ -538,6 +539,7 @@ const LANES = [
   L('report_own_note', 'Service report · the technician\'s own note, tidied', 'service-report/report-own-note-writer.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true, note: 'no caller yet (the own-note report, owner 2026-11-19); an answer that fails a screen gets the fixed sentence' }),
   L('lawn_visit_narratives', 'Lawn + visit-summary narratives', 'service-report/visit-summary-narrative.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_copy', 'Social post copy', 'social-media.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
+  L('social_video_copy', 'Social video headline, caption and word check', 'social-videos/check.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('tech_caption_copy', 'Tech social caption · copy', 'tech-social-caption.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask', 'Review-ask drafting', 'review-ask-drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask_comms', 'Review-ask drafting (customer-comms Day 0 & follow-up)', 'review-ask-drafter.js', 'voice', P('reviewAskComms', 'primary'), P('reviewAskComms', 'fallback'), { note: 'GATE_REVIEW_ASK_DAY0_COMMS, dark; Sonnet 5.5 default' }),
@@ -750,6 +752,7 @@ const LANE_AREA = {
   tree_shrub: 'photos',
   treatment_zone: 'photos',
   tech_caption_vision: 'photos',
+  social_video_pictures: 'photos',
   satellite: 'photos',
   property_trio: 'photos',
   property_v2_vision: 'photos',
@@ -799,6 +802,7 @@ const LANE_AREA = {
   social_copy: 'content',
   social_judge: 'content',
   tech_caption_copy: 'content',
+  social_video_copy: 'content',
   review_ask: 'content',
   review_ask_comms: 'content',
   review_wrapup_ai: 'content',
@@ -926,6 +930,7 @@ const LANE_DESCRIBE = {
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
   tech_caption_vision: 'Reads a job photo for a caption',
+  social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',
   satellite: 'Measures the property from aerial imagery',
   property_trio: 'Looks up stories, roof and lot from imagery',
@@ -975,6 +980,7 @@ const LANE_DESCRIBE = {
   social_copy: 'Writes social posts',
   social_judge: 'Checks social posts for compliance',
   tech_caption_copy: 'Writes the caption for a tech photo',
+  social_video_copy: 'Writes a social video headline and caption, and checks what was said',
   review_ask: 'Writes the review request',
   review_ask_comms: 'Writes personalized review texts from customer communications (GATE_REVIEW_ASK_DAY0_COMMS)',
   review_wrapup_ai: 'Generates 5 varied 1-segment middle-line review options from a Wrap-up note (GATE_VISIT_FOLLOWUP_AI_REWRITE)',
