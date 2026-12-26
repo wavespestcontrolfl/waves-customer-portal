@@ -187,12 +187,11 @@ describe('a specialty visit, voice fill on', () => {
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: /back/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /^LESCO Crosscheck Plus\s*—/ }));
-    const editor = screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
+    const editor = await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' });
     fireEvent.click(within(editor).getByRole('button', { name: '4' }));
     expect(screen.getByText('Crosscheck is mixed weaker.')).toBeTruthy();
     // The label allows 1 fl oz; the catalog's 0.33 would make it 1.32.
-    expect(within(editor).getByLabelText('How much?').value).toBe('1');
+    expect(within(editor).getByText('4 gal · 1 fl oz')).toBeTruthy();
   });
 
   test('a product the tech already added is read beside the lane\'s own read, and its spoken amount fills in', async () => {
