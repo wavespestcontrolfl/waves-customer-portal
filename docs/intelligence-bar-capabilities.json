@@ -34691,10 +34691,10 @@
       "status": "reviewed_exception",
       "previousBaselineFingerprint": "BHFb7Lv5wqs-ypTKLWt7IUejN1PgTmrGIrrwr7OFbt4",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "bg0MgO-F2x4S5sEMcQ8pL8ldxG3Pgn6TvEzxwl9zr3w",
+      "reviewedFingerprint": "DlinG-ROmXWS2xiWbd9FA-ia0QKKm7EOJiDH_qiyNq0",
       "exception": {
-        "review": "PR #4840 commercial suite sizing, 2026-09-26: request and route traced in-session; commercial-suite-size-pricing-e2e route test plus 1,246 lookup/commercial server tests. Address-match PR 5, 2026-10-03: occupancy body field traced to property-lookup-v2.js POST /property-lookup (occupancyOption) and the estimate tool scope-question test.",
-        "reason": "Existing staff property lookup adds an optional wholeProperty flag, sent only for an HOA or multifamily business type or subtype, so the admin lookup sizes the whole property instead of one suite, and an optional occupancy flag (suite or building), sent only after the CSR answers the dark GATE_LOOKUP_BUSINESS_IDENTITY scope question, so the lookup decides one suite or the whole building. Read-only lookup; no new side effect, write, or customer contact. Not an Intelligence Bar capability."
+        "review": "PR #4840 commercial suite sizing, 2026-09-26: request and route traced in-session; commercial-suite-size-pricing-e2e route test plus 1,246 lookup/commercial server tests. Address-match PR 5, 2026-10-03: occupancy body field traced to property-lookup-v2.js POST /property-lookup (occupancyOption) and the estimate tool scope-question test. PR #11464, 2026-12-26: savedSizes and customerId body fields traced to attachSavedPropertyFacts in saved-property-facts.js; saved-property-facts.db and EstimateToolViewV2.saved-sizes tests.",
+        "reason": "Existing staff property lookup adds an optional wholeProperty flag, sent only for an HOA or multifamily business type or subtype, so the admin lookup sizes the whole property instead of one suite, and an optional occupancy flag (suite or building), sent only after the CSR answers the dark GATE_LOOKUP_BUSINESS_IDENTITY scope question, so the lookup decides one suite or the whole building. A new estimate also asks for the sizes on file for that address (savedSizes, customerId; GATE_ESTIMATE_SAVED_SIZES), read-only, and a technician request cannot name a customer. Read-only lookup; no new side effect, write, or customer contact. Not an Intelligence Bar capability."
       }
     },
     {
