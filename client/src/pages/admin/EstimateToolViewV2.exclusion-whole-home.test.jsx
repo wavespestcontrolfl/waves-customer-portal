@@ -36,7 +36,7 @@ function stubFetch(waveguardRow) {
     vi.fn((url) => {
       const path = String(url);
       if (path.includes("/admin/discounts")) return jsonResponse([]);
-      if (path.includes("/admin/pricing-config/rodent_waveguard")) return jsonResponse(waveguardRow);
+      if (path.includes("/admin/pricing-config/rodent_waveguard")) return waveguardRow ? jsonResponse(waveguardRow) : Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
       return jsonResponse({});
     }),
   );
@@ -117,6 +117,15 @@ describe("Saved whole-home picks and new estimates", () => {
     const labels = (price) => ["standard_point", "roof_high_point", "standard_bird_box"].map((key) => pinPriceLabel(PIN_CATEGORIES[key], price));
     expect(labels(175)).toEqual(["$175", "$175+", "$150"]);
     expect(labels(null)).toEqual(["$75", "$150+", "$150"]);
+    expect(labels(false)).toEqual(["price not loaded", "price not loaded", "$150"]);
+  });
+
+  it("names no spot price when the server's price list did not load", async () => {
+    const { queryByText, getByText } = await openExclusion(null);
+    await waitFor(() => expect(getByText("Standard — price not loaded")).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getByText("Roof/High — price not loaded")).toBeTruthy();
+    expect(queryByText("Standard — $75/pt")).toBeNull();
   });
 
   it("blocks regenerating a saved Whole home pick until the gate read confirms it", () => {

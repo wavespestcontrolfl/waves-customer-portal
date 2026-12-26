@@ -721,27 +721,43 @@ function savedLegacyMosquitoPlanPricesSignal(rawEstData) {
   return { legacyMosquitoPlanPrices: flag ?? (storedRequestsMosquito(estData) ? true : undefined) };
 }
 
-// Spot sealing at $175 a spot (new quotes only, owner 2026-12-25): a priced or input-only sealing quote with no stamp was made
-// before it and keeps its price.
-function savedLegacySealSpotPriceSignal(estData) {
-  const { flag, from } = readRuleStamp(estData, 'legacySealSpotPrice');
-  const line = require('./estimate-result-container').storedRodentExclusionRows(estData).map((row) => row.legacySealSpotPrice).find((stamp) => typeof stamp === 'boolean');
-  if (from === 'priced' && line !== undefined) return { legacySealSpotPrice: line }; // the mapped rows are all that kept the stamp
-  return { legacySealSpotPrice: flag ?? (storedRequestsExclusion(estData) ? true : undefined) };
-}
-
+// Any sign that a saved quote has sealing on it: its rows in every stored shape, the page it was sent with, or what it asked for.
 const isSealingName = (row) => /^rodent exclusion/i.test(row?.name || row?.label || '');
-// The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
-function quotedSealRule(rawEstData) {
-  const estData = normalizeStored(rawEstData);
+function storedHasSealing(estData) {
   const { container } = readRuleStamp(estData, 'legacySealSpotPrice');
   const { storedRodentExclusionRows } = require('./estimate-result-container');
   const page = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items || [];
-  const named = [].concat(container.oneTime?.items || [], container.oneTime?.specItems || [], page).some(isSealingName);
-  const sold = named || storedRodentExclusionRows(estData).length > 0 || storedRodentExclusionRows({ lineItems: page }).length > 0;
-  if (!sold && !storedRequestsExclusion(estData)) return {};
-  const { QUOTED_ON_OLD_SPOT_PRICE } = require('./pricing-engine/seal-spot-price');
-  return { [QUOTED_ON_OLD_SPOT_PRICE]: savedLegacySealSpotPriceSignal(estData).legacySealSpotPrice ?? true };
+  const lists = [container, container.oneTime, container.results?.oneTime].flatMap((part) => [part?.items, part?.specItems, part?.lineItems]);
+  const forms = [estData?.inputs, estData?.engineInputs, estData?.form, container.inputs];
+  return [page, ...lists].flat().some(isSealingName) || forms.some((form) => form?.svcExclusion === true)
+    || storedRodentExclusionRows(estData).length > 0 || storedRodentExclusionRows({ lineItems: page }).length > 0
+    || storedRequestsExclusion(estData);
+}
+
+// Spot sealing at $175 a spot (new quotes only, owner 2026-12-25): a priced or input-only sealing quote with no stamp was made
+// before it and keeps its price.
+function savedLegacySealSpotPriceSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { flag, from } = readRuleStamp(estData, 'legacySealSpotPrice');
+  const line = require('./estimate-result-container').storedRodentExclusionRows(estData).map((row) => row.legacySealSpotPrice).find((stamp) => typeof stamp === 'boolean');
+  if (from === 'priced' && line !== undefined) return { legacySealSpotPrice: line }; // the mapped rows are all that kept the stamp
+  return { legacySealSpotPrice: flag ?? (storedHasSealing(estData) ? true : undefined) };
+}
+
+// The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
+function quotedSealRule(rawEstData) {
+  const { legacySealSpotPrice } = savedLegacySealSpotPriceSignal(rawEstData);
+  if (legacySealSpotPrice === undefined || !storedHasSealing(normalizeStored(rawEstData))) return {};
+  return { [require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE]: legacySealSpotPrice };
+}
+
+// A service this change adds was never quoted, so it takes today's price: its saved rule goes before a technician's quote is
+// cleaned, which drops the list of what was added.
+function dropAddedServiceRules(input) {
+  const added = input.addedServiceKeys || [];
+  if (added.includes('mosquito')) delete input[require('./pricing-engine/mosquito-plan-prices').QUOTED_ON_OLD_PRICES];
+  if (added.includes('rodent_exclusion')) delete input[require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE];
+  return input;
 }
 
 // The price list a revised quote's mosquito plan stays on, for the engine's own input; empty when the quote had no mosquito.
@@ -1279,6 +1295,7 @@ module.exports = {
   savedLegacySealSpotPriceSignal,
   storedHasMosquito,
   quotedMosquitoRule,
+  dropAddedServiceRules,
   quotedSealRule,
   savedLegacyBedBugSubcontractFloorSignal,
   savedMemberFreeTier1WaspSignal,

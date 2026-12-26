@@ -1694,10 +1694,11 @@ export function roofStyleReset() {
 }
 
 // The flat price a spot repair charges per spot when the server sends one (owner 2026-12-25); a whole-home seal keeps the older rates.
-// A reopened quote shows the price it was made at.
-const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_home" ? null : saved?.sealSpotPrice ?? live);
+// A reopened quote shows the price it was made at; false = the price has not loaded, so no number is shown.
+const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_home" ? null : saved?.sealSpotPrice ?? (live === undefined ? false : live));
 const keptSpotPrice = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { sealSpotPrice: saved.sealSpotPrice } : {});
-const exclusionStandardLabel = (spotPrice) => `Standard — $${spotPrice || 75}/pt`;
+const perSpot = (spotPrice, older) => (spotPrice === false ? "price not loaded" : `$${spotPrice || older}/pt`);
+const exclusionStandardLabel = (spotPrice) => `Standard — ${perSpot(spotPrice, 75)}`;
 
 // The Roof/High points label. A home of two or more stories adds 30% to these points (rodent exclusion, owner 2026-11-26);
 // the label names the base rate and the rise so it never shows a rate the engine will not charge.
@@ -1707,7 +1708,7 @@ export function exclusionRoofHighLabel(form, exclusionPricingV2 = false, spotPri
   const storyText = exclusionPricingV2 ? "+50% two-story" : "+30% two-story";
   const tileText = exclusionPricingV2 ? "1.5x tile rate applies" : "tile rate applies";
   if (tile) return twoStory ? `Roof/High — ${tileText}, ${storyText}` : `Roof/High — ${tileText}`;
-  return twoStory ? `Roof/High — $150/pt, ${storyText}` : `Roof/High — $${spotPrice || 150}/pt`;
+  return twoStory ? `Roof/High — $150/pt, ${storyText}` : `Roof/High — ${perSpot(spotPrice, 150)}`;
 }
 
 // A saved roof style pick cannot be regenerated while the server has not confirmed the gate is on: the request would
@@ -4569,7 +4570,7 @@ function EstimateToolViewV2({
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(null); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
   // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
   // Only an explicit false hides the option; an older server or a failed read keeps it, and a
   // reopened estimate that already carries bahia still shows it.

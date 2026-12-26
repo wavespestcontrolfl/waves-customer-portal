@@ -288,7 +288,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   // an unstamped pre-gate quote keeps 5% terms even after gate rollout).
   updatedInputs.year1PrepayNoPercent = savedRules.year1PrepayNoPercent === true;
   // The service being added was never quoted: it prices under the current rules, the existing lines keep theirs.
-  updatedInputs.addedServiceKeys = [serviceKey];
+  updatedInputs.addedServiceKeys = [serviceKey]; require('./estimate-floor-signal-replay').dropAddedServiceRules(updatedInputs);
 
   try {
     // Existing flea, misting, and termiticide lines keep the quote-time knobs/surcharges they were priced with;

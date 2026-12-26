@@ -200,6 +200,22 @@ describe('every path a sent quote or a current customer takes', () => {
     expect(reopened({ ...sold(), sendSnapshot: sent.sendSnapshot })).toEqual(OLD_10000);
   });
 
+  test('mosquito a customer adds to a technician quote takes today\'s price; mosquito already on it keeps its own', async () => {
+    const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
+    const estData = { engineInputs: { ...input(10000), operatorAdjustmentsAllowed: false } };
+    const generated = [];
+    const reprice = async (addedServiceKeys) => {
+      const out = await serverRecomputeFromEstimateData(JSON.parse(JSON.stringify(estData)), {
+        replaySavedPricingKnobs: true, addedServiceKeys, needsSync: () => false, withTrustedCatalogPricing: async (value) => value,
+        generateEstimate: (value) => { generated.push(generateEstimate(value)); return generated[generated.length - 1]; },
+      });
+      expect(out.recomputed).toBe(true);
+      return visits(line(generated.pop()));
+    };
+    expect(await reprice([])).toEqual(OLD_10000);
+    expect(await reprice(['mosquito'])).toEqual(NEW_10000);
+  });
+
   test('a new quote sent at the new price is stamped with it', async () => {
     const { buildEstimateSendSnapshot } = require('../routes/admin-estimates');
     const fresh = { engineInputs: input(10000), engineResult: generateEstimate(input(10000)) };

@@ -115,6 +115,9 @@ describe('a quote already made', () => {
       { result: { results: { oneTime: { items: [{ service: 'rodent_exclusion', ...row }] } } } },
       { result: { oneTime: { specItems: [{ serviceKey: 'exclusion_v2', ...row }] } } },
       { sendSnapshot: { pricingBundle: { oneTimeBreakdown: { items: [{ service: 'rodent_exclusion', label: 'Rodent Exclusion', amount: 375 }] } } } },
+      { inputs: { svcExclusion: true, exclStandardPoints: 3 } },
+      { result: { specItems: [{ name: 'Rodent Exclusion (3 points)', price: 375 }] } },
+      { result: { results: { oneTime: { specItems: [{ name: 'Rodent Exclusion', price: 375 }] } } } },
     ];
     for (const kept of [before, unstamped(before), oldest, ...older]) {
       expect(revised(kept, { legacySealSpotPrice: false })).toBe(375);

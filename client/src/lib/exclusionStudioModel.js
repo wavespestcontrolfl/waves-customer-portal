@@ -22,7 +22,11 @@ export const PIN_CATEGORIES = Object.freeze({
 });
 // Entry points on a spot repair charge the server's spot price when it sends one; every other pin keeps its own label.
 const SPOT_PRICE_LABELS = Object.freeze({ standard_point: (price) => `$${price}`, roof_high_point: (price) => `$${price}+` });
-export const pinPriceLabel = (category, spotPrice) => (spotPrice && SPOT_PRICE_LABELS[category.key]?.(spotPrice)) || category.priceLabel;
+export const pinPriceLabel = (category, spotPrice) => {
+  const label = SPOT_PRICE_LABELS[category.key];
+  if (label && spotPrice === false) return 'price not loaded';
+  return label && spotPrice ? label(spotPrice) : category.priceLabel;
+};
 const RUN_KIND_TO_FIELD = Object.freeze({ barrel_eave: 'barrelEaveFt', mesh_soft: 'meshSoftLF', mesh_hard: 'meshConcreteLF' });
 const PIN_CATEGORY_TO_FIELD = Object.freeze({ standard_point: 'standardWireMeshPoints', roof_high_point: 'advancedWireMeshPoints', standard_bird_box: 'standardBirdBoxes', tile_high_bird_box: 'tileHighBirdBoxes', custom_bird_box: 'customBirdBoxes' });
 
