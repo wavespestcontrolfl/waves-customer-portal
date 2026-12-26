@@ -2,60 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 
-const { priceGermanRoach, priceTopDressing, priceDethatching } = require('../services/pricing-engine/service-pricing');
+const { priceGermanRoach } = require('../services/pricing-engine/service-pricing');
 const { ONE_TIME } = require('../services/pricing-engine/constants');
 
 const clientEstimatorPath = path.resolve(__dirname, '../../client/src/lib/estimateEngine.js');
 const adminEstimateToolViewPath = path.resolve(__dirname, '../../client/src/pages/admin/EstimateToolViewV2.jsx');
-
-const TOP_DRESSING_LAWN_SQFT_CASES = [3000, 5000, 7500, 10000, 15000, 20000];
-const DETHATCHING_PARITY_CASES = [
-  { name: 'default/no cleanup', lawnSqFt: 4500, options: { cleanupLevel: 'none', access: 'easy', grassType: 'bermuda', thatchDepthInches: 0.75 } },
-  { name: 'light cleanup', lawnSqFt: 4500, options: { cleanupLevel: 'light', access: 'easy', grassType: 'bermuda', thatchDepthInches: 0.75 } },
-  { name: 'debris checkbox maps to light cleanup', lawnSqFt: 4500, options: { cleanupLevel: 'none', debrisRemovalIncluded: true, access: 'easy', grassType: 'bermuda', thatchDepthInches: 0.75 } },
-  { name: 'moderate cleanup', lawnSqFt: 4500, options: { cleanupLevel: 'moderate', access: 'easy', grassType: 'bermuda', thatchDepthInches: 0.75 } },
-  { name: 'heavy cleanup', lawnSqFt: 4500, options: { cleanupLevel: 'heavy', access: 'easy', grassType: 'zoysia', thatchDepthInches: 0.75 } },
-  { name: 'difficult access', lawnSqFt: 4500, options: { cleanupLevel: 'none', access: 'difficult', grassType: 'bermuda', thatchDepthInches: 0.75 } },
-  { name: 'St. Augustine manager metadata', lawnSqFt: 4500, options: { cleanupLevel: 'moderate', access: 'easy', grassType: 'st_augustine', thatchDepthInches: 0.8 } },
-];
-const TOP_DRESSING_EXPECTED = {
-  eighth: {
-    standalone: {
-      3000: 250,
-      5000: 250,
-      7500: 250,
-      10000: 250,
-      15000: 321,
-      20000: 413,
-    },
-    recurring: {
-      3000: 250,
-      5000: 250,
-      7500: 257,
-      10000: 328,
-      15000: 470,
-      20000: 612,
-    },
-  },
-  quarter: {
-    standalone: {
-      3000: 450,
-      5000: 450,
-      7500: 450,
-      10000: 455,
-      15000: 645,
-      20000: 836,
-    },
-    recurring: {
-      3000: 450,
-      5000: 450,
-      7500: 514,
-      10000: 660,
-      15000: 953,
-      20000: 1245,
-    },
-  },
-};
 
 // The client engine is ESM and imports @waves/lawn-cost-floor, so it can't be
 // eval'd raw. Bundle to CJS with esbuild (resolving the shared-module import);
@@ -79,64 +30,6 @@ function loadClientEstimator(source) {
    
   new Function('module', 'exports', 'require', out.outputFiles[0].text)(module, module.exports, require);
   return module.exports;
-}
-
-function buildClientTopDressingEstimate(calculateEstimate, { lawnSqFt, hasRecurringLawn }) {
-  const estimate = calculateEstimate({
-    homeSqFt: 2000,
-    stories: 1,
-    lotSqFt: Math.max(lawnSqFt, 10000),
-    propertyType: 'single_family',
-    measuredTurfSf: lawnSqFt,
-    svcTopdress: true,
-    svcLawn: hasRecurringLawn,
-    lawnFreq: 9,
-    grassType: 'st_augustine',
-    urgency: 'NONE',
-    isAfterHours: false,
-    isRecurringCustomer: false,
-  });
-  expect(estimate.error).toBeUndefined();
-  expect(estimate.results.tdTiers).toHaveLength(2);
-  return estimate;
-}
-
-function clientTopDressingPrice(calculateEstimate, { lawnSqFt, depth, hasRecurringLawn }) {
-  const estimate = buildClientTopDressingEstimate(calculateEstimate, { lawnSqFt, hasRecurringLawn });
-  const tierName = depth === 'eighth' ? '1/8" Depth' : '1/4" Depth';
-  const tier = estimate.results.tdTiers.find(t => t.name === tierName);
-  expect(tier).toBeDefined();
-  // Top dressing is quote-only (owner 2026-10-29): no tier carries a sendable
-  // price. The formula survives only as baseEstimatePrice, which keeps this
-  // parity check on the constants the server pricer still uses.
-  expect(tier.price).toBeNull();
-  expect(tier.quoteRequired).toBe(true);
-  if (depth === 'eighth') expect(estimate.results.td).toBeUndefined();
-  return tier.baseEstimatePrice;
-}
-
-function clientDethatchingLine(calculateEstimate, { lawnSqFt, options }) {
-  const estimate = calculateEstimate({
-    homeSqFt: 2000,
-    stories: 1,
-    lotSqFt: Math.max(lawnSqFt, 10000),
-    propertyType: 'single_family',
-    measuredTurfSf: lawnSqFt,
-    svcDethatch: true,
-    svcLawn: false,
-    grassType: options.grassType,
-    dethatchingCleanupLevel: options.cleanupLevel,
-    dethatchingAccess: options.access,
-    dethatchingDebrisRemovalIncluded: options.debrisRemovalIncluded ?? options.cleanupLevel !== 'none',
-    thatchDepthInches: options.thatchDepthInches,
-    urgency: 'NONE',
-    isAfterHours: false,
-    isRecurringCustomer: false,
-  });
-  expect(estimate.error).toBeUndefined();
-  const line = estimate.oneTime.items.find(item => item.service === 'dethatching');
-  expect(line).toBeDefined();
-  return line;
 }
 
 describe('deprecated client estimator pricing drift guards', () => {
@@ -666,25 +559,6 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(adminToolViewSource).toContain('item.service === "one_time_pest" || item.name === "OT Pest"');
   });
 
-  test('matches server Top Dressing pricing for supported depths (1.0x area on standalone and recurring)', () => {
-    for (const depth of ['eighth', 'quarter']) {
-      for (const lawnSqFt of TOP_DRESSING_LAWN_SQFT_CASES) {
-        const expectedFull = TOP_DRESSING_EXPECTED[depth].recurring[lawnSqFt];
-        const serverStandalone = priceTopDressing(lawnSqFt, depth, false);
-        const serverRecurring = priceTopDressing(lawnSqFt, depth, true);
-        const clientRecurringPrice = clientTopDressingPrice(calculateEstimate, {
-          lawnSqFt,
-          depth,
-          hasRecurringLawn: true,
-        });
-
-        expect(serverRecurring.price).toBe(expectedFull);
-        expect(serverStandalone.price).toBe(expectedFull);
-        expect(clientRecurringPrice).toBe(expectedFull);
-      }
-    }
-  });
-
   test('flea interior package mirrors the server on total living area (owner ruling 2026-11-26 "whole home")', () => {
     const { generateEstimate } = require('../services/pricing-engine');
     const clientFlea = (homeSqFt, stories) => {
@@ -711,46 +585,6 @@ describe('deprecated client estimator pricing drift guards', () => {
       expect(clientFlea(homeSqFt, stories)).toBe(clientFlea(homeSqFt, 1));
       expect(serverFlea(homeSqFt, stories)).toBe(serverFlea(homeSqFt, 1));
     }
-  });
-
-  test('keeps Top Dressing tier labels stable for the admin estimate UI', () => {
-    const estimate = buildClientTopDressingEstimate(calculateEstimate, {
-      lawnSqFt: 7500,
-      hasRecurringLawn: true,
-    });
-    expect(estimate.results.tdTiers.map(t => `${t.name} — ${t.detail}`)).toEqual([
-      '1/8" Depth — St. Augustine standard',
-      '1/4" Depth — Bermuda / leveling — 2x material',
-    ]);
-  });
-
-  test('matches server Dethatching pricing and review metadata for modifier scenarios', () => {
-    for (const testCase of DETHATCHING_PARITY_CASES) {
-      const server = priceDethatching(testCase.lawnSqFt, testCase.options);
-      const clientLine = clientDethatchingLine(calculateEstimate, testCase);
-
-      expect(clientLine.price).toBe(server.price);
-      expect(clientLine.cleanupLevel).toBe(server.cleanupLevel);
-      expect(clientLine.access).toBe(server.access);
-      expect(clientLine.timeMin).toBe(server.timeMin);
-      expect(clientLine.manualReviewReasons || []).toEqual(server.manualReviewReasons || []);
-      expect(!!clientLine.quoteRequired).toBe(!!server.quoteRequired);
-      expect(!!clientLine.requiresCustomQuote).toBe(!!server.requiresCustomQuote);
-      expect(!!clientLine.requiresManagerApproval).toBe(!!server.requiresManagerApproval);
-      if (server.requiresManagerApproval) {
-        expect(clientLine.managerApprovalReason).toBe('st_augustine_dethatching');
-      }
-    }
-  });
-
-  test('live admin estimator exposes dethatching hardening controls', () => {
-    expect(adminToolViewSource).toContain('dethatchingCleanupLevel');
-    // The live form invalidates the generated estimate on EVERY checkbox flip;
-    // an allowlist previously let pricing flags ship stale prices.
-    expect(adminToolViewSource).toContain('Every CheckboxV2 key is a pricing input or pricing gate');
-    expect(adminToolViewSource).not.toContain('DETHATCHING_ESTIMATE_RESET_FIELDS');
-    expect(adminToolViewSource).toContain('Base price does not include bagging or debris hauling.');
-    expect(adminToolViewSource).toContain('Manager approval required. Dethatching St. Augustine / Floratam can damage stolons.');
   });
 
   test('live admin preview counts rodent bait toward the tier ONLY through rodentBaitWaveguardFlags (codex #3591 r33 P1)', () => {

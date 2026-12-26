@@ -22,7 +22,7 @@ describe("units", () => {
     ["pest_base", ["base"]], ["pest_base", ["initial_roach", "german", 0, "price"]], ["pest_features", ["pool_cage"]], ["rodent_bait_brackets", ["brackets", 0, "per_visit"]],
     ["rodent_bundles", ["full_remediation", "floors", "heavy"]], ["onetime_mosquito", ["LARGE"]], ["termite_annual_plan", ["annual_step"]],
     ["onetime_bed_bug", ["heat", "roomRates", "oneRoom"]], ["onetime_bed_bug", ["heat", "inHouseEquipmentFee", "perExtraRoom"]], ["ts_material_rates", ["per_tree"]], ["lawn_pricing_v2", ["minimumPerVisitAfterDiscount"]],
-    ["lawn_pricing_v2", ["costPlusList", "materialPer1000SqftPerYear", "9"]], ["termite_install", ["misc_per_station"]], ["onetime_topdress", ["eighth_delivery_rate"]],
+    ["lawn_pricing_v2", ["costPlusList", "materialPer1000SqftPerYear", "9"]], ["termite_install", ["misc_per_station"]],
   ])("%s %j is money", (key, path) => expect(unitOf(key, path)).toBe("money"));
   it.each([
     ["rodent_bait_brackets", ["extension", "stations_per_step"]], ["onetime_bed_bug", ["heat", "protocol", "requiredMinimumTempF"]], ["onetime_trenching", ["baseline_trench_depth_ft"]],

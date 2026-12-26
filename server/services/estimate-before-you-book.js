@@ -221,8 +221,6 @@ const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
   ['lawn_care', 'lawn'],
   ['one_time_lawn', 'lawn'],
   ['plugging', 'lawn'],
-  ['dethatching', 'lawn'],
-  ['top_dressing', 'lawn'],
   ['area_addon_fire_ant_yard', 'lawn'],
   ['area_addon_lawn_insect_spot', 'lawn'],
   ['area_addon_lawn_insect_preventive', 'lawn'],

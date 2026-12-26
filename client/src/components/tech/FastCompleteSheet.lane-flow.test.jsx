@@ -511,30 +511,30 @@ describe('a saved trace the report never shows (codex local r5 on #5629)', () =>
 });
 
 describe('a record the completion takes only beside the work (review of record on #5629)', () => {
-  const lawnVisit = { ...VISIT, serviceType: 'Lawn Dethatching', serviceKey: 'dethatching' };
-  const dethatchRead = (work) => ({
-    available: true, status: 'read', lane: 'dethatching', unclearGroups: [],
+  const lawnVisit = { ...VISIT, serviceType: 'Lawn Plugging', serviceKey: 'plugging' };
+  const pluggingRead = (work) => ({
+    available: true, status: 'read', lane: 'plugging', unclearGroups: [],
     areas: [{ area: 'Front lawn', quote: 'the front lawn' }],
-    findings: [{ group: 'dethatching_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
+    findings: [{ group: 'plugging_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
     actions: work,
   });
-  const open = (request) => openSheet(request, { ...SERVICE, serviceType: 'Lawn Dethatching', laneKey: 'dethatching' });
+  const open = (request) => openSheet(request, { ...SERVICE, serviceType: 'Lawn Plugging', laneKey: 'plugging' });
 
   test('work the note says was done finishes the visit with no product, and goes to the report and the record', async () => {
     const request = makeRequest({
-      visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([{ action: 'Double-pass dethatching completed', quote: 'two passes' }]),
+      visit: lawnVisit, lane: 'plugging', laneFacts: pluggingRead([{ action: 'Sod plugs installed at quoted spacing', quote: 'plugs went in' }]),
     });
     await open(request);
-    await generate('Two passes on the front lawn, did the whole quoted area.');
-    expect(await screen.findByText('Double-pass dethatching completed')).toBeTruthy();
+    await generate('Plugs went in on the front lawn, did the whole quoted area.');
+    expect(await screen.findByText('Sod plugs installed at quoted spacing')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [sent] = request.bodies('/complete');
     expect(sent).toMatchObject({
       products: [], areasServiced: ['Front lawn'], structuredObservations: ['Full quoted area completed'],
-      protocolActionsCompleted: ['Double-pass dethatching completed'],
+      protocolActionsCompleted: ['Sod plugs installed at quoted spacing'],
     });
-    expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual(['Double-pass dethatching completed']);
+    expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual(['Sod plugs installed at quoted spacing']);
     // The server takes the declaration only on the services that can owe an application log and use no pesticide.
     expect(sent).not.toHaveProperty('noPesticideApplied');
   });
@@ -558,7 +558,7 @@ describe('a record the completion takes only beside the work (review of record o
   });
 
   test('with no work heard and no product, Complete waits for the pick, which the sheet offers', async () => {
-    const request = makeRequest({ visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([]) });
+    const request = makeRequest({ visit: lawnVisit, lane: 'plugging', laneFacts: pluggingRead([]) });
     await open(request);
     await generate('Front lawn, did the whole quoted area.');
     expect(await screen.findByText('Pick the work you did (Change beside Work done), or add the product you applied.')).toBeTruthy();
@@ -566,7 +566,7 @@ describe('a record the completion takes only beside the work (review of record o
     fireEvent.click(screen.getByRole('button', { name: 'Change Work done' }));
     const work = screen.getByRole('group', { name: 'Work done' });
     expect(within(work).queryByRole('button', { name: 'Inspection only' })).toBeNull();
-    fireEvent.click(within(work).getByRole('button', { name: 'Single-pass dethatching completed' }));
+    fireEvent.click(within(work).getByRole('button', { name: 'Sod plugs installed at quoted spacing' }));
     await waitFor(() => expect(screen.queryByText(/^Pick the work you did/)).toBeNull());
   });
 });
@@ -750,13 +750,13 @@ describe('the record\'s rules', () => {
   });
 
   test('the work hold: nothing recorded, a treatment with no product, a finding with no work, and a pair the completion refuses', () => {
-    const lawn = SERVICE_COMPLETION_PRESETS.dethatching;
+    const lawn = SERVICE_COMPLETION_PRESETS.plugging;
     const record = (values, actions = []) => ({ ...EMPTY_LANE_RECORD, values, actions });
-    const done = 'Single-pass dethatching completed';
+    const done = 'Sod plugs installed at quoted spacing';
     expect(laneWorkHold(lawn, record({}), 0)).toMatch(/^Pick the work you did/);
     expect(laneWorkHold(lawn, record({}, [done]), 0)).toBe('');
-    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Full quoted area completed' }), 1)).toMatch(/^Pick the work you did/);
-    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Inspection only' }, [done]), 0)).toMatch(/cannot be paired/);
+    expect(laneWorkHold(lawn, record({ plugging_scope: 'Full quoted area completed' }), 1)).toMatch(/^Pick the work you did/);
+    expect(laneWorkHold(lawn, record({ plugging_scope: 'Inspection only' }, [done]), 0)).toMatch(/cannot be paired/);
     expect(laneWorkHold(bedBug, record({}, ['Residual application']), 0)).toBe('Add the product you applied for “Residual application”.');
     expect(laneWorkHold(bedBug, record({}, ['Heat treatment']), 0)).toBe('');
     expect(laneWorkHold(bedBug, record({}), 1)).toBe('');

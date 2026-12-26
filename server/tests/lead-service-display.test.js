@@ -66,8 +66,6 @@ describe('leadServiceDisplay', () => {
     ['One-Time Termite Inspection', 'Termite Inspection Service'],
     ['Lawn Pest Control', 'One-Time Lawn Pest Control Service'], // quote wizard
     ['Rodent Sanitation', 'Rodent Sanitation Service'], // quote wizard
-    ['Dethatching', 'Lawn Dethatching Service'],
-    ['Top Dressing', 'Lawn Top Dressing Service'],
     ['One-Time Wasp & Hornet Control', 'Bee / Wasp Nest Removal Service'],
     ['One-Time Pest Control + Termite Inspection', 'One-Time Pest Control Service + Termite Inspection Service'],
     ['Waves Assessment + One-Time Pest Control', 'One-Time Pest Control Service'],

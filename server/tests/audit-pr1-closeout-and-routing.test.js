@@ -32,9 +32,7 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
       { key: 'rodent_trapping', cat: 'rodent', name: 'Rodent Trapping Service', appLog: false, notice: false, photos: 2, noPest: false },
       { key: 'rodent_exclusion_only', cat: 'rodent', name: 'Rodent Exclusion Service', appLog: false, notice: false, photos: 2, noPest: false },
       // Mechanical zero-chemical lawn services MUST NOT require pesticide logs
-      { key: 'dethatching', cat: 'lawn_care', name: 'Lawn Dethatching Service', appLog: false, notice: false, photos: 0, noPest: false },
       { key: 'plugging', cat: 'lawn_care', name: 'Lawn Plugging Service', appLog: false, notice: false, photos: 0, noPest: false },
-      { key: 'top_dressing', cat: 'lawn_care', name: 'Lawn Top Dressing Service', appLog: false, notice: false, photos: 0, noPest: false },
       // Tick control applies EPA pesticides when unparked
       { key: 'tick_control', cat: 'specialty', name: 'Tick Control Service', appLog: true, notice: true, photos: 0, noPest: false },
       // Wildlife refer-out applies zero pesticides
@@ -59,14 +57,12 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
 
     test('EXPLICIT_KEY_APPLICATION_LOG covers every audited override key', () => {
       expect(Object.keys(EXPLICIT_KEY_APPLICATION_LOG).sort()).toEqual([
-        'dethatching',
         'plugging',
         'rodent_bait_quarterly',
         'rodent_bait_setup',
         'rodent_general_one_time',
         'rodent_guarantee',
         'tick_control',
-        'top_dressing',
         'wildlife_trapping',
       ]);
       expect(isNoPesticideCloseoutEligible({ serviceType: 'Rodent Bait Station Check' })).toBe(true);

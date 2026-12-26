@@ -428,8 +428,8 @@ recurring pest, plus:
 
 ### Lawn (`lawn`)
 Catalog: `lawn_care_6week`, `lawn_care_monthly`, `lawn_care_quarterly`,
-`lawn_care_recurring`, and the basic-form one-time add-ons `dethatching`,
-`plugging` and `top_dressing`. Uses the basic form facts, product facts and
+`lawn_care_recurring`, and the basic-form one-time add-on
+`plugging`. Uses the basic form facts, product facts and
 photos, plus:
 
 | fact | capture | storage | report section | when missing |

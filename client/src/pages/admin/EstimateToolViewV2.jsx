@@ -116,8 +116,7 @@ import { leadServiceAddress } from "../../utils/format-address";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-// The grass list the screen offers (the Dethatching select adds "Unknown -
-// review"; a grass-bound area add-on row takes this list as it stands).
+// The grass list the screen offers.
 const GRASS_CHOICES = [
   { value: "st_augustine", label: "St. Augustine / Floratam" },
   { value: "bermuda", label: "Bermuda" },
@@ -1045,7 +1044,7 @@ const PROPERTY_FORM_FIELDS = [
   "trenchingConcretePct", "trenchingEstimateFromFootprint", "trenchingLabelConfirmed",
   "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
   "preslabSqft", "preslabLabelConfirmed", "plugArea",
-  "topDressArea", "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
+  "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
   "fireAntAreaSqFt", "tickAreaSqFt",
   // Area add-on tiers follow the property's measurements, so they clear with it,
   // and so does the one visit choice for the group.
@@ -2764,21 +2763,10 @@ function EstimateToolViewV2({
     pestFreq: "4",
     plugArea: "",
     plugSpacing: "12",
-    topDressArea: "",
     // Area add-on treatments (GATE_AREA_ADDONS): key -> { areaSqFt, larger, grassType? },
     // and the ONE visit for the whole group ("standalone" | "sameTripAddOn").
     areaAddOns: {},
     areaAddOnVisit: "standalone",
-    dethatchingCleanupLevel: "none",
-    dethatchingDebrisRemovalIncluded: false,
-    dethatchingAccess: "easy",
-    dethatchingManagerApproved: false,
-    dethatchingManagerApprovalReason: "",
-    thatchProbe1Inches: "",
-    thatchProbe2Inches: "",
-    thatchProbe3Inches: "",
-    thatchDepthInches: "",
-    thatchMeasurementSource: "manual",
     manualDiscountPreset: "",
     manualDiscountType: "NONE",
     manualDiscountValue: "",
@@ -2878,8 +2866,6 @@ function EstimateToolViewV2({
     svcOnetimeLawn: false,
     svcOnetimeMosquito: false,
     svcPlugging: false,
-    svcTopdress: false,
-    svcDethatch: false,
     svcTrenching: false,
     svcBoracare: false,
     svcPreslab: false,
@@ -3093,8 +3079,6 @@ function EstimateToolViewV2({
       "svcOnetimeLawn",
       "svcOnetimeMosquito",
       "svcPlugging",
-      "svcTopdress",
-      "svcDethatch",
       "svcTrenching",
       "svcBoracare",
       "svcPreslab",
@@ -3741,7 +3725,7 @@ function EstimateToolViewV2({
     });
     // Every CheckboxV2 key is a pricing input or pricing gate (service
     // selections, palm/trenching/pre-slab flags, rodent surcharges, rg
-    // eligibility, dethatching approvals…), so any flip invalidates a
+    // eligibility…), so any flip invalidates a
     // generated estimate. An allowlist here previously let flags like
     // rodentTrappingEmergency slip through: the preview kept the pre-flip
     // price, Save persisted the pre-flip engineRequest, and the server's
@@ -5343,8 +5327,6 @@ function EstimateToolViewV2({
       if (form.svcOnetimeLawn) selectedServices.push("OT_LAWN");
       if (form.svcOnetimeMosquito) selectedServices.push("OT_MOSQUITO");
       if (form.svcPlugging) selectedServices.push("PLUGGING");
-      if (form.svcTopdress) selectedServices.push("TOPDRESS");
-      if (form.svcDethatch) selectedServices.push("DETHATCH");
       if (form.svcTrenching) selectedServices.push("TRENCHING");
       if (form.svcBoracare) selectedServices.push("BORACARE");
       if (form.svcPreslab) selectedServices.push("PRESLAB");
@@ -5595,22 +5577,11 @@ function EstimateToolViewV2({
         recurringCustomer: form.isRecurringCustomer === "YES",
         plugArea: parseInt(form.plugArea, 10) || 0,
         plugSpacing: parseInt(form.plugSpacing, 10) || 12,
-        topDressArea: Math.max(0, Math.round(Number(form.topDressArea) || 0)),
         // Area add-ons: omitted when nothing is selected. A selection is always
         // forwarded, like the Bermuda option, so a gate turned off mid-session
         // is refused loudly by the server rather than dropped here.
         ...areaAddOnOption(form.areaAddOns, areaAddOnCatalog, form.areaAddOnVisit),
         ...mistingOption(form, mistingAvailability),
-        dethatchingCleanupLevel: form.dethatchingCleanupLevel || "none",
-        dethatchingDebrisRemovalIncluded: !!form.dethatchingDebrisRemovalIncluded,
-        dethatchingAccess: form.dethatchingAccess || "easy",
-        dethatchingManagerApproved: !!form.dethatchingManagerApproved,
-        dethatchingManagerApprovalReason: form.dethatchingManagerApprovalReason || "",
-        thatchProbe1Inches: form.thatchProbe1Inches,
-        thatchProbe2Inches: form.thatchProbe2Inches,
-        thatchProbe3Inches: form.thatchProbe3Inches,
-        thatchDepthInches: form.thatchDepthInches,
-        thatchMeasurementSource: form.thatchMeasurementSource || "manual",
         termiteBaitSystem: form.termiteBaitSystem || "trelona",
         termiteMonitoringTier: form.termiteMonitoringTier || "basic",
         ...buildTermiteGenerateOptions(form, termiteRentalAvailable),
@@ -5852,9 +5823,7 @@ function EstimateToolViewV2({
       const hasPricedTurfService =
         !profile.isCommercial &&
         (calcForm.svcLawn ||
-          calcForm.svcOnetimeLawn ||
-          (calcForm.svcTopdress && !(parseInt(calcForm.topDressArea, 10) > 0)) ||
-          calcForm.svcDethatch);
+          calcForm.svcOnetimeLawn);
       if (
         hasPricedTurfService &&
         profile.lotSqFt <= 0 &&
@@ -6409,16 +6378,11 @@ function EstimateToolViewV2({
   // A grass the rep chose on this screen (the form records every field the rep
   // edits); the untouched default grass never starts an add-on row.
   const pickedGrassForAddOns = pickedGrass(form, GRASS_CHOICES);
-  const isDethatchingStAugustine = String(form.grassType || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-    .includes("staugustine");
   const turfSliderMax = Math.max(
     20000,
     Math.ceil(Math.max(lotSqFtForTurf, aiTurfSqFt || 0, confirmedTurfSqFt || 0, lotEstimateTurfSqFt || 0, 5000) / 1000) * 1000,
   );
   const plugAreaSqFt = parseNonNegativeInteger(form.plugArea);
-  const topDressAreaSqFt = parseNonNegativeInteger(form.topDressArea);
   const fleaExteriorAreaSqFt = parseNonNegativeInteger(form.fleaExteriorAreaSqFt) ?? 0;
   const fleaExteriorAreaSource = form.fleaExteriorAreaSource || "UNKNOWN";
   const fleaExteriorMaxSqFt =
@@ -6439,11 +6403,8 @@ function EstimateToolViewV2({
   const plugAreaWarning = form.svcPlugging && !(plugAreaSqFt > 0)
     ? "Required: plugging is priced from this area only, never the whole lawn."
     : null;
-  const topDressUsesTurfFallback = !!form.svcTopdress && !(topDressAreaSqFt > 0);
   const hasTurfPricedSelection =
-    (!commercialDetected && (!!form.svcLawn || !!form.svcOnetimeLawn)) ||
-    topDressUsesTurfFallback ||
-    !!form.svcDethatch;
+    (!commercialDetected && (!!form.svcLawn || !!form.svcOnetimeLawn));
   const needsTurfConfirmation =
     hasTurfPricedSelection &&
     confirmedTurfSqFt === null &&
@@ -8288,14 +8249,6 @@ function EstimateToolViewV2({
                   <LawnTreatmentPicker commercial={commercialDetected} value={form.otLawnType} serviceInterest={form.leadServiceInterest} onPick={(value) => set("otLawnType", value)} />
                 </div>
               )}
-              <details
-                className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/60 px-3 py-2"
-                open={form.svcPlugging || form.svcTopdress || form.svcDethatch ? true : undefined}
-              >
-                <summary className="cursor-pointer text-14 font-medium text-zinc-700 select-none">
-                  Lawn Renovation (Plugging, Top Dressing, Dethatching)
-                </summary>
-                <div className="mt-2">
               <CheckboxV2 k="svcPlugging" label="Lawn Plugging Service" />
               {form.svcPlugging && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8319,120 +8272,6 @@ function EstimateToolViewV2({
                   </div>{" "}
                 </div>
               )}
-              <CheckboxV2 k="svcTopdress" label="Lawn Top Dressing Service" />{" "}
-              {form.svcTopdress && (
-                <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                  {" "}
-                  <Field label="Area (sq ft)" id="estimate-topDressArea" className="mb-4">
-                    <InputV2
-                      k="topDressArea"
-                      type="number"
-                      placeholder="Blank = est. lawn"
-                    />
-                  </Field>{" "}
-                  <div className="mt-1 text-14 text-zinc-500">
-                    Optional — enter sq ft for just the front or back yard.
-                    Leave blank to auto-estimate from the property's lawn area.
-                  </div>{" "}
-                </div>
-              )}
-              <CheckboxV2
-                k="svcDethatch"
-                label={
-                  isDethatchingStAugustine
-                    ? "Dethatching - manager approval required for St. Augustine / Floratam"
-                    : "Dethatching"
-                }
-              />{" "}
-              {form.svcDethatch && (
-                <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Lawn Sq Ft Used" className="mb-4">
-                      <Input
-                        type="text"
-                        readOnly
-                        value={`${Math.round(effectiveTurfSqFt || 0).toLocaleString()} sf`}
-
-                      />
-                    </Field>
-                    <Field label="Grass Type / Track" id="estimate-grassType" className="mb-4">
-                      <SelectV2
-                        k="grassType"
-                        options={[...GRASS_CHOICES, { value: "unknown", label: "Unknown - review" }]}
-                      />
-                    </Field>
-                    <Field label="Cleanup Level" id="estimate-dethatchingCleanupLevel" className="mb-4">
-                      <SelectV2
-                        k="dethatchingCleanupLevel"
-                        options={[
-                          { value: "none", label: "No debris removal" },
-                          { value: "light", label: "Light cleanup" },
-                          { value: "moderate", label: "Moderate cleanup" },
-                          { value: "heavy", label: "Heavy cleanup / bagging" },
-                        ]}
-                      />
-                    </Field>
-                    <Field label="Access" id="estimate-dethatchingAccess" className="mb-4">
-                      <SelectV2
-                        k="dethatchingAccess"
-                        options={[
-                          { value: "easy", label: "Easy" },
-                          { value: "moderate", label: "Moderate" },
-                          { value: "difficult", label: "Difficult - review" },
-                        ]}
-                      />
-                    </Field>
-                  </div>
-                  <CheckboxV2 k="dethatchingDebrisRemovalIncluded" label="Debris removal included" />
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Field label="Thatch Probe #1" id="estimate-thatchProbe1Inches" className="mb-4">
-                      <InputV2 k="thatchProbe1Inches" type="number" min="0" placeholder="inches" />
-                    </Field>
-                    <Field label="Thatch Probe #2" id="estimate-thatchProbe2Inches" className="mb-4">
-                      <InputV2 k="thatchProbe2Inches" type="number" min="0" placeholder="inches" />
-                    </Field>
-                    <Field label="Thatch Probe #3" id="estimate-thatchProbe3Inches" className="mb-4">
-                      <InputV2 k="thatchProbe3Inches" type="number" min="0" placeholder="inches" />
-                    </Field>
-                  </div>
-                  {form.dethatchingCleanupLevel === "none" && !form.dethatchingDebrisRemovalIncluded && (
-                    <div className="mt-2 px-3 py-2 bg-white border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
-                      Base price does not include bagging or debris hauling.
-                    </div>
-                  )}
-                  {(form.dethatchingCleanupLevel === "moderate" || form.dethatchingCleanupLevel === "heavy" || form.dethatchingDebrisRemovalIncluded) && (
-                    <div className="mt-2 px-3 py-2 bg-white border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
-                      Cleanup/debris removal included.
-                    </div>
-                  )}
-                  {isDethatchingStAugustine && (
-                    <div className="mt-3 px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
-                      Manager approval required. Dethatching St. Augustine / Floratam can damage stolons.
-                    </div>
-                  )}
-                  <OfficeOnly hide={isWalkupScope}>{isDethatchingStAugustine && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-                      <Field label="Manager Approval Reason" id="estimate-dethatchingManagerApprovalReason" className="mb-4">
-                        <SelectV2
-                          k="dethatchingManagerApprovalReason"
-                          options={[
-                            { value: "", label: "Select reason" },
-                            { value: "verified_thatch_probe", label: "Verified thatch probe" },
-                            { value: "customer_requested_after_warning", label: "Customer requested after warning" },
-                            { value: "bermuda_or_zoysia_confirmed", label: "Bermuda/Zoysia confirmed" },
-                            { value: "manager_override", label: "Manager override" },
-                          ]}
-                        />
-                      </Field>
-                      <div className="pt-7">
-                        <CheckboxV2 k="dethatchingManagerApproved" label="Manager approval confirmed" />
-                      </div>
-                    </div>
-                  )}</OfficeOnly>
-                </div>
-              )}
-                </div>
-              </details>
               <AreaAddOnsGroup
                 catalog={areaAddOnCatalog}
                 value={form.areaAddOns}
@@ -10298,29 +10137,6 @@ function EstimateToolViewV2({
                         {" "}
                         <GroupHeader>One-Time Services</GroupHeader>
                         {E.oneTime.items.map((item, i) => {
-                          if (item.name === "Top Dressing" && R.tdTiers) {
-                            return (
-                              <div key={i} className="mb-6">
-                                {" "}
-                                <SectionTitle>
-                                  Top Dressing
-                                  {E.isRecurringCustomer && (
-                                    <DiscBadge>-15%</DiscBadge>
-                                  )}
-                                </SectionTitle>{" "}
-                                <TierGridV2>
-                                  {R.tdTiers.map((t, j) => (
-                                    <TierRowV2
-                                      key={j}
-                                      name={t.name}
-                                      detail={t.detail}
-                                      price={t.quoteRequired ? "Quote Required" : fmtInt(t.price)}
-                                    />
-                                  ))}
-                                </TierGridV2>{" "}
-                              </div>
-                            );
-                          }
                           if (item.name === "Trenching" && R.trench) {
                             return (
                               <div key={i} className="mb-6">
