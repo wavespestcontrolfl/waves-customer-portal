@@ -8,8 +8,9 @@ import { attachedVisitInvoice } from './visitInvoice';
 
 // "No treatment needed" on the visit details sheet (owner 2026-12-20): the
 // tech arrived, the problem was gone and the customer did not want a
-// treatment. The tech writes (or dictates) the customer's text; there is no
-// default wording. Confirm then runs three existing requests in order:
+// treatment. The tech may write (or dictate) a text to the customer; there is
+// no default wording, and an empty box texts nobody (owner 2026-12-26).
+// Confirm then runs up to three existing requests in order:
 //
 //   1. with the review box ticked, the composer's review link for this
 //      customer (POST /admin/communications/customer-link), which opens the
@@ -18,8 +19,10 @@ import { attachedVisitInvoice } from './visitInvoice';
 //      products, no invoice, no automatic completion text and no automatic
 //      review ask. `noTreatmentNeeded` tells the server no findings form comes
 //      with it. The tech's words are saved as the visit note;
-//   3. the tech's text, with the review line under it (POST
-//      /admin/communications/sms, the staff composer's send).
+//   3. only when the tech wrote one: the text, with the review line under it
+//      (POST /admin/communications/sms, the staff composer's send).
+//
+// The review link goes under the tech's words, so its box needs words first.
 //
 // The closeout mints no invoice, so the choice is not offered on a visit that
 // already carries an invoice or a prepayment.
@@ -39,7 +42,7 @@ function carriesMoney(service) {
 }
 
 // An open visit closed one service at a time by this route: not a project-backed completion (its own
-// closeout) and not a grouped visit (closed as a group). The step ends in a text, so it needs a number to text.
+// closeout) and not a grouped visit (closed as a group). The step offers a text, so it needs a number to text.
 function offeredFor(service, visit) {
   return visit.canCompleteService && !!service.customerPhone && !visit.projectBackedCompletion && !visit.isStoredVisitGroup && !carriesMoney(service);
 }
@@ -96,6 +99,7 @@ async function runAttempt(service, attempt) {
     await closeVisit(service, attempt);
     attempt.closed = true;
   }
+  if (!attempt.text) return;
   try {
     await textCustomer(service, attempt);
   } catch (err) {
@@ -114,7 +118,7 @@ async function runAttempt(service, attempt) {
  *                                      login; the review link route is admin-only)
  * @param {Function} props.beforeOpen   runs the open step once the sheet's unsaved appointment note is saved
  * @param {Function} props.onActiveChange told whether the confirm step is open, so the sheet stays mounted under it
- * @param {Function} [props.onCompleted] called with `service` once the visit is closed and the text is sent
+ * @param {Function} [props.onCompleted] called with `service` once the visit is closed and any text is sent
  */
 export default function NoTreatmentOption({ service, visit, beforeOpen, onActiveChange, onCompleted }) {
   const [open, setOpen] = useState(false);
@@ -124,6 +128,7 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
   const [error, setError] = useState('');
   const attempt = useRef(null);
   const locked = busy || !!attempt.current;
+  const wantsReviewLink = addReviewLink && !!text.trim();
   // Words still being transcribed have not reached the box: completing now would send the text without them.
   const dictationPending = useDictationPending();
   // Reported only once the step has been opened, so the sheet's other flows keep their own say until then.
@@ -138,7 +143,7 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
   const confirm = async () => {
     setBusy(true);
     setError('');
-    attempt.current ||= { key: newAttemptKey(service.id), text: text.trim(), wantsReviewLink: addReviewLink };
+    attempt.current ||= { key: newAttemptKey(service.id), text: text.trim(), wantsReviewLink };
     try {
       await runAttempt(service, attempt.current);
       setOpen(false);
@@ -176,7 +181,7 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
         <DialogHeader><DialogTitle>No treatment needed</DialogTitle></DialogHeader>
         <DialogBody>
           <div className="relative">
-            <Field label="Text to customer">
+            <Field label="Text to customer (optional)">
               <Textarea data-own-mic="true" rows={4} value={text} disabled={locked} maxLength={MAX_TEXT_CHARS} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
             </Field>
             <span className="absolute bottom-3 right-3">
@@ -191,12 +196,12 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
           </div>
           {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
           {visit.adminActions && (
-            <div className="mt-4"><Checkbox id="no-treatment-review" checked={addReviewLink} disabled={locked} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" /></div>
+            <div className="mt-4"><Checkbox id="no-treatment-review" checked={wantsReviewLink} disabled={locked || !text.trim()} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" /></div>
           )}
         </DialogBody>
         <DialogFooter className="grid grid-cols-2">
           <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
-          <Button type="button" disabled={busy || dictationPending || !text.trim() || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
+          <Button type="button" disabled={busy || dictationPending || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
         </DialogFooter>
       </Dialog>
     </>

@@ -408,7 +408,7 @@ describe('mobile access to appointment availability', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' }}
       onBillingChanged={onDone} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
-    if (words) fireEvent.change(screen.getByLabelText('Text to customer'), { target: { value: words } });
+    if (words) fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: words } });
   };
 
   it('closes the visit with no automatic text, then texts the customer exactly what the tech wrote', async () => {
@@ -419,10 +419,9 @@ describe('mobile access to appointment availability', () => {
       openNoTreatment(null, onDone);
       // Nothing is sent by opening the step, and there is no default wording to send.
       // The box stops short of the 1,600-character text limit, leaving room for the review line.
-      expect(screen.getByLabelText('Text to customer').maxLength).toBe(1400);
-      expect(screen.getByLabelText('Text to customer').value).toBe('');
-      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
-      fireEvent.change(screen.getByLabelText('Text to customer'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
+      expect(screen.getByLabelText('Text to customer (optional)').maxLength).toBe(1400);
+      expect(screen.getByLabelText('Text to customer (optional)').value).toBe('');
+      fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
       const [closeout] = sentTo(fetchMock, '/admin/dispatch/55/complete');
@@ -435,6 +434,47 @@ describe('mobile access to appointment availability', () => {
         { to: '(941) 555-0144', customerId: 9, body: 'Fleas are gone, so no treatment today.' },
       ]);
       expect(sentTo(fetchMock, '/customer-link')).toHaveLength(0);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([['is left empty', null], ['holds only spaces', '   ']])('closes the visit and texts nobody when the box %s', async (_label, words) => {
+    const fetchMock = noTreatmentFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    try {
+      openNoTreatment(words, onDone);
+      // The review link goes under the tech's words: with none, it cannot be asked for.
+      expect(screen.getByLabelText('Add review link').disabled).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/admin/dispatch/55/complete').map((s) => s.body)).toEqual([{
+        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: '',
+        products: [], areasServiced: [], sendCompletionSms: false, requestReview: false,
+      }]);
+      expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
+      expect(sentTo(fetchMock, '/customer-link')).toHaveLength(0);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('drops a ticked review link when the words are erased, and texts nobody', async () => {
+    const fetchMock = noTreatmentFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    try {
+      openNoTreatment('Fleas are gone.', onDone);
+      fireEvent.click(screen.getByLabelText('Add review link'));
+      fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: '' } });
+      expect(screen.getByLabelText('Add review link').checked).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/customer-link')).toHaveLength(0);
+      expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
     } finally {
       cleanup();
       vi.unstubAllGlobals();
@@ -522,7 +562,7 @@ describe('mobile access to appointment availability', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('The visit is complete, but the text was not sent: The text could not be sent.');
       expect(onDone).not.toHaveBeenCalled();
       // The words are locked so the retry cannot send something else.
-      expect(screen.getByLabelText('Text to customer').disabled).toBe(true);
+      expect(screen.getByLabelText('Text to customer (optional)').disabled).toBe(true);
       textFails = false;
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -577,12 +617,12 @@ describe('mobile access to appointment availability', () => {
       const visit = { ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' };
       render(<MobileAppointmentDetailSheet service={visit} adminActions={false} onClose={vi.fn()} />);
       fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
-      expect(screen.getByLabelText('Text to customer')).toBeTruthy();
+      expect(screen.getByLabelText('Text to customer (optional)')).toBeTruthy();
       expect(screen.queryByLabelText('Add review link')).toBeNull();
       cleanup();
       render(<MobileAppointmentDetailSheet service={visit} isStoredVisitGroup onClose={vi.fn()} />);
       expect(screen.queryByRole('button', { name: 'No treatment needed' })).toBeNull();
-      // The step ends in a text: with no number to text, it is not offered.
+      // The step offers a text: with no number to text, it is not offered.
       cleanup();
       render(<MobileAppointmentDetailSheet service={{ ...visit, customerPhone: '' }} onClose={vi.fn()} />);
       expect(screen.queryByRole('button', { name: 'No treatment needed' })).toBeNull();
