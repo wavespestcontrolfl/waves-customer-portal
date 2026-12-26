@@ -107,6 +107,12 @@ maybeDescribe('one alert (live Postgres)', () => {
     expect((await leads.leadsWithOwnAlert(db, NOW)).has(lead)).toBe(false);
   });
 
+  test('the last reminder day counts Eastern calendar days across a clock change', () => {
+    const day = (at) => promises.lastReminderDay({ metadata: {}, created_at: new Date(at) });
+    expect(day('2026-03-06T23:30:00-05:00')).toBe('2026-03-09');
+    expect(day('2026-10-30T00:30:00-04:00')).toBe('2026-11-02');
+  });
+
   test('a promised quote with its own open alert is pushed again there once a day, and marked unread', async () => {
     const sid = `CA${randomUUID().replace(/-/g, '')}`;
     const [call] = await db('call_log').insert({ twilio_call_sid: sid, direction: 'inbound', status: 'completed', from_phone: '+15555550101', to_phone: '+15555550102' }).returning('id');

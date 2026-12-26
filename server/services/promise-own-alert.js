@@ -10,7 +10,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { isNightQuiet } = require('./bell-banners');
 const { hiddenFromSomeoneColumn } = require('./alert-choice-scope');
 
@@ -19,7 +19,6 @@ const LABEL = 'promise-own-alert';
 const PREFIX = 'Reminder: this promise is still owed.';
 const LAST_PREFIX = 'Last reminder: this promise is still owed.';
 const REMIND_DAYS = 3;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const PUSH_LIVE_MS = 2 * 60 * 60 * 1000;
 
 const parse = (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
@@ -27,7 +26,7 @@ const parse = (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
 /** The last Eastern day an alert is pushed again, counted from its latest ring. */
 function lastReminderDay(row) {
   const rung = Date.parse(row.metadata.rungAt || '') || new Date(row.created_at).getTime();
-  return etDateString(new Date(rung + REMIND_DAYS * DAY_MS));
+  return etDateString(addETDays(new Date(rung), REMIND_DAYS));
 }
 
 function openAlerts(conn, sids, ids) {
@@ -100,4 +99,4 @@ async function withoutOwnAlerts(promises, { now = new Date() } = {}) {
   return promises.filter((p) => !own.has(String(p.id)));
 }
 
-module.exports = { withoutOwnAlerts, ownAlertsFor, remindOwnAlerts, STAMP };
+module.exports = { lastReminderDay, withoutOwnAlerts, ownAlertsFor, remindOwnAlerts, STAMP };
