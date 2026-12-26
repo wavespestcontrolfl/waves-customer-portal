@@ -213,16 +213,17 @@ function columnsOf(spec, cols) {
  * The slides of one chart. `spec` is { chartType, title, x, y, yFormat }; `rows` and `fields` are what its query returned
  * just now, and `more` says there were rows it did not send.
  */
-export function chartSlides({ spec, rows, fields, more = false }, today = etDateString()) {
-  const { chartType, title, yFormat: format = "number" } = spec || {};
+export function chartSlides({ spec: given, rows, fields, more = false }, today = etDateString()) {
+  const spec = given || {};
+  const { chartType, title, yFormat: format = "number" } = spec;
   if (!rows?.length) return [{ name: String(title || NOTHING), say: NOTHING }];
   const cols = fields?.length ? fields : Object.keys(rows[0]);
-  const { x, y } = columnsOf(spec || {}, cols);
+  const { x, y } = columnsOf(spec, cols);
   const name = chartName(title, y[0]);
   if (chartType === "table") return [tableSlide(rows, cols, y, { name, format, more })];
   if (!rows.some((r) => y.some((key) => known(num(r[key]))))) return [{ name, say: NOTHING }];
   if (chartType === "kpi" || cols.length === 1) return [{ name, say: `${name}: ${amountText(rows[0][y[0]], format)}` }];
-  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { spec: spec || {}, format, more, today });
+  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { spec, format, more, today });
 }
 
 // Whether a chart's headline already says what is measured, so its name need not stand over it.
