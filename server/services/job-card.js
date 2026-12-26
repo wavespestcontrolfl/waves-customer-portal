@@ -79,6 +79,7 @@ const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 const { bandMixRow, bandForRows, bandOfRows, bandWarning } = require('./pest-band-sprayer');
 const { oneTimeLawnVisit, treatmentIssue } = require('./one-time-lawn-visit');
+const { treatmentLines, treatmentSheet } = require('./one-time-lawn-products');
 
 // Office fallback when a property has no coordinates — the same point the
 // day feed's current-conditions call uses (routes/admin-schedule.js).
@@ -1895,7 +1896,7 @@ const noProductNote = (addOnKey, lines) => (addOnKey && !lines.length && governe
  * appointment's service type), so it is reported, never dosed.
  */
 async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
-  const primary = await resolveVisitProducts({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
+  const primary = treatmentLines(facts.oneTimeLawn, await resolveVisitProducts({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds }));
   const ownKey = ownAddOnKey(facts);
   const lines = primary.lines.map((line) => ownVisitLine(line, ownKey, facts.areaAddOnScope));
   const addons = [];
@@ -2493,7 +2494,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   const planReason = lawnGrass?.title || (blocks.some((block) => block.code === ALTERNATE_ADDRESS_BLOCK.code) ? 'Visit is at another address' : null);
   const weatherProducts = products.length ? products : lines.map((l) => l.product);
   if (weatherProducts.length) issues.push(weatherIssue(sprayCheck, isToday, new Map(weatherProducts.map((p) => [p.id, p.name]))));
-  else if (!planReason) issues.push({ kind: 'protocol', status: 'unknown', label: 'No products resolved' });
+  else if (!planReason && !treatmentIssue(facts)) issues.push({ kind: 'protocol', status: 'unknown', label: 'No products resolved' });
 
   const merged = mergeProductLines(lines);
   const selected = merged.filter(line => line.selected !== false);
@@ -2666,7 +2667,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,
-    bermudaRequired,
+    bermudaRequired, treatmentSheet: treatmentSheet(facts.oneTimeLawn, structured),
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
