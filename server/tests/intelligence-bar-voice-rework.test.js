@@ -1,0 +1,63 @@
+/** The short path for spoken words takes any wording, unless a word changes what he wants. Made-up customers, no model, no database. */
+jest.mock('../models/db', () => jest.fn(() => { throw new Error('no database here'); }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const VoiceFast = require('../services/intelligence-bar/voice-fast');
+const World = require('./fixtures/ib-voice/world');
+
+const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
+const check = (words, fields, { screen = '', exact, answer, customerId, visitId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
+  { words, exact, answer, customerId, visitId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
+
+// Ways to say it that no list of words holds. Only words that change what he wants send a command to today's path.
+describe('any wording, when nothing in it changes what he wants', () => {
+  test.each([
+    ["Jane Doe needs a text from me, I'm bringing the smaller spreader.", 'Jane Doe', "I'm bringing the smaller spreader.", "I'm bringing the smaller spreader."],
+    ['fire up a quick text for Jane Doe saying the side yard came out nice', 'Jane Doe', 'the side yard came out nice', 'The side yard came out nice'],
+    ['send a text saying I can get around the trailer to Jane Doe', 'Jane Doe', 'I can get around the trailer', 'I can get around the trailer'],
+  ])('text: %s', async (words, person, message, sent) => {
+    expect((await check(words, { action: 'text_customer', person, message })).toolUse).toEqual({ name: 'send_sms', input: { customer_id: 'jane', message: sent } });
+  });
+  test.each([['who am I rolling to after this'], ["who's the very next name on my sheet"], ['where do I point the truck next'], ["all right who's up next on my run"]])('next stop: %s', async (words) => {
+    expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
+  });
+  test.each([['run me through tomorrow real quick'], ['how many places do I have to hit tomorrow'], ['what kind of a day am I looking at tomorrow']])('my schedule: %s', async (words) => {
+    expect((await check(words, { action: 'my_schedule', day: '2026-12-22' })).reply).toMatch(/^You have 2 stops on Tuesday/);
+  });
+  test('the day of the visit he cancels, when only code read it', async () => {
+    expect((await check("scratch tomorrow's stop at Jane Doe's", { action: 'cancel_visit', person: 'Jane Doe' })).toolUse.input).toEqual({ appointment_id: 'jane-pest' });
+  });
+});
+
+describe('a word that changes what he wants', () => {
+  test.each([
+    ["a condition inside the message", "text Jane Doe I'm at the curb if she hasn't called yet", "I'm at the curb if she hasn't called yet"],
+    ['a condition before it', 'when I leave text Jane Doe we are done', 'we are done'],
+    ['a send time before it', 'tomorrow at 7 AM: text Jane Doe we are on the way', 'we are on the way'],
+    ['the first word of his message lost', 'text Jane Doe sorry I am late', 'I am late'],
+    ['somebody else too', 'text Miguel and Jane Doe the gate is open', 'the gate is open'],
+    ['a second request', 'cancel Tom Nguyen, text Jane Doe we are late', 'we are late'],
+    ['a dry time that sounds like an arrival', 'text Jane Doe the spray is ten minutes away from being dry', 'the spray is ten minutes away from being dry'],
+  ])('text: %s', async (why, words, message) => {
+    expect((await check(words, { action: 'text_customer', person: 'Jane Doe', message })).kind).toBe('full_bar');
+  });
+  test.each([
+    ['next_stop', 'where is miguel headed next'], ['next_stop', 'skip my next stop'], ['next_stop', "what's the gate code at my next stop"],
+    ['my_schedule', 'what does miguel have tomorrow'], ['my_schedule', 'clear my schedule tomorrow'], ['my_schedule', 'how much money am I making tomorrow'],
+    ['next_visit', 'when is payment due for Jane Doe'], ['next_visit', 'when does Jane Doe renew'], ['next_visit', 'when does Miguel go to Jane Doe next'],
+  ])('%s: %s', async (action, words) => {
+    expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}), ...(action === 'my_schedule' ? { day: '2026-12-22' } : {}) })).kind).toBe('full_bar');
+  });
+  test('off his route is no move to that day', async () => {
+    expect((await check('pull John Carver in Venice off my route for the 29th', { action: 'move_visit', person: 'John Carver', day: '2026-12-29' })).kind).toBe('full_bar');
+  });
+  test('a move to the day it is already on is no card', async () => {
+    expect((await check('move Tom Nguyen to tomorrow', { action: 'move_visit', person: 'Tom Nguyen', day: '2026-12-22' })).kind).toBe('full_bar');
+  });
+  test('a stray note beside a code is no card', async () => {
+    expect((await check("Karen Whitlock texted over her gate code, it's 4829", { action: 'save_access', person: 'Karen Whitlock', gate_code: '4829', access_note: 'texted over her gate code' })).kind).toBe('full_bar');
+  });
+  test('ounces he said are not saved as fluid ounces', async () => {
+    expect((await check('check in 32 ounces of Demand CS', { action: 'stock_add', product: 'Demand CS', amount: 32, unit: 'fl_oz' })).toolUse.input.unit).toBe('oz');
+  });
+});
