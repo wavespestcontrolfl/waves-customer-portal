@@ -102,6 +102,7 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import SavedCloseouts from "./SavedCloseouts";
 import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
+import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
@@ -118,7 +119,6 @@ import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
 import useReadAgain from "../../hooks/useReadAgain";
-import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useOfflineStatus } from "../../lib/adminOfflineCore";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
@@ -1196,9 +1196,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     onReplayed: refreshScheduleSilently,
   });
 
-  // The day the phone saved, or one that did not load, gives way by itself once Waves answers.
-  useVisiblePageRefresh(refreshScheduleSilently, { enabled: Boolean(offlineSnapshotAt || error) });
-
   // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
   // A new date or view drops any pending Book it lookup with the old rows
@@ -1481,6 +1478,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   };
 
   const holds = useScheduleHolds({ services: data?.services, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
+  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: refreshScheduleSilently });
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return;
@@ -2115,7 +2113,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
           service={{
-            id: assessmentFastService.id,
+            // `recoveryOnly`: a saved closeout whose visit is not on this day can be sent again or dropped, never started over.
+            id: assessmentFastService.id, recoveryOnly: assessmentFastService.fastCompletionRecoveryOnly === true,
             customerName: assessmentFastService.customer_name || assessmentFastService.customerName,
             serviceType: assessmentFastService.service_type || assessmentFastService.serviceType,
             address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",

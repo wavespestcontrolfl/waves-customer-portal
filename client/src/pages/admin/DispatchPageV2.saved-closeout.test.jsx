@@ -14,7 +14,7 @@ vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitErro
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service }) => <div>Long form for {service.id}</div>, RescheduleModal: () => null, EditServiceModal: () => null, ProtocolPanel: () => null, completionResumeOwed: () => false,
 }));
-const sheet = vi.hoisted(() => (name) => ({ default: ({ service, onViewDetails, onFullForm }) => <div>{name} for {service.id}, report {String(Boolean(service.reportFlow))}, details {String(Boolean(onViewDetails))}<button type="button" onClick={onFullForm}>Full form</button></div> }));
+const sheet = vi.hoisted(() => (name) => ({ default: ({ service, onViewDetails, onFullForm }) => <div>{name} for {service.id}, report {String(Boolean(service.reportFlow))}, details {String(Boolean(onViewDetails))}, retry only {String(service.recoveryOnly)}<button type="button" onClick={onFullForm}>Full form</button></div> }));
 vi.mock('../../components/tech/FastCompleteSheet', () => sheet('Pest'));
 vi.mock('../../components/tech/FastCompleteLawnSheet', () => sheet('Lawn'));
 vi.mock('../../components/tech/FastCompleteTreeShrubSheet', () => sheet('Tree'));
@@ -51,6 +51,8 @@ it.each([
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Open Closeout' }));
   expect(await screen.findByText(new RegExp(`^${name} for gone, report ${kind === 'report'}, details false`))).toBeInTheDocument();
+  // Dropped here, an assessment has no customer or home to start over with.
+  if (kind === 'assessment') expect(screen.getByText(/retry only true/)).toBeInTheDocument();
   // There is no visit here to fill a long form in for.
   fireEvent.click(screen.getByRole('button', { name: 'Full form' }));
   expect(screen.queryByText(/Long form/)).toBeNull();
