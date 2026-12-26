@@ -16,7 +16,7 @@ const BASE = { reminder24hOn: true, id: 'fixture-visit', customerId: 'fixture-ac
 
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn());
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => (String(url).endsWith('/reschedule-options') ? { options: [] } : url.endsWith('/admin/discounts') ? [] : {}) })));
+  vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/admin/discounts') ? [] : {}) })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -93,9 +93,8 @@ describe('Edit appointment', () => {
 
 describe('Reschedule', () => {
   const moveCustom = async () => {
-    fireEvent.click(screen.getByRole('button', { name: /Pick Custom Date/ }));
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2035-01-09' } });
-    fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '10:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reschedule', exact: true }));
     await waitFor(() => expect(fetch.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(true));
     return fetch.mock.calls.find(([, o]) => o?.method === 'POST')[1].body;

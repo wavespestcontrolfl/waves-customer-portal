@@ -951,35 +951,6 @@ function InboxRowActions({ thread, booking, displayName, children }) {
   );
 }
 
-// A conversation row that slides left to show Call and Book (phone). The browser does the sliding, so an up or down
-// touch still scrolls the list. A tap on a row that is open closes it. The conversation holds the same two buttons.
-function SwipeRow({ thread, displayName, identity, bookShown, children }) {
-  const canCall = useCanAccessCalls();
-  const href = !bookShown && threadBookingHref({ ...identity, thread });
-  const call = canCall && isFullPhone(thread.contactPhone);
-  if (!href && !call) return children;
-  const close = (event) => {
-    const row = event.currentTarget.parentElement;
-    if (row.scrollLeft < 8) return;
-    event.stopPropagation();
-    row.scrollTo({ left: 0, behavior: "smooth" });
-  };
-  return (
-    <div className="staff-swipe-row" data-own-swipe>
-      <div className="staff-swipe-face" onClickCapture={close}>{children}</div>
-      <div className="staff-swipe-actions" role="group" aria-label={`Actions for ${displayName}`}>
-        {call && (
-          <Button variant={href ? "row" : "primary"} density="comfortable"
-            onClick={() => callViaBridge(thread.contactPhone, thread.customerName, thread.ourNumber, thread.customerId || thread.linkedCustomerId)}>
-            Call
-          </Button>
-        )}
-        {href && <a href={href} className={buttonStyles({ variant: "primary", density: "comfortable", className: "no-underline" })}>Book</a>}
-      </div>
-    </div>
-  );
-}
-
 const PHONE_MESSAGE_BATCH = 24;
 
 function phoneReadingTarget(thread, compact) {

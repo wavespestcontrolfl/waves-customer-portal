@@ -87,7 +87,6 @@ async function main() {
           ? { status: 503, json: { error: 'Fixture export unavailable' } }
           : { contentType: 'text/csv', body: 'Date,Product\n2035-01-01,Fixture' });
         if (url.pathname === '/api/admin/compliance-v2/applications') return route.fulfill({ json: { applications: [], total: 0 } });
-        if (url.pathname === '/api/admin/dispatch/fixture-visit/reschedule-options') return route.fulfill({ json: { options: [{ date: '2035-01-03', displayDate: 'Thursday, January 3', suggestedWindow: { start: '10:00', display: '10:00–12:00' }, currentLoad: 2, sameAreaServices: 1 }] } });
         if (url.pathname === '/api/admin/content/blog') return route.fulfill(failPosts
           ? { status: 503, json: { error: 'Fixture post list unavailable' } }
           : { json: { posts: [], counts: {} } });
@@ -123,10 +122,8 @@ async function main() {
       await page.getByText('No posts found').waitFor();
       await page.goto(`${server.baseUrl}/qa-reschedule`);
       await page.getByRole('dialog', { name: 'Reschedule service' }).waitFor();
-      await page.getByText('Thursday, January 3').waitFor();
       assert.equal(await page.getByLabel('Client booking notifications').inputValue(), 'none');
-      await page.getByRole('button', { name: /Pick Custom Date/ }).click();
-      await page.getByLabel('Start Time').selectOption('10:00');
+      await page.getByLabel('Start time').selectOption('10:00');
       await capture('reschedule-manual');
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
       await page.getByText('Closed', { exact: true }).waitFor();

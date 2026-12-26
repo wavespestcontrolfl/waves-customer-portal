@@ -9182,8 +9182,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 
   // Advisory overlap hint for the custom picker — same block derivation the
   // submit uses (windowFor), warn-only (the Reschedule button never keys off
-  // it). Suggested options are left unannotated: the server already ranks
-  // them.
+  // it).
   const manualBlock = windowFor(manualTime);
   const { conflicts: manualConflicts, shiftWarning: manualShiftWarning } = useSlotConflicts({
     serviceId: service.id,
@@ -9195,8 +9194,8 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     excludeServiceIds: [service.id],
     enabled: !!manualDate,
   });
-  // Advisory open-times box for the picked day — a row only sets the
-  // date and start select, never submits the reschedule.
+  // The open times under the fields: a tapped time only fills the date and
+  // start time, never submits the reschedule.
   const { availability: manualAvailability } = useBestTimes({
     // Same route check as the manual save and the edit form: under
     // GATE_ADMIN_ARRIVAL_WINDOWS the list must not endorse an hour the
@@ -9213,7 +9212,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     enabled: !!manualDate && !!(service.technicianId || service.technician_id),
   });
 
-  // One POST path for the suggested and custom pickers. A 409
+  // The one POST path. A 409
   // COLLECTIVE_MOVE_ACK_REQUIRED (GATE_ADMIN_COLLECTIVE_MOVE: this recurring
   // visit's later visits move with it) is not a failure — the server hands
   // back the previewed set; the modal shows that line, asks once more, and
@@ -9342,9 +9341,9 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         clearSeriesConfirm={() => setSeriesConfirm(null)}
         reasons={REASONS}
         manualDate={manualDate}
-        setManualDate={setManualDate}
+        setManualDate={(value) => { setManualDate(value); setSeriesConfirm(null); }}
         manualTime={manualTime}
-        setManualTime={setManualTime}
+        setManualTime={(value) => { setManualTime(value); setSeriesConfirm(null); }}
         durationMinutes={durationMinutes}
         handleManualReschedule={handleManualReschedule}
         manualConflicts={manualConflicts}

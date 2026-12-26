@@ -82,6 +82,38 @@ function NewTime({ service, durationMinutes, availability, date, setDate, time, 
   );
 }
 
+// A recurring visit's later visits move too: asked once. The question sits under the fields, so it comes into view by itself.
+const showQuestion = (node) => node?.scrollIntoView?.({ block: "nearest" });
+
+function SeriesConfirm({ confirm, date, sending, disabled, onMove, onBack }) {
+  return (
+    <div ref={showQuestion}>
+      <Card data-testid="series-move-confirm"><CardBody>
+        <h3 className="text-ui-body font-medium mb-2">Move to {date || confirm.body.newDate}?</h3>
+        <div
+          role="status"
+          data-testid="series-move-notice"
+          className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
+        >
+          {confirm.stale ? (
+            <p className="mb-1 text-ui-body font-medium text-ink-primary">
+              The recurring plan changed since you looked — review the updated line and confirm again.
+            </p>
+          ) : null}
+          <p className="text-ui-body leading-relaxed text-ink-primary">
+            <strong className="font-medium">Recurring plan:</strong>{" "}
+            {seriesMoveSummary(confirm.preview)}
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 mt-3 sm:flex">
+          <Button onClick={onMove} disabled={disabled}>{sending ? "Moving…" : "Move visit + later visits"}</Button>
+          <Button variant="ghost" onClick={onBack} disabled={sending}>Back</Button>
+        </div>
+      </CardBody></Card>
+    </div>
+  );
+}
+
 export default function RescheduleDialogView({
   service,
   reason, setReason,
@@ -129,33 +161,13 @@ export default function RescheduleDialogView({
             {...timePromise}
           />
           {seriesConfirm && (
-            <Card data-testid="series-move-confirm"><CardBody>
-              <h3 className="text-ui-body font-medium mb-2">Move to {seriesConfirmDate || seriesConfirm.body.newDate}?</h3>
-              <div
-                role="status"
-                data-testid="series-move-notice"
-                className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
-              >
-                {seriesConfirm.stale ? (
-                  <p className="mb-1 text-ui-body font-medium text-ink-primary">
-                    The recurring plan changed since you looked — review the updated line and confirm again.
-                  </p>
-                ) : null}
-                <p className="text-ui-body leading-relaxed text-ink-primary">
-                  <strong className="font-medium">Recurring plan:</strong>{" "}
-                  {seriesMoveSummary(seriesConfirm.preview)}
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-2 mt-3 sm:flex">
-                <Button onClick={confirmSeriesMove} disabled={isMoveDisabled(timePromise, sending)}>{sending ? "Moving…" : "Move visit + later visits"}</Button>
-                <Button variant="ghost" onClick={clearSeriesConfirm} disabled={sending}>Back</Button>
-              </div>
-            </CardBody></Card>
+            <SeriesConfirm confirm={seriesConfirm} date={seriesConfirmDate} sending={sending}
+              disabled={isMoveDisabled(timePromise, sending)} onMove={confirmSeriesMove} onBack={clearSeriesConfirm} />
           )}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate}>{manualSubmitLabel(manualConflicts)}</Button>
+          <Button onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate || Boolean(seriesConfirm)}>{manualSubmitLabel(manualConflicts)}</Button>
         </DialogFooter>
       </Dialog>
     </UiSurface>
