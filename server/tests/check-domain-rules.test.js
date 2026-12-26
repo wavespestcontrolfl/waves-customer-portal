@@ -132,6 +132,9 @@ describe('check-domain-rules promoted AST gates', () => {
         "<Button>{open ? 'Close' : 'Edit'}</Button>",
         "<Button>{open ? 'Close' : saved ? 'Edit' : 'Add'}</Button>",
         "<Button>{open && 'Close'}</Button>",
+        '<Button><span>Close</span></Button>',
+        '<Button><><X /> Close</></Button>',
+        '<Button>{open ? <span>Close</span> : <Pencil />}</Button>',
       ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['close-is-an-x']);
     });
 
@@ -139,6 +142,7 @@ describe('check-domain-rules promoted AST gates', () => {
       for (const jsx of [
         '<CloseButton onClick={onClose} />',
         '<button aria-label="Close"><X /></button>',
+        '<button><X /><span className="sr-only">Close</span></button>',
         '<Button>Close without cancelling</Button>',
         '<Button>Close project</Button>',
         '<Go label="Close" to={finish} />',

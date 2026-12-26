@@ -473,11 +473,20 @@ function checkReloadingAdminLink(file, src, ast) {
   return hits;
 }
 
-// The text a child of an element shows, following {a ? 'x' : 'y'} and {a && 'x'}.
+// Where the words a button shows can sit. LogicalExpression: {a && 'x'} shows only its right side.
+const SHOWN_PARTS = {
+  JSXElement: ['children'],
+  JSXFragment: ['children'],
+  JSXExpressionContainer: ['expression'],
+  ConditionalExpression: ['consequent', 'alternate'],
+  LogicalExpression: ['right'],
+};
+
+/** Every word or phrase an element shows, nested tags included. Screen-reader-only text is not shown. */
 function shownWords(node) {
-  if (node?.type === 'JSXText' || node?.type === 'StringLiteral') return [node.value.trim()];
-  const parts = [node?.expression, node?.consequent, node?.alternate, node?.type === 'LogicalExpression' && node.right];
-  return parts.filter(Boolean).flatMap(shownWords);
+  if (node.type === 'JSXText' || node.type === 'StringLiteral') return [node.value.trim()];
+  if (node.type === 'JSXElement' && /\bsr-only\b/.test(jsxAttribute(node.openingElement, 'className')?.value)) return [];
+  return (SHOWN_PARTS[node.type] || []).flatMap((part) => node[part]).flatMap(shownWords);
 }
 
 function checkCloseWord(file, src, ast) {
@@ -486,7 +495,7 @@ function checkCloseWord(file, src, ast) {
   const hits = [];
   walkAst(ast, (node) => {
     if (node.type !== 'JSXElement' || !/button$/i.test(node.openingElement.name.name || '')) return;
-    if (!node.children.flatMap(shownWords).includes('Close')) return;
+    if (!shownWords(node).includes('Close')) return;
     const { line } = node.loc.start;
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
   });
