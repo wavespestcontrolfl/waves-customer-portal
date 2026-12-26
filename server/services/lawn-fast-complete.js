@@ -939,6 +939,9 @@ async function requiresTetrinoScoutEvidence(svc, knex, tetrinoScout) {
   }
 }
 
+// What goes in the tank is on the sheet's per-gallon line, so these notes only repeat it (owner 2026-12-26). Every other note is kept.
+const MIX_NOTE_KEYS = ['tankMixWith', 'concentration'];
+
 // The plan's lists as the sheet reads them: `{ items, addOns }`, in the plan's order.
 async function sheetPlanned({ plan, items, addOns }, knex) {
   const rows = await loadCatalogRows([...items, ...addOns].map((item) => String(item.product.id)), knex);
@@ -973,7 +976,7 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
       ...plannedItem(item),
       line: typeof item.raw === 'string' && item.raw.trim() ? item.raw.trim() : null,
       substituteFor: item.substitution?.originalProductName || null,
-      gateNotes: (Array.isArray(item.gateNotes) ? item.gateNotes : []).map((note) => note?.text).filter((text) => typeof text === 'string' && text),
+      gateNotes: (Array.isArray(item.gateNotes) ? item.gateNotes : []).filter((note) => !MIX_NOTE_KEYS.includes(note?.key)).map((note) => note?.text).filter((text) => typeof text === 'string' && text),
     })),
   };
 }

@@ -282,7 +282,7 @@ describe('buildLawnFastContext', () => {
           {
             product: { id: P_HERB, name: 'Test Weed Spray' }, applicationMethod: 'spot_treatment', raw: '  If sedge: Test Weed Spray ',
             substitution: { originalProductName: 'Celsius WG' },
-            gateNotes: [{ key: 'tankMixWith', severity: 'note', text: 'Tank mix with NIS.' }, { key: 'x', text: '' }],
+            gateNotes: [{ key: 'tankMixWith', severity: 'note', text: 'Tank mix with NIS.' }, { key: 'concentration', text: 'Concentration 0.25% v/v.' }, { key: 'noWaterIn', text: 'Do not water this in.' }, { key: 'x', text: '' }],
             mix: { amount: 0.4, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', treatedSqft: 4000 },
           },
           { product: { name: 'No id' }, mix: {} },
@@ -293,7 +293,7 @@ describe('buildLawnFastContext', () => {
     expect(ctx.plannedProducts.items.map((item) => item.productId)).toEqual([P_GRAN]);
     expect(ctx.plannedProducts.addOns).toEqual([expect.objectContaining({
       productId: P_HERB, applicationMethod: 'spot_treatment', amount: 0.4, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', treatedSqft: 4000, areaUnit: 'sqft',
-      line: 'If sedge: Test Weed Spray', substituteFor: 'Celsius WG', gateNotes: ['Tank mix with NIS.'], approvedForReport: true,
+      line: 'If sedge: Test Weed Spray', substituteFor: 'Celsius WG', gateNotes: ['Do not water this in.'], approvedForReport: true,
     })]);
     expect(ctx.plannedProducts.month).toBe(10);
   });
