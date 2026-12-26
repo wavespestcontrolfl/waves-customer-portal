@@ -95,3 +95,11 @@ it('no key: no list, and the move card reads as before', async () => {
   expect(screen.getByTestId('appointment-confirmed')).toHaveTextContent(/^Confirmed\. We'll see you then\.$/);
   expect(screen.queryByTestId('day-visits')).toBeNull();
 });
+
+it('a day that holds only this stop\'s own services lists them once, in the first card', async () => {
+  const names = ['Quarterly Pest Control', 'Lawn Care'];
+  renderPage({ rescheduleToken: null, service: { type: 'x', names, visit: { serviceCount: 2 } }, dayVisits: VISITS.slice(0, 2) });
+  expect((await screen.findByTestId('visit-services')).children).toHaveLength(2);
+  expect(screen.queryByTestId('day-visits')).toBeNull();
+  expect(screen.queryByText(/This is 1 of your/)).toBeNull();
+});

@@ -367,6 +367,16 @@ function ConfirmedLine({ data }) {
   );
 }
 
+// Every service of the stop, one per line.
+function ServiceNames({ names }) {
+  if (!names) return null;
+  return (
+    <ul data-testid="visit-services" style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.5 }}>
+      {names.map((name) => <li key={name}>{name}</li>)}
+    </ul>
+  );
+}
+
 // The promise needs a window on the card: the server sends none for a missing
 // or malformed start, and the sentence dangles without a range above it.
 function ArrivalLine({ window: range, tech }) {
@@ -542,6 +552,9 @@ function AppointmentPageInner({ token }) {
 
   const appt = data.appointment || {};
   const serviceLabel = (data.service?.type || 'service').toLowerCase();
+  const names = data.service?.names?.length > 1 ? data.service.names : null;
+  // The day's visits are listed only when the day holds more than this stop's own services.
+  const dayVisits = data.dayVisits?.length > (data.service?.visit?.serviceCount || 1) ? data.dayVisits : null;
   // Server-computed in Eastern time — the visit date is an ET calendar day,
   // and the device clock can already disagree with it.
   const isTomorrow = !!data.isTomorrow;
@@ -562,16 +575,11 @@ function AppointmentPageInner({ token }) {
               while this page only ever knew the account holder. Jane would
               get "Hello Jane" and open a page headed "Hi John" (codex r9).
               The text carrying the link already greets the right person. */}
-          Your {serviceLabel} is {isTomorrow ? 'tomorrow' : 'booked'}.
+          Your {names ? 'services are' : `${serviceLabel} is`} {isTomorrow ? 'tomorrow' : 'booked'}.
         </h1>
-        <DayVisitIntro visits={data.dayVisits} isTomorrow={isTomorrow} />
-        <ConfirmedLine data={data} />
-        {Array.isArray(data.service?.visit?.services) && data.service.visit.services.length > 1 && (
-          /* Visit group: one link covers every service at this stop. */
-          <div data-testid="visit-services" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.5 }}>
-            This visit includes {data.service.visit.services.join(' · ')}.
-          </div>
-        )}
+        <ServiceNames names={names} />
+        <DayVisitIntro visits={dayVisits} isTomorrow={isTomorrow} />
+        <ConfirmedLine data={{ ...data, dayVisits }} />
 
         <div data-glass="soft" style={{
           display: 'flex', alignItems: 'center', gap: 12, marginTop: 16,
@@ -653,7 +661,7 @@ function AppointmentPageInner({ token }) {
         ) : null}
       </Card>
 
-      <DayVisitsCard data={data} />
+      <DayVisitsCard data={{ ...data, dayVisits }} />
 
       {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
           renders nothing — the page is byte-identical to before this lane. */}
@@ -673,7 +681,7 @@ function AppointmentPageInner({ token }) {
           <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, marginBottom: 8 }}>
             Need a different time?
           </div>
-          <MoveNote visits={data.dayVisits} />
+          <MoveNote visits={dayVisits} />
           <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>

@@ -170,6 +170,24 @@ postgres('one reminder for a customer\'s day', () => {
     expect(await list(b)).toBeUndefined();
   });
 
+  test.each([[true], [false]])('several services at one time: one 72-hour and one 24-hour reminder, naming every service (day gate %s)', async (dayGate) => {
+    if (!dayGate) delete process.env.GATE_DAY_REMINDER_FIRST_STOP;
+    const names = ['Quarterly Pest Control', 'Monthly Lawn Care Service', 'Quarterly Tree & Shrub Care Service'];
+    for (const day of [dayPlus(3), TOMORROW]) {
+      const c = await makeCustomer(['own_home']);
+      const rows = [];
+      // The later saves of one time are registered as covered by the first one's reminder.
+      for (const [i, service_type] of names.entries()) rows.push(await visit(c, 0, '09:00', { day, service_type, reminder: i ? { suppressed_by_sibling: true, confirmation_sent: true, reminder_72h_sent: true, reminder_24h_sent: true } : {} }));
+      await scan(); await scan('12:15');
+      const mine = texts().filter((m) => m.customerId === c.id);
+      expect(mine).toHaveLength(1);
+      expect(mine[0].body).toContain(`your Waves Quarterly Pest Control, Monthly Lawn Care and Quarterly Tree & Shrub Care services are ${day === TOMORROW ? 'tomorrow' : ''}`);
+      expect(mine[0].body).not.toContain('/reschedule/');
+      const mail = sendAppointmentReminderEmail.mock.calls.map(([m]) => m).filter((m) => rows.some((r) => r.id === m.scheduledServiceId));
+      mail.forEach((m) => expect(m.serviceLabel).toMatch(/ and Quarterly Tree & Shrub Care services$/));
+    }
+  });
+
   test('gate off: the rental stays quiet, every other home gets its own, no list', async () => {
     delete process.env.GATE_DAY_REMINDER_FIRST_STOP;
     const c = await makeCustomer(['own_home', RENTAL, 'family_home']);

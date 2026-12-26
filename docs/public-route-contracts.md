@@ -8813,10 +8813,18 @@ start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
 :token`) is null — suppressing the card — for a dispatch-owned unreviewed
-booking or an inactive/cancelled account (grouped-stop creation was retired
-2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
-self-serve rescheduling while `SmartRebooker` retains its locked commit checks
-for any legacy `visit_id` row).
+booking, an inactive/cancelled account, or a stop with more than one service
+visit (owner 2026-12-26: the office moves those together; `buildRescheduleLink`
+sends no link for them either).
+**Several services at one time (owner 2026-12-26).** Live visits of the same
+customer, date, start, technician and home (`same-slot-visits.js`) read as one
+appointment from any of their links: `service.visit` (`serviceCount`,
+`membershipKey`, `services`, state flags; the shape legacy `visit_id` groups
+already had) is present for them, and `POST /:token/confirm` confirms all of
+them under the stop lock when the posted `membershipKey` is the live set, else
+409 `CHANGED`. A failed membership read answers `not_available`. Additive
+`service.names`: string[] of service names only, add-ons included, one entry
+for an ordinary visit.
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,

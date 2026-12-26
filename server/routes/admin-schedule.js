@@ -36,6 +36,7 @@ const {
   applySplitBookingPrimaryIfActive,
   writeAddonsOrSplitSiblingsInTx,
   registerSplitReminders,
+  sendBookingConfirmations,
   splitAppointmentsResponseField,
 } = require('../services/multi-service-booking-split');
 const { collectiveMoveGateOn, movesAsSeries, singleMoveStamp } = require('../services/rebooker');
@@ -11704,17 +11705,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Fire the deferred confirmation SMS for any appointment that wants one
         // (the reminder rows were already inserted durably above). This is the
         // slow, Twilio-bound step: landline lookup + send.
-        try {
-          const AppointmentReminders = require('../services/appointment-reminders');
-          for (const appt of createdAppointments) {
-            if (!appt.confirmation) continue;
-            try {
-              await AppointmentReminders.sendConfirmation(appt.id);
-            } catch (e) {
-              logger.error(`Appointment confirmation SMS failed for ${appt.id}: ${e.message}`);
-            }
-          }
-        } catch (e) { logger.error(`Appointment confirmation SMS failed: ${e.message}`); }
+        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
 
         // Office opted in to the secure-card / Auto Pay setup text (the
         // "Text card-on-file link" checkbox, OFF by default). Parent visit

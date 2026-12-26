@@ -47,6 +47,8 @@ const { resolve24hChannel, resolve24hChannelForPrefs, resolveHasAccountEmail } =
 const NotificationService = require('./notification-service');
 const { buildRescheduleLink, rescheduledTextLine } = require('./reschedule-link');
 const { buildAppointmentLink } = require('./appointment-link');
+const { sameReminderBucketExpr } = require('./same-slot-visits');
+const { distinctNames, shortNames, servicesPhrase, agreeWithServices } = require('./service-phrase');
 // Canonical service_type normalization — the estimate-backed label recovery
 // compares stored fall-through values against this exact transform; reusing
 // the writer's implementation keeps the two from drifting.
@@ -1373,7 +1375,7 @@ async function renderTemplate(templateKey, vars, context = {}, opts = undefined)
       const body = opts
         ? await smsTemplatesRouter.getTemplate(templateKey, vars, context, opts)
         : await smsTemplatesRouter.getTemplate(templateKey, vars, context);
-      if (body) return body;
+      if (body) return agreeWithServices(body, vars?.service_type);
     }
   } catch { /* fall through */ }
   logger.warn(`[appt-remind] SMS template ${templateKey} is missing or inactive`);
@@ -1982,38 +1984,32 @@ async function estimateBackedServiceName(scheduledServiceId, parentName, conn = 
 // row lock, and a pool read here could wait on a second connection at the
 // pool limit and time the healing transaction out.
 async function buildServiceLabel(scheduledServiceId, parentName, conn = db) {
-  const resolvedParent = await estimateBackedServiceName(scheduledServiceId, parentName, conn);
-  const fallback = smsServiceLabel(resolvedParent) || 'service';
+  const all = await visitServiceNames(scheduledServiceId, parentName, conn);
+  if (all.length <= 1) return all[0] || 'service';
+  if (all.length === 2) return `${all[0]} & ${all[1]}`;
+  return `${all.slice(0, -1).join(', ')}, and ${all[all.length - 1]}`;
+}
+
+// One visit's services as the customer reads them: its own, then its add-ons.
+async function visitServiceNames(scheduledServiceId, parentName, conn = db) {
+  const own = await estimateBackedServiceName(scheduledServiceId, parentName, conn);
+  let addons = [];
   try {
-    const addons = await conn('scheduled_service_addons')
-      .where({ scheduled_service_id: scheduledServiceId })
-      .pluck('service_name');
-    const all = [resolvedParent, ...addons].map(smsServiceLabel).filter(Boolean);
-    if (all.length <= 1) return fallback;
-    if (all.length === 2) return `${all[0]} & ${all[1]}`;
-    return `${all.slice(0, -1).join(', ')}, and ${all[all.length - 1]}`;
-  } catch {
-    return fallback;
-  }
+    addons = await conn('scheduled_service_addons').where({ scheduled_service_id: scheduledServiceId }).pluck('service_name');
+  } catch { /* its own name still stands */ }
+  return [own, ...addons].map(smsServiceLabel).filter(Boolean);
+}
+
+// Every service of a stop, each on its own line of the appointment page.
+async function stopServiceNames(visits) {
+  const names = await Promise.all(visits.map((visit) => visitServiceNames(visit.id, visit.service_type)));
+  return shortNames(names.flat());
 }
 
 // `visitId` (spec §4: the grouped reminder lists both services): widens the
 // sibling selection from exact-slot to same-visit membership — grouped
 // members with overlapping-but-different windows still merge into one
 // label. Absent ⇒ the historical exact-slot selection, unchanged.
-// Same-property + same-technician bucket guard (owner 2026-12-01, mirrored in
-// migration 20261201180000_reminder_same_property_tech_bucket.js): multi-property
-// accounts and two different technicians arriving at the same hour must never
-// merge into one reminder or suppress each other's reminders.
-function sameReminderBucketExpr(targetAlias, otherAlias) {
-  return `${targetAlias}.technician_id IS NOT DISTINCT FROM ${otherAlias}.technician_id AND (`
-    + `CASE WHEN ${targetAlias}.property_id IS NOT NULL OR ${otherAlias}.property_id IS NOT NULL `
-    + `THEN ${targetAlias}.property_id IS NOT DISTINCT FROM ${otherAlias}.property_id `
-    + `ELSE LOWER(TRIM(COALESCE(${targetAlias}.service_address_line1, ''))) = LOWER(TRIM(COALESCE(${otherAlias}.service_address_line1, ''))) `
-    + `AND LOWER(TRIM(COALESCE(${targetAlias}.service_address_line2, ''))) = LOWER(TRIM(COALESCE(${otherAlias}.service_address_line2, ''))) `
-    + `AND LEFT(TRIM(COALESCE(${targetAlias}.service_address_zip, '')), 5) = LEFT(TRIM(COALESCE(${otherAlias}.service_address_zip, '')), 5) END)`;
-}
-
 function sameReminderBucketSubquerySql(otherAlias, allowUnlinked = false) {
   const prefix = allowUnlinked ? `${otherAlias}.id IS NULL OR ` : '';
   return `(${prefix}NOT EXISTS (SELECT 1 FROM scheduled_services target_ss WHERE target_ss.id = ?) `
@@ -2048,7 +2044,7 @@ function queryMergedLabelRows(conn, { customerId, apptTime, visitId, scheduledSe
     .select('ar.scheduled_service_id', conn.raw('coalesce(ss.service_type, ar.service_type) as label'));
 }
 
-async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, strict = false, visitId = null, scheduledServiceId = null }) {
+async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, strict = false, visitId = null, scheduledServiceId = null, phrase = false }) {
   // Rebuild the merged label from the PRISTINE service names of every
   // reminder sharing this customer+slot — never parse a merged label back
   // apart. Real service names contain both list delimiters (e.g. "Rodent
@@ -2092,6 +2088,10 @@ async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, 
           .where({ scheduled_service_id: r.scheduled_service_id })
           .pluck('service_name');
         const all = [label, ...(Array.isArray(addons) ? addons : [])].map(smsServiceLabel).filter(Boolean);
+        if (phrase) {
+          candidateLabels.push(...all);
+          continue;
+        }
         if (all.length === 2) label = `${all[0]} & ${all[1]}`;
         else if (all.length > 2) label = `${all.slice(0, -1).join(', ')}, and ${all[all.length - 1]}`;
         else if (all.length === 1) label = all[0];
@@ -2107,26 +2107,10 @@ async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, 
   }
   candidateLabels.push(String(nextLabel || '').trim());
 
-  const parts = [];
-  for (const raw of candidateLabels) {
-    const label = String(raw || '').trim();
-    if (!label) continue;
-    const lower = label.toLowerCase();
-    // 'service' is the smsServiceLabel fallback placeholder, not a real
-    // component — merging it produces "service & Quarterly Pest Control".
-    // It only survives via the final fallback when NO real label exists.
-    if (lower === 'service') continue;
-    // Same containment semantics the pairwise merge had: skip a candidate an
-    // existing part already covers; a candidate that covers existing parts
-    // replaces them.
-    if (parts.some((part) => part.toLowerCase().includes(lower))) continue;
-    for (let i = parts.length - 1; i >= 0; i--) {
-      if (lower.includes(parts[i].toLowerCase())) parts.splice(i, 1);
-    }
-    parts.push(label);
-  }
+  const parts = distinctNames(candidateLabels);
   if (parts.length === 0) return String(nextLabel || '').trim() || 'service';
   if (parts.length === 1) return parts[0];
+  if (phrase) return servicesPhrase(parts);
   // List-style join (owner call 07-06): "A, B & C".
   return `${parts.slice(0, -1).join(', ')} & ${parts[parts.length - 1]}`;
 }
@@ -2261,7 +2245,7 @@ async function visitReminderCopyInputs(visitId, row) {
   }
 }
 
-async function liveReminderServiceLabel(row, { visitId = null } = {}) {
+async function liveReminderServiceLabel(row, { visitId = null, phrase = false } = {}) {
   const stored = smsServiceLabelStored(row.service_type);
   if (!row.scheduled_service_id) return stored;
   try {
@@ -2275,6 +2259,7 @@ async function liveReminderServiceLabel(row, { visitId = null } = {}) {
       // not replace a complete persisted label — throw to the stored
       // fallback below instead (codex #3430 r1 P2).
       strict: true,
+      phrase,
     });
     const cleaned = String(live || '').trim();
     return cleaned && cleaned !== 'service' ? cleaned : stored;
@@ -5067,7 +5052,8 @@ const AppointmentReminders = {
         scheduledServiceId,
         customerId: record.customer_id,
         apptTime: new Date(record.appointment_time),
-        serviceLabel: record.service_type,
+        // Read now, not at registration: the other services of this booking were saved after this one.
+        serviceLabel: await liveReminderServiceLabel(record, { phrase: true }),
         recheckBeforeSend: true,
       });
     } catch (err) {
@@ -5467,7 +5453,7 @@ const AppointmentReminders = {
             // The visit owner texts on behalf of every sibling — the label
             // lists them all (spec §4: "appointment page lists both
             // services"); non-owners keep the exact-slot label.
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null });
+            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null, phrase: true });
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -5678,7 +5664,7 @@ const AppointmentReminders = {
                 logger.info(`[appt-remind] 24h night-skip email for ${r.scheduled_service_id} covered by visit ${svcVisitId}`);
               } else {
                 const ownsNight = Boolean(nightClaim && nightClaim.state === 'owner');
-                const nightLabel = await liveReminderServiceLabel(r, { visitId: ownsNight ? svcVisitId : null });
+                const nightLabel = await liveReminderServiceLabel(r, { visitId: ownsNight ? svcVisitId : null, phrase: true });
                 const nightCopy = ownsNight ? await visitReminderCopyInputs(svcVisitId, r) : null;
                 // Tier recheck on the grouped copy (GH codex r3 P1): a
                 // move committed during the awaits above may have taken
@@ -5780,7 +5766,7 @@ const AppointmentReminders = {
             }
             const time = formatTime(apptCopy24);
 
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null });
+            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null, phrase: true });
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -7661,6 +7647,7 @@ AppointmentReminders.confirmationArrivalWindow = confirmationArrivalWindow;
 // Per-row customer-facing label (parent + add-ons) — the grouped appointment
 // page / calendar list members with it (codex #3609 r15/r16).
 AppointmentReminders.buildServiceLabel = buildServiceLabel;
+AppointmentReminders.stopServiceNames = stopServiceNames;
 // The visit's ET start instant, shared with BOTH card-fee rails
 // (estimate-card-holds, appointment-card-request) and the deferred-replay
 // registry. It lived only in _test until 2026-09-03, so every prod
@@ -7824,9 +7811,8 @@ async function sendConfirmationToServiceContact({ customerId, scheduledServiceId
       dayOnly,
       rescheduleUrl: reschedule.url,
       firstName: firstNameFrom(recipient.name),
-      // Same customer-facing label as the reminder rail: the reminder row's
-      // (merged, add-on-aware) label when registered, admin suffixes stripped.
-      serviceLabel: smsServiceLabelStored(reminder.service_type || svc.service_type),
+      // Same words as the primary's confirmation: every service of the stop.
+      serviceLabel: await liveReminderServiceLabel({ ...reminder, service_type: reminder.service_type || svc.service_type }, { phrase: true }),
       date: formatDate(apptTime),
       time: formatTime(apptTime),
       day: formatDay(apptTime),
