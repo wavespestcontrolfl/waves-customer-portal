@@ -9,10 +9,7 @@ export const SOP_VIEWS = [
   { key: "pest", label: "Pest" },
 ];
 
-export const SOPS_LINK = "/admin/dispatch?tab=protocols";
-// Diagnose, open over the Lawn SOPs.
-export const DIAGNOSE_LINK = "/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose";
-export const GUIDES_LINK = "/admin/dispatch?tab=protocols&view=lawn&category=guides";
+const SOPS_LINK = "/admin/dispatch?tab=protocols";
 /** Where one step of our protocols opens: { program, visit }, or { program, month } where each step is a month. */
 export const stepLink = (step) => `${SOPS_LINK}&${new URLSearchParams(step)}`;
 

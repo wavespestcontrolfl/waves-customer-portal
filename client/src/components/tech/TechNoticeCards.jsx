@@ -25,7 +25,7 @@ function noticeTime(iso) {
 
 // The one layout every alert uses (owner 2026-12-22): icon, kind and time, X; the customer; one or two lines; the buttons.
 // An alert with no `onDismiss` has no X: it leaves when its work is done.
-export function NoticeCard({ icon: Icon, kind, tone, time, title, lines = [], onDismiss, dismissDisabled = false, testId, children }) {
+function NoticeCard({ icon: Icon, kind, tone, time, title, lines = [], onDismiss, dismissDisabled = false, testId, children }) {
   return (
     <article className="tf-notice" data-tone={tone} data-testid={testId} aria-label={kind}>
       <div className="tf-notice-top">
@@ -43,7 +43,7 @@ export function NoticeCard({ icon: Icon, kind, tone, time, title, lines = [], on
 }
 
 // One sideways row. A button that fails says why under the row and can be tapped again.
-export function NoticeButtons({ label, actions, busy = false, note = '', error = '' }) {
+function NoticeButtons({ label, actions, busy = false, note = '', error = '' }) {
   const [state, setState] = useState({ running: '', error: '' });
   const run = async (action) => {
     if (state.running) return;

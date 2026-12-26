@@ -95,12 +95,6 @@ export function customerFirstName(options, service) {
   return nameTokens(service?.customerName || service?.customer_name)[0] || NO_NAME;
 }
 
-// The surname for the Today card heading; a one-word name stays whole.
-export function customerLastName(service) {
-  const tokens = nameTokens(service?.customerName || service?.customer_name);
-  return tokens.length > 1 ? tokens.slice(1).join(' ') : (tokens[0] || 'Customer');
-}
-
 // The payload's pick block when the option is on for this reason, else null.
 // The server only sends the block with the gate on; "Custom message" is a
 // dispatcher-written text, so it never offers a hand-off; and a reason whose

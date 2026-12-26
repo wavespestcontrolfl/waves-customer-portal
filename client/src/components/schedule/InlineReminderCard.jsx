@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, MapPin, MoreHorizontal, X } from 'lucide-react';
+import { Check, MoreHorizontal, X } from 'lucide-react';
 import { Badge, buttonStyles, cn } from '../ui';
 import { directionsHref } from '../../lib/directionsHref';
 import {
@@ -331,48 +331,3 @@ export function RouteReminderRow({ reminder, busy = false, onStatusChange, onEdi
   return <DesktopRouteReminderRow reminder={reminder} busy={busy} onStatusChange={statusChange} onEdit={onEdit} showGutter={showGutter} />;
 }
 
-export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, onEdit }) {
-  const { accent, serviceLine, done } = kindMeta(reminder);
-  const statusChange = reminder?.isScheduleBlockCallback ? undefined : onStatusChange;
-  const fallback = reminder.placement === 'nearby' ? 'Nearby stop' : 'Along route';
-  const windowLabel = formatReminderWindow(reminder) || fallback;
-
-  return (
-    <div
-      data-testid="tech-inline-reminder"
-      className="tf-stop"
-      style={{ cursor: onEdit ? 'pointer' : 'default', borderLeft: `4px solid ${accent}`, alignItems: 'flex-start' }}
-      onClick={() => onEdit?.(reminder)}
-    >
-      <span className="tf-stop-number" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-        <MapPin size={16} />
-      </span>
-      <span className="tf-stop-copy" style={{ flex: 1 }}>
-        <span className="tf-muted">{windowLabel} · {serviceLine}</span>
-        <strong>{reminder.title}</strong>
-        {reminder.address && <span className="tf-muted">{reminder.address}</span>}
-        {reminder.notes && <span className="tf-muted">{reminder.notes}</span>}
-        {showMissingPinHint(reminder) && <span className="tf-muted">No map pin — drive time not counted</span>}
-        <span className="u-mobile-slider flex flex-wrap" style={{ gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
-          {reminder.address && (
-            <a href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" className="tf-button" style={{ minHeight: 44 }}>
-              Directions
-            </a>
-          )}
-          {statusChange && !done && (
-            <>
-              <button type="button" className="tf-button" disabled={busy} onClick={() => statusChange(reminder.id, 'completed')} style={{ minHeight: 44 }}>
-                <Check size={16} aria-hidden="true" />
-                Done
-              </button>
-              <button type="button" className="tf-button" disabled={busy} onClick={() => statusChange(reminder.id, 'dismissed')} aria-label={`Dismiss ${reminder.title}`} style={{ minHeight: 44 }}>
-                <X size={16} aria-hidden="true" />
-                Dismiss
-              </button>
-            </>
-          )}
-        </span>
-      </span>
-    </div>
-  );
-}

@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
-import useTechScoreboard from '../../hooks/useTechScoreboard';
-import useTechScoreboardAvailability from '../../hooks/useTechScoreboardAvailability';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 
 const MINI_RADIUS = 22;
@@ -201,11 +199,3 @@ export function LeanScoreboardTopCards({ scoreboard }) {
   return <>{showToday && <DailyRingsStrip dailyRings={leanV3.dailyRings} />}{showToday && <WeeklyPaceCard weeklyPace={leanV3.weeklyPace} />}<SalesLadderCard salesLadder={leanV3.salesLadder} /></>;
 }
 
-function TechFieldWinCardLoader({ refreshKey = 0, compact }) {
-  const board = useTechScoreboard('', refreshKey);
-  return board.status === 'ready' && board.scoreboard?.leanV3?.dailyRings ? <TechFieldWinCard leanV3={board.scoreboard.leanV3} board={board.scoreboard} compact={compact} /> : null;
-}
-
-export function TechFieldWinCardSlot({ refreshKey = 0, compact }) {
-  return useTechScoreboardAvailability().status === 'ready' ? <TechFieldWinCardLoader refreshKey={refreshKey} compact={compact} /> : null;
-}

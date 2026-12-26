@@ -60,39 +60,6 @@ export function savedAtLabel(storedAt) {
   return new Date(when).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-// The Project Report list with this device's saved attempts: a route visit
-// with one stays listed even when it reads completed or the route failed to
-// load, and an attempt whose visit left today's route is listed on its own.
-export function withSavedCompletions(routeServices, { saved, myServices, scheduleError, selectedVisitKey }) {
-  const onRoute = routeServices.filter((service) => !scheduleError || saved.serviceIds.has(String(service.id)));
-  if (selectedVisitKey) return onRoute;
-  const offRoute = [...saved.attempts.values()]
-    .filter((attempt) => !myServices.some((service) => String(service.id) === attempt.serviceId))
-    .map((attempt) => ({
-      id: attempt.serviceId, customerName: 'Saved completion',
-      serviceType: attempt.summary || 'Unfinished completion', status: 'unknown',
-      savedAt: attempt.storedAt, fastCompletionRecoveryOnly: true,
-    }));
-  return [...onRoute, ...offRoute];
-}
-
-// Tech Home's Project Report tool: it waits for the first device scan, names
-// a lone saved attempt, and after a failed read says so and stays tappable
-// (the tap scans again).
-export function projectReportTool({ saved, projectServices, loading, onClick }) {
-  const checking = loading || saved.checkPending;
-  const soleSaved = projectServices.length === 1 && saved.serviceIds.has(String(projectServices[0].id));
-  let label = 'Project Report';
-  if (checking) label = 'Checking Saved Completions…';
-  else if (soleSaved) label = 'Recover Completion';
-  const description = saved.readNotice
-    || (soleSaved ? 'Open the completion saved on this device' : 'Open the existing service report workflow');
-  return {
-    label, description, icon: 'project', onClick,
-    disabled: checking || (projectServices.length === 0 && !saved.readNotice),
-  };
-}
-
 // Marker-only entries for an unreadable device: enough to list and tap.
 function markedAttempts(operatorId) {
   return new Map(listFastCompletionMarkers(operatorId).map((serviceId) => [serviceId, { serviceId, summary: '', storedAt: 0 }]));
