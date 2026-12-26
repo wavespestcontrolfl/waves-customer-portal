@@ -227,10 +227,43 @@ final class HouseNotesTests: XCTestCase {
         XCTAssertEqual(long.text(cueEndedAt: cue).count, HouseNotes.maxCharacters)
     }
 
+    func testScratchThatThrowsTheLastNoteOfThisVisitAwayOnce() async {
+        let rig = rig()
+        rig.hearing.lines = [("The bathy dog.", true)]
+        await hold(rig)
+        let note = rig.bridge.offlineQueue.list()[0]
+        rig.hearing.lines = [("Scratch that.", true)]
+        await hold(rig)
+        let scratch = rig.bridge.offlineQueue.list().last
+        XCTAssertEqual(scratch?.kind, "house_note_scratch")
+        XCTAssertEqual(scratch?.note, note.id)
+        XCTAssertEqual(scratch?.stopId, "svc-1")
+        XCTAssertEqual(scratch?.customerId, "home-1")
+        XCTAssertEqual(notes(rig), ["The bathy dog.", "The bathy dog."], "The page takes both off the phone.")
+        XCTAssertEqual(rig.voice.said.last, "Scratched.")
+        await hold(rig)
+        XCTAssertEqual(rig.bridge.offlineQueue.list().count, 2)
+        XCTAssertEqual(rig.log.failures, [WavesLine.nothingToScratch])
+    }
+
+    func testScratchThatNeverReachesTheNoteOfAnotherVisit() async {
+        let rig = rig()
+        rig.hearing.lines = [("The bathy dog.", true)]
+        await hold(rig)
+        rig.bridge.setActiveStop(id: "svc-2", label: "Next Home", staffId: "staff-1", customerId: "home-2")
+        rig.hearing.lines = [("Scratch that", true)]
+        await hold(rig)
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.kind), ["house_note"])
+        for words in ["Scratch this stop", "Scratch that stop", "Undo the gate latch before you go in", "Delete"] { XCTAssertFalse(HouseNotes.throwsAway(words), words) }
+        for words in ["Scratch that.", "Oh, scratch that", "delete my last note"] { XCTAssertTrue(HouseNotes.throwsAway(words), words) }
+    }
+
     func testTheWordNoteIsLeftOut() async {
         for (said, kept) in [("Note, the dog is in the back yard.", "The dog is in the back yard."), ("house note: use the side gate", "Use the side gate"),
                              ("Home note the key is under the mat", "The key is under the mat"), ("Notes are in the shed", "Notes are in the shed"),
-                             ("Leave a note on the door", "Leave a note on the door")] {
+                             ("Leave a note on the door", "Leave a note on the door"),
+                             ("No the dog is in the backyard", "The dog is in the backyard"), ("No, there is a wasp nest", "There is a wasp nest"),
+                             ("No dogs in the yard", "No dogs in the yard"), ("No access on Mondays", "No access on Mondays")] {
             XCTAssertEqual(HouseNotes.noteText(said), kept)
         }
         let rig = rig()
