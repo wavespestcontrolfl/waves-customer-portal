@@ -44,10 +44,10 @@ function useSocialVideos() {
 
 // One press at a time on a card. The list is read again after it, also when it failed: another person may have been first.
 function usePress(video, load) {
-  const [state, setState] = useState({ busy: "", error: "" });
+  const [state, setState] = useState({ busy: "", error: "", presses: 0 });
   const [confirm, confirmDialog] = useConfirmDialog();
   const press = async (action, body) => {
-    setState({ busy: action, error: "" });
+    setState((was) => ({ ...was, busy: action, error: "" }));
     let error = "";
     try {
       await send(`/${video.id}/${action}`, body);
@@ -55,7 +55,7 @@ function usePress(video, load) {
       error = err.message;
     }
     await load();
-    setState({ busy: "", error });
+    setState((was) => ({ busy: "", error, presses: was.presses + 1 }));
   };
   const button = (action, label, props = {}, body) => (
     <Button {...props} loading={state.busy === action} disabled={Boolean(state.busy) || props.disabled} onClick={() => press(action, body)}>{label}</Button>
@@ -70,12 +70,12 @@ function usePress(video, load) {
       {confirmDialog}
     </>
   );
-  return { button, reject, error: state.error };
+  return { button, reject, error: state.error, presses: state.presses };
 }
 
 function PickSites({ platforms, picked, onChange }) {
   return (
-    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Post to">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2" role="group" aria-label="Post to">
       {platforms.map((site) => (
         <Button key={site} aria-pressed={picked.includes(site)} className="!px-2"
           onClick={() => onChange(picked.includes(site) ? picked.filter((one) => one !== site) : [...picked, site])}>
@@ -121,7 +121,8 @@ function stateOf(video) {
     const [no, unsure] = [having("failed"), having("unsure")];
     return {
       wrong: [no.length && `${names(no)} did not post`, unsure.length && `May already be on ${names(unsure)}. Look there before Retry.`].filter(Boolean),
-      action: ["post", "Retry", { platforms: [...no, ...unsure].map((post) => post.platform), caption: video.caption }],
+      again: [...no, ...unsure].map((post) => post.platform),
+      sure: no.map((post) => post.platform),
     };
   }
   if (["queued", "editing"].includes(video.status)) return { doing: "Blurring" };
@@ -130,9 +131,24 @@ function stateOf(video) {
   return { wrong, action: video.problems.some((problem) => problem.box) && ["blur", "Blur"] };
 }
 
+// Posts again to the sites that said no. One that may have the video is off until someone who looked there turns it on.
+function PostAgain({ video, again, sure, button, reject }) {
+  const [picked, setPicked] = useState(sure);
+  const sites = again.filter((site) => picked.includes(site));
+  return (
+    <>
+      {again.length > sure.length && <PickSites platforms={again} picked={sites} onChange={setPicked} />}
+      <div className="flex gap-2">
+        {button("post", "Retry", { variant: "primary", disabled: !sites.length }, { platforms: sites, caption: video.caption })}
+        {reject}
+      </div>
+    </>
+  );
+}
+
 function WaitingVideo({ video, load }) {
-  const { button, reject, error } = usePress(video, load);
-  const { doing, wrong = [], action } = stateOf(video);
+  const { button, reject, error, presses } = usePress(video, load);
+  const { doing, wrong = [], action, again, sure } = stateOf(video);
   return (
     <>
       {video.poster && <img src={video.poster} alt="" className="aspect-[9/16] w-24 shrink-0 rounded-md object-cover" />}
@@ -140,7 +156,8 @@ function WaitingVideo({ video, load }) {
         {doing && <div role="status">{doing}</div>}
         {wrong.length > 0 && <ul className="m-0 list-none p-0 text-alert-fg">{wrong.map((words, i) => <li key={i}>{words}</li>)}</ul>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
-        {!doing && (
+        {again && <PostAgain key={`${presses} ${again} ${sure}`} video={video} again={again} sure={sure} button={button} reject={reject} />}
+        {!doing && !again && (
           <div className="flex gap-2">
             {action && button(action[0], action[1], { variant: "primary" }, action[2])}
             {reject}

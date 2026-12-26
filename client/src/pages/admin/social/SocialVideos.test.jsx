@@ -77,6 +77,7 @@ it("offers only Reject for something said, and warns before posting twice", asyn
   cleanup();
   show({ status: "posting", posts: [{ platform: "instagram", status: "unsure" }] });
   expect(await screen.findByText("May already be on Instagram. Look there before Retry.")).toBeInTheDocument();
+  expect(await button("Retry")).toBeDisabled();
 });
 
 it.each([["ready"], ["held"]])("asks before rejecting a %s video, and keeps it on Cancel", async (status) => {
@@ -88,6 +89,20 @@ it.each([["ready"], ["held"]])("asks before rejecting a %s video, and keeps it o
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
   await waitFor(() => expect(sent()).toEqual([["reject", {}]]));
+});
+
+it("posts again to the site that failed, and to one that may have it only when turned on", async () => {
+  const posts = [{ platform: "instagram", status: "failed" }, { platform: "facebook", status: "unsure" }];
+  show({ status: "posting", posts });
+  expect(await button("Facebook")).toHaveAttribute("aria-pressed", "false");
+  await press("Retry");
+  await waitFor(() => expect(sent()).toEqual([["post", { platforms: ["instagram"], caption: VIDEO.caption }]]));
+  await waitFor(async () => expect(await button("Facebook")).toBeEnabled());
+  await press("Facebook");
+  await press("Retry");
+  await waitFor(() => expect(sent()[1]).toEqual(["post", { platforms: ["instagram", "facebook"], caption: VIDEO.caption }]));
+  // Still unsure after that: off again.
+  await waitFor(async () => expect(await button("Facebook")).toHaveAttribute("aria-pressed", "false"));
 });
 
 it("offers nothing to press while a video is posting", async () => {

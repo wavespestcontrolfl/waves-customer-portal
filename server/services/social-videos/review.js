@@ -14,7 +14,10 @@ const { judgeSocialCopy } = require('../social-compliance-judge');
 const { ClipError } = require('./clips');
 const { runEdits } = require('./edit');
 
+// A link is signed as of the last half hour, so it stays the same for the list's refreshes (a new one restarts a video
+// being watched) and works for at least another half hour.
 const LINK_SECONDS = 60 * 60;
+const HALF_HOUR = 30 * 60 * 1000;
 // Longer than any site takes: an ask still open after this died with its server.
 const STALE = '15 minutes';
 
@@ -35,7 +38,9 @@ const s3 = new S3Client({
   region: config.s3?.region,
   credentials: config.s3?.accessKeyId ? { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } : undefined,
 });
-const linkTo = (key) => (key ? getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }), { expiresIn: LINK_SECONDS }) : null);
+const linkTo = (key) => (key ? getSignedUrl(s3, new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }), {
+  expiresIn: LINK_SECONDS, signingDate: new Date(Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR),
+}) : null);
 
 const markLost = (knex) => knex('social_video_posts').where({ status: 'posting' })
   .whereRaw('updated_at < now() - ?::interval', [STALE]).update({ status: 'unsure', updated_at: knex.fn.now() });

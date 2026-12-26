@@ -3,6 +3,7 @@ const { randomUUID } = require('crypto');
 
 const mockReel = jest.fn();
 const mockFacebook = jest.fn();
+const mockSign = jest.fn(async (_s3, command) => `https://storage.test/${command.input.Key}`);
 const mockJudge = jest.fn();
 const mockRunEdits = jest.fn();
 const mockFlags = { dryRun: false };
@@ -17,7 +18,7 @@ jest.mock('../services/social-media', () => ({
   postToInstagramReel: mockReel,
   postToFacebookVideo: mockFacebook,
 }));
-jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: async (_s3, command) => `https://storage.test/${command.input.Key}` }));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: mockSign }));
 
 // CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
 const SKIP = !process.env.DATABASE_URL;
@@ -139,6 +140,22 @@ postgres('the office reviewing social videos', () => {
     await db('social_video_posts').insert({ social_video_id: id, platform: 'instagram', status: 'posted' });
     expect((await waiting()).videos).toEqual([]);
     expect(await status()).toBe('posted');
+  });
+
+  it('signs a link the same way for half an hour, good for at least that long after', async () => {
+    const clock = jest.spyOn(Date, 'now');
+    const signed = [];
+    for (const at of ['10:00:05', '10:29:55', '10:30:05']) {
+      const now = new Date(`2026-12-26T${at}Z`).getTime();
+      clock.mockReturnValue(now);
+      mockSign.mockClear();
+      await waiting();
+      const { signingDate, expiresIn } = mockSign.mock.calls[0][2];
+      expect(signingDate.getTime() + expiresIn * 1000 - now).toBeGreaterThanOrEqual(30 * 60 * 1000);
+      signed.push(signingDate.toISOString().slice(11, 16));
+    }
+    clock.mockRestore();
+    expect(signed).toEqual(['10:00', '10:00', '10:30']);
   });
 
   it('sends a failed video through again, never a ready or held one', async () => {
