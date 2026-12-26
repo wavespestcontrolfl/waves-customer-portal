@@ -396,7 +396,7 @@ module.exports = [
       { name: 'unsigned' },
       { name: 'signed', setup: signContract, interactions: [], widths: [390, 1440] },
       { name: 'autopay', handle: contractHandle(autopayContract()), ready: 'Sign authorization', widths: [390, 1440] },
-      { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/contracts/${CONTRACT_TOKEN}` ? json({ error: 'Could not load contract' }, 500) : null), ready: 'could not open that contract', interactions: [], widths: [390, 1440] },
+      { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/contracts/${CONTRACT_TOKEN}` ? json({ error: 'Could not load contract' }, 500) : null), ready: 'load your agreement', interactions: [], widths: [390, 1440] },
     ],
   },
   {
