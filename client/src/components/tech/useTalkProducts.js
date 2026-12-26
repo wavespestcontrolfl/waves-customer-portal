@@ -63,8 +63,12 @@ export function useNoteProductRead({ talk, ctx, products, productVoice, note, wr
   // Reads now, and answers the rows as they then stand.
   const readProducts = async () => {
     setPreReading(true);
-    const filled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(note), method, note));
-    setPreReading(false);
+    let filled;
+    try {
+      filled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(note), method, note));
+    } finally {
+      setPreReading(false);
+    }
     setReadNote(note.trim());
     // A product said with no amount opens on its amounts: one tap answers it.
     const amountless = talk.on && filled.find((row) => row.active && !hasAmount(row));
@@ -73,7 +77,7 @@ export function useNoteProductRead({ talk, ctx, products, productVoice, note, wr
   };
   const enabled = talk.on && !!productVoice.read && !oneBreath.enabled && !preReading && !writing;
   const onBlur = useReadWhenSaid({ enabled, note, dictationPending, read: readProducts });
-  // Talk-first shows a failed read with a Retry.
-  const noteVoice = talk.on ? { ...productVoice, retry: readProducts, retrying: preReading } : productVoice;
+  // Talk-first shows a failed read as one line, with a Retry while there is a reader to ask.
+  const noteVoice = talk.on ? { ...productVoice, failedLine: true, retry: productVoice.read ? readProducts : null, retrying: preReading } : productVoice;
   return { preReading, readNote, setReadNote, readProducts, noteVoice, onNoteBlur: talk.on ? onBlur : undefined };
 }

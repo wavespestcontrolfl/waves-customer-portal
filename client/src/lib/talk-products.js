@@ -47,9 +47,19 @@ const SOME_PLACE_RE = /^(?:\s+(?:sc|plus))?\s+(?:inside|indoors|outside|interior
 const EXCEPT_RE = /\b(?:except(?:\s+for)?|minus|without)\s+(?:for\s+|the\s+|any\s+|in\s+|on\s+)*(.*)$/i;
 const PLACE_RE = /^(?:(?:back|front|left|right|north|south|east|west|inside|interior|garage|lanai|patio|pool|side|gated)\b|yard\b|eaves\b)/i;
 
+// "Will not use Crosscheck next visit", "last time, no Taurus": about another visit, so it says nothing of today's list.
+const CLAUSE_END_RE = /[,:]|\b(?:but|because|since|until|till|which|that|so|then)\b/i;
+const NOT_TODAY_RE = /\b(?:last|next|previous|prior)\s+(?:time|visit|week|month|quarter|service)\b|\b(?:yesterday|tomorrow|usually|normally|will|won['’]?t|going\s+to)\b|['’]ll\b/i;
+const OTHER_VISIT_FIRST_RE = /^\s*(?:(?:on|at|for|the)\s+)*(?:last|next|previous|prior)\s+(?:time|visit|week|month|quarter|service)\b/i;
+function isAnotherVisit(sentence, at) {
+  const words = sentence.replace(SAME_AS_LAST_RE, (same) => ' '.repeat(same.length));
+  const clause = `${words.slice(0, at).split(CLAUSE_END_RE).pop()}${words.slice(at).split(CLAUSE_END_RE)[0]}`;
+  return OTHER_VISIT_FIRST_RE.test(words) || (NOT_TODAY_RE.test(clause) && !/\b(?:today|this\s+(?:time|visit))\b/i.test(clause));
+}
+
 // A product is left out when some mention says so and no other mention says it was used.
 function isLeftOut(note, name) {
-  const mentions = sentencesOf(note).flatMap((sentence) => [...sentence.matchAll(name)].map((match) => {
+  const mentions = sentencesOf(note).flatMap((sentence) => [...sentence.matchAll(name)].filter((match) => !isAnotherVisit(sentence, match.index)).map((match) => {
     const after = sentence.slice(match.index + match[0].length);
     return (OUT_BEFORE_RE.test(sentence.slice(0, match.index)) || OUT_AFTER_RE.test(after)) && !SOME_PLACE_RE.test(after);
   }));

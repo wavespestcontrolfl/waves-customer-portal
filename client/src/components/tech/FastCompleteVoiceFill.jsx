@@ -592,7 +592,7 @@ function FailedRead({ retrying, locked, onRetry, onSkip }) {
   return (
     <div className="tech-failed-read" role="group" aria-label="Note not read">
       <p className="tech-visit-warning" role="alert">Couldn’t read the note</p>
-      <Button type="button" variant="primary" className="tech-visit-action" disabled={locked || retrying} onClick={onRetry}>Retry</Button>
+      {onRetry && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked || retrying} onClick={onRetry}>Retry</Button>}
       <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked || retrying} onClick={onSkip}>Skip</Button>
     </div>
   );
@@ -665,7 +665,7 @@ export function VoiceFillMicBar({ voice, locked, onPendingChange }) {
 // Inside the form block: what the fill set (to confirm) and could not settle.
 export function VoiceFillReview({ voice, locked }) {
   if (!voice.enabled) return null;
-  const failed = voice.retry && voice.checks.find((check) => check.text === PRODUCT_READ_FAILED);
+  const failed = voice.failedLine && voice.checks.find((check) => check.text === PRODUCT_READ_FAILED);
   return (
     <>
       <ConfirmSection confirms={voice.confirms} locked={locked} onConfirm={voice.confirm} />

@@ -38,6 +38,19 @@ describe('the usual', () => {
   ])('"%s" keeps Taurus', (note) => {
     expect(ids(rules(note, { products: [{ productId: 't', amount: null }] }))).toContain('t');
   });
+  test.each([
+    ['Did the usual today. Will not use Crosscheck next visit.', ['t', 'c', 's']],
+    ['Did the usual. Last time we did not use Taurus.', ['t', 'c', 's']],
+    ['Did the usual. Next visit, no Taurus.', ['t', 'c', 's']],
+    ['Did the usual. Won’t use Taurus next time.', ['t', 'c', 's']],
+    ['Did the usual. No Taurus today, will use it next visit.', ['c', 's']],
+    ['Did the usual. Could not use Taurus.', ['c', 's']],
+    ['Did the usual. Skipped Taurus until next visit.', ['c', 's']],
+    ['Did the usual. Will use Taurus next visit. Skipped Taurus.', ['c', 's']],
+  ])('only what was left out today is left out: %s', (note, want) => {
+    expect(rules(note, {}).products.map((product) => product.productId)).toEqual(want);
+    expect(rules(note, { rows: MIX }).kept.map((row) => row.productId)).toEqual(want);
+  });
   test('a product already on the sheet comes off, unless the technician set its amount: then it is asked about', () => {
     const note = 'Did the usual, but no Taurus today.';
     const auto = rules(note, { rows: MIX });

@@ -279,3 +279,49 @@ test('a note that could not be read is one red line: Retry reads it again, Skip 
   fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
   expect(screen.queryByText('Couldn’t read the note')).toBeNull();
 });
+
+test('an amount that was said stands alone: no gallons or rate the sheet worked out goes with it', async () => {
+  const two = { ...said('taurus', '2 fluid ounces of Taurus'), amount: 2, unit: 'fl_oz' };
+  for (const first of ['', 'Sprayed Taurus.']) {
+    let products = [said('taurus', 'Taurus')];
+    const base = makeRequest();
+    const request = async (path, options) => (path.includes('/voice-fill/products') ? { enabled: true, available: true, status: 'read', products, unclear: [] } : base(path, options));
+    const box = await open(request);
+    if (first) {
+      say(box, first);
+      await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+    }
+    products = [two];
+    say(box, 'Used 2 fluid ounces of Taurus outside.');
+    await waitFor(() => expect(line('Taurus SC')?.textContent).toContain('2 fl oz'));
+    expect(line('Taurus SC').textContent).not.toContain('¾ gal ·');
+    const tap = async (name) => {
+      await waitFor(() => expect(screen.getByRole('button', { name }).disabled).toBe(false));
+      fireEvent.click(screen.getByRole('button', { name }));
+    };
+    await tap('Generate AI report');
+    await screen.findByText('Report the customer will see');
+    await tap('Send and finish');
+    await waitFor(() => expect(base.calls.some((c) => c.path.endsWith('/complete'))).toBe(true), { timeout: 4000 });
+    const [row] = base.calls.find((c) => c.path.endsWith('/complete')).body.products;
+    expect([Number(row.totalAmount), row.amountUnit]).toEqual([2, 'fl_oz']);
+    expect(row.rate ?? null).toBeNull();
+    cleanup();
+  }
+});
+
+test('Retry goes away once the note reader is turned off, and Skip still works', async () => {
+  const base = makeRequest();
+  let error = new Error('offline');
+  const box = await open(async (path, options) => {
+    if (path.includes('/voice-fill/products')) throw error;
+    return base(path, options);
+  });
+  say(box, 'Sprayed Taurus.');
+  await screen.findByText('Couldn’t read the note');
+  error = Object.assign(new Error('gone'), { status: 404 });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(screen.queryByText('Couldn’t read the note')).toBeNull();
+});
