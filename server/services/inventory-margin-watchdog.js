@@ -55,7 +55,7 @@ const WATCHED_SERVICES = Object.freeze([
   {
     engineServiceKey: 'mosquito',
     inventoryServiceKey: 'mosquito',
-    serviceTypesOverride: ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'],
+    serviceTypesOverride: ['Mosquito Treatment - Monthly & Seasonal Plans'],
     label: 'Mosquito Control (12x)',
     engineServices: { mosquito: { tier: 'monthly12' } },
     visitsPerYear: 12,

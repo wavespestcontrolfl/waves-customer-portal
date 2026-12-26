@@ -217,7 +217,7 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
-                service_type: 'Mosquito Treatment - Essential Barrier',
+                service_type: 'Mosquito Treatment - Monthly & Seasonal Plans',
                 product_id: 'prod-2',
                 product_name: 'Talak 7.9 F',
                 inventory_unit: 'fl_oz',
@@ -229,7 +229,7 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
-                service_type: 'Mosquito Treatment - IGR',
+                service_type: 'Mosquito Treatment - Monthly & Seasonal Plans',
                 product_id: 'prod-igr',
                 product_name: 'Tekko Pro',
                 inventory_unit: 'fl_oz',
@@ -297,7 +297,7 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
-      // Composite mosquito program includes both barrier and IGR components
+      // Every product on the plan's list counts
       expect(res.products.find((p) => p.productId === 'prod-igr').expectedQty).toBe(2);
       // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
       expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);

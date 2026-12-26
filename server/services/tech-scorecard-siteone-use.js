@@ -366,7 +366,7 @@ function resolveCompositeMappings(labels, usageByLabel) {
  * Resolve a non-lawn (pest/structural/mosquito/tree-shrub) visit's catalog service name / key
  * to its service_product_usage rows:
  * 1) composite mosquito programs keep an exact barrier label (e.g. Precision Barrier) + IGR,
- *    or fall back to SERVICE_MAP[key].serviceTypes (Essential Barrier + IGR),
+ *    or fall back to SERVICE_MAP[key].serviceTypes (a plan's own list; Essential Barrier + IGR for one-time),
  * 2) exact lowercase match, 3) trailing " Service" stripped, 4) SERVICE_MAP[key].serviceTypes.
  * Lawn visits are excluded here because W-2 techs are pest-only under the service-line split
  * and lawn dosing depends on waveguard-plan-engine.js (nutrient targets, shade gates, blackouts).
