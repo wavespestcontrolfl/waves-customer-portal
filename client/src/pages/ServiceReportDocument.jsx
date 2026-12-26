@@ -1149,7 +1149,7 @@ export default function ServiceReportDocument({ data, token }) {
       />
 
         {/* Info grid */}
-        <div className="doc-keep doc-info-grid field-info-grid" style={{ display: 'grid', gridTemplateColumns: conditions ? '1.2fr 1.1fr 0.9fr' : '1fr 1fr' }}>
+        <div className="doc-keep doc-info-grid field-info-grid" style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(0, 1fr)' }}>
           {/* minWidth:0 on each column: grid otherwise honours a long unbroken
               email's min-content width and squeezes the other two columns. */}
           <div style={{ minWidth: 0 }}>
