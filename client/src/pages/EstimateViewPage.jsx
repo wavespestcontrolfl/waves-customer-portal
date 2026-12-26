@@ -118,10 +118,7 @@ import {
   GLASS_COPY,
 } from '../lib/estimate-glass-copy';
 import {
-  GlassProofStrip,
-  GlassSectionCta,
   GlassStickyBookBar,
-  useFeaturedReviews,
   GlassFrequencyPills,
 } from '../components/estimate/glass/GlassEstimateExtras';
 import { quoteRequiredReasonNote, quoteRequiredReasonText } from '../lib/quoteDisplay';
@@ -984,11 +981,7 @@ function headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail,
   return [nameLine, clean(address), contactPair].filter(Boolean);
 }
 
-// `headingAs` lets a state that already owns the page's h1 keep this framing
-// without a second one. It is presentation-identical -- only the element
-// changes -- and exists because the load-error state below renders its own h1
-// on the state card.
-function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null, headingAs: HeadingTag = 'h1' }) {
+function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null }) {
   const firstName = customerFirstName || 'there';
   const headlineText = String(headline || UNIVERSAL_HEADLINE).replace('{first}', firstName);
   const phoneDisplay = formatCustomerPhone(customerPhone);
@@ -1012,7 +1005,7 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
             "· {service}" suffix instead of stacking both. */}
         {eyebrowOverride || `Your estimate${serviceLabel ? ` · ${serviceLabel}` : ''}`}
       </div>
-      <HeadingTag style={{
+      <h1 style={{
         fontSize: s.h1Size,
         fontWeight: 500,
         letterSpacing: '-0.01em',
@@ -1021,7 +1014,7 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
         margin: 0,
       }}>
         {headlineText}
-      </HeadingTag>
+      </h1>
       {subline ? (
         <p style={{ margin: s.subMargin, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.45, maxWidth: '62ch' }}>
           {subline}
@@ -5773,7 +5766,8 @@ export function EstimateReferralCard({ referral, token, staffView = false }) {
   };
   return (
     <ReferralShareCard
-      referral={referral}
+      referral={{ ...referral, cta: 'Refer a friend' }}
+      quiet
       fetchLink={fetchLink}
       staffView={staffView}
       className="estimate-referral-card"
@@ -5783,7 +5777,7 @@ export function EstimateReferralCard({ referral, token, staffView = false }) {
       styles={{
         heading: { fontSize: 20, lineHeight: 1.35, fontWeight: 600, color: COLORS.navy, margin: '0 0 14px' },
         offer: { fontSize: 16, lineHeight: 1.5, color: COLORS.navy, margin: '-6px 0 14px' },
-        button: { ...estimateCtaStyle, display: 'inline-block', fontSize: 16 },
+        button: { ...estimateSecondaryCtaStyle, fontSize: 16, minHeight: 48 },
         link: { ...estimateCtaStyle, display: 'inline-block', fontSize: 16, textDecoration: 'none', margin: '10px 6px 0' },
         code: { fontSize: 20, fontWeight: 700, color: COLORS.navy, letterSpacing: '0.04em', marginRight: 10 },
         copy: { ...estimateSecondaryCtaStyle, padding: '6px 12px', fontSize: 14 },
@@ -6739,12 +6733,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [pickTimePrompt, setPickTimePrompt] = useState(0);
   useEffect(() => { if (selectedSlotId) setPickTimePrompt(0); }, [selectedSlotId]);
   const promptPickTime = useCallback(() => { if (!selectedSlotId) setPickTimePrompt((n) => n + 1); scrollToBookingSection(); }, [selectedSlotId]);
-  // Curated Google-review pool for the glass hero proof strip (PR C) —
-  // fetched only when the glass copy is active.
-  const featuredReviews = useFeaturedReviews(glassCopyActive(), 12);
-  // serviceMode: 'recurring' | 'one_time'. Most estimates default to
-  // recurring; structurally one-time estimates are forced to one_time after
-  // the data endpoint loads.
   const [serviceMode, setServiceMode] = useState('recurring');
   const [paymentPreference, setPaymentPreference] = useState(null);
   const [ctaPhase, setCtaPhaseState] = useState('configure');
@@ -7464,7 +7452,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // /data may serve an expired group anchor for navigation, while /pdf
     // still withholds its expired offer. Keep the other document tools.
     <DocumentActionBar
-      compact
       pdfUrl={data?.cta?.terminalState === 'expired' ? null : `${API_BASE}/estimates/${token}/pdf`}
       printFallbackDownload={data?.cta?.terminalState !== 'expired'}
       pdfFileName="Waves_Estimate.pdf"
@@ -9803,14 +9790,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   }
   if (loadError) {
     return (
-      // The header stays: it is NOT blank on a failed load — Header falls back
-      // to "there" for the name and to UNIVERSAL_HEADLINE, so removing it
-      // deleted the page's framing from the outage state. What it must not do
-      // is render a second `h1`, since the state card now carries one (the
-      // `r2b` evidence run measured h1:2 here), so it renders the same copy as
-      // a <p>.
       <Page website={websiteMode}>
-        <Header customerFirstName={null} address={null} headingAs="p" />
         <PublicLoadError resource="estimate" onRetry={() => loadEstimate().catch(() => {
           setLoadError(true);
           setLoading(false);
@@ -11623,9 +11603,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             confirmTierMove={confirmTierMove} cancelTierMove={cancelTierMove} onModeChange={resetForServiceModeChange}
           />
 
-          {/* Glass (PR C): proof before price — continuous five-star ticker. */}
-          {glassContent ? <GlassProofStrip reviews={featuredReviews} /> : null}
-
           <div id={PRICE_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {renderQuoteDetailCards()}
             <WhatYouPayBox box={whatYouPay} />
@@ -11711,15 +11688,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
           <EstimateErrorBanner error={error} />
 
-          {/* Beside the decision: under the Approve button once a time is
-              picked, under the time list before that (owner 2026-11-21). */}
-          {softExitLink}
           {textUsBelowAccept}
 
-          {/* Glass-ordered tail (approved section positioning): why-price-
-              custom with its lock-in CTA, reviews with the join CTA, the app
-              section, Ask, then the lawn upsell — replaces both the
-              aiPanelBlock spot above and the shared tail below. */}
           {glassContent ? (
             <>
               <WaveGuardIntelligenceCard intelligence={walkthroughState.effectiveIntelligence}
@@ -11729,18 +11699,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 mistingLayout={data.mistingLayout || null}
                 roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto}
                 noVisitLine={noVisitLine}
-                lockInCta={canShowSlotPicker
-                  ? <GlassSectionCta label="This price fits my home — lock it in →" onClick={promptPickTime} style={{ justifyContent: 'center' }} />
-                  : null}
               />
-              {/* GBP proof directly after the review quotes. The report
-                  showcase card was removed from the estimate page entirely
-                  (owner 2026-07-11). This branch's approved reviews-before-app
-                  order is preserved. */}
-              {/* GBP proof now rides inside CustomerReviews (owner 2026-08-08
-                  — the standalone card read as a duplicate review section). */}
-              <CustomerReviews onJoinNeighbors={canShowSlotPicker ? scrollToBookingSection : null} />
-              <AppShowcaseCard onBookToday={canShowSlotPicker ? scrollToBookingSection : null} />
+              <CustomerReviews />
               {!isRegulatedCertificateSurface ? (
                 <EstimateAskBar
             preview={readOnlyPreview}
@@ -11751,7 +11711,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   chips={askChips}
                 />
               ) : null}
-              {softExitLink}
               <EstimateAddServiceRequestCard
                 offer={offerCardOffer}
                 requestState={addServiceRequestState}
@@ -11763,17 +11722,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         </>
       )}
 
-      {/* During slot review the booking section isn't rendered, so the app
-          card's "Book today!" would scroll nowhere — drop it for that phase.
-          The glass configure branch renders app + reviews in its own ordered
-          tail above, so only the contact hatch + guarantee remain here. */}
-      {glassContent && !(ctaPhase === 'review' && reservation) ? null : (
-        <>
-          <AppShowcaseCard onBookToday={canShowSlotPicker && !(ctaPhase === 'review' && reservation) ? scrollToBookingSection : null} />
-          <CustomerReviews />
-          {ctaPhase === 'review' && reservation ? null : softExitLink}
-        </>
-      )}
+      {/* The time review and a page without the glass copy show the Questions card
+          higher up, so the reviews close them here. */}
+      {glassContent && !(ctaPhase === 'review' && reservation) ? null : <CustomerReviews />}
+      <AppShowcaseCard />
+      {ctaPhase === 'review' && reservation ? null : softExitLink}
       {/* Sticky mobile book bar (glass, ≤640px via CSS): live price/period +
           slot-aware approve. Configure phase only — during slot review it
           would cover the confirm/cancel buttons. */}

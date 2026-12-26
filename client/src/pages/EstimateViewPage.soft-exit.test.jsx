@@ -299,14 +299,12 @@ describe('estimate page: the "Not ready yet?" link', () => {
   const sheet = () => within(document.querySelector('[role="dialog"]'));
   const sheetTitle = () => document.querySelector('[role="dialog"]')?.getAttribute('aria-label');
 
-  it('shows twice, beside the approve area and at the page bottom, and opens the sheet', async () => {
+  it('shows once, at the end of the page, and opens the sheet', async () => {
     const { container } = await renderPage(payload({ softExit: true, softExitChange: true }));
     const links = await screen.findAllByText(LINK);
-    expect(links).toHaveLength(2);
-    // The first one comes before the Ask Waves box; the second one after it.
+    expect(links).toHaveLength(1);
     const ask = container.querySelector('#estimate-ask-section');
-    expect(links[0].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(links[1].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(links[0].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     fireEvent.click(links[0]);
     expect(sheetTitle()).toBe('Not ready yet?');
   }, 20000);

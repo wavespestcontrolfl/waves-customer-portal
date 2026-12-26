@@ -194,6 +194,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/invoices/:id/charge-card-quote` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/record-payment` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/void` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices/charts` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/stats` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/kb` | admin-kb |
 | GET | `/api/admin/kb/:id` | admin-kb |

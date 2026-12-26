@@ -264,7 +264,7 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Map', exact: true })).not.toBeInTheDocument();
     const lists = within(screen.getByRole('tablist', { name: 'Customer lists' }));
-    expect(lists.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['All', 'Active', 'Leads', 'Owes', 'Risk', 'Past']);
+    expect(lists.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['All', 'Active', 'Leads', 'Owes', 'Risk', 'Past', 'Dashboard']);
     const last = () => new URL(String(fetch.mock.calls.filter(([u]) => String(u).includes('/admin/customers?')).at(-1)[0]), 'http://x').searchParams;
     expect(last().get('searchStatus')).toBe('1');
     expect(last().get('section')).toBeNull();
@@ -273,6 +273,29 @@ describe('CustomersPageV2 workflow state', () => {
     expect(last().get('page')).toBe('1');
     fireEvent.click(lists.getByRole('tab', { name: 'All' }));
     await waitFor(() => expect(last().get('section')).toBeNull());
+  });
+
+  it('opens the charts beside the lists, and a search or a list goes back to customers', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const charts = { unit: 'month', unfinished: true, buckets: [{ start: '2026-12-01', end: '2026-12-26', joined: 5, left: 2 }], reasons: [], stayed: [] };
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (String(url).includes('/admin/customers/charts')) return response(charts);
+      return String(url).includes('/admin/customers?') ? response(list) : response({});
+    }));
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+    const row = 'Open Avery Customer customer profile';
+    await screen.findByRole('button', { name: row });
+    const open = (name) => fireEvent.click(screen.getByRole('tab', { name }));
+    open('Dashboard');
+    expect(await screen.findByText('3 more plans joined than left')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: row })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => /section=dashboard/.test(String(url)))).toBe(false);
+    open('All');
+    expect(await screen.findByRole('button', { name: row })).toBeInTheDocument();
+    open('Dashboard');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
+    expect(await screen.findByRole('button', { name: row })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it.each(['Owes', 'Risk'])('keeps the %s list when staff tap it after the alert link opened At risk', async (name) => {

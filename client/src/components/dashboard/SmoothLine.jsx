@@ -66,7 +66,7 @@ function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
   );
 }
 
-const lineOf = (points, name) => points.some((p) => p[name] > 0) && points.map((p) => (p[name] === null ? null : p[name] || 0));
+const lineOf = (points, name) => points.some((p) => p[name]) && points.map((p) => (p[name] === null ? null : p[name] || 0));
 
 // A second line in the stretches where it is known: a point whose figure is null leaves a gap.
 function runs(spots, values) {

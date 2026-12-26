@@ -92,9 +92,7 @@ const callButtonStyle = {
 function Unavailable() {
   return (
     <CustomerColumn column="flow">
-      <PublicStateCard state="not-found" title="This page is not available" contact="call">
-        Call us and we will help.
-      </PublicStateCard>
+      <PublicStateCard state="not-found" resource="page" />
     </CustomerColumn>
   );
 }

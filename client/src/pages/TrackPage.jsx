@@ -17,7 +17,6 @@ function isRecipientTrackToken(token) {
   return RECIPIENT_TRACK_TOKEN_RE.test(token || '');
 }
 import {
-  WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_TEL,
   WAVES_SUPPORT_SMS_TEL,
 } from '../constants/business';
@@ -1019,21 +1018,13 @@ function NotFoundCard() {
   // (estimate, pay, track) onto the button pair means rewriting that sentence,
   // which is a copy decision for the owner — deferred, see DECISIONS.
   return (
-    <PublicStateCard state="not-found" title="Tracking link unavailable" contact="none">
-      This tracking link has expired or isn&rsquo;t valid. Call us at{' '}
-      <a href={WAVES_SUPPORT_PHONE_TEL} style={{ color: TRACK_SURFACE.text }}>{WAVES_SUPPORT_PHONE_DISPLAY}</a>{' '}
-      if you need help with your service.
-    </PublicStateCard>
+    <PublicStateCard state="not-found" resource="visit" />
   );
 }
 
 function TransientErrorCard({ onRetry }) {
   return (
-    <PublicStateCard state="error" title={<>We couldn&rsquo;t load your tracker</>} onRetry={onRetry}>
-      Something went wrong on our end — your tracking link is still good.
-      Try again in a moment, or call us at{' '}
-      <a href={WAVES_SUPPORT_PHONE_TEL} style={{ color: TRACK_SURFACE.text }}>{WAVES_SUPPORT_PHONE_DISPLAY}</a>.
-    </PublicStateCard>
+    <PublicStateCard state="error" resource="visit" onRetry={onRetry} />
   );
 }
 

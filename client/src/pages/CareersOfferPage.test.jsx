@@ -569,7 +569,7 @@ describe('CareersOfferPage — open state', () => {
     expect(await screen.findByText('This page is out of date. Please reload it and try again.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Your job offer' })).toBeInTheDocument(); // the page still says what it is
     expect(screen.getByRole('button', { name: 'Reload page' })).toBeEnabled();
-    expect(screen.queryByText(/load that offer link/)).toBeNull();
+    expect(screen.queryByText(/load your offer link/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Accept and sign' })).toBeNull();
   });
 
@@ -596,7 +596,7 @@ describe('CareersOfferPage — open state', () => {
   ])('shows the load error, not the offer, when the offer read is %s', async (label, body) => {
     globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(body));
     renderPage();
-    expect(await screen.findByText(/load that offer link/)).toBeInTheDocument();
+    expect(await screen.findByText(/load your offer link/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept and sign' })).toBeNull();
   });
 

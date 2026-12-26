@@ -420,17 +420,13 @@ export default function ProjectReportViewPage() {
   // fold — the drift this migration exists to remove.
   if (loadError) return (
     <CustomerColumn style={{ fontFamily: FONT_BODY }}>
-      <PublicStateCard state="error" title="We couldn&rsquo;t load that project report" onRetry={() => setLoadAttempt(a => a + 1)}>
-        This looks temporary. Your link is still valid&mdash;check your connection and try again.
-      </PublicStateCard>
+      <PublicStateCard state="error" resource="report" onRetry={() => setLoadAttempt(a => a + 1)} />
     </CustomerColumn>
   );
 
   if (!data || data.error) return (
     <CustomerColumn style={{ fontFamily: FONT_BODY }}>
-      <PublicStateCard state="not-found" title="Report unavailable" contact="call">
-        This link may have expired or is not valid.
-      </PublicStateCard>
+      <PublicStateCard state="not-found" resource="report" />
     </CustomerColumn>
   );
 

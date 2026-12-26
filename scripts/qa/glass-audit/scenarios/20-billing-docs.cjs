@@ -362,7 +362,7 @@ module.exports = [
       { name: 'covered-by-credit', handle: payHandle({ status: 'prepaid', creditApplied: 174, amountDue: 0 }), ready: 'nothing due', widths: [390, 1440] },
       { name: 'stripe-blocked', ready: 'load the secure payment form', widths: [390, 1440], settle: 500 },
       { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/pay/${PAY_TOKEN}` ? serverError() : null), ready: 'Try again', widths: [390, 1440] },
-      { name: 'not-found', handle: ({ method, path }) => (method === 'GET' && path === `/api/pay/${PAY_TOKEN}` ? json({ error: 'Invoice not found' }, 404) : null), ready: "couldn't find that invoice", widths: [390, 1440] },
+      { name: 'not-found', handle: ({ method, path }) => (method === 'GET' && path === `/api/pay/${PAY_TOKEN}` ? json({ error: 'Invoice not found' }, 404) : null), ready: 'find that invoice', widths: [390, 1440] },
     ],
   },
   {
@@ -406,7 +406,7 @@ module.exports = [
     states: [
       { name: 'default' },
       { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/public/price-change/${PRICE_TOKEN}` ? serverError() : null), ready: 'Try again', widths: [390, 1440] },
-      { name: 'not-found', handle: ({ method, path }) => (method === 'GET' && path === `/api/public/price-change/${PRICE_TOKEN}` ? json({ error: 'Not found' }, 404) : null), ready: 'Notice not found', widths: [390, 1440] },
+      { name: 'not-found', handle: ({ method, path }) => (method === 'GET' && path === `/api/public/price-change/${PRICE_TOKEN}` ? json({ error: 'Not found' }, 404) : null), ready: 'find that pricing notice', widths: [390, 1440] },
     ],
   },
 ];

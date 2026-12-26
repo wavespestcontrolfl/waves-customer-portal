@@ -16,7 +16,7 @@ describe('EstimateReferralCard', () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ code: 'WAVES-1', link: 'https://x', smsBody: 's', emailSubject: 'e', emailBody: 'b' }) }));
     vi.stubGlobal('fetch', fetchMock);
     render(<EstimateReferralCard referral={referral} token="tok" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Send My Referral Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refer a friend' }));
     await screen.findByText('WAVES-1');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/estimates\/tok\/referral-link$/);
@@ -26,7 +26,7 @@ describe('EstimateReferralCard', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     render(<EstimateReferralCard referral={referral} token="tok" staffView />);
-    fireEvent.click(screen.getByRole('button', { name: 'Send My Referral Link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refer a friend' }));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByText(/Staff view/i)).toBeInTheDocument();
   });

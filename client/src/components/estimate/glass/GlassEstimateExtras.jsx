@@ -6,12 +6,9 @@
  * under the glass theme (now unconditional); chrome lives in glass-components.css,
  * scoped to html[data-glass-theme].
  */
-import { useEffect, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { approveSlotWhen } from '../../../lib/estimate-glass-slots';
 import './glass-components.css';
-
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 /**
  * The featured-reviews endpoint returns star_rating >= 4 — every glass
@@ -64,73 +61,6 @@ export function GlassFrequencyPills({ frequencies, selected, onChange, disabled 
             </button>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Fetch for the curated Google-review pool — same endpoint the reviews card
- * uses (/api/reviews/featured). `enabled` gates the request so non-glass
- * renders never pay for it; returns [] until loaded or on failure so
- * callers can just render nothing.
- */
-export function useFeaturedReviews(enabled, limit = 12) {
-  const [reviews, setReviews] = useState([]);
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let cancelled = false;
-    fetch(`${API_BASE}/reviews/featured?limit=${limit}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('reviews fetch failed'))))
-      .then((body) => {
-        if (cancelled) return;
-        setReviews((body?.reviews || []).filter((x) => x?.text && !x.fallback));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [enabled, limit]);
-  return reviews;
-}
-
-// One short pull-quote per review — first sentence if it stays punchy,
-// otherwise skip. Real 5-star quotes only, never truncated mid-thought.
-function tickerQuotes(reviews) {
-  return fiveStarReviews(reviews)
-    .map((r) => {
-      const first = String(r.text).split(/(?<=[.!?])\s/)[0].trim();
-      return first.length >= 20 && first.length <= 90 ? { quote: first, name: r.reviewerName } : null;
-    })
-    .filter(Boolean)
-    .slice(0, 7);
-}
-
-/**
- * Hero proof strip — continuous single-line ticker of short review quotes
- * above the price card. Renders nothing without at least 3 usable quotes
- * (a 1-quote "marquee" reads as filler, not proof).
- */
-export function GlassProofStrip({ reviews }) {
-  const quotes = tickerQuotes(reviews || []);
-  if (quotes.length < 3) return null;
-  const items = quotes.map((q, i) => (
-    <span key={`${q.name}-${i}`} className="gc-proof-item">
-      <span className="gc-proof-stars" aria-hidden="true">★★★★★</span>
-      <span style={{ fontStyle: 'italic' }}>“{q.quote}”</span>
-      <span style={{ fontWeight: 600, color: '#04395E' }}>— {q.name}</span>
-    </span>
-  ));
-  return (
-    <div className="gc-proof" aria-label="Recent 5-star Google reviews">
-      <div className="gc-proof-track">
-        {items}
-        {/* second copy makes the -50% keyframe loop seamless */}
-        {quotes.map((q, i) => (
-          <span key={`dup-${q.name}-${i}`} className="gc-proof-item" aria-hidden="true">
-            <span className="gc-proof-stars">★★★★★</span>
-            <span style={{ fontStyle: 'italic' }}>“{q.quote}”</span>
-            <span style={{ fontWeight: 600, color: '#04395E' }}>— {q.name}</span>
-          </span>
-        ))}
       </div>
     </div>
   );
@@ -236,16 +166,3 @@ export function GlassScarcityBadge({ info }) {
   );
 }
 
-/**
- * Gold section CTA pill ("This price fits my home — lock it in →",
- * "Join your neighbors →") — scrolls to the approve/booking section.
- */
-export function GlassSectionCta({ label, onClick, style }) {
-  return (
-    <div style={{ display: 'flex', margin: '16px 0 4px', ...style }}>
-      <button type="button" className="gc-section-cta" data-glass-pill="" onClick={onClick}>
-        {label}
-      </button>
-    </div>
-  );
-}

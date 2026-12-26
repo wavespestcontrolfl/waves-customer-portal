@@ -144,7 +144,7 @@ function classify(statIO) {
       else if (/^\$[\d,.]+$/.test(own) && fs >= 18) {
         el.setAttribute('data-gt', 'metric');
         if (el.parentElement) el.parentElement.setAttribute('data-g-pricerow', '');
-      } else if ((own === own.toUpperCase() || cs.textTransform === 'uppercase') && own.length >= 3 && own.length <= 60 && fs <= 16 && !/[@\d]/.test(own) && /[A-Za-z]/.test(own)) {
+      } else if ((own === own.toUpperCase() || el.style.textTransform === 'uppercase') && own.length >= 3 && own.length <= 60 && fs <= 16 && !/[@\d]/.test(own) && /[A-Za-z]/.test(own)) {
         el.setAttribute('data-gt', 'eyebrow');
       } else if (fs <= 12) el.setAttribute('data-gt', 'fine');
       else if (fs >= 13 && fs <= 19) {

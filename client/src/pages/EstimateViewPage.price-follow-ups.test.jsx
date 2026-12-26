@@ -211,6 +211,7 @@ describe('estimate page: first-visit line and Ask Waves link under the price', (
     })));
     const { container } = render(<EstimateViewPage />);
     await waitFor(() => expect(firstVisitLine(container)).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Add a promo or referral code' }));
     fireEvent.change(screen.getByLabelText('Promo or referral code'), { target: { value: 'NEIGHBOR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(firstVisitLine(container)).toBeNull());

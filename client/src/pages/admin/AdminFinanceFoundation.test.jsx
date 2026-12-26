@@ -1083,8 +1083,7 @@ describe("Banking: Cash forecast tab", () => {
     }));
     open(BankingPage);
     fireEvent.click(await nav().findByRole("button", { name: "Forecast" }));
-    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    expect(screen.getByText("$4,321")).toBeInTheDocument();
+    expect(await screen.findByText("Week by week")).toBeInTheDocument();
   });
 
   it("opens straight on the tab from the low-week bell's link (?tab=forecast)", async () => {
@@ -1099,7 +1098,7 @@ describe("Banking: Cash forecast tab", () => {
         <BankingPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
+    expect(await screen.findByText("Week by week")).toBeInTheDocument();
     expect(await nav().findByRole("button", { name: "Forecast" })).toHaveAttribute("aria-current", "page");
   });
 

@@ -690,12 +690,13 @@ function SecureAppointmentPageInner({ token }) {
     );
   }
 
+  // A tablet handed over by the technician shows no way to leave the page.
+  const stateContact = handoffMode ? 'none' : undefined;
+
   if (state === 'notfound') {
     return (
       <Shell locked={handoffMode}>
-        <PublicStateCard state="not-found" contact={handoffMode ? 'none' : undefined} title={<>We couldn&rsquo;t find that link</>}>
-          The link may have been mistyped. Text or call us and we&rsquo;ll sort it out.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="page" contact={stateContact} />
       </Shell>
     );
   }
@@ -709,9 +710,7 @@ function SecureAppointmentPageInner({ token }) {
   if (state === 'unavailable') {
     return (
       <Shell locked={handoffMode}>
-        <PublicStateCard state="error" title={<>We couldn&rsquo;t load that link</>} onRetry={retryLoad}>
-          This looks temporary. Your link is still valid&mdash;try again in a moment.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="page" contact={stateContact} onRetry={retryLoad} />
       </Shell>
     );
   }
@@ -719,7 +718,7 @@ function SecureAppointmentPageInner({ token }) {
   if (state === 'stale_bundle') {
     return (
       <Shell locked={handoffMode}>
-        <PublicStateCard state="error" title={<>Please refresh this page</>} onRetry={() => window.location.reload()}>
+        <PublicStateCard state="error" contact="none" title={<>Please refresh this page</>} onRetry={() => window.location.reload()}>
           {CONSENT_VERSION_STALE_MESSAGE} Your link is still valid.
         </PublicStateCard>
       </Shell>
@@ -731,7 +730,7 @@ function SecureAppointmentPageInner({ token }) {
       <Shell locked={handoffMode}>
         <PublicStateCard
           state="expired"
-          contact={handoffMode ? 'none' : undefined}
+          contact={stateContact}
           title={standalone ? 'This link is no longer active' : 'Nothing needed here'}
         >
           {standalone
