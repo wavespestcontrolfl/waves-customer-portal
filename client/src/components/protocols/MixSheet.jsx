@@ -9,7 +9,7 @@ import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { yearWords } from "../admin/YearUse";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
-import { ActionFeedback, Button, Input, Select, cn } from "../ui";
+import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
 import MixWith from "./MixWith";
 import { ProductLinks } from "./ServiceSopSheet";
@@ -70,7 +70,7 @@ const WAYS = { spots: "Spots", lawn: "Whole lawn" };
 // A lawn spray goes on spots, by the backpack, or on the whole lawn, by its size (owner 2026-12-26).
 const WayPicker = ({ way, onPick }) => (
   <div role="group" aria-label="Where" className="grid grid-cols-2 gap-2">
-    {Object.entries(WAYS).map(([key, name]) => <Button key={key} variant="secondary" className={cn(key === way && "border-[var(--waves-ocean)] bg-[var(--waves-ice)]")} aria-pressed={key === way} onClick={() => onPick(key)}>{name}</Button>)}
+    {Object.entries(WAYS).map(([key, name]) => <Button key={key} aria-pressed={key === way} onClick={() => onPick(key)}>{name}</Button>)}
   </div>
 );
 // The water for the whole lawn, in equal fills of the rig.
@@ -277,7 +277,7 @@ function ProductSearch({ products, lines, value, onPick }) {
     .filter(({ name, activeIngredient }) => [name, activeIngredient].some((text) => ` ${text || ""}`.toLowerCase().match(/[^a-z0-9]+[a-z0-9]+/g)?.some((word) => word.replace(/[^a-z0-9]/g, "").startsWith(typed.trim().toLowerCase().split(/\s+/)[0]))))
     .sort((a, b) => mine(b) - mine(a)).slice(0, MOST);
   return <>
-    <Input type="search" aria-label="Product" placeholder="Search products" autoComplete="off" value={picked ? picked.name : typed} onChange={({ target }) => { onPick(""); setTyped(target.value); }} />
+    <SearchInput aria-label="Product" density="comfortable" className="min-h-12" value={picked ? picked.name : typed} onChange={({ target }) => { onPick(""); setTyped(target.value); }} />
     {found.length > 0 && <RowCard>{found.map(({ id, name }) => <OpenRow key={id} picture={<ProductPhotoById productId={id} size={44} />} name={name} onOpen={() => { setTyped(name); onPick(id); }} />)}</RowCard>}
     {!picked && typed.trim().length > 1 && !found.length && <ActionFeedback>No product by that name.</ActionFeedback>}
   </>;

@@ -36,15 +36,14 @@ function IfNeeded({ steps, D }) {
   return <ul style={{ margin: 0, paddingLeft: 20 }}>{steps.map((step, i) => <li key={i} style={{ marginBottom: 8 }}><Step text={step} mutedColor={D.muted} /></li>)}</ul>;
 }
 
-// The card shows what to do on this stop, in one order: notes for the visit, the steps, safety, amounts, then the
-// "if needed" work behind a tap. Safety is never folded. The source, program name and goal are in the SOP (`full`);
-// amounts are above it on the stop's screen. Only a product with none there keeps its amount and warnings here (`mixRates`).
-function ProcedureText({ procedure, D, full = false, products = null, mixRates = [] }) {
+// What to do on this stop, in one order: notes for the visit, the steps, safety, amounts, then the "if needed" work.
+// Amounts are on the stop's own screen. Only a product with none there keeps its amount and warnings here (`mixRates`).
+function ProcedureText({ procedure, D, products = null, mixRates = [] }) {
   return <>
-    {full && <><p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
-    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3></>}
-    <p style={full ? undefined : { fontWeight: 500, margin: '0 0 4px' }}>{procedure.title}</p>
-    {full && procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
+    <p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
+    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3>
+    <p>{procedure.title}</p>
+    {procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
     {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, margin: '8px 0', borderRadius: 10, background: D.bg }}>{note}</p>)}
     <StepList steps={procedure.steps} D={D} />
     {procedure.safety?.length > 0 && <>
@@ -52,16 +51,11 @@ function ProcedureText({ procedure, D, full = false, products = null, mixRates =
       <ul style={{ margin: 0, paddingLeft: 20 }}>{procedure.safety.map((rule, i) => <li key={i} style={{ marginBottom: 8 }}>{rule}</li>)}</ul>
     </>}
     {mixRates.length > 0 && <div style={{ marginTop: 16 }}><ProtocolMixTable mixRates={mixRates} products={products} stacked /></div>}
-    {procedure.conditional.length > 0 && (full ? <>
+    {procedure.conditional.length > 0 && <>
       <h4 style={headingStyle}>If needed</h4>
       <IfNeeded steps={procedure.conditional} D={D} />
-    </> : <details className="group" style={{ marginTop: 12, borderTop: `1px solid ${D.border}` }}>
-      <summary className="u-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, fontWeight: 600, cursor: 'pointer' }}>
-        If needed<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />
-      </summary>
-      <IfNeeded steps={procedure.conditional} D={D} />
-    </details>)}
-    {full && procedure.notes.length > 0 && <>
+    </>}
+    {procedure.notes.length > 0 && <>
       <h4 style={headingStyle}>Protocol notes</h4>
       {procedure.notes.map((note, i) => <p key={i}>{note}</p>)}
     </>}
@@ -69,10 +63,11 @@ function ProcedureText({ procedure, D, full = false, products = null, mixRates =
 }
 
 function SopSheet({ procedure, products, onJobTab, onClose, D }) {
+  const safety = [...(procedure.safetyRules || []), ...(procedure.safety || [])];
   function download() {
     const content = [procedure.name, procedure.source, procedure.title, procedure.objective, ...procedure.visitNotes,
       'Steps', ...procedure.steps.map((step, i) => `${i + 1}. ${step}`),
-      ...(procedure.safety?.length ? ['Safety', ...procedure.safety] : []),
+      ...(safety.length ? ['Safety', ...safety] : []),
       ...(procedure.conditional.length ? ['If needed', ...procedure.conditional] : []),
       ...procedure.notes,
       "Check the stop's screen for current product weather clearance and verified mixing amounts.",
@@ -87,8 +82,14 @@ function SopSheet({ procedure, products, onJobTab, onClose, D }) {
   return <StopSheet title="Service SOP" onClose={onClose} D={D} footer={<button type="button" onClick={download} style={{ ...D.action, width: '100%' }}>Download text</button>}>
     <p style={{ color: D.muted }}>Check the stop's screen for current product weather clearance and verified mixing amounts.</p>
     {procedure.fieldGuide
-      ? <TreeShrubFieldGuide guide={{ ...procedure.fieldGuide, mixRates: (procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={procedure.safety} products={products} />
-      : <ProcedureText procedure={procedure} D={D} full products={products} mixRates={(procedure.mixRates || []).filter((row) => !onJobTab(row))} />}
+      ? <><TreeShrubFieldGuide guide={{ ...procedure.fieldGuide, mixRates: (procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={procedure.safetyRules} products={products} />
+        <details className="group" style={{ marginTop: 12, borderTop: `1px solid ${D.border}` }}>
+          <summary className="u-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, fontWeight: 600, cursor: 'pointer' }}>
+            All steps<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />
+          </summary>
+          <ProcedureText procedure={procedure} D={D} />
+        </details></>
+      : <ProcedureText procedure={procedure} D={D} products={products} mixRates={(procedure.mixRates || []).filter((row) => !onJobTab(row))} />}
   </StopSheet>;
 }
 

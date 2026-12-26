@@ -100,7 +100,7 @@ describe('TruckPage', () => {
     answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] },
       [`/admin/schedule?date=${other}`]: { services: [visit('2', 't1', 'Sam')] }, [`/tech/truck-day?date=${other}`]: { date: other, trucks: [], gas: {}, missingGateCodes: [] } };
     mount('admin');
-    expect(await screen.findByRole('button', { name: 'Add Product A' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Order Product A' })).toBeTruthy();
     expect(screen.getAllByText('Product A (0.6 oz)')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.queryByText('Load')).toBeNull();
@@ -109,7 +109,7 @@ describe('TruckPage', () => {
     expect(screen.queryByText('Product A (0.6 oz)')).toBeNull();
     expect(await screen.findByText('Load')).toBeTruthy();
     expect(screen.queryByText('Low')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add Product A' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Order Product A' })).toBeNull();
   });
 
   it('an empty tank reads as 0%, and a picked day that has passed gives way to the day the server sends', async () => {
