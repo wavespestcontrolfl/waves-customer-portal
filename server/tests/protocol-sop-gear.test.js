@@ -50,7 +50,7 @@ describe('the equipment on a SOP', () => {
   });
 
   test('a general pest SOP brings the tools of its checklist', async () => {
-    expect(names(await load(PEST))).toEqual(['B&G sprayer', 'FlowZone backpack', 'Webster duster', 'Flashlight', 'FlowZone battery']);
+    expect(names(await load(PEST))).toEqual(['B&G sprayer', 'FlowZone backpack', 'Webster duster', 'Flashlight', 'Extension pole', 'FlowZone battery']);
   });
 
   test('a granule brings the spreader and leaves the soil tools to a lawn visit', async () => {

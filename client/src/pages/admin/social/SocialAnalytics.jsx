@@ -100,9 +100,10 @@ function reactions({ likes, comments, shares }) {
 // The weights are the server's (social-engagement.js, scoreCounts).
 function PostRanking({ posts, measured }) {
   const ranked = measured > 0;
+  const top = ranked && posts[0].engagement?.score > 0 && reactions(posts[0].engagement);
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <Exhibit headline={ranked ? { say: "Top posts", sub: "Scored on likes, comments and shares" } : { say: "Recent posts", sub: "No likes or comments counted yet" }}>
+    <Exhibit headline={ranked ? { say: top ? `The top post got ${top}` : "Top posts", sub: "Posts scored on likes, comments and shares" } : { say: "Recent posts", sub: "No likes or comments counted yet" }}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
