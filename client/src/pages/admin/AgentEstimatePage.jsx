@@ -189,17 +189,17 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
 }
 
 function EvidencePanel({ context }) {
-  const quoteFields = context?.quote_form?.message_fields || [];
-  const calls = context?.calls || [];
-  const sms = context?.sms_thread || [];
+  const quoteFields = context.quote_form?.message_fields || [];
+  const calls = context.calls || [];
+  const sms = context.sms_thread || [];
   return (
     <div className="divide-y divide-zinc-200">
-      {(quoteFields.length > 0 || calls.length > 0 || sms.length > 0) && <div className="grid grid-cols-3 gap-3 p-4">
+      {[...quoteFields, ...calls, ...sms].length > 0 && <div className="grid grid-cols-3 gap-3 p-4">
         <TinyFact label="Quote fields" value={String(quoteFields.length)} />
         <TinyFact label="Calls / transcripts" value={`${calls.length} / ${calls.filter((call) => call.transcript).length}`} />
-        <TinyFact label="SMS messages" value={context?.shared_phone_history_suppressed ? "Hidden" : String(sms.length)} />
+        <TinyFact label="SMS messages" value={context.shared_phone_history_suppressed ? "Hidden" : String(sms.length)} />
       </div>}
-      {context?.shared_phone_history_suppressed && (
+      {context.shared_phone_history_suppressed && (
         <div className="bg-zinc-50 px-4 py-3 text-ui-body leading-5 text-zinc-700">
           This phone appears on more than one lead, so phone-based SMS and prior-estimate history is hidden to prevent mixing customers.
         </div>
@@ -438,7 +438,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
       <div className="text-ui-body font-medium text-zinc-900">
         AI draft
         {draft.lane === "yellow" && <span className="text-alert-fg">, needs review</span>}
-        {draft.status && draft.status !== "draft" && `, ${draft.status}`}
+        {draft.status !== "draft" && <>, {draft.status}</>}
       </div>
       <div className="grid grid-cols-3 gap-3 rounded-sm bg-zinc-50 p-3">
         <TinyFact label="Monthly" value={money(draft.monthly_total)} />
@@ -800,11 +800,6 @@ export default function AgentEstimatePage() {
     await loadContext();
   };
 
-  const evidenceCount = useMemo(() => (
-    (context?.quote_form?.message_fields?.length || 0)
-    + (context?.calls?.length || 0)
-    + (context?.sms_thread?.length || 0)
-  ), [context]);
 
   if (!ready) {
     return <UiSurface density="comfortable"><Card className="p-6 text-ui-body text-zinc-600">Checking Agent Estimate access…</Card></UiSurface>;
@@ -863,7 +858,7 @@ export default function AgentEstimatePage() {
 
           {context && (
             <>
-              <SectionCard title="2 · Lead evidence" subtitle={evidenceCount > 0 && `${evidenceCount} source records`}>
+              <SectionCard title="2 · Lead evidence">
                 <div className="grid gap-3 border-b border-zinc-200 p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <TinyFact label="Lead" value={leadName(contact)} />
                   <TinyFact label="Service" value={contact?.service_interest} />
