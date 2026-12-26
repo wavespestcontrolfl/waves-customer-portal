@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
 import { byProblem, instructionsOf, needsWettingAgent } from "../../lib/lawn-problems";
+import { Instructions, ProblemRow, RateSlider } from "./MixParts";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
 import { IfSeenRow, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
@@ -68,9 +68,9 @@ function SprayTank({ waterGal, sqft, products }) {
   );
 }
 
-// A product with the label's own rate steps comes with a cup marked in ounces.
+// Celsius comes with a cup marked in ounces.
 function cupOunces({ rate, rateSteps }, gallons) {
-  if (!rateSteps || rateSteps.length < 3 || rate?.unit !== "oz" || !(rate.galPer1000 > 0)) return null;
+  if (!rateSteps?.[0].cup || rate?.unit !== "oz" || !(rate.galPer1000 > 0)) return null;
   return `${Number(((rate.ratePer1000 / rate.galPer1000) * gallons).toPrecision(3))} oz`;
 }
 
@@ -81,81 +81,42 @@ function spotAmount(dose, gallons) {
   return spotText(dose, gallons) === spotText(dose, gallons, { bare: true }) ? amount : `Add ${amount}`;
 }
 
-// The label's rates as a slider: the mix's lead product moves, the rest of the mix stays.
-function RateSlider({ steps, step, onStep, name }) {
-  return (
-    <div style={{ margin: "8px 0" }}>
-      <input type="range" min={0} max={steps.length - 1} step={1} value={step} aria-label={`${name} rate`} aria-valuetext={steps[step].label}
-        onChange={(event) => onStep(Number(event.target.value))} style={{ display: "block", width: "100%", height: 44, margin: 0, accentColor: "var(--waves-ocean)" }} />
-      <div aria-hidden="true" style={{ ...MUTED, display: "flex", justifyContent: "space-between" }}>
-        {steps.map(({ label }, i) => <span key={label} style={i === step ? { fontWeight: 600, color: "var(--mix-text)" } : undefined}>{label}</span>)}
-      </div>
-    </div>
-  );
-}
-
-const SUMMARY = { display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 44, fontWeight: 500, cursor: "pointer", listStyle: "none" };
-const Arrow = () => <ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />;
-
-function Instructions({ mix }) {
-  const { tech, customer } = instructionsOf(mix);
-  if (!tech.length && !customer.length) return null;
-  const list = (title, lines) => lines.length > 0 && (
-    <div style={{ marginBottom: 8 }}>
-      <div style={{ fontWeight: 500 }}>{title}</div>
-      <ul style={{ margin: 0, paddingLeft: 18, listStyle: "disc" }}>{lines.map((text) => <li key={text}>{text}</li>)}</ul>
-    </div>
-  );
-  return (
-    <details style={{ fontSize: 14 }}>
-      <summary className="u-focus-ring" style={SUMMARY}>Instructions<ChevronDown size={18} aria-hidden="true" /></summary>
-      {list("You", tech)}
-      {list("Customer", customer)}
-    </details>
-  );
-}
-
 // "One mix. 4 gal covers 2,000 sq ft." in one line.
 function mixLine(mix, gallons) {
   const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
   return covers.map((text) => `${mix.length > 1 ? "One mix. " : ""}${text}.`).join(" ");
 }
 
+// The slider moves every product in the mix that has label rates. A surfactant goes by the water, so it stays.
+const atStep = (product, step) => {
+  const picked = product.lawnDose.rateSteps?.[step];
+  return picked ? { ...product, lawnDose: { ...product.lawnDose, rate: { ...product.lawnDose.rate, ratePer1000: picked.ratePer1000 } } } : product;
+};
+
+// The slider starts where no product is over the program's own rate for it.
+const startStep = (mix) => Math.max(0, Math.min(9, ...mix.filter(({ lawnDose }) => lawnDose.rateSteps)
+  .map(({ lawnDose: { rateSteps, rate } }) => rateSteps.findLastIndex(({ ratePer1000 }) => ratePer1000 <= rate?.ratePer1000))));
+
 function SpotMix({ mix, gallons, when }) {
-  const [lead, ...others] = mix;
-  const steps = lead.lawnDose.rateSteps;
-  const [step, setStep] = useState(() => Math.max(0, (steps || []).findIndex(({ ratePer1000 }) => ratePer1000 === lead.lawnDose.rate?.ratePer1000)));
-  const dosed = steps ? [{ ...lead, lawnDose: { ...lead.lawnDose, rate: { ...lead.lawnDose.rate, ratePer1000: steps[step].ratePer1000 } } }, ...others] : mix;
-  const alerts = [...new Set(mix.flatMap((product) => [product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
+  const lead = mix.find(({ lawnDose }) => lawnDose.rateSteps);
+  const steps = lead?.lawnDose.rateSteps;
+  const [step, setStep] = useState(() => startStep(mix));
+  const alerts = [...new Set(mix.flatMap((product) => [product.lawnDose.rateSteps?.[step]?.note, product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
   return (
     <div>
       {when && <div style={MUTED}>{when}</div>}
       <div style={MUTED}>{mixLine(mix, gallons)}</div>
-      {dosed.map((product, i) => (
+      {steps && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
+      {mix.map((product) => (
         <div key={product.id} style={{ marginTop: 6 }}>
-          <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
-          {i === 0 && steps && <RateSlider steps={steps} step={step} onStep={setStep} name={product.name} />}
+          <ProductName product={product} amount={spotAmount(atStep(product, step).lawnDose, gallons)} />
           <Used product={product} />
         </div>
       ))}
-      {steps?.[step].note && <div role="alert" style={RED}>{steps[step].note}</div>}
       {needsWettingAgent(mix) && <div style={MUTED}>Add Dispatch too, the wetting agent.</div>}
       {alerts.map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
-      <Instructions mix={mix} />
+      <Instructions {...instructionsOf(mix)} />
     </div>
-  );
-}
-
-// One problem: its name, and what to use once it is tapped.
-function ProblemRow({ problem, mixes, gallons }) {
-  const whenOf = ([{ lawnDose }]) => (mixes.length > 1 && lawnDose.reason && lawnDose.reason !== problem ? lawnDose.reason : null);
-  return (
-    <details className="group" style={{ padding: "2px 14px", background: "var(--mix-card)" }}>
-      <summary className="u-focus-ring" style={{ ...SUMMARY, minHeight: 48 }}>{problem}<Arrow /></summary>
-      <div style={{ display: "grid", gap: 16, paddingBottom: 12 }}>
-        {mixes.map((mix) => <SpotMix key={mix[0].id} mix={mix} gallons={gallons} when={whenOf(mix)} />)}
-      </div>
-    </details>
   );
 }
 
@@ -167,7 +128,11 @@ function SpotSection({ title, aside, note, mixes, others = [], protocol, byName 
   return (
     <Section title={title} aside={aside} above={byTank && <TankPicker tanks={SPOT_TANKS} gallons={gallons} onPick={setGallons} />}>
       {byName
-        ? byProblem(mixes).map((group) => <ProblemRow key={group.problem} {...group} gallons={gallons} />)
+        ? byProblem(mixes).map(({ problem, mixes: list }) => (
+          <ProblemRow key={problem} problem={problem}>
+            {list.map((mix) => <SpotMix key={mix[0].id} mix={mix} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
+          </ProblemRow>
+        ))
         : mixes.map((mix) => <Row key={mix[0].id}><SpotMix mix={mix} gallons={gallons} when={mix[0].lawnDose.reason} /></Row>)}
       {others.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} gallons={gallons} />)}
       {note && <Row>{note}</Row>}

@@ -28,6 +28,18 @@ function shortDose({ row, procedure }, only) {
   return shortRate(guide?.summary, row.dose);
 }
 
+const STEPS = ["Low", "Medium", "High"];
+// A label range in the picked tank as three amounts, medium halfway, for the sheet's slider.
+function rangeSteps({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+  if (!(amountMax > amount)) return null;
+  const tsp = smallSprayer && gallons <= 4;
+  const [low, high] = tsp ? [smallSprayer.tsp, smallSprayer.tspMax] : [amount, amountMax];
+  return STEPS.map((label, i) => {
+    const each = (low + ((high - low) * i) / 2) * gallons;
+    return { label, text: tsp ? `${each} tsp` : formatFlOzRange(each, null, unit) };
+  });
+}
+
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
 function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
@@ -52,6 +64,8 @@ export function visitProductRates(protocol, product, gallons = null) {
       where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
       condition,
       tank: tanks.length > 0,
+      steps: picked.length === 1 ? rangeSteps(row, picked[0]) : null,
+      rules: [row.note, row.limit].filter(Boolean),
       dose: row.dose || null,
       amounts,
       detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).map((text) => (/[.!?]$/.test(text) ? text : `${text}.`)).join(" "),

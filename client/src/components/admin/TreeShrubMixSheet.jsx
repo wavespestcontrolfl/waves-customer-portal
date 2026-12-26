@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
+import { Instructions, ProblemRow, RateSlider } from "./MixParts";
 import ProductName from "./ProductName";
+import { fieldName } from "../../lib/field-names";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
 // A tree & shrub stop as orders, not rates (owner 2026-12-22: "a tech doesn't have to think. He just does"). The server
@@ -72,30 +74,69 @@ const doseLines = (text) => text.split(/(?<=\.)\s+(?=[A-Z])/).map((part) => {
 });
 const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\b(never|not for)\b/i.test(part));
 
-export function IfSeenRow({ product, dose, protocol, gallons }) {
+// One place a product goes: its amount, on a slider where the label gives a range.
+function RateLines({ rate, name, lines, where }) {
+  const [step, setStep] = useState(0);
+  return (
+    <div>
+      {where && <div style={{ ...MUTED, marginTop: 6 }}>{where}</div>}
+      {rate.steps
+        ? <><RateSlider steps={rate.steps} step={step} onStep={setStep} name={name} /><Line label="" value={`Add ${rate.steps[step].text}`} /></>
+        : lines.map((line) => <Line key={line.label + line.value} label={line.label} value={line.value} />)}
+    </div>
+  );
+}
+
+// "2 to 4 tsp per gal. Repeat at 14 to 21 days." reads as one instruction for each sentence.
+const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
+
+function SeenProduct({ product, dose, protocol, gallons, condition }) {
+  const [step, setStep] = useState(0);
   const rates = visitProductRates(protocol, product, gallons);
-  const condition = new Set(rates.map((rate) => rate.condition)).size === 1 && rates[0].condition;
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
+  const rules = sentences(rates.flatMap((rate) => rate.rules)).filter((text) => !warnings.some((warning) => warning.includes(text)));
   const linesOf = (rate) => (rate.dose && !rate.tank ? [rate.dose] : rate.amounts).flatMap(doseLines).filter((line) => !(dose?.lb && /^beds\b/i.test(line.label)));
   // One amount with no place of its own goes beside the name, like every other product's.
-  const only = rates.length === 1 && !(dose?.lb > 0) && linesOf(rates[0]);
-  const beside = only && only.length === 1 && !only[0].label ? only[0].value : null;
+  const only = rates.length === 1 && !(dose?.lb > 0) ? rates[0] : null;
+  const lines = only && linesOf(only);
+  const beside = only?.steps ? only.steps[step].text : lines?.length === 1 && !lines[0].label ? lines[0].value.replace(gallons ? / in \d+ gal$/ : /$^/, "") : null;
   return (
-    <Row>
-      {condition && <div style={{ fontWeight: 500 }}>{condition}</div>}
-      <ProductName product={product} amount={beside && (rates[0].tank ? `Add ${beside}` : beside)} />
-      {!condition && <div style={MUTED}>{product.line}</div>}
+    <div>
+      {only?.steps && <RateSlider steps={only.steps} step={step} onStep={setStep} name={product.name} />}
+      <ProductName product={product} amount={beside && (only.tank ? `Add ${beside}` : beside)} />
+      {!condition && product.line && <div style={MUTED}>{product.line}</div>}
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
-      {rates.map((rate, i) => (
-        <div key={i}>
-          {rates.length > 1 && <div style={{ ...MUTED, marginTop: 6 }}>{rate.where}</div>}
-          {!beside && linesOf(rate)
-            .map((line) => <Line key={line.label + line.value} label={line.label} value={line.value} />)}
-        </div>
-      ))}
+      {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} lines={linesOf(rate)} where={rates.length > 1 ? rate.where : null} />)}
       {[...new Set(warnings)].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
-    </Row>
+      <Instructions tech={rules} />
+    </div>
   );
+}
+
+const conditionOf = (protocol, product) => {
+  const conditions = new Set(visitProductRates(protocol, product).map((rate) => rate.condition));
+  return conditions.size === 1 ? [...conditions][0] : null;
+};
+
+/** A product that stays open: another service's own work on this stop. */
+export function IfSeenRow({ product, protocol, ...rest }) {
+  const condition = conditionOf(protocol, product);
+  return <Row>{condition && <div style={{ fontWeight: 500 }}>{condition}</div>}<SeenProduct product={product} protocol={protocol} condition={condition} {...rest} /></Row>;
+}
+
+/** What to use only if it is seen: the problems by name, each with every product for it. */
+export function SeenList({ rows, protocol, gallons }) {
+  const groups = new Map();
+  for (const row of rows) {
+    const condition = conditionOf(protocol, row.product);
+    const problem = condition || fieldName(row.product.name);
+    groups.set(problem, [...(groups.get(problem) || []), { ...row, condition }]);
+  }
+  return [...groups].map(([problem, list]) => (
+    <ProblemRow key={problem} problem={problem}>
+      {list.map((row) => <SeenProduct key={row.product.rowId || row.product.id} {...row} protocol={protocol} gallons={gallons} />)}
+    </ProblemRow>
+  ));
 }
 
 function CountField({ label, hint, value, onChange }) {
@@ -223,7 +264,7 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
       )}
       {ifSeen.length > 0 && (
         <Section title="Only if you see it" above={mixes && <TankPicker gallons={gallons} onPick={setGallons} />}>
-          {ifSeen.map(({ product, dose }) => <IfSeenRow key={product.rowId || product.id} product={product} dose={dose} protocol={card.protocol} gallons={gallons} />)}
+          <SeenList rows={ifSeen} protocol={card.protocol} gallons={gallons} />
         </Section>
       )}
       <PropertySizes plan={plan} serviceId={card.serviceId} request={request} onSaved={onSaved} />

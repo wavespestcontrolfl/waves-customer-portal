@@ -34,7 +34,7 @@ const WETTING_AGENT = /wetting agent$/i;
 export function instructionsOf(mix) {
   const all = [...new Set(mix.flatMap(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]))]
     .filter((text) => !NOTHING_TO_DO.test(text) && !(mix.length > 1 && text.startsWith("Tank mix with")) && !WETTING_AGENT.test(text))
-    .map((text) => (/^mornings$/i.test(text) ? "Spray in the morning" : text));
+    .map((text) => text.replace(/^mornings$/i, "Recommended mornings").replace(/^every (?=\d)/i, "Can repeat every "));
   return { tech: all.filter((text) => !FOR_CUSTOMER.test(text)), customer: all.filter((text) => FOR_CUSTOMER.test(text)) };
 }
 
