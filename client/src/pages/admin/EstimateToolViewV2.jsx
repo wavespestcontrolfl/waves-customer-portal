@@ -5172,7 +5172,7 @@ function EstimateToolViewV2({
         for (const key of keptFields(f)) {
           if (PROPERTY_FORM_FIELDS.includes(key)) next[key] = f[key];
         }
-        if (f._manualFields?.includes("palmCount")) next._palmCountAuto = false;
+        if (keptFields(f).includes("palmCount")) next._palmCountAuto = false;
         if (f._manualFields?.includes("termiteFootprintSqFt")) next._termiteFootprintAuto = false;
         if (f._manualFields?.includes("trenchingPerimeterLF")) next._trenchingPerimeterAuto = false;
         if (f._manualFields?.includes("boracareSqft")) next._boracareSqftAuto = false;

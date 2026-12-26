@@ -55,7 +55,7 @@ postgres('sizes on file for a new estimate', () => {
     await db('customer_properties').where({ customer_id: customerId }).del();
   });
   afterEach(async () => {
-    for (const table of ['customer_turf_profiles', 'customer_properties']) await db(table).where({ customer_id: customerId }).del();
+    for (const table of ['customer_turf_profiles', 'property_preferences', 'customer_properties']) await db(table).where({ customer_id: customerId }).del();
     await db('customers').where({ id: customerId }).del();
   });
 
@@ -68,6 +68,26 @@ postgres('sizes on file for a new estimate', () => {
   it('does not take a size nobody recorded as a lawn: it can be the house', async () => {
     await property({ is_primary: true, property_sqft: 2000 });
     expect((await load({ customerId, address: HOME_LINE })).lawnSqFt).toBeNull();
+  });
+
+  it('keeps a recorded none: no beds, no palms, no lawn', async () => {
+    const { addressKey } = require('../services/customer-properties');
+    const none = { sqft: 0, source: 'field', reviewedAt: '2026-12-01T12:00:00Z', reviewedBy: 'fixture' };
+    await property({
+      is_primary: true, bed_sqft: 0, property_sqft: 0, palm_count: 4,
+      service_area_measurements: { addressKey: addressKey(HOME), areas: { beds: none, lawn: none }, palms: { small: 0, medium: 0, large: 0 } },
+    });
+    expect(await load({ customerId, address: HOME_LINE })).toMatchObject({ lawnSqFt: 0, bedSqFt: 0, palmCount: 0 });
+  });
+
+  it('after a move, only what was confirmed for the new home counts', async () => {
+    await property({ is_primary: true, bed_sqft: 900, palm_count: 5, lawn_type: 'Bermuda' });
+    await turf({ lawn_sqft: 4321, grass_type: 'zoysia' });
+    await db('property_preferences').where({ customer_id: customerId }).del();
+    await db('property_preferences').insert({ customer_id: customerId, irrigation_home_changed_at: new Date() });
+    expect(await load({ customerId, address: HOME_LINE })).toEqual(NONE);
+    await require('../services/irrigation-schedule-confirmation').confirmIrrigationFields(db, customerId, ['turf_lawn_sqft', 'turf_grass']);
+    expect(await load({ customerId, address: HOME_LINE })).toEqual({ ...NONE, lawnSqFt: 4321, grassType: 'zoysia' });
   });
 
   it('gives a second property its own sizes, never the home’s', async () => {

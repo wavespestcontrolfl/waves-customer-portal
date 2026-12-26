@@ -5,6 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { quoteDraftStaffScope, saveQuoteDraft } from '../../lib/quoteDraftAutosave';
 import EstimateToolViewV2 from './EstimateToolViewV2';
 
 vi.mock('../../components/admin/EstimateSendDialog', () => ({ useEstimateSend: () => vi.fn() }));
@@ -58,6 +59,27 @@ it('prices from the lawn, beds, palms and grass on file, and says so', async () 
   const { profile, options } = await price();
   expect(profile).toMatchObject({ measuredTurfSf: 4321, estimatedBedAreaSf: 800, bedAreaSource: 'manual', palmCount: 3 });
   expect(options.grassType).toBe('zoysia');
+});
+
+it('prices no beds and no palms when none are on file, over the satellite’s', async () => {
+  answer = { enriched: { ...HOUSE, estimatedPalmCount: 6 }, errors: [], savedFacts: { ...FACTS, bedSqFt: 0, palmCount: 0 } };
+  open();
+  pick('Lawn Care');
+  await lookUp();
+  const { profile } = await price();
+  expect(profile.estimatedBedAreaSf).toBe(0);
+  expect(profile).not.toHaveProperty('palmCount');
+  expect(profile).not.toHaveProperty('estimatedPalmCount');
+});
+
+it.each([
+  ['keeps the grass staff picked', ['grassType'], 'bermuda'],
+  ['takes the grass on file when nobody picked one', [], 'zoysia'],
+])('a restored draft %s', async (_what, _manualFields, grass) => {
+  saveQuoteDraft(quoteDraftStaffScope(), { address: ADDRESS, customerId: 'cust-1', svcLawn: true, grassType: 'bermuda', _manualFields });
+  open({});
+  await waitFor(() => expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4321));
+  expect((await price()).options.grassType).toBe(grass);
 });
 
 it('a size typed on this estimate stays, also after another lookup', async () => {
@@ -114,13 +136,15 @@ it('asks again when a customer is linked after the lookup', async () => {
 it('leaves a saved estimate on its own sizes', async () => {
   editSource = {
     id: 'est-1', status: 'draft', editVersion: '1', editable: true, address: ADDRESS, customerId: 'cust-1',
-    inputs: { address: ADDRESS, customerId: 'cust-1', homeSqFt: '2400', lotSqFt: '9000', svcLawn: true, measuredTurfSf: '4100', bedArea: '650', _savedFill: ['measuredTurfSf', 'bedArea'], _manualFields: [] },
+    inputs: { address: ADDRESS, customerId: 'cust-1', homeSqFt: '2400', lotSqFt: '9000', svcLawn: true, measuredTurfSf: '4100', bedArea: '650', palmCount: '', _palmCountAuto: false, _savedFill: ['measuredTurfSf', 'bedArea', 'palmCount'], _manualFields: [] },
     engineProfile: HOUSE, engineResult: RESULT,
   };
-  answer = { enriched: HOUSE, errors: [] };
+  answer = { enriched: { ...HOUSE, estimatedPalmCount: 6 }, errors: [] };
   open({ editEstimateId: 'est-1' });
   await waitFor(() => expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4100));
   await lookUp();
   expect(callsTo('/property-lookup')[0]).not.toHaveProperty('savedSizes');
-  expect((await price()).profile).toMatchObject({ measuredTurfSf: 4100, estimatedBedAreaSf: 650 });
+  const { profile } = await price();
+  expect(profile).toMatchObject({ measuredTurfSf: 4100, estimatedBedAreaSf: 650 });
+  expect(profile).not.toHaveProperty('estimatedPalmCount');
 });
