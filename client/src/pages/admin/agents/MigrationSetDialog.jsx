@@ -79,7 +79,7 @@ export default function MigrationSetDialog({ fromId, data, catalog, onClose, onD
 
   return (
     <Dialog open onClose={onClose} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{`${modelLabel(catalog, fromId)} → ${target.label || target.id}`}</DialogTitle>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
@@ -112,9 +112,6 @@ export default function MigrationSetDialog({ fromId, data, catalog, onClose, onD
         ))}
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
         <Button onClick={() => draft(["eligible", "shadow"])} disabled={envCount("eligible") + envCount("shadow") === 0}>
           Draft eligible + shadow
         </Button>

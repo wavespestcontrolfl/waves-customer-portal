@@ -1,5 +1,6 @@
 // Full-screen mobile-first Exclusion Studio modal: $0 aerial + non-billable starter wall outline,
 // tap-2-endpoints work runs & numbered pins with S3 photos, offline autosave, and Apply diff preview.
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../../tech/fieldPortal';
@@ -49,7 +50,7 @@ function StudioHeader({ address, imageryLabel, syncState, showDiff, uploading, o
         </div>
         <p className="text-14 text-zinc-600 truncate">{address || 'Current property'}{imageryLabel ? ` · ${imageryLabel}` : ''}</p>
       </div>
-      <div className="flex items-center gap-2"><button type="button" onClick={onClose} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Close</button><button type="button" disabled={showDiff || uploading} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white disabled:opacity-50">{uploading ? 'Uploading photo...' : 'Apply to Quote'}</button></div>
+      <div className="flex items-center gap-2"><button type="button" onClick={onClose} aria-label="Close" className="grid h-11 w-11 place-items-center rounded-xs border-hairline border-zinc-300 text-zinc-700"><X size={20} aria-hidden /></button><button type="button" disabled={showDiff || uploading} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white disabled:opacity-50">{uploading ? 'Uploading photo...' : 'Apply to Quote'}</button></div>
     </header>
   );
 }

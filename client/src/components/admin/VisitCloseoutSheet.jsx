@@ -114,10 +114,12 @@ export default function VisitCloseoutSheet({ visitId, openedFrom, products, oper
           </CloseoutNotes>
         </>}
       </SheetBody>
-      <SheetFooter className="max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2">
-        <Button variant="ghost" className="text-sm" disabled={send.busy} onClick={closeIfIdle}>{finished ? 'Done' : 'Close'}</Button>
-        {visit && !finished && <Button className="text-sm" disabled={send.busy || (!packet && !send.ready)} onClick={() => send.submit()}>{send.busy ? 'Saving visit…' : packet ? 'Resume closeout' : 'Complete visit'}</Button>}
-      </SheetFooter>
+      {visit && (
+        <SheetFooter className="max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2">
+          {finished && <Button variant="ghost" className="text-sm" disabled={send.busy} onClick={closeIfIdle}>Done</Button>}
+          {visit && !finished && <Button className="text-sm" disabled={send.busy || (!packet && !send.ready)} onClick={() => send.submit()}>{send.busy ? 'Saving visit…' : packet ? 'Resume closeout' : 'Complete visit'}</Button>}
+        </SheetFooter>
+      )}
     </Sheet>
   );
 }

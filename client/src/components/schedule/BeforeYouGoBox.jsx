@@ -1,6 +1,7 @@
 // "Before you go" on one stop: what a caller told us about getting in (owner 2026-12-22, "build").
 // GET/POST /admin/schedule/:id/visit-notes. The server decides what each role may read: a technician gets no phone number, price,
 // code or suggestion, so nothing is hidden here. Empty renders nothing. Colors resolve inside .tech-field, else the office tokens.
+import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
@@ -152,7 +153,7 @@ function Foot({ said, canEdit, editing, onToggle }) {
   return (
     <div style={S.foot}>
       <p style={{ ...S.muted, flex: 1 }}>{said}</p>
-      {canEdit && <Tap variant="ghost" aria-expanded={editing} onClick={onToggle} label={editing ? 'Close note changes' : 'Mark a note done or wrong'}>{editing ? 'Close' : 'Update'}</Tap>}
+      {canEdit && <Tap variant="ghost" aria-expanded={editing} onClick={onToggle} label={editing ? 'Close note changes' : 'Mark a note done or wrong'}>{editing ? <X size={20} aria-hidden /> : 'Update'}</Tap>}
     </div>
   );
 }

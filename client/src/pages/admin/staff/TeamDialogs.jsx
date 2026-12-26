@@ -180,7 +180,7 @@ export function EarningsDialog({ tech, onClose, showToast }) {
     <UiSurface density="comfortable">
       {/* A card at every width: two short weeks would leave a phone-sized sheet mostly empty. */}
       <Dialog open size="sm" onClose={onClose}>
-        <DialogHeader>
+        <DialogHeader onClose={onClose}>
           <DialogTitle>Earnings for {tech.name}</DialogTitle>
         </DialogHeader>
         <DialogBody className="grid gap-6">
@@ -201,9 +201,6 @@ export function EarningsDialog({ tech, onClose, showToast }) {
             <p className="m-0 text-ui-body text-warn-fg">No pay rate set: these use the default {fmt(defaultRate)}/hr. Set one with Edit.</p>
           )}
         </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
-        </DialogFooter>
       </Dialog>
     </UiSurface>
   );

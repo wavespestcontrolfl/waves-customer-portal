@@ -8,7 +8,7 @@ import {
   Checkbox,
   Dialog,
   DialogBody,
-  DialogFooter,
+  DialogFooter, DialogHeader,
   DialogTitle,
   Field,
   Input,
@@ -4334,8 +4334,8 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   };
   return (
     <Dialog open={true} onClose={saving ? undefined : onClose} layer={400}>
+      <DialogHeader onClose={onClose} closeDisabled={saving}><DialogTitle>Undo payment</DialogTitle></DialogHeader>
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
-        <DialogTitle>Undo payment</DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
         <div className="text-ui-body text-ink-secondary">
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
@@ -4355,26 +4355,27 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
             <NoteField label="Reason (required)" value={reason} onChange={setReason} max={400} disabled={saving} />
           </>
         )}
-        </DialogBody><DialogFooter>
+      </DialogBody>
+      {check?.eligible && (
+        <DialogFooter>
           <Button
             onClick={onClose}
             disabled={saving}
             variant="ghost"
             className="min-w-11"
           >
-            {check?.eligible ? "Cancel" : "Close"}
+            Cancel
           </Button>
-          {check?.eligible && (
-            <Button
-              onClick={handleUndo}
-              disabled={saving || !reason.trim()}
-              className="min-w-11"
-              loading={saving}
-            >
-              Undo payment
-            </Button>
-          )}
+          <Button
+            onClick={handleUndo}
+            disabled={saving || !reason.trim()}
+            className="min-w-11"
+            loading={saving}
+          >
+            Undo payment
+          </Button>
         </DialogFooter>
+      )}
     </Dialog>
   );
 }

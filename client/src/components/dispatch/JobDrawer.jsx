@@ -44,10 +44,9 @@ import {
   SheetHeader,
   SheetBody,
   SheetFooter,
-  Button,
+  Button, CloseButton,
   Badge,
   Select,
-  cn,
 } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
@@ -507,9 +506,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
             </Badge>
           )}
         </div>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-          Close
-        </Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
 
       <SheetBody>

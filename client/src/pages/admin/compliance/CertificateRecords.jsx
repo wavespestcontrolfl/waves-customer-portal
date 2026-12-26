@@ -3,7 +3,7 @@
 // Staff > Documents files; the picker uploads there. An unknown date reads "not entered" and nothing is filled in for it.
 import React, { useRef, useState } from "react";
 import {
-  ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select,
+  ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input, Select,
   Table, TBody, TD, TH, THead, TR, useConfirmDialog,
 } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
@@ -158,7 +158,7 @@ function RecordsDialog({ token, technician, title, onClose, children }) {
     if (await confirm(question, { confirmLabel: "Remove" })) await send(`${url}/${path}`, { method: "DELETE" }, "Couldn't remove it");
   };
   return <Dialog open onClose={close} size="lg">
-    <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
+    <DialogHeader onClose={close} closeDisabled={saving}><DialogTitle>{title}</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
       <p className="text-ui-body font-medium text-zinc-900">{technician.name}</p>
       {error && <ErrorState onRetry={reload}>Couldn't load the records: {error}</ErrorState>}
@@ -167,7 +167,6 @@ function RecordsDialog({ token, technician, title, onClose, children }) {
       {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
       {confirmDialog}
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={close} disabled={saving}>Close</Button></DialogFooter>
   </Dialog>;
 }
 

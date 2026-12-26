@@ -48,13 +48,13 @@ function PhotoDialog({ photo, number, busy, error, onRemove, onClose }) {
   const [confirming, setConfirming] = useState(false);
   return (
     <Dialog open onClose={onClose} size="lg" layer={1200}>
-      <DialogHeader><DialogTitle>Photo {number}</DialogTitle></DialogHeader>
+      <DialogHeader onClose={onClose}><DialogTitle>Photo {number}</DialogTitle></DialogHeader>
       <DialogBody>
         <img src={photo.url} alt={`This home, photo ${number}`} className="mx-auto block max-h-[70vh] max-w-full rounded-md object-contain" />
         {error && <p role="alert" className="mt-3 text-14 text-alert-fg">{error}</p>}
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={confirming ? () => setConfirming(false) : onClose}>{confirming ? 'Keep photo' : 'Close'}</Button>
+        {confirming && <Button variant="ghost" onClick={() => setConfirming(false)}>Keep photo</Button>}
         {confirming
           ? <Button variant="primary" disabled={busy} onClick={onRemove}>{busy ? 'Removing…' : 'Remove photo'}</Button>
           : <Button variant="ghost" onClick={() => setConfirming(true)}>Remove</Button>}

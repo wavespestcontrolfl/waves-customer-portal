@@ -267,7 +267,7 @@ import MoveNotificationSection, {
 } from "../../components/schedule/TimePromiseChoice";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
@@ -7621,7 +7621,7 @@ function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
       {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
-      <button type="button" onClick={onClose} style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}>Close</button>
+      <button type="button" onClick={onClose} aria-label="Close" style={{ display: "grid", placeItems: "center", flexShrink: 0, width: 48, height: 48, padding: 0, border: "none", background: "transparent", color: D.heading, cursor: "pointer" }}><X size={20} aria-hidden /></button>
     </div>
   );
 }

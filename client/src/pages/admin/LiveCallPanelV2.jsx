@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import AdminLink from "../../components/admin/AdminLink";
-import { Button, Card, Select, buttonStyles } from "../../components/ui";
+import { Button, CloseButton, Card, Select, buttonStyles } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const POLL_MS = 5000;
@@ -752,9 +752,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
       <div className="text-14 text-ink-secondary">{recipientLine}</div>
       <ChannelMessagePreview preview={preview} sendMethod={sendMethod} />
       <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending}>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={sending}>
-          Close
-        </Button>
+        <CloseButton onClick={onClose} disabled={sending} />
       </QuoteSendControls>
       {error && <div className="text-14 text-alert-fg" data-testid="live-call-quote-error">{error}</div>}
     </div>

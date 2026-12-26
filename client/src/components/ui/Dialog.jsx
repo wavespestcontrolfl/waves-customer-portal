@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
+import { CloseButton } from './CloseButton';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
 
@@ -134,16 +135,19 @@ export function Dialog({
   );
 }
 
-export function DialogHeader({ className, children, ...rest }) {
+// `onClose` puts the X at the right of the title.
+export function DialogHeader({ className, onClose, closeDisabled, children, ...rest }) {
   return (
     <div
       className={cn(
-        'px-5 py-4 border-b border-hairline border-zinc-200 shrink-0',
+        'px-5 border-b border-hairline border-zinc-200 shrink-0',
+        onClose ? 'py-2 flex items-center justify-between gap-3' : 'py-4',
         className
       )}
       {...rest}
     >
-      {children}
+      {onClose ? <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div> : children}
+      {onClose && <CloseButton onClick={onClose} disabled={closeDisabled} />}
     </div>
   );
 }

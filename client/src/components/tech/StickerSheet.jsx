@@ -7,7 +7,7 @@ import { CertificateOfCompliance, StickerBlank, TermiteNoticeSticker, stickerDat
 import { CUSTOMER_SURFACE } from '../../theme-customer';
 import { COLORS } from '../../theme-brand';
 import { WAVES_ADDRESS_LINE, WAVES_FDACS_LICENSE_NUMBER, WAVES_SUPPORT_PHONE_DISPLAY } from '../../constants/business';
-import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
+import { CloseButton, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 
 // Paper: the same in dark mode. White on the van blue is readable only in large bold type, so the small print is below.
 const { surface, text: navy, softBorder } = CUSTOMER_SURFACE;
@@ -44,7 +44,7 @@ export default function StickerSheet({ certificate, findings, projectDate, custo
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14 text-zinc-900">
         <SheetHeader className="gap-2">
           <h2 className="m-0 text-18 font-semibold">{title}</h2>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </SheetHeader>
         <SheetBody>
           {certificate ? (

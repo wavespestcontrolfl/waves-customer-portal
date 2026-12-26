@@ -14,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
   DialogBody,
-  DialogFooter,
   Button,
   Badge,
   Table,
@@ -68,7 +67,7 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
 
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Unpaid statements</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -159,11 +158,6 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
           </>
         )}
       </DialogBody>
-      <DialogFooter className="max-md:pb-[140px]">
-        <Button variant="ghost" className="w-full sm:w-auto" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
     </Dialog>
   );
 }

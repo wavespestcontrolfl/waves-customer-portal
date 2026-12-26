@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, ExternalLink, Printer } from "lucide-react";
+import { Check, Copy, ExternalLink, Printer, X } from "lucide-react";
 import { ActionFeedback, Button, Checkbox, Input, buttonStyles } from "../../ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -107,8 +107,8 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
             <span className="block text-14 text-zinc-500">{meta.hint}</span>
           </span>
         </label>
-        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving}>
-          {editing ? "Close" : entry.note || entry.initials ? "Edit" : "Add note"}
+        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving} aria-label={editing ? "Close" : undefined}>
+          {editing ? <X size={20} aria-hidden /> : entry.note || entry.initials ? "Edit" : "Add note"}
         </Button>
       </div>
       {(entry.done || entry.note) && !editing && (

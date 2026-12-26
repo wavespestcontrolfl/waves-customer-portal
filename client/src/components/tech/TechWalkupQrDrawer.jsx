@@ -4,7 +4,7 @@ import { useInRouterContext, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import WavesQr, { makeWavesQr } from '../WavesQr';
 import { Share2 } from 'lucide-react';
-import { Button, Tab, TabList, TabPanel, Tabs } from '../ui';
+import { Button, CloseButton, Tab, TabList, TabPanel, Tabs } from '../ui';
 import { shareDocumentLink } from '../DocumentActionBar';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useWalkupSetup from '../../hooks/useWalkupSetup';
@@ -113,9 +113,7 @@ function CodesCard({ quoteUrl, canHandPhone, canTextLink, onClose, onHandPhone, 
       <div className="tf-drawer mb-[84px] max-md:!max-h-[calc(100%-84px)] md:mb-0 md:!max-w-[440px] rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
         <div className="tf-drawer-head border-b border-[var(--border-subtle)]">
           <strong className="text-16 font-semibold text-[var(--text-primary)]">{title}</strong>
-          <Button type="button" variant="ghost" className="min-h-[44px] -mr-3" onClick={onClose}>
-            Close
-          </Button>
+          <CloseButton onClick={onClose} />
         </div>
         {step !== 'code' && (
           <div className="tf-drawer-body">

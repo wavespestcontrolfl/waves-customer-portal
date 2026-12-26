@@ -23,7 +23,7 @@ import {
   Sheet,
   SheetHeader,
   SheetBody,
-  Button,
+  Button, CloseButton,
   Badge,
   Tabs,
   TabList,
@@ -260,7 +260,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
 
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={busy}>
         <DialogTitle>Link to {kind}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -297,9 +297,6 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         ) : null}
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
-      </DialogFooter>
     </Dialog>
   );
 }
@@ -654,7 +651,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
                 </div>
               ) : null}
             </div>
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close" className="shrink-0">Close</Button>
+            <CloseButton onClick={onClose} />
           </div>
           {assessment && (canRelease || !readOnly) ? (
             <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row" role="group" aria-label="Assessment actions">

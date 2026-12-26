@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle } from '../ui';
+import { ActionFeedback, Badge, Button, CloseButton, Card, CardBody, CardHeader, CardTitle } from '../ui';
 import { CompactStatSummary } from './CompactStatSummary';
 import { formatETDateOnly } from '../../lib/timezone';
 
@@ -34,7 +34,7 @@ function FlagPhotoCard({ photo, onClose }) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle>Field flag photo · {photo.label}</CardTitle>
-        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </CardHeader>
       <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <img src={photo.url} alt={photo.label} className="max-h-64 rounded-lg border-hairline border-zinc-200 object-contain" />
