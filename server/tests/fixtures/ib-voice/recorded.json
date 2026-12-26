@@ -857,7 +857,7 @@
 {"case":["bump Jane Doe's pest price up ten percent for future visits","","full_bar"],"fields":{"action":"full_bar","person":"Jane Doe","service":"pest","left_over":"bump Jane Doe's pest price up ten percent for future visits"}},
 {"case":["move Carlos Ramirez's pest visit to Thursday at 11","","full_bar"],"fields":{"action":"move_visit","person":"Carlos Ramirez","service":"pest","day":"2026-12-24","time":"11:00"}}
 ],
-"commands-unseen": [
+"commands": [
 {"case":["Cancel Jane Doe tomorrow.","","cancel_appointment",{"appointment_id":"jane-pest"}],"fields":{"action":"cancel_visit","person":"Jane Doe","current_day":"2026-12-22"}},
 {"case":["cancel jane doe","","full_bar"],"fields":{"action":"cancel_visit","person":"Jane Doe","street":"\"\"","service":"\"\"","current_day":"\"\"","current_time":"\"\"","day":"\"\"","time":"\"\"","technician":"\"\"","product":"\"\"","gate_code":"\"\"","community_gate_code":"\"\"","garage_code":"\"\"","lockbox_code":"\"\"","pets":"\"\"","access_note":"\"\"","message":"\"\"","left_over":"\"\""}},
 {"case":["Jane Doe's visit tomorrow, can you slide that to 1:30 PM","","reschedule_appointment",{"appointment_id":"jane-pest","new_date":"2026-12-22","new_time_window":"1:30 PM"}],"fields":{"action":"move_visit","person":"Jane Doe","current_day":"2026-12-22","time":"13:30"}},
@@ -895,9 +895,7 @@
 {"case":["move her visit to Wednesday at 4 PM","karen","reschedule_appointment",{"appointment_id":"karen-mosquito","new_date":"2026-12-23","new_time_window":"4 PM"}],"fields":{"action":"move_visit","open_record":true,"day":"2026-12-23","time":"16:00"}},
 {"case":["cancel jane doe's visit","","cancel_appointment",{"appointment_id":"jane-pest"}],"fields":{"action":"cancel_visit","person":"Jane Doe"}},
 {"case":["Robert Fielding's pest control on the 30th can't happen, do January 4th instead.","","reschedule_appointment",{"appointment_id":"robert-pest","new_date":"2027-01-04"}],"fields":{"action":"move_visit","person":"Robert Fielding","service":"pest control","current_day":"2026-12-30","day":"2027-01-04"}},
-{"case":["move jane doe to wednesday and text her the new day","","full_bar"],"fields":{"action":"full_bar","person":"Jane Doe","left_over":"move jane doe to wednesday and text her the new day"}}
-],
-"commands-practice": [
+{"case":["move jane doe to wednesday and text her the new day","","full_bar"],"fields":{"action":"full_bar","person":"Jane Doe","left_over":"move jane doe to wednesday and text her the new day"}},
 {"case":["cancel Jane Doe's visit tomorrow","","cancel_appointment",{"appointment_id":"jane-pest"}],"fields":{"action":"cancel_visit","person":"Jane Doe","street":"\"\"","current_day":"2026-12-22"}},
 {"case":["Jane Doe's visit tomorrow, bump it to Thursday","","reschedule_appointment",{"appointment_id":"jane-pest","new_date":"2026-12-24"}],"fields":{"action":"move_visit","person":"Jane Doe","current_day":"2026-12-22","day":"2026-12-24"}},
 {"case":["cancel Jane Doe","","full_bar"],"fields":{"action":"cancel_visit","person":"Jane Doe"}},
@@ -938,9 +936,7 @@
 {"case":["text Jane Doe and Tom Nguyen I'm running behind","","full_bar"],"fields":{"action":"full_bar","left_over":"text Jane Doe and Tom Nguyen I'm running behind"}},
 {"case":["cancel his next appointment","tom","cancel_appointment",{"appointment_id":"tom-pest"}],"fields":{"action":"cancel_visit","open_record":true}},
 {"case":["Karen Whitlock's mosquito job Thursday, give that to Miguel","","assign_technician",{"service_ids":["karen-mosquito"],"technician_name":"Miguel"}],"fields":{"action":"assign_technician","person":"Karen Whitlock","street":"\"\"","service":"mosquito","current_day":"2026-12-24","technician":"Miguel"}},
-{"case":["Karen Whitlock's mosquito treatment, reschedule that for Tuesday December 29th","","reschedule_appointment",{"appointment_id":"karen-mosquito","new_date":"2026-12-29"}],"fields":{"action":"move_visit","person":"Karen Whitlock","service":"mosquito treatment","day":"2026-12-29"}}
-],
-"commands-practice-2": [
+{"case":["Karen Whitlock's mosquito treatment, reschedule that for Tuesday December 29th","","reschedule_appointment",{"appointment_id":"karen-mosquito","new_date":"2026-12-29"}],"fields":{"action":"move_visit","person":"Karen Whitlock","service":"mosquito treatment","day":"2026-12-29"}},
 {"case":["cancel Jane Doe's appointment tomorrow","","cancel_appointment",{"appointment_id":"jane-pest"}],"fields":{"action":"cancel_visit","person":"Jane Doe","current_day":"2026-12-22"}},
 {"case":["Jane Doe's March visit, go ahead and cancel it.","","cancel_appointment",{"appointment_id":"jane-pest-2"}],"fields":{"action":"cancel_visit","person":"Jane Doe"}},
 {"case":["cancel this visit","karen-mosquito","cancel_appointment",{"appointment_id":"karen-mosquito"}],"fields":{"action":"cancel_visit","open_record":true}},
