@@ -2,7 +2,8 @@
 import React, { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import PageSwipe from './PageSwipe';
+import PageSwipe, { SwipeScope, useSwipeRow } from './PageSwipe';
+import { registerLeaveGuard } from '../../lib/navigation-guard';
 
 const SECTIONS = ['board', 'schedule', 'truck'];
 const opened = vi.fn();
@@ -120,5 +121,78 @@ it('comes back when the next section is slow, and slides that one in once it lan
   rerender(<PageSwipe {...props} active="truck" />);
   expect(slides()).toBe(true);
   wait(180);
+  expect(slides()).toBe(false);
+});
+
+it('opens nothing from a screen that is not one of the tabs', () => {
+  render(<Page start="new-estimate" />);
+  swipe(words(), -150);
+  swipe(words(), 150);
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it('stays while the page holds work that is not saved', () => {
+  const release = registerLeaveGuard(() => true);
+  render(<Page />);
+  expect(swipe(words(), -150)).toBeNull();
+  release();
+  expect(swipe(words(), -150)).toEqual(moved(-150));
+});
+
+it('holds the open tab row still, not one on a hidden page, and every part marked to stay', () => {
+  render(
+    <PageSwipe sections={SECTIONS} active="schedule" onSelect={opened} data-testid="page">
+      <div hidden><nav className="ui-workspace-command" data-testid="hidden-tabs" /></div>
+      <nav className="ui-workspace-command" data-testid="tabs" />
+      <div data-swipe-still data-testid="lists" />
+      <p>Page words</p>
+    </PageSwipe>,
+  );
+  fireEvent.touchStart(words(), finger(200));
+  fireEvent.touchMove(words(), finger(160));
+  expect(['page', 'tabs', 'lists'].map((id) => held.get(screen.getByTestId(id)).at)).toEqual([-40, 40, 40].map((x) => `translateX(${x}px)`));
+  expect(held.has(screen.getByTestId('hidden-tabs'))).toBe(false);
+});
+
+function Texts({ chatOpen }) {
+  const [list, setList] = useState('all');
+  useSwipeRow({ sections: ['all', 'spam'], active: list, onSelect: setList, held: chatOpen });
+  return <p>{`Texts ${list}`}</p>;
+}
+function Messages({ chatOpen }) {
+  const [tab, setTab] = useState('texts');
+  return (
+    <PageSwipe sections={['texts', 'calls']} active={tab} onSelect={setTab} data-testid="page">
+      <div hidden={tab !== 'texts'}><SwipeScope open={tab === 'texts'}><Texts chatOpen={chatOpen} /></SwipeScope></div>
+      {tab === 'calls' && <p>Calls</p>}
+    </PageSwipe>
+  );
+}
+
+it('goes through the second row of a page, then on to the next page', () => {
+  render(<Messages />);
+  const swipePage = (dx) => {
+    fireEvent.touchStart(screen.getByTestId('page'), finger(200));
+    fireEvent.touchMove(screen.getByTestId('page'), finger(200 + dx));
+    fireEvent.touchEnd(screen.getByTestId('page'), { touches: [] });
+  };
+  swipePage(-150);
+  expect(screen.getByText('Texts spam')).toBeTruthy();
+  expect(screen.queryByText('Calls')).toBeNull();
+  expect(slides()).toBe(true); // the list that opened slides in
+  wait(180);
+  expect(slides()).toBe(false);
+  swipePage(-150);
+  expect(screen.getByText('Calls')).toBeTruthy();
+  wait(180);
+  swipePage(150); // Texts stayed loaded, and its lists no longer take the swipe
+  expect(screen.queryByText('Calls')).toBeNull();
+  expect(screen.getByText('Texts spam')).toBeTruthy();
+});
+
+it('does nothing while a chat is open', () => {
+  render(<Messages chatOpen />);
+  fireEvent.touchStart(screen.getByTestId('page'), finger(200));
+  expect(fireEvent.touchMove(screen.getByTestId('page'), finger(50))).toBe(true);
   expect(slides()).toBe(false);
 });
