@@ -266,13 +266,8 @@ describe('pest-control pricing hardening', () => {
       expect.objectContaining({ name: 'german_roach', price: 350 })
     );
 
-    const missingSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
-    expect(missingSeverity.summary.specialtyTotal).toBe(0);
-    expect(missingSeverity.lineItems.find(line => line.service === 'german_roach')).toEqual(expect.objectContaining({
-      price: null,
-      quoteRequired: true,
-      customQuoteReason: 'german_roach_severity_required',
-    }));
+    const noSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
+    expect(noSeverity.summary.specialtyTotal).toBe(350);
 
     const directDuplicate = generateEstimate({
       homeSqFt: 1800,
@@ -362,66 +357,22 @@ describe('pest-control pricing hardening', () => {
     expect(guarded.warnings).toContain('invalid_recurring_pest_per_app_ignored');
   });
 
-  test('German Roach severity tiers and WDO boundaries preserve valid pricing', () => {
-    // Missing or invalid severity must not silently default to light (owner 2026-11-28 A4 ruling).
-    expect(priceGermanRoach({ footprint: 2800 })).toEqual(expect.objectContaining({
-      source: 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      legacyPricingModel: 'german_roach_three_visit_cleanout',
-      severity: null,
-      severitySource: 'missing',
-      severityWasDefaulted: false,
-      price: null,
-      setupCharge: 0,
-      total: null,
-      visits: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-      requiresManualReview: true,
-      manualReviewReasons: ['german_roach_severity_required'],
-      label: 'German Roach Cleanout Service — Severity Required',
-    }));
-    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'bogus' })).toEqual(expect.objectContaining({
-      price: null,
-      total: null,
-      severity: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-      warnings: expect.arrayContaining(['invalid_roach_severity_ignored']),
-    }));
-    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'light' })).toEqual(expect.objectContaining({
-      source: 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      legacyPricingModel: 'german_roach_three_visit_cleanout',
-      severity: 'light',
-      severityWasDefaulted: false,
-      price: 350,
-      setupCharge: 0,
-      total: 350,
-      visits: 2,
-      label: 'German Roach Cleanout Service — 2 Visit Program',
-    }));
-    expect(priceGermanRoach({ footprint: 800 }, { severity: 'medium' })).toEqual(expect.objectContaining({
-      severity: 'moderate',
-      severityWasDefaulted: false,
-      price: 450,
-      total: 450,
-      visits: 3,
-    }));
-    expect(priceGermanRoach({ footprint: 5500 }, { severity: 'heavy' })).toEqual(expect.objectContaining({
-      severity: 'heavy',
-      price: 550,
-      total: 550,
-      visits: 4,
-    }));
-    // 'severe' collapses into the heavy tier.
-    expect(priceGermanRoach({}, { severity: 'severe' })).toEqual(expect.objectContaining({
-      severity: 'heavy',
-      price: 550,
-      visits: 4,
-    }));
+  test('German Roach one home price and WDO boundaries preserve valid pricing', () => {
+    // Owner 2026-12-26: every new home quote is $350, two visits, whatever was said about the infestation.
+    [undefined, '', 'bogus', 'light', 'medium', 'moderate', 'heavy', 'severe'].forEach((severity) => {
+      const quote = priceGermanRoach({ footprint: 2800 }, { severity });
+      expect(quote).toEqual(expect.objectContaining({
+        source: 'german_roach_cleanout_selected',
+        pricingModel: 'german_roach_flat_cleanout',
+        price: 350,
+        setupCharge: 0,
+        total: 350,
+        visits: 2,
+        label: 'German Roach Cleanout Service — 2 Visit Program',
+      }));
+      expect(quote).not.toHaveProperty('quoteRequired');
+      expect(quote).not.toHaveProperty('severity');
+    });
 
     // $250 flat regardless of footprint on a quote saved before the 2026-11-26 size rule (owner decision 2026-07-12, Q8).
     expect(priceWDO({ footprint: 2500 }, { legacyWdoFlat: true }).price).toBe(250);

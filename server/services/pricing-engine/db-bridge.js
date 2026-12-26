@@ -362,19 +362,8 @@ function validatePestPricingConfig(snapshot = constants) {
   if (!isNonNegativeNumber(onetimeMosquito.floor)) errors.push('ONE_TIME.mosquito.floor must be non-negative');
 
   const germanRoach = SPECIALTY.germanRoach || {};
-  const germanRoachTiers = germanRoach.tiers || {};
-  if (!germanRoach.defaultSeverity || !germanRoachTiers[germanRoach.defaultSeverity]) {
-    errors.push('SPECIALTY.germanRoach.defaultSeverity must reference an existing tier');
-  }
-  ['light', 'moderate', 'heavy'].forEach((tierKey) => {
-    const tier = germanRoachTiers[tierKey];
-    if (!tier || !isPositiveNumber(tier.price)) {
-      errors.push(`SPECIALTY.germanRoach.tiers.${tierKey}.price must be positive`);
-    }
-    if (!tier || !isPositiveNumber(tier.visits)) {
-      errors.push(`SPECIALTY.germanRoach.tiers.${tierKey}.visits must be positive`);
-    }
-  });
+  if (!isPositiveNumber(germanRoach.price)) errors.push('SPECIALTY.germanRoach.price must be positive');
+  if (!isPositiveNumber(germanRoach.visits)) errors.push('SPECIALTY.germanRoach.visits must be positive');
 
   if (!Array.isArray(BED_BUG.allowedMethods) || !BED_BUG.allowedMethods.includes('HYBRID')) {
     errors.push('BED_BUG.allowedMethods must include HYBRID');

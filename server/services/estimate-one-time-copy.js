@@ -575,4 +575,5 @@ module.exports = {
   oneTimeCopyKeyFor,
   resolveOneTimeServiceCopy,
   oneTimeOnlyIntelligenceCopy,
+  rowVisits,
 };

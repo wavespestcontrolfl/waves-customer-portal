@@ -815,6 +815,26 @@ describe('Agent Estimate draft tool', () => {
     expect(await rule({ engineInputs: { homeSqFt: 2000, services: { pest: { frequency: 'quarterly' } } } })).toBeUndefined();
   });
 
+  test('rebuilding a server-priced draft keeps the German roach cleanout it was sold; a browser-priced one, or the request, sets no terms', async () => {
+    const terms = async (row) => {
+      const { database } = makeDatabase({ estimate: {
+        id: 'estimate-gr', status: 'draft', source: 'estimator_engine', ...row,
+        estimate_data: JSON.stringify({ lead_id: 'lead-1', estimatorEngine: { origin: 'manual_agent' },
+          engineResult: { lineItems: [{ service: 'german_roach', price: 550, total: 550, visits: 4, severity: 'heavy' }] } }),
+      } });
+      mockDb.mockImplementation(database);
+      mockTransactionDb = database;
+      mockGenerateEstimate.mockClear();
+      const result = await executeEstimateTool('create_agent_estimate_draft', {
+        ...INPUT, estimateId: 'estimate-gr', cleanoutTerms: { germanRoachReplay: { price: 1, visits: 1 } }, engineInputs: { homeSqFt: 2000, lotSqFt: 10000, services: { germanRoach: {} } },
+      });
+      expect(String(result.error || '')).not.toMatch(/cannot set price/);
+      return mockGenerateEstimate.mock.calls[0][0].germanRoachReplay;
+    };
+    expect(await terms({ pricing_authority: 'SERVER' })).toEqual({ price: 550, visits: 4, severity: 'heavy' });
+    expect(await terms({ pricing_authority: 'CLIENT_FALLBACK' })).toBeUndefined();
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',
