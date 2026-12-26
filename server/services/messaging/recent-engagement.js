@@ -56,7 +56,7 @@ function phoneContact(conn, last10, since) {
     conn('call_log').where({ direction: 'inbound' }).where('created_at', '>=', since)
       .modify((q) => whereNotSandboxCall(q)).whereRaw(`${last10Sql('from_phone')} = ?`, [last10]),
     conn('call_log').where({ direction: 'outbound' }).where('created_at', '>=', since)
-      .whereRaw(personCallBackSql('call_log')).whereRaw(`${last10Sql('to_phone')} = ?`, [last10]),
+      .whereRaw(personCallBackSql('call_log')).modify((q) => whereNotSandboxCall(q)).whereRaw(`${last10Sql('to_phone')} = ?`, [last10]),
   ];
 }
 
