@@ -269,7 +269,7 @@ function buildCommercialManualQuoteResult(service, property = {}, options = {}) 
 // own `service` value; an unlisted service stays on the manual-quote path
 // (fail closed). Deliberately NOT here: home-size-bracket one-times
 // (one_time_pest, one_time_lawn, german_roach*, flea, rodent_trapping family,
-// dethatching/top-dressing/plugging) need commercial sizing bases and
+// plugging) need commercial sizing bases and
 // owner-approved numbers first; WDO is footprint-BRACKETED (resolvePestFootprint
 // picks residential brackets, and the public quote route can synthesize a
 // 2,000 sqft home value for an unmeasured commercial building — codex #3594

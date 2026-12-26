@@ -88,23 +88,17 @@ describe('specialty service closeout vocabulary', () => {
     expect(validateSpecialtyObservationCombination('fire_ant', [
       'No active fire ants observed', 'Widespread activity',
     ])).toBe('“No active fire ants observed” cannot be paired with “Widespread activity”.');
-    expect(validateSpecialtyObservationCombination('dethatching', [
-      'Inspection only', 'Heavy debris removed',
-    ])).toBe('“Inspection only” cannot be paired with “Heavy debris removed”.');
     expect(validateSpecialtyObservationCombination('plugging', [
       'Not installed', 'Full quoted area completed',
     ])).toBe('“Not installed” cannot be paired with “Full quoted area completed”.');
   });
 
   test('rejects no-work findings beside performed actions and vice versa', () => {
-    expect(validateSpecialtyClosureCombination('dethatching', {
-      observations: ['Inspection only'], actions: ['Double-pass dethatching completed'],
-    })).toBe('“Inspection only” cannot be paired with completed action “Double-pass dethatching completed”.');
     expect(validateSpecialtyClosureCombination('plugging', {
       observations: ['Not installed'], actions: ['Sod plugs installed at quoted spacing'],
     })).toBe('“Not installed” cannot be paired with completed action “Sod plugs installed at quoted spacing”.');
-    expect(validateSpecialtyClosureCombination('dethatching', {
-      observations: ['Full quoted area completed', 'Heavy debris removed'], actions: ['Inspection only'],
+    expect(validateSpecialtyClosureCombination('plugging', {
+      observations: ['Full quoted area completed', '9-inch spacing'], actions: ['Inspection only'],
     })).toBe('“Inspection only” cannot be paired with finding “Full quoted area completed”.');
   });
 
@@ -124,7 +118,7 @@ describe('specialty service closeout vocabulary', () => {
   });
 
   test('rejects a no-work finding whose exclusive action explains a different work state', () => {
-    expect(validateSpecialtyClosureCombination('dethatching', {
+    expect(validateSpecialtyClosureCombination('plugging', {
       observations: ['Inspection only'], actions: ['Work deferred; office follow-up required'],
     })).toBe('“Inspection only” cannot be paired with action “Work deferred; office follow-up required”.');
     expect(validateSpecialtyClosureCombination('plugging', {
@@ -146,7 +140,7 @@ describe('specialty service closeout vocabulary', () => {
   });
 
   test('rejects protocol actions the specialty preset does not offer on an explicit lane', () => {
-    expect(validateSpecialtyClosureCombination('dethatching', {
+    expect(validateSpecialtyClosureCombination('plugging', {
       observations: ['Inspection only'], actions: ['Inspection only', 'Checked irrigation heads'],
     })).toBe('“Checked irrigation heads” is not a protocol action for this service.');
     expect(validateSpecialtyClosureCombination('bee_wasp_removal', {
@@ -206,15 +200,15 @@ describe('specialty service closeout vocabulary', () => {
     // Keyless legacy row: the generic pest chips its older client offered still pass…
     expect(validateSpecialtyAreas('fire_ant', ['Fence line', 'Perimeter'], { enforcePresetAreas: false })).toBeNull();
     // …but another lane's vocabulary never does.
-    expect(validateSpecialtyAreas('dethatching', ['Kitchen'], { enforcePresetAreas: false }))
+    expect(validateSpecialtyAreas('plugging', ['Kitchen'], { enforcePresetAreas: false }))
       .toBe('“Kitchen” is not a treatment area for this service.');
     expect(validateSpecialtyAreas('general_pest', ['Kitchen'])).toBeNull();
     expect(validateSpecialtyAreas('bed_bug', [])).toBeNull();
   });
 
   test('a completed-work finding needs a performed action at submit', () => {
-    expect(validateSpecialtyClosureCombination('dethatching', {
-      observations: ['Full quoted area completed', 'Heavy debris removed'], actions: [],
+    expect(validateSpecialtyClosureCombination('plugging', {
+      observations: ['Full quoted area completed', '9-inch spacing'], actions: [],
     })).toBe('“Full quoted area completed” requires a completed protocol action — add the work performed before submitting.');
     expect(validateSpecialtyClosureCombination('plugging', {
       observations: ['9-inch spacing'], actions: ['Sod plugs installed at quoted spacing'],

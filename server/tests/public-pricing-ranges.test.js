@@ -33,7 +33,6 @@ const EXPECTED_KEYS = [
   'recurring_foam',
   'rodent_inspection',
   'rodent_guarantee',
-  'dethatching',
   'foam_drill',
   'lawn_plugging',
   // No top_dressing: quote-only since 2026-10-29 (owner), never published.

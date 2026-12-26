@@ -25,17 +25,9 @@ const specialtyPreset = (serviceKey, groupLabels) => {
 };
 
 export const SERVICE_COMPLETION_PRESETS = {
-  dethatching: specialtyPreset("dethatching", {
-    dethatching_scope: "Dethatching scope completed",
-    dethatching_debris: "Thatch and debris result",
-  }),
   plugging: specialtyPreset("plugging", {
     plug_spacing: "Installed plug spacing",
     plugging_scope: "Installation scope completed",
-  }),
-  top_dressing: specialtyPreset("top_dressing", {
-    top_dressing_scope: "Top dressing scope completed",
-    top_dressing_depth: "Sand depth",
   }),
   lawn_soil_test: specialtyPreset("lawn_soil_test", {
     soil_test_sample: "Soil sample",

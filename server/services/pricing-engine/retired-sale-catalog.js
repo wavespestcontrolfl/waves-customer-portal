@@ -63,7 +63,7 @@ function isRetiredLawnStandard() {
 }
 
 function retiredSaleServiceKeys() {
-  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial']);
+  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'top_dressing', 'dethatching']);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
   return keys;
 }
@@ -149,11 +149,17 @@ const NINE_VISIT_CADENCE_RE = /\b(?:9|nine)[\s-]*(?:x|visits?|apps?|applications
 const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
 const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
+// Lawn work Waves does not do (owner 2026-12-26). Asked for, it is a lawn question for the office.
+const TOP_DRESSING_RE = /\btop[\s_-]*dress/i;
+const DETHATCHING_RE = /\bde-?thatch|\bdehatch|\bthatch[\s-]+remov|\bpower[\s-]?rak/i;
+const namesRetiredLawnWork = (text) => TOP_DRESSING_RE.test(text || '') || DETHATCHING_RE.test(text || '');
 const RETIRED_SALE_LABEL_MATCHERS = {
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
   tree_shrub_6week: (text) => TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text),
   lawn_care_quarterly: (text) => LAWN_CARE_LABEL_RE.test(text) && QUARTERLY_CADENCE_RE.test(text),
   german_roach_initial: (text) => GERMAN_ROACH_INITIAL_LABEL_RE.test(text),
+  top_dressing: (text) => TOP_DRESSING_RE.test(text),
+  dethatching: (text) => DETHATCHING_RE.test(text),
   lawn_care_recurring: (text) => LAWN_CARE_LABEL_RE.test(text) && BIMONTHLY_CADENCE_RE.test(text),
 };
 
@@ -178,7 +184,19 @@ function labelMayNameRetiredSale(text) {
     || activeRetired.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
 }
 
+// A saved quote that prices top dressing or dethatching cannot be reopened by the customer: accepting it would sell the job.
+function estimateSellsRetiredLawnWork(estimateData) {
+  const roots = [estimateData, estimateData?.result, estimateData?.engineResult];
+  return roots.flatMap((root) => [root?.lineItems, root?.oneTime?.items, root?.oneTime?.specItems, root?.specItems])
+    .flatMap((rows) => (Array.isArray(rows) ? rows : []))
+    .some((row) => namesRetiredLawnWork(`${row?.service || ''} ${row?.name || ''}`.replace(/_/g, ' ')));
+}
+
 module.exports = {
+  TOP_DRESSING_RE,
+  DETHATCHING_RE,
+  namesRetiredLawnWork,
+  estimateSellsRetiredLawnWork,
   labelMayNameRetiredSale,
   retiredSaleKeyForLabel,
   RETIRED_SALE_SERVICE_KEYS,

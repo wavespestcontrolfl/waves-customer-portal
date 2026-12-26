@@ -192,8 +192,8 @@ describe('lawn-trouble-areas autoExpireCleanAreas', () => {
     }
   });
 
-  test('non-treatment lawn visits (dethatching, plugging, top dressing, inspection) never trigger or count toward auto-expiration', async () => {
-    const nonTreatments = ['Lawn Dethatching', 'Lawn Plugging', 'Lawn Top Dressing', 'Lawn Health Inspection'];
+  test('non-treatment lawn visits (plugging, inspection) never trigger or count toward auto-expiration', async () => {
+    const nonTreatments = ['Lawn Plugging', 'Lawn Health Inspection'];
     for (const serviceType of nonTreatments) {
       const { trx, updates } = makeFakeTrx({
         activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
@@ -211,7 +211,7 @@ describe('lawn-trouble-areas autoExpireCleanAreas', () => {
     const { trx: histTrx, updates: histUpdates } = makeFakeTrx({
       activeAreas: [{ id: 'a1', place: 'front', type: 'fungus', first_seen_on: '2026-09-11', last_seen_on: '2026-09-11', last_treated_on: '2026-09-11' }],
       priorLawnDates: [
-        { service_date: '2026-10-26', service_type: 'Lawn Dethatching', is_callback: false },
+        { service_date: '2026-10-26', service_type: 'Lawn Plugging', is_callback: false },
         { service_date: '2026-11-15', service_type: 'Lawn Health Inspection', is_callback: false },
       ],
     });

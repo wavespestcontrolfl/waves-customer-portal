@@ -403,7 +403,6 @@ const MANAGER_APPROVAL_CODES = new Set([
   "repeat_irac_group",
   "repeat_hrac_group",
   "pgr_on_stressed_turf",
-  "st_augustine_dethatching",
 ]);
 function normalizeRateUnit(value) {
   const normalized = String(value || "")
@@ -14029,7 +14028,7 @@ export function CompletionPanel({
   // noApplicationOutcomeConflict guard treats as "no application
   // performed"). That guard never runs for cockroach OR general/one-time
   // pest — it is scoped to specialty-service-closeouts.json's own service
-  // list (dethatching, plugging, mosquito, fire_ant, tick_control,
+  // list (plugging, mosquito, fire_ant, tick_control,
   // bee/wasp/mud-dauber removal, bed bug), which neither is in — so a
   // seeded default left on the form after switching to one of these
   // outcomes would still submit real service_products rows, compliance
@@ -14599,7 +14598,7 @@ export function CompletionPanel({
   });
   const managerPlanBlocks = treatmentPlanBlocks.filter((block) => {
     if (!MANAGER_APPROVAL_CODES.has(block?.code)) return false;
-    if (!block?.productId) return block?.code === "st_augustine_dethatching";
+    if (!block?.productId) return false;
     return selectedProductIds.has(String(block.productId));
   });
   const managerApprovalBlocks = [

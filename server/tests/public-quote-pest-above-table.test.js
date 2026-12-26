@@ -153,12 +153,26 @@ describe('POST /api/public/quote/calculate: pest above the 5,500 sq ft table (ne
     expect(JSON.stringify(db.__recorded)).not.toMatch(/"homeSqFt":20000/);
   });
 
-  test('a manual-review line beside pest keeps its own service, reason and message: top dressing wins over the home-size hold', async () => {
+  test.each([
+    ['top dressing', { topDressing: {} }],
+    ['dethatching', { dethatching: {} }],
+    ['both', { topDressing: {}, dethatching: {} }],
+  ])('a request for %s, which we do not offer, is saved as one unpriced lawn question for the office', async (_label, services) => {
+    const { status, json } = await calculate(2000, 1, services);
+    expect(status).toBeLessThan(300);
+    expect(json).toMatchObject({ quote_required: true, reason: 'quote_on_request' });
+    expect(JSON.stringify(json)).not.toMatch(/dethatch|top dress/i);
+    const saved = JSON.stringify(db.__recorded.filter((w) => w.op === 'insert').map((w) => w.row));
+    expect(saved).toContain('Lawn Care Consultation');
+    expect(saved).not.toContain('Lawn Care Consultation + Lawn Care Consultation');
+  });
+
+  test('a manual-review line beside pest keeps its own service, reason and message: a lawn question wins over the home-size hold', async () => {
     const { status, json } = await calculate(24000, 2, { pest: { frequency: 'quarterly' }, topDressing: {} });
     expect(status).toBeLessThan(300);
     expect(json.quote_required).toBe(true);
-    // The manual line's own answer (here the turf-confirmation reason top dressing parks on) is kept whole.
-    expect(json.reason).toBe('low_confidence_turf_requires_field_verification');
+    // The manual line's own answer (here a request for work we do not offer) is kept whole.
+    expect(json.reason).toBe('quote_on_request');
     expect(json.reason).not.toBe('home_size_above_public_limit');
     expect(json.message).not.toMatch(/A home this size is priced by our team/);
   });

@@ -315,7 +315,7 @@ const {
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
   priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
-  priceTopDressing, priceDethatching, priceAreaAddOnList, assertAreaAddOnHostVisit,
+  priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
   calculatePluggingPrice, calculateFoamPrice, calculateStingingPrice,
   calculateExclusionPrice, calculateRodentGuaranteeCombo,
@@ -335,15 +335,6 @@ const {
   markCommercialOneTimeLine,
 } = require('./commercial-helpers');
 const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveCommercialLawnCadenceOverride } = require('./commercial-risk-type');
-
-// Every top dressing line is quote-only: the office prices it by hand (owner 2026-10-29).
-const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
-
-function isUnpricedQuoteOnlyLine(item) {
-  if (!item) return false;
-  if (item.quoteRequired === true) return true;
-  return item.service === 'top_dressing' && item.requiresCustomQuote === true;
-}
 
 function shouldShareFireAntVisitCharges(input) {
   return !(input && input.areaAddOnPricingKnobs && input.areaAddOnPricingKnobs.shareFireAntVisitCharges === false);
@@ -2131,8 +2122,7 @@ function generateEstimate(rawInput, opts) {
     const result = buildCommercialManualQuoteResult(service, property, { commercialSubtype });
     // Dedupe only against an existing MANUAL row of the same service. A priced
     // auto line (e.g. commercial_lawn from the auto-pricer) shares the service
-    // key but must NOT suppress a manual lawn-adjacent add-on (palm / top
-    // dressing / dethatching / plugging) — otherwise the requested add-on is
+    // key but must NOT suppress a manual lawn-adjacent add-on (palm / plugging) — otherwise the requested add-on is
     // silently dropped while the estimate still looks priced.
     const alreadyHasManual = lineItems.some(
       (line) => line.service === result.service && line.quoteRequired === true
@@ -3118,78 +3108,6 @@ function generateEstimate(rawInput, opts) {
     });
     lineItems.push(result);
   }
-  // Lawn add-ons priced from the DERIVED turf area inherit the lawn line's
-  // review contract: a LOW/field-verify turf basis is a guess, and these
-  // pricers are called directly so priceLawnCare's gate never runs for them
-  // (GH codex P1). An explicitly entered area is exact and stays exempt.
-  const turfDerivedNeedsReview = String(property.turfConfidence || '').toUpperCase() === 'LOW'
-    || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT'));
-  const stampTurfReview = (line, usedDerivedArea) => {
-    if (!turfDerivedNeedsReview || !usedDerivedArea) return line;
-    line.requiresManualReview = true;
-    line.manualReviewReasons = Array.from(new Set([
-      ...(line.manualReviewReasons || []),
-      'low_confidence_turf_requires_field_verification',
-    ]));
-    line.requiresCustomQuote = true;
-    if (!line.customQuoteReason) line.customQuoteReason = 'low_confidence_turf_requires_field_verification';
-    return line;
-  };
-  if (services.topDressing && !useCommercialManualQuote(services.topDressing, 'lawn_care')) {
-    const topDressingOptions = serviceOptions(services.topDressing);
-    const explicitArea = Math.max(0, Number(topDressingOptions.lawnSqFt) || 0);
-    const result = priceTopDressing(
-      explicitArea || property.lawnSqFt,
-      services.topDressing.depth || 'eighth',
-      // Full-lawn and partial top-dressing estimates both use the full 1.0x entered/measured area.
-      explicitArea > 0 ? true : !!services.lawn
-    );
-    // Surface the scoped area on the customer-visible row so a partial quote
-    // (front/back yard only) reads as such instead of a bare "Top Dressing".
-    if (explicitArea > 0) {
-      result.detail = `Covers ${Math.round(explicitArea).toLocaleString()} sq ft`;
-    }
-    stampTurfReview(result, explicitArea <= 0);
-    // Quote-only (owner 2026-10-29): the formula price is a floor that loses
-    // money on larger lawns, so the office prices every top dressing job by
-    // hand. The line keeps the formula number for internal audit, but it
-    // rides the existing custom-quote contract (requiresManualReview +
-    // requiresCustomQuote), which every send, accept and public-quote gate
-    // already reads. A turf-review reason set above stays the customQuoteReason.
-    result.requiresManualReview = true;
-    result.manualReviewReasons = Array.from(new Set([
-      ...(result.manualReviewReasons || []),
-      TOP_DRESSING_QUOTE_ONLY_REASON,
-    ]));
-    result.requiresCustomQuote = true;
-    if (!result.customQuoteReason) result.customQuoteReason = TOP_DRESSING_QUOTE_ONLY_REASON;
-    lineItems.push(result);
-  }
-  if (services.dethatching && !useCommercialManualQuote(services.dethatching, 'lawn_care')) {
-    const dethatchingOptions = serviceOptions(services.dethatching);
-    const result = priceDethatching(
-      dethatchingOptions.lawnSqFt || property.lawnSqFt,
-      {
-        ...dethatchingOptions,
-        grassType: dethatchingOptions.grassType
-          ?? dethatchingOptions.track
-          ?? services.lawn?.track
-          ?? input.grassType
-          ?? input.track
-          ?? property.grassType,
-        track: dethatchingOptions.track ?? services.lawn?.track ?? input.track,
-        manuallyEnteredLawnSqFt: dethatchingOptions.manuallyEnteredLawnSqFt
-          ?? input.measuredTurfSf
-          ?? input.lawnSqFt
-          ?? null,
-      }
-    );
-    (result.manualReviewReasons || []).forEach(addManualReviewReason);
-    (result.warnings || []).forEach(addRoutingWarning);
-    // Exemption requires a POSITIVE explicit area — a negative or zero entry
-    // is not an exact measurement (codex P1: negative was truthy-exempt).
-    lineItems.push(stampTurfReview(result, !(Number(dethatchingOptions.lawnSqFt) > 0)));
-  }
   // Area add-on treatments (GATE_AREA_ADDONS): one-time lines sold next to a
   // base program. priceAreaAddOnList owns validation, the one-row-per-key
   // rule, the gate and the commercial hand-off. Add-ons are discountable:false
@@ -3917,7 +3835,7 @@ function generateEstimate(rawInput, opts) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial, exclusionPricingV2: require('./exclusion-pricing-v2').resolveExclusionPricingV2(input) });
   const recurringItems = lineItems.filter(i => i.annual);
-  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !isUnpricedQuoteOnlyLine(i));
+  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && i.quoteRequired !== true);
   const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
   const specialtyItems = pricedNonRecurringItems.filter(i => i.total);
 
@@ -4320,7 +4238,7 @@ function generateEstimate(rawInput, opts) {
   }
 
   // ── 6b. Hoist per-line review reasons to the estimate level ─
-  // Historically only dethatching hoisted its reasons, so missing-footprint,
+  // Otherwise missing-footprint,
   // proxy-mosquito, and fallback-bed reviews stayed buried on the line item
   // and never reached pricingMetadata (admin routing-notes box, win/loss
   // slicing). Surfacing metadata only — accept gating is unchanged.
@@ -4354,9 +4272,7 @@ function generateEstimate(rawInput, opts) {
   const turfPricedServicesSelected = !!(
     services.lawn ||
     services.oneTimeLawn ||
-    services.lawnPestControl ||
-    services.topDressing ||
-    services.dethatching
+    services.lawnPestControl
   );
 
   // The lines the 2026-11-26 price rules touch carry their own stamp too (see legacyPricingRules above): a save path

@@ -947,7 +947,7 @@ router.post('/assess', async (req, res, next) => {
     // Merge per-photo composites: average numeric, majority-vote categorical,
     // single-voice observations, and OR the overwatering_signal across photos.
     // (See mergePhotoComposites — majority vote replaced first-valid-wins so a
-    // fungicide/dethatch gate can't unlock on photo 0 alone.)
+    // fungicide gate can't unlock on photo 0 alone.)
     // Gate on: the one call over every photo of the visit. Its per-photo
     // quality read replaces the placeholder rows above for the storage loop.
     let visitAnalysis = null;

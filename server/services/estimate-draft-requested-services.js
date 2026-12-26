@@ -42,8 +42,6 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcBedbug', ['bedbug']],
   ['svcWasp', ['stinging', 'stingingv2', 'stinginginsect', 'stinginginsectv2', 'wasp']],
   ['svcPlugging', ['plugging', 'lawnplugging']],
-  ['svcTopdress', ['topdressing']],
-  ['svcDethatch', ['dethatching']],
 ]);
 const STRUCTURED_SERVICE_KEY_MAP = Object.freeze(
   Object.fromEntries(SERVICE_KEY_GROUPS.flatMap(([cb, keys]) => keys.map((k) => [k, cb]))),

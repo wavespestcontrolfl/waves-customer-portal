@@ -568,7 +568,7 @@ const SERVICE_DETAILS_COPY = {
         treatmentOnly: true,
         bullets: [
           'Mow at least 2 days before if mowing is due, and wait 2 days after. Why: weed sprays need leaf surface to soak in, and their labels ask for two uncut days on each side.',
-          'Sprinklers off the night before a treatment visit. Why: we treat a dry lawn; wet grass dilutes liquids and granules stick to the blade instead of reaching the soil. Plugging and top dressing are the exceptions: follow their own watering steps below.',
+          'Sprinklers off the night before a treatment visit. Why: we treat a dry lawn; wet grass dilutes liquids and granules stick to the blade instead of reaching the soil. Plugging is the exception: follow its own watering steps below.',
           'Clear the lawn: toys, hoses, furniture, pet bowls, pet waste. Unlock gates. Pets and kids inside during the application.',
           'Tell us what changed: new sod, a new dog, a sprinkler repair, a brown patch that showed up this week. Text a photo. Why: the visit starts from your lawn’s history, and a change we don’t know about is a diagnosis we get wrong.',
         ],
@@ -675,25 +675,6 @@ const SERVICE_DETAILS_COPY = {
         ],
       },
       {
-        heading: 'Dethatching (power dethatching, not raking)',
-        level: 2,
-        bullets: [
-          'Before: mow short the day before. Sprinklers off for 24 hours. Mark sprinkler heads, drip lines, and invisible-fence wire. Why: dry thatch lifts, wet thatch smears; the machine finds anything you don’t mark.',
-          'After: the lawn looks rough for 2–3 weeks. That’s expected. Water and, in season, feed within a week; this is the best moment for top dressing or plugging thin spots.',
-          'When: in the grass’s active growth window so it recovers. We pick the date.',
-          'Why: more than ½ inch of thatch blocks water and fertilizer from the soil and shelters chinch bugs and fungus.',
-        ],
-      },
-      {
-        heading: 'Top dressing (sand)',
-        level: 2,
-        bullets: [
-          'Before: mow low the day before. Water the night before. Clear the lawn.',
-          'After: keep foot traffic off for 2 days. Water lightly to settle the sand. Mow when the grass is through it. Rake high spots if we ask.',
-          'Why: a thin sand layer levels ruts and speeds thatch breakdown; it works best right after dethatching.',
-        ],
-      },
-      {
         heading: 'Summer fertilizer rules (June 1 – September 30; North Port from April 1)',
         scope: 'recurring',
         paragraphs: ['Manatee, Sarasota, and Charlotte counties and the City of Bradenton restrict nitrogen and phosphorus lawn fertilizer from June 1 through September 30. The City of North Port starts earlier: April 1 through September 30. Your address decides which ordinance applies. Summer visits still run the full inspection, insect and disease work, and weed control where label limits allow, with micronutrients for color where your ordinance allows them. Your lawn is not skipped, and we won’t break the ordinance for you.'],
@@ -723,11 +704,11 @@ const SERVICE_DETAILS_COPY = {
         'Irrigation diagnosis and repair',
         'Sod installation and aeration',
         'Flowerbed weed control, and tree and shrub care',
-        'Plugging, dethatching, and top dressing are quoted separately',
+        'Plugging is quoted separately',
       ],
     },
     // One-time variant (lawnScope 'one_time': the estimate's only lawn work is
-    // a one_time_lawn / plugging / dethatching / top_dressing row). Replaces
+    // a one_time_lawn / plugging row). Replaces
     // the program box and responsibilities, and drops the recurring program
     // walkthrough (included + process) and every scope:'recurring' entry, so
     // a one-time customer is never promised visits, re-service, or a program.
@@ -756,7 +737,7 @@ const SERVICE_DETAILS_COPY = {
         rows: [
           ['Service', 'The one-time lawn work named on your estimate. No recurring schedule'],
           ['Built for your grass', 'We confirm the grass before anything goes down, because a product or method that helps one grass can injure another'],
-          ['Your part', 'The prep and aftercare below. Plugging, dethatching, and top dressing each have their own before-and-after steps under Special situations'],
+          ['Your part', 'The prep and aftercare below. Plugging has its own before-and-after steps under Special situations'],
           ['Documentation', 'A service report: findings, photos, any products applied, and watering and mowing instructions'],
         ],
         note: 'Your estimate controls scope and terms; only the work it lists is included.',
@@ -1157,8 +1138,8 @@ function resolveSections(sections, { lawnScope, bermuda, mechanicalOnly = false 
 
 // options.lawnScope: 'one_time' when the estimate's only lawn work is a
 // one-time lawn row (the route decides); anything else is the recurring guide.
-// options.mechanicalOnly (one-time only): every one-time lawn row is plugging,
-// dethatching, or top dressing — work that applies no product — so the guide
+// options.mechanicalOnly (one-time only): every one-time lawn row is plugging
+// — work that applies no product — so the guide
 // carries no product images and no "Products we may use" section.
 function estimateTermitePlan(estimate = {}) {
   const raw = estimate && estimate.estimate_data;

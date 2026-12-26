@@ -1457,7 +1457,7 @@ function reportCompletionBody({
 }
 
 // What an empty product list says, per record mode. A lane visit's work
-// without a product (heat, steam, nest removal, dethatching) is recorded by
+// without a product (heat, steam, nest removal, plugging) is recorded by
 // its Work done picks, which the send holds check (laneWorkHold), so the list
 // itself holds nothing. A typed form records its work in its own fields (treatments,
 // inspections), so it needs no product (null: no hold).

@@ -3095,7 +3095,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect([fireAnt.visit.visit, fireAnt.lines.map((l) => l.product.id)]).toEqual([5, ['top']]);
     // Mechanical lawn services: lawn_care by catalog, no chemical plan — the plan is never built.
     const buildPlan = jest.fn();
-    for (const [serviceType, serviceKey] of [['Core Aeration', 'lawn_aeration'], ['Lawn Dethatching', 'dethatching'], ['Lawn Plugging', 'plugging'], ['Top Dressing', 'top_dressing'], ['Lawn Soil Test Service', 'lawn_soil_test']]) {
+    for (const [serviceType, serviceKey] of [['Core Aeration', 'lawn_aeration'], ['Lawn Plugging', 'plugging'], ['Lawn Soil Test Service', 'lawn_soil_test']]) {
       const out = await jobCard.resolveVisitLines({ facts: { isLawn: true, serviceId: 'svc1', serviceType, serviceCategory: 'lawn_care', serviceKey, scheduledDate: '2026-09-04', addons: [] }, protocols, catalog, dbh: () => ({}), deps: { buildPlan } });
       expect([serviceType, out.lines, out.note]).toEqual([serviceType, [], 'No treatment protocol for this service (lawn_care)']);
     }
@@ -3124,9 +3124,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       { name: 'Rodent Trapping Service', products: 0, visit: { number: 2, month: 'Any' }, note: 'Trap and exclusion work: steps only, no products on this card', procedure: { steps: ['Set snap traps in attic zones'] } },
       { name: 'Quarterly Rodent Bait Station Service', products: 1, visit: { number: 5, month: 'Any' }, note: null },
     ]);
-    const mechanicalAddon = await run({ addons: [{ name: 'Lawn Dethatching', category: 'lawn_care', serviceKey: 'dethatching' }, { name: 'Lawn Care', category: 'lawn_care', serviceKey: 'lawn_care_recurring' }, { name: 'Rodent Sanitation — Light', category: 'rodent', serviceKey: 'rodent_sanitation_light' }] });
+    const mechanicalAddon = await run({ addons: [{ name: 'Lawn Plugging', category: 'lawn_care', serviceKey: 'plugging' }, { name: 'Lawn Care', category: 'lawn_care', serviceKey: 'lawn_care_recurring' }, { name: 'Rodent Sanitation — Light', category: 'rodent', serviceKey: 'rodent_sanitation_light' }] });
     expect(mechanicalAddon.addons).toEqual([
-      { name: 'Lawn Dethatching', products: 0, visit: null, note: 'No treatment protocol for this add-on (lawn_care)' },
+      { name: 'Lawn Plugging', products: 0, visit: null, note: 'No treatment protocol for this add-on (lawn_care)' },
       { name: 'Lawn Care', products: 0, visit: null, note: 'Lawn add-on — no plan for this line on the card' },
       { name: 'Rodent Sanitation — Light', products: 0, visit: null, note: 'No treatment protocol for this add-on (rodent)' },
     ]);

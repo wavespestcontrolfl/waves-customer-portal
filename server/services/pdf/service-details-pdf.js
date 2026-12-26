@@ -558,7 +558,7 @@ function renderServiceDetailsPdf(content) {
     }
 
     // A guide for work that applies no product (mechanical one-time lawn
-    // jobs: plugging, dethatching, top dressing) carries showProducts:false.
+    // jobs: plugging) carries showProducts:false.
     if (content.showProducts !== false) {
       if (content.productImages) productImageRow(doc, content.productImages);
 

@@ -40,8 +40,6 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'exclWaiveInspection',
     'hasServiceOptIn',
     'managerApproved',
-    'dethatchingManagerApproved',
-    'dethatchingManagerApprovalTrusted',
     'managerApprovalTrusted',
     'useLawnCostFloor',
     'costPlusList',
@@ -73,7 +71,6 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'manualDiscountValue',
     'firstVisitDiscountAmount',
     'managerApprovalReason',
-    'dethatchingManagerApprovalReason',
   ]),
 });
 

@@ -80,8 +80,8 @@ describe('oneTimeCopyKeyFor', () => {
     expect(oneTimeCopyKeyFor({ service: 'pre_slab_termiticide', label: 'Pre-Slab Termite Treatment' })).toBeNull();
     expect(oneTimeCopyKeyFor({ service: 'bora_care', label: 'Bora-Care Wood Treatment' })).toBe('bora_care');
     expect(oneTimeCopyKeyFor({ service: 'plugging', label: 'Lawn Plugging Service' })).toBe('plugging');
-    expect(oneTimeCopyKeyFor({ service: 'dethatching', label: 'Lawn Dethatching' })).toBe('dethatching');
-    expect(oneTimeCopyKeyFor({ service: 'top_dressing', label: 'Lawn Top Dressing' })).toBe('top_dressing');
+    expect(oneTimeCopyKeyFor({ service: 'dethatching', label: 'Lawn Dethatching' })).toBeNull();
+    expect(oneTimeCopyKeyFor({ service: 'top_dressing', label: 'Lawn Top Dressing' })).toBeNull();
     expect(oneTimeCopyKeyFor({ service: 'palm_injection', label: 'Palm Injection' })).toBe('palm_injection');
     expect(oneTimeCopyKeyFor({ service: 'tree_shrub', label: 'One-Time Tree & Shrub Visit' })).toBe('tree_shrub_one_time');
   });
@@ -217,14 +217,10 @@ describe('resolveOneTimeServiceCopy', () => {
     expect(oneTimeOnlyIntelligenceCopy([legacy]).hero.sub).toMatch(/measured treatment area/);
   });
 
-  test('standalone-safe wording: sanitation, dethatching, and top dressing promise no companion service or season the engine cannot enforce', () => {
+  test('standalone-safe wording: sanitation promises no companion service or season the engine cannot enforce', () => {
     const san = ONE_TIME_SERVICE_COPY.rodent_sanitation;
     expect(`${san.outcome} ${san.hero.sub}`).not.toMatch(/coordinated|timed with|exclusion/i);
     expect(san.includes.join(' ')).not.toMatch(/coordinated with exclusion/i);
-    const de = ONE_TIME_SERVICE_COPY.dethatching;
-    expect(`${de.outcome} ${de.includes.join(' ')} ${de.hero.sub}`).not.toMatch(/right time of year|timed so/i);
-    const td = ONE_TIME_SERVICE_COPY.top_dressing;
-    expect(`${td.outcome} ${td.includes.join(' ')} ${td.hero.sub}`).not.toMatch(/coordinated with/i);
   });
 
   test('one-time pest: a unit-band (interior-only) row swaps the exterior-perimeter bullet for the interior-unit bullet', () => {
@@ -260,13 +256,6 @@ describe('resolveOneTimeServiceCopy', () => {
     expect(resolveOneTimeServiceCopy({ ...purchased, warrantyTier: 'none' }).includes).not.toContain('Annual inspection during the warranty period');
     expect(resolveOneTimeServiceCopy({ service: 'one_time_pest', label: 'Annual inspection during the warranty period', warrantyTier: 'one_year_retreat', warrantyAdder: 100 }, { noGuaranteeClaims: true }).includes).not.toContain('Annual inspection during the warranty period');
     expect(resolveOneTimeServiceCopy({ service: 'trenching', label: 'Termite Trenching' }).includes).not.toContain('Annual inspection during the warranty period');
-  });
-
-  test('dethatching: debris hauling is a bullet only when the row includes it', () => {
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching', debrisRemovalIncluded: true }).includes).toContain('Removal and disposal of thatch debris');
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching', debrisRemovalIncluded: false }).includes).not.toContain('Removal and disposal of thatch debris');
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching' }).includes).not.toContain('Removal and disposal of thatch debris');
-    expect(ONE_TIME_SERVICE_COPY.dethatching.hero.sub).not.toMatch(/debris/);
   });
 
   test('rodent inspection: the fee-credit bullet carries the row\'s configured window, or is absent', () => {

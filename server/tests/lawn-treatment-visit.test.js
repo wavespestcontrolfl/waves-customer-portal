@@ -8,7 +8,7 @@ describe('lawn treatment visit', () => {
   });
 
   test('lawn work that applies no product, and an inspection-only or assessment-only name, is not', () => {
-    for (const name of ['Lawn Dethatching', 'Lawn Plugging', 'Lawn Top Dressing', 'Lawn Health Inspection', 'Lawn Assessment']) {
+    for (const name of ['Lawn Plugging', 'Lawn Health Inspection', 'Lawn Assessment']) {
       expect(isLawnTreatmentServiceType(name)).toBe(false);
     }
   });

@@ -580,12 +580,10 @@ describe('commercial safety gate in generateEstimate', () => {
   });
 
   test('commercial out-of-scope lawn-adjacent one-time services still return a manual quote', () => {
-    // Palm / top-dressing / dethatching / plugging are one-time lawn-adjacent
+    // Palm / plugging are one-time lawn-adjacent
     // add-ons — not in scope for the commercial auto-pricer, so they stay manual.
     const lawnRequests = [
       { palm: true },
-      { topDressing: true },
-      { dethatching: true },
       { plugging: true },
     ];
 
@@ -1067,28 +1065,8 @@ describe('commercial safety metadata survives the admin v2 adapter', () => {
       ['LAWN', 'PLUGGING'],
       {}
     );
-    const commercialTopdressConfirmation = needsTurfManualConfirmation(
-      {
-        propertyType: 'Commercial',
-        estimatedTurfSf: 25000,
-        lotSqFt: 50000,
-      },
-      ['LAWN', 'TOPDRESS'],
-      {}
-    );
-    const commercialDethatchConfirmation = needsTurfManualConfirmation(
-      {
-        propertyType: 'Commercial',
-        estimatedTurfSf: 25000,
-        lotSqFt: 50000,
-      },
-      ['DETHATCH'],
-      {}
-    );
 
     expect(commercialPluggingConfirmation).toBeNull();
-    expect(commercialTopdressConfirmation).toBeNull();
-    expect(commercialDethatchConfirmation).toBeNull();
   });
 });
 
@@ -1272,8 +1250,6 @@ describe('GATE_COMMERCIAL_ONETIME_SCOPED — scoped one-time commercial auto-pri
       // Palm: legacy mapper drops commercial identity → residential recurring
       // seeding hazard (codex #3594 P1).
       { palmInjection: { palmCount: 4, treatmentType: 'nutrition' } },
-      { dethatching: true },
-      { topDressing: true },
       { plugging: true },
     ];
     for (const services of stillManual) {
@@ -1281,8 +1257,7 @@ describe('GATE_COMMERCIAL_ONETIME_SCOPED — scoped one-time commercial auto-pri
         propertyType: 'commercial',
         services,
       }));
-      const family = ('dethatching' in services || 'topDressing' in services
-        || 'plugging' in services || 'palmInjection' in services)
+      const family = ('plugging' in services || 'palmInjection' in services)
         ? 'commercial_lawn' : 'commercial_pest';
       expect(estimate.lineItems).toEqual([
         expect.objectContaining({

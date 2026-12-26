@@ -19,22 +19,10 @@ const { sizedServiceMinutes } = require('../services/scheduling/service-time-sta
 const { bookingServiceFor } = require('../routes/estimate-public');
 
 describe('server-side service booking policy (service-booking-policy.js)', () => {
-  test('locks Florida lawn renovations to growing season (dethatching Apr-Aug; plugging & top dressing Apr-Sep)', () => {
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-12-15', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON', blockedKey: 'dethatching' });
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-09-02', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
-    expect(evaluateBookingSlotPolicy({ serviceKeys: ['dethatching'], date: '2026-06-15', startTime: '09:00' }))
-      .toEqual({ ok: true });
-
+  test('locks Florida lawn renovations to growing season (plugging Apr-Sep)', () => {
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-12-10', startTime: '09:00' }))
       .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['plugging'], date: '2026-09-15', startTime: '09:00' }))
-      .toEqual({ ok: true });
-
-    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-03-20', startTime: '09:00' }))
-      .toMatchObject({ ok: false, code: 'OUT_OF_SEASON' });
-    expect(evaluateBookingSlotPolicy({ serviceLabels: ['Lawn Top Dressing'], date: '2026-04-10', startTime: '09:00' }))
       .toEqual({ ok: true });
   });
 

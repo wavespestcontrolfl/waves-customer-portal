@@ -109,8 +109,8 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
 //   request carries no treatment type) · rodent_sanitation_light/standard/heavy
 //   (one engine key covers three rows, so acceptance could stamp no service_id).
 //   bee_wasp_removal (species / tier / removal inputs decide $75–$450 of
-//   removal the site does not collect) · plugging / top_dressing (spacing /
-//   depth options move the price ~4× and the site does not collect them) ·
+//   removal the site does not collect) · plugging (spacing
+//   options move the price ~4× and the site does not collect) ·
 //   rodent_exclusion_only (per-entry-point pricing; with no counts the
 //   engine returns the floor) — all pre-push / GH codex findings.
 //   Office-only rows (cadence variants, termite riders, the rodent job

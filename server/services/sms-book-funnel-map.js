@@ -39,7 +39,7 @@ const FUNNEL_KEY_BY_CATALOG_KEY = Object.freeze({
   pest_general_quarterly: 'pest_control',
   pest_general_semiannual: 'pest_control',
   // lawn_care: the lawn program visit (no fungicide / aeration / dethatching /
-  // top-dressing / insect knockdown — those are their own jobs)
+  // insect knockdown — those are their own jobs)
   lawn_care: 'lawn_care',
   lawn_care_basic: 'lawn_care',
   lawn_care_standard: 'lawn_care',

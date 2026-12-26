@@ -9587,7 +9587,7 @@ const buildArticles = ({ celsiusMaxPerYear = null } = {}) => [
     id: 6, icon: 'sprout', category: 'Lawn Care',
     title: 'Chinch Bugs: The Silent Lawn Killer',
     summary: 'Southern chinch bugs cause more damage to St. Augustine lawns in Florida than any other insect. They suck plant juices and inject a toxin that kills the grass.',
-    tips: ['Damage looks like drought stress — yellowing then browning at edges', 'Peak season is July-September in the hottest, sunniest spots', 'Thatch buildup over 0.5" increases risk — ask us about dethatching', 'We rotate insecticide modes of action to prevent resistance'],
+    tips: ['Damage looks like drought stress — yellowing then browning at edges', 'Peak season is July-September in the hottest, sunniest spots', 'Thatch buildup over 0.5" increases risk', 'We rotate insecticide modes of action to prevent resistance'],
   },
 ];
 

@@ -15,7 +15,7 @@ const Ajv = require('ajv');
 // Engine service keys the composer may select, with the option enums the
 // pricing engine actually reads (see pricing-engine/estimate-engine.js).
 // Keys NOT listed here (wdo, exclusion, rodentTrapping, foam, plugging,
-// topDressing, dethatching, sanitation…) are deliberately excluded from
+// sanitation…) are deliberately excluded from
 // autonomous drafting — they are manual-scope or transaction-driven services;
 // the composer must `skip` with a reason instead of guessing.
 const SERVICE_OPTION_SCHEMAS = {

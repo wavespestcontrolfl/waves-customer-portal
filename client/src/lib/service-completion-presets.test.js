@@ -60,11 +60,11 @@ describe("specialty pest completion configuration", () => {
   });
 
   test("completed-work findings need a performed action, same message on both sides", () => {
-    const dethatching = SERVICE_COMPLETION_PRESETS.dethatching;
-    const msg = specialtyCompletedWorkWithoutAction(dethatching, ["Heavy debris removed"], []);
+    const plugging = SERVICE_COMPLETION_PRESETS.plugging;
+    const msg = specialtyCompletedWorkWithoutAction(plugging, ["9-inch spacing"], []);
     expect(msg).toContain("requires a completed protocol action");
-    expect(validateSpecialtyClosureCombination("dethatching", { observations: ["Heavy debris removed"], actions: [] })).toBe(msg);
-    expect(specialtyCompletedWorkWithoutAction(dethatching, ["Heavy debris removed"], ["Loose thatch collected"])).toBeNull();
+    expect(validateSpecialtyClosureCombination("plugging", { observations: ["9-inch spacing"], actions: [] })).toBe(msg);
+    expect(specialtyCompletedWorkWithoutAction(plugging, ["9-inch spacing"], ["Sod plugs installed at quoted spacing"])).toBeNull();
   });
 
   test("no-application outcomes reject performed work with the same message on both sides", () => {
@@ -79,12 +79,10 @@ describe("specialty pest completion configuration", () => {
   });
 
   test("work-state findings reject contradictory protocol actions on both sides", () => {
-    const dethatching = SERVICE_COMPLETION_PRESETS.dethatching;
     const plugging = SERVICE_COMPLETION_PRESETS.plugging;
     const cases = [
-      ["dethatching", dethatching, ["Inspection only"], ["Double-pass dethatching completed"], "completed action"],
       ["plugging", plugging, ["Not installed"], ["Sod plugs installed at quoted spacing"], "completed action"],
-      ["dethatching", dethatching, ["Full quoted area completed"], ["Inspection only"], "finding"],
+      ["plugging", plugging, ["Full quoted area completed"], ["Inspection only"], "finding"],
       ["plugging", plugging, ["9-inch spacing"], ["Work deferred; office follow-up required"], "finding"],
     ];
     for (const [key, preset, observations, actions, kind] of cases) {
@@ -92,16 +90,16 @@ describe("specialty pest completion configuration", () => {
       expect(clientMessage).toContain(`cannot be paired with ${kind}`);
       expect(validateSpecialtyClosureCombination(key, { observations, actions })).toBe(clientMessage);
     }
-    expect(specialtyFindingActionConflict(dethatching, ["Inspection only"], ["Work deferred; office follow-up required"]))
+    expect(specialtyFindingActionConflict(plugging, ["Inspection only"], ["Work deferred; office follow-up required"]))
       .toBe("“Inspection only” cannot be paired with action “Work deferred; office follow-up required”.");
     expect(validateSpecialtyClosureCombination("plugging", {
       observations: ["Work deferred"], actions: ["Inspection only"],
     })).toBe(specialtyFindingActionConflict(plugging, ["Work deferred"], ["Inspection only"]));
     expect(specialtyFindingActionConflict(plugging, ["Not installed"], ["Work deferred; office follow-up required"])).toBeNull();
-    expect(specialtyFindingActionConflict(dethatching, ["Inspection only"], ["Inspection only"])).toBeNull();
-    expect(specialtyFindingActionConflict(dethatching, ["Work deferred"], ["Work deferred; office follow-up required"])).toBeNull();
-    expect(specialtyFindingActionConflict(dethatching, ["Heavy debris removed"], ["Double-pass dethatching completed"])).toBeNull();
-    expect(specialtyFindingActionConflict(dethatching, ["Inspection only"], ["Free-text note action"])).toBeNull();
+    expect(specialtyFindingActionConflict(plugging, ["Inspection only"], ["Inspection only"])).toBeNull();
+    expect(specialtyFindingActionConflict(plugging, ["Work deferred"], ["Work deferred; office follow-up required"])).toBeNull();
+    expect(specialtyFindingActionConflict(plugging, ["9-inch spacing"], ["Sod plugs installed at quoted spacing"])).toBeNull();
+    expect(specialtyFindingActionConflict(plugging, ["Inspection only"], ["Free-text note action"])).toBeNull();
     expect(specialtyFindingActionConflict(
       SERVICE_COMPLETION_PRESETS.bee_wasp_removal, ["Active"], ["Inspection and identification only"],
     )).toBeNull();
@@ -144,7 +142,7 @@ describe("specialty pest completion configuration", () => {
     },
   );
 
-  test.each(["dethatching", "plugging"])(
+  test.each(["plugging"])(
     "resolves the mechanical lawn service %s without pesticide actions",
     (serviceKey) => {
       const config = specialtyCompletionFor({
@@ -171,7 +169,6 @@ describe("specialty pest completion configuration", () => {
       { serviceKey: "bed_bug", serviceType: "" },
       { serviceKey: "", serviceType: "Flea & Tick Yard Treatment" },
       { serviceKey: null, serviceType: "Yellowjacket Removal" },
-      { serviceType: "Lawn Dethatching" },
       { serviceType: "Sod Plugging" },
       { serviceType: "Fire Ant Treatment" },
       { serviceType: "Mud Dauber Removal" },

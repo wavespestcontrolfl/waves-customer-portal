@@ -176,9 +176,7 @@ const SERVICE_KEY_RULES = {
   // treatment where none occurred). Bora-Care treats individual wood
   // members/attic surfaces, not a perimeter or lawn. The guarantee is a
   // payment-only billing rider.
-  dethatching: { eligible: false, reason: 'mechanical_lawn_lane' },
   plugging: { eligible: false, reason: 'mechanical_lawn_lane' },
-  top_dressing: { eligible: false, reason: 'mechanical_lawn_lane' },
   // Lawn soil test (20261102070000): a sample pulled for the soil lab; nothing is applied, so a coverage trace would
   // claim treatment that never happened.
   lawn_soil_test: { eligible: false, reason: 'inspection_lane' },

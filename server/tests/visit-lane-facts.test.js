@@ -80,7 +80,7 @@ beforeEach(() => {
 describe('the lanes, the schema and the prompt', () => {
   test('every lane read is one the shared closeouts define, the lawn jobs, misting and area add-ons included', () => {
     for (const laneKey of Object.keys(VOICE_LANES)) expect(SPECIALTY_SERVICE_CLOSEOUTS[laneKey]).toBeTruthy();
-    for (const laneKey of ['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test', 'mosquito_misting_service', 'mosquito_misting_install',
+    for (const laneKey of ['plugging', 'lawn_soil_test', 'mosquito_misting_service', 'mosquito_misting_install',
       'area_addon_bed_pre_emergent', 'area_addon_fire_ant_yard', 'area_addon_hardscape_weed', 'area_addon_lawn_insect_preventive', 'area_addon_lawn_insect_spot', 'area_addon_web_sweep']) {
       expect(voiceLaneFor({ profile: { serviceKey: laneKey } })).toBe(laneKey);
     }
@@ -107,15 +107,15 @@ describe('the lanes, the schema and the prompt', () => {
 
 describe('validateLaneFacts', () => {
   test('keeps work the note holds and the completion takes: never an invented quote, an inspection-only choice or a refused pair', () => {
-    const note = 'Two passes on the front lawn and hauled the debris away.';
+    const note = 'Plugs went in on the front lawn and we watered them.';
     const work = [
-      { action: 'Double-pass dethatching completed', quote: 'Two passes on the front lawn' },
-      { action: 'Debris removed from property', quote: 'took it all to the dump' },
+      { action: 'Sod plugs installed at quoted spacing', quote: 'Plugs went in on the front lawn' },
+      { action: 'Installation areas reviewed with customer', quote: 'walked it with the owner' },
       { action: 'Inspection only', quote: 'the front lawn' },
     ];
-    const facts = validateLaneFacts('dethatching', { areas: [], findings: {}, work }, note);
-    expect(facts.actions).toEqual([{ action: 'Double-pass dethatching completed', quote: 'two passes on the front lawn' }]);
-    const refused = validateLaneFacts('dethatching', { work, findings: { dethatching_scope: { value: 'Inspection only', quote: 'the front lawn' } } }, note);
+    const facts = validateLaneFacts('plugging', { areas: [], findings: {}, work }, note);
+    expect(facts.actions).toEqual([{ action: 'Sod plugs installed at quoted spacing', quote: 'plugs went in on the front lawn' }]);
+    const refused = validateLaneFacts('plugging', { work, findings: { plugging_scope: { value: 'Inspection only', quote: 'the front lawn' } } }, note);
     expect(refused.actions).toEqual([]);
   });
 

@@ -14,8 +14,8 @@ import {
 } from "../../lib/areaAddOns";
 
 // "Add-on treatments" on the staff estimator (GATE_AREA_ADDONS). Tier 1 admin
-// style: ui primitives plus the zinc ramp, like the dethatching and top
-// dressing blocks beside it. The catalog (names, tiers, limits) comes from the
+// style: ui primitives plus the zinc ramp, like the plugging
+// block beside it. The catalog (names, tiers, limits) comes from the
 // server; this component never names a price. Selections live in the estimate
 // form (`value`, see lib/areaAddOns.js) and every change goes out through
 // `onChange`, so the screen's own invalidation runs. A grass-bound add-on

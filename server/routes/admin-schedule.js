@@ -92,8 +92,7 @@ const {
 const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
 // An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
-// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
-// test) stay on the full form rather than the chemical lawn Fast Complete sheet.
+// mechanical/soil-test lawn jobs (plugging, soil test) stay on the full form rather than the chemical lawn Fast Complete sheet.
 function lawnFastCompleteOffered(completionProfile) {
   return lawnFastCompleteLive()
     && !isAreaAddOnCatalogKey(completionProfile?.serviceKey)

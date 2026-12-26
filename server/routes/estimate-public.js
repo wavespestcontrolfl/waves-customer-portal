@@ -100,7 +100,7 @@ const { generateEstimate } = require('../services/pricing-engine');
 const { PEST, ONE_TIME, ANNUAL_PREPAY_DISCOUNT_PCT, LAWN_PRICING_V2, LAWN_TIERS, areaAddOnConfig } = require('../services/pricing-engine/constants');
 const { storedOneTimeAnchorPerApp, oneTimePestNoHomeAgeReplaySignal, quarterlyPerAppWithoutHomeAge } = require('../services/pricing-engine/one-time-pest-home-age');
 const { newRuleChoiceAmount } = require('../services/pricing-engine/one-time-pest-price');
-const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel, estimateSellsRetiredLawnWork } = require('../services/pricing-engine/retired-sale-catalog');
 const addonDefaults = require('../config/addon-defaults-by-frequency');
 const BillingCadence = require('../services/billing-cadence');
 const {
@@ -1575,8 +1575,8 @@ function oneTimeItemFamilyKeys(item = {}) {
   // A SPECIALTY in a broad category must never make an ordinary visit of
   // that category adoptable (codex #3228 r16/r17): acceptance restamps the
   // adopted row's source and price without changing its service identity,
-  // so the specialty work (flea package, roach treatment, top dressing,
-  // dethatching, plugging) never reaches dispatch. Generic pest = the
+  // so the specialty work (flea package, roach treatment,
+  // plugging) never reaches dispatch. Generic pest = the
   // derived one-time pest choice or a plainly pest-named line.
   const genericPest = isOneTimePestChoiceItem(item)
     || String(item?.service || '').toLowerCase() === 'one_time_pest'
@@ -11129,7 +11129,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (frozenFrequency) return res.status(409).json(frozenFrequency);
     const quoteRequirement = resolveEstimateQuoteRequirement(pricingBundle, estData);
     if (quoteRequirement.quoteRequired) {
-      const needsManagerApproval = quoteRequirement.reason === 'st_augustine_dethatching';
+      const needsManagerApproval = quoteRequirement.reason === 'manager_approval_required';
       const commercialProposal = quoteRequirement.reason === 'commercial_proposal';
       const commercialRiskType = quoteRequirement.reason === 'commercial_risk_type_review';
       const commercialLowConfidence = quoteRequirement.reason === 'commercial_low_confidence_site_confirmation';
@@ -22557,7 +22557,7 @@ function resolveEstimateQuoteRequirement(pricingBundle = null, estData = null) {
   return {
     quoteRequired,
     reason: managerApprovalRequired
-      ? 'st_augustine_dethatching'
+      ? 'manager_approval_required'
       : (quoteRequiredItems[0]?.reason || pricingBundle?.quoteRequiredReason
         || (commercialProposal ? 'commercial_proposal' : null)
         || (commercialRiskTypeReview ? 'commercial_risk_type_review' : null)
@@ -23234,7 +23234,8 @@ function isEstimateExtensionRequestEligible(estimate = {}, now = new Date()) {
   // customer's path back is the Restart button, which re-prices; an
   // auto-extension would revive the expired token's frozen dollars with no
   // recompute in the loop.
-  if (String(estimate.source || '') === 'plan_restart') return false;
+  if (estimate.source === 'plan_restart') return false;
+  if (estimateSellsRetiredLawnWork(parseEstimateDataSafe(estimate))) return false;
   // A plan offer's quote ends on its own date (owner 2026-11-19); the customer's way back is the office.
   if (require('../services/plan-offer-estimate').planOfferOf(estimate.estimate_data)) return false;
   // A held row (clarify re-price) is ineligible too — the renderer refuses
@@ -24693,8 +24694,8 @@ function serviceCategoryForOneTimeItem(item = {}) {
   if (isPreSlabOneTimeItem(item) || service.includes('pre_slab') || service.includes('preslab')) return 'pre_slab_termiticide';
   if (isTermiteTrenchingServiceName(name) || service === 'trenching' || service.includes('termite_trench')) return 'termite_trenching';
   if (isRodentServiceName(name) || service.includes('rodent')) return 'rodent';
-  // One-time lawn specialty rows from the pricing engine (priceTopDressing /
-  // priceDethatching / pricePlugging) carry keys with no 'lawn' substring, so
+  // One-time lawn specialty rows (pricePlugging, and the retired top dressing /
+  // dethatching on the expired quotes that still show them) carry keys with no 'lawn' substring, so
   // the generic lawn heuristic below never sees them.
   if (
     service.includes('top_dress') || service.includes('dethatch') || service.includes('plugging')
@@ -25221,10 +25222,10 @@ function isPalmInjectionServiceRow(row = {}, key = '') {
 }
 
 // One-time rows whose own copy pack deliberately sets `assurance: null`
-// (one-time lawn, plugging, dethatching, top dressing, palm injection, area
+// (one-time lawn, plugging, palm injection, area
 // add-ons) must not inherit the estimate-wide Waves Guarantee footer.
 function oneTimeRowCarriesPlanGuarantee(item = {}) {
-  if (isPalmInjectionServiceRow(item)) return false;
+  if (isPalmInjectionServiceRow(item) || ['top_dressing', 'dethatching'].includes(item.service)) return false;
   const { ONE_TIME_SERVICE_COPY, oneTimeCopyKeyFor } = require('../services/estimate-one-time-copy');
   const copyKey = oneTimeCopyKeyFor(item);
   if (copyKey && Object.prototype.hasOwnProperty.call(ONE_TIME_SERVICE_COPY, copyKey) && !ONE_TIME_SERVICE_COPY[copyKey]?.assurance) {
@@ -25418,8 +25419,8 @@ const SCOPE_IN_SCOPE_ENGINE_FLAGS = [
   // recurringServiceKey resolves to pest_control (the 'pest' substring wins),
   // so the flag maps consistently with the rows it generates.
   ['lawnPestControl', 'pest_control'],
-  ['oneTimeLawn', 'lawn_care'], ['topDressing', 'lawn_care'],
-  ['dethatching', 'lawn_care'], ['plugging', 'lawn_care'],
+  ['oneTimeLawn', 'lawn_care'],
+  ['plugging', 'lawn_care'],
 ];
 const SCOPE_OUT_OF_SCOPE_ENGINE_FLAGS = [
   ['palm', 'tree_shrub'], ['palmInjection', 'tree_shrub'],
@@ -25446,8 +25447,8 @@ const SCOPE_IN_SCOPE_LEGACY_FLAGS = [
   ['svcOnetimePest', 'pest_control'], ['svcRoach', 'pest_control'],
   ['svcBedbug', 'pest_control'], ['svcFlea', 'pest_control'],
   ['svcFleaExterior', 'pest_control'],
-  ['svcOnetimeLawn', 'lawn_care'], ['svcTopdress', 'lawn_care'],
-  ['svcDethatch', 'lawn_care'], ['svcPlugging', 'lawn_care'],
+  ['svcOnetimeLawn', 'lawn_care'],
+  ['svcPlugging', 'lawn_care'],
   ['svcOverseed', 'lawn_care'],
 ];
 const SCOPE_OUT_OF_SCOPE_LEGACY_FLAGS = [
@@ -32120,9 +32121,9 @@ const SERVICE_DETAILS_TOKEN_RE = /^[a-f0-9]{64}$|^[a-z0-9-]{3,80}$/i;
 // is one of these rows can fetch the 'lawn_care' packet — in its
 // one-time variant (no visit count, re-service, or program promises). Keep in
 // step with the client's ONE_TIME_LAWN_GUIDE_SERVICES (EstimateViewPage.jsx).
-const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing']);
+const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging']);
 // Mechanical/material lawn work that applies no product (prep-guide-sender.js).
-const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging', 'dethatching', 'top_dressing']);
+const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging']);
 
 // The packet only exists for services actually ON this estimate: the
 // recurring lines, plus 'lawn_care' when the estimate carries a one-time lawn

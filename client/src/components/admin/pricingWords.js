@@ -15,8 +15,8 @@ const TITLES = {
   rodent_trap_only_retainer: "Trap checks plan", rodent_wire_mesh: "Wire mesh", rodent_bird_boxes: "Roof covers",
   onetime_recurring_discount: "Discount for regular customers", onetime_pest: "Pest visit", onetime_lawn: "Lawn visit", onetime_urgency: "Rush jobs", onetime_mosquito: "Mosquito visit",
   onetime_trenching: "Trenching", onetime_boracare: "Bora-Care", onetime_preslab: "Pre-slab termite treatment", onetime_exclusion: "Exclusion", onetime_german_roach: "German roach",
-  onetime_bed_bug: "Bed bugs", onetime_flea: "Fleas", onetime_wdo: "WDO inspection", onetime_foam: "Termite foam", onetime_plugging: "Lawn plugs", onetime_topdress: "Top dressing",
-  onetime_dethatch: "Dethatching", area_addon_pricing: "Area add-ons",
+  onetime_bed_bug: "Bed bugs", onetime_flea: "Fleas", onetime_wdo: "WDO inspection", onetime_foam: "Termite foam", onetime_plugging: "Lawn plugs",
+  area_addon_pricing: "Area add-ons",
   waveguard_tiers: "Tiers", waveguard_caps: "Most a discount can be", waveguard_discount_caps: "Most a discount can be", ach_discount: "Bank payment discount, retired", waveguard_qualifying: "Services that count", waveguard_ach: "Bank payment discount",
   global_labor_rate: "Labor", global_drive_time: "Drive time", global_admin_annual: "Office cost", global_margin_floor: "Lowest margin", global_margin_target_ts: "Trees & shrubs margin",
   global_conditional_ceiling: "Extra material limit", global_processing: "Card processing", estimate_deposit: "Deposit", estimate_card_hold: "No-show fee", inspection_credit: "Inspection credit",
@@ -46,8 +46,8 @@ const LABELS = {
   "termite_monitoring.base_monthly": "Starting price, a month", "termite_monitoring.step_monthly": "Each step up, a month",
   "onetime_flea.exterior.tiers.min": "From, sq ft", "onetime_flea.exterior.tiers.max": "To, sq ft",
   "ts_material_rates.fixed": "Every property", "ts_material_rates.palm_per_palm_annual": "Per palm", "mosquito_pressure.cap": "Most it can multiply", "onetime_plugging.labor_per_plugs": "Plugs per hour of labor",
-  "termite_install.follow_up_visit_reserve": "Extra visits a year", "rodent_bait_brackets.extension": "Bigger homes", "rodent_bait_brackets.extension.per_sq_ft": "Each step, sq ft", "onetime_topdress.eighth_delivery_rate": "Eighth inch: delivery per 1,000 sq ft",
-  "onetime_topdress.quarter_delivery_rate": "Quarter inch: delivery per 1,000 sq ft", "onetime_topdress.eighth_sand_rate": "Eighth inch: sand rate", "onetime_topdress.quarter_sand_rate": "Quarter inch: sand rate",
+  "termite_install.follow_up_visit_reserve": "Extra visits a year", "rodent_bait_brackets.extension": "Bigger homes", "rodent_bait_brackets.extension.per_sq_ft": "Each step, sq ft",
+ 
   "rodent_bait_brackets.brackets": "By home size", "onetime_wdo.brackets": "By home size", "onetime_wdo.prior_brackets": "Before the current price",
   "onetime_exclusion.minimums_by_home_sqft": "Lowest price by home size", "pest_footprint.breakpoints": "Change per visit",
   "onetime_preslab.minimums_standalone": "Lowest price, on its own", "onetime_preslab.minimums_builderBatch": "Lowest price, builder batch", "onetime_preslab.minimums_sameTripAddOn": "Lowest price, same trip",
@@ -83,7 +83,7 @@ const SOME_MONEY = {
   ts_monthly_floors: /^(light|standard)$/, onetime_mosquito: /^(XL|LARGE|SMALL|ESTATE|STANDARD|OVER_ACRE|ACRE_CLASS|dunkAddOn|stationAddOn)$/, onetime_exclusion: /^(simple|moderate|advanced|inspection)$/,
   palm_pricing: /^(nutrition|insecticide_\w+|min_per_visit|v2_min_per_visit_\w+)$/, global_labor_rate: /^value$/, global_admin_annual: /^value$/, global_conditional_ceiling: /^value$/, rodent_setup_fee: /^value$/,
   rodent_inspection: /^waive_if_approved_total_over$/, ts_material_rates: /^(fixed|per_tree|palm_per_palm_annual|callback_reserve_per_visit)$/, onetime_preslab: /^warranty_extended$/, pest_service_costs: /^rate_per_hour$/,
-  termite_install: /_bait$|^(misc|labor_material)_per_station$/, mosquito_misting_pricing: /^partsReservePerMonth$/, onetime_topdress: /_rate$/, onetime_dethatch: /^material_per_1k$/, area_addon_pricing: /^adminPerJob$/,
+  termite_install: /_bait$|^(misc|labor_material)_per_station$/, mosquito_misting_pricing: /^partsReservePerMonth$/, area_addon_pricing: /^adminPerJob$/,
   lawn_pricing_v2: /^(6|9|12|laborRateLoaded|adminAnnualDefault|(fusilade|surfactant|recognition)Per1000|perApp\w+|\w+ReservePerVisit\w*)$/, onetime_bed_bug: /^(laborRate|roomMaterialAllowance)$/,
 };
 const MONEY_GROUPS = /^(floors|minimums|roomRates|sqftRates|inHouseEquipmentFee|residualAddOn|additionalFollowUpPrice)$/;

@@ -26,7 +26,7 @@ const { etDateString } = require('../utils/datetime-et');
 // assessments, re-services, honey bees, wildlife, dead animal removal, soil tests and billing-only rows.
 const SHARED = [
   /^(pest_(general|initial)|one_time_pest_control$|cockroach_control$|german_roach|vehicle_|area_addon_)/,
-  /^(lawn_(care|pest_knockdown)|dethatching$|plugging$|top_dressing$)/,
+  /^(lawn_(care|pest_knockdown)|plugging$)/,
   /^(tree_shrub|palm_injection)/,
   /^mosquito/,
   /^termite_(bait|active_|cartridge_|monitoring$)/,
