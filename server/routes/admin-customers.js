@@ -554,6 +554,7 @@ function indexServicesForSchedule(rows = []) {
 // name and key matcher below.
 const {
   reconcileLawnMosquitoMatch,
+  soldLawnTreatmentRow,
   fallbackCadenceFields: computeFallbackCadenceFields,
   resolveScheduleCatalogMatch: resolveCatalogMatchForSchedule,
 } = require('../services/estimate-lawn-mosquito-match');
@@ -562,7 +563,7 @@ function serviceCatalogMatch(line, serviceIndex, opts = {}) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
+  return soldLawnTreatmentRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
     cadenceFromEstimateLine, orderedLawnKeysForLine,
   });
 }

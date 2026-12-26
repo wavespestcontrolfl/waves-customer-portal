@@ -302,7 +302,7 @@ function WaterAndMowing({ data, story, nowMs, printing }) {
 //   photos, comparison slider, and findings first (above chemical specs), recap, treatment map
 //   what we did with compact tap-open product & safety details, program line, Visit Summary (collapsed)
 //   cross-sell (middle ask — owner 2026-12-20 segmented front/middle/last)
-//   what to expect, Lawn care this week (Water + Rain + Mowing stacked), Ask Waves
+//   what to expect, Lawn care this week (Water + Rain + Mowing stacked)
 //   plan, upcoming visits, next lawn visit, re-service
 //   when to call, near you, blog post, referral (last ask)
 export const LAYOUT_ORDER = [
@@ -311,7 +311,7 @@ export const LAYOUT_ORDER = [
   'photos', 'recap', 'treatmentMap',
   'whatWeDidStory',
   'crossSell',
-  'expect', 'water', 'ask',
+  'expect', 'water',
   'plan', 'upcoming', 'nextVisit', 'reservice',
   'whenToCall', 'nearYou', 'blog', 'referral',
 ];
@@ -319,7 +319,6 @@ export const LAYOUT_ORDER = [
 const SECTIONS = {
   status: ({ slots }) => slots.status,
   personal: ({ slots }) => <div className="lawn-story-personal">{slots.review}{slots.techNote}</div>,
-  ask: ({ slots }) => slots.ask,
   whatWeDidStory: (props) => <StoryWhatWeDid {...props} />,
   blog: ({ slots }) => slots.blog,
   reservice: ({ slots }) => slots.reservice,

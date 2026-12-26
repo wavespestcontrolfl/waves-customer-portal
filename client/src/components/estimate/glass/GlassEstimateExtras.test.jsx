@@ -13,14 +13,14 @@ describe('GlassStickyBookBar', () => {
     // and the old priceLabel gate silently dropped the whole bar with it.
     // The gate is an explicit boolean now; the bar itself never shows a price.
     render(<GlassStickyBookBar show slotMeta={null} onApprove={vi.fn()} />);
-    const btn = screen.getByRole('button', { name: 'Approve my plan →' });
+    const btn = screen.getByRole('button', { name: 'Approve' });
     expect(btn).toBeInTheDocument();
     expect(btn.textContent).not.toMatch(/\$/);
   });
 
   it('names the held slot on the CTA when one is selected', () => {
     render(<GlassStickyBookBar show slotMeta={{ dow: 'Tue', time: '9 AM' }} onApprove={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Approve Tue 9 AM →' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve Tue 9 AM' })).toBeInTheDocument();
   });
 
   it('adds the date for a slot more than 6 days out, like the main Approve button (owner 2026-11-06)', () => {
@@ -28,7 +28,7 @@ describe('GlassStickyBookBar', () => {
     vi.setSystemTime(new Date('2026-11-06T15:00:00Z')); // Fri 10:00 ET
     try {
       render(<GlassStickyBookBar show slotMeta={{ dow: 'Mon', time: '9:00 AM', date: '2026-11-23' }} onApprove={vi.fn()} />);
-      expect(screen.getByRole('button', { name: 'Approve Mon, Nov 23, 9:00 AM →' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Approve Mon, Nov 23, 9:00 AM' })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -65,7 +65,7 @@ describe('Glass pill controls and scarcity icon', () => {
     render(
       <GlassStickyBookBar show slotMeta={null} onApprove={vi.fn()} />,
     );
-    expect(screen.getByRole('button', { name: 'Approve my plan →' })).toHaveAttribute('data-glass-pill', '');
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('data-glass-pill', '');
   });
 
   it('renders an SVG clock icon in GlassScarcityBadge with no raw emoji', () => {

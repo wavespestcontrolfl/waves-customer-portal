@@ -19,9 +19,6 @@ import { estimateCard, ESTIMATE_INNER_SHADOW } from './cardStyles';
 import {
   glassCopyActive,
   glassRewriteSlotSummary,
-  glassSchedQualifier,
-  glassSchedTitle,
-  GLASS_COPY,
 } from '../../lib/estimate-glass-copy';
 import { glassScarcityInfo, glassSlotIsStale, glassSlotMeta } from '../../lib/estimate-glass-slots';
 import { GlassScarcityBadge, GlassTechChip } from './glass/GlassEstimateExtras';
@@ -347,8 +344,6 @@ export default function SlotPicker({
   firstVisitService,
   onFirstVisitServiceChange,
   onMultiHourStatus,
-  onFirstSlotDate = null,
-  cityLabel = null,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
   onContactReview = null,
@@ -386,6 +381,7 @@ export default function SlotPicker({
   const [retryCount, setRetryCount] = useState(0);
   const [moreTimesToggled, setMoreTimesToggled] = useState(null);
   const latestPickedRequestRef = useRef(0);
+  const timesRef = useRef(null);
   const pickedDateInputId = useId();
   // Glass copy pack (PR B) — availability-first phrasing.
   const glass = !website && glassCopyActive();
@@ -401,20 +397,6 @@ export default function SlotPicker({
   }, [glass]);
 
   const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
-
-  // Report the first open slot's date up to the page (hero {date} token).
-  // A loaded response with NO slots reports null so the page drops a stale
-  // date instead of keeping an earlier claim (codex P2, PR #2439); before
-  // load it stays silent so the page's neutral copy holds.
-  useEffect(() => {
-    if (!onFirstSlotDate || !activeData) return;
-    // Apply the same staleness filter the pills use — otherwise the hero
-    // promises a day whose slots render disabled. freshnessTick keeps the
-    // claim honest while the page sits open.
-    const slots = [...(activeData?.primary || []), ...(activeData?.expander || [])];
-    const firstOpen = glass ? slots.find((s) => !glassSlotIsStale(s)) : slots[0];
-    onFirstSlotDate(firstOpen?.date || null);
-  }, [activeData, onFirstSlotDate, glass, freshnessTick]);
 
   // Past-14-days look-ahead: reads the 90-day horizon once when the 14-day list
   // is a bookable answer with no slots (the dead end). See slotLookahead.js.
@@ -759,7 +741,6 @@ export default function SlotPicker({
         onSelectDay={(date) => { setPickedDay(date); selectSlot(null); }}
         selectedSlot={pickerSelected}
         onSelectSlot={(slot) => selectSlot(slot)}
-        intro="Tap a time — each shows the two-hour arrival window from its start."
         {...view.stripProps}
         slotDetail={(slot) => `Arrival window: ${formatSlotDate(slot.date, slot.windowStart).window}`}
         empty={(
@@ -781,15 +762,13 @@ export default function SlotPicker({
         slots={rankedSlots}
         days={availability.days}
         selectedSlot={pickerSelected}
-        formatWhen={(slot, day) => `${day.fullDate} · ${formatSlotDate(slot.date, slot.windowStart).window}`}
+        formatWhen={(slot, day) => `${day.fullDate}, ${formatSlotDate(slot.date, slot.windowStart).window}`}
         onPick={(slot, day) => {
           setPickedDay(day.date);
           selectSlot({ ...slot, date: day.date, fullDate: day.fullDate });
         }}
-        // Look-ahead picks are the soonest openings, not route fits: map the
-        // strip's bestTitle/bestIntro (null = hide) onto this component's props.
+        // Look-ahead picks are the soonest openings, not route fits: no heading.
         title={view.stripProps.bestTitle}
-        intro={view.stripProps.bestIntro}
       />
       <button
         type="button"
@@ -802,33 +781,33 @@ export default function SlotPicker({
     </>
   ) : null;
 
-  // Waves AI search sits above the picker; the 90-day date input below it
+  // The search sits under the open times; the 90-day date input below it
   // reaches past the two-week window (same order as /book).
   const search = (
-    <div className={website ? undefined : 'gc-slot-search'} style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+    <div className={website ? undefined : 'gc-slot-search'} style={{ marginBottom: 16 }}>
       <WavesAIScheduleSearch
         key={searchResetKey}
-        theme={website ? { accent: '#ffd700', accentText: '#1b2c5b', text: '#1b2c5b', muted: '#475569', border: '#cbd5e1', surface: '#ffffff', inputBg: '#ffffff' } : { accent: W.blueDeeper, accentText: W.white, text: W.blueDeeper, muted: W.textCaption, border: W.borderCool, surface: W.white, inputBg: W.offWhite }}
-        showEyebrow={false}
-        subtitle={null}
+        theme={website ? { text: '#1b2c5b', muted: '#475569', border: '#cbd5e1', surface: '#ffffff', inputBg: '#ffffff' } : { text: W.blueDeeper, muted: W.textCaption, border: W.borderCool, surface: W.white, inputBg: W.offWhite }}
         onSearch={runAiSearch}
+        resultsRef={timesRef}
       />
-      {searchData || pickedDate ? (
-        <button
-          type="button"
-          onClick={clearFinder}
-          style={{
-            justifySelf: 'start', background: 'transparent', border: 'none',
-            color: W.blueDeeper, fontSize: 14, fontWeight: 700, cursor: 'pointer',
-            textDecoration: 'underline', textUnderlineOffset: 3,
-            padding: '12px 8px', minHeight: 44, // touch audit 2026-07-06
-          }}
-        >
-          Clear search — show the soonest openings
-        </button>
-      ) : null}
     </div>
   );
+
+  const clearSearch = searchData || pickedDate ? (
+    <button
+      type="button"
+      onClick={clearFinder}
+      style={{
+        justifySelf: 'start', background: 'transparent', border: 'none',
+        color: W.blueDeeper, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+        textDecoration: 'underline', textUnderlineOffset: 3,
+        padding: '12px 8px', minHeight: 44, // touch audit 2026-07-06
+      }}
+    >
+      Show all open times
+    </button>
+  ) : null;
 
   const dateFinder = (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -895,45 +874,11 @@ export default function SlotPicker({
   });
   if (stateCard !== undefined) return stateCard;
 
-  // The API lists are engine-ordered; the glass heading claims a soonest
-  // opening only from the REAL first slot (owner 2026-07-06: name the actual
-  // date + city). Stale slots are skipped or the heading promises a day the
-  // customer can't tap.
   const allSlots = listSlots(activeData);
-  const firstYmd = (glass ? allSlots.find((s) => !glassSlotIsStale(s)) : allSlots[0])?.date || null;
-  const firstDateLabel = firstYmd
-    ? new Date(`${firstYmd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
-    : null;
-  const glassHeading = glass
-    ? (firstDateLabel
-      ? `Lock in your spot — openings as soon as ${firstDateLabel}${cityLabel ? ` in ${cityLabel}` : ''}`
-      : glassSchedTitle(glassSchedQualifier(firstYmd)))
-    : null;
   const heading = (
-    <>
-      <div style={{
-        fontSize: 14, fontWeight: 600, color: W.textCaption,
-        textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8,
-      }}>
-        Schedule your visit
-      </div>
-      {/* Real h2 (semantics audit 2026-07-06) — was a styled div. */}
-      <h2 style={{
-        fontSize: 24,
-        fontWeight: 500,
-        color: W.blueDeeper,
-        letterSpacing: 0,
-        lineHeight: 1.2,
-        margin: '0 0 8px',
-      }}>
-        {glassHeading || 'Search by date or time \u2014 no calling, no hold music, no back-and-forth'}
-      </h2>
-      <div className="gc-lead" style={{ fontSize: 14, color: W.textCaption, lineHeight: 1.5, marginBottom: 16 }}>
-        {glass
-          ? GLASS_COPY.schedExcerpt
-          : 'These are the soonest open service windows we can offer. Nearby route days are marked when a tech is already close by.'}
-      </div>
-    </>
+    <h2 style={{ fontSize: 24, fontWeight: 500, color: W.blueDeeper, lineHeight: 1.2, margin: '0 0 16px' }}>
+      Pick your first visit
+    </h2>
   );
 
   return (
@@ -953,13 +898,15 @@ export default function SlotPicker({
       {websiteTopPicker}
       {showMoreTimes ? (
         <>
-          {search}
+          <div ref={timesRef} />
+          {clearSearch}
           {glass && !activePayload && !pickedDate && !pickedLoading ? (
             <GlassScarcityBadge info={glassScarcityInfo(allSlots, activeData?.metadata?.firstDayAvailability)} />
           ) : null}
           {pickedLoading ? <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 12 }}>Loading times…</div> : pickedError ? (
             <PickedDateError error={pickedError} onRetry={() => onPickDate(pickedDate)} />
           ) : picker}
+          {search}
           {dateFinder}
         </>
       ) : null}

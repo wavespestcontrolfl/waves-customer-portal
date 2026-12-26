@@ -194,6 +194,21 @@ describe('findValidCandidateSlots', () => {
     expect(open.candidates.map((c) => c.date)).toEqual(['2026-08-09', '2026-08-10']);
   });
 
+  test('a weekend day the customer picked wins over a plan that skips weekends, that day only', async () => {
+    const slot = (date) => ({ date, technician: { id: 't1', name: 'A' }, start_time: '08:00', end_time: '09:00', detour_minutes: 1, total_drive_minutes: 10, stops_that_day: 3, score: 1 });
+    findAvailableSlots.mockResolvedValue({ slots: ['2026-08-08', '2026-08-09', '2026-08-10'].map(slot) }); // Sat, Sun, Mon
+    const datesFor = async (day) => {
+      const prefs = { service_category: 'general', blackout: null, preferred_day_indexes: [day] };
+      return (await findValidCandidateSlots({ ...SERVICE, skip_weekends: true }, prefs, ctx())).candidates.map((c) => c.date);
+    };
+    expect(await datesFor(6)).toEqual(['2026-08-08']);
+    expect(findAvailableSlots.mock.calls.at(-1)[0]).not.toHaveProperty('includeWeekends');
+    // Sundays are searched for this customer with the day rules off.
+    expect(await datesFor(0)).toEqual(['2026-08-09']);
+    expect(findAvailableSlots.mock.calls.at(-1)[0]).toMatchObject({ includeWeekends: true });
+    expect(await datesFor(1)).toEqual(['2026-08-10']);
+  });
+
   test('day rules: the search asks for Sundays, and the arrival search for the run\'s departure; off, neither', async () => {
     findAvailableSlots.mockResolvedValue({ slots: [] });
     const prefsNone = { service_category: 'general', blackout: null };

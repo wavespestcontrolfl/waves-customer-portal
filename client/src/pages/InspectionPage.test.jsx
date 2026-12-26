@@ -166,7 +166,7 @@ describe('InspectionPage terminal states', () => {
   it('ok: shows the server-supplied catalog duration, not a hardcoded one', async () => {
     stubFetch({ get: jsonResponse({ ...okPayload(), durationMinutes: 45 }) });
     renderPage();
-    expect(await screen.findByText(/About 45 minutes/)).toBeInTheDocument();
+    expect(await screen.findByText(/about 45 minutes/)).toBeInTheDocument();
     expect(screen.queryByText(/About 30 minutes/)).toBeNull();
   });
 

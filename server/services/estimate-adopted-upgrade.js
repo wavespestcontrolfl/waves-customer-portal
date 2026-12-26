@@ -3,6 +3,7 @@
 // Helpers for upgrading an adopted/existing one-time visit in place during
 // recurring estimate conversion (owner ruling 2026-12-14, `rename standard`).
 const logger = require('./logger');
+const { GENERAL_LAWN_KEYS, lawnTreatmentName, treatmentOfLawnKey } = require('../config/one-time-lawn-names');
 const RecurringAppointmentSeeder = require('./recurring-appointment-seeder');
 
 const MOSQUITO_CADENCE_CATALOG_KEYS = {
@@ -14,7 +15,7 @@ const RODENT_BAIT_CADENCE_CATALOG_KEYS = { quarterly: 'rodent_bait_quarterly' };
 
 const STANDARD_ONETIME_UPGRADE_FAMILY_BY_KEY = {
   one_time_pest_control: 'pest_control',
-  lawn_care_one_time: 'lawn_care',
+  ...Object.fromEntries(GENERAL_LAWN_KEYS.map((key) => [key, 'lawn_care'])),
   mosquito_one_time: 'mosquito',
   rodent_general_one_time: 'rodent_bait',
 };
@@ -31,7 +32,8 @@ const CANONICAL_GUARD_LABEL_BY_FAMILY = {
 
 const STANDARD_ONETIME_LABELS_BY_FAMILY = {
   pest_control: new Set(['one-time pest control service', 'one-time pest control', 'one-time pest treatment', 'one-time pest treatment service', 'one-time general pest control', 'one-time general pest control service']),
-  lawn_care: new Set(['one-time lawn care service', 'one-time lawn care', 'one-time lawn treatment', 'one-time lawn treatment service']),
+  lawn_care: new Set(['one-time lawn care service', 'one-time lawn care', 'one-time lawn treatment', 'one-time lawn treatment service',
+    ...GENERAL_LAWN_KEYS.map((key) => lawnTreatmentName(treatmentOfLawnKey(key))?.toLowerCase()).filter(Boolean)]),
   mosquito: new Set(['one-time mosquito control service', 'one-time mosquito control', 'one-time mosquito treatment', 'one-time mosquito treatment service']),
   rodent_bait: new Set(['rodent pest control', 'rodent pest control service', 'one-time rodent pest control', 'one-time rodent pest control service', 'one-time rodent control', 'one-time rodent control service']),
 };

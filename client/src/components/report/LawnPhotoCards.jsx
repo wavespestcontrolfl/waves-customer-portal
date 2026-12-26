@@ -35,7 +35,6 @@ function headlineFor(cards, firstName) {
 export function LawnAssessmentHeader({ cards, firstName }) {
   return (
     <div className="report-header">
-      <div className="section-eyebrow report-header-eyebrow">Your lawn assessment</div>
       <h1 className="sr-title report-header-title">{headlineFor(cards, firstName)}</h1>
       {cards.intro ? <p style={{ ...LINE, marginTop: 10 }}>{cards.intro}</p> : null}
       <p style={{ margin: '10px 0 0', color: TEXT, fontSize: 14, fontWeight: 600 }}>{cards.dated}</p>
@@ -60,7 +59,7 @@ function FindingCard({ finding, number, urls }) {
         <p style={LINE}>{finding.see}</p>
         <p style={LINE}><strong style={{ color: TEXT }}>What it could be:</strong> {finding.could_be}</p>
         {finding.visit ? (
-          <p style={{ ...LINE, padding: '10px 12px', background: '#EEF6FB', borderLeft: `3px solid ${TEXT}`, borderRadius: 6 }}>
+          <p style={{ ...LINE, padding: '10px 12px', background: '#EEF6FB', borderRadius: 6 }}>
             <strong style={{ color: TEXT }}>On your first visit:</strong> {finding.visit}
           </p>
         ) : null}

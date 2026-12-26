@@ -48,6 +48,11 @@ run('what a one-time lawn visit treats', () => {
     expect((await read(await visit({ sold, key: 'lawn_pest_knockdown' }))).treatment).toBe('pest');
   });
 
+  test.each([['lawn_weed_one_time', 'weed'], ['lawn_fertilization_one_time', 'fertilizer'], ['lawn_fungus_one_time', 'fungicide']])('a visit booked as %s says so itself, estimate or not', async (key, treatment) => {
+    expect((await read(await visit({ key }))).treatment).toBe(treatment);
+    expect((await read(await visit({ key, sold: [row('pest')] }))).treatment).toBe(treatment);
+  });
+
   test('no estimate, or one that sold no one-time lawn, has no treatment', async () => {
     expect(await read(await visit())).toEqual({ treatment: null, name: 'One-Time Lawn Care Service' });
     expect((await read(await visit({ sold: [{ service: 'one_time_pest', name: 'One-Time Pest', price: 199 }] }))).treatment).toBeNull();

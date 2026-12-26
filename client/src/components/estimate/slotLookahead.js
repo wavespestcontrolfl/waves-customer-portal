@@ -199,7 +199,7 @@ function lookaheadView({ data, searchData, pickedData, pickedDate, status, slots
       ordered: true,
       notice: 'The next 2 weeks are full. Here are open times after that:',
       // The soonest times, not route picks: drop the strip's route-fit copy.
-      stripProps: { bestTitle: null, bestIntro: null },
+      stripProps: { bestTitle: null },
     };
   }
   const slot = nextOpening(slots, firstDay, searchData ? searchData.window?.date_to : pickedDate);
