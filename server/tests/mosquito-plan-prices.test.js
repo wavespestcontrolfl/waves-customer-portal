@@ -153,21 +153,36 @@ describe('the price answers in the customer app', () => {
     id: 'cust-1', active: true, waveguard_tier: 'Bronze', monthly_rate: 55, property_sqft: 2200, lot_sqft: 10000, lawn_type: 'St. Augustine',
     address_line1: '123 Gulf Dr', city: 'Sarasota', state: 'FL', zip: '34236',
   };
-  const db = (serviceType) => (table) => {
-    const rows = { customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true }] }[table] || [];
+  const db = (serviceType, soldEstimate) => (table) => {
+    const rows = { 'scheduled_services as visit': soldEstimate ? [{ estimate_data: soldEstimate }] : [], customers: [customer], scheduled_services: [{ id: 'v1', service_type: serviceType, scheduled_date: nextMonth, status: 'scheduled', is_recurring: true }] }[table] || [];
     const q = { select: () => rows, limit: () => rows, first: () => rows[0] || null, columnInfo: () => (table === 'scheduled_services' ? { is_recurring: {} } : {}) };
-    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin']) q[chained] = () => q;
+    for (const chained of ['where', 'whereNotIn', 'orWhereNull', 'leftJoin', 'join', 'orderBy']) q[chained] = () => q;
     return q;
   };
-  const ask = async (owned, prompt, live) => {
+  const ask = async (owned, prompt, live, soldEstimate) => {
     process.env.GATE_MOSQUITO_PLAN_PRICES = String(live);
-    return (await buildCustomerPricingResponse({ db: db(owned), propertyLookup: async () => ({ enriched: { homeSqFt: 2200 } }), prompt, customer })).options;
+    return (await buildCustomerPricingResponse({ db: db(owned, soldEstimate), propertyLookup: async () => ({ enriched: { homeSqFt: 2200 } }), prompt, customer })).options;
   };
 
   test('a current mosquito customer adding pest sees the same numbers with the switch on or off', async () => {
     const off = await ask('Mosquito Control', 'I am interested in adding pest control', false);
     expect(off.length).toBeGreaterThan(0);
     expect(await ask('Mosquito Control', 'I am interested in adding pest control', true)).toEqual(off);
+  });
+
+  test('a mosquito customer is modeled on the price list the plan was sold from', async () => {
+    process.env.GATE_MOSQUITO_PLAN_PRICES = 'true';
+    const spy = jest.spyOn(require('../services/pricing-engine'), 'generateEstimate');
+    const modeled = async (soldEstimate) => {
+      spy.mockClear();
+      await ask('Mosquito Control', 'I am interested in adding pest control', true, soldEstimate);
+      return [...new Set(spy.mock.calls.map(([input]) => input.legacyMosquitoPlanPrices))];
+    };
+    const sold = (legacy) => ({ result: generateEstimate({ ...HOME, lotSqFt: 10000, legacyMosquitoPlanPrices: legacy, services: { mosquito: { tier: 'monthly12' } } }) });
+    expect(await modeled(sold(false))).toEqual([false]);
+    expect(await modeled(sold(true))).toEqual([true]);
+    expect(await modeled(undefined)).toEqual([true]);
+    spy.mockRestore();
   });
 
   test('a pest customer asking for mosquito sees the new price', async () => {

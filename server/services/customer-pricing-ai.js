@@ -115,8 +115,21 @@ function inferRequestedServices(prompt, currentServiceKeys = new Set()) {
 }
 
 
-// The price rule a plan the customer already has is modeled on: current mosquito customers keep the old plan prices (owner 2026-12-25).
-const CURRENT_PLAN_RULES = { mosquito: { legacyMosquitoPlanPrices: true } };
+// The price list a mosquito customer's plan is modeled on: the one its quote was sold from, and the old one with no quote to read
+// (owner 2026-12-25: current customers keep their prices).
+async function currentPlanRules(db, customer, currentServiceKeys) {
+  if (!currentServiceKeys.includes('mosquito')) return {};
+  try {
+    const sold = await db('scheduled_services as visit').join('estimates as quote', 'quote.id', 'visit.source_estimate_id')
+      .where({ 'visit.customer_id': customer.id, 'visit.is_recurring': true }).where('visit.service_type', 'ilike', '%mosquito%')
+      .orderBy('visit.scheduled_date', 'desc').first('quote.estimate_data');
+    const signal = require('./estimate-floor-signal-replay').savedLegacyMosquitoPlanPricesSignal(sold?.estimate_data);
+    return { legacyMosquitoPlanPrices: signal.legacyMosquitoPlanPrices ?? true };
+  } catch (err) {
+    logger.warn(`[customer-pricing-ai] sold mosquito price list not read, using the old one: ${err.message}`);
+    return { legacyMosquitoPlanPrices: true };
+  }
+}
 
 function currentServiceObjectsFor(keys, context) {
   const services = {};
@@ -1587,6 +1600,8 @@ async function buildCustomerPricingResponse({
     turf_track_key: turfProfile?.track_key ?? turfProfile?.grass_type ?? null,
   };
 
+  const planRules = await currentPlanRules(db, customer, currentServiceKeys);
+
   // Every engine call of this request, and nothing else, in one synchronous function. The default runs it
   // after the shared refresh. Strict hands it to the bridge, which runs it inside a refresh of its own (rule 2
   // above strictPriceOnOwnSettings).
@@ -1596,7 +1611,7 @@ async function buildCustomerPricingResponse({
       palmCount: propertyContext.palmCount,
     };
     const currentServices = currentServiceObjectsFor(currentServiceKeys, context);
-    const pricedProperty = Object.assign({}, propertyContext.propertyInput, ...currentServiceKeys.map((key) => CURRENT_PLAN_RULES[key]));
+    const pricedProperty = { ...propertyContext.propertyInput, ...planRules };
     const currentEstimate = Object.keys(currentServices).length
       ? pricingEngine.generateEstimate({ ...pricedProperty, services: currentServices })
       : null;

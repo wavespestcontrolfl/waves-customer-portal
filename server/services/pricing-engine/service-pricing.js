@@ -5220,7 +5220,8 @@ function mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pres
   return (idx) => require('./mosquito-plan-prices').planVisitPrice({ program: MOSQUITO.programs[idx], lotSqFt: lotSqFtUsed, yardFactor });
 }
 
-// At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home.
+// At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home. List price against list
+// price: each then takes its own discounts (a plan the WaveGuard tier, a one-time visit the member's), as before these prices.
 function mosquitoVisitLimit(property, options) {
   return legacyMosquitoPlanRule(options) ? Infinity : priceOneTimeMosquito(property).price;
 }
@@ -5353,7 +5354,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let listedPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: waterRes.pressure });
+  let listedPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: Math.min(waterRes.pressure, MOSQUITO.pressureCap) });
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
