@@ -316,7 +316,7 @@ function TruckCardsToolbar({ loading, inStockOnly, setInStockOnly, sheet, setShe
   return (
     <div className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Checkbox id="truck-cards-in-stock" label="In stock only" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
+        <Checkbox data-swipe-free id="truck-cards-in-stock" label="In stock only" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
         <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
           <Button loading={loading} onClick={onRefresh}>Refresh</Button>
           <Button onClick={() => window.print()}>Print / Save PDF</Button>

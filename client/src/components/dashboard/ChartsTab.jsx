@@ -8,7 +8,7 @@ import { PERIODS, readCharts, usePeriod, useRead, useSaves } from "./useCharts";
 export function PeriodSelect({ period, onPick }) {
   return (
     <span className="w-[132px] shrink-0">
-      <Select className="waves-ice-select" aria-label="Time" value={period} onChange={(event) => onPick(event.target.value)}>
+      <Select data-swipe-free className="waves-ice-select" aria-label="Time" value={period} onChange={(event) => onPick(event.target.value)}>
         {PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </Select>
     </span>

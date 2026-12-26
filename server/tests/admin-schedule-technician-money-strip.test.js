@@ -41,9 +41,17 @@ describe('sanitizeTechScheduleRows', () => {
     expect(rows[0]).toEqual(visible);
   });
 
+  test('a visit billed to a third party says so, without the payer', () => {
+    const rows = [row({ billedToPayer: { id: 'payer-1', name: 'Fixture Property Group' } }), row({ billedToPayer: null })];
+    sanitizeTechScheduleRows({ techRole: 'technician', technicianId: 't1' }, rows);
+    expect(rows.map((r) => r.billedToPayer)).toEqual([true, null]);
+    expect(JSON.stringify(rows)).not.toMatch(/payer-1|Fixture Property Group/);
+  });
+
   test('an admin still gets every field', () => {
-    const rows = [row()];
+    const billed = { billedToPayer: { id: 'payer-1', name: 'Fixture Property Group' } };
+    const rows = [row(billed)];
     sanitizeTechScheduleRows({ techRole: 'admin' }, rows);
-    expect(rows[0]).toEqual(row());
+    expect(rows[0]).toEqual(row(billed));
   });
 });

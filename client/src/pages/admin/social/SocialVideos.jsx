@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import BoxWithTools from "../../../components/admin/BoxWithTools";
 import { SourceLabel } from "../../../components/admin/brandMarks";
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import DictationButton from "../../../components/tech/DictationButton";
 import { ActionFeedback, Button, Card, Textarea, useConfirmDialog } from "../../../components/ui";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
@@ -94,11 +95,11 @@ function ReadyVideo({ video, platforms, load }) {
   return (
     <>
       <video controls playsInline preload="none" src={video.video} poster={video.poster} aria-label="Video" className="mx-auto aspect-[9/16] w-full max-w-[280px] rounded-md object-cover md:mx-0" />
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
+      <div {...swipeHold(caption !== (video.caption || ""))} className="flex min-w-0 flex-1 flex-col gap-3">
         <BoxWithTools value={caption} tools={(
           <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
         )}>
-          <Textarea data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
+          <Textarea data-swipe-free data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
         </BoxWithTools>
         {platforms.length
           ? <PickSites platforms={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />

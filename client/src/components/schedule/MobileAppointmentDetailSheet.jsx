@@ -28,9 +28,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useOptionalNavigate from '../../hooks/useOptionalNavigate';
 import { TIMEZONE, etDateString } from '../../lib/timezone';
-import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
-import CancelFeeNotice from './CancelFeeNotice';
-import SkipVisitOption from './SkipVisitOption';
+import CancelVisitDialog from './CancelVisitDialog';
 import NoTreatmentOption from './NoTreatmentOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
 import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
@@ -65,8 +63,6 @@ import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-// How long Confirm cancellation stays off after the stop menu opens the cancel panel.
-const CANCEL_ARM_MS = 400;
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -384,15 +380,7 @@ export default function MobileAppointmentDetailSheet({
   const [linkedJobs, setLinkedJobs] = useState(0);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
-  // Cancel confirm panel — replaces the old window.confirm so the operator
-  // always chooses whether the customer gets the cancellation text.
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [cancelNotificationType, setCancelNotificationType] = useState('text');
-  // Series scope, same three options the desktop sidebar and Edit-appointment
-  // modal already send. Non-recurring visits never show the picker and stay
-  // on 'this_only'.
-  const [cancelScope, setCancelScope] = useState('this_only');
-  const cancelPanelRef = useRef(null);
   const [showCustomer, setShowCustomer] = useState(false);
   const [showRainOut, setShowRainOut] = useState(false);
   const [holdFlowActive, setHoldFlowActive] = useState(false);
@@ -474,8 +462,6 @@ export default function MobileAppointmentDetailSheet({
   useEffect(() => {
     setShowPrepaySwitch(false);
     setConfirmingCancel(false);
-    setCancelScope('this_only');
-    setCancelNotificationType('text');
     setShowCustomer(false);
     setShowRainOut(false);
     setShowOutcome(false);
@@ -483,23 +469,11 @@ export default function MobileAppointmentDetailSheet({
     rainOutCommitted.current = false;
   }, [serviceId]);
 
-  const { mayCancel, canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions, canCancel);
-  // Runs after the reset above, so the stop menu's panel survives it. The panel's controls stay off for a moment,
-  // so a second tap on the menu row cannot land on Confirm cancellation (its default is to text the customer).
+  const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions, canCancel);
+  // Runs after the reset above, so the stop menu's cancel window survives it.
   useEffect(() => {
-    if (!openCancelPanel || !canCancelVisit) return undefined;
-    const settle = () => setActionBusy((busy) => (busy === 'arming' ? '' : busy));
-    setConfirmingCancel(true);
-    setActionBusy('arming');
-    const armTimer = setTimeout(settle, CANCEL_ARM_MS);
-    return () => {
-      clearTimeout(armTimer);
-      settle();
-    };
+    if (openCancelPanel && canCancelVisit) setConfirmingCancel(true);
   }, [openCancelPanel, canCancelVisit]);
-  useEffect(() => {
-    if (openCancelPanel && confirmingCancel) cancelPanelRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [openCancelPanel, confirmingCancel]);
 
   useEffect(() => {
     setEstimateSource(null);
@@ -752,39 +726,8 @@ export default function MobileAppointmentDetailSheet({
     onClose?.();
   };
 
-  const cancelAppointment = async () => {
-    // Busy BEFORE the async card-hold preview — a slow preview must not
-    // leave the Cancel control active for a double-tap re-entry.
-    setActionBusy('cancel');
-    // Card-hold visits inside the late-cancel window: ask whether this is a
-    // business-initiated cancel (waive the fee) before committing.
-    const scope = canCancelSeries ? cancelScope : 'this_only';
-    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(service.id, { scope });
-    if (!proceed) { setActionBusy(''); return; }
-    try {
-      const result = await adminFetch(`/admin/dispatch/${service.id}/status`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          status: 'cancelled',
-          scope,
-          notifyCustomer: cancelNotificationType === 'text',
-          waiveCardHoldFee,
-        }),
-      });
-      if (cancelNotificationType === 'text' && result?.notificationSent === false) {
-        await inform(`Appointment cancelled, but the text failed: ${result.notificationError || 'customer was not notified'}`);
-      }
-      setConfirmingCancel(false);
-      onCancelled?.(service);
-      onClose?.();
-    } catch (err) {
-      await inform('Failed to cancel: ' + err.message);
-    } finally { setActionBusy(''); }
-  };
-
-  // After the office skipped this visit from the cancel panel (SkipVisitOption):
-  // the sheet closes as it does after a cancel.
-  const afterSkip = () => {
+  // The visit was cancelled or skipped: the sheet closes with its window.
+  const afterCancel = () => {
     setConfirmingCancel(false);
     onCancelled?.(service);
     onClose?.();
@@ -1226,93 +1169,21 @@ export default function MobileAppointmentDetailSheet({
         <section className="mt-6 pt-4 flex flex-col gap-3">
           {canCancelVisit && (
             <>
-              {!confirmingCancel ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmingCancel(true)}
-                  disabled={!!actionBusy}
-                  className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
-                  style={{ padding: '14px 12px', fontSize: 15 }}
-                >
-                  Cancel appointment
-                </button>
-              ) : (
-                <div ref={cancelPanelRef} className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-4 py-4">
-                  <div className="text-14 font-bold text-zinc-900">
-                    Cancel appointment for {service.customerName || 'this customer'}? This cannot be undone.
-                  </div>
-                  {canCancelSeries && (
-                    <div className="mt-4">
-                      <div className="text-14 font-bold text-zinc-900 mb-2">Apply changes to</div>
-                      <div className="space-y-2">
-                        {[
-                          ['this_only', 'This appointment only'],
-                          ['following', 'This and following appointments'],
-                          ['series', 'All appointments in series'],
-                        ].map(([value, label]) => (
-                          <label key={value} className="flex items-center gap-3 text-14 text-zinc-900">
-                            <input
-                              type="radio"
-                              name="cancel-scope"
-                              value={value}
-                              checked={cancelScope === value}
-                              disabled={!!actionBusy}
-                              onChange={() => setCancelScope(value)}
-                              className="h-5 w-5 accent-[var(--waves-ocean,var(--status-blue,#065a8c))]"
-                            />
-                            <span>{label}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  <SkipVisitOption key={service.id} service={service} enabled={mayCancel} origin="appointment sheet" onSkipped={afterSkip} />
-                  <div className="mt-4">
-                    <div className="text-14 font-bold text-zinc-900 mb-2">Client booking notifications</div>
-                    <div className="space-y-2">
-                      {[
-                        ['text', 'Text message (preferred)'],
-                        ['none', "Don't send a notification"],
-                      ].map(([value, label]) => (
-                        <label key={value} className="flex items-center gap-3 text-14 text-zinc-900">
-                          <input
-                            type="radio"
-                            name="cancel-notification-type"
-                            value={value}
-                            checked={cancelNotificationType === value}
-                            disabled={!!actionBusy}
-                            onChange={() => setCancelNotificationType(value)}
-                            className="h-5 w-5 accent-[var(--waves-ocean,var(--status-blue,#065a8c))]"
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={cancelAppointment}
-                      disabled={!!actionBusy}
-                      className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-                      style={{ padding: '14px 12px', fontSize: 15 }}
-                    >
-                      {actionBusy === 'cancel'
-                        ? 'Cancelling'
-                        : canCancelSeries && cancelScope !== 'this_only' ? 'Confirm cancellations' : 'Confirm cancellation'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingCancel(false)}
-                      disabled={!!actionBusy}
-                      className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
-                      style={{ padding: '14px 12px', fontSize: 15 }}
-                    >
-                      Keep appointment
-                    </button>
-                  </div>
-                  <CancelFeeNotice serviceId={service.id} scope={canCancelSeries ? cancelScope : 'this_only'} />
-                </div>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setConfirmingCancel(true);
+                }}
+                disabled={!!actionBusy}
+                className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
+                style={{ padding: '14px 12px', fontSize: 15 }}
+              >
+                Cancel appointment
+              </button>
+              {confirmingCancel && (
+                <CancelVisitDialog service={service} series={canCancelSeries} offerSkip origin="appointment sheet"
+                  waitToArm={openCancelPanel} onClose={() => setConfirmingCancel(false)} onDone={afterCancel} />
               )}
             </>
           )}

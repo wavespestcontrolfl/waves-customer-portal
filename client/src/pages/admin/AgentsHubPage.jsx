@@ -131,6 +131,7 @@ export default function AgentsHubPage() {
     <div className="flex flex-col min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
       <AdminCommandHeader
         title="Agents"
+        swipe
         icon={Bot}
         sections={VISIBLE_TABS}
         activeKey={onOverview ? TABS.OVERVIEW : tab}

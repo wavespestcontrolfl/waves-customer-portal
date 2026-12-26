@@ -983,6 +983,7 @@ export default function AdsPage() {
     <UiSurface density="comfortable" className="ads-page mx-auto w-full max-w-[1400px]">
       <AdminCommandHeader
         title="PPC"
+        swipe
         icon={Megaphone}
         sections={TABS}
         activeKey={headerActiveKey}

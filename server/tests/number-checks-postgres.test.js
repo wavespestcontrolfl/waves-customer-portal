@@ -13,12 +13,14 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const mockLeaks = jest.fn(async () => ({ leaks: [] }));
 jest.mock('../routes/admin-billing-recovery', () => ({ listUninvoicedLeaks: (...args) => mockLeaks(...args) }));
 
+jest.mock('../services/number-screens', () => ({ SCREEN_CHECKS: [] })); // number-screens-postgres.test.js
+
 const { randomUUID } = require('node:crypto');
 const { CHECKS, numberSection, runNumberChecks } = require('../services/number-checks');
 
 test('the section names what is off, counts what agrees, and a check that broke is not counted as agreeing', () => {
   const ran = [{ meta: { number: { off: true, line: 'Stock: 1.' } } }, { meta: { number: { off: false, line: 'Fine.' } } }, { ok: false, meta: {} }];
-  expect(numberSection(ran)).toEqual([{ title: 'DO THE NUMBERS AGREE', lines: ['Stock: 1.', `1 of ${CHECKS.length} numbers agree with their second record.`], need: 'fix' }]);
+  expect(numberSection(ran)).toEqual([{ title: 'DO THE NUMBERS AGREE', lines: ['Stock: 1.', `1 of ${CHECKS.length} numbers agree.`], need: 'fix' }]);
   expect(numberSection(ran.slice(1))[0].need).toBeUndefined();
   expect(numberSection([{ ok: true, meta: {} }])).toEqual([]);
 });
