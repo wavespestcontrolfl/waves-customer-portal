@@ -16,7 +16,7 @@
  */
 const logger = require('./logger');
 const { cardKeyFor } = require('./reservice-pest-card');
-const { dateOnlyString } = require('../utils/date-only');
+const { addDateOnlyDays, dateOnlyString, diffDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
 const PLAN_KEYS = new Set(['mosquito_monthly', 'mosquito_seasonal']);
 // The label's days between applications, and the first day the product may go down again in words the tech reads.
@@ -30,7 +30,6 @@ const CARD_KEYS = Object.freeze({
 /** The columns bookedCardKey reads, beside the id and cardKeyFor's own. */
 const ROTATION_COLUMNS = ['customer_id', 'property_id', 'scheduled_date', 'service_type', 'followup_source_service_id'];
 
-const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 const isCallback = (visit) => visit.followup_source_service_id != null || visit.is_callback === true
   || /\b(?:call\s?back|re-?service|follow\s?-?up|recheck)\b/i.test(String(visit.service_type || ''));
 
@@ -39,7 +38,7 @@ const latest = (rows) => rows.reduce((last, row) => (!last || row.day > last.day
 // The product's last application at the home while its label interval still runs on the visit's day, else null.
 function tooSoon({ history, visitDay }, product) {
   const last = latest(history.filter((row) => row.product === product));
-  return last && daysBetween(last.day, visitDay) < INTERVALS[product].days ? last : null;
+  return last && diffDateOnlyDays(last.day, visitDay) < INTERVALS[product].days ? last : null;
 }
 
 /**
@@ -58,7 +57,7 @@ function rotationStep({ history, visitDay, callback = false }) {
   return turn.find((product) => fits[product]) || 'none';
 }
 
-const shortDay = (day, plus = 0) => new Date(Date.parse(`${day}T12:00:00Z`) + plus * 86400000).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const shortDay = (day, plus = 0) => formatDateOnly(addDateOnlyDays(day, plus), { month: 'short', year: undefined });
 
 /** What the tech must know about a product still inside its interval, or null. */
 function rotationNote({ history, visitDay }) {

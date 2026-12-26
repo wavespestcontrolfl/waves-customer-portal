@@ -50,14 +50,14 @@ const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.cl
 
 test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
-  expect(page()).toContain('4.7 fl oz');
+  expect(page()).toContain('4.73 fl oz');
   expect(page()).not.toMatch(/standing water\?|None found/i);
   expect(footer().disabled).toBe(false);
   note('Sprayed the shrubs. Dumped a bucket. Recommend cleaning the gutters.');
   expect(page()).not.toMatch(/From your note|The report will say|How many mosquitoes|Can’t take the photos/);
   await finish();
   const sent = body();
-  expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.7, 6500], ['tekko', 4.3, 6500]]);
+  expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.73, 6500], ['tekko', 4.3, 6500]]);
   expect(sent).toMatchObject({ structuredObservations: ['Removable standing water found'], areasServiced: ['Shrubs / landscape beds'], recommendations: ['Recommend cleaning the gutters.'], completionPhotos: [] });
   expect(closeouts.validateSpecialtyClosureCombination('mosquito_monthly', { observations: sent.structuredObservations, actions: sent.protocolActionsCompleted, productCount: 2, visitOutcome: 'completed' })).toBeNull();
   expect(closeouts.validateSpecialtyAreas('mosquito_monthly', [...sent.areasServiced, ...sent.products.map((row) => row.applicationArea)])).toBeNull();

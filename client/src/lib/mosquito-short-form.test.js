@@ -37,9 +37,11 @@ test('a callback starts with no spray, and a plan’s single product takes a gal
 test('amounts from the yard; none without a size', () => {
   expect([POLY.active, TEKKO.active, DUNK.active]).toEqual([true, true, false]);
   expect([tankGallons(6500), tankGallons(40), tankGallons(null), tankGallons(0)]).toEqual([4.3, 0.1, null, null]);
-  expect(rowAmount(POLY, { gallons: '4.3' })).toEqual({ totalAmount: 4.7, amountUnit: 'fl_oz' });
+  expect(rowAmount(POLY, { gallons: '4.3' })).toEqual({ totalAmount: 4.73, amountUnit: 'fl_oz' });
   expect(rowAmount(TEKKO, { gallons: '4.3' })).toEqual({ totalAmount: 4.3, amountUnit: 'fl_oz' });
   expect(rowAmount(DUNK, { dunks: '2' })).toEqual({ totalAmount: 2, amountUnit: 'each' });
+  // The PolyZone visit is 0.75 fl oz a gallon: the recorded ounces match the recorded rate.
+  expect([1, 3].map((gallons) => rowAmount(protocolRows(CATALOG, 'polyzone')[0], { gallons }).totalAmount)).toEqual([0.75, 2.25]);
   for (const gallons of ['', '0', '-2']) expect(rowAmount(POLY, { gallons })).toBeNull();
   expect(rowAmount(DUNK, { dunks: '' })).toBeNull();
   expect(protocolRows([{ id: 'x', name: 'Other' }])).toEqual([]);
@@ -91,7 +93,7 @@ describe('the record', () => {
     });
     expect(record).not.toHaveProperty('structuredFindings');
     expect(record.products[0]).toEqual({
-      productId: POLY.productId, applicationMethod: 'foliar_spray', totalAmount: 4.7, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal',
+      productId: POLY.productId, applicationMethod: 'foliar_spray', totalAmount: 4.73, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal',
       applicationArea: 'Shrubs / landscape beds', targets: ['Mosquitoes'], areaValue: 6500, areaUnit: 'sqft',
     });
   });
