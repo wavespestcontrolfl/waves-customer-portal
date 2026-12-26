@@ -589,6 +589,19 @@ describe('POST / — admin create — Auto technician choice (GATE_UNASSIGNED_VI
     expect(inserts.every((d) => d.technician_id === null)).toBe(true);
     expect(res.autoAssign).toEqual({ result: 'unassigned', reason: 'absent_on_series_date' });
   });
+
+  test('gate on, a station visit sent on Auto with the pest visit\'s technician: kept, or unassigned when they are out later in the series', async () => {
+    process.env.GATE_UNASSIGNED_VISIT_GUARD = 'true';
+    const kept = await post({ ...recurring, technicianId: 'tech-no-absence' });
+    expect(kept.status).toBe(201);
+    expect(kept.body.autoAssign).toEqual({ result: 'assigned', reason: 'same_technician', technicianId: 'tech-no-absence' });
+    expect(inserts.every((d) => d.technician_id === 'tech-no-absence')).toBe(true);
+    const out = await post({ ...recurring, technicianId: TECH_ID });
+    expect(out.status).toBe(201);
+    expect(out.body.autoAssign).toEqual({ result: 'unassigned', reason: 'absent_on_series_date' });
+    expect(inserts.slice(4).every((d) => d.technician_id === null)).toBe(true);
+    expect(resolveOfficeAutoTechnician).not.toHaveBeenCalled();
+  });
 });
 
 // New Appointment stop order (owner 2026-10-26, "OK GO"): the save numbers the

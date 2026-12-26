@@ -10171,20 +10171,19 @@ async function scheduleCreateHandler(req, res, next) {
     let autoAssign;
     // (read off the module at call time: a partial feature-gates mock reads as gate off)
     if (assignmentMode === 'auto' && require('../config/feature-gates').unassignedVisitGuardLive?.()) {
-      if (!resolvedTechId) {
-        const auto = await require('../services/scheduling/office-auto-technician').resolveOfficeAutoTechnician({
-          date: scheduledDate, windowStart, windowEnd, durationMinutes: duration,
-          serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons: [serviceAddons, sameTechnicianServices].flat().filter(Boolean),
-          customerId, lat: bookingProperty?.lat ?? customer?.latitude ?? null, lng: bookingProperty?.lng ?? customer?.longitude ?? null,
-          // The selected property's ZIP leads the territory pick (GATE_TERRITORY_ROUTING): a
-          // secondary property with no pin must not read as the main one's coordinates.
-          zip: bookingProperty?.service_address_zip || null,
-        });
-        resolvedTechId = auto.technicianId;
-        autoAssign = auto.result === 'assigned'
-          ? { result: 'assigned', reason: auto.reason, technicianId: auto.technicianId }
-          : { result: 'unassigned', reason: auto.reason };
-      }
+      // The technician Auto gave the pest visit booked just before this station visit (New Appointment sends their id).
+      const auto = resolvedTechId ? { result: 'assigned', reason: 'same_technician', technicianId: resolvedTechId } : await require('../services/scheduling/office-auto-technician').resolveOfficeAutoTechnician({
+        date: scheduledDate, windowStart, windowEnd, durationMinutes: duration,
+        serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons: [serviceAddons, sameTechnicianServices].flat().filter(Boolean),
+        customerId, lat: bookingProperty?.lat ?? customer?.latitude ?? null, lng: bookingProperty?.lng ?? customer?.longitude ?? null,
+        // The selected property's ZIP leads the territory pick (GATE_TERRITORY_ROUTING): a
+        // secondary property with no pin must not read as the main one's coordinates.
+        zip: bookingProperty?.service_address_zip || null,
+      });
+      resolvedTechId = auto.technicianId;
+      autoAssign = auto.result === 'assigned'
+        ? { result: 'assigned', reason: auto.reason, technicianId: auto.technicianId }
+        : { result: 'unassigned', reason: auto.reason };
     } else if (assignmentMode === 'unassigned') {
       resolvedTechId = null;
     }

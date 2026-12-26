@@ -61,7 +61,7 @@ it('books pest, termite and rodent as three visits at one time, priced apart, wi
 });
 
 it.each([
-  ['the technician Auto gave the pest visit', { technicianId: 'tech-1' }, ['choose', 'tech-1']],
+  ['the technician Auto gave the pest visit', { technicianId: 'tech-1' }, ['auto', 'tech-1']],
   ['no technician when Auto found none', {}, ['unassigned', undefined]],
 ])('gives the station visit %s', async (_what, autoAssign, expected) => {
   const { posts, save } = await book(['Pest plan', 'Termite stations'], { replies: [json({ id: 'visit-1', autoAssign })] });
@@ -71,10 +71,11 @@ it.each([
   expect([posts[1].assignmentMode, posts[1].technicianId]).toEqual(expected);
 });
 
-it('books every station service, also two of one kind on different schedules', async () => {
-  const { posts, save } = await book(['Pest plan', 'Termite stations', 'Seasonal stations']);
+it('leaves a kind on two schedules as it was: the server refuses a second plan of its own', async () => {
+  const { posts, save } = await book(['Pest plan', 'Termite stations', 'Seasonal stations', 'Rodent stations']);
   await save(3);
-  expect(posts.map(({ serviceType }) => serviceType).sort()).toEqual(['Pest plan', 'Seasonal stations', 'Termite stations']);
+  expect(posts.map(({ serviceType, serviceAddons }) => [serviceType, serviceAddons.map(({ name }) => name)]))
+    .toEqual([['Pest plan', ['Termite stations']], ['Seasonal stations', []], ['Rodent stations', []]]);
 });
 
 it('a station visit that did not save is retried alone', async () => {

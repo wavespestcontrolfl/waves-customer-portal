@@ -2025,16 +2025,17 @@ const stationOf = (line, live) => live.find((kind) => STATION_KEYS[kind].test(li
 // The pest visits that open the sheet: a plan, a one-time treatment or a first visit.
 const isPestVisit = (line) => /^(pest_(general|control|recurring|onetime|initial)|one_time_pest_control$)/.test(lineKeyOf(line));
 
-/** The termite and rodent station services as groups of their own, or none when no pest visit of this booking would finish them. */
+/**
+ * The termite and rodent station services as groups of their own, or none when no pest visit of this booking would
+ * finish them. A kind on two schedules stays as it was: the sheet finishes one visit of a kind, and a second plan of it
+ * is refused.
+ */
 export function splitStationLines(rows, live, groupLines) {
-  const others = rows.filter((line) => !stationOf(line, live));
-  const groups = groupLines(others);
-  if (others.length === rows.length || !groups.some((group) => isPestVisit(group.lines[0]))) return groupLines(rows);
-  const stations = live.flatMap((station) => {
-    const lines = rows.filter((line) => stationOf(line, live) === station);
-    return lines.length ? groupLines(lines).map((group) => ({ ...group, station })) : [];
-  });
-  return [...groups, ...stations];
+  const stations = live.map((station) => ({ station, groups: groupLines(rows.filter((line) => stationOf(line, live) === station)) }))
+    .filter(({ groups }) => groups.length === 1).map(({ station, groups: [group] }) => ({ ...group, station }));
+  const kinds = stations.map(({ station }) => station);
+  const rest = groupLines(rows.filter((line) => !stationOf(line, kinds)));
+  return stations.length && rest.some((group) => isPestVisit(group.lines[0])) ? [...rest, ...stations] : groupLines(rows);
 }
 
 /**
@@ -2049,7 +2050,7 @@ export function stationTechnician(group, groups, savedOf) {
   }
   const auto = group.station && pest && savedOf(pest)?.autoAssign;
   if (!auto) return {};
-  return auto.technicianId ? { assignmentMode: 'choose', technicianId: auto.technicianId } : { assignmentMode: 'unassigned' };
+  return auto.technicianId ? { technicianId: auto.technicianId } : { assignmentMode: 'unassigned' };
 }
 
 // The visits after the first, one line each: appointments on the same dates share one.
@@ -2059,7 +2060,7 @@ function nextVisitLines(preview, labelOf) {
 }
 
 function groupKey(group) {
-  if (group.station) return `station:${group.station}:${groupKey({ ...group, station: null })}`;
+  if (group.station) return `station:${group.station}`;
   if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
   if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
   // Seasonal groups are split ONE PER LINE, so the cadence alone would
