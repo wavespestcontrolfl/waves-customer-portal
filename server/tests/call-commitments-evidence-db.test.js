@@ -254,8 +254,8 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       made.visitIds.push(parent.id);
       await visit(w, { recurring_parent_id: parent.id });
     });
-    // A staff email is not closing evidence: the Gmail sync links no customer to outbound mail.
-    await stayOpen('callback', (w) => db('emails').insert({ gmail_id: `g-${w.n}`, gmail_thread_id: `t-${w.n}`, from_address: 'office@wavespestcontrol.com',
+    // A staff email keeps no report promise.
+    await stayOpen('send_report', (w) => db('emails').insert({ gmail_id: `g-${w.n}`, gmail_thread_id: `t-${w.n}`, from_address: 'office@wavespestcontrol.com',
       to_address: w.email, label_ids: JSON.stringify(['SENT']), received_at: later() }).returning('id').then(([r]) => { made.emailIds.push(r.id); }));
     await stayOpen('send_report', (w) => sms(w, 'service_report', { status: 'failed' }));
     // Queued for quiet hours, or never accepted by the provider, is not sent.
@@ -481,7 +481,57 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   });
 
-  test('a promise to call is kept by a call a person placed to the caller, never by the customer calling in', async () => {
+  describe('a callback promise and the customer calling in, or a person emailing them (owner 2026-12-26)', () => {
+    const staffEmail = async (w, extra = {}) => {
+      const [r] = await db('emails').insert({ gmail_id: `g-${w.n}`, gmail_thread_id: `t-${w.n}`, from_address: 'office@wavespestcontrol.com',
+        to_address: w.email, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: later(), ...extra }).returning('id');
+      made.emailIds.push(r.id);
+      return r;
+    };
+    test.each([
+      ['a call in on which a person talked with them', (w) => inbound(w, { answered_by: 'human' }), { kind: 'inbound_call', basis: 'callback_customer_called_in_and_talked' }],
+      ['an email a person sent them', (w) => staffEmail(w), { kind: 'email_sent', basis: 'callback_answered_by_person_email' }],
+    ])('is kept by %s', async (_what, seed, proof) => {
+      const w = await world({ kind: 'callback' });
+      const record = await seed(w);
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1, failed: 0 });
+      expect(await row(w.commitment.id)).toMatchObject({ status: 'fulfilled', fulfillment: { ...proof, record_id: record.id, strength: 'direct' } });
+    });
+    test.each([
+      ['a voicemail', (w) => inbound(w, { answered_by: 'voicemail' })],
+      ['a voicemail the call reader found on an answered call', (w) => inbound(w, { answered_by: 'human', ai_extraction_enriched: JSON.stringify({ meta: { is_voicemail: true } }) })],
+      ['a call held and sent to voicemail', (w) => inbound(w, { answered_by: 'human', metadata: JSON.stringify({ conference_path: { hold: { voicemail_at: later().toISOString() } } }) })],
+      ['a missed call', (w) => inbound(w, { answered_by: 'missed' })],
+      ['a call the AI answered', (w) => inbound(w, { answered_by: 'ai_agent' })],
+      ['a pickup too short to talk', (w) => inbound(w, { answered_by: 'human', duration_seconds: 24 })],
+      ['a call from before the promise', (w) => inbound(w, { answered_by: 'human', created_at: new Date(Date.now() - 4 * DAY) })],
+      ['an email from before the promise', (w) => staffEmail(w, { received_at: new Date(Date.now() - 4 * DAY) })],
+      ['an email to somebody else', (w) => staffEmail(w, { to_address: 'other@example.invalid' })],
+    ])('is not kept by %s', async (_what, seed) => {
+      const w = await world({ kind: 'callback' });
+      await seed(w);
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
+      expect(await row(w.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
+    });
+    test('a promised quote or visit is not kept by talking', async () => {
+      for (const kind of ['send_estimate', 'schedule_visit', 'other']) {
+        const w = await world({ kind });
+        await inbound(w, { answered_by: 'human' });
+        await cc.refreshFulfillment(db, w.call.id);
+        expect((await row(w.commitment.id)).status).toBe('open');
+      }
+    });
+    test('the call in later read as spam reopens the promise', async () => {
+      const w = await world({ kind: 'callback' });
+      const back = await inbound(w, { answered_by: 'human' });
+      await cc.refreshFulfillment(db, w.call.id);
+      await db('call_log').where({ id: back.id }).update({ processing_status: 'spam' });
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 1 });
+      expect((await row(w.commitment.id)).status).toBe('open');
+    });
+  });
+
+  test('a promise to call is kept by a call a person placed to the caller, never by the customer calling in unanswered', async () => {
     const stayOpen = async (kind, seed, channel = null) => {
       const w = await world({ kind, channel });
       await seed(w);

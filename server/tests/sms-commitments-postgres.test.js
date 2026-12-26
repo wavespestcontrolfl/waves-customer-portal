@@ -3037,11 +3037,15 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
     });
 
-    test('a promise Waves made to call back is not kept by the customer calling in', async () => {
+    test('a promise Waves texted to call back is kept by the customer calling in and talking to a person (owner 2026-12-26)', async () => {
       const after = await callbackAsk({ basis: 'promise' });
-      await callIn(after);
-      const evidence = await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message, new Date(after.getTime() + 120000));
-      expect(evidence.records.filter((r) => r.type === 'call')).toHaveLength(0);
+      const short = await callIn(after); // 59 seconds
+      const open = await mockPg('call_commitments').first();
+      const evidence = await loadSmsFulfillmentEvidence(mockPg, open, message, new Date(after.getTime() + 120000));
+      expect(admissibleWitness(evidence.records.find((r) => r.id === short.id), open, evidence.records)).toBe(false);
+      const call = await callIn(after, { duration_seconds: 90 });
+      expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
+      expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
     });
 
     test('an email ask for a call back reads no calls in', async () => {

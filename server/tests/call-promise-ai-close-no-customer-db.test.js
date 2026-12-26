@@ -468,7 +468,8 @@ maybeDescribe('AI close of promises on calls with no customer (live Postgres)', 
 
   describe('a close is re-judged', () => {
     test('it stands while the call has no customer and the gate is on; it reopens when the call gains a customer, or the gate goes off', async () => {
-      const w = await world();
+      // Not a callback: a call in keeps one of those by itself (callback-contact-proof.js).
+      const w = await world({ kind: 'other' });
       const later = await addCall(w);
       say(w, fulfilledBy(`call:${later}`, 'walkthrough at two PM tomorrow'));
       await run(w);

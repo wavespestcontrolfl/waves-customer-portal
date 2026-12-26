@@ -1854,8 +1854,9 @@ async function slotBookingProof(conn, slot, { customerId, propertyId }, after) {
 // callback by a call placed TO the caller, a service report by the report.
 // A visit booked says nothing about any of those: it keeps only a
 // schedule_visit promise. And the customer reaching us is never Waves
-// keeping its word: a visit booked on the customer's own chase call, or the
-// customer phoning in, closes nothing that Waves promised to send or do. A
+// keeping its word on anything it promised to send or do. The one exception is
+// a callback, also kept by the customer calling in and talking with a person,
+// or by a person's email (owner 2026-12-26, callback-contact-proof.js). A
 // callback's own direct proof, a staff call back or a person's text, reads
 // the texting lane's provenance and delivery rules (staff-contact.js). Every
 // lookup takes the same context — the call, the
@@ -3048,7 +3049,7 @@ async function resolveCallback(ctx) {
   const { conn, commitment, after, phone, customerId, evidence } = ctx;
   // A call with no usable contact phone (blocked caller ID) has no
   // phone-based direct proof to look for, but a customer linked to it can
-  // still keep the promise by phoning in (the association lookups below are
+  // still keep the promise by email (that lookup is
   // customer-scoped): skip only the phone-based lookups.
   // Each attempt is judged under the policy it was placed under. An
   // attempt under the CARD policy — the card's commitment link, or the
@@ -3103,10 +3104,11 @@ async function resolveCallback(ctx) {
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
-  // Nothing else keeps a callback: not a visit booked or an estimate sent, and
-  // never the customer phoning in (owner audit 2026-10-05: the customer
-  // chasing Waves is not Waves calling them back). Only a call or text Waves
-  // placed to the caller, above, or the customer's own human-confirmed card.
+  // They called in and talked with a person, or a person emailed them (owner 2026-12-26).
+  const contact = await require('./callback-contact-proof').contactKeepingCallback(conn, evidence, { phoneWhere, settled: settledNonSpamCallback });
+  if (contact) return contact;
+  // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
+  // call in that no person answered.
   return associationProof(ctx, []);
 }
 
@@ -3511,7 +3513,7 @@ async function refreshFulfillment(conn, callLogId, call = null) {
   // reprocessed to spam is a solicitor, not the office keeping its word, and
   // the resolvers refuse it (settledNonSpamCallback) or read it as callback_spam.
   const keptOnCall = await conn("call_commitments").where({ call_log_id: callLogId, status: "fulfilled" }).whereRaw(...refreshableVerdictSql())
-    .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call' AND fulfillment ->> 'strength' = 'direct'")
+    .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND (fulfillment ->> 'kind' = 'outbound_call' OR fulfillment ->> 'basis' = 'callback_customer_called_in_and_talked') AND fulfillment ->> 'strength' = 'direct'")
     .whereNotIn("id", kept.map((k) => k.id));
   let fulfilled = 0;
   let hinted = 0;
