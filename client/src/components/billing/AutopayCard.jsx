@@ -45,7 +45,7 @@
 //   not a generic 429 that looks like a network failure.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { COLORS as B, FONTS, CUSTOMER_SECTION_LABEL } from '../../theme-brand';
+import { COLORS as B, FONTS } from '../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../theme-customer';
 import api from '../../utils/api';
 import { cardBrandLabel } from '../../lib/cardBrand';
@@ -106,17 +106,12 @@ const AUTOPAY_CARD_STYLE = {
   fontFamily: FONTS.body,
 };
 
-function AutopayStateCard({ icon = 'card', tone = 'brand', title, message, actionLabel, onAction }) {
-  const labelTone = tone === 'danger' ? { color: B.red, borderColor: `${B.red}33` } : {};
+function AutopayStateCard({ tone = 'brand', title, message, actionLabel, onAction }) {
   return (
     <div data-glass="card" style={AUTOPAY_CARD_STYLE}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, ...labelTone }}>
-            <Icon name={icon} size={14} strokeWidth={2} />
-            Auto Pay
-          </div>
-          <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: PORTAL_BILLING.text, lineHeight: 1.25 }}>
+          <div style={{ fontSize: 20, fontWeight: 700, color: tone === 'danger' ? B.red : PORTAL_BILLING.text, lineHeight: 1.25 }}>
             {title}
           </div>
           {message && (
@@ -168,7 +163,7 @@ function UpcomingRateChanges({ changes, formatDate }) {
   if (!Array.isArray(changes) || !changes.length) return null;
   return (
     <div data-testid="rate-review-upcoming" data-glass="soft" style={{ margin: '12px 0', padding: '12px 14px', borderRadius: 10, border: `1px solid ${PORTAL_BILLING.borderStrong}`, background: PORTAL_BILLING.surface }}>
-      <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: PORTAL_BILLING.muted, marginBottom: 6 }}>Upcoming rate</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: PORTAL_BILLING.muted, marginBottom: 6 }}>Upcoming rate</div>
       {changes.map((change) => (
         <div key={change.noticePath} style={{ padding: '4px 0' }}>
           <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_BILLING.text, lineHeight: 1.4 }}>
@@ -412,7 +407,6 @@ export default function AutopayCard({
   if (loading) {
     return (
       <AutopayStateCard
-        icon="card"
         title="Loading Auto Pay"
         message="Checking saved payment method and billing schedule."
       />
@@ -421,7 +415,6 @@ export default function AutopayCard({
   if (!data) {
     return (
       <AutopayStateCard
-        icon="warning"
         tone="danger"
         title="Could not load Auto Pay"
         message={err || 'Try again to view and manage automatic billing.'}
@@ -471,15 +464,6 @@ export default function AutopayCard({
   const useMethodLabel = !pickedMethod
     ? 'Use this payment method'
     : (isBankMethod(pickedMethod.method_type) ? 'Use this bank account' : 'Use this card');
-
-  // Status dot is a live indicator (owner directive 2026-07-06): blinking
-  // green = charges are running automatically, solid red = they are not.
-  const themeMap = {
-    active: { bg: PORTAL_BILLING.soft, border: PORTAL_BILLING.softBorder, dot: B.green, label: 'Active' },
-    paused: { bg: `${B.orange}10`, border: `${B.orange}33`, dot: B.red, label: 'Paused' },
-    disabled: { bg: PORTAL_BILLING.page, border: PORTAL_BILLING.border, dot: B.red, label: 'Off' },
-  };
-  const theme = themeMap[state];
 
   // next_charge_date / paused_until are DATE columns ('YYYY-MM-DD' or
   // UTC-midnight ISO) — parse at noon so the label doesn't render a day
@@ -629,15 +613,7 @@ export default function AutopayCard({
     <div id="billing-autopay" {...(embedded ? {} : { 'data-glass': 'card' })} style={embedded ? { marginTop: 16, paddingTop: 16, borderTop: '1px solid #E7E2D7' } : card}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
         <div>
-          {/* Embedded in Payment Methods (owner 08-28) the card's own
-              eyebrow is dropped — the parent card already carries one. */}
-          {!embedded && <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <span data-glass="chip" style={CUSTOMER_SECTION_LABEL}>
-              <Icon name="card" size={14} strokeWidth={2} />
-              Auto Pay / {theme.label}
-            </span>
-          </div>}
-          {/* Eyebrow / short title / muted subline — the same header rhythm
+          {/* Short title / muted subline — the same header rhythm
               as Plan Charges and Payment Methods. The old 18px title carried
               the whole explanatory sentence (08-28 sub-header pass). */}
           {(() => {
@@ -695,7 +671,7 @@ export default function AutopayCard({
 
       {/* Actions fill the row (owner 08-28: centered, not a stub button
           hugging the left edge). */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8, marginTop: 14 }}>
         {state === 'active' && (
           <button type="button" {...btnGlass('primary')} style={btn('primary')} disabled={saving} onClick={() => setModal('manage')}>
             Manage Auto Pay

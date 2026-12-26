@@ -123,7 +123,7 @@ describe('portal tab history sync', () => {
     // Browser Back: returns to Billing (not out of the app), state follows.
     window.history.back();
     await waitFor(() => expect(window.location.search).toBe('?tab=billing'));
-    expect(await screen.findByText('Billing & Payments')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Billing' })).toBeInTheDocument();
     expect(scroll).not.toHaveBeenCalled();
 
     // Back again: dashboard.

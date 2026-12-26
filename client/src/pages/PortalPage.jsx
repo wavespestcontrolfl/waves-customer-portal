@@ -68,7 +68,7 @@ import {
   isContactSession, isViewOnlyContact, canUseSavedCardWallet,
   canManageHolderAccount, applyContactPlanRestrictions, makeBlankServiceContact,
   buildServiceContactsSavePayload, contactSaveValidationError, contactSaveErrorMessage,
-  resolveBillingWalletTiles, HolderOnlySection, BillingPaymentMethodsGate, useBillingWalletAccess, useContactFullAccessEditor,
+  HolderOnlySection, BillingPaymentMethodsGate, useBillingWalletAccess, useContactFullAccessEditor,
   ContactAccessSlotControl, ContactFullAccessConsentBox,
 } from '../components/portal/ContactAccessControls';
 import EmailBounceBanner from '../components/portal/EmailBounceBanner';
@@ -431,14 +431,6 @@ function resolveDashboardBillingTile({ annualPrepay, annualPrepayLine, billingMo
   return resolveReadyDashboardBillingTile(billingMode, monthlyRate, tierDiscountSub);
 }
 
-function resolveBillingPlanTile({ billingMode, perApplicationBilling, annualPrepayBilling, perVisitBilling, monthlyRate, money, activeTierName, tierName, customerTier }) {
-  const sub = activeTierName ? `WaveGuard ${tierName}` : (membershipTierKey(customerTier) === 'commercial' ? 'Commercial service plan' : 'No active plan');
-  const inferredPerApp = billingMode == null && !annualPrepayBilling && !perVisitBilling && !(Number(monthlyRate) > 0);
-  if (perApplicationBilling || inferredPerApp) return { label: 'Plan billing', value: 'Per application', sub };
-  if (annualPrepayBilling) return { label: 'Plan billing', value: 'Prepaid', sub };
-  if (perVisitBilling) return { label: 'Plan billing', value: 'Per visit', sub };
-  return { label: 'Monthly plan', value: money(monthlyRate), sub };
-}
 
 function openExternalVerifyUrl(url) {
   if (!url || isNativeApp()) return false;
@@ -6763,16 +6755,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   const portalGlass = usePortalGlass();
   const [autopay, setAutopay] = useState(null);
   const { cancelledAccount, holderBilling, payerWalletLocked, walletWritable, setCardsPayerLocked } = useBillingWalletAccess(customer, autopay);
-  const [offersReloadKey, setOffersReloadKey] = useState(0);
-  const homeRecommendations = usePropertyRecommendations(walletWritable, offersReloadKey);
-  // The services Plan Charges lists, from the server (usePlanServices). A
-  // purchase from the offer card changes the plan, so the list reads again
-  // with the offers.
-  const planServices = usePlanServices(!cancelledAccount && !!resolveActiveTierName(customer), offersReloadKey);
-  const billingOffers = useMemo(() => {
-    const cards = (homeRecommendations?.cards || []).filter((c) => c.kind === 'offer');
-    return cards.length ? { ...homeRecommendations, cards } : null;
-  }, [homeRecommendations]);
+
   const [payments, setPayments] = useState([]);
   // "Apply my credit automatically" slider (owner ruling 2026-08-28): the
   // balance stays on the account until the customer turns this on. Server-
@@ -6946,15 +6929,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   };
 
   // A purchase confirmed from the offer card changed the plan. Billing shows
-  // the plan (WaveGuard tier, discount, services under Plan Charges), so the
-  // customer record reloads; and the offers read again, so the service just
-  // bought is no longer offered here.
-  // The purchase can also change how the account is billed (per visit to
-  // per application); Plan Charges reads that from the Auto Pay data, so
-  // that reloads too.
+  // how the account is billed, so the customer record and Auto Pay reload.
   const handleOfferPurchased = () => {
     if (typeof refreshCustomer === 'function') Promise.resolve(refreshCustomer()).catch(() => {});
-    setOffersReloadKey((k) => k + 1);
     handleOfferCardSaved();
   };
 
@@ -7351,7 +7328,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const primaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: B.glassNavy,
@@ -7388,23 +7364,22 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // purchase). It is the same keyed child of the same root <div> in every
   // branch below, so React keeps the one instance: the return is resumed
   // while Billing loads or fails to load, and the reopened purchase stays
-  // open when Billing then renders. Before Billing has loaded it gets no
-  // offers, so it shows nothing but a resumed purchase.
-  const offerCard = (offers) => (cancelledAccount ? null : (
-    <RecommendationsCard key="billing-offer" data={offers} surface="billing" onCardSaved={handleOfferCardSaved} onPurchased={handleOfferPurchased} />
-  ));
+  // open when Billing then renders. Billing itself makes no offers (they are
+  // on Home and Plan), so the card shows nothing but a resumed purchase.
+  const offerCard = cancelledAccount ? null : (
+    <RecommendationsCard key="billing-offer" data={null} surface="billing" onCardSaved={handleOfferCardSaved} onPurchased={handleOfferPurchased} />
+  );
 
   if (loading) {
     return (
       <div style={BILLING_COLUMN}>
         <PortalStatePanel
           icon="card"
-          eyebrow="Billing"
           titleAs="h1"
           title="Loading billing"
           message="Checking your balance, saved methods, autopay status, and payment history."
         />
-        {offerCard(null)}
+        {offerCard}
       </div>
     );
   }
@@ -7415,14 +7390,13 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         <PortalStatePanel
           icon="warning"
           tone="danger"
-          eyebrow="Billing"
           titleAs="h1"
           title="Could not load billing"
           message={loadError}
           actionLabel="Try Again"
           onAction={loadBilling}
         />
-        {offerCard(null)}
+        {offerCard}
       </div>
     );
   }
@@ -7471,11 +7445,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     : 'Not scheduled';
   const defaultCard = cards.find(c => c.isDefault) || cards[0];
   const lastPaymentFailed = balance?.lastPaymentFailed || false;
-  const activeTierName = resolveActiveTierName(customer);
-  const tierName = activeTierName || 'No Plan';
-  const tier = activeTierName ? TIER[tierName] : null;
-  const monthlyRate = customer?.monthlyRate || 0;
-  const discount = activeTierName ? (TIER_DISCOUNTS[tierName] || 0) : 0;
 
   // Card expiry check — already expired, or expiring within 60 days. An
   // expired default card must never fall through to the green "all good"
@@ -7620,13 +7589,12 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // Payment status badge helper
   const statusBadge = (status) => {
     const map = {
-      paid: { bg: `${B.yellow}40`, color: B.glassNavy },
       upcoming: { bg: `${B.orange}20`, color: B.orange },
       processing: { bg: B.blueSurface, color: B.wavesBlue },
       failed: { bg: `${B.red}20`, color: B.red },
       refunded: { bg: B.offWhite, color: PORTAL_SHELL.muted },
     };
-    const s = map[status] || map.paid;
+    const s = map[status] || map.refunded;
     return { background: s.bg, color: s.color };
   };
 
@@ -7651,8 +7619,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // actually kept paying.
   const netPaid = (p) => Math.max(0, (p.amount || 0) - (p.refundAmount || 0));
   const ytdTotal = ytdPayments.reduce((sum, p) => sum + netPaid(p), 0);
-  const ytdRecurring = ytdPayments.filter(p => p.type === 'recurring').reduce((sum, p) => sum + netPaid(p), 0);
-  const ytdOneTime = ytdPayments.filter(p => p.type === 'one_time').reduce((sum, p) => sum + netPaid(p), 0);
   const paymentYears = Array.from(new Set([
     currentYear,
     ...payments.map(p => parseDate(p.date).getFullYear()).filter(Number.isFinite),
@@ -7678,18 +7644,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     ? Number(customer.accountCredit)
     : credits.reduce((sum, c) => sum + (c.amount || 0), 0);
 
-  // WaveGuard membership — services & upsell. The old dollar "savings"
-  // figures (static catalog basePrice × 12 × discount) were fabricated
-  // annual totals — the card now speaks in the tier's real percentage
-  // (owner 2026-07-11: no per-year totals, no invented per-service rates).
-  // The member's own plan services (planServices, read above): never the
-  // first N catalog services for an N-service tier. No row while the read
-  // loads or after it fails.
-  const includedServices = planServices || [];
-
   const currentBalance = Number(balance?.currentBalance || 0);
-  const balanceState = currentBalance > 0 ? 'Balance due' : 'Current';
-  const balanceTone = B.glassNavy;
   // Open-invoice pay links (GATE_PORTAL_PAY_NOW; server includes them only
   // while the gate is on). Each entry carries the invoice's existing
   // tokenized /pay URL — the same checkout the SMS/email links open — so
@@ -7708,14 +7663,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     textDecoration: 'none',
     whiteSpace: 'nowrap',
   };
-  const autopayLabel = bannerConfig.badge;
-  const defaultMethodLabel = methodLabel(defaultCard);
-  const historyDescription = filteredPayments.length === payments.length
-    ? `${payments.length} total payment${payments.length === 1 ? '' : 's'}`
-    : `${filteredPayments.length} of ${payments.length} payment${payments.length === 1 ? '' : 's'}`;
-
-  // Segmented filter helper
-
   // Email/Both delivery can only be offered with an email on file (the billing
   // recipient email or the account email) — otherwise the backend would
   // suppress the texts with no deliverable email leg left. The portal-wide
@@ -7860,45 +7807,20 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     <div style={BILLING_COLUMN}>
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0 }}>
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
-              <Icon name="card" size={14} strokeWidth={2} />
-              Billing & Payments
-            </div>
-            <h1 style={{
-              margin: '12px 0 8px',
-              color: B.glassNavy,
-              fontSize: compact ? 28 : 34,
-              lineHeight: 1.1,
-              letterSpacing: 0,
-            }}>
-              Billing
-            </h1>
-            <div style={{ fontSize: 15, color: B.grayDark, lineHeight: 1.55 }}>
-              Payment methods, auto pay, receipts, and billing preferences.
-            </div>
-          </div>
+          <h1 style={{ margin: 0, color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>Billing</h1>
           {/* Glass, not a gold tint: 9% gold over the blue scene read as a
               muddy green wash. The Pay button carries the gold. */}
           <div data-glass="soft" style={{
-            minWidth: compact ? '100%' : 190,
+            minWidth: compact ? '100%' : 220,
             padding: '14px 16px',
             borderRadius: 8,
             background: GLASS_SUBTLE,
             border: '1px solid rgba(255,255,255,0.65)',
             boxSizing: 'border-box',
           }}>
-            <div style={{ fontSize: 14, color: balanceTone, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
-              {balanceState}
-            </div>
-            <div style={{ marginTop: 3, fontSize: 24, fontWeight: 700, color: B.glassNavy }}>
-              {money(currentBalance)}
-            </div>
-            <div style={{ marginTop: 2, fontSize: 14, color: muted }}>
-              {dueDate && currentBalance > 0 ? `Due ${dueDateLabel}` : 'Account balance'}
+            <div style={{ fontSize: 24, fontWeight: 700, color: B.glassNavy }}>{money(currentBalance)}</div>
+            <div style={{ marginTop: 2, fontSize: 16, color: muted }}>
+              {currentBalance > 0 ? `Balance due${dueDate ? ` ${dueDateLabel}` : ''}` : 'Account balance'}
             </div>
             {primaryOpenInvoice && (
               <div id="billing-open-invoices" style={{ marginTop: 10, display: 'grid', gap: 8 }}>
@@ -7927,32 +7849,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           </div>
         </div>
 
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(4, 1fr)',
-          gap: 10,
-          marginTop: 22,
-        }}>
-          {[
-            ...resolveBillingWalletTiles({ payerWalletLocked, cancelledAccount, autopayTile: { label: 'Auto Pay', value: autopayLabel, sub: autopayState === 'active' ? (perApplicationBilling ? 'Charged per application' : annualPrepayBilling ? 'Plan prepaid' : perVisitBilling ? 'Invoiced per visit' : dueDate ? `Next ${dueDateLabel}` : 'No charge scheduled') : cancelledAccount ? 'Plan cancelled' : 'Manage below' }, defaultMethodLabel, cardsCount: cards.length }),
-            // Billing-mode aware (codex 2642 r4): per-application / prepaid
-            // customers never see a combined monthly total here either.
-            resolveBillingPlanTile({ billingMode: autopay?.billing_mode, perApplicationBilling, annualPrepayBilling, perVisitBilling, monthlyRate, money, activeTierName, tierName, customerTier: customer?.tier }),
-            { label: `${currentYear} paid`, value: money(ytdTotal), sub: `${ytdPayments.length} payment${ytdPayments.length === 1 ? '' : 's'}` },
-          ].map((item) => (
-            <div key={item.label} style={{
-              border: '1px solid #E7E2D7',
-              borderRadius: 8,
-              background: subtle,
-              padding: 14,
-              minHeight: compact ? 0 : 74,
-            }}>
-              <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{item.label}</div>
-              <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 16, fontWeight: 700, lineHeight: 1.15 }}>{item.value}</div>
-              <div style={{ marginTop: 3, color: muted, fontSize: 14 }}>{item.sub}</div>
-            </div>
-          ))}
-        </div>
       </section>
 
       {/* Alert states only — the healthy 'active' summary lives on the
@@ -7982,7 +7878,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           <Icon name={bannerConfig.icon} size={18} strokeWidth={2} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, color: bannerConfig.titleColor, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
+          <div style={{ fontSize: 14, color: bannerConfig.titleColor, fontWeight: 700}}>
             {bannerConfig.badge}
           </div>
           <div style={{ marginTop: 3, fontSize: 15, fontWeight: 700, color: B.glassNavy, lineHeight: 1.3 }}>
@@ -8002,80 +7898,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
       </div>
       )}
 
-      <div data-glass="card" style={{
-        ...card,
-        padding: 20,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div>
-            <div data-glass="chip" style={sectionTitle}><Icon name="card" size={14} strokeWidth={2} />Plan Charges</div>
-            <div style={{ marginTop: 6, color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>
-              {activeTierName ? `WaveGuard ${tierName}` : 'No active WaveGuard plan'}
-            </div>
-            {/* Rate framing follows the REAL billing mode (owner 2026-07-11):
-                per-application / prepaid plans never restate a monthly total —
-                only true monthly billing keeps its /mo figure. Rendered as the
-                card's subline (eyebrow / title / subline like every other
-                Billing card) — as a right-side 18px span it wrapped under the
-                title on phones and read as a second heading (08-28). */}
-            <div style={{ marginTop: 4, fontSize: 14, color: muted, fontWeight: 700 }}>
-              {perApplicationBilling ? 'Billed per application' : annualPrepayBilling ? 'Prepaid for the year' : perVisitBilling ? 'Billed per visit' : `${money(monthlyRate)}/mo`}
-            </div>
-          </div>
-        </div>
-        <div style={{ display: 'grid', gap: 8, marginTop: 16 }}>
-          {/* Service rows list what the plan covers — no per-service price
-              chips: those figures came from the static catalog × tier
-              discount, not the customer's real billing (owner 2026-07-11:
-              no fabricated /mo rates). */}
-          {includedServices.map(svc => (
-            <div key={svc.id} style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              padding: '10px 12px',
-              borderRadius: 8,
-              background: subtle,
-              border: '1px solid #E7E2D7',
-              fontSize: 14,
-              color: B.grayDark,
-            }}>
-              <Icon name={svc.icon} size={16} strokeWidth={1.8} style={{ color: B.glassNavy }} />
-              <span style={{ minWidth: 0, flex: 1 }}>{svc.name}</span>
-            </div>
-          ))}
-        </div>
-        {discount > 0 && (
-          <div style={{ marginTop: 12, padding: '10px 12px', background: GLASS_SUBTLE, border: '1px solid #E7E2D7', borderRadius: 8, fontSize: 14, color: B.glassNavy, fontWeight: 700 }}>
-            Saving {Math.round(discount * 100)}% on every service with your {tierName} bundle
-          </div>
-        )}
-        {/* Name the NEXT tier up, not always the top one — telling a Bronze
-            customer about Platinum skips the step they'd actually take
-            (owner, 2026-08-06). Nothing renders on the top tier. */}
-        {(() => {
-          if (!activeTierName) return null;
-          const idx = TIER_ORDER.indexOf(tierName);
-          const nextTier = idx >= 0 ? TIER_ORDER[idx + 1] : null;
-          const nextDiscount = nextTier ? (TIER_DISCOUNTS[nextTier] || 0) : 0;
-          if (!nextTier || nextDiscount <= discount) return null;
-          return (
-            <div style={{ marginTop: 10, fontSize: 14, color: muted, fontWeight: 700 }}>
-              {nextTier} bumps that to {Math.round(nextDiscount * 100)}% off every service.
-            </div>
-          );
-        })()}
-      </div>
-
       {!cancelledAccount && (
       <div id="billing-payment-methods" data-glass="card" style={{ ...card, padding: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', marginBottom: 14, flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0, flex: '1 1 100%' }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="card" size={14} strokeWidth={2} />Payment Methods</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Saved methods</div>
-            <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Cards and bank accounts on file for Auto Pay and invoices.</div>
-          </div>
-        </div>
+        <PortalHeading style={{ marginBottom: 14 }}>Payment methods</PortalHeading>
 
         <BillingPaymentMethodsGate locked={payerWalletLocked}>
         {cards.map(c => (
@@ -8107,9 +7932,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                   holds ONLY buttons — status chips styled like the buttons
                   read as four buttons in a row (owner eyeball 2026-08-27). */}
               {(c.isDefault || isAutopayRow(c)) && (
-                <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy, marginTop: 4 }}>
-                  {[c.isDefault ? 'Default' : null, isAutopayRow(c) ? 'Auto Pay method' : null].filter(Boolean).join(' · ')}
-                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy, marginTop: 4 }}>{isAutopayRow(c) ? 'Used for Auto Pay' : 'Default'}</div>
               )}
               {isBankMethod(c.methodType) && c.bankName && <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>{c.bankName}</div>}
               <PendingBankVerifyAction card={c} verifyUrl={resumeVerifyLinks[c.id]} onResume={handleResumeBankVerification} />
@@ -8131,15 +7954,15 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 // dead-end button.
                 null
               ) : (
-                <button type="button" onClick={() => handleSetDefault(c.id)} data-glass-accent="" style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>Set default</button>
+                <button type="button" onClick={() => handleSetDefault(c.id)} style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>{cards.some(isAutopayRow) ? 'Use for Auto Pay' : 'Make default'}</button>
               )}
               {isAutopayRow(c) ? (
                 <>
-                  <button type="button" onClick={handleReplaceCard} data-glass-accent="" style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>{isBankMethod(c.methodType) ? 'Replace bank account' : 'Replace card'}</button>
-                  <button type="button" onClick={handleTurnOffAutopay} data-glass-accent="" style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>Turn off</button>
+                  <button type="button" onClick={handleReplaceCard} style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>{isBankMethod(c.methodType) ? 'Replace bank account' : 'Replace card'}</button>
+                  <button type="button" onClick={handleTurnOffAutopay} style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>Turn off</button>
                 </>
               ) : (
-                <button type="button" onClick={() => handleRemoveCard(c.id)} data-glass-accent="" style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>Remove</button>
+                <button type="button" onClick={() => handleRemoveCard(c.id)} style={{ ...secondaryButton, padding: '8px 14px', fontSize: 14, minHeight: 44, position: 'relative', flex: compact ? 1 : '0 0 150px', minWidth: 0, justifyContent: 'center' }}>Remove</button>
               )}
             </div>
           </div>
@@ -8184,10 +8007,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           type="button"
           onClick={() => handleAddCard({ saveOnly: saveOnlyAdd })}
           disabled={stripeLoading}
-          data-glass-accent=""
           style={{ ...secondaryButton, marginTop: 14, width: '100%', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: stripeLoading ? 0.6 : 1, cursor: stripeLoading ? 'wait' : 'pointer', position: 'relative' }}
         >
-          {stripeLoading && !showAddCard ? 'Loading...' : 'Add payment'}
+          {stripeLoading && !showAddCard ? 'Loading...' : 'Add payment method'}
         </button>
         <AutopayCard key={autopayRefreshKey} embedded customer={customer} onStateChange={setAutopay} openRequest={autopayOpenRequest} onOpenRequestHandled={() => setAutopayOpenRequest(null)} />
         </BillingPaymentMethodsGate>
@@ -8235,7 +8057,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 data-glass-size="primary"
                 style={{ ...primaryButton, opacity: (!defaultConsentChecked || defaultConsentSaving) ? 0.55 : 1, cursor: (!defaultConsentChecked || defaultConsentSaving) ? 'default' : 'pointer' }}
               >
-                {defaultConsentSaving ? 'Saving...' : 'Agree & Set Default'}
+                {defaultConsentSaving ? 'Saving...' : 'Agree and use for Auto Pay'}
               </button>
             </div>
           </div>
@@ -8257,7 +8079,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             border: '1px solid #E7E2D7',
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <div style={{ fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Add Payment Method</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Add payment method</div>
               <button type="button" aria-label="Close" onClick={closeAddCard} disabled={stripeLoading} style={{
                 background: 'transparent', border: 'none', cursor: stripeLoading ? 'not-allowed' : 'pointer', color: muted, lineHeight: 1,
                 width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -8292,7 +8114,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               color: stripeReady ? '#fff' : B.grayMid,
               opacity: isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) ? 0.6 : 1,
               cursor: isPortalCardSaveBlocked(stripeLoading, stripeReady, walletCtx) ? 'not-allowed' : 'pointer',
-            }}>{stripeLoading ? 'Saving...' : (addMethodType === 'us_bank_account' ? 'Save Bank Account' : 'Save Card')}</button>
+            }}>{stripeLoading ? 'Saving...' : (addMethodType === 'us_bank_account' ? 'Save bank account' : 'Save card')}</button>
             <div style={{ fontSize: 14, color: muted, marginTop: 10, textAlign: 'center' }}>
               Secured by Stripe. We never store your {addMethodType === 'us_bank_account' ? 'bank' : 'card'} details directly.
             </div>
@@ -8302,9 +8124,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
 
       {(totalCredits > 0 || credits.length > 0 || autoApplyCredit) && (
         <div data-glass="card" style={{ ...card, padding: 20 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="coins" size={14} strokeWidth={2} />Credits</div>
-          <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Adjustments</div>
-          <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45, marginBottom: 14 }}>Referral, service, and promo credits on your account.</div>
+          <PortalHeading style={{ marginBottom: 14 }}>Account credit</PortalHeading>
           {totalCredits > 0 && (
             <div style={{
               padding: '10px 14px',
@@ -8319,7 +8139,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               justifyContent: 'space-between',
               gap: 12,
             }}>
-              <span>Total Account Credit</span>
+              <span>Balance</span>
               <span>{money(totalCredits)}</span>
             </div>
           )}
@@ -8336,7 +8156,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>
                   {autoApplyCredit
                     ? 'Your credit is applied to your open and future invoices before anything is charged.'
-                    : 'Off — your credit stays on your account until you turn this on.'}
+                    : 'Off. Your credit stays on your account until you turn this on.'}
                 </div>
               </div>
               <ToggleSwitch
@@ -8348,12 +8168,12 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             </div>
           )}
           {[
-            { label: 'Referral Credits', items: referralCredits, icon: 'hand' },
-            { label: 'Service Credits', items: serviceCredits, icon: 'wrench' },
-            { label: 'Promo Credits', items: promoCredits, icon: 'party' },
+            { label: 'Referral credits', items: referralCredits, icon: 'hand' },
+            { label: 'Service credits', items: serviceCredits, icon: 'wrench' },
+            { label: 'Promo credits', items: promoCredits, icon: 'party' },
           ].filter(g => g.items.length > 0).map(group => (
             <div key={group.label} style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Icon name={group.icon} size={12} strokeWidth={2} /> {group.label}
               </div>
               {group.items.map((cr, i) => (
@@ -8367,53 +8187,25 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               ))}
             </div>
           ))}
-          {credits.length === 0 && (
-            <div style={{ padding: 16, textAlign: 'center', color: muted, fontSize: 14 }}>No credits on your account</div>
+          {credits.length === 0 && totalCredits <= 0 && (
+            <div style={{ color: muted, fontSize: 16 }}>No credits on your account</div>
           )}
         </div>
       )}
 
       <div data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="chart" size={14} strokeWidth={2} />{currentYear} Summary</div>
-        <div style={{ marginTop: 8, fontSize: 28, fontWeight: 700, color: B.glassNavy, fontFamily: FONTS.ui }}>
-          {money(ytdTotal)}
-        </div>
-        <div style={{ fontSize: 14, color: muted, marginTop: 4 }}>
-          Across {ytdPayments.length} payment{ytdPayments.length !== 1 ? 's' : ''}
-        </div>
-        <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Everything you have paid this year, plan visits and one-time work.</div>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 10, marginTop: 14 }}>
-          <div style={{ padding: 12, background: subtle, border: '1px solid #E7E2D7', borderRadius: 8 }}>
-            <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>
-              {activeTierName ? `WaveGuard ${tierName}` : 'No active plan'}
-            </div>
-            <div style={{ marginTop: 5, color: B.glassNavy, fontSize: 18, fontWeight: 700 }}>{money(ytdRecurring)}</div>
-          </div>
-          <div style={{ padding: 12, background: subtle, border: '1px solid #E7E2D7', borderRadius: 8 }}>
-            <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>One-time services</div>
-            <div style={{ marginTop: 5, color: B.glassNavy, fontSize: 18, fontWeight: 700 }}>{money(ytdOneTime)}</div>
-          </div>
-        </div>
-      </div>
-
-      <div data-glass="card" style={{ ...card, padding: 20 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
-          <div>
-            <div data-glass="chip" style={sectionTitle}><Icon name="clock" size={14} strokeWidth={2} />Payment History</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{historyDescription}</div>
-            <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Every payment and receipt, newest first.</div>
-          </div>
-        </div>
+        <PortalHeading>Payments</PortalHeading>
+        <div style={{ margin: '4px 0 14px', fontSize: 16, color: muted }}>{money(ytdTotal)} paid in {currentYear}</div>
 
         {/* Year / Type as labelled selects (same control as the Visits
             filter) — the loose pill rows read as clutter (owner 08-28). */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
           {[
             { key: 'year', label: 'Year', value: yearFilter, set: setYearFilter, options: [...paymentYears, 'All'].map(y => ({ value: y, label: y === 'All' ? 'All years' : y })) },
-            { key: 'type', label: 'Type', value: typeFilter, set: setTypeFilter, options: ['All', 'Recurring', 'One-Time'].map(t => ({ value: t, label: t === 'All' ? 'All types' : t })) },
+            { key: 'type', label: 'Type', value: typeFilter, set: setTypeFilter, options: ['All', 'Recurring', 'One-Time'].map(t => ({ value: t, label: t === 'All' ? 'All types' : t === 'One-Time' ? 'One-time' : t })) },
           ].map(f => (
             <label key={f.key} style={{ display: 'block', minWidth: 0 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, marginBottom: 6 }}>{f.label}</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginBottom: 6 }}>{f.label}</div>
               <CustomerSelect fullWidth value={f.value} onChange={e => f.set(e.target.value)} className="waves-focus-ring">
                 {f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </CustomerSelect>
@@ -8477,7 +8269,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                   }} style={{
                     minHeight: 44, padding: '7px 10px', borderRadius: 8, border: `1px solid ${B.red}`,
                     background: '#fff', color: B.red, fontSize: 14, fontWeight: 700, cursor: 'pointer',
-                  }}>Update Payment Method</button>
+                  }}>Update payment method</button>
                   )}
                 </div>
               )}
@@ -8489,17 +8281,16 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                   −{money(p.refundAmount)} refunded
                 </div>
               )}
-              <span data-glass-accent={displayStatus(p) === 'paid' ? '' : undefined} style={{
+              {displayStatus(p) === 'paid' ? <div style={{ marginTop: 3, fontSize: 14, color: muted }}>Paid</div> : <span style={{
                 display: 'inline-flex',
+                textTransform: 'capitalize',
                 marginTop: 5,
                 fontSize: 14,
                 fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: 0,
                 padding: '4px 8px',
                 borderRadius: 999,
                 ...statusBadge(displayStatus(p)),
-              }}>{displayStatus(p)}</span>
+              }}>{displayStatus(p)}</span>}
             </div>
             </div>
             {/* Receipt as a Share / Download pair — same two actions as the
@@ -8521,11 +8312,11 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               };
               const actionStyle = { ...secondaryButton, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, position: 'relative', textDecoration: 'none' };
               const second = canDownload
-                ? <button type="button" data-glass-accent="" onClick={download} style={actionStyle}><Icon name="document" size={16} strokeWidth={2} /> Download</button>
-                : (!native ? <a data-glass-accent="" href={link} target="_blank" rel="noopener noreferrer" style={actionStyle}><Icon name="document" size={16} strokeWidth={2} /> View</a> : null);
+                ? <button type="button" onClick={download} style={actionStyle}><Icon name="document" size={16} strokeWidth={2} /> Download</button>
+                : (!native ? <a href={link} target="_blank" rel="noopener noreferrer" style={actionStyle}><Icon name="document" size={16} strokeWidth={2} /> View</a> : null);
               return (
                 <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #E7E2D7', display: 'grid', gridTemplateColumns: second ? '1fr 1fr' : '1fr', gap: 10 }}>
-                  <button type="button" data-glass-accent="" onClick={() => shareLink(link, 'Waves receipt')} style={actionStyle}><Icon name="share" size={16} strokeWidth={2} /> Share</button>
+                  <button type="button" onClick={() => shareLink(link, 'Waves receipt')} style={actionStyle}><Icon name="share" size={16} strokeWidth={2} /> Share</button>
                   {second}
                 </div>
               );
@@ -8536,16 +8327,12 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
 
       {holderBilling && (
       <form onSubmit={event => { event.preventDefault(); saveBillingPrefs(); }} data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="mail" size={14} strokeWidth={2} />Billing Preferences</div>
-        <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Billing notifications</div>
-        <div id="billing-channel-instructions" style={{ marginTop: 4, fontSize: 16, color: muted, lineHeight: 1.5, marginBottom: 14 }}>
-          Choose how you receive each update.
-        </div>
+        <PortalHeading style={{ marginBottom: 10 }}>Bill reminders</PortalHeading>
 
         {billingPrefsLoadError && (
           <div role="alert" style={{ marginBottom: 14, fontSize: 14, color: B.glassNavy, background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 12px' }}>
             Billing details are available, but notification preferences couldn&rsquo;t be loaded. Try reloading before changing recipients.
-            <button data-glass-accent="" type="button" onClick={loadBilling} style={{ ...secondaryButton, marginTop: 10, display: 'block' }}>Try again</button>
+            <button type="button" onClick={loadBilling} style={{ ...secondaryButton, marginTop: 10, display: 'block' }}>Try again</button>
           </div>
         )}
 
@@ -8557,8 +8344,8 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             removes it, and the field disappears. */}
         {String(billingEmail || '').trim() && (
           <div style={{ marginBottom: 14 }}>
-            <label htmlFor="portal-billing-email" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0 }}>
-              Billing recipient email
+            <label htmlFor="portal-billing-email" style={{ fontSize: 14, fontWeight: 700, color: muted, display: 'block', marginBottom: 6}}>
+              Email for bills
             </label>
             <div style={{ display: 'flex', gap: 10 }}>
               <input
@@ -8577,7 +8364,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                   fontSize: 14, fontFamily: FONTS.body, color: B.glassNavy, background: '#fff', boxSizing: 'border-box',
                 }}
               />
-              <button type="button" data-glass-accent="" onClick={() => setBillingEmail('')} style={{ ...secondaryButton, minHeight: 44, position: 'relative', flexShrink: 0 }}>
+              <button type="button" onClick={() => setBillingEmail('')} style={{ ...secondaryButton, minHeight: 44, position: 'relative', flexShrink: 0 }}>
                 Clear
               </button>
             </div>
@@ -8599,7 +8386,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                 {field.key === 'paymentConfirmationChannels' && paymentSmsOff && (
                   <div style={{ flex: '1 0 100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap', fontSize: 14, color: muted }}>
                     Text receipts are off.
-                    {billingChannelAvailability.sms && <button type="button" data-glass-accent="" disabled={receiptTextsSaving}
+                    {billingChannelAvailability.sms && <button type="button" disabled={receiptTextsSaving}
                       onClick={turnOnReceiptTexts}
                       style={{ ...secondaryButton, minHeight: 44, position: 'relative' }}>{receiptTextsSaving ? 'Turning on…' : 'Turn on receipt texts'}</button>}
                   </div>
@@ -8663,7 +8450,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
               {paymentSmsOff && (
                 <div style={{ flex: '1 0 100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap', fontSize: 14, color: muted }}>
                   Text receipts are off.
-                  <button type="button" data-glass-accent="" onClick={() => { setPaymentSmsOff(false); setPaymentSmsReenabled(true); }} style={{ ...secondaryButton, minHeight: 44, position: 'relative', flexShrink: 0 }}>
+                  <button type="button" onClick={() => { setPaymentSmsOff(false); setPaymentSmsReenabled(true); }} style={{ ...secondaryButton, minHeight: 44, position: 'relative', flexShrink: 0 }}>
                     Turn on
                   </button>
                 </div>
@@ -8689,29 +8476,20 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         {/* The category dropdowns save on change; the button stays for the
             older server's scalar controls and for a stored billing email. */}
         {(!billingChannelsAvailable || String(savedBillingEmail).trim() || billingPrefsStatus === 'saved') && (
-        <button type="submit" disabled={billingPrefsSaving} data-glass-accent="" data-glass-size="primary" style={{
-          ...primaryButton,
+        <button type="submit" disabled={billingPrefsSaving} style={{
+          ...secondaryButton,
           opacity: billingPrefsSaving ? 0.6 : 1,
           width: '100%',
           cursor: billingPrefsSaving ? 'wait' : 'pointer',
         }}>
-          {billingPrefsSaving ? 'Saving...' : billingPrefsStatus === 'saved' ? 'Saved' : billingChannelsAvailable ? 'Save billing email' : 'Save billing preferences'}
+          {billingPrefsSaving ? 'Saving...' : billingPrefsStatus === 'saved' ? 'Saved' : 'Save'}
         </button>
         )}
         </>}
       </form>
       )}
 
-      {offerCard(billingOffers)}
-      {!cancelledAccount && onSwitchTab && (
-        <section data-glass="card" data-section="billing-refer" style={{ ...card, padding: 20, marginTop: 16, textAlign: 'center' }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700, color: B.glassNavy, margin: '0 0 6px' }}>Know someone who could use Waves?</h2>
-          <p style={{ fontSize: 14, color: muted, margin: '0 0 12px' }}>Share your referral link from the Refer tab.</p>
-          <button type="button" data-glass-accent="" onClick={() => onSwitchTab('refer')} style={primaryButton}>
-            Refer a friend
-          </button>
-        </section>
-      )}
+      {offerCard}
     </div>
   );
 }
