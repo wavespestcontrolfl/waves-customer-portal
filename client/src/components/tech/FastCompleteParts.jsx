@@ -549,7 +549,8 @@ function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick 
 
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
-export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null }) {
+// `oneUnit`: the product's one unit is named, with no other to pick.
+export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false }) {
   return (
     <div>
       <label htmlFor={id} className="tech-product-editor-label">How much?</label>
@@ -566,11 +567,11 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
           value={row.totalAmount ?? ''}
           onChange={(e) => onChange({ totalAmount: e.target.value })}
         />
-        <div role="group" aria-label="Unit" className="tech-product-units">
+        {oneUnit ? <span className="tech-visit-amount-label">{UNIT_CHOICES[row.dimension].find((choice) => choice.value === row.amountUnit)?.label}</span> : <div role="group" aria-label="Unit" className="tech-product-units">
           {UNIT_CHOICES[row.dimension].map((choice) => (
             <Chip disabled={locked} key={choice.value} className="tech-product-unit" label={choice.label} pressed={row.amountUnit === choice.value} onClick={() => onChange({ amountUnit: choice.value })} />
           ))}
-        </div>
+        </div>}
       </div>
       {quickAmounts && <QuickAmountChips unit={row.amountUnit} blocks={row.dimension === 'block'} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
       <SuggestedDoseChip

@@ -1063,6 +1063,18 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-line-editor { display: grid; gap: 4px; justify-items: start; padding: 0 0 6px; }
 .tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
 .tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-fg); }
+/* The gallons this home's size comes to, before a tap says they were sprayed. */
+.tech-slide-row > .ui-action.tech-visit-action.tech-gallons-planned { border: 2px dashed var(--tech-focus); }
+/* A pest product's rate and gallons, always open under it (PestProductLines.jsx). */
+.tech-pest-lines { gap: 16px; }
+.tech-pest-lines .tech-product-line, .tech-pest-lines .tech-product-line-editor { grid-template-columns: minmax(0, 1fr); }
+.tech-pest-lines .tech-product-line-editor { justify-items: stretch; padding: 0; }
+.tech-pest-lines .tech-product-line-editor > p { margin: 0; }
+.tech-home-feet { margin-top: 12px; }
+/* The end of the next button shows, so the row reads as one that slides. */
+.tech-pest-lines .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { min-width: 58px; }
+.tech-pest-lines .ui-action.tech-visit-product--off { text-decoration: none; }
+.tech-pest-lines .tech-visit-product--off .tech-visit-product-name { text-decoration: line-through; }
 /* A suggested product is waiting for a tap, not crossed off. */
 .tech-product-lines--suggested .ui-action.tech-visit-product--off { text-decoration: none; opacity: 1; }
 .tech-product-lines--suggested .tech-visit-product--off .tech-visit-product-amount { color: var(--tech-muted); font-weight: 400; }

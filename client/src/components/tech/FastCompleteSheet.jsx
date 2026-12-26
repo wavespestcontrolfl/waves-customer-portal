@@ -112,6 +112,8 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
+import PestProductLines, { HomeFeetField, showsHomeFeet } from './PestProductLines';
+import { blankRows, inOneUnit, insideSprayRows } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -575,13 +577,15 @@ const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspect
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
 function initialSheetRows({
-  houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
+  houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null, serviceId = null,
 }) {
   if (houseMix && !isReservicePestCard(cardDefaults)) {
     const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
-      .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
-    return applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints });
+      .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
+    const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
+    if (blankStart) return [...inside, ...blankRows(baseRows, dosageHints?.pestBand)];
+    return [...applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints }), ...inside];
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const rowLane = typedType ? typedProductLane(typedType) : laneKey;
@@ -600,6 +604,7 @@ function initialSheetRows({
       ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
+  if (blankStart) return blankRows(seededRows);
   return propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(seededRows, {
       programKey: cardDefaults?.programKey || null,
@@ -653,11 +658,13 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const visit = data?.service || {};
   const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
+  // A re-service is spot work: its products wait for the gallons, whatever the home's size (owner 2026-12-26).
+  const blankStart = houseMix && (isReserviceVisit(visit) || isReservicePestCard(cardDefaults));
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
   const autofill = autofillContextFrom(data);
   const initialRows = isNoChemicalTypedVisit(typedType)
     ? []
-    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, serviceId: visit.id, ...autofill });
+    : initialSheetRows({ houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, serviceId: visit.id, ...autofill });
   return {
     loading: false,
     loadError: '',
@@ -677,6 +684,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
     houseMix,
+    blankStart,
     cardDefaults,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
@@ -962,7 +970,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
-    return withOutsideSpray(own, ctx, rowMethod(own, visitMethod));
+    return withOutsideSpray(ctx.houseMix ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
@@ -2988,7 +2996,15 @@ function ProductsSection({
         )}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
+      {showsHomeFeet(dosageCtx) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />}
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
+      {!classic && dosageCtx?.houseMix && (
+        <PestProductLines
+          rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
+          doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
+          how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}
+        />
+      )}
       {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
@@ -2999,7 +3015,7 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : (
+      </div> : !dosageCtx?.houseMix && (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}
