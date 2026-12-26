@@ -649,6 +649,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     select: [
       'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
       'scheduled_services.property_id', 'scheduled_services.visit_id', 'scheduled_services.route_order',
+      'scheduled_services.source_estimate_id', 'scheduled_services.recurring_parent_id', 'scheduled_services.scheduled_date',
       'scheduled_services.created_at', 'scheduled_services.status', 'scheduled_services.service_type',
       'scheduled_services.is_recurring', 'scheduled_services.is_callback', 'scheduled_services.followup_included', 'scheduled_services.notes',
       'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.time_window',
@@ -661,7 +662,9 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       ...guardedCoordSelects(conn),
     ],
   }).where(bookedVisitOrLiveHold);
-  await require('../property-sizing-sync').attachPropertySizing(conn, [...(stops || []), candidateStop].filter(Boolean));
+  // The visit being tried is sized for the day and technician it is tried on.
+  const candidate = candidateStop && { ...candidateStop, scheduled_date: dateStr, technician_id: techId };
+  await require('../property-sizing-sync').attachPropertySizing(conn, [...(stops || []), candidate].filter(Boolean));
 
   const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await loadTechDayMeta(
     conn,
@@ -677,6 +680,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
   ));
   return {
     stops: annotatedStops,
+    candidate,
     origin: homeFromMap(techHomes, techId),
     departureMin,
     blockedIntervals,
@@ -750,7 +754,7 @@ async function verifyTechDaySharedHours(conn, opts) {
     const excluded = new Set((cfg.excludeServiceIds || []).map(String));
     if (cfg.replaceServiceId != null) excluded.add(String(cfg.replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    if (cfg.candidateStop) combined.push(attachRampIfMissing(cfg.candidateStop, day.rampExtraMinutes));
+    if (day.candidate) combined.push(attachRampIfMissing(day.candidate, day.rampExtraMinutes));
     const policy = cfg.enforceReturnBySix === true ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
@@ -850,7 +854,7 @@ async function verifyTechDayCoVisitSameHour(conn, {
     const liveStops = day.stops.filter((s) => !excluded.has(String(s.id)));
     const byId = new Map(liveStops.map((s) => [String(s.id), s]));
     const normalizedCand = attachRampIfMissing({
-      ...candidateStop,
+      ...day.candidate,
       visit_id: candidateStop.visit_id ?? null,
       service_address_line1: candidateStop.service_address_line1 ?? null,
     }, day.rampExtraMinutes);
@@ -936,7 +940,7 @@ async function verifyNonOverlappingReturnCutoff(conn, {
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (serviceId != null) excluded.add(String(serviceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
+    combined.push(attachRampIfMissing(day.candidate, day.rampExtraMinutes));
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,

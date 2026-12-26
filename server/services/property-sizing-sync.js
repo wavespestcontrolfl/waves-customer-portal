@@ -110,7 +110,7 @@ function measuredPerimeters(inputs, profiles) {
 function quotedBaitStations(data) {
   const [result, engineResult] = [data.result, data.engineResult].map(parseJsonObject);
   const lines = [result.lineItems, engineResult.lineItems, result.recurring?.services].filter(Array.isArray).flat();
-  return lines.find((line) => Number(line?.stations) > 0 && (line.service === 'rodent_bait' || isRodentBait(line.name || '')))?.stations;
+  return lines.find((line) => Number(line?.stations) > 0 && (line.service === 'rodent_bait' || isRodentBait(line.name || '')))?.stations ?? result.results?.rodBait?.stations;
 }
 
 function setBoundedField(out, key, candidates) {
@@ -589,6 +589,8 @@ async function attachHoldEstimateSizing(conn, fallbackRows, customerById, rowMet
 const isRodentBait = (name) => /rodent.*bait/i.test(name) && !/commercial/i.test(name);
 const isLawn = (name) => /lawn|turf/i.test(name);
 const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name) && !isOneTimeLawnName(name);
+// A visit still being tried has a stand-in id ('__candidate__') the database cannot compare.
+const isBooked = (id) => /^[0-9a-f-]{36}$/i.test(id || '');
 const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
 
 // The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has.
@@ -613,7 +615,7 @@ async function attachGroundSizes(conn, rows, rowMeta) {
 async function attachLawnPatterns(conn, rows) {
   const lawns = rows.filter((row) => row.id && isLawn(row.service_type || '') && row.property_sizing?.turfSqFt);
   if (!lawns.length) return;
-  const stored = await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', lawns.map((row) => row.id)).select('id', 'recurring_pattern', 'scheduled_date'));
+  const stored = await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', lawns.map((row) => row.id).filter(isBooked)).select('id', 'recurring_pattern', 'scheduled_date'));
   const byId = new Map(stored.map((visit) => [String(visit.id), visit]));
   for (const row of lawns) {
     const { recurring_pattern: lawnPattern, scheduled_date: lawnDate } = byId.get(String(row.id)) || {};
@@ -640,7 +642,7 @@ async function attachBaitFacts(conn, rows, rowMeta) {
   const customerIds = [...new Set(bait.map((row) => row.customer_id))];
   const [stations, booked] = await savepointRead(conn, async (c) => {
     const visits = () => c('scheduled_services').leftJoin('customers', 'scheduled_services.customer_id', 'customers.id').select(...VISIT_PLACE, ...CUSTOMER_PLACE);
-    const own = await visits().whereIn('scheduled_services.id', bait.map((row) => row.id).filter(Boolean));
+    const own = await visits().whereIn('scheduled_services.id', bait.map((row) => row.id).filter(isBooked));
     const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
     return [
       await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),

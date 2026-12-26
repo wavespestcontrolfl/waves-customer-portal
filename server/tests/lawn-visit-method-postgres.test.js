@@ -139,6 +139,19 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'monthly' });
   });
 
+  test('a shared-hour check sizes the day and the visit being tried, on the day it is tried', async () => {
+    const { loadTechDayForSharedCheck } = require('../services/scheduling/shared-arrival-windows');
+    const { visit } = await home({ property: { property_sqft: 5000 } });
+    const techId = randomUUID();
+    await trx('technicians').insert({ id: techId, name: 'Synthetic One' });
+    const lawn = { ...visit('Monthly Lawn Care Service'), technician_id: techId, window_start: '09:00', window_end: '11:00' };
+    await trx('scheduled_services').insert(lawn);
+    const { id: _id, ...tried } = { ...lawn, scheduled_date: '2040-06-12' };
+    const day = await loadTechDayForSharedCheck(trx, { dateStr: DATE, techId, candidateStop: { ...tried, id: '__candidate__' } });
+    expect(day.stops.map((stop) => stop.property_sizing)).toEqual([expect.objectContaining({ turfSqFt: 5000, lawnDate: DATE })]);
+    expect(day.candidate).toMatchObject({ scheduled_date: DATE, property_sizing: { turfSqFt: 5000, lawnDate: DATE } });
+  });
+
   test('two units at one street address are two stops', async () => {
     const { visit } = await home();
     const unit = (service_type, line2) => ({ ...visit(service_type), property_id: null, service_address_line1: HOME.address_line1, service_address_line2: line2,

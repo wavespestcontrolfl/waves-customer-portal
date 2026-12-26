@@ -154,10 +154,11 @@ function foldVisitUnit(target, stored, siblings) {
     && String(row.window_start || '').slice(0, 5) === String(stored.window_start || '').slice(0, 5)
     && !underWay(row));
   if (!clean) return null;
-  // Moved to another day, a bait check has the visits moving with it beside it, not the ones it was booked with.
+  // Moved to another day or technician, a bait check has the visits moving with it beside it, not the ones it was booked with.
   const { baitVisitBeside } = require('../property-sizing-sync');
   const day = dateOnly(target.scheduled_date);
-  const moved = (row) => (day === dateOnly(stored.scheduled_date) ? row : baitVisitBeside({ ...row, scheduled_date: target.scheduled_date }, day, [target, ...siblings]));
+  const stays = day === dateOnly(stored.scheduled_date) && (target.technician_id || null) === (stored.technician_id || null);
+  const moved = (row) => (stays ? row : baitVisitBeside({ ...row, scheduled_date: target.scheduled_date }, day, [target, ...siblings]));
   // The tapped member keeps its own row untouched: its work is resolved per
   // candidate window by buildPlacementTarget, exactly as for a visit alone
   // (so the offered hours and the picked-hour verdict agree, and a pending
