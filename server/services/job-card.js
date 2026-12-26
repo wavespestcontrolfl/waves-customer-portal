@@ -1302,14 +1302,6 @@ function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allo
   return row.system_type !== 'tank';
 }
 
-const MIST_BLOWER_WORKING_FILL_GAL = 3;
-
-function rigWorkingVolumeGal(row) {
-  const cap = Number(row?.tank_capacity_gal);
-  if (!Number.isFinite(cap) || cap <= 0) return cap;
-  return row.system_type === 'mist_blower' && cap > MIST_BLOWER_WORKING_FILL_GAL ? MIST_BLOWER_WORKING_FILL_GAL : cap;
-}
-
 // The Tank section's rig list — every active rig with a tank capacity on
 // file, tanks before backpacks, scoped by service line when provided so
 // pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
@@ -1318,7 +1310,7 @@ function rigOptions(systems, { serviceLine = null, assignedSystemId = null, allo
   return systems
     .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId, { allowCrossLineTanks }))
     .sort((a, b) => (a.system_type === 'tank' ? 0 : 1) - (b.system_type === 'tank' ? 0 : 1))
-    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: rigWorkingVolumeGal(row) }));
+    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: Number(row.tank_capacity_gal) }));
 }
 
 function scopeCalibrationsForServiceLine(rows, serviceLine) {
@@ -1377,7 +1369,7 @@ function tankFromCalibrations(rows, fallbackCarrierGalPer1000 = null) {
     source: rigCarrier > 0 ? 'rig' : (carrier > 0 ? 'protocol_default' : null),
     reason: carrier > 0 ? null : 'No carrier rate on file',
     carrierGalPer1000: carrier > 0 ? carrier : null,
-    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? rigWorkingVolumeGal(cal) : null,
+    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? Number(cal.tank_capacity_gal) : null,
     expiresAt: rigCarrier > 0 ? (cal?.expires_at || null) : null,
     systemName: rigCarrier > 0 ? (cal?.system_name || null) : null,
   };
@@ -2112,10 +2104,10 @@ function describeLine(raw) {
 }
 
 // A pest or mosquito visit plans no amount, so its least use is one full tank at the card's own per-gallon mix (the smallest,
-// when rows differ), in the stock unit: the 4-gallon backpack, or the 1-gallon sprayer for a product no row mixes in the
-// backpack (Antapex and Gentrol, owner 2026-12-26). Null for an unticked line, one with a planned amount, one no row mixes in
-// either, or a unit that does not convert: only the low and out marks speak then.
-const NEED_TANKS = ['flowzone_4_gal', 'bg_1_gal'].map((id) => ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === id));
+// when rows differ), in the stock unit: the 4-gallon backpack, else the mist blower (mosquito), else the 1-gallon
+// sprayer (Antapex and Gentrol; owner 2026-12-26). Null for an unticked line, one with a planned amount, one no row mixes in
+// any, or a unit that does not convert: only the low and out marks speak then.
+const NEED_TANKS = ['flowzone_4_gal', 'mist_blower_3_7_gal', 'bg_1_gal'].map((id) => ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === id));
 const rowMixesIn = (row, tank) => Boolean(row.sprayers?.some((key) => normalizeSprayerKey(key) === tank.id));
 function fullTankNeed(line, entries) {
   if (line.selected === false || line.planMix?.amount > 0) return null;
@@ -3004,7 +2996,7 @@ const MAX_VOL_QUAL_RE = /^(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?)(?:
 const MIN_VOL_QUAL_RE = /^(?:at\s+least|min(?:imum)?)(?:\s+of)?$/i;
 const APPROX_VOL_QUAL_RE = /^(?:about|approx(?:\.|imately)?|around|~)$/i;
 const roundDbPrecision = (v) => Math.round(Number(v) * 1000) / 1000;
-const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_gal', rig: 'rig_100_gal' };
+const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_7_gal', rig: 'rig_100_gal' };
 const normalizeSprayerKey = (key) => SPRAYER_KEY_ALIASES[key] || key;
 
 function planProtocolDefaultCarrier(plan) {
@@ -3318,7 +3310,7 @@ function attachFieldGuideWarnings(procedures, { blocks, catalog, products, spray
 
 const RIG_SPRAYER_MATCHERS = [
   { key: 'rig_100_gal', type: 'tank', minCap: 50, re: /\brig\b|truck|skid|100\s*gal|110\s*gal/ },
-  { key: 'mist_blower_3_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
+  { key: 'mist_blower_3_7_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
   { key: 'bg_1_gal', maxCap: 2, re: /b\s*&?\s*g|hand\s*pump|\b1\s*gal/ },
   { key: 'flowzone_4_gal', type: 'backpack', minCap: 3, re: /flowzone|backpack|\b4\s*gal/ },
 ];

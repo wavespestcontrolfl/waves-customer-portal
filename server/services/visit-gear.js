@@ -86,7 +86,7 @@ const VISIT_GEAR = {
 };
 const MACHINE_JOBS = [[/dethatch/i, 'dethatcher'], [/top[\s_-]*dress/i, 'top_dresser']];
 
-const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_gal: 'mist_blower' };
+const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_7_gal: 'mist_blower' };
 // Charged the night before: the backpack's own, and the ones the lawn blower runs on.
 function batteriesFor(keys, isLawn) {
   return [keys.has('backpack_sprayer') && 'flowzone_battery', isLawn && keys.size > 0 && 'milwaukee_batteries'].filter(Boolean);
