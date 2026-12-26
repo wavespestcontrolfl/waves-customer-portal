@@ -120,6 +120,8 @@ describe('the onboarding email itself', () => {
     const call = EmailTemplates.sendTemplate.mock.calls[0][0];
     expect(call.templateKey).toBe('estimate.accepted_signup');
     expect(call.categories).toEqual(['estimate_accepted_onboarding']);
+    // An opt-out of service emails still stops it; only the plan record is required mail.
+    expect(call.suppressionGroupKey).toBe('service_operational');
     expect(Object.keys(call.payload).sort()).toEqual(['acceptance_note', 'appointment_line', 'company_phone', 'customer_portal_url', 'first_name', 'service_type']);
     expect(Membership.buildMembershipStartedSection).not.toHaveBeenCalled();
   });
@@ -308,6 +310,7 @@ describe('the onboarding email itself', () => {
         const call = EmailTemplates.sendTemplate.mock.calls[0][0];
         expect(call.templateKey).toBe('estimate.accepted_additional_property');
         expect(call.categories).toEqual(['estimate_accepted_onboarding', 'signup_short']);
+        expect(call.suppressionGroupKey).toBeUndefined();
         expect(call.payload).toMatchObject({ property_street: '12 Palm Ave', property_address: '12 Palm Ave, Bradenton, FL 34205' });
         expect(call.idempotencyKey).toBe('estimate.accepted_onboarding:est-1:acc:acc-2');
       });

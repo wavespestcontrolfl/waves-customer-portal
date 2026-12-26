@@ -397,6 +397,8 @@ async function sendOnboardingTemplateCore(ctx, variant) {
     idempotencyKey: ctx.idempotencyKey || ctx.ownKey,
     triggerEventId: ctx.ownKey,
     categories: v ? ['estimate_accepted_onboarding', v.category] : ['estimate_accepted_onboarding'],
+    // Without a plan section this is not a required record, so an opt-out of service emails still holds.
+    suppressionGroupKey: v ? undefined : 'service_operational',
     suppressProviderErrorLog: true,
     ...(ctx.recipient.handoffCheck ? {
       onQueued: async () => {

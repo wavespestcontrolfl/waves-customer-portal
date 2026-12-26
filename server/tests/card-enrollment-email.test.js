@@ -99,6 +99,14 @@ describe('autopay enrollment confirmation (gate on)', () => {
     expect(call.idempotencyKey).toBe('autopay.enrollment_confirmation:cust-1:pm-1:v9_2026-07-12');
   });
 
+  test('a copy the card save is sending right now counts as sent, so no second email follows; any other failure does not', async () => {
+    mockSendTemplate.mockRejectedValueOnce(Object.assign(new Error('in progress'), { code: 'EMAIL_SEND_IN_PROGRESS' }));
+    expect(await sendAutopayEnrollmentConfirmation({ customerId: 'cust-1', paymentMethodRowId: 'pm-1' }))
+      .toMatchObject({ sent: true, message: { recipient_email_snapshot: 'taylor@example.com' } });
+    mockSendTemplate.mockRejectedValueOnce(new Error('provider down'));
+    expect(await sendAutopayEnrollmentConfirmation({ customerId: 'cust-1', paymentMethodRowId: 'pm-1' })).toBeNull();
+  });
+
   test('race duplicates collapse: two same-version consent rows produce the same key (Codex r3)', async () => {
     state.tables.payment_method_consents = [
       { ...CONSENT_V9, id: 'consent-webhook', created_at: '2026-07-13T01:00:05Z' },

@@ -41,6 +41,20 @@ test('the review thank-you is one short email that names the town', () => {
     await trx('automation_templates').whereIn('key', TOWN_SEQUENCES).update({ enabled: false });
     await migration.up(trx);
     expect(await enabled([REVIEW_KEY])).toEqual([false]);
+    await trx('email_templates').where({ template_key: 'estimate.extension_notice' }).update({ updated_at: new Date() });
+    await migration.down(trx);
+    expect([await enabled(TOWN_SEQUENCES), await statuses(['estimate.extension_notice'])]).toEqual([[false], ['archived']]);
+  });
+
+  test('a subject or preview line the office changed is kept, and so is its own plain text', async () => {
+    await migration.down(trx);
+    const [card, link] = ['autopay.enrollment_confirmation', 'autopay.setup_invitation'];
+    await trx('email_template_versions').where({ id: await activeId(card) }).update({ subject: 'Our subject', preview_text: 'Our preview' });
+    const linkId = await activeId(link);
+    await trx('email_template_versions').where({ id: linkId }).update({ text_body: 'Our own plain text' });
+    await migration.up(trx);
+    expect(await trx('email_template_versions').where({ id: await activeId(card) }).first()).toMatchObject({ subject: 'Our subject', preview_text: 'Our preview' });
+    expect(await activeId(link)).toBe(linkId);
   });
 
   test('an email the office edited keeps its text and still accepts what the senders pass', async () => {

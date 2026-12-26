@@ -13,11 +13,14 @@
  * A layout replaces a template only while its live version is still the wording this repo published; an email the office
  * edited keeps its text and is logged. Retired rows are archived or switched off, never deleted. A town sequence with a
  * send still waiting stays on.
- * down() puts back each version this replaced, unless someone has published over it since, and the retired rows.
+ * Every subject and preview line stays.
+ * down() puts back each version this replaced, unless someone has published over it since, and the rows this retired.
  */
 const { fingerprint } = require('./20261226030000_customer_email_plain_layouts')._copy;
 
 const MARKER = 'migration:20261226080000';
+// Marks the rows this switched off, so down() brings back those and no others.
+const SWITCHED_OFF_AT = new Date('2026-12-26T08:00:00.080Z');
 
 const p = (content) => ({ type: 'paragraph', content });
 const note = (content) => ({ type: 'small_note', content });
@@ -41,8 +44,6 @@ const ON_SAMPLE = { autopay_enabled_date: 'July 22, 2026', authorization_heading
 const LAYOUTS = {
   'autopay.setup_invitation': {
     replaces: '4b82abe0cf7e',
-    subject: 'Set up Auto Pay for your Waves service',
-    preview: 'Your secure link. Nothing is charged today.',
     blocks: [
       p('Hi {{first_name}}, here is your secure link to set up Auto Pay. Nothing is charged today.'),
       table(['Service', '{{service_type}}'], ['Visit', '{{visit_date}}'], ['Link expires', '{{expires_on}}']),
@@ -58,8 +59,6 @@ const LAYOUTS = {
   },
   'autopay.enrollment_confirmation': {
     replaces: 'bcdf4e2a993e',
-    subject: 'Auto Pay is on for your Waves account',
-    preview: 'Your payment method and how you are charged.',
     blocks: autopayOn('card', p('{{charge_timing_line}}')),
     required: ['first_name', 'charge_timing_line'],
     optional: ['card_line', ...ON_OPTIONAL],
@@ -67,8 +66,6 @@ const LAYOUTS = {
   },
   'autopay.enrollment_confirmation_ach': {
     replaces: '9a15ebcccaac',
-    subject: 'Auto Pay is on for your Waves account',
-    preview: 'Your bank account and how it is debited.',
     blocks: autopayOn('bank account', p('{{debit_timing_line}}'), p('Bank payments have no card surcharge. A bank debit can take a few business days to clear after it starts.')),
     required: ['first_name', 'debit_timing_line'],
     optional: ['bank_line', ...ON_OPTIONAL],
@@ -128,7 +125,7 @@ async function layOut(knex, key, layout) {
     .update(variables(layout.required, layout.optional, [...new Set([...parse(template.allowed_variables), ...layout.required, ...layout.optional])]));
   await knex('email_template_fixtures').where({ template_id: template.id, is_default: true })
     .update({ payload: knex.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify(layout.sample)]) });
-  if (fingerprint(parse(prior.blocks)) !== layout.replaces) {
+  if (prior.text_body || fingerprint(parse(prior.blocks)) !== layout.replaces) {
     console.warn(`[${MARKER}] ${key} was edited; its text was left alone`);
     return;
   }
@@ -137,8 +134,8 @@ async function layOut(knex, key, layout) {
     template_id: template.id,
     version_number: Number(max) + 1,
     status: 'active',
-    subject: layout.subject,
-    preview_text: layout.preview,
+    subject: prior.subject,
+    preview_text: prior.preview_text,
     blocks: JSON.stringify(layout.blocks),
     text_body: null,
     validation_snapshot: JSON.stringify({
@@ -163,13 +160,13 @@ async function combineReviewThankYou(knex) {
   await knex('automation_steps').insert(REVIEW_STEP).onConflict(['template_key', 'step_order']).ignore();
   await knex('automation_templates').whereIn('key', TOWN_SEQUENCES)
     .whereNotExists(knex('automation_enrollments').select(1).where('status', 'active').whereRaw('automation_enrollments.template_key = automation_templates.key'))
-    .update({ enabled: false, updated_at: new Date() });
+    .where({ enabled: true }).update({ enabled: false, updated_at: SWITCHED_OFF_AT });
 }
 
 exports.up = async function up(knex) {
   if (await knex.schema.hasTable('email_template_versions')) {
     for (const [key, layout] of Object.entries(LAYOUTS)) await layOut(knex, key, layout);
-    await knex('email_templates').whereIn('template_key', RETIRED_EMAILS).where({ status: 'active' }).update({ status: 'archived', updated_at: new Date() });
+    await knex('email_templates').whereIn('template_key', RETIRED_EMAILS).where({ status: 'active' }).update({ status: 'archived', updated_at: SWITCHED_OFF_AT });
     await knex('email_templates').where({ template_key: 'estimate.accepted_signup' }).update({ description: ACCEPTED_DESCRIPTION });
   }
   if (await knex.schema.hasTable('automation_steps')) await combineReviewThankYou(knex);
@@ -182,8 +179,8 @@ exports.down = async function down(knex) {
     if (snapshot?.source !== MARKER) continue;
     await activate(knex, live.template, snapshot.prior_version_id, live.version.id, variables(...snapshot.prior_variables));
   }
-  await knex('email_templates').whereIn('template_key', RETIRED_EMAILS).where({ status: 'archived' }).update({ status: 'active', updated_at: new Date() });
-  await knex('automation_templates').whereIn('key', TOWN_SEQUENCES).update({ enabled: true, updated_at: new Date() });
+  await knex('email_templates').whereIn('template_key', RETIRED_EMAILS).where({ status: 'archived', updated_at: SWITCHED_OFF_AT }).update({ status: 'active', updated_at: new Date() });
+  await knex('automation_templates').whereIn('key', TOWN_SEQUENCES).where({ enabled: false, updated_at: SWITCHED_OFF_AT }).update({ enabled: true, updated_at: new Date() });
   await knex('automation_templates').where({ key: REVIEW_KEY }).update({ enabled: false, updated_at: new Date() });
 };
 

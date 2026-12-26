@@ -241,6 +241,10 @@ async function sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowI
       triggerEventId: `${templateKey}:${customerId}:${paymentMethodRowId}:${consentRow.consent_text_version}`,
       categories: ['autopay_enrollment_confirmation'],
       suppressProviderErrorLog: true,
+    }).catch((err) => {
+      // The card save is sending this same copy right now: it counts as sent.
+      if (err.code !== 'EMAIL_SEND_IN_PROGRESS') throw err;
+      return { sent: true, deduped: true, message: { recipient_email_snapshot: email } };
     });
     logger.info(`[card-enrollment-email] autopay confirmation sent for customer ${customerId} (${isBank ? 'bank' : 'card'})`);
     return result;

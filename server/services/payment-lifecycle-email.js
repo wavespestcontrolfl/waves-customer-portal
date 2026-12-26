@@ -231,6 +231,10 @@ function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOw
   };
 }
 
+function billingRecipient(customer, prefs) {
+  return getInvoiceEmailRecipients(customer, prefs === PREFS_UNAVAILABLE ? {} : (prefs || {})).find((entry) => isEmailLike(entry.email));
+}
+
 async function sendLifecycleTemplate({
   customerId,
   templateKey,
@@ -292,8 +296,7 @@ async function sendLifecycleTemplate({
     }
   }
 
-  const [recipient] = getInvoiceEmailRecipients(customer, prefs === PREFS_UNAVAILABLE ? {} : (prefs || {}))
-    .filter((entry) => isEmailLike(entry.email));
+  const recipient = billingRecipient(customer, prefs);
   if (!recipient?.email) {
     await logPaymentLifecycleEmailAttempt({
       customerId: customer.id,
@@ -497,9 +500,14 @@ async function sendAutopayEnabled({ customerId, paymentMethodId, enabledDate = n
   // of it, once per agreement. Everyone else gets it without that section, and so
   // does a customer turning Auto Pay on again more than a day after their copy.
   const { sendAutopayEnrollmentConfirmation, autopayTimingPayload } = require('./card-enrollment-email');
-  const copy = await sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowId: paymentMethodId }) || { sent: false };
-  const sentAt = copy.deduped ? copy.message?.sent_at : Date.now();
-  if (copy.sent && Date.now() - new Date(sentAt) < 24 * 60 * 60 * 1000) return { ok: true, messageId: copy.message?.provider_message_id || null };
+  const copy = await sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowId: paymentMethodId });
+  if (copy?.sent) {
+    // The copy goes to the account's address; a separate billing contact still gets the notice.
+    const { sent_at: sentAt, recipient_email_snapshot: sentTo, provider_message_id: messageId } = copy.message;
+    const billing = billingRecipient(await loadCustomer(customerId) || {}, await loadPrefs(customerId));
+    const isRecent = Date.now() - new Date(sentAt || Date.now()) < 24 * 60 * 60 * 1000;
+    if (isRecent && cleanEmail(billing?.email) === cleanEmail(sentTo)) return { ok: true, messageId };
+  }
   const method = await loadPaymentMethod(paymentMethodId);
   const payload = {
     autopay_enabled_date: displayDate(enabledDate),
