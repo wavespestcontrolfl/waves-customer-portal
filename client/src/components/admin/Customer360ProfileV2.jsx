@@ -4926,18 +4926,9 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
       </DialogBody>
       {!done && (
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={running}>
-            Cancel
-          </Button>
-          <Button
-            onClick={confirm}
-            disabled={running || !amountValid}
-          >
-            {running
-              ? "Refunding…"
-              : amountValid
-                ? `Refund ${fmtCurrency(enteredCents / 100)}`
-                : "Refund"}
+          <Button variant="ghost" onClick={onClose} disabled={running}>Cancel</Button>
+          <Button onClick={confirm} disabled={running || !amountValid}>
+            {running ? "Refunding…" : amountValid ? `Refund ${fmtCurrency(enteredCents / 100)}` : "Refund"}
           </Button>
         </DialogFooter>
       )}
