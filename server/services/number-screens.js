@@ -176,8 +176,9 @@ async function adLeads(now) {
 // The main site's full weeks, at most four, counted back from the last day Google sent.
 async function searchClicks() {
   const weeks = (await require('./seo/weekly-clicks').weeklyClicks()).slice(-4);
+  if (!weeks.length) throw Object.assign(new Error('no full week'), { code: 'a day of Google search clicks is missing' });
   const { executeSeoTool } = require('./intelligence-bar/seo-tools');
-  const answer = weeks.length ? await wavesAi('query_gsc_performance', { domain: MAIN_SITE, period_days: weeks.length * 7 }, executeSeoTool) : { total_clicks: 0 };
+  const answer = await wavesAi('query_gsc_performance', { domain: MAIN_SITE, period_days: weeks.length * 7 }, executeSeoTool);
   return { screens: { SEO: sum(weeks, (week) => week.clicks), 'Waves AI': answer.total_clicks } };
 }
 
