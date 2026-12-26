@@ -137,7 +137,7 @@ function ProgramGuideDialog({ serviceId, state, onRetry, onOpenDocuments, onClos
           }}
         >
           <div>
-            <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: B.glassNavy }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>
               {program.badge}
             </div>
             <h2 id={titleId} style={{ margin: '2px 0 0', fontSize: 20, fontWeight: 700, color: B.glassNavy, lineHeight: 1.25 }}>
