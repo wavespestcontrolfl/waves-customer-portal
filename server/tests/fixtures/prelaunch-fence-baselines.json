@@ -447,20 +447,8 @@
     "client/src/pages/tech/PastVisitsSection.jsx": {
       "raw-hex-color": 8
     },
-    "client/src/pages/tech/TechHomePage.jsx": {
-      "browser-popup": 2,
-      "raw-hex-color": 2
-    },
     "client/src/pages/tech/TechRecapCapture.jsx": {
       "raw-hex-color": 10
-    },
-    "client/src/pages/tech/VisitBriefOnSiteSection.jsx": {
-      "browser-popup": 2,
-      "raw-hex-color": 10
-    },
-    "client/src/pages/tech/VisitBriefPanel.jsx": {
-      "browser-popup": 3,
-      "raw-hex-color": 17
     },
     "client/src/pages/tech/VisitTextsSection.jsx": {
       "raw-hex-color": 4

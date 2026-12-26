@@ -53,7 +53,7 @@
 // visit row, so a visit moved or retyped since the schedule loaded is refused
 // (visit_identity_changed) and the tech reopens it.
 //
-// Admin Dispatch opens the sheet (the Today page reaches it through Dispatch's
+// Admin Dispatch opens the sheet (a stop on Schedule reaches it through Dispatch's
 // Complete link). Its saved attempts carry the 'assessment' tag, so the Today
 // page reopens one here, too, to retry or discard it alone (`recoveryOnly`):
 // no fresh form and no Full form there, since its row may hold only the id.

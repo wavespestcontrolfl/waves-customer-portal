@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
-// Dispatch-side "Quick Move Appointment" sheet — the admin equivalent of the
-// tech app's QuickMoveSheet (pages/tech/TechHomePage.jsx). Moves this visit
+// "Quick Move Appointment" sheet. Moves this visit
 // (or the rest of the assigned tech's route) for weather or a schedule delay
 // and texts the customer a self-serve reschedule link, optionally with a
 // dispatcher-typed note appended (≤200 chars, no link shorteners — server

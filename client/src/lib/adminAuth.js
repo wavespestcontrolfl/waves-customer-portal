@@ -4,9 +4,9 @@ import { applyFieldView } from './fieldViewRole';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
-// Staff data saved on the device for offline use (the technician's last
-// route, routeSnapshot.js). It carries customer names, addresses and access
-// notes, so EVERY path that ends a staff session must call
+// The last route the removed Today page saved on the device for offline use. Nothing
+// writes it any more, but a phone may still hold one with customer names, addresses and
+// access notes, so EVERY path that ends a staff session must call
 // clearStaffDeviceData() next to removing the token.
 export const TECH_ROUTE_SNAPSHOT_KEY = 'waves_tech_route_snapshot';
 // Queued offline "On site" arrival taps (offlineOnSite.js), scoped to the

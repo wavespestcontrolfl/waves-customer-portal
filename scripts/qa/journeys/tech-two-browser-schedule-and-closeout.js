@@ -58,41 +58,36 @@ async function completeVisitInBrowser(page, ctx) {
   await page.getByRole('button', { name: /QA Sibling/ }).first().waitFor();
   assert.equal(await page.getByText('QA Unrelated').count(), 0, 'Owner tech customer must not appear on Tech #2 first screen');
 
+  // An old Today link goes to the same stops.
   await page.goto(`${baseUrl}/admin/today`);
+  await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'schedule');
 
-  const stopButton = page.getByRole('button', { name: /QA Sibling/ }).first();
-  await stopButton.waitFor();
+  const stop = page.locator('.phone-visit-info', { hasText: 'QA Sibling' });
+  await stop.waitFor();
   const visibleText = await page.evaluate(() => document.body.innerText);
-  assert.equal(visibleText.includes('QA Unrelated'), false, 'Owner tech customer must not appear on Tech #2 Today screen');
+  assert.equal(visibleText.includes('QA Unrelated'), false, 'Owner tech customer must not appear on Tech #2 Schedule');
   assert.equal(visibleText.includes('Held from calls'), false, 'Admin held-calls banner must stay hidden from techs');
 
-  await stopButton.click();
-  await page.getByRole('button', { name: 'En route', exact: true }).waitFor();
   const enRouteRes = page.waitForResponse((res) => res.url().endsWith(`/api/tech/services/${fixture.techTwoCloseoutAppointmentId}/en-route`) && res.request().method() === 'POST');
-  await page.getByRole('button', { name: 'En route', exact: true }).click();
+  await page.getByRole('button', { name: 'Tech En Route', exact: true }).click();
   assert.equal((await enRouteRes).status(), 200);
 
-  const onSiteBtn = page.getByRole('button', { name: 'On site', exact: true });
-  await onSiteBtn.waitFor();
-  const onSiteRes = page.waitForResponse((res) => res.url().endsWith(`/api/tech/services/${fixture.techTwoCloseoutAppointmentId}/on-site`) && res.request().method() === 'POST');
-  await onSiteBtn.click();
-  assert.equal((await onSiteRes).status(), 200);
+  // The arrival is marked elsewhere (the truck's GPS), and the page shows it without a reload.
+  await stop.getByText('En route', { exact: true }).waitFor();
+  await ctx.json(await page.request.post(`${baseUrl}/api/tech/services/${fixture.techTwoCloseoutAppointmentId}/on-site`, { headers: { Authorization: `Bearer ${ctx.techToken}` } }));
+  await stop.getByText('On site', { exact: true }).waitFor();
 
-  await page.getByRole('button', { name: 'Report', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Service Recap' });
-  await dialog.waitFor();
-  await dialog.getByPlaceholder(/Quick internal note/).fill('QA Tech #2 perimeter pest closeout');
+  await stop.click();
+  const dialog = page.getByRole('dialog', { name: 'Complete service' });
+  await dialog.getByPlaceholder('What did you do on this visit?').fill('QA Tech #2 perimeter pest closeout');
+  await dialog.getByRole('checkbox', { name: 'Send completion SMS to customer' }).uncheck();
 
-  const textCheckbox = dialog.getByRole('checkbox', { name: 'Text this recap to the customer' });
-  if (await textCheckbox.isChecked()) await textCheckbox.uncheck();
-
-  const completeRes = page.waitForResponse((res) => res.url().endsWith(`/api/admin/dispatch/${fixture.techTwoCloseoutAppointmentId}/pest-recap`) && res.request().method() === 'POST');
-  await dialog.getByRole('button', { name: 'Complete Service', exact: true }).click();
+  const completeRes = page.waitForResponse((res) => res.url().endsWith(`/api/admin/dispatch/${fixture.techTwoCloseoutAppointmentId}/complete`) && res.request().method() === 'POST');
+  await dialog.getByRole('button', { name: /^Complete/ }).last().click();
   assert.equal((await completeRes).status(), 200);
-  await dialog.waitFor({ state: 'hidden' });
 
   await waitForFonts(page);
-  await page.screenshot({ path: path.join(artifactDir, 'tech-two-today-mobile.png'), fullPage: false });
+  await page.screenshot({ path: path.join(artifactDir, 'tech-two-schedule-mobile.png'), fullPage: false });
 }
 
 module.exports = {

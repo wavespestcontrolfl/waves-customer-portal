@@ -1,4 +1,4 @@
-// Pure display helpers for the tech Visit Brief (StopRow + VisitBriefPanel).
+// Pure display helpers for the visit's Brief.
 // Money is DISPLAY-ONLY here and never re-derived: the headline number is
 // the day payload's billingLane.prediction (server-computed, already nets
 // prepaid/credit and prefers the attached invoice), and the invoice detail
@@ -112,7 +112,7 @@ export function visitMoneySummary(service) {
   const copy = PREDICTION_COPY[kind];
   // codex round-7 P1: a covered_sibling_invoice prediction whose sibling
   // invoice is still collectible flags collectNeeded too — same amber
-  // "needs action" treatment VisitBriefPanel already gives an `invoice`
+  // "needs action" treatment the brief gives an `invoice`
   // row, so the brief doesn't bury a real balance due in quiet gray text.
   const siblingCollectNeeded = kind === 'covered_sibling_invoice'
     && siblingCoverage?.state === 'collect_on_combined_invoice';

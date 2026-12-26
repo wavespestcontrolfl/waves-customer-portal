@@ -7,7 +7,7 @@
 // request, reads included (a read can be the first step of a send), or a
 // write to the device's own storage (deviceWrites.js).
 // Waves Admin never reloads by itself (a reload with no signal opens the
-// app's offline screen), nor do the field pages (/admin/today must work with
+// app's offline screen), nor do old Today links (/admin/today must work with
 // no signal), at a move to or away from one: field work can still be on its
 // way as a field page closes, such as a time-clock punch waiting for the
 // location. Both, like every staff page, get the Reload bar. No tab reloads

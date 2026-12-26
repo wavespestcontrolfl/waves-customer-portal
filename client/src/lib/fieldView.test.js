@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIELD_VIEW_LANDING_STATE, fieldViewLanding, signInReturnLocation } from './fieldView';
+import { FIELD_VIEW_LANDING_STATE, fieldViewLanding, signInReturnLocation, todayLinkTarget } from './fieldView';
+import { etDateString } from './timezone';
 import { adminNavigationPreferenceKey, forgetFieldView, readFieldViewPreference } from './fieldViewRole';
 import { saveStaffOfflinePass } from './adminAuth';
 import { FIELD_VIEW_ASSETS_ID } from './fieldViewAssets';
@@ -521,5 +522,17 @@ describe('readFieldViewPreference', () => {
     expect(readFieldViewPreference('acct-1', storage)).toBe(true);
     expect(readFieldViewPreference('acct-2', storage)).toBe(false);
     expect(readFieldViewPreference('', storage)).toBe(false);
+  });
+});
+
+describe('todayLinkTarget', () => {
+  const day = `/admin/dispatch?tab=schedule&date=${etDateString()}&appointment=`;
+  it.each([
+    ['no visit', '', '/admin/dispatch?tab=schedule'],
+    ['the visit that was open', '?visit=row%3Av1', `${day}v1`],
+    ['an arrival alert, over the visit that was open', '?visit=row%3Av1&alertVisit=v2', `${day}v2&alert=arrival`],
+    ['a stop with no visit of its own', '?visit=visit%3Ag1', '/admin/dispatch?tab=schedule'],
+  ])('sends an old Today link to Schedule: %s', (_, search, target) => {
+    expect(todayLinkTarget(search)).toBe(target);
   });
 });

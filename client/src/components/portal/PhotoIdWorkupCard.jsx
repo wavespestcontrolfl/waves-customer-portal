@@ -104,7 +104,7 @@ function ObservedSection({ observed }) {
 // scrim has `backdrop-filter`, which establishes a containing block for
 // `position: fixed` descendants — left un-portaled, this sheet would be
 // positioned within, and clipped/scrolled by, that ancestor instead of the
-// viewport (same pattern as ConsultationOutcomeSheet / ServiceRecapModal).
+// viewport (same pattern as ConsultationOutcomeSheet).
 function PossibilitySheet({ possibility, onClose }) {
   useLockBodyScroll(!!possibility);
   const dialogRef = useModalFocus(!!possibility, onClose);
