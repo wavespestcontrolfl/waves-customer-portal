@@ -61,7 +61,7 @@ it('open times, drag-drop confirm: the box lists the open times display-only and
   render(
     <RescheduleConfirmModal
       open customerName="Fixture Customer" fromDate="2035-01-01" fromMinutes={480} toDate={DATE} toMinutes={540}
-      serviceId="svc-1" technicianId="tech-1" toWindow="09:00-10:00" onConfirm={vi.fn()} onCancel={vi.fn()}
+      service={{ id: 'svc-1' }} technicianId="tech-1" toWindow="09:00-10:00" onConfirm={vi.fn()} onCancel={vi.fn()}
     />,
   );
   const box = await screen.findByTestId('open-times-box');
@@ -81,7 +81,7 @@ it('drag-drop confirm with no availability answer: no box, the route warning sta
   render(
     <RescheduleConfirmModal
       open customerName="Fixture Customer" fromDate="2035-01-01" fromMinutes={480} toDate={DATE} toMinutes={540}
-      serviceId="svc-1" technicianId="tech-1" toWindow="09:00-10:00" onConfirm={vi.fn()} onCancel={vi.fn()}
+      service={{ id: 'svc-1' }} technicianId="tech-1" toWindow="09:00-10:00" onConfirm={vi.fn()} onCancel={vi.fn()}
     />,
   );
   expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
@@ -96,7 +96,7 @@ it('open times, drag-drop confirm (pickTimes): a tapped time re-aims the move, a
   render(
     <RescheduleConfirmModal
       open pickTimes customerName="Fixture Customer" fromDate="2035-01-01" fromMinutes={480} toDate={DATE} toMinutes={540}
-      serviceId="svc-1" technicianId="tech-1" toWindow="09:00-10:00" durationMinutes={45} onConfirm={onConfirm} onCancel={vi.fn()}
+      service={{ id: 'svc-1' }} technicianId="tech-1" toWindow="09:00-10:00" durationMinutes={45} onConfirm={onConfirm} onCancel={vi.fn()}
     />,
   );
   await screen.findByTestId('open-times-box');
@@ -104,11 +104,11 @@ it('open times, drag-drop confirm (pickTimes): a tapped time re-aims the move, a
   expect(onePm()).toBeEnabled();
   fireEvent.click(onePm());
   // The summary and the overlap check follow the tapped time, for the visit's length; nothing saved yet.
-  expect(screen.getByText('January 3, 2035 at 1:00 pm')).toBeInTheDocument();
+  expect(screen.getByText('Wed, Jan 3, 1:00 PM')).toBeInTheDocument();
   expect(hooks.conflictsArgs).toMatchObject({ date: '2035-01-03', windowStart: '13:00', windowEnd: '13:45' });
   await waitFor(() => expect(onePm()).toHaveAttribute('aria-pressed', 'true'));
   expect(onConfirm).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Reschedule appointment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
     scope: 'this_only', target: { date: '2035-01-03', window: '13:00-13:45' },
   })));
@@ -121,13 +121,13 @@ it('drag-drop confirm (pickTimes): tapping the visit\'s own time leaves nothing 
   render(
     <RescheduleConfirmModal
       open pickTimes customerName="Fixture Customer" fromDate={DATE} fromMinutes={660} toDate="2035-01-03" toMinutes={540}
-      serviceId="svc-1" technicianId="tech-1" toWindow="09:00-10:00" durationMinutes={60} onConfirm={onConfirm} onCancel={vi.fn()}
+      service={{ id: 'svc-1' }} technicianId="tech-1" toWindow="09:00-10:00" durationMinutes={60} onConfirm={onConfirm} onCancel={vi.fn()}
     />,
   );
   await screen.findByTestId('open-times-box');
   fireEvent.click(screen.getAllByTestId('open-time-row').find((row) => row.textContent.includes('11 AM')));
   expect(screen.getByText('That is the visit’s current time.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Reschedule appointment' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reschedule' })).toBeDisabled();
   expect(onConfirm).not.toHaveBeenCalled();
 });
 
