@@ -81,7 +81,7 @@ describe('the section', () => {
   test('a quiet day still shows, first after the subject', () => {
     const out = email(all());
     expect(out.isQuiet).toBe(true);
-    expect(out.text).toContain('AGENTS:\n- The agents this email watches sent and changed nothing on their own yesterday.\n- Every daily agent ran.');
+    expect(out.text).toContain('AGENTS:\n- No agent sent a bill, quote, reply or promised email, merged customers or fixed records yesterday.\n- Every daily agent ran.');
     expect(out.html).toContain('AGENTS');
   });
 
@@ -97,7 +97,7 @@ describe('the section', () => {
     const out = email(all({ missed: broken('agents_missed'), acted: broken('agents_acted') }));
     expect(out.subject).toContain('CHECK BROKE');
     expect(out.text).toContain('Label agents_missed (57014)');
-    expect(out.text).not.toMatch(/agent ran|changed nothing/);
+    expect(out.text).not.toMatch(/agent ran|No agent sent/);
   });
 
   test('a full day keeps the lines at the limit, warnings first, and names what it left out', () => {
@@ -120,7 +120,7 @@ describe('the section', () => {
 describe('the real ad, yesterday', () => {
   const date = PLAN.start; // Mon Dec 28
   const call = (over) => ({ date, hour: 10, minute: 5, answered: true, won: false, ...over });
-  const line = (spend, calls, status = 'active', day = date, callsIn = true) => realAdLine({ status, date: day, callsIn, ad: { days: [{ date: day, spend }], calls } });
+  const line = (spend, calls, status = 'active', day = date, callsIn = true) => realAdLine({ status, date: day, ad: { callsIn, days: [{ date: day, spend }], calls } });
 
   test('dollars, calls, missed calls and new customers', () => {
     expect(line(121.4, [call({ won: true }), call({ answered: false }), call({ date: '2026-12-27' })]))
@@ -139,6 +139,7 @@ describe('the real ad, yesterday', () => {
   test('an ad that did not start says so; paused after the test weeks it says nothing', () => {
     expect(line(0, [], 'paused')).toBe('Local Services ad, Mon Dec 28: the ad is paused at Google and spent nothing.');
     expect(line(0, [], 'active')).toBe('Local Services ad, Mon Dec 28: $0 spent, 0 paid calls, 0 missed, 0 new customers.');
+    expect(line(null, [], 'paused')).toContain('cost not in from Google yet, 0 paid calls'); // unknown is not nothing
     expect(line(0, [], 'paused', '2027-02-10')).toBeNull();
     expect(line(60, [], 'paused', '2027-02-10')).toContain('$60 spent');
   });

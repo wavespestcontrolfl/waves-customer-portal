@@ -81,10 +81,11 @@ postgres('what agents did, on real tables', () => {
       workflow_id: 'draft_invoice_auto_send', source_system: 'portal-auto-mode', source_run_id: `draft-inv:${bill.id ?? bill}`, lifecycle: 'terminal', result: 'succeeded', disposition: 'applied', created_at: at(0),
     });
     await trx('sms_log').insert({ direction: 'outbound', message_type: 'cold_text_auto_reply', message_body: 'x', status: 'delivered', from_phone: '+12025550199', to_phone: '+12025550177', created_at: at(0) });
+    await trx('sms_log').insert({ direction: 'outbound', message_type: 'cold_text_auto_reply', message_body: 'x', status: 'sending', from_phone: '+12025550199', to_phone: '+12025550188', created_at: at(0) }); // outcome unknown
     await activity('review_auto_replied', { reviewId: await review('Hal R'), googlePosted: true }, 0);
     await audit('lead_email.auto_reply_sent', {}, 0, { resource_type: 'email', resource_id: randomUUID() });
     expect(await lines('agents_acted')).toEqual([
-      'Emailed 1 forgotten draft bill: Gil Synthetic $89.00.', 'Answered 1 text from a new number: number ending 0177.', 'Answered 1 lead email: no name.', 'Answered 1 Google review: Hal R (5 stars).',
+      'Emailed 1 forgotten draft bill: Gil Synthetic.', 'Answered 1 text from a new number: number ending 0177.', 'Answered 1 lead email: no name.', 'Answered 1 Google review: Hal R (5 stars).',
     ]);
   });
 

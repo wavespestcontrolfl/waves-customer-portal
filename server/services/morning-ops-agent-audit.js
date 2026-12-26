@@ -35,6 +35,7 @@ const CHECK_KEYS = ['agents_missed', 'agents_undone', 'real_ad', 'agents_acted']
  */
 const DAILY_AGENTS = [
   { job: 'night-worker', name: 'Night worker (Mac)', at: '02:30', lastDay: '2026-12-28', lastRun: nightWorkerLastRun },
+  // GATE_SHADOW_JUDGE is off because the Mac runs this one: that switch only stops the portal's own copy.
   { job: 'shadow-judge', name: 'Text draft grader (Mac)', at: '03:30' },
   { job: 'data-hygiene-auto-apply', name: 'Record fixer', at: '03:35', on: () => gates.isEnabled('dataHygieneAutoApply') },
   { job: 'auto-dispatch-recurring', name: 'Auto-dispatch', at: '04:10' },
@@ -53,7 +54,6 @@ const DAILY_AGENTS = [
 
 const rowsOf = (res) => res?.rows || [];
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const nameOf = (row, first = 'first_name', last = 'last_name') => fullName({ first_name: row[first], last_name: row[last] }) || 'no name on file';
 
 /** "Ann Lee, Bo Diaz, Cy Fox +2". Each name once; the count is people, not records. */
@@ -117,11 +117,11 @@ async function checkMissed(conn, nowDate) {
 
 async function billsSent(conn, { start, end }) {
   const rows = rowsOf(await conn.raw(`
-    SELECT i.total, c.first_name, c.last_name
+    SELECT c.first_name, c.last_name
     FROM agent_runs r JOIN invoices i ON r.source_run_id = 'draft-inv:' || i.id LEFT JOIN customers c ON c.id = i.customer_id
     WHERE r.workflow_id = 'draft_invoice_auto_send' AND r.result = 'succeeded' AND r.disposition = 'applied' AND r.created_at >= ? AND r.created_at < ?
     ORDER BY r.created_at`, [start, end]));
-  return rows.length && `Emailed ${plural(rows.length, 'forgotten draft bill')}: ${names(rows.map((r) => `${nameOf(r)} ${usd(r.total)}`))}.`;
+  return rows.length && `Emailed ${plural(rows.length, 'forgotten draft bill')}: ${names(rows.map((r) => nameOf(r)))}.`;
 }
 
 // attemptedAt is stamped only by the app's own first send, so a quote a person sent is never here, and the text that follows
@@ -144,10 +144,11 @@ async function reviewsAnswered(conn, { start, end }) {
   return rows.length && `Answered ${plural(rows.length, 'Google review')}: ${names(rows.map((r) => `${r.reviewer_name || 'no name'} (${r.star_rating || '?'} stars)`))}.`;
 }
 
+// 'sending' is a text whose outcome nobody knows yet: not an answer.
 async function textsAnswered(conn, { start, end }) {
   const rows = rowsOf(await conn.raw(`
     SELECT to_phone FROM sms_log
-    WHERE message_type = 'cold_text_auto_reply' AND direction = 'outbound' AND status NOT IN ('failed', 'undelivered', 'canceled')
+    WHERE message_type = 'cold_text_auto_reply' AND direction = 'outbound' AND status IN ('queued', 'sent', 'delivered')
       AND created_at >= ? AND created_at < ? ORDER BY created_at`, [start, end]));
   const who = [];
   for (const { to_phone: phone } of rows) who.push(await nameOnFileForPhone(conn, phone) || `number ending ${String(phone).slice(-4)}`);
@@ -249,7 +250,7 @@ function agentAuditLines(checks) {
   const did = acted?.lines || [];
   const room = MAX_LINES - 1 - first.length;
   const shown = did.length > room + 1 ? [...did.slice(0, room), `Also: ${did.slice(room).map((l) => l.split(':')[0].toLowerCase()).join('; ')}.`] : did;
-  const quiet = acted && !did.length ? ['The agents this email watches sent and changed nothing on their own yesterday.'] : [];
+  const quiet = acted && !did.length ? ['No agent sent a bill, quote, reply or promised email, merged customers or fixed records yesterday.'] : [];
   const ran = missed?.missed === 0 && first.length + shown.length + quiet.length < MAX_LINES ? ['Every daily agent ran.'] : [];
   return [...first, ...shown, ...quiet, ...ran];
 }

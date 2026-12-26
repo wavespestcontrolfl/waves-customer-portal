@@ -19,7 +19,7 @@ const practice = {
   open: { calls: [call('2026-12-21', 16, { won: true })], totals: { calls: 2, spend: 120, missed: 1, customers: 1 } },
 };
 const real = (over = {}) => ({
-  kind: 'real', costUntil: '2026-12-29', days: [{ date: '2026-12-28', spend: 60 }, { date: '2026-12-29', spend: 0 }, { date: '2026-12-30', spend: null }],
+  kind: 'real', callsIn: true, costUntil: '2026-12-29', days: [{ date: '2026-12-28', spend: 60 }, { date: '2026-12-29', spend: 0 }, { date: '2026-12-30', spend: null }],
   calls: [call('2026-12-28', 10, { won: true })], totals: { calls: 1, spend: 60, missed: 0, customers: 1, firstSales: 250 }, ...over,
 });
 
@@ -86,13 +86,13 @@ describe('lsa simulation: the lines of the morning email', () => {
 // A database that answers with these rows: callers for the practice ad, leads and costs for the real ad, Matt's booked stops.
 // `otherCampaigns` are older Local Services rows that the sync does not own.
 const SYNCED = { lsa_customer_id: DEFAULT_CUSTOMER_ID.replace(/-/g, '') };
-function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, otherCampaigns = [], matt = [], syncedAt = '2026-12-23T11:10:00Z' }) {
+function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, otherCampaigns = [], matt = [], syncedAt = '2026-12-23T11:10:00Z', leadsAt = syncedAt }) {
   const row = { id: 1, platform: 'google_lsa', status: 'paused', daily_budget_current: '42.86', ...campaign, metadata: { ...SYNCED, ...campaign.metadata } };
   const query = (answer) => {
-    const q = { where: () => q, whereBetween: () => q, orderBy: () => q, first: async () => answer, select: () => (Array.isArray(answer) ? Promise.resolve(answer) : q) };
+    const q = { where: () => q, whereIn: () => q, whereBetween: () => q, orderBy: () => q, first: async () => answer, select: () => (Array.isArray(answer) ? Promise.resolve(answer) : q) };
     return q;
   };
-  return Object.assign((table) => query({ ad_campaigns: [...otherCampaigns, row], job_health: { last_success_at: syncedAt } }[table] || costs), {
+  return Object.assign((table) => query({ ad_campaigns: [...otherCampaigns, row], job_health: [{ job_name: 'google-lsa-sync', last_success_at: syncedAt }, { job_name: 'google-lsa-leads', last_success_at: leadsAt }] }[table] || costs), {
     raw: (sql, bindings) => (bindings ? Promise.resolve({ rows: bindings.start ? (bindings.account === SYNCED.lsa_customer_id ? leads : []) : bindings.from ? matt : callers }) : sql),
   });
 }
@@ -173,6 +173,7 @@ describe('lsa simulation: rows from the database', () => {
       costs: [{ date: '2026-12-28', cost: '60.00' }, { date: '2026-12-29', cost: '58.00' }, { date: '2026-12-30', cost: '12.00' }],
       campaign: { status: 'active', updated_at: '2026-12-31T05:30:00Z' }, // the office renamed the ad on Dec 31, before the sync
       syncedAt: '2026-12-30T11:10:00Z', // the last sync ran on the morning of Dec 30
+      leadsAt: '2026-12-31T16:12:00Z',
     });
     const data = await buildLsaSimulation({ conn, now: new Date('2026-12-31T17:00:00Z') });
     expect([data.doneDays, data.rangeDays, data.expected.enough.calls.high]).toEqual([3, 3, 3]);
