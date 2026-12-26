@@ -136,4 +136,47 @@ describe("job card grass type and lawn size", () => {
     await screen.findByText("Saved. Updating the job card…");
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  const LAWN = { ...SAVED, grassType: "st_augustine", grassLabel: "St. Augustine", cultivar: "Palmetto" };
+  const pickVariety = (value) => fireEvent.change(screen.getByLabelText("Variety"), { target: { value } });
+
+  it("St. Augustine asks for its variety, and a picked one is saved with its grass", async () => {
+    const { sent, reread } = setup({ ...LAWN, cultivar: null }, { turf: TECH });
+    tap("Change");
+    expect(screen.getByLabelText("Variety")).toHaveValue("");
+    expect(button("Save")).toBeDisabled();
+    pickVariety("Floratam");
+    tap("Save");
+    await screen.findByText("Saved. Updating the job card…");
+    expect(sent()).toEqual({ active: true, grass_type: "st_augustine", track_key: "st_augustine", grass_confirmed: true, cultivar: "Floratam", confirmed_as_of: OFFICE.irrigation_home_changed_at });
+    reread(LAWN);
+    expect(screen.getByText("St. Augustine, Palmetto · 4,200 sq ft")).toBeInTheDocument();
+  });
+
+  it("Not sure clears the variety; another grass clears it too and never asks for one", async () => {
+    const first = setup(LAWN);
+    tap("Change");
+    pickVariety("");
+    tap("Save");
+    await screen.findByText("Saved. Updating the job card…");
+    expect(first.sent()).toMatchObject({ cultivar: null });
+    cleanup();
+    const second = setup(LAWN);
+    tap("Change");
+    tap("Bermuda");
+    expect(screen.queryByLabelText("Variety")).toBeNull();
+    tap("Save");
+    await screen.findByText("Saved. Updating the job card…");
+    expect(second.sent()).toMatchObject({ grass_type: "bermuda", cultivar: null });
+  });
+
+  it("a variety the office typed stays, and a new size leaves it alone", async () => {
+    const { sent } = setup({ ...LAWN, cultivar: "Sapphire" });
+    tap("Change");
+    expect(screen.getByLabelText("Variety")).toHaveValue("Sapphire");
+    typeSize("5000");
+    tap("Save");
+    await screen.findByText("Saved. Updating the job card…");
+    expect(sent()).toEqual({ active: true, lawn_sqft: 5000, confirmed_as_of: OFFICE.irrigation_home_changed_at });
+  });
 });
