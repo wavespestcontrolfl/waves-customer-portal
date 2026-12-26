@@ -13744,9 +13744,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date, adopted: lockedAdoptRow }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
-          await writeAdoptedAreaAddOnRows(trx, {
-            treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow,
-          });
+          await writeAdoptedAreaAddOnRows(trx, { treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow });
           await require('../services/package-followup-booking').bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } });
           // The adopted appointment is a REAL booking committed by THIS
           // accept — record the inspection-credit evidence in the same trx
