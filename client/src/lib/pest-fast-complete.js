@@ -51,7 +51,7 @@ export function isFastCompleteReportEligible(service) {
 }
 
 // A visit closed out as a whole (every service on it in one packet).
-export function closesOutAsVisit(service) {
+function closesOutAsVisit(service) {
   return !!((service?.visitId || service?.visit_id) && (service?.visitCloseoutEnabled || service?.visitCloseoutPacket));
 }
 

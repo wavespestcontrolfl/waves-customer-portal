@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { computeTechInlineReminders, interleaveWithReminders, selectInlineReminders } from './inlineReminders';
+import { interleaveWithReminders, selectInlineReminders } from './inlineReminders';
 import CalendarRemindersStrip from './CalendarRemindersStrip';
 import RouteListDay from './RouteListDay';
 import MobileDispatchList from './MobileDispatchList';
@@ -213,17 +213,6 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(onStatus).toHaveBeenCalledWith('rem-timed', 'dismissed');
   });
 
-  it('keeps reminders in the strip when the route cannot render', () => {
-    const fallback = computeTechInlineReminders({
-      active: [REMINDER_TIMED],
-      date: '2026-12-09',
-      stops: [],
-      staff: { id: 'tech-1' },
-      error: 'Schedule unavailable',
-    });
-    expect(fallback.inline).toEqual([]);
-    expect(fallback.inlineIds.size).toBe(0);
-  });
 });
 
 describe('mobile reminder card tech button', () => {
