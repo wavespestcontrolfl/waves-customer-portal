@@ -116,7 +116,7 @@ async function loadMosquito(profile, svc, knex) {
   // Null (not known, or the read failed) leaves the gallons for the tech.
   const hints = await loadCloseoutDosageHints(knex, svc, { profile, catalog: products });
   const area = { yardSqft: hints?.mosquitoAreaSqft || null, yardEstimated: hints?.mosquitoAreaEstimated === true };
-  return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, ...area, ...await mosquitoMixFor(knex, svc, profile.serviceKey) };
+  return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, ...area, ...await mosquitoMixFor(knex, svc, profile) };
 }
 
 // The treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision

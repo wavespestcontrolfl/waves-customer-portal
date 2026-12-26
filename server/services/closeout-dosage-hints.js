@@ -397,7 +397,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
     ]);
     const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
     const footprintDims = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
-    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile?.serviceKey) };
+    return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile) };
   } catch { return null; }
 }
 

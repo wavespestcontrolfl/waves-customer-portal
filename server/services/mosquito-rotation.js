@@ -113,11 +113,11 @@ async function bookedCard(dbh, visit, serviceKey) {
 }
 const bookedCardKey = async (...args) => (await bookedCard(...args)).cardKey;
 
-/** The mix a close-out sheet starts from. Unreadable history starts with no spray and says so, never a guess. */
-async function mosquitoMixFor(dbh, visit, serviceKey) {
+/** `{ mix, mixNote }`: what a plan visit's close-out sheet starts from; {} for any other visit. Unreadable history starts with no spray and says so, never a guess. */
+async function mosquitoMixFor(dbh, visit, profile) {
   try {
-    const rotation = await mosquitoRotation(dbh, visit, serviceKey);
-    return { mix: rotation?.step || 'start', mixNote: rotation?.note || null };
+    const rotation = await mosquitoRotation(dbh, visit, profile?.serviceKey);
+    return rotation ? { mix: rotation.step, mixNote: rotation.note } : {};
   } catch (err) {
     logger.warn(`[mosquito-rotation] spray history unavailable for ${visit.id}: ${err?.code || err?.name || 'Error'}`);
     return { mix: 'none', mixNote: 'Past sprays didn’t load. Check what went down here last before you spray.' };

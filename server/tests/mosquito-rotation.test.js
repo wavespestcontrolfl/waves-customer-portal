@@ -62,8 +62,8 @@ describe('the booked visit', () => {
   test('a history that cannot be read is an error on the card and no spray on the form, never a guess', async () => {
     const down = { raw: jest.fn().mockRejectedValue(new Error('down')) };
     await expect(bookedCardKey(down, visit, 'mosquito_monthly')).rejects.toThrow('down');
-    await expect(mosquitoMixFor(down, visit, 'mosquito_monthly')).resolves.toMatchObject({ mix: 'none', mixNote: expect.stringContaining('didn’t load') });
-    await expect(mosquitoMixFor(down, visit, 'mosquito_one_time')).resolves.toEqual({ mix: 'start', mixNote: null });
+    await expect(mosquitoMixFor(down, visit, { serviceKey: 'mosquito_monthly' })).resolves.toMatchObject({ mix: 'none', mixNote: expect.stringContaining('didn’t load') });
+    await expect(mosquitoMixFor(down, visit, { serviceKey: 'mosquito_one_time' })).resolves.toEqual({});
   });
 });
 

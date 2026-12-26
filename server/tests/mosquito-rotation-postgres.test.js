@@ -53,7 +53,7 @@ describeOrSkip('mosquito rotation on PostgreSQL', () => {
   const POLY = { name: 'Suspend Polyzone', ingredient: 'Deltamethrin 4.75%' };
   const CROSS = { name: 'LESCO Crosscheck Plus', ingredient: 'Bifenthrin 7.9%' };
   const mixFor = async (cust, { property = null, id = randomUUID() } = {}) => (await mosquitoMixFor(
-    db, { id, customer_id: cust, property_id: property, scheduled_date: VISIT_DAY, service_type: 'Monthly Mosquito Control Service' }, 'mosquito_monthly',
+    db, { id, customer_id: cust, property_id: property, scheduled_date: VISIT_DAY, service_type: 'Monthly Mosquito Control Service' }, { serviceKey: 'mosquito_monthly' },
   )).mix;
 
   it('reads the mosquito sprays in turn, and any bifenthrin by its ingredient from another service', async () => {

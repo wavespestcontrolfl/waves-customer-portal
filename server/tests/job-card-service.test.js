@@ -4663,7 +4663,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => readinessHourly },
       now: new Date('2028-03-10T15:00:00Z'),
     });
-    expect(mosquitoTurnCard.protocol.procedure.visit).toBe(7);
+    expect(JSON.stringify(mosquitoTurnCard.protocol.procedure)).toContain('Suspend PolyZone 0.75 fl oz per gallon');
     expect(mosquitoTurnCard.protocol.procedure.safety[0]).toBe('Bifenthrin went down here on Feb 29, so none before Mar 28.');
 
     // Per-service results also suppress the generic ratePerGallon and emit the label tank-table note when a 100-gal override fires.
