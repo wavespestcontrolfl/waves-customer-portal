@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { confirmStepFirstVisitAmount } from '../components/estimate/PaymentPreferenceButtons';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, frequencyForFirstBill, oneTimeToggleLabels, pricingForFirstBill, reportShowcaseVariantForServices } from './EstimateViewPage';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -2580,6 +2581,23 @@ describe('oneTimeExtrasForPaymentNote', () => {
     expect(oneTimeExtrasForPaymentNote(labeled, {}, 'recurring')).toBe(50);
   });
 
+  it("subtracts the yearly termite plan's station setup only when it bills with the first year", () => {
+    const items = [{ service: 'flea_treatment', name: 'Flea treatment', price: 249 }, { service: 'termite_bait_installation', name: 'Station Setup', price: 360 }];
+    const oneTimeBreakdown = { total: 609, items };
+    const termiteStationSetupFee = { service: 'termite_bait_installation', amount: 360, label: 'Termite Station Setup' };
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown, termiteStationSetupFee }, {}, 'recurring')).toBe(249);
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown }, {}, 'recurring')).toBe(609);
+    // A pest visit booked first: its bill leaves the setup to the termite visit.
+    const pricing = { oneTimeBreakdown, termiteStationSetupFee };
+    expect(pricingForFirstBill(pricing, 'pest_control').termiteStationSetupFee).toBeNull();
+    expect(oneTimeExtrasForPaymentNote(pricingForFirstBill(pricing, 'pest_control'), {}, 'recurring')).toBe(609);
+    for (const service of [null, 'termite_bait']) expect(pricingForFirstBill(pricing, service)).toBe(pricing);
+    // The first application's row follows the same service, either way round; any other quote is as it was.
+    const quote = (termiteVisits) => ({ perServiceTreatments: [{ service: 'pest_control', displayPrice: 100.8, visitsPerYear: 4 }, { service: 'termite_bait', displayPrice: 299, visitsPerYear: termiteVisits }] });
+    const amount = (first, visits = 1) => confirmStepFirstVisitAmount({ serviceMode: 'recurring', selectedFrequency: frequencyForFirstBill(quote(visits), first) });
+    expect([amount('pest_control'), amount('termite_bait'), amount(null), amount('pest_control', 4)]).toEqual([100.8, 299, 399.8, 399.8]);
+  });
+
   it('subtracts the misting installation too — it is invoiced up front beside the first application, not after completion (misting PR 2a)', () => {
     const misting = {
       oneTimeBreakdown: {
@@ -2609,7 +2627,7 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(src).toContain('const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);');
+    expect(src).toContain('rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing)');
     expect(src).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
     expect(src).toContain(".filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));");
     // the same rows feed the payment choices, the after-visit shape checks (rows beyond the WaveGuard setup)

@@ -2594,7 +2594,7 @@ const LINKED_ESTIMATE_COLUMNS = Object.freeze([
 // a gated add-on whose gate is off, a recurring accept that would drop a sold add-on, and the add-ons' yearly limits under the
 // customer lock (the preflight read ran before it, so two bookings of one customer could each pass it). Nothing is left out of
 // the count: an accepted estimate booked a second time counts its first booking. Thrown as the same 409 the preflight returns.
-async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customerId, property, appliedOn, postedServiceKeys = null }) {
+async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customerId, property, appliedOn, pricing, isRecurring, postedServiceKeys = null }) {
   const refusal = require('../services/estimate-manual-acceptance').persistedAddOnRefusal(estimate, {
     action: 'booking from it', billingTerm, checkRecurring: estimate.status !== 'accepted',
   });
@@ -2604,6 +2604,8 @@ async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customer
   await require('../services/area-addon-limits').assertAreaAddOnLimitsOpen(trx, {
     estimate, customerId, property, appliedOn, staff: true, onlyServiceKeys: postedServiceKeys,
   });
+  // Nor the yearly termite plan's one-time station setup, which acceptance may have billed since the form was opened.
+  await require('../services/termite-station-setup').assertSetupNotTaken(trx, estimate, pricing, { isRecurring });
 }
 
 // The catalog keys a booking REQUEST names before it is priced: its own service and its add-on lines. A line is posted by
@@ -10603,7 +10605,7 @@ async function scheduleCreateHandler(req, res, next) {
           // Update Details takes them in), so the two paths never wait on each other in a cycle.
           await require('../services/area-addon-visit-rows').lockEstimateAddOns(trx, freshLinkedEstimate.id);
           await assertLockedEstimateAddOns(trx, freshLinkedEstimate, {
-            billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate,
+            billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate, pricing, isRecurring,
             postedServiceKeys: postedAreaAddOnLines(pricing).map((line) => line.key).filter(Boolean),
           });
         }
@@ -17142,6 +17144,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         }
       }
 
+      await require('../services/termite-station-setup').assertEditAddsNoTakenSetup(trx, req.params.id, { updates, lines: replaceAddons });
       if (detailsChanged) {
         // Pre-FK legacy report records are found by a (customer, date, type)
         // soft-join — changing either join field orphans them for every later
@@ -17676,12 +17679,11 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // Replace the appointment's additional service lines with the submitted
       // set (add / edit / remove handled uniformly by delete + re-insert).
       if (addonsReplaced) {
-        const addonCols = await trx('scheduled_service_addons').columnInfo().catch(() => ({}));
         // What an area add-on row was sold for lives only on the stored row: read it before the
         // delete and put it back on the row of the same service (area-addon-visit-rows.js).
         const carriedAreaScopes = await areaAddOnRows.readAreaAddOnScopesToCarry(trx, req.params.id);
         await trx('scheduled_service_addons').where({ scheduled_service_id: req.params.id }).del();
-        await insertScheduledServiceAddons(trx, req.params.id, replaceAddons, addonCols, canonicalRestackedAddonDollars);
+        await insertScheduledServiceAddons(trx, req.params.id, replaceAddons, await trx('scheduled_service_addons').columnInfo().catch(() => ({})), canonicalRestackedAddonDollars);
         await areaAddOnRows.restoreCarriedAreaAddOnScopes(trx, req.params.id, carriedAreaScopes);
       }
       // An area add-on the edit ADDED (a row, or the visit's own service moved to one; the guard above proved the source
