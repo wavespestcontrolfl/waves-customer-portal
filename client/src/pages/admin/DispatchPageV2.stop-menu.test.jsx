@@ -177,8 +177,8 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(menu.getByRole('button', { name: /Technician/ }));
     expect(menu.getByRole('button', { name: 'Second Tech' })).toBeEnabled();
     expect(menu.getByRole('button', { name: /Sample Tech .*current/ })).toBeDisabled();
-    expect(menu.queryByRole('button', { name: 'Protocol' })).toBeNull();
-    fireEvent.click(row.getByRole('button', { name: 'Protocol' }));
+    expect(menu.queryByRole('button', { name: 'Products' })).toBeNull();
+    fireEvent.click(row.getByRole('button', { name: 'Products' }));
     expect(await screen.findByText('Protocol for svc-1')).toBeVisible();
     expect(writes()).toEqual([]);
   });
@@ -200,11 +200,11 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     }));
   });
 
-  it('gives a technician the compact card with Protocol on it, and omits the office choices', async () => {
+  it('gives a technician the compact card with Products on it, and omits the office choices', async () => {
     assignedDay();
     renderDispatch('technician');
     const row = within((await screen.findByRole('button', { name: 'More actions for Avery Sample' })).closest('[data-place-id]'));
-    expect(row.getByRole('button', { name: 'Protocol' })).toBeVisible();
+    expect(row.getByRole('button', { name: 'Products' })).toBeVisible();
     for (const name of ['Reschedule Avery Sample', 'Block time near Avery Sample']) expect(row.queryByRole('button', { name })).toBeNull();
     const menu = within(await openMenu());
     for (const name of [/Technician/, 'Reschedule', 'Cancel appointment']) expect(menu.queryByRole('button', { name })).toBeNull();
