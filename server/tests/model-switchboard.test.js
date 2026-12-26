@@ -263,11 +263,11 @@ describe('model-switchboard', () => {
       expect(lane.also).toEqual([]);
     }
     expect(lanes.find((l) => l.id === 'property_trio').also[0].pinEnv).toBe('OPENAI_PROPERTY_MODEL');
-    // tech_caption_vision and treatment_zone remain sequential ladders in
+    // treatment_zone remains a sequential ladder in
     // execution order (Gemini → the prior Gemini model → Claude, with the
-    // Gemini retry skipped since it resolves to the same model), not fan-outs.
+    // Gemini retry skipped since it resolves to the same model), not a fan-out.
     // tree_shrub moved onto the guarded Neon -> Flash -> Sol chain (2026-12-18).
-    for (const id of ['tech_caption_vision', 'treatment_zone']) {
+    for (const id of ['treatment_zone']) {
       const ladder = lanes.find((l) => l.id === id);
       expect({ id, fanout: ladder.fanout, primary: ladder.primary.provider, fallback: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
         .toEqual({ id, fanout: false, primary: 'gemini', fallback: 'GEMINI_VISION_FALLBACK', fallbackSkipped: true, retry: 'VISION' });
@@ -310,9 +310,9 @@ describe('model-switchboard', () => {
       process.env.GEMINI_VISION_FALLBACK_MODEL = 'gemini-9.9-prior';
       jest.resetModules();
       const { lanes } = require('../services/model-switchboard').getSwitchboard();
-      // pest_id, tech_caption_vision, and treatment_zone share the legacy
+      // pest_id and treatment_zone share the legacy
       // Gemini→prior-Gemini→fallback ladder shape (the Gemini retry lives in `fallback`).
-      for (const id of ['pest_id', 'tech_caption_vision', 'treatment_zone']) {
+      for (const id of ['pest_id', 'treatment_zone']) {
         const ladder = lanes.find((l) => l.id === id);
         expect({ id, fallback: ladder.fallback.model, fallbackSelector: ladder.fallback.selector, fallbackSkipped: ladder.fallback.skipped, retry: ladder.retry.selector })
           .toEqual({ id, fallback: 'gemini-9.9-prior', fallbackSelector: 'GEMINI_VISION_FALLBACK', fallbackSkipped: undefined, retry: id === 'pest_id' ? 'OPENAI_FRONTIER' : 'VISION' });

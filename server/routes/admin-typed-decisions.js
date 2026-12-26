@@ -194,8 +194,7 @@ async function loadSubjects(rows) {
     }
     if (postIds.length) {
       // A social post's photo question: the reviewer sees the hosted photo and
-      // the caption the model was given (photo-privacy-shadow.js builds both
-      // the same way).
+      // the caption the model was given.
       const posts = await db('social_media_posts').whereIn('id', postIds).select('id', 'image_url', 'published_content', 'created_at');
       for (const p of posts) {
         subjects.set(`${SOCIAL_POST_SUBJECT}:${p.id}`, {

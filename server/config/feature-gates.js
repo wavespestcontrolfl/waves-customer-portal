@@ -481,7 +481,6 @@
  *   GATE_VISIT_ACCESS_FLAGS=shadow|on (visit access and safety flags: the hourly :34 sweep 05:34 to 19:34 ET puts visit_access.v1, six yes/no reads, to the typed-decision providers for today's and tomorrow's open visits and records the answers in decision_reviews under subject_type scheduled_services; services/typed-decisions/visit-access-shadow.js; codes never leave: the state says only whether codes are on file and every text is redacted; shadow = the sweep only, nothing is shown to a technician; on = the same sweep AND the technician's Visit Brief shows the flags with a Right / Wrong tap stored as one row in visit_access_verdicts (services/visit-access-flags.js; review rows and labels untouched; cards read the providers' current answers kept on visit_access_states.answers, and evidence counts only for the customer in visit_access_states.customer_id, the visit's current one); the tap writes no visit and sends nothing, except the tap that creates a Right on a dog flag with no pets on file saves one pet_details line; honoured only while GATE_TYPED_DECISIONS is live; ships DARK, read at call time via visitAccessSweepLive() and visitAccessCardsLive(); unset or any other value = off)
  *   GATE_TYPED_DECISIONS_CLEF=true (the same decision packages put to Cloudflare Clef on Workers AI as a second provider, ROUTES.typedDecisionClef, model MODEL_CLOUDFLARE_CLEF default clef-flash; askPackage(..., { provider: 'cloudflare' }); honoured only while GATE_TYPED_DECISIONS is live; shadow/evidence only, no customer sends; ships DARK, read at call time via typedDecisionsClefLive(); unset = off)
  *   GATE_PREPAY_MINT_PRICE_HOLD=shadow|true (stamp-time price check for every annual prepay, not only a /secure pick: a new term records each covered visit's price when it is created (activity_log annual_prepay_mint_visit_prices); `true` = a visit whose price changed since then is not stamped as covered, bills normally and raises the existing 'repriced visit left uncovered' office alert; `shadow` = the price is recorded and a would-hold is only logged. Termite annual plans are left out. Off = byte-identical to today: nothing recorded, nothing read. Canonical CALL-TIME reader prepayMintPriceHoldMode(). Kill switch: unset.)
- *   GATE_PHOTO_PRIVACY=shadow (photo privacy check, Clef second wave idea 3: each technician social post's photo is put to Cloudflare Clef as photo_privacy.v1 (face, person, readable address text, license plate, child, pet) AFTER the post is published and logged, and the answers land in decision_reviews for labeling; services/typed-decisions/photo-privacy-shadow.js. SHADOW ONLY: nothing is held, changed or shown to the technician; `shadow` is the only value honoured (anything else = off) and only while GATE_TYPED_DECISIONS_CLEF is live; ships DARK, read at call time via photoPrivacyMode(); unset = off)
  *   GATE_ASK_WAVES_JEV_CHECK=shadow|enforce (Ask Waves Jev second check: a model-written website chat reply is also put to Jev as ask_waves_safety.v1, two yes/no reads (a blanket safety claim, a re-entry or use time), beside the existing word list; services/typed-decisions/ask-waves-safety-check.js. `shadow` changes nothing a visitor sees and adds no wait: after the chat log writes the assistant row, both answers are recorded in decision_reviews (subject_type agent_messages); `enforce` also swaps a reply Jev flags for the reviewed safety copy the word list serves (waits at most 800 ms, any miss keeps the reply); reviewed copy and emergency turns are never asked; anything else = off; honoured only while GATE_TYPED_DECISIONS is live; ships DARK, read at call time via askWavesJevCheckMode(); unset = off)
  *   GATE_REPORT_PRODUCT_COPY=true (owner-approved 2026-09-28 wording page: three short customer-facing lines per applied product on the service report — "How it works", "Also labeled for", "Pets & kids" — matched to the applied catalog product by EPA registration number primarily, an explicit name-alias list otherwise; server/config/report-product-copy.js. Unmatched products get NO copy — fail closed, never guessed. Customer display, plus the "How it works" line as grounding for the AI report writer under GATE_REPORT_WRITER_RULES (owner "ok go" 2026-10-01: the writer explains why the work fits, never where it was applied). Off unless exactly 'true', read at call time via reportProductCopyGateOn() in report-product-copy.js; the gates-map entry below is for logGateStatus only)
  *   GATE_JOB_OFFERS=true (owner 2026-11-19, "build": the job offer flow. The owner opens an Offer form on a Recruiting application, reads the exact letter and presses Send; the applicant gets one text and one email with a private link, reads his personal terms plus the issued Technician Terms, then signs by typing his name, asks for another start date, or declines. It texts and emails applicants and adds a public /careers/offer/:token page, so it is gated. Off = every offer admin endpoint answers 404 { enabled: false }, every public offer endpoint answers the generic 404 before its rate limiter, and the Recruiting Offer button only changes the status label as before. Kill = unset; offers already sent stop opening)
@@ -1242,10 +1241,6 @@ const gates = {
   // reader is prepayMintPriceHoldMode() below ('shadow' or 'true'); this entry
   // is for logGateStatus only.
   prepayMintPriceHold: ['shadow', 'true'].includes(String(process.env.GATE_PREPAY_MINT_PRICE_HOLD || '').trim().toLowerCase()),
-  // Photo privacy shadow: ships DARK. CALL-TIME reader is photoPrivacyMode()
-  // below; this entry is for logGateStatus only and carries the reader's
-  // prerequisites, so it never reads as enabled while the Clef leg is dark.
-  photoPrivacy: gateEnvValue('GATE_TYPED_DECISIONS') && gateEnvValue('GATE_TYPED_DECISIONS_CLEF') && String(process.env.GATE_PHOTO_PRIVACY || '').toLowerCase() === 'shadow',
   // Estimated AI spend: ships DARK. CALL-TIME reader is llmCostTrackingLive()
   // below; this entry is for logGateStatus only.
   llmCostTracking: process.env.GATE_LLM_COST_TRACKING === 'true',
@@ -5879,16 +5874,6 @@ function visitAccessCardsLive() {
   return visitAccessValue() === 'on';
 }
 
-// GATE_PHOTO_PRIVACY read at CALL time: 'shadow' while the variable says
-// shadow AND the Clef typed-decision leg is live (the photo questions go to
-// Clef only), otherwise 'off'. `suggest` and `act` are not built: any other
-// value is off, so a later mode can never switch on by a typo. Unset is the
-// kill, no redeploy.
-function photoPrivacyMode() {
-  if (!typedDecisionsClefLive()) return 'off';
-  return String(process.env.GATE_PHOTO_PRIVACY || '').toLowerCase() === 'shadow' ? 'shadow' : 'off';
-}
-
 // GATE_PREPAY_MINT_PRICE_HOLD read at CALL time: 'shadow', 'true' or 'off'.
 // The stamp-time price check (annual-prepay-renewals.js holdPriceDriftedRows)
 // for annual prepay terms that are not a /secure pick. 'shadow' records each
@@ -7217,7 +7202,6 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   // Shadow-only: no live mode is built, so 'true' and 'live' read as off.
   GATE_AUTO_DISPATCH_MULTIDAY_SOLVER: { values: new Set(['off', 'false', 'shadow']) },
   GATE_RECURRING_BIRTH_CORRIDOR: { values: new Set(['off', 'false', 'shadow']) },
-  GATE_PHOTO_PRIVACY: { values: new Set(['off', 'false', 'shadow']) },
   // caseSensitive: the reader compares the raw string, so 'Shadow' reads as off.
   GATE_SMS_UNANSWERED_REPLY: { values: new Set(['off', 'false', 'shadow', 'true']), caseSensitive: true },
   GATE_SERVICE_LINE_MAP: { values: new Set(['off', 'false', 'shadow', 'live']) },
@@ -8160,7 +8144,6 @@ module.exports.callSoundCheckLive = callSoundCheckLive;
 module.exports.typedDecisionsClefLive = typedDecisionsClefLive;
 module.exports.visitAccessSweepLive = visitAccessSweepLive;
 module.exports.visitAccessCardsLive = visitAccessCardsLive;
-module.exports.photoPrivacyMode = photoPrivacyMode;
 module.exports.askWavesJevCheckMode = askWavesJevCheckMode;
 module.exports.tsTechFindingsCopyLive = tsTechFindingsCopyLive;
 module.exports.tsLightingLive = tsLightingLive;

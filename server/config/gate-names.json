@@ -616,7 +616,6 @@
   "GATE_PET_NAME_TEXT": ["Pet names in completion text", "Member visit completion texts name their dogs and cats and say when they can go back out."],
   "GATE_PHOTO_ID_V2": ["Newer customer pest photo ID", "Customer pest photo ID uses the newer species catalog, when photo ID is also on."],
   "GATE_PHOTO_MARKS": ["Treated spots marked on photos", "Lets technicians mark treated spots on a photo that shows on the customer report."],
-  "GATE_PHOTO_PRIVACY": ["Social photo privacy check test", "A test run checks posted technician photos for faces, plates and addresses, without holding anything."],
   "GATE_PHOTO_TRIAGE": ["Photo text reply drafts", "AI reads texted pest or lawn photos, at a cost, and drafts a reply that waits for owner approval."],
   "GATE_PIN_PARKED_CHECK": ["Wrong map pin check", "Suggests a map pin fix when the truck parked well away from a completed visit's pin."],
   "GATE_PLAID_SYNC": ["Automatic bank feed", "Pulls bank and card transactions into Bank Import every hour, when Bank Import is also on."],

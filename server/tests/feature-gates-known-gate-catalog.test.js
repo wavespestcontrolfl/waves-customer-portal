@@ -56,7 +56,6 @@ describe('knownGateCatalog', () => {
       'GATE_RECURRING_BIRTH_CORRIDOR',
       'GATE_SMS_UNANSWERED_REPLY',
       'GATE_SERVICE_LINE_MAP',
-      'GATE_PHOTO_PRIVACY',
       'GATE_PROMISE_RECORD_EVIDENCE',
       'GATE_PREPAY_MINT_PRICE_HOLD',
       // a version number

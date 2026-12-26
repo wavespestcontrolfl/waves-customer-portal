@@ -458,7 +458,7 @@ const LANES = [
   L('sms_scheduling_decide', 'SMS scheduling decide (reply to an offer → slot accepted?)', 'sms-scheduling-decide.js', 'reason', R('smsSchedulingDecide'), null, { inbound: true, note: 'GATE_SMS_SCHEDULING_DECIDE: records what it would do (owner ruling 2026-10-02: one model, Sonnet 5.5); a would-move is carried out by code only when GATE_SMS_SCHEDULING_ACT_MOVE is on' }),
   L('auto_dispatch_proofreader', 'Auto-dispatch move proofreader (may a move break a time promise?)', 'auto-dispatch/proofreader/index.js', 'reason', R('autoDispatchProofreader'), null, { note: 'Owner 2026-10-09: allow / hold / unknown on one planned move, from the full customer record. Called by the 04:10 auto-dispatch run behind GATE_AUTO_DISPATCH_PROOFREADER (auto-dispatch/proofreader/nightly.js: only an allow moves the visit; an unknown raises an admin notice) and by the replay (scripts/auto-dispatch-proofreader-replay.js)' }),
   // Gemini-only scoring (owner ruling 2026-09-24: no more Claude+Gemini
-  // averaging) — a sequential ladder like treatment_zone/tech_caption_vision,
+  // averaging) — a sequential ladder like treatment_zone,
   // not a fan-out: Gemini live, then the prior Gemini model, then Claude
   // VISION only when both Gemini rungs miss.
   L('typed_decisions', 'Typed yes/no/choice decisions (shadow)', 'typed-decisions/jev.js', 'fastText', R('typedDecision'), null, { inbound: true, note: 'GATE_TYPED_DECISIONS dark' }),
@@ -477,14 +477,11 @@ const LANES = [
   // Gemini 4 Neon primary (30s cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
   // backup through dispatchWithFallback, matching Lawn and photo_scoring.
   L('tree_shrub', 'Tree & shrub assessment', 'tree-shrub-assessment.js, config/models.js', 'multimodal', P('treeShrubAssessment', 'primary'), P('treeShrubAssessment', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Owner 2026-12-18: Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; shares MODEL_GEMINI_REPORT_PHOTOS with all non-lawn report photos' }),
-  // Sequential ladder like the caption read: Gemini, then the prior Gemini,
+  // Sequential ladder: Gemini, then the prior Gemini,
   // then Claude VISION only when both miss (treatment-zone-suggest.js attempts).
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
-  // Sequential ladder, not a fan-out: analyzePhoto tries Gemini, then the
-  // prior Gemini, and reaches Claude VISION only when both miss.
   L('visit_capture', 'Visit video and photo read for Complete service', 'visit-capture/read.js', 'multimodal', P('visitCapture', 'primary'), P('visitCapture', 'fallback')),
   L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
-  L('tech_caption_vision', 'Tech social caption · photo read', 'tech-social-caption.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
   // Satellite confidence stays 'single_model'; V2 retains one source's
   // measurement provenance rather than claiming multi-provider agreement.
@@ -531,7 +528,6 @@ const LANES = [
   L('lawn_visit_narratives', 'Lawn + visit-summary narratives', 'service-report/visit-summary-narrative.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_copy', 'Social post copy', 'social-media.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_video_copy', 'Social video headline, caption and word check', 'social-videos/check.js', 'voice', P('socialVideoCopy', 'primary'), P('socialVideoCopy', 'fallback')),
-  L('tech_caption_copy', 'Tech social caption · copy', 'tech-social-caption.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask', 'Review-ask drafting', 'review-ask-drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask_comms', 'Review-ask drafting (customer-comms Day 0 & follow-up)', 'review-ask-drafter.js', 'voice', P('reviewAskComms', 'primary'), P('reviewAskComms', 'fallback'), { note: 'GATE_REVIEW_ASK_DAY0_COMMS, dark; Sonnet 5.5 default' }),
   L('review_wrapup_ai', 'Wrap-up 5-option review note rewrite', 'review-wrapup-ai.js', 'fastText', P('visitFollowupAiRewrite', 'primary'), P('visitFollowupAiRewrite', 'fallback'), { note: 'GATE_VISIT_FOLLOWUP_AI_REWRITE, dark; Haiku 5.5 default, 50/day cap' }),
@@ -737,7 +733,6 @@ const LANE_AREA = {
   ts_watch_signals: 'photos',
   tree_shrub: 'photos',
   treatment_zone: 'photos',
-  tech_caption_vision: 'photos',
   visit_capture: 'photos',
   social_video_pictures: 'photos',
   satellite: 'photos',
@@ -789,7 +784,6 @@ const LANE_AREA = {
   content_misc: 'content',
   social_copy: 'content',
   social_judge: 'content',
-  tech_caption_copy: 'content',
   social_video_copy: 'content',
   review_ask: 'content',
   review_ask_comms: 'content',
@@ -916,7 +910,6 @@ const LANE_DESCRIBE = {
   ts_watch_signals: 'Flags which of this month\'s tree and shrub watch-list items a photo may show, for the technician (dark)',
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
-  tech_caption_vision: 'Reads a job photo for a caption',
   visit_capture: 'Reads a visit\'s video or photos to fill in Complete service (dark: GATE_VISIT_CAPTURE)',
   social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',
@@ -968,7 +961,6 @@ const LANE_DESCRIBE = {
   content_misc: 'Content ideas, scheduler copy, automation emails',
   social_copy: 'Writes social posts',
   social_judge: 'Checks social posts for compliance',
-  tech_caption_copy: 'Writes the caption for a tech photo',
   social_video_copy: 'Writes a social video headline and caption, and checks what was said',
   review_ask: 'Writes the review request',
   review_ask_comms: 'Writes personalized review texts from customer communications (GATE_REVIEW_ASK_DAY0_COMMS)',

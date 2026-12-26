@@ -94,7 +94,7 @@ describe('auditGateEnv', () => {
   });
 
   test('validates the shadow, live and version-number gates by what each reader accepts', () => {
-    const shadowOnly = ['GATE_AUTO_DISPATCH_MULTIDAY_SOLVER', 'GATE_RECURRING_BIRTH_CORRIDOR', 'GATE_PHOTO_PRIVACY'];
+    const shadowOnly = ['GATE_AUTO_DISPATCH_MULTIDAY_SOLVER', 'GATE_RECURRING_BIRTH_CORRIDOR'];
     const shadowOrTrue = ['GATE_SMS_UNANSWERED_REPLY', 'GATE_PROMISE_RECORD_EVIDENCE', 'GATE_PREPAY_MINT_PRICE_HOLD'];
     const invalid = (name, value) => auditGateEnv({ [name]: value }).invalid;
     for (const name of [...shadowOnly, ...shadowOrTrue, 'GATE_SERVICE_LINE_MAP']) {
