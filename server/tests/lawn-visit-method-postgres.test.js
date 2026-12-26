@@ -96,6 +96,9 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: first });
     // A technician being tried for the bait visit is the one that counts.
     expect(await sized({ ...bait, technician_id: second })).toMatchObject({ baitWithPest: false });
+    // A locked route read carries no date.
+    const { scheduled_date: _date, ...undated } = bait;
+    expect(await sized(undated)).toMatchObject({ baitWithPest: true });
     // The stored visit says who has it, even when the row at hand does not.
     const { technician_id: _technician, ...unnamed } = bait;
     expect(await sized(unnamed)).toMatchObject({ baitWithPest: true });
@@ -119,8 +122,29 @@ const SKIP = !process.env.DATABASE_URL;
     const { visit } = await home({ property: { property_sqft: 5000 } });
     const lawn = { ...visit('Lawn Care Service'), scheduled_date: '2040-03-20' };
     await trx('scheduled_services').insert({ ...lawn, recurring_pattern: 'lawn_rounds_9' });
-    expect(await sized({ ...lawn })).toMatchObject({ lawnMethod: 'granular' });
+    expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'lawn_rounds_9' });
     await trx('scheduled_services').where({ id: lawn.id }).update({ recurring_pattern: 'monthly' });
-    expect(await sized({ ...lawn })).toMatchObject({ lawnMethod: 'spray' });
+    expect(await sized({ ...lawn })).toMatchObject({ lawnPattern: 'monthly' });
+  });
+
+  test('two units at one street address are two stops', async () => {
+    const { visit } = await home();
+    const unit = (service_type, line2) => ({ ...visit(service_type), property_id: null, service_address_line1: HOME.address_line1, service_address_line2: line2,
+      service_address_city: HOME.city, service_address_zip: HOME.zip });
+    const bait = unit('Quarterly Rodent Bait Station Service', 'Unit 1');
+    const pest = unit('Quarterly Pest Control Service', 'Unit 2');
+    await trx('scheduled_services').insert([bait, pest]);
+    expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
+    await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line2: 'Unit 1' });
+    expect(await sized({ ...bait })).toMatchObject({ baitWithPest: true });
+  });
+
+  test('a footprint over a guessed single floor is not a ground floor; a counted one is', async () => {
+    const snapshot = { ...LOOKUP.snapshot, footprintSqFt: 6000, homeSqFt: 6000, storiesSource: 'default' };
+    const guessed = await home({ lookup: { ...LOOKUP, snapshot, record: { ...LOOKUP.record, _countyWalls: null } } });
+    expect((await sized(guessed.visit('Quarterly Pest Control Service')))?.groundSqFt).toBeUndefined();
+    await trx('property_lookups').where({ address_hash: addressKey(`${HOME.address_line1}, ${HOME.city}, ${HOME.state}, ${HOME.zip}`).hash })
+      .update({ enriched_snapshot: JSON.stringify({ ...snapshot, storiesSource: 'verified' }) });
+    expect(await sized(guessed.visit('Quarterly Pest Control Service'))).toMatchObject({ groundSqFt: 6000 });
   });
 });

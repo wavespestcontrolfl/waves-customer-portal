@@ -71,7 +71,7 @@ describe('which size a pest visit uses', () => {
     expect(ground({ inputs: { homeSqFt: 6000, footprint: 3100 }, result: { property: assumed } })).toBe(3100);
     const labor = (extra) => generateEstimate({ homeSqFt: 6000, lotSqFt: 9000, ...extra, services: { pest: { frequency: 'quarterly' } } })
       .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
-    expect(labor({ stories: 1, storiesSource: 'default' })).toBe(17.5); // the flat 30 minutes at $35/hr
+    expect([labor({}), labor({ stories: 1, storiesSource: 'default' })]).toEqual([17.5, 17.5]); // the flat 30 minutes at $35/hr
     expect(labor({ stories: 1, storiesSource: 'verified' })).toBeGreaterThan(17.5);
     const stated = generateEstimate({ homeSqFt: 6000, stories: 2, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
     expect(ground({ inputs: { homeSqFt: 6000, stories: 2 }, result: { property: stated } })).toBe(3000);
@@ -101,10 +101,14 @@ describe('spreader or sprayer', () => {
     expect(method('Lawn Care Every 6 Weeks', 'custom')).toBe('spray'); // March
   });
 
-  test('a method found from the stored visit survives a route simulation that carries no date', () => {
+  test('the stored pattern and date stand in for a row without them, and a visit tried on another day takes that day', () => {
     const { scheduled_date: _date, ...simulated } = lawn('Monthly Lawn Care Service', '2027-04-10');
     expect(plannedWorkMinutes(simulated)).toBe(29);
-    expect(plannedWorkMinutes({ ...simulated, property_sizing: { turfSqFt: 5000, lawnMethod: 'granular' } })).toBe(25);
+    expect(plannedWorkMinutes({ ...simulated, property_sizing: { turfSqFt: 5000, lawnDate: '2027-04-10' } })).toBe(25);
+    const tried = (scheduled_date) => plannedWorkMinutes({ ...simulated, scheduled_date, property_sizing: { turfSqFt: 5000, lawnDate: '2027-04-10' } });
+    expect([tried('2027-05-10'), tried('2027-06-10')]).toEqual([25, 29]);
+    const round = plannedWorkMinutes({ ...simulated, scheduled_date: '2027-03-20', property_sizing: { turfSqFt: 5000, lawnPattern: 'lawn_rounds_9' } });
+    expect(round).toBe(25);
   });
 
   test('a one-time lawn treatment takes the lawn\'s minutes in planning and job costing, whatever it treats', () => {

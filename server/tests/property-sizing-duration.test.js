@@ -603,7 +603,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
     expect(aloneCtx.grouped).toBe(false);
     expect(aloneCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
-    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000, lawnMethod: 'spray' });
+    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
   });
 
   test('engine keys and display labels resolve identical sized minutes across all 8 combined keys', async () => {
@@ -1339,7 +1339,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
 
     expect(queriedTables).toEqual(['estimates', 'scheduled_services']);
     expect(holdRow.is_new_visit).toBe(true);
-    expect(holdRow.property_sizing).toEqual({ turfSqFt: 20000, lawnMethod: 'spray' });
+    expect(holdRow.property_sizing).toEqual({ turfSqFt: 20000 });
     expect(plannedWorkMinutes(holdRow)).toBe(78); // 73 on 20,000 sq ft + 5 newVisit, not the flat 25m!
   });
 
@@ -1437,7 +1437,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     };
     await attachPropertySizing(mockConn, [matchedAccepted, mismatchedAccepted]);
 
-    expect(matchedAccepted.property_sizing).toEqual({ turfSqFt: 20000, lawnMethod: 'spray' });
+    expect(matchedAccepted.property_sizing).toEqual({ turfSqFt: 20000 });
     expect(matchedAccepted.is_new_visit).toBeUndefined();
     expect(plannedWorkMinutes(matchedAccepted)).toBe(73); // NOT 25m!
     expect(mismatchedAccepted.property_sizing).toBeUndefined();
@@ -1539,7 +1539,6 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       palmCount: 4,
       homeSqFt: 3500,
       turfSqFt: 20000,
-      lawnMethod: 'spray',
     });
     expect(plannedWorkMinutes(lawnWithPalmProp)).toBe(73); // 20,000 sq ft
 

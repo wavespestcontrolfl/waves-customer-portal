@@ -394,6 +394,7 @@ async function getStoredPropertyDimensions(address) {
 // The parts of a stored lookup that say how big a home's ground floor is, without the parcel outlines and photo readings beside them.
 const GROUND_SIZE_COLUMNS = `address_hash, verified_overrides,
   jsonb_build_object('footprintSqFt', enriched_snapshot->'footprintSqFt', 'footprint', enriched_snapshot->'footprint',
+    'homeSqFt', enriched_snapshot->'homeSqFt', 'livingAreaSqFt', enriched_snapshot->'livingAreaSqFt', 'storiesSource', enriched_snapshot->'storiesSource',
     'propertyType', enriched_snapshot->'propertyType', 'unitCount', enriched_snapshot->'unitCount', 'isMultiUnit', enriched_snapshot->'isMultiUnit',
     'aggregateParcel', enriched_snapshot->'aggregateParcel', 'unassessedVacantParcel', enriched_snapshot->'unassessedVacantParcel') AS enriched_snapshot,
   jsonb_build_object('_source', property_record->'_source', '_raw', property_record->'_raw', '_fieldEvidence', property_record->'_fieldEvidence',
@@ -405,8 +406,12 @@ async function getStoredGroundSizes(conn, addressHashes) {
   const rows = await conn('property_lookups').whereIn('address_hash', addressHashes).select(conn.raw(GROUND_SIZE_COLUMNS));
   return new Map((rows || []).map((row) => {
     const { _countyWalls: walls, _parcel: parcel } = row.property_record || {};
+    const found = extractStoredDimensions(row);
+    // A footprint over a guessed single floor is the whole living area again.
+    const { homeSqFt, livingAreaSqFt, storiesSource } = row.enriched_snapshot || {};
+    const guessed = storiesSource === 'default' && [homeSqFt, livingAreaSqFt].some((living) => Number(living) === found?.footprintSqFt);
     return [row.address_hash, {
-      groundSqFt: extractStoredDimensions(row)?.footprintSqFt ?? null,
+      groundSqFt: guessed ? null : found?.footprintSqFt ?? null,
       perimeterFt: walls?.ok && walls.parcelId === String(parcel?.paoParcelId) ? positiveDim(walls.wallsFt) : null,
     }];
   }));

@@ -11,12 +11,15 @@ const { roundStepForVisit } = require('../lawn-rounds');
 
 const SPREADER_MONTHS = Object.freeze([2, 4, 5, 10]);
 
+// `property_sizing` carries the stored pattern and date (property-sizing-sync.js) for a row that has neither: the row's own date wins,
+// so a visit tried on another day takes that day's method.
 function lawnVisitMethod(visit) {
-  const date = dateOnlyString(visit?.scheduled_date);
+  const stored = visit?.property_sizing || {};
+  const date = dateOnlyString(visit?.scheduled_date || stored.lawnDate);
   if (!date || !lawnV13Live?.()) return 'spray';
   // Like the program itself: a visit whose stored pattern is the nine rounds takes its round's step (lawn-rounds.js ROUND_STEPS),
   // any other visit its calendar month.
-  const step = roundStepForVisit({ recurring_pattern: visit.recurring_pattern, scheduled_date: date });
+  const step = roundStepForVisit({ recurring_pattern: visit.recurring_pattern || stored.lawnPattern, scheduled_date: date });
   return SPREADER_MONTHS.includes(step?.month ?? Number(date.slice(5, 7))) ? 'granular' : 'spray';
 }
 

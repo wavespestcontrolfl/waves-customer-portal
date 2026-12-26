@@ -147,14 +147,15 @@ function mistingMaintenanceMinutes(stop, name) {
 function lawnTableMinutes(stop, name, opts) {
   const sizing = opts?.sizing ?? null;
   const newVisit = opts?.newVisit === true;
+  const lawnMethod = lawnVisitMethod({ ...stop, property_sizing: sizing });
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
-    return sizedServiceMinutes('lawnRound', sizing, { plan: true, lawnMethod: lawnVisitMethod(stop) }) ?? PLANNING_MINUTES.lawnRound;
+    return sizedServiceMinutes('lawnRound', sizing, { plan: true, lawnMethod }) ?? PLANNING_MINUTES.lawnRound;
   }
   const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
   const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
   const base = PLANNING_MINUTES[kind] + (newVisit ? 5 : 0);
-  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit, lawnMethod: lawnVisitMethod(stop) }) ?? base;
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit, lawnMethod }) ?? base;
 }
 
 function callbackTableMinutes(stop, name, sizing) {

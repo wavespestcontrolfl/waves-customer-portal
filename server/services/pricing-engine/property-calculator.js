@@ -754,6 +754,8 @@ function calculatePropertyProfile(input) {
     lotSqFt: input.lotSqFt,
     stories: input.stories || 1,
     storiesSource: input.storiesSource || null,
+    // No one counted the floors: `footprint` is then the whole living area, too big for the walk around the home.
+    storiesAssumed: input.storiesSource === 'default' || !(Number(input.stories) > 0),
     propertyType: input.propertyType || 'single_family',
     features,
     // Hedge / bed linear feet (owner 2026-10-21): the shrub line a tech

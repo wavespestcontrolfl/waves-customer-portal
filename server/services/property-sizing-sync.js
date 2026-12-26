@@ -18,7 +18,6 @@ const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas
 const { dateOnlyString } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
 const { isOneTimeLawnName } = require('../config/one-time-lawn-names');
-const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
@@ -596,41 +595,51 @@ async function attachGroundSizes(conn, rows, rowMeta) {
   }
 }
 
-// Spreader or sprayer, from the visit's stored pattern and its date: few schedule reads carry the pattern.
-async function attachLawnMethods(conn, rows) {
-  const lawns = rows.filter((row) => isLawn(row.service_type || '') && row.property_sizing?.turfSqFt);
+// A lawn visit's stored pattern, and its date for a row without one: they decide spreader or sprayer (scheduling/lawn-visit-method.js),
+// and few schedule reads carry the pattern.
+async function attachLawnPatterns(conn, rows) {
+  const lawns = rows.filter((row) => row.id && isLawn(row.service_type || '') && row.property_sizing?.turfSqFt);
   if (!lawns.length) return;
-  const ids = lawns.map((row) => row.id).filter(Boolean);
-  const stored = ids.length
-    ? await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', ids).select('id', 'recurring_pattern', 'scheduled_date')) : [];
+  const stored = await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', lawns.map((row) => row.id)).select('id', 'recurring_pattern', 'scheduled_date'));
   const byId = new Map(stored.map((visit) => [String(visit.id), visit]));
   for (const row of lawns) {
-    const visit = byId.get(String(row.id));
-    addFacts(row, { lawnMethod: lawnVisitMethod({ recurring_pattern: visit?.recurring_pattern, scheduled_date: row.scheduled_date || visit?.scheduled_date }) });
+    const { recurring_pattern: lawnPattern, scheduled_date: lawnDate } = byId.get(String(row.id)) || {};
+    addFacts(row, { ...(lawnPattern ? { lawnPattern } : {}), ...(lawnDate && !row.scheduled_date ? { lawnDate: dateOnlyString(lawnDate) } : {}) });
   }
 }
 
+const VISIT_PLACE = ['id', 'customer_id', 'property_id', 'technician_id', 'service_address_line1', 'service_address_line2',
+  'service_address_city', 'service_address_zip', 'scheduled_date', 'service_type'].map((column) => `scheduled_services.${column}`);
+const CUSTOMER_PLACE = ['address_line1', 'address_line2', 'city', 'zip'].map((column) => `customers.${column} as customer_${column}`);
+
 // A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), and whether the same technician has
-// a pest visit there that day.
+// a pest visit at that home that day. A row may lack its date, technician or address; the stored visit fills those in.
 async function attachBaitFacts(conn, rows) {
   const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
   if (!bait.length) return;
   const { stationRowsOnVisitDay } = require('./termite-stations');
+  const { samePlace } = require('./auto-dispatch/current-conflict');
   const customerIds = [...new Set(bait.map((row) => row.customer_id))];
-  const [stations, visits] = await savepointRead(conn, async (c) => [
-    await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
-    await c('scheduled_services').whereIn('customer_id', customerIds).whereIn('scheduled_date', [...new Set(bait.map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))])
-      .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show']).select('id', 'customer_id', 'property_id', 'technician_id', 'service_address_line1', 'scheduled_date', 'service_type'),
-  ]);
-  const stopKey = (row) => [row.customer_id, row.property_id, row.technician_id, normStreet(row.service_address_line1), dateOnlyString(row.scheduled_date)].join('|');
-  const pestStops = new Set(visits.filter((row) => isPest(row.service_type || '')).map(stopKey));
+  const [stations, booked] = await savepointRead(conn, async (c) => {
+    const visits = () => c('scheduled_services').leftJoin('customers', 'scheduled_services.customer_id', 'customers.id').select(...VISIT_PLACE, ...CUSTOMER_PLACE);
+    const own = await visits().whereIn('scheduled_services.id', bait.map((row) => row.id).filter(Boolean));
+    const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
+    return [
+      await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
+      { own, sameDays: await visits().whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
+        .whereNotIn('scheduled_services.status', ['cancelled', 'skipped', 'rescheduled', 'no_show']) },
+    ];
+  });
+  const pest = booked.sameDays.filter((row) => isPest(row.service_type || ''));
   for (const row of bait) {
+    const stored = booked.own.find(({ id }) => String(id) === String(row.id));
+    const visit = { ...row, ...stored, technician_id: row.technician_id ?? stored?.technician_id, scheduled_date: row.scheduled_date || stored?.scheduled_date };
+    const day = dateOnlyString(visit.scheduled_date);
     const own = stations.filter((station) => String(station.customer_id) === String(row.customer_id));
-    const baitStations = boundedInt(stationRowsOnVisitDay(own, dateOnlyString(row.scheduled_date)).length, BOUNDS.baitStations);
-    // The stored visit fills in what this row lacks; a technician being tried for the visit is the row's own.
-    const stored = visits.find(({ id }) => String(id) === String(row.id));
-    const visit = stored ? { ...stored, technician_id: row.technician_id ?? stored.technician_id } : row;
-    addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest: pestStops.has(stopKey(visit)) });
+    const baitStations = boundedInt(stationRowsOnVisitDay(own, day).length, BOUNDS.baitStations);
+    const baitWithPest = pest.some((other) => String(other.customer_id) === String(visit.customer_id) && dateOnlyString(other.scheduled_date) === day
+      && (other.technician_id ?? null) === (visit.technician_id ?? null) && samePlace(other, visit));
+    addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest });
   }
 }
 
@@ -662,7 +671,7 @@ async function attachPropertySizing(conn, rows) {
     }
     await attachGroundSizes(conn, customerPending, rowMeta);
     await attachBaitFacts(conn, customerPending);
-    await attachLawnMethods(conn, [...initialUnsized].filter((r) => r));
+    await attachLawnPatterns(conn, [...initialUnsized].filter((r) => r));
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
