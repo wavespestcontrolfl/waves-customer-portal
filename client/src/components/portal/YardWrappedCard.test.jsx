@@ -43,7 +43,7 @@ describe('YardWrappedCard render rules', () => {
   it('shows the counts, the registered name and the approved words', async () => {
     render(<YardWrappedCard data={FULL} />);
     expect(await screen.findByTestId('yard-wrapped-card')).toBeInTheDocument();
-    expect(screen.getByText('Yard Wrapped')).toBeInTheDocument();
+    expect(screen.queryByText('Yard Wrapped')).not.toBeInTheDocument();
     expect(screen.getByText('Your 2026 with Waves')).toBeInTheDocument();
     expect(screen.getByTestId('yard-wrapped-visits')).toHaveTextContent('9 visits');
     expect(screen.getByText('Pest control · 6')).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe('customer copy rules', () => {
   it('no word of the card, share text or picture says safe, free, or gives a time figure', () => {
     const words = [
       ...Object.values(LINE_LABELS),
-      COPY.kicker, COPY.title(2026), COPY.visitsValue(9), COPY.visitsNote(2026),
+      COPY.title(2026), COPY.visitsValue(9), COPY.visitsNote(2026),
       COPY.treatedLabel, COPY.technicianLabel, COPY.technicianNote(2026), COPY.photoAlt(2026), COPY.thanks(2026),
       COPY.shareButton, COPY.copyButton, COPY.copiedStatus, COPY.copyFailedStatus, COPY.shareTitle(2026),
       COPY.shareText({ year: 2026, businessName: 'Waves Pest Control, LLC', total: 9, lines: [{ label: 'Pest control', count: 6 }] }),

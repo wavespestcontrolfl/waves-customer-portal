@@ -886,7 +886,6 @@ const PORTAL_PRIMARY_ACTION = {
 function PortalStatePanel({
   icon = 'waves',
   tone = 'brand',
-  eyebrow,
   title,
   // 'h1' when the panel IS the whole tab (loading/error early returns) so the
   // page keeps a heading; leave 'div' for panels inline under the tab's own h1.
@@ -907,20 +906,8 @@ function PortalStatePanel({
       color: PORTAL_SHELL.text,
     }}>
       <ShellIconTile icon={icon} tone={tone} size={46} />
-      {eyebrow && (
-        <div style={{
-          marginTop: 14,
-          fontSize: 14,
-          fontWeight: 700,
-          color: PORTAL_SHELL.muted,
-          textTransform: 'uppercase',
-          letterSpacing: 0,
-        }}>
-          {eyebrow}
-        </div>
-      )}
       <TitleTag style={{
-        margin: `${eyebrow ? 5 : 14}px 0 0`,
+        margin: '14px 0 0',
         fontSize: 20,
         fontWeight: 700,
         color: PORTAL_SHELL.text,
@@ -2710,7 +2697,7 @@ function AccountUpdatingNotice() {
       {/* Plain tel: and sms: links make no request, so this screen's no-read, no-write rule holds.
           A phone call works where data does not. */}
       <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
-        <a href="tel:+19412975749" data-glass-accent="" style={{ ...PORTAL_SECONDARY_ACTION, flex: 1, minHeight: 44, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Call Waves</a>
+        <a href="tel:+19412975749" style={{ ...PORTAL_SECONDARY_ACTION, flex: 1, minHeight: 44, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Call Waves</a>
         <a href="sms:+19412975749" data-glass-accent="" data-glass-size="primary" style={{ ...PORTAL_PRIMARY_ACTION, flex: 1, minHeight: 44, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Text Waves</a>
       </div>
     </section>
@@ -8818,7 +8805,7 @@ function PasswordField({ value, onChange, placeholder, label }) {
   const inputLabel = label || placeholder || 'Secure field';
   return (
     <div>
-      {label && <label style={{ fontSize: 14, fontWeight: 700, color: '#475569', marginBottom: 8, display: 'block', textTransform: 'uppercase', letterSpacing: 0 }}>{label}</label>}
+      {label && <label style={{ fontSize: 14, fontWeight: 700, color: '#475569', marginBottom: 8, display: 'block'}}>{label}</label>}
       <div style={{ position: 'relative' }}>
         <input
           type={show ? 'text' : 'password'}
@@ -10622,7 +10609,6 @@ function WeatherPestWidget({ customer, nextService, hold = false }) {
   if (hold || loading || lawnHealth.loading) return (
     <PortalStatePanel
       icon="cloud"
-      eyebrow="Local Conditions"
       title="Loading local conditions"
       message="Checking weather and seasonal pest pressure for your area."
     />
@@ -11002,7 +10988,6 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const secondaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: '#fff',
@@ -11058,30 +11043,9 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
       .replace(/callback guarantee/gi, `callback guarantee (${tierName} benefit)`);
   };
 
-  const faqIconFor = (category = '') => {
-    const text = category.toLowerCase();
-    if (text.includes('lawn') || text.includes('turf') || text.includes('grass')) return 'sprout';
-    if (text.includes('billing') || text.includes('payment')) return 'card';
-    if (text.includes('termite')) return 'shield';
-    if (text.includes('schedule') || text.includes('service')) return 'calendar';
-    if (text.includes('mosquito') || text.includes('pest')) return 'bug';
-    return 'bulb';
-  };
-
-  // Feed cards carry the pill → title → one sentence header like every
-  // other portal card (owner 08-28); the bare "N items" line is gone.
-  const FEED_HEADS = {
-    'Waves Newsletter': ['Latest issues', 'What we sent customers this month.'],
-    'From the Experts': ['Expert references', 'University and industry guidance we trust.'],
-    'Local Suncoast News': ['Local updates', 'What is happening around the Suncoast.'],
-  };
   const renderFeedSection = (title, icon, posts, emptyText) => (
     <section data-glass="card" style={{ ...card, padding: 20, minWidth: 0 }}>
-      <div style={{ marginBottom: 14 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="newspaper" size={14} strokeWidth={2} />{title}</div>
-        <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{FEED_HEADS[title]?.[0] || 'Latest'}</div>
-        <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>{FEED_HEADS[title]?.[1] || `${posts.length} item${posts.length === 1 ? '' : 's'}.`}</div>
-      </div>
+      <PortalHeading style={{ marginBottom: 14 }}>{title}</PortalHeading>
       {posts.length ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {posts.slice(0, 4).map((p, i) => (
@@ -11105,15 +11069,8 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0, flex: '1 1 320px' }}>
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
-              <Icon name="bulb" size={14} strokeWidth={2} />
-              Learning Center
-            </div>
             <h1 style={{
-              margin: '12px 0 8px',
+              margin: '0 0 8px',
               color: B.glassNavy,
               fontSize: compact ? 28 : 34,
               lineHeight: 1.1,
@@ -11121,7 +11078,7 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
             }}>
               Learn
             </h1>
-            <div style={{ fontSize: 15, color: B.grayDark, lineHeight: 1.55 }}>
+            <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
               {activeTierName
                 ? 'Seasonal pest and lawn guidance for Southwest Florida, plus answers tied to your WaveGuard plan.'
                 : 'Seasonal pest and lawn guidance for Southwest Florida, plus service and prevention resources.'}
@@ -11135,8 +11092,8 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
             border: '1px solid #E7E2D7',
             boxSizing: 'border-box',
           }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Your Plan</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: muted }}>Your plan</div>
+            <div style={{ marginTop: 2, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
               {activeTierName ? `WaveGuard ${tierName}` : 'No active WaveGuard plan'}
             </div>
             {(!activeTierName || numServices > 0) && (
@@ -11208,8 +11165,7 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
         <section data-glass="card" style={{ ...card, padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
             <div>
-              <div data-glass="chip" style={sectionTitle}><Icon name="megaphone" size={14} strokeWidth={2} />SWFL Alerts</div>
-              <div style={{ marginTop: 2, fontSize: 14, color: muted }}>Local pest and lawn notices.</div>
+              <PortalHeading>Local pest and lawn notices</PortalHeading>
             </div>
           </div>
           <div style={{
@@ -11245,7 +11201,7 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
         <section data-glass="card" style={{ ...card, padding: 20 }}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div data-glass="chip" style={sectionTitle}><Icon name="bulb" size={14} strokeWidth={2} />{monthlyTip.month} Homeowner Tip</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: muted }}>{monthlyTip.month} tip</div>
               <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy, lineHeight: 1.25 }}>
                 {monthlyTip.title}
               </div>
@@ -11275,14 +11231,12 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: compact ? '1 1 100%' : '1 1 auto', minWidth: 0 }}>
             <div>
-              <div data-glass="chip" style={sectionTitle}><Icon name="newspaper" size={14} strokeWidth={2} />Waves Pest Control Blog</div>
-              <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Latest articles</div>
-              <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Seasonal tips and how-tos from the Waves team.</div>
+                            <PortalHeading>Latest articles</PortalHeading>
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {hasMoreBlogPosts && (
-              <button data-glass-accent="" type="button" onClick={() => setShowAllPosts(v => !v)} style={secondaryButton}>
+              <button type="button" onClick={() => setShowAllPosts(v => !v)} style={secondaryButton}>
                 {showAllPosts ? 'Show less' : `View all (${sortedBlogPosts.length})`}
               </button>
             )}
@@ -11316,15 +11270,15 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
             (owner 2026-07-09). */}
       </section>
 
-      {renderFeedSection('Waves Newsletter', 'newspaper', sortedNewsletterPosts, 'Waves newsletter issues will appear here.')}
+      {renderFeedSection('Waves newsletter', 'newspaper', sortedNewsletterPosts, 'Waves newsletter issues will appear here.')}
 
       <div style={{
         display: 'grid',
         gridTemplateColumns: compact ? '1fr' : 'repeat(2, minmax(0, 1fr))',
         gap: 16,
       }}>
-        {renderFeedSection('From the Experts', 'leaf', expertPosts, 'Expert pest and lawn references will appear here.')}
-        {renderFeedSection('Local Suncoast News', 'map', localNews, 'Local Suncoast updates will appear here.')}
+        {renderFeedSection('From the experts', 'leaf', expertPosts, 'Expert pest and lawn references will appear here.')}
+        {renderFeedSection('Local Suncoast news', 'map', localNews, 'Local Suncoast updates will appear here.')}
       </div>
 
       {(filteredFaq.length > 0 || faqSearch.trim()) && (
@@ -11332,11 +11286,10 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: compact ? '1 1 100%' : '1 1 auto', minWidth: 0 }}>
               <div>
-                <div data-glass="chip" style={sectionTitle}><Icon name="message" size={14} strokeWidth={2} />Pest & Lawn FAQ</div>
-                <div style={{ marginTop: 2, fontSize: 14, color: muted }}>{totalFaqQuestions} answer{totalFaqQuestions === 1 ? '' : 's'} available</div>
+                <PortalHeading>Common questions</PortalHeading>
               </div>
             </div>
-            <a data-glass-accent="" href="sms:+19412975749" style={{
+            <a href="sms:+19412975749" style={{
               ...secondaryButton,
               textDecoration: 'none',
               display: 'inline-flex',
@@ -11383,10 +11336,7 @@ function LearnTab({ customer, onOpenPhotoId = null, scope = null }) {
 
           {filteredFaq.map(cat => (
             <div key={cat.category} style={{ marginBottom: 14 }}>
-              <div data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, marginLeft: 0, marginBottom: 8 }}>
-                <Icon name={faqIconFor(cat.category)} size={15} strokeWidth={2} />
-                {cat.category}
-              </div>
+              <PortalHeading as="h3" style={{ fontSize: 16, marginBottom: 8 }}>{cat.category}</PortalHeading>
               {cat.questions.map((q, qi) => {
                 const faqId = `${cat.category}-${qi}`;
                 const isOpen = expandedFaq === faqId;
@@ -16590,7 +16540,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
     boxShadow: PORTAL_SHELL.shadowSoft,
     position: 'relative',
   };
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const helperText = {
     marginTop: 4,
     fontSize: 14,
@@ -16900,8 +16849,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                 </div>
               )}
               <div style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                <a data-glass-accent="" href="tel:+19412975749" style={secondaryAction}>Call</a>
-                <a data-glass-accent="" href="sms:+19412975749" style={secondaryAction}>Text</a>
+                <a href="tel:+19412975749" style={secondaryAction}>Call</a>
+                <a href="sms:+19412975749" style={secondaryAction}>Text</a>
               </div>
             </div>
           </div>
@@ -16940,13 +16889,13 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                       gap: 8,
                     }}>
                       <div style={{ background: GLASS_SUBTLE, border: '1px solid rgba(255,255,255,0.65)', borderRadius: 8, padding: 10 }}>
-                        <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Plan</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: muted }}>Plan</div>
                         <div style={{ marginTop: 4, fontSize: 14, color: PORTAL_SHELL.text, fontWeight: 700 }}>
                           {activeTierName ? `WaveGuard ${tierName}` : 'No active plan'}
                         </div>
                       </div>
                       <div style={{ background: GLASS_SUBTLE, border: '1px solid rgba(255,255,255,0.65)', borderRadius: 8, padding: 10 }}>
-                        <div data-glass="chip" style={sectionTitle}><Icon name="clock" size={14} strokeWidth={2} />Last service</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: muted }}>Last service</div>
                         <div style={{ marginTop: 4, fontSize: 14, color: PORTAL_SHELL.text, fontWeight: 700 }}>{lastServiceDateStr}</div>
                       </div>
                     </div>
@@ -16955,8 +16904,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               )}
 
               <section data-glass="card" style={{ ...card, padding: 16 }}>
-                <div data-glass="chip" style={sectionTitle}><Icon name="message" size={14} strokeWidth={2} />Request type</div>
-                <div style={helperText}>Pick the closest match so the right Waves team sees it first.</div>
+                <PortalHeading>What is this about?</PortalHeading>
                 <div style={{
                   display: 'grid',
                   gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))',
@@ -17021,7 +16969,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                           : 'Re-services are included with your plan.'}
                         {' '}Pick a time that works and tell us what you're seeing — it goes straight on the schedule, no office follow-up needed.
                       </div>
-                      <PortalSpaLink href={pickerHandoffUrl} onClick={onClose} data-glass-accent="" style={{
+                      <PortalSpaLink href={pickerHandoffUrl} onClick={onClose} style={{
                         ...secondaryAction,
                         marginTop: 12,
                         padding: '0 16px',
@@ -17039,8 +16987,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
               {reschedulableVisits.length > 0 && (
                 <section data-glass="card" style={{ ...card, padding: 16 }}>
-                  <div data-glass="chip" style={sectionTitle}><Icon name="calendar" size={14} strokeWidth={2} />Reschedule online</div>
-                  <div style={helperText}>Move a visit yourself — each link opens that visit's scheduling page. Use the form below for anything else.</div>
+                  <PortalHeading>Move a visit yourself</PortalHeading>
+                  <div style={helperText}>Use the form below for anything else.</div>
                   <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
                     {reschedulableVisits.map(v => (
                       <div key={v.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
@@ -17048,7 +16996,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                           <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>{v.serviceType || 'Service visit'}</div>
                           <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>{fmtDate(v.date, { weekday: 'short', month: 'short', day: 'numeric' })}</div>
                         </div>
-                        <PortalSpaLink href={v.rescheduleUrl} onClick={onClose} data-glass-accent="" style={{ ...secondaryAction, padding: '0 12px', flexShrink: 0 }}>
+                        <PortalSpaLink href={v.rescheduleUrl} onClick={onClose} style={{ ...secondaryAction, padding: '0 12px', flexShrink: 0 }}>
                           Reschedule
                         </PortalSpaLink>
                       </div>
@@ -17104,8 +17052,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
               {isProblemCategory && !pickerHandoffUrl && (
                 <section data-glass="card" style={{ ...card, padding: 16 }}>
-                  <div data-glass="chip" style={sectionTitle}><Icon name="zap" size={14} strokeWidth={2} />Priority</div>
-                  <div style={helperText}>Routine is best for most issues. Use urgent for active interior activity or access-sensitive timing.</div>
+                  <PortalHeading>How soon?</PortalHeading>
+                  <div style={helperText}>Choose urgent for pests active inside the home, or if access depends on timing.</div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 12 }}>
                     {[
                       { value: 'routine', label: 'Routine', desc: 'Next business window', icon: 'clock', color: B.wavesBlue, bg: '#F8FCFE' },
@@ -17148,7 +17096,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
               {!pickerHandoffUrl && (
               <section data-glass="card" style={{ ...card, padding: 16 }}>
-                <label htmlFor="portal-request-description" data-glass="chip" style={sectionTitle}><Icon name="clipboard" size={14} strokeWidth={2} />Details</label>
+                <PortalHeading as="label" htmlFor="portal-request-description">Details</PortalHeading>
                 <div style={helperText}>
                   {selectedCategory
                     ? `Tell us what you are seeing for ${selectedCategory.label.toLowerCase()}.`
@@ -17197,8 +17145,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
               {isProblemCategory && !pickerHandoffUrl && (
                 <section data-glass="card" style={{ ...card, padding: 16 }}>
-                  <div data-glass="chip" style={sectionTitle}><Icon name="map" size={14} strokeWidth={2} />Location</div>
-                  <div style={helperText}>Select the area where the issue is happening.</div>
+                  <PortalHeading>Where is it?</PortalHeading>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 12 }}>
                     {locationOptions.map(l => {
                       const active = location === l.value;
@@ -17232,8 +17179,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               <section data-glass="card" style={{ ...card, padding: 16 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
                   <div>
-                    <div data-glass="chip" style={sectionTitle}><Icon name="camera" size={14} strokeWidth={2} />Photos</div>
-                    <div style={helperText}>Optional, up to {photoLimit}. Photos help the technician identify the issue before arrival.</div>
+                    <PortalHeading>Photos</PortalHeading>
+                    <div style={helperText}>Optional, up to {photoLimit}.</div>
                   </div>
                   <div style={{ fontSize: 14, color: muted, fontWeight: 700, whiteSpace: 'nowrap' }}>{photos.length}/{photoLimit}</div>
                 </div>
@@ -17373,10 +17320,10 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               alignItems: 'center',
             }}>
               <div style={{ display: 'flex', gap: 8, minWidth: 0 }}>
-                <a data-glass-accent="" href="tel:+19412975749" style={{ ...secondaryAction, flex: compact ? 1 : '0 0 auto', padding: '0 12px' }}>
+                <a href="tel:+19412975749" style={{ ...secondaryAction, flex: compact ? 1 : '0 0 auto', padding: '0 12px' }}>
                   Call
                 </a>
-                <a data-glass-accent="" href="sms:+19412975749" style={{ ...secondaryAction, flex: compact ? 1 : '0 0 auto', padding: '0 12px' }}>
+                <a href="sms:+19412975749" style={{ ...secondaryAction, flex: compact ? 1 : '0 0 auto', padding: '0 12px' }}>
                   Text
                 </a>
               </div>
@@ -17473,7 +17420,7 @@ function MyRequestsCard({ focusRequestId } = {}) {
       }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Recent requests couldn&rsquo;t be loaded</div>
         <div style={{ fontSize: 14, color: '#475569', marginTop: 4 }}>A submitted request is not affected. Retry to view its receipt.</div>
-        <button data-glass-accent="" type="button" onClick={loadRequests} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, padding: '8px 12px' }}>Try again</button>
+        <button type="button" onClick={loadRequests} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, padding: '8px 12px' }}>Try again</button>
       </section>
     );
   }
@@ -17576,10 +17523,10 @@ const PRIMARY_TABS = [
 ];
 const MORE_TABS = [
   // Listed only while the server offers it (usePortalMessagesGate answers 200).
-  { id: 'messages', label: 'Messages', icon: 'message', description: 'Questions and answers with our team' },
-  { id: 'documents', label: 'Documents', icon: 'document', description: 'Reports, invoices, and agreements' },
-  { id: 'property', label: 'My Property', icon: 'house', description: 'Property details and service notes' },
-  { id: 'refer', label: 'Refer', icon: 'gift', description: 'Share Waves with friends and neighbors' },
+  { id: 'messages', label: 'Messages', icon: 'message' },
+  { id: 'documents', label: 'Documents', icon: 'document' },
+  { id: 'property', label: 'My Property', icon: 'house' },
+  { id: 'refer', label: 'Refer', sheetLabel: 'Refer a friend', icon: 'gift' },
 ];
 // C4: the read-only surfaces a cancelled customer keeps — plan (cancelled
 // state + restart), visit history, billing (pay what is owed), documents.
@@ -17762,10 +17709,7 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
           margin: '0 auto 12px',
         }} />
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
-          <div>
-            <div style={{ fontSize: 20, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.15 }}>Your Account</div>
-            <div style={{ marginTop: 3, fontSize: 14, color: muted }}>Documents, your property, and help when you need it.</div>
-          </div>
+          <PortalHeading>More</PortalHeading>
           <ShellCloseButton onClick={onClose} label="Close more menu" />
         </div>
 
@@ -17790,10 +17734,7 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
                 <span style={{ ...iconTile, background: isActive ? PORTAL_SHELL.surface : PORTAL_SHELL.soft }}>
                   <Icon name={t.icon} size={18} strokeWidth={2} />
                 </span>
-                <span style={{ minWidth: 0, flex: 1 }}>
-                  <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>{t.label}</span>
-                  <span style={{ display: 'block', marginTop: 2, fontSize: 14, color: muted, lineHeight: 1.35 }}>{t.description}</span>
-                </span>
+                <span style={{ minWidth: 0, flex: 1, fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text }}>{t.sheetLabel || t.label}</span>
                 {t.id === 'messages' && unread > 0 && <UnreadCount count={unread} />}
                 <Icon name="chevronRight" size={17} strokeWidth={2} style={{ color: muted }} />
               </button>
@@ -17817,10 +17758,7 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
               <span style={iconTile}>
                 <Icon name="camera" size={18} strokeWidth={2} />
               </span>
-              <span style={{ minWidth: 0, flex: 1 }}>
-                <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>Photo ID</span>
-                <span style={{ display: 'block', marginTop: 2, fontSize: 14, color: muted, lineHeight: 1.35 }}>Bugs, lawn, trees & shrubs</span>
-              </span>
+              <span style={{ minWidth: 0, flex: 1, fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text }}>Identify a bug or plant</span>
               <Icon name="chevronRight" size={17} strokeWidth={2} style={{ color: muted }} />
             </button>
           )}
@@ -17829,10 +17767,7 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
         <section data-glass="soft" style={{ ...card, padding: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={iconTile}><Icon name="sos" size={18} strokeWidth={2} /></span>
-            <div>
-              <div style={{ fontSize: 14, color: muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>Support</div>
-              <div style={{ marginTop: 2, fontSize: 14, color: PORTAL_SHELL.text, fontWeight: 700 }}>Need help with service?</div>
-            </div>
+            <span style={{ fontSize: 16, color: PORTAL_SHELL.text, fontWeight: 700 }}>Get help</span>
           </div>
           <div style={{
             display: 'grid',
@@ -17840,20 +17775,20 @@ function MoreSheet({ activeTab, onSelect, onClose, onRequest, onChat, onOpenPhot
             gap: 8,
             marginTop: 12,
           }}>
-            <a data-glass-accent="" href="tel:+19412975749" onClick={onClose} style={supportActionStyle}>Call</a>
-            <a data-glass-accent="" href="sms:+19412975749" onClick={onClose} style={supportActionStyle}>Text</a>
+            <a href="tel:+19412975749" onClick={onClose} style={supportActionStyle}>Call</a>
+            <a href="sms:+19412975749" onClick={onClose} style={supportActionStyle}>Text</a>
             {/* Request + Ask Waves AI create work / need an active plan — a
                 cancelled account (C4) passes neither, so only Call / Text
-                remain. "Ask Waves AI", not "Chat", beside "Text": owner pick
-                1A (UI audit 2026-11-02, UI-07). */}
+                remain. "Ask Waves", not "Chat", beside "Text": owner pick
+                1A (UI audit 2026-11-02, UI-07); short name owner 2026-12-26. */}
             {onRequest && (
-              <button data-glass-accent="" type="button" onClick={() => { onRequest(); onClose(); }} style={supportActionStyle}>
+              <button type="button" onClick={() => { onRequest(); onClose(); }} style={supportActionStyle}>
                 Request
               </button>
             )}
             {onChat && (
-              <button data-glass-accent="" type="button" onClick={() => { onChat(); onClose(); }} style={supportActionStyle}>
-                Ask Waves AI
+              <button type="button" aria-label="Ask Waves AI" onClick={() => { onChat(); onClose(); }} style={supportActionStyle}>
+                Ask Waves
               </button>
             )}
           </div>
@@ -18811,13 +18746,13 @@ export default function PortalPage() {
     ? formatPropertyAddress(activeProperty)
     : (propertyUnavailable || (selectedProperty && activePropertyId !== customer.id) ? '' : formatPropertyAddress(customer));
   const accountMenuItems = (allowedTabs ? (items) => items.filter(i => allowedTabs.includes(i.tab)) : (items) => items)([
-    { icon: 'home', label: 'Home', sub: 'Portal overview', tab: 'dashboard', action: () => switchTab('dashboard') },
-    { icon: 'plan', label: 'My Plan', sub: 'Services and bundle savings', tab: 'plan', action: () => switchTab('plan') },
-    { icon: 'calendar', label: 'Visits', sub: 'Upcoming and completed service', tab: 'visits', action: () => switchTab('visits') },
-    { icon: 'card', label: 'Billing', sub: 'Payments, cards, and history', tab: 'billing', action: () => switchTab('billing') },
-    { icon: 'gift', label: 'Refer & Earn', sub: 'Share Waves with neighbors', tab: 'refer', action: () => switchTab('refer') },
-    { icon: 'document', label: 'Documents', sub: 'Reports and agreements', tab: 'documents', action: () => switchTab('documents') },
-    { icon: 'house', label: 'My Property', sub: 'Property profile and notes', tab: 'property', action: () => switchTab('property') },
+    { icon: 'home', label: 'Home', tab: 'dashboard', action: () => switchTab('dashboard') },
+    { icon: 'plan', label: 'My Plan', tab: 'plan', action: () => switchTab('plan') },
+    { icon: 'calendar', label: 'Visits', tab: 'visits', action: () => switchTab('visits') },
+    { icon: 'card', label: 'Billing', tab: 'billing', action: () => switchTab('billing') },
+    { icon: 'gift', label: 'Refer & Earn', tab: 'refer', action: () => switchTab('refer') },
+    { icon: 'document', label: 'Documents', tab: 'documents', action: () => switchTab('documents') },
+    { icon: 'house', label: 'My Property', tab: 'property', action: () => switchTab('property') },
   ]);
   const accountSupportActions = [
     { icon: 'phone', label: 'Call', href: 'tel:+19412975749' },
@@ -18825,7 +18760,7 @@ export default function PortalPage() {
     // Request + Chat need an active plan (C4) and the account holder: a
     // cancelled account or a contact session keeps Call / Text only.
     ...(cancelledAccount || viewOnlyContact ? [] : [{ icon: 'wrench', label: 'Request', action: () => setShowReportIssue(true) }]),
-    ...(cancelledAccount || contactSession ? [] : [{ icon: 'bot', label: 'Ask Waves AI', action: () => setShowChat(true) }]),
+    ...(cancelledAccount || contactSession ? [] : [{ icon: 'bot', label: 'Ask', name: 'Ask Waves AI', action: () => setShowChat(true) }]),
   ];
   // Rate-the-app: inside the native shell an https store URL is a webview
   // navigation that strands the SPA (same trap as window.open — F-017), so
@@ -18998,9 +18933,6 @@ export default function PortalPage() {
                 zIndex: 200,
               }}>
                 <div style={{ padding: 14, background: PORTAL_SHELL.surface, borderBottom: `1px solid ${PORTAL_SHELL.border}` }}>
-                  <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, fontWeight: 700, letterSpacing: 0, textTransform: 'uppercase', marginBottom: 10 }}>
-                    Account
-                  </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <span style={{
                       width: 42,
@@ -19040,7 +18972,7 @@ export default function PortalPage() {
                 {propertiesError && (
                   <div role="alert" style={{ padding: 12, borderBottom: `1px solid ${PORTAL_SHELL.border}`, background: '#FFF7ED' }}>
                     <div style={{ fontSize: 14, color: PORTAL_SHELL.text, lineHeight: 1.4 }}>{propertiesError}</div>
-                    <button data-glass-accent="" type="button" onClick={refreshProperties} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 8, padding: '7px 10px', minHeight: 34 }}>Try again</button>
+                    <button type="button" onClick={refreshProperties} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 8, padding: '7px 10px', minHeight: 34 }}>Try again</button>
                   </div>
                 )}
                 {canSwitchProperties && (
@@ -19050,10 +18982,9 @@ export default function PortalPage() {
                       color: PORTAL_SHELL.muted,
                       fontWeight: 700,
                       letterSpacing: 0,
-                      textTransform: 'uppercase',
                       padding: '0 2px 8px',
                     }}>
-                      Service Property
+                      Property
                     </div>
                     <div style={{ display: 'grid', gap: 6 }}>
                       {portalProperties.map(property => {
@@ -19099,14 +19030,6 @@ export default function PortalPage() {
                   </div>
                 )}
                 <div style={{ padding: 12, background: PORTAL_SHELL.surface, borderBottom: `1px solid ${PORTAL_SHELL.border}` }}>
-                  <div style={{
-                    fontSize: 14,
-                    color: PORTAL_SHELL.muted,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: 0,
-                    padding: '0 2px 8px',
-                  }}>Support</div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
                     {accountSupportActions.map(action => {
                       const sharedStyle = {
@@ -19133,7 +19056,7 @@ export default function PortalPage() {
                       );
                       if (action.href) {
                         return (
-                          <a data-glass-accent="" key={action.label} href={action.href} onClick={() => setShowMenu(false)} style={sharedStyle}>
+                          <a key={action.label} href={action.href} onClick={() => setShowMenu(false)} style={sharedStyle}>
                             {content}
                           </a>
                         );
@@ -19142,7 +19065,7 @@ export default function PortalPage() {
                         <button
                           key={action.label}
                           type="button"
-                          data-glass-accent=""
+                          aria-label={action.name}
                           onClick={() => { action.action(); setShowMenu(false); }}
                           style={sharedStyle}
                         >
@@ -19187,10 +19110,7 @@ export default function PortalPage() {
                         }}>
                           <Icon name={item.icon} size={16} strokeWidth={2} />
                         </span>
-                        <span style={{ minWidth: 0, flex: 1 }}>
-                          <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>{item.label}</span>
-                          <span style={{ display: 'block', marginTop: 1, fontSize: 14, color: PORTAL_SHELL.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.sub}</span>
-                        </span>
+                        <span style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>{item.label}</span>
                         {isActive && <Icon name="check" size={15} strokeWidth={2.2} style={{ color: B.glassNavy }} />}
                       </button>
                     );
@@ -19225,10 +19145,7 @@ export default function PortalPage() {
                     }}>
                       <Icon name="star" size={16} strokeWidth={2} />
                     </span>
-                    <span style={{ minWidth: 0, flex: 1 }}>
-                      <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>Rate the Waves App</span>
-                      <span style={{ display: 'block', marginTop: 1, fontSize: 14, color: PORTAL_SHELL.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Love the app? Leave a quick review</span>
-                    </span>
+                    <span style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.text }}>Rate the Waves app</span>
                   </button>
                   <button
                     type="button"
