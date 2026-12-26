@@ -73,15 +73,9 @@ async function openSheet(request, service = SERVICE, props = {}) {
   render(<FastCompleteLawnReserviceSheet service={service} request={request} onClose={() => {}} {...props} />);
   await screen.findByRole('button', { name: /^Celsius WG/ });
 }
-const issue = (name) => within(screen.getByRole('heading', { name: 'Treating for' }).closest('section')).getByRole('button', { name });
 // Celsius on, the three required taps set.
 function tapRequired() {
   fireEvent.click(screen.getByRole('button', { name: /^Celsius WG/ }));
-  fireEvent.click(issue('Dollarweed'));
-  fireEvent.click(within(within(screen.getByRole('group', { name: 'Celsius WG' })).getByRole('group', { name: 'For' })).getByRole('button', { name: 'Dollarweed' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
-  fireEvent.click(within(within(screen.getByRole('group', { name: 'Celsius WG' })).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Front lawn' }));
 }
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 async function complete(request) {

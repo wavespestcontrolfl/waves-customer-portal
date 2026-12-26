@@ -8,10 +8,9 @@
 //
 // The visit stays a TYPED one_time_lawn_treatment completion: the sheet sends
 // that type's structuredFindings through the full /admin/dispatch/:id/complete,
-// so every server rule still runs. The sheet asks for the type's only required
-// field (lawn condition) plus how heavy the weeds were; it sends nothing else (no
-// work_completed, photos, lawn assessment, scores or follow-up). It does not ask
-// what a product was for or which side of the lawn it went on (owner 2026-12-26).
+// so every server rule still runs, with no findings: the sheet asks only what was
+// applied (owner 2026-12-26), never what a product was for, which side of the lawn
+// it went on, how heavy the weeds were or the lawn's condition.
 //
 // Nothing is assumed applied. The products this property's last lawn visit
 // recorded are SUGGESTION tiles, off until tapped; an amount fills only from
@@ -61,7 +60,7 @@ import { inUsageUnit, lawnAmountText } from '../../lib/lawn-sheet-rows';
 import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, SavedView, useFastCompleteCloseGuard,
+  AmountEntry, CLOSED_VISIT_STATUSES, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, SavedView, useFastCompleteCloseGuard,
   VisitBody, SheetHeader, VisitNote, isSendableRateUnit, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -76,12 +75,6 @@ import {
 } from './FastCompleteSpeedParts';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
-
-// The typed form's option lists (server/services/project-types.js
-// one_time_lawn_treatment findingsFields): the server rejects any value outside
-// them. The sheet's test pins these against the server's lists.
-export const WEED_PRESSURE_OPTIONS = ['None observed', 'Light', 'Moderate', 'Heavy'];
-export const LAWN_CONDITION_OPTIONS = ['Excellent', 'Good', 'Fair', 'Poor', 'Recovering', 'Stressed'];
 
 // The completion text the full typed form posts by default for this visit
 // (SchedulePage: sendSms starts true; includePayLink is true whenever there is
@@ -379,7 +372,7 @@ const amountAskOf = (row) => {
   return isMixRow(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
 };
 
-function missingRequirement({ form, rows, ctx, dictationPending, voice = null }) {
+function missingRequirement({ rows, ctx, dictationPending, voice = null }) {
   const active = rows.filter((row) => row.active);
   const outOfStock = !ctx.stockAdvisory && active.find((row) => stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
   const missingAmount = active.find((row) => !hasAmount(row));
@@ -395,8 +388,6 @@ function missingRequirement({ form, rows, ctx, dictationPending, voice = null })
     [missingAmount, missingAmount && amountAskOf(missingAmount)],
     [missingMethod, missingMethod && `Pick how ${missingMethod.name} went down.`],
     [missingArea, missingArea && `Enter the square feet treated for ${missingArea.name}.`],
-    [!form.pressure, 'Select the weed pressure.'],
-    [!form.condition, 'Select the lawn condition.'],
     // Voice fill: the note is still being read, a product it set waits on the
     // tech's ✓, or something it could not settle is still open.
     [voice?.filling, 'Reading your note…'],
@@ -429,10 +420,7 @@ function completionBody({ form, rows, ctx, customerText }) {
     }),
     structuredFindings: {
       type: 'one_time_lawn_treatment',
-      values: {
-        lawn_condition: form.condition,
-        weed_pressure: form.pressure,
-      },
+      values: {},
     },
     technicianNotes: form.note.trim(),
     ...customerText,
@@ -516,7 +504,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '', pressure: '', condition: '' });
+  const [form, setForm] = useState({ note: '' });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => {
@@ -546,7 +534,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
 
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
-    form, rows, ctx, dictationPending,
+    rows, ctx, dictationPending,
     voice: voice.enabled ? { filling: voice.filling, confirms: voice.confirms.length, checks: voice.checks.length } : null,
   }), asks));
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
@@ -594,16 +582,6 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
           <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
-          <ChoiceSection title="Pressure seen" columns={2}>
-            {WEED_PRESSURE_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.pressure === label} onClick={() => setField('pressure', label)} />
-            ))}
-          </ChoiceSection>
-          <ChoiceSection title="Lawn condition" columns={3}>
-            {LAWN_CONDITION_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.condition === label} onClick={() => setField('condition', label)} />
-            ))}
-          </ChoiceSection>
           <CloseoutExtras wrapUp={wrapUp} clip={{ service, request, locked }} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -691,17 +669,17 @@ function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
 
 // `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
 // An applied product: how much (blank until the tech enters it, or last time's amount, labeled) and its rate. How it went down is
-// asked only when no earlier visit says so.
+// asked only when the product can go down more than one way.
 function ProductEditor({ row, methods, sqft, rate, locked, onChange, fullForm }) {
   const amountId = useId();
-  const [asksHow] = useState(() => row.added || !row.method);
+  const ways = fittingChoices(methods, row.product, 'lawn', [row.method]);
   const part = { row, locked, onChange };
   return (
     <>
       <AmountEntry id={amountId} row={row} locked={locked} oneUnit onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateLine rate={rate} />
-      {asksHow && <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
+      {(ways.length > 1 || !row.method) && <MethodSection {...part} methods={ways} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
       {sqft && <SqftSection {...part} />}
     </>
   );
