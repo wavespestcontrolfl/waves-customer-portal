@@ -16,6 +16,10 @@ jest.mock('../services/email-template-library', () => ({
     message: { provider_message_id: 'sg-123', status: 'sent', sent_at: '2026-05-20T12:00:00.000Z' },
   })),
 }));
+jest.mock('../services/card-enrollment-email', () => ({
+  sendAutopayEnrollmentConfirmation: jest.fn(async () => null),
+  autopayTimingPayload: jest.fn(async (_id, isBank) => (isBank ? { debit_timing_line: 'debited' } : { charge_timing_line: 'charged' })),
+}));
 jest.mock('../services/customer-contact', () => ({
   getInvoiceEmailRecipients: jest.fn(() => [{ email: 'billing@example.com', name: 'Taylor Morgan', role: 'primary' }]),
 }));
@@ -169,14 +173,61 @@ describe('payment lifecycle email sender', () => {
     });
 
     expect(EmailTemplates.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
-      templateKey: 'payment.autopay_enabled',
+      templateKey: 'autopay.enrollment_confirmation',
       to: 'billing@example.com',
       idempotencyKey: 'payment.autopay_enabled:cust-1:pm-1:2026-05-20',
       suppressionGroupKey: 'transactional_required',
       payload: expect.objectContaining({
         first_name: 'Taylor',
         payment_method_label: 'Visa ending in 4242',
+        charge_timing_line: 'charged',
       }),
+    }));
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload).not.toHaveProperty('authorization_text');
+  });
+
+  test.each([
+    ['sent now', { sent: true, message: { provider_message_id: 'sg-copy', recipient_email_snapshot: 'billing@example.com' } }],
+    ['sent minutes ago by the card save', { sent: true, deduped: true, message: { provider_message_id: 'sg-copy', recipient_email_snapshot: 'billing@example.com', sent_at: new Date().toISOString() } }],
+  ])('Auto Pay turned on: a customer who signed an authorization gets that one email, not two (%s)', async (_label, copy) => {
+    const { sendAutopayEnrollmentConfirmation } = require('../services/card-enrollment-email');
+    sendAutopayEnrollmentConfirmation.mockResolvedValueOnce(copy);
+    setDbQueues(lifecycleQueues());
+    const result = await PaymentLifecycleEmail.sendAutopayEnabled({ customerId: 'cust-1', paymentMethodId: 'pm-1' });
+    expect(result).toEqual({ ok: true, messageId: 'sg-copy' });
+    expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('a separate billing contact still hears that Auto Pay is on when the authorization copy went to the account holder', async () => {
+    const { sendAutopayEnrollmentConfirmation } = require('../services/card-enrollment-email');
+    sendAutopayEnrollmentConfirmation.mockResolvedValueOnce({ sent: true, message: { recipient_email_snapshot: 'taylor@example.com' } });
+    const [first, second] = [0, 1].map(() => lifecycleQueues());
+    setDbQueues({
+      payment_methods: [chain({ first: paymentMethod() })],
+      customers: [...first.customers, ...second.customers],
+      notification_prefs: [...first.notification_prefs, ...second.notification_prefs],
+      customer_interactions: first.customer_interactions,
+    });
+    await PaymentLifecycleEmail.sendAutopayEnabled({ customerId: 'cust-1', paymentMethodId: 'pm-1' });
+    expect(EmailTemplates.sendTemplate).toHaveBeenCalledTimes(1);
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0]).toMatchObject({ to: 'billing@example.com', templateKey: 'autopay.enrollment_confirmation' });
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload).not.toHaveProperty('authorization_text');
+  });
+
+  test('Auto Pay turned on again after the authorization copy went out: the email still goes, in bank wording for a bank account', async () => {
+    const { sendAutopayEnrollmentConfirmation } = require('../services/card-enrollment-email');
+    sendAutopayEnrollmentConfirmation.mockResolvedValueOnce({ sent: true, deduped: true, message: { sent_at: '2026-01-05T12:00:00.000Z', recipient_email_snapshot: 'billing@example.com' } });
+    const [first, second] = [lifecycleQueues(), lifecycleQueues()];
+    setDbQueues({
+      payment_methods: [chain({ first: { id: 'pm-2', method_type: 'ach', bank_name: 'Chase', bank_last_four: '6789' } })],
+      customers: [...first.customers, ...second.customers],
+      notification_prefs: [...first.notification_prefs, ...second.notification_prefs],
+      customer_interactions: first.customer_interactions,
+    });
+    await PaymentLifecycleEmail.sendAutopayEnabled({ customerId: 'cust-1', paymentMethodId: 'pm-2', enabledDate: '2026-05-20' });
+    expect(EmailTemplates.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
+      templateKey: 'autopay.enrollment_confirmation_ach',
+      payload: expect.objectContaining({ debit_timing_line: 'debited' }),
     }));
   });
 

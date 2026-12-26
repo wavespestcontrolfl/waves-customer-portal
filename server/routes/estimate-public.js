@@ -15775,7 +15775,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       .catch((e) => logger.error(`[estimate-accept] membership.started email failed for customer ${customerId}: ${e.message}`));
     if (membershipDue && !foldMembership) void sendMembershipStarted();
     // "You're booked — here's what happens next" onboarding email
-    // (estimate.accepted_onboarding). Post-commit, fire-and-forget, and
+    // (estimate.accepted_signup). Post-commit, fire-and-forget, and
     // idempotent per estimate so an accept retry can't double-send. The
     // earliest visit the accept flow scheduled (if any) supplies the
     // appointment line; the template degrades cleanly when none exists.

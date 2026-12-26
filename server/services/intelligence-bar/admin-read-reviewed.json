@@ -865,7 +865,7 @@
     },
     {
       "endpoint": "/admin/email-templates",
-      "reviewed": "Handler (admin-email-templates.js GET /): email_templates select (metadata only: the template wording lives in email_template_versions, which this handler only counts), optional mode/purpose/status filters and a parameterized ilike search on name, key and description, plus version, draft and automation counts. No customer data, no write; read end to end. Keep mode: identity, purpose, sender, status and counts only. The *_key fields are left out: the run-time credential rule masks any key-named field. Re-reviewed 2026-11-02 (bed bug heat prep, Drive audit item 3): the only chain change is the protected template and automation key sets gaining prep.bed_bug_heat (constants); signals and unresolved unchanged, no new read or write. Re-reviewed 2026-11-17 (bank payment failure email, PR #7901): the only chain change is the protected template key set gaining payment.ach_card_fallback, payment.ach_retry_notice, payment.ach_suspended and payment.ach_suspended_no_card (constants); signals and unresolved unchanged, no new read or write. Re-reviewed 2026-11-28 (comms audit PR 6, #8620 cleanup): dropped the dead email_template_automations count query (automation_count returns 0 and can_delete uses canHardDeleteTemplate(t)); fewer reads, same response shape, signals and unresolved unchanged, no new read or write.",
+      "reviewed": "Handler (admin-email-templates.js GET /): email_templates select (metadata only: the template wording lives in email_template_versions, which this handler only counts), optional mode/purpose/status filters and a parameterized ilike search on name, key and description, plus version, draft and automation counts. No customer data, no write; read end to end. Keep mode: identity, purpose, sender, status and counts only. The *_key fields are left out: the run-time credential rule masks any key-named field. Re-reviewed 2026-11-02 (bed bug heat prep, Drive audit item 3): the only chain change is the protected template and automation key sets gaining prep.bed_bug_heat (constants); signals and unresolved unchanged, no new read or write. Re-reviewed 2026-11-17 (bank payment failure email, PR #7901): the only chain change is the protected template key set gaining payment.ach_card_fallback, payment.ach_retry_notice, payment.ach_suspended and payment.ach_suspended_no_card (constants); signals and unresolved unchanged, no new read or write. Re-reviewed 2026-11-28 (comms audit PR 6, #8620 cleanup): dropped the dead email_template_automations count query (automation_count returns 0 and can_delete uses canHardDeleteTemplate(t)); fewer reads, same response shape, signals and unresolved unchanged, no new read or write. Re-reviewed 2026-12-26 (duplicate emails combined, #11301): the only chain change is the protected template key set, which drops the retired late-payment and extension-notice keys and names autopay.enrollment_confirmation in place of payment.autopay_enabled (constants); signals and unresolved unchanged, no new read or write.",
       "scope": "broad",
       "office": true,
       "query": [
@@ -901,7 +901,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "380cc1fcf552e6c5aab5cc9c654002f7"
+      "hash": "a044df21af16ba03c1c6342b4041e8f7"
     },
     {
       "endpoint": "/admin/estimates",

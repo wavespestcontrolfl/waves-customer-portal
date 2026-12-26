@@ -118,8 +118,10 @@ describe('the onboarding email itself', () => {
     const res = await sendEstimateAcceptedOnboarding(base);
     expect(res).toEqual({ sent: true });
     const call = EmailTemplates.sendTemplate.mock.calls[0][0];
-    expect(call.templateKey).toBe('estimate.accepted_onboarding');
+    expect(call.templateKey).toBe('estimate.accepted_signup');
     expect(call.categories).toEqual(['estimate_accepted_onboarding']);
+    // An opt-out of service emails still stops it; only the plan record is required mail.
+    expect(call.suppressionGroupKey).toBe('service_operational');
     expect(Object.keys(call.payload).sort()).toEqual(['acceptance_note', 'appointment_line', 'company_phone', 'customer_portal_url', 'first_name', 'service_type']);
     expect(Membership.buildMembershipStartedSection).not.toHaveBeenCalled();
   });
@@ -128,7 +130,7 @@ describe('the onboarding email itself', () => {
     mockDb();
     EmailTemplates.sendTemplate.mockResolvedValue({ sent: true });
     await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
-    expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe('estimate.accepted_onboarding');
+    expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe('estimate.accepted_signup');
     expect(EmailTemplates.sendTemplate.mock.calls[0][0].payload.plan_name).toBeUndefined();
   });
 
@@ -179,7 +181,7 @@ describe('the onboarding email itself', () => {
       EmailTemplates.sendTemplate.mockResolvedValue({ sent: true });
       const res = await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
       const call = EmailTemplates.sendTemplate.mock.calls[0][0];
-      expect(call.templateKey).toBe('estimate.accepted_onboarding');
+      expect(call.templateKey).toBe('estimate.accepted_signup');
       expect(call.categories).toEqual(['estimate_accepted_onboarding']);
       expect(call.payload.property_address).toBeUndefined();
       expect(res.coversMembership).toBeUndefined();
@@ -251,7 +253,7 @@ describe('the onboarding email itself', () => {
         mockDb();
         EmailTemplates.sendTemplate.mockResolvedValue(rendered());
         const res = await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
-        expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe('estimate.accepted_onboarding');
+        expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe('estimate.accepted_signup');
         expect(res.coversMembership).toBeUndefined();
       });
 
@@ -261,7 +263,7 @@ describe('the onboarding email itself', () => {
           .mockRejectedValueOnce(Object.assign(new Error('template not found'), { code: 'EMAIL_TEMPLATE_UNAVAILABLE' }))
           .mockResolvedValueOnce(rendered());
         const res = await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
-        expect(EmailTemplates.sendTemplate.mock.calls[1][0].templateKey).toBe('estimate.accepted_onboarding');
+        expect(EmailTemplates.sendTemplate.mock.calls[1][0].templateKey).toBe('estimate.accepted_signup');
         expect(res.coversMembership).toBeUndefined();
       });
 
@@ -308,6 +310,7 @@ describe('the onboarding email itself', () => {
         const call = EmailTemplates.sendTemplate.mock.calls[0][0];
         expect(call.templateKey).toBe('estimate.accepted_additional_property');
         expect(call.categories).toEqual(['estimate_accepted_onboarding', 'signup_short']);
+        expect(call.suppressionGroupKey).toBeUndefined();
         expect(call.payload).toMatchObject({ property_street: '12 Palm Ave', property_address: '12 Palm Ave, Bradenton, FL 34205' });
         expect(call.idempotencyKey).toBe('estimate.accepted_onboarding:est-1:acc:acc-2');
       });
@@ -437,7 +440,7 @@ describe('the onboarding email itself', () => {
         const res = await sendEstimateAcceptedOnboarding({ ...base, signup: SIGNUP });
         expect(EmailTemplates.sendTemplate.mock.calls[0][0].templateKey).toBe(key);
         const retry = EmailTemplates.sendTemplate.mock.calls[1][0];
-        expect(retry.templateKey).toBe('estimate.accepted_onboarding');
+        expect(retry.templateKey).toBe('estimate.accepted_signup');
         expect(retry.categories).toEqual(['estimate_accepted_onboarding']);
         expect(retry.payload.plan_name).toBeUndefined();
         expect(res.sent).toBe(true);

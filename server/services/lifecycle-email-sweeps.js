@@ -230,12 +230,12 @@ const ACCEPTANCE_COPY_SETTLE_MINUTES = 30; // give the post-commit send time to 
 const ACCEPTANCE_COPY_ESCALATE_DAYS = 7;
 const SENT_ISH = ['sent', 'delivered', 'opened', 'clicked'];
 
-// Does the ACTIVE estimate.accepted_onboarding version reference the
+// Does the ACTIVE estimate.accepted_signup version reference the
 // acceptance_note variable (block or text body)?
 async function activeOnboardingTemplateCarriesNote() {
   try {
     const { loadTemplateByKey } = require('./email-template-library');
-    const loaded = await loadTemplateByKey('estimate.accepted_onboarding');
+    const loaded = await loadTemplateByKey('estimate.accepted_signup');
     const v = loaded?.activeVersion;
     if (!v) return false;
     const blocks = typeof v.blocks === 'string' ? v.blocks : JSON.stringify(v.blocks || []);
@@ -306,7 +306,7 @@ async function runAcceptanceCopySweep() {
         // Codex P1) — never a daily duplicate while it is still missing.
         if (!row.copy_escalated_at) {
           const estimate = await db('estimates').where({ id: row.estimate_id }).first('id', 'customer_name', 'address');
-          await escalate(estimate, `${estimate?.address || 'no address'} — the onboarding email went out without the accepted-terms copy: the active estimate.accepted_onboarding template version has no {{acceptance_note}} block. Restore the block (Email Templates) and the copy will be re-sent; meanwhile the accepted estimate page / PDF carries the same record.`);
+          await escalate(estimate, `${estimate?.address || 'no address'} — the onboarding email went out without the accepted-terms copy: the active estimate.accepted_signup template version has no {{acceptance_note}} block. Restore the block (Email Templates) and the copy will be re-sent; meanwhile the accepted estimate page / PDF carries the same record.`);
         }
         if (templateCarriesNote === null) templateCarriesNote = await activeOnboardingTemplateCarriesNote();
         if (!templateCarriesNote) continue;
@@ -345,7 +345,7 @@ async function runAcceptanceCopySweep() {
       if (result?.copyMissing) {
         // Sent WITHOUT the copy (template version lacks the block) — surface now.
         if (!row.copy_escalated_at) {
-          await escalate(estimate, `${estimate.address || 'no address'} — the onboarding email went out without the accepted-terms copy: the active estimate.accepted_onboarding template version has no {{acceptance_note}} block. Restore the block (Email Templates) and the copy will be re-sent; meanwhile the accepted estimate page / PDF carries the same record.`);
+          await escalate(estimate, `${estimate.address || 'no address'} — the onboarding email went out without the accepted-terms copy: the active estimate.accepted_signup template version has no {{acceptance_note}} block. Restore the block (Email Templates) and the copy will be re-sent; meanwhile the accepted estimate page / PDF carries the same record.`);
         }
         continue;
       }
