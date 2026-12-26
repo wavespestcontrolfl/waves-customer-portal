@@ -410,15 +410,15 @@ function tallyStillDeciding(card, signalAt, row, outcome) {
   if (disposition === 'expired_viewed') card.expiredViewedAfter += 1;
 }
 
-async function winLossSlices({ days = 90 } = {}) {
-  const cutoffMs = Date.now() - days * 86400000;
-  const cutoff = new Date(cutoffMs);
+// Estimates resolved from `fromMs` up to `beforeMs`, dated by resolutionDateMs. `narrow` adds a caller's own exclusions.
+async function resolvedRows(fromMs, { beforeMs = Infinity, narrow = () => {} } = {}) {
+  const cutoff = new Date(fromMs);
   // Window prefilter is a deliberate SUPERSET built from every column the
   // resolution-date chain can pick (the admin decline patch stamps
   // declined_at WITHOUT touching updated_at, so updated_at alone would drop
   // a freshly-declined old estimate); the precise resolution-date filter
   // below trims to the real window.
-  const rows = await db('estimates')
+  const query = db('estimates')
     // Resolved statuses, PLUS archived live rows that carry a disposition —
     // their loss classification lives only in that column (status stays
     // sent/viewed on archive).
@@ -429,8 +429,52 @@ async function winLossSlices({ days = 90 } = {}) {
       .orWhere('expires_at', '>=', cutoff)
       .orWhere('disposition_at', '>=', cutoff)
       .orWhere('updated_at', '>=', cutoff)
-      .orWhere('created_at', '>=', cutoff))
-    .select(...SLICE_COLUMNS);
+      .orWhere('created_at', '>=', cutoff));
+  narrow(query);
+  const rows = await query.select(...SLICE_COLUMNS);
+  return rows.filter((row) => {
+    const at = resolutionDateMs(row);
+    return at != null && at >= fromMs && at < beforeMs;
+  });
+}
+
+function outcomeOf(row) {
+  const accepted = row.status === 'accepted';
+  const disposition = accepted ? null : effectiveDisposition(row);
+  const bookedOtherWay = isBookedOtherWayRow(row, disposition);
+  return { accepted, disposition, bookedOtherWay, isWon: accepted || bookedOtherWay, leavesRates: excludedFromRatesRow(row, disposition) };
+}
+
+// One estimate can carry several lines; each line records the outcome
+// of the estimate it rode on (a bundle loss is a loss for every line).
+function tallyServiceLines(byServiceLine, row, estimateData, isWon) {
+  const lines = inferEstimateServiceLines({
+    ...row,
+    estimateData,
+    serviceInterest: row.service_interest,
+    monthlyTotal: parseFloat(row.monthly_total || 0),
+    onetimeTotal: parseFloat(row.onetime_total || 0),
+  });
+  for (const key of new Set(lines.map((l) => l.key || 'unknown'))) tallyKeyed(byServiceLine, key, isWon);
+}
+const serviceLineList = (byServiceLine) => keyedToList(byServiceLine, (k) => SERVICE_LINE_LABELS[k] || k);
+
+/** Why estimates resolved in the window were lost ([{ code, count }]) and how often each service line wins. */
+async function lossesAndServiceWins({ from, before, narrow }) {
+  const losses = new Map();
+  const byServiceLine = new Map();
+  for (const row of await resolvedRows(from.getTime(), { beforeMs: before.getTime(), narrow })) {
+    const { disposition, isWon, leavesRates } = outcomeOf(row);
+    if (dispositionGroup(disposition) === 'lost') losses.set(disposition, (losses.get(disposition) || 0) + 1);
+    // As in winLossSlices: an archived loss keeps its reason, and leaves every rate with the archived wins.
+    if (!row.archived_at && !leavesRates) tallyServiceLines(byServiceLine, row, parseEstimateData(row.estimate_data), isWon);
+  }
+  return { losses: [...losses].map(([code, count]) => ({ code, count })), byServiceLine: serviceLineList(byServiceLine) };
+}
+
+async function winLossSlices({ days = 90 } = {}) {
+  const cutoffMs = Date.now() - days * 86400000;
+  const rows = await resolvedRows(cutoffMs);
   // Second, status-agnostic read for the sent-cohort funnel: everything sent
   // inside the window, open offers included (they are the "open" bar).
   // Archived rows deliberately INCLUDED — sentCohorts keeps their
@@ -499,18 +543,9 @@ async function winLossSlices({ days = 90 } = {}) {
   let bookedCodeNotWinCount = 0;
 
   for (const row of rows) {
-    // This card reports RATES, so archived rows drop symmetrically —
-    // counting archived wins without the archived losses would skew rates upward.
-    const resolvedAt = resolutionDateMs(row);
-    if (resolvedAt == null || resolvedAt < cutoffMs) continue;
-    const accepted = row.status === 'accepted';
+    const { accepted, disposition, bookedOtherWay, isWon, leavesRates } = outcomeOf(row);
     const estimateData = parseEstimateData(row.estimate_data);
-
-    const disposition = accepted ? null : effectiveDisposition(row);
-    const bookedOtherWay = isBookedOtherWayRow(row, disposition);
-    const leavesRates = excludedFromRatesRow(row, disposition);
     if (leavesRates && isBookedOtherWay(disposition)) bookedCodeNotWinCount += 1;
-    const isWon = accepted || bookedOtherWay;
     if (disposition) byDispositionCount.set(disposition, (byDispositionCount.get(disposition) || 0) + 1);
     if (stillDecidingAt.has(String(row.id))) {
       tallyStillDeciding(stillDeciding, stillDecidingAt.get(String(row.id)), row, { accepted, bookedOtherWay, disposition, leavesRates });
@@ -525,16 +560,7 @@ async function winLossSlices({ days = 90 } = {}) {
     tally(totals, isWon);
     if (bookedOtherWay) wonBookedOtherWay += 1;
 
-    const lines = inferEstimateServiceLines({
-      ...row,
-      estimateData,
-      serviceInterest: row.service_interest,
-      monthlyTotal: parseFloat(row.monthly_total || 0),
-      onetimeTotal: parseFloat(row.onetime_total || 0),
-    });
-    // One estimate can carry several lines; each line records the outcome
-    // of the estimate it rode on (a bundle loss is a loss for every line).
-    for (const key of new Set(lines.map((l) => l.key || 'unknown'))) tallyKeyed(byServiceLine, key, isWon);
+    tallyServiceLines(byServiceLine, row, estimateData, isWon);
     tallyKeyed(byLeadSource, String(leadSources.get(row.id) || '').toLowerCase() || 'unknown', isWon);
     // Quote-wizard drafts omit the column and persist the calculated tier
     // at engineResult.waveGuard.tier (GH codex P2) — read every shape.
@@ -633,7 +659,7 @@ async function winLossSlices({ days = 90 } = {}) {
     recurringBandsByFlag,
     byDisposition,
     stillDeciding,
-    byServiceLine: keyedToList(byServiceLine, (k) => SERVICE_LINE_LABELS[k] || k),
+    byServiceLine: serviceLineList(byServiceLine),
     byLeadSource: keyedToList(byLeadSource),
     byWaveguardTier: keyedToList(byWaveguardTier, (k) => (k === 'none' ? 'No bundle' : k.charAt(0).toUpperCase() + k.slice(1))),
     sentCohorts: sentCohorts(sentRows, { days, nowMs: Date.now() }),
@@ -642,6 +668,7 @@ async function winLossSlices({ days = 90 } = {}) {
 
 module.exports = {
   winLossSlices,
+  lossesAndServiceWins,
   // Shared with estimate-source-performance so every card on the page uses
   // ONE denominator rule (GH codex P1): never-winnable rows leave rates.
   effectiveDisposition,

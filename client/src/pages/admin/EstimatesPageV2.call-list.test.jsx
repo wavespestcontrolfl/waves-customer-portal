@@ -206,6 +206,14 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
 const rowIds = (container) =>
   Array.from(container.querySelectorAll("[data-person]")).map((n) => n.getAttribute("data-person").replace("customer:customer-", ""));
 
+it("a tap on Call today in the Open chart opens the rows it counts, oldest first", async () => {
+  const { container } = renderPage(1440, "?tab=dashboard");
+  const row = (await screen.findByText("Call today")).closest("button");
+  expect(within(row).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
+  fireEvent.click(row);
+  await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
+});
+
 const searchBox = () => screen.getByRole("searchbox", { name: "Search" });
 const type = (value) => fireEvent.change(searchBox(), { target: { value } });
 

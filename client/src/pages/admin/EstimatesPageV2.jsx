@@ -125,6 +125,7 @@ import {
   useEstimateToggles,
 } from "./estimateRowActions";
 import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
+import QuotesDashboard from "./quotes/QuotesDashboard";
 import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -201,7 +202,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows the list and the Open chart count, on desktop and phone: the open pipeline plus archived wins (won = won forever).
+// The rows Leads and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -218,11 +219,12 @@ const CALL_LIST_MATCHERS = {
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
   pick_reason: (e) => isPickReasonEstimate(e),
 };
+// The lists a link may open: the approval and unsent-draft bells, and the rows of Open on the Dashboard tab.
+const LINKED_LISTS = ["awaiting_approval", "drafts", "call_today", "follow_up_overdue", "going_cold"];
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
-  if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
-  if (searchParams.get("filter") === "drafts") return "drafts";
-  return null;
+  const list = searchParams.get("filter");
+  return LINKED_LISTS.includes(list) ? list : null;
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -707,6 +709,7 @@ function fmtDateTime(value) {
 // The page's one tab row, one word each (owner 2026-12-25). A person and their estimates are one row of Leads.
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
+  { key: "dashboard", label: "Dashboard" },
 ];
 function PipelineCommandHeader({
   activeTab,
@@ -1395,7 +1398,7 @@ function estimateMatchesTableSearch(estimate, query) {
   return [...fields, estimate.customerPhone].some((value) => String(value || "").toLowerCase().includes(needle));
 }
 
-const TABS = ["leads", "new"];
+const TABS = ["leads", "dashboard", "new"];
 const PREFILL_PARAM_KEYS = [
   "leadId",
   "customerId",
@@ -2292,6 +2295,7 @@ function EstimatesWorkspace() {
     else next.set("tab", key);
     setSearchParams(next, { replace: false });
   }, [searchParams, setSearchParams]);
+  const openList = (list) => setSearchParams(list === "new" ? { leadStatus: "new" } : { filter: list });
   return (
     <UiSurface
       density={activeTab === "new" ? "legacy" : "comfortable"}
@@ -2308,6 +2312,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

@@ -1,22 +1,51 @@
 /**
- * The charts inside Quotes (owner 2026-12-24: company-wide charts stay on the Dashboard, a section's own charts sit in it).
- * speedToLead: how fast new leads hear from us, whether a person reached them, and how often each speed books.
- * estimateResults: what each month's decided estimates came to, and how far the last 30 days' sends got.
- * Read-only.
+ * The charts of the Dashboard tab in Quotes (owner 2026-12-25), all for one period of Eastern days. Read-only.
+ * The date each one goes by:
+ *   won and lost: the day the estimate was accepted, was declined or ran out;
+ *   first contact and the steps: the day the person first asked;
+ *   lost reasons: for an estimate the day it was lost, for a person who never had one the day they first asked
+ *     (a lead does not keep the day it was lost);
+ *   services: the day the estimate was decided.
  */
 const db = require('../models/db');
-const { addETDays, etDateString, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
-const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { addETDays, etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
+const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { scopeToProspects } = require('./lead-statuses');
-const { bookedWinSql } = require('./estimate-disposition');
-const { loadLeadReachStats } = require('./lead-reach-stats');
+const { bookedWinSql, dispositionFromDeclineReason } = require('./estimate-disposition');
+const { lossesAndServiceWins } = require('./estimate-winloss');
+const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
 
-const RECENT_DAYS = 30;
-const monthStarts = (now) => Array.from({ length: 12 }, (_, i) => etMonthStart(now, i - 11));
-const fullName = (alias) => db.raw(`LOWER(COALESCE(${alias}.first_name, '') || ' ' || COALESCE(${alias}.last_name, ''))`);
+const PERIODS = ['month', '30d', '90d', '6m', 'year', 'last_year'];
+const addDays = (day, n) => etDateString(addETDays(parseETDateTime(`${day}T12:00`), n));
 
-// Minutes from first contact to our first response, up to and including `max`.
-const SPEEDS = [{ key: 'min15', max: 15 }, { key: 'hour', max: 60 }, { key: 'day', max: 1440 }, { key: 'later', max: Infinity }];
+// Seven days each. A period of 30 or 90 days ends on a full week, so the odd days fall at its start: a few days there
+// join the first full week, because on their own they would read as a slow one.
+function weeklyBuckets(period, today) {
+  const days = { '30d': 30, '90d': 90 }[period];
+  const from = days ? addDays(today, 1 - days) : etMonthStart(parseETDateTime(`${today}T12:00`));
+  const starts = [from];
+  let next = days && days % 7 >= 4 ? days % 7 : 7 + ((days || 0) % 7);
+  for (; addDays(from, next) <= today; next += 7) starts.push(addDays(from, next));
+  return starts.map((start, i) => ({ start, end: starts[i + 1] ? addDays(starts[i + 1], -1) : today }));
+}
+
+function monthlyBuckets(period, now) {
+  const month = Number(etDateString(now).slice(5, 7));
+  const [first, last] = { '6m': [-5, 0], year: [1 - month, 0], last_year: [-11 - month, -month] }[period];
+  return Array.from({ length: last - first + 1 }, (_, i) => ({
+    start: etMonthStart(now, first + i), end: first + i === 0 ? etDateString(now) : etMonthEnd(now, first + i),
+  }));
+}
+
+/** The period as `buckets` of ET days, weeks up to 90 days and calendar months past that, and its first and last instants. */
+function chartWindow(period, now = new Date()) {
+  const weekly = ['month', '30d', '90d'].includes(period);
+  const buckets = weekly ? weeklyBuckets(period, etDateString(now)) : monthlyBuckets(period, now);
+  return {
+    unit: weekly ? 'week' : 'month', buckets, unfinished: ['month', '6m', 'year'].includes(period),
+    from: parseETDateTime(`${buckets[0].start}T00:00`), before: parseETDateTime(`${addDays(buckets.at(-1).end, 1)}T00:00`),
+  };
+}
 
 function median(values) {
   if (!values.length) return null;
@@ -25,65 +54,106 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-async function speedToLead(now = new Date()) {
-  const months = monthStarts(now);
-  const leads = await db('leads').whereNull('leads.deleted_at').modify(scopeToProspects)
-    .where('leads.first_contact_at', '>=', parseETDateTime(`${months[0]}T00:00`))
-    .where('leads.first_contact_at', '<=', now)
-    .whereNotIn(fullName('leads'), INTERNAL_TEST_CUSTOMERS);
-  const answered = leads.filter((lead) => lead.response_time_minutes != null);
-  const monthOf = (lead) => `${etDateString(new Date(lead.first_contact_at)).slice(0, 7)}-01`;
-  const recentFrom = addETDays(now, -RECENT_DAYS);
-  return {
-    months: months.map((month) => {
-      const minutes = answered.filter((lead) => monthOf(lead) === month).map((lead) => lead.response_time_minutes);
-      return { month, minutes: median(minutes), leads: minutes.length };
-    }),
-    reach: await loadLeadReachStats(leads.filter((lead) => new Date(lead.first_contact_at) >= recentFrom)),
-    recentDays: RECENT_DAYS,
-    booked: SPEEDS.map(({ key, max }, i) => {
-      const group = answered.filter((lead) => lead.response_time_minutes <= max && (i === 0 || lead.response_time_minutes > SPEEDS[i - 1].max));
-      return { key, leads: group.length, won: group.filter((lead) => lead.status === 'won').length };
-    }),
-  };
+// The people who first asked in the window, each with how far their estimate got.
+function leadsWhoAsked({ from, before }) {
+  return db('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
+    .whereNull('leads.deleted_at').modify(scopeToProspects)
+    .where('leads.first_contact_at', '>=', from).where('leads.first_contact_at', '<', before)
+    .whereNotIn(db.raw("LOWER(COALESCE(leads.first_name, '') || ' ' || COALESCE(leads.last_name, ''))"), INTERNAL_TEST_CUSTOMERS)
+    .select(
+      'leads.first_contact_at', 'leads.response_time_minutes', 'leads.status', 'leads.lost_reason', 'leads.estimate_id',
+      db.raw(`${sentAtSql('e')} IS NOT NULL as was_sent`), db.raw(`${countableViewAtSql('e')} IS NOT NULL as was_opened`),
+      db.raw(`(e.status = 'accepted' OR ${bookedWinSql('e')}) as estimate_won`),
+    );
 }
 
-// Each decided estimate once, in the month it was decided: the same outcomes, dates and value as /dashboard/sales-capture.
+function speedToLead(leads, { buckets }) {
+  const minutes = buckets.map(() => []);
+  for (const lead of leads) {
+    if (lead.response_time_minutes == null) continue;
+    const day = etDateString(new Date(lead.first_contact_at));
+    minutes[buckets.findIndex(({ end }) => day <= end)].push(lead.response_time_minutes);
+  }
+  return minutes.map((list) => ({ minutes: median(list), leads: list.length }));
+}
+
+// How far each person got. Someone further along has passed every step before, so a step never holds more people than
+// the one above it: a person who booked by phone counts at every step.
+const STEPS = [
+  ['won', (lead) => lead.status === 'won' || lead.estimate_won],
+  ['opened', (lead) => lead.was_opened || lead.status === 'estimate_viewed'],
+  ['sent', (lead) => lead.was_sent || lead.status === 'estimate_sent'],
+  ['contacted', (lead) => lead.response_time_minutes != null || lead.status === 'contacted'],
+  ['asked', () => true],
+];
+function peopleSteps(leads) {
+  const reached = leads.map((lead) => STEPS.findIndex(([, got]) => got(lead)));
+  return Object.fromEntries(STEPS.map(([step], i) => [step, reached.filter((at) => at <= i).length]).reverse());
+}
+
+// Each decided estimate once, on the day it was decided: the same outcomes, dates and value as /dashboard/sales-capture.
 // An expired offer whose customer booked another way is a win, without dollars: they may not have paid this price.
-async function decidedByMonth(now) {
-  const months = monthStarts(now);
+async function decidedByBucket({ buckets }) {
   const expired = 'COALESCE(e.expires_at, e.updated_at, e.created_at)';
   const decidedAt = `(CASE e.status WHEN 'accepted' THEN COALESCE(e.accepted_at, e.created_at) WHEN 'declined' THEN COALESCE(e.declined_at, e.updated_at, e.created_at) ELSE ${expired} END)`;
   const day = `(${decidedAt} AT TIME ZONE 'America/New_York')::date`;
-  const outcome = `(CASE WHEN e.status = 'accepted' OR ${bookedWinSql('e')} THEN 'accepted' ELSE e.status END)`;
-  const rows = await db('estimates as e').leftJoin('customers as c', 'e.customer_id', 'c.id')
+  const outcome = `(CASE WHEN e.status = 'accepted' OR ${bookedWinSql('e')} THEN 'won' ELSE 'lost' END)`;
+  const rows = await db('estimates as e')
     .whereNull('e.archived_at').whereIn('e.status', ['accepted', 'declined', 'expired'])
-    .whereNotIn(db.raw("LOWER(COALESCE(e.customer_name, ''))"), INTERNAL_TEST_CUSTOMERS)
-    .whereNotIn(fullName('c'), INTERNAL_TEST_CUSTOMERS)
-    .whereRaw(`${day} BETWEEN ?::date AND ?::date`, [months[0], etDateString(now)])
+    .modify(notInternalTest, 'e')
+    .whereRaw(`${day} BETWEEN ?::date AND ?::date`, [buckets[0].start, buckets.at(-1).end])
     .select(
-      db.raw(`to_char(${day}, 'YYYY-MM-01') as month`), db.raw(`${outcome} as outcome`), db.raw('COUNT(*) as count'),
+      db.raw(`to_char(${day}, 'YYYY-MM-DD') as day`), db.raw(`${outcome} as outcome`), db.raw('COUNT(*) as count'),
       db.raw(`COALESCE(SUM(COALESCE(e.monthly_total, 0) * 12 + COALESCE(e.onetime_total, 0)) FILTER (WHERE NOT ${bookedWinSql('e')}), 0) as value`),
     )
     .groupByRaw('1, 2');
-  return months.map((month) => {
-    const of = (name) => {
-      const row = rows.find((r) => r.month === month && r.outcome === name);
-      return { count: Number(row?.count || 0), value: Number(row?.value || 0) };
-    };
-    return { month, accepted: of('accepted'), expired: of('expired'), declined: of('declined') };
+  return buckets.map(({ start, end }) => {
+    const of = (name) => rows.filter((r) => r.outcome === name && r.day >= start && r.day <= end)
+      .reduce((all, r) => ({ count: all.count + Number(r.count), value: all.value + Number(r.value) }), { count: 0, value: 0 });
+    return { won: of('won'), lost: of('lost') };
   });
 }
 
-async function estimateResults(now = new Date()) {
-  const { executeDashboardTool } = require('./intelligence-bar/dashboard-tools');
-  const [months, funnel] = await Promise.all([
-    decidedByMonth(now),
-    executeDashboardTool('get_estimate_funnel', { date_from: etDateString(addETDays(now, -RECENT_DAYS)), date_to: etDateString(now) }),
-  ]);
-  if (funnel.error) throw new Error(funnel.error);
-  const { sent, viewed, accepted } = funnel.cohort;
-  return { months, recentDays: RECENT_DAYS, steps: { sent, viewed, accepted } };
+function notInternalTest(query, table) {
+  query.whereNotIn(db.raw(`LOWER(COALESCE(${table}.customer_name, ''))`), INTERNAL_TEST_CUSTOMERS);
+  whereNotInternalTestCustomer(query, `${table}.customer_id`);
 }
 
-module.exports = { speedToLead, estimateResults };
+// An estimate and a lead name the same reason in different codes; the lead's is kept, so each reason is one row.
+const LEAD_REASONS = {
+  declined_price: 'price', declined_competitor: 'competitor', declined_timing: 'not_ready', not_needed: 'no_need', declined_other: 'other',
+};
+const LEAD_CODES = ['price', 'competitor', 'diy', 'not_ready', 'no_response', 'out_of_area', 'no_need', 'other'];
+function leadReason(text) {
+  if (!text) return 'none';
+  if (LEAD_CODES.includes(text)) return text;
+  const code = dispositionFromDeclineReason(text);
+  return LEAD_REASONS[code] || code;
+}
+
+// A lead that has an estimate is left to the estimate, so nobody counts twice.
+function lostReasons(losses, leads) {
+  const counts = new Map();
+  const add = (reason, count) => counts.set(reason, (counts.get(reason) || 0) + count);
+  losses.forEach(({ code, count }) => add(LEAD_REASONS[code] || code, count));
+  leads.filter((lead) => ['lost', 'unresponsive'].includes(lead.status) && !lead.estimate_id).forEach((lead) => add(leadReason(lead.lost_reason), 1));
+  return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
+}
+
+async function quoteCharts(period, now = new Date()) {
+  const window = chartWindow(period, now);
+  const [leads, decided, { losses, byServiceLine }] = await Promise.all([
+    leadsWhoAsked(window), decidedByBucket(window),
+    lossesAndServiceWins({ from: window.from, before: window.before, narrow: (query) => notInternalTest(query, 'estimates') }),
+  ]);
+  const speed = speedToLead(leads, window);
+  return {
+    period, unit: window.unit, unfinished: window.unfinished,
+    buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...decided[i], speed: speed[i] })),
+    steps: peopleSteps(leads),
+    lostReasons: lostReasons(losses, leads),
+    services: byServiceLine.map(({ key, label, won, total, winRatePct }) => ({ key, label, won, total, winRatePct })),
+  };
+}
+
+module.exports = { PERIODS, chartWindow, quoteCharts };

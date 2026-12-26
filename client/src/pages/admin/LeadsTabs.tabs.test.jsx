@@ -48,7 +48,7 @@ describe('Quotes tab row', () => {
     vi.stubGlobal('innerWidth', width);
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads']);
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Dashboard']);
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: /Work queue|Tools|Filters/ })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();
@@ -61,6 +61,16 @@ describe('Quotes tab row', () => {
     expect(makes.map((button) => button.textContent)).toEqual(['Lead', 'Estimate']);
     fireEvent.click(makes[0]);
     expect(screen.getByRole('dialog', { name: 'New lead' })).toBeVisible();
+  });
+
+  it('keeps the chosen section in the address, so Back returns to the list as it was', async () => {
+    mount('?leadSearch=mosquito');
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    fireEvent.click(tabs().getByRole('button', { name: 'Dashboard' }));
+    expect(Object.fromEntries(route())).toEqual({ tab: 'dashboard', leadSearch: 'mosquito' });
+    expect(tabs().getByRole('button', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('mosquito');
   });
 
   // Bells sent before the Follow-Up tab went away still carry its link.
