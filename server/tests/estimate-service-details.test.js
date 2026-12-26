@@ -134,6 +134,24 @@ describe('service-details PDF renderer', () => {
     }
   }, 30000);
 
+  test('a picture note never spills onto a page without the page header', async () => {
+    const content = await buildServiceDetailsContent('lawn_care', {});
+    const productImages = { ...content.productImages, note: 'Your service report names the exact products applied at your home.\n'.repeat(12) };
+    for (let extra = 0; extra < 30; extra += 1) {
+      let pages = 0;
+      let headers = 0;
+      const { addPage, text } = PDFDocument.prototype;
+      const pageSpy = jest.spyOn(PDFDocument.prototype, 'addPage').mockImplementation(function countPage(...args) { pages += 1; return addPage.apply(this, args); });
+      const textSpy = jest.spyOn(PDFDocument.prototype, 'text').mockImplementation(function countHeader(str, ...rest) {
+        if (String(str).endsWith('· continued')) headers += 1;
+        return text.call(this, str, ...rest);
+      });
+      const tagline = `${content.tagline}${'\nMore about this service.'.repeat(extra)}`;
+      await renderServiceDetailsPdf({ ...content, tagline, productImages }).finally(() => { pageSpy.mockRestore(); textSpy.mockRestore(); });
+      expect({ extra, headers }).toEqual({ extra, headers: pages - 1 });
+    }
+  }, 30000);
+
   test('product-image callouts obey the public-registry chokepoint', async () => {
     // With an EMPTY registry, every image that names a specific product is
     // filtered out — a name the owner hasn't approved for the public

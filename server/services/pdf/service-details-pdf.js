@@ -74,7 +74,9 @@ function productImageRow(doc, block) {
   const gap = 16;
   const rowW = images.length * shotW + (images.length - 1) * gap;
   const captionH = 30;
-  ensureRoom(doc, shotW + captionH + 56);
+  doc.font('Helvetica-Oblique').fontSize(8);
+  const noteH = block.note ? doc.heightOfString(block.note, { width: W, align: 'center', lineGap: 1 }) + 16 : 0;
+  ensureRoom(doc, shotW + captionH + noteH + 56);
   if (block.heading) sectionHeading(doc, block.heading);
   doc.moveDown(0.3);
   const top = doc.y;
