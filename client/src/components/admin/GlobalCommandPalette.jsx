@@ -377,7 +377,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [question, setQuestion] = useState(null);
   const [loading, setLoading] = useState(false);
   const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
-  const [response, setResponse] = useState(null);
+  // The reply on screen: its words, and its chart when one was asked for (payload `chart`, server make_chart).
+  const [{ response, chart }, setReply] = useState({});
   const live = useAskLive(adminFetch); // the customer card and the words so far
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
@@ -386,8 +387,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // recalled task or thread, New chat or a page change drops them, so an old
   // question can never be answered by a tap.
   const [choices, setChoices] = useState(null);
-  // The chart of the reply on screen (payload `chart`, server make_chart). It goes wherever that reply goes.
-  const [chart, setChart] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
   const activeTaskRef = useRef(null);
   activeTaskRef.current = activeTask;
@@ -511,7 +510,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     // clearing it would look like a new conversation while the next prompt
     // silently carried the previous exchange. It is cleared below only when
     // the thread itself is discarded.
-    if (!threadsAvailableRef.current) { setResponse(null); setChart(null); }
+    if (!threadsAvailableRef.current) setReply({});
     // Legacy threaded approvals have no task recovery. Keep their bound cards
     // until resolved. A task-backed card belongs to the task it came from
     // (activeTask is cleared just above) and is dropped here regardless of
@@ -528,7 +527,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       // probe disables resume for the component's lifetime.
       resumeAttemptedRef.current = false;
       setConversationHistory([]);
-      setResponse(null);
+      setReply({});
       setPendingActions([]);
       setToolActivity([]);
       knowledgeGaps.reset();
@@ -543,7 +542,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     resetAttachments();
   }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
   const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, pageResetsRef,
-    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else { setResponse(words); setChart(null); } });
+    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else setReply({ response: words }); });
 
   // Load a server thread into the palette (resume-on-open and the picker
   // share this). The automatic resume keeps the reply folded; the box offers
@@ -566,7 +565,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setConversationHistory(hist);
     holdThread(thread.id, thread.lastSeq, deliberate);
     setPendingActions([]);
-    setChoices(null); setChart(null);
+    setChoices(null);
     setToolActivity([]);
     knowledgeGaps.reset();
     // A thread from History is not the open task: its card (and Confirm
@@ -574,7 +573,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setActiveTask(null);
     try { localStorage.removeItem(dismissedThreadKey()); } catch { /* storage unavailable */ }
     setQuestion(lastTurnText(hist, "user"));
-    live.clear(); setResponse(lastTurnText(hist, "assistant"));
+    live.clear(); setReply({ response: lastTurnText(hist, "assistant") });
     return true;
   }, [holdThread]);
 
@@ -656,7 +655,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const clearConversationView = useCallback(() => {
     setPendingActions([]);
     setActiveTask(null);
-    setChoices(null); setChart(null);
+    setChoices(null);
     setToolActivity([]);
     knowledgeGaps.reset();
   }, []);
@@ -680,7 +679,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // the flag and the full reset runs.
   const showQueryError = useCallback((err) => {
     if (err.details?.threadRolledOver) clearConversationView();
-    setResponse(`Error: ${err.message}`);
+    setReply({ response: `Error: ${err.message}` });
   }, [clearConversationView]);
 
   // Resume the latest server-persisted thread when the palette first opens
@@ -740,7 +739,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const applyServerReply = useCallback((data, { fallbackTaskId = null } = {}) => {
     if (data.threadRolledOver) startNewConversation();
     const taskId = data.taskId || fallbackTaskId;
-    setResponse(data.response); setChart(data.chart);
+    setReply({ response: data.response, chart: data.chart });
     // Each card's time left counts from here, however often the box folds and shows it again.
     const cards = (data.pendingActions || []).map(action => ({ ...action, taskId, receivedAt: Date.now() }));
     setPendingActions(previous => [...previous, ...cards.filter(action => !previous.some(old => old.id === action.id))]);
@@ -766,7 +765,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       const epoch = threadEpochRef.current;
       setShowThreads(false); // a query from the History view shows its answer
       setLoading(true);
-      setResponse(null); setChart(null);
+      setReply({});
       setChoices(null);
       setToolActivity([]);
       knowledgeGaps.reset();
@@ -866,7 +865,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
-      if (!isStale()) { live.clear(); setResponse(`Status unavailable: ${err.message}`); setChart(null); }
+      if (!isStale()) { live.clear(); setReply({ response: `Status unavailable: ${err.message}` }); }
     } finally {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }
@@ -985,7 +984,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     }
     threadEpochRef.current += 1; // invalidate any inflight thread resume
     submittingRef.current = false; setLoading(false);
-    startNewConversation(); setResponse(null); live.clear();
+    startNewConversation(); setReply({}); live.clear();
     dictationUsedRef.current = false; pastedRef.current = false;
     setPrompt("");
     setPanelOpen(false);

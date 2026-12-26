@@ -4044,6 +4044,12 @@ function wordSource(body) {
   return { ...(body.dictation_used === true ? { dictation_used: true } : {}), ...(body.pasted_text === true ? { pasted_text: true } : {}) };
 }
 
+// The task as it was just saved, as the screen reads it.
+async function savedAnswer(req, task) {
+  const actorId = getAdminActorId(req);
+  return IbTasks.snapshot(await IbTasks.get(task.id, actorId, task.session_id), actorId);
+}
+
 async function runQuery(req, res, next) {
   // A resumed task keeps its original start, so a late card is not ordered as the newest.
   const requestStartedAt = IbTasks.requestStartedAt(req.ibResumedTask);
@@ -4169,8 +4175,7 @@ async function runQuery(req, res, next) {
           : 'I could not match the named customer. Select the intended customer before changing a record.'),
         ...priorThread, taskId: activeTask.id, taskState, candidates: taskContext.candidates || [], pendingActions: [] };
         await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, state: taskState, target: taskContext, response: payload });
-        const savedTask = await IbTasks.get(activeTask.id, getAdminActorId(req), activeTask.session_id);
-        return res.json(await IbTasks.snapshot(savedTask, getAdminActorId(req)));
+        return res.json(await savedAnswer(req, activeTask));
       }
       await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, target: taskContext });
       // GATE_IB_VOICE_FAST: a spoken command first tries the short path. It answers with a card or one question;
@@ -4644,8 +4649,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
               // its loopback GET and it is persisted nowhere. Only the platform
               // contexts carry full access, so the tech and agent_estimate rails
               // refuse these reads even for a forced call.
-              fullAccess: platformEnabled && ibFullAccess(req), ownerAccess: canReadOwnerAlerts(req, context), staffAuthorization: req.headers.authorization,
-              charts,
+              fullAccess: platformEnabled && ibFullAccess(req), ownerAccess: canReadOwnerAlerts(req, context), staffAuthorization: req.headers.authorization, charts,
             });
             // Breaker: faults only. A coded refusal is a decision, not an outage;
             // `failed` below is unchanged (activity line, ledger, model view).
@@ -4723,8 +4727,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       currentMessages = appendRoundMessages(currentMessages, response, results);
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, messages: currentMessages });
-      finalResponse = ChartTools.closingWords(limits, charts, toolActivity,
-        CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote }));
+      finalResponse = ChartTools.closingWords(limits, charts, toolActivity, CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote }));
     }
     // Still null only when every round was tool_use and the loop ran out: fail the round that ended it (#4884).
     if (finalResponse === null && limits.stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
@@ -4940,8 +4943,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token,
         state: payload.taskState, response: payload, messages: currentMessages,
       });
-      const savedTask = await IbTasks.get(activeTask.id, getAdminActorId(req), activeTask.session_id);
-      return res.json({ ...await IbTasks.snapshot(savedTask, getAdminActorId(req)), ...ChartTools.answerField(charts, finalResponse) });
+      return res.json({ ...await savedAnswer(req, activeTask), ...ChartTools.answerField(charts, finalResponse) });
     }
     res.json({ ...payload, ...ChartTools.answerField(charts, finalResponse) });
 
