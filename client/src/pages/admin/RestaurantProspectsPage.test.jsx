@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
 
-import RestaurantProspectsPage, { headlineText, reportNote, statusText, summaryText } from "./RestaurantProspectsPage";
+import RestaurantProspectsPage, { headlineText, statusText, summaryText } from "./RestaurantProspectsPage";
 
 const reply = (body, { ok = true, status = 200 } = {}) => Promise.resolve({ ok, status, json: async () => body });
 
@@ -42,13 +42,11 @@ const rowOf = (table, name) => within(table).getByText(name).closest("tr");
 beforeEach(() => adminFetch.mockReset());
 afterEach(() => cleanup());
 
-it("opens on the last 30 days with the summary, the read day, the area note and one row per restaurant", async () => {
+it("opens on the last 30 days with the summary, the read day and one row per restaurant", async () => {
   route({ "/admin/prospects/restaurants?days=30": () => reply(LIST30) });
   renderPage();
   // The line gives no pest count; the pest row shows in the list.
   expect(await screen.findByText("The weekly reads through Nov 16, 2026 have collected 1 new restaurant and 1 new owner dated Oct 21 to Nov 19.")).toBeInTheDocument();
-  expect(screen.getByText(/An inspection shows once its report has been read/)).toBeInTheDocument();
-  expect(screen.getByText(/Food trucks are left out/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
 
   const table = screen.getByRole("table", { name: "Restaurants" });
@@ -108,7 +106,7 @@ it("a success answer whose body cannot be read shows Try again, and recovers", a
 it("before any full read, with no rows, the line says so, with no counts and no empty claim", async () => {
   route({ "/admin/prospects/restaurants?days=30": () => reply({ ...LIST30, readAt: null, counts: { new_restaurant: 0, new_owner: 0, pest_finding: 0 }, rows: [] }) });
   renderPage();
-  expect(await screen.findByText("No weekly read has read every state file yet, so this list may be missing restaurants.")).toBeInTheDocument();
+  expect(await screen.findByText("State files not read yet. Restaurants may be missing.")).toBeInTheDocument();
   expect(screen.queryByText(/new restaurants? and/)).toBeNull();
   expect(screen.queryByText(/^No restaurants to show/)).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
@@ -118,13 +116,13 @@ it("rows from before any full read show with a not-complete line and no counts",
   // A first run read the license file and stopped: one new restaurant.
   route({ "/admin/prospects/restaurants?days=30": () => reply({ ...LIST30, readAt: null, counts: { new_restaurant: 1, new_owner: 0, pest_finding: 0 }, rows: [LIST30.rows[0]] }) });
   renderPage();
-  expect(await screen.findByText("No weekly read has read every state file yet, so this list may be missing restaurants.")).toBeInTheDocument();
+  expect(await screen.findByText("State files not read yet. Restaurants may be missing.")).toBeInTheDocument();
   expect(screen.queryByText(/new restaurants? and/)).toBeNull();
   expect(rowOf(screen.getByRole("table", { name: "Restaurants" }), "SAMPLE GRILL")).toBeInTheDocument();
 });
 
 const FAILED_FIRST = { ...LIST30, readAt: null, readFailedAt: "2026-11-23T15:40:00.000Z" };
-const FAILED_FIRST_LINE = "The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has read every state file yet.";
+const FAILED_FIRST_LINE = "The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has finished yet.";
 
 it("a failed first read names its day beside its rows, so a broken read never looks like one not run yet", async () => {
   route({ "/admin/prospects/restaurants?days=30": () => reply({ ...FAILED_FIRST, counts: { new_restaurant: 1, new_owner: 0, pest_finding: 0 }, rows: [LIST30.rows[0]] }) });
@@ -166,12 +164,10 @@ it("a read with nothing in the window shows the zero counts and an empty message
   expect(screen.queryByRole("table")).toBeNull();
 });
 
-it("until any inspection report has been read, the area note says the list shows no pest findings", async () => {
+it("until any inspection report has been read, a red line says pest findings are missing", async () => {
   route({ "/admin/prospects/restaurants?days=30": () => reply({ ...LIST30, reportsRead: false, rows: [LIST30.rows[0], LIST30.rows[2]] }) });
   renderPage();
-  expect(await screen.findByText(/No inspection report has been read yet, so the list shows no pest findings\.$/)).toBeInTheDocument();
-  expect(screen.queryByText(/An inspection shows once its report has been read/)).toBeNull();
-  expect(reportNote({ reportsRead: true })).toBe("An inspection shows once its report has been read.");
+  expect(await screen.findByText("No inspection report read yet. Pest findings are missing.")).toBeInTheDocument();
 });
 
 it("a last full read from before the period claims no counts and no empty result for it", async () => {
@@ -216,10 +212,10 @@ it("statusText lets the counts show only after a full read that reached the peri
   expect(statusText({ ...good, readFailedAt: "2026-11-24T04:30:00.000Z" }))
     .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. The state files were last read in full on Nov 16, 2026.");
   expect(statusText({ ...good, readAt: null, readUnfinishedSince: "2026-11-24T04:30:00.000Z" }))
-    .toBe("The weekly read that started on Nov 23, 2026 has not finished, so this list may be missing restaurants. No weekly read has read every state file yet.");
+    .toBe("The weekly read that started on Nov 23, 2026 has not finished, so this list may be missing restaurants. No weekly read has finished yet.");
   expect(statusText({ ...good, readAt: null, readFailedAt: "2026-11-24T04:30:00.000Z" }))
-    .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has read every state file yet.");
-  expect(statusText({ ...good, readAt: null })).toBe("No weekly read has read every state file yet, so this list may be missing restaurants.");
+    .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has finished yet.");
+  expect(statusText({ ...good, readAt: null })).toBe("State files not read yet. Restaurants may be missing.");
   // A full read reaches the period from its first day, by the Eastern day: 11:30 PM on Oct 20 Eastern (daylight
   // time) is already Oct 21 in UTC, and 12:30 AM on Oct 21 is the first day.
   expect(statusText({ ...good, readAt: "2026-10-21T03:30:00.000Z" }))
@@ -231,7 +227,7 @@ it("headlineText shows the counts only when statusText allows, and says in every
   const counts = { new_restaurant: 2, new_owner: 0, pest_finding: 0 };
   const window = { from: "2026-10-21", through: "2026-11-19", counts, readUnfinishedSince: null, readFailedAt: null, rows: [LIST30.rows[0], LIST30.rows[0]] };
   expect(headlineText({ ...window, readAt: null }))
-    .toBe("No weekly read has read every state file yet, so this list may be missing restaurants.");
+    .toBe("State files not read yet. Restaurants may be missing.");
   expect(headlineText({ ...window, readAt: "2026-11-17T04:30:00.000Z" }))
     .toBe("The weekly reads through Nov 16, 2026 have collected 2 new restaurants and 0 new owners dated Oct 21 to Nov 19.");
   expect(headlineText({ ...window, counts: { new_restaurant: 1500, new_owner: 2, pest_finding: 1 }, readAt: "2026-11-17T04:30:00.000Z" }))
@@ -243,7 +239,7 @@ it("headlineText shows the counts only when statusText allows, and says in every
   expect(headlineText({ ...window, counts: { new_restaurant: 1500, new_owner: 2, pest_finding: 1 }, readAt: "2026-11-17T04:30:00.000Z", readUnfinishedSince: "2026-11-24T15:36:00.000Z" }))
     .toBe("The weekly read that started on Nov 24, 2026 has not finished, so this list may be missing restaurants. The state files were last read in full on Nov 16, 2026. The list shows the newest 2.");
   expect(headlineText({ ...window, counts: { new_restaurant: 1500, new_owner: 2, pest_finding: 1 }, readAt: null }))
-    .toBe("No weekly read has read every state file yet, so this list may be missing restaurants. The list shows the newest 2.");
+    .toBe("State files not read yet. Restaurants may be missing. The list shows the newest 2.");
   expect(headlineText({ ...window, readAt: null, readFailedAt: "2026-11-24T04:30:00.000Z" }))
-    .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has read every state file yet.");
+    .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. No weekly read has finished yet.");
 });

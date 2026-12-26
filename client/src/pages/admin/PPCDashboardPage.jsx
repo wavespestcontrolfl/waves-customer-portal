@@ -31,17 +31,6 @@ function ranInPeriod(c, period) {
   return Boolean(p && PERIOD_METRICS.some((k) => Number(p[k]) > 0));
 }
 
-function IntegrationsLink() {
-  return (
-    <AdminLink
-      href="/admin/settings?tab=integrations&category=ads"
-      className="flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
-    >
-      Open Integrations
-    </AdminLink>
-  );
-}
-
 const fmt = (n, d = 0) => (n == null ? "--" : Number(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
 const fmtMoney = (n) => (n == null ? "--" : `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const fmtPct = (n) => (n == null ? "--" : `${Number(n).toFixed(1)}%`);
@@ -404,7 +393,6 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   // stay on screen when the campaigns read fails or returns nothing.
   return (
     <UiSurface className="flex flex-col gap-5 pb-8">
-      <IntegrationsLink />
       <CampaignsLoadState phase={phase} onRetry={load} />
 
       {hasCampaigns && (
@@ -419,7 +407,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
       )}
 
       <AdsResultsCard />
-      {(hasCampaigns || phase === "ready") && <CampaignsCard campaigns={campaigns} />}
+      {hasCampaigns && <CampaignsCard campaigns={campaigns} />}
       {hasCampaigns && <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />}
       <AdsHealthCard />
       <Breakdowns30dCard campaigns={campaigns} />

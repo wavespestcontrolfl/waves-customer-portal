@@ -147,7 +147,7 @@ describe("Links, Outreach", () => {
   it("shows no search box over an empty view or over the approvals", async () => {
     answer({});
     renderPage("?view=backlinks&linksTab=prospects");
-    expect(await screen.findByText("No prospects in this view.")).toBeInTheDocument();
+    expect(await screen.findByText("No prospects here")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search prospects" })).not.toBeInTheDocument();
   });
 });
@@ -448,7 +448,7 @@ describe("Links, switch names", () => {
       "/admin/backlink-agent/policy": { gateOn: false, policy: {}, rows: [] },
     });
     renderPage("?view=backlinks&linksTab=agent");
-    expect(await screen.findByText("Automatic link work is off")).toBeInTheDocument();
+    expect((await screen.findAllByText("Automatic link work is off")).length).toBeGreaterThan(0);
     expect(screen.getByText("Link approval rules")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GATE_/);
   });

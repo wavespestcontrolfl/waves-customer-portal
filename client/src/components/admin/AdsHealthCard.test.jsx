@@ -205,7 +205,7 @@ describe('AdsHealthCard', () => {
       },
     }));
     render(<AdsHealthCard />);
-    expect(await screen.findByText('Repeat paid-click IPs (last 7 days)')).toBeInTheDocument();
+    expect(await screen.findByText('Repeat clicks, last 7 days')).toBeInTheDocument();
     expect(screen.getByText('198.51.100.42')).toBeInTheDocument();
     expect(screen.getByText('Became lead')).toBeInTheDocument();
     expect(screen.getByText('Mobile device (may share carrier IP)')).toBeInTheDocument();
