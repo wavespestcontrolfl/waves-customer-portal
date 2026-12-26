@@ -617,15 +617,15 @@ describe('the story order', () => {
     await waitForReport();
     const markers = [
       'How did Alex do today', 'A note from Alex', 'Your part', 'Lawn photos', 'What we found and what we did', 'Your treatment, explained',
-      'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
+      'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Your plan', 'When to call us', 'Questions?',
     ];
     const at = positions(container, markers);
     at.forEach((index, i) => expect(index, markers[i]).toBeGreaterThan(-1));
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(container.querySelector('.lawn-layout')).toHaveClass('lawn-story-layout');
-    // Ask Waves prints once, in its own section, not floating above the report.
+    // Questions print once, after the whole layout.
     expect(container.querySelectorAll('.waves-ask-card')).toHaveLength(1);
-    expect(container.querySelector('[data-story-section="ask"] .waves-ask-card')).not.toBeNull();
+    expect(container.querySelector('.lawn-layout .waves-ask-card')).toBeNull();
   });
 
   it('uses compact neutral/navy toolbar, one hero card, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
@@ -751,7 +751,7 @@ describe('the plain-words story on the page (owner 2026-12-24)', () => {
     const { container } = renderReport(story(), '', 'tok-story-top');
     await waitForReport();
     const hero = container.querySelector('#service-status');
-    expect(hero).toHaveTextContent('Service report \u00B7 Lawn care');
+    expect(hero).toHaveTextContent('your lawn care service is complete!');
     expect(hero.querySelector('.smart-status-result')).toHaveTextContent('We treated your lawn for sedge.');
     expect(hero.querySelector('.sr-meta').textContent).toMatch(/^Alex \u00B7 \w+day, \w+ \d+, \d{4}/);
     expect(hero.querySelector('.status-badge')).toHaveTextContent('OK to walk on once dry');

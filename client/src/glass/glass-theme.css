@@ -584,14 +584,7 @@ html[data-glass-theme] .waves-ask-row[data-first] { border-top: 0 !important; }
    2026-10-03). Desktop keeps the full card. The input and Ask keep the
    44px touch floor; the slim card's vertical padding gives the space back. */
 @media (max-width: 760px) {
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] { grid-template-columns: auto minmax(0, 1fr) !important; align-items: center !important; gap: 8px !important; padding: 6px 8px 6px 12px !important; margin-top: 8px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-eyebrow { margin: 0 !important; white-space: nowrap; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-title,
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-intro,
   html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-list { display: none !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form { gap: 6px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form input { min-height: 44px !important; padding: 8px 10px !important; }
-  html[data-glass-theme] .waves-ask-card[data-report-ask-slim] .waves-ask-form button { min-height: 44px !important; padding: 0 14px !important; }
 }
 /* The card is interactive chrome: never print it (the sheet's display: grid !important would otherwise beat the page's print rule). */
 @media print { html[data-glass-theme] .waves-ask-card { display: none !important; } }
@@ -672,7 +665,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
   html[data-glass-theme] .solution-detail,
-  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     border-left-color: #7C8DA0 !important;
@@ -726,7 +719,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
   html[data-glass-theme] .solution-detail,
-  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     border-left-color: #7C8DA0 !important;

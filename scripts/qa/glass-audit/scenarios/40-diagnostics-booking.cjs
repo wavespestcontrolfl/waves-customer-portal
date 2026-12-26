@@ -423,7 +423,7 @@ module.exports = [
       // Interactions are scoped to the populated state: the error card has no
       // quote form, so a scenario-level interaction would time out there.
       { name: 'default', interactions: lawnInteractions },
-      { name: 'error', handle: serverError, ready: 'load that lawn report' },
+      { name: 'error', handle: serverError, ready: 'load your report' },
     ],
   },
   {
@@ -432,7 +432,7 @@ module.exports = [
     notes: 'PestReportViewPage renders no photos either; `photos` is carried for shape parity. Book-now CTA is an external marketing URL (no fetch).',
     states: [
       { name: 'default' },
-      { name: 'error', handle: serverError, ready: 'load that pest report' },
+      { name: 'error', handle: serverError, ready: 'load your report' },
     ],
   },
   {

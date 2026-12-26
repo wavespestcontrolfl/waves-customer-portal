@@ -244,7 +244,7 @@ export default function LawnReportViewPage() {
 
   return (
     <Page template>
-      <CustomerReportHeader eyebrow="Your lawn report" title={title} customerName={report.first_name} address={report.city} />
+      <CustomerReportHeader title={title} />
       <LawnReportCards report={report} />
 
       {/* Pricing — present only on assessment-funnel reports (server-computed

@@ -189,7 +189,6 @@ export const SLOT_CLASS = Object.freeze({
   tracedMap: 'information', markedPhotos: 'information', highlights: 'information', newSod: 'information',
   yourPart: 'instruction', recommendations: 'instruction', techNote: 'instruction',
   reservice: 'invitation', plan: 'invitation', upcoming: 'invitation', review: 'invitation', referral: 'invitation', crossSell: 'invitation',
-  ask: 'invitation',
 });
 
 /**

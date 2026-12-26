@@ -32,12 +32,12 @@ function serve(body) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('PestReportViewPage shared customer header', () => {
-  it('the template class and the shared header with the first name and city', async () => {
+  it('the template class and the shared header', async () => {
     serve({ success: true, report: REPORT });
     const { container } = renderAt();
     expect(await screen.findByRole('heading', { level: 1, name: /Dana, here's what we identified/i })).toBeInTheDocument();
     expect(container.querySelector('.pest-report-page')).toHaveClass('customer-report-template');
-    expect([...container.querySelectorAll('.report-header-contact > div')].map((line) => line.textContent)).toEqual(['Dana', 'Venice']);
+    expect([...container.querySelectorAll('.report-header-contact > div')].map((line) => line.textContent)).toEqual([]);
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 });

@@ -165,9 +165,8 @@ export function TermiteStationRecord({ stationMap }) {
     <div
       key={st.id}
       style={{
-        borderLeft: `3px solid ${st.status === 'activity' ? COLORS.red : COLORS.glassNavy}`,
         background: st.status === 'activity' ? 'rgba(200, 16, 46, 0.04)' : 'rgba(4, 57, 94, 0.04)',
-        borderRadius: '0 12px 12px 0',
+        borderRadius: 12,
         padding: '10px 14px',
       }}
     >

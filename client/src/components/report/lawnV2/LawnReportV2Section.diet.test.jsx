@@ -117,10 +117,9 @@ describe('findings card in lead mode', () => {
 });
 
 describe('findings card without a lead (legacy)', () => {
-  it('keeps the old title, sub-line, inline rows and no expander', () => {
+  it('keeps the old title, inline rows and no expander', () => {
     const { container } = render(<LawnInsightCards insights={[URGENT, WATCH]} />);
     expect(screen.getByText('Priority Findings & Action Plan')).toBeInTheDocument();
-    expect(screen.getByText(/key findings from today/)).toBeInTheDocument();
     expect(container.querySelector('details')).toBeNull();
     expect(screen.getByText(WATCH.wavesAction)).toBeInTheDocument();
     expect(screen.getByText(WATCH.whyItMatters)).toBeInTheDocument();
