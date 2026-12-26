@@ -28,11 +28,11 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
     <OpenRow name={name || 'Customer'} to={to} note={note} expanded={Boolean(failed || links.length)}
       action={(
         <span className="flex w-24 shrink-0 flex-col gap-2">
-          {buttons.filter(Boolean).map(([label, does], i) => (typeof does === 'string' ? (
+          {buttons.filter(Boolean).map(([label, does]) => (typeof does === 'string' ? (
             <Link key={label} to={does} aria-label={`${label} ${name || 'visit'}`}
-              className={buttonStyles({ variant: i ? 'secondary' : 'primary', density: 'comfortable', className: 'no-underline' })}>{label}</Link>
+              className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })}>{label}</Link>
           ) : (
-            <Button key={label} variant={i ? 'secondary' : 'primary'} aria-label={`${label} ${name || 'visit'}`} loading={act.busy.includes(`${label} ${row.id}`)} onClick={() => does(row)}>{label}</Button>
+            <Button key={label} aria-label={`${label} ${name || 'visit'}`} loading={act.busy.includes(`${label} ${row.id}`)} onClick={() => does(row)}>{label}</Button>
           )))}
         </span>
       )}>

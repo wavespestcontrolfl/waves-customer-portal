@@ -10,6 +10,7 @@
 const db = require('../models/db');
 const { personKeys } = require('./lead-quote-paths');
 const { LEAD_RESPONSE_SLA_MINUTES } = require('./lead-waiting-queue');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const MINUTE_MS = 60 * 1000;
@@ -28,7 +29,7 @@ async function wroteSince(conn, people, since) {
   const from = (query) => query.where('direction', 'inbound').where('created_at', '>=', since)
     .whereRaw(`${LAST_TEN('from_phone')} = ANY(?::text[])`, [phones]).select(conn.raw(`${LAST_TEN('from_phone')} as key`));
   const [texts, calls, mail] = await Promise.all([
-    phones.length ? from(conn('sms_log')) : [], phones.length ? from(whereNotSandboxCall(conn('call_log'), 'source')) : [],
+    phones.length ? from(excludeUnresolvedSendReservations(conn('sms_log'))) : [], phones.length ? from(whereNotSandboxCall(conn('call_log'), 'source')) : [],
     emails.length ? conn('emails').where('received_at', '>=', since).whereRaw('LOWER(TRIM(from_address)) = ANY(?::text[])', [emails])
       .select(conn.raw('LOWER(TRIM(from_address)) as key')) : [],
   ]);
