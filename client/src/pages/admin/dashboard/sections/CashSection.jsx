@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  fmtInt,
   fmtMoneyCompact,
   fmtMonth,
 } from "../../../../components/dashboard/charts";
@@ -9,6 +8,7 @@ import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import BillingHealthPanel from "../BillingHealthPanel";
 import { KpiStrip, KpiTile } from "../KpiTile";
+import { billingHead } from "../section-headlines";
 
 // Two separate facts: work customers already paid for, and invoices nobody sent.
 function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
@@ -116,10 +116,7 @@ export default function CashSection({
         </KpiStrip>
       </div>
 
-      <FoldCard
-        title="Billing health"
-        sub={billing && `${fmtInt(billing.total_billable)} billable · ${fmtInt(billing.charged_this_month)} charged this month`}
-      >
+      <FoldCard {...billingHead(billing)}>
         <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
           <BillingHealthPanel summary={billing} />
         </DashboardFeed>

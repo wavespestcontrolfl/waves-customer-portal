@@ -4,6 +4,7 @@ import { TrendLine } from "../../../components/dashboard/charts";
 import DashboardFeed from "./DashboardFeed";
 import FoldCard from "./FoldCard";
 import MrrBridgeCard from "./MrrBridgeCard";
+import { duesHead, duesMovementHead } from "./section-headlines";
 
 function DuesTrend({ rows }) {
   if (!rows.length) return <EmptyState>No recurring-plan history yet</EmptyState>;
@@ -12,16 +13,15 @@ function DuesTrend({ rows }) {
 
 // The monthly-dues lane alone, from its stored snapshots. Every plan on any billing type is in Customers, Dashboard.
 export default function MonthlyDuesCards({ mrrTrend: trend, mrrBridge: bridge, pending = {}, onRetry }) {
-  const growth = trend?.avg_growth_pct;
   const rows = (trend?.trend || []).map((month) => ({ ...month, label: month.month }));
   return (
     <div className="md:grid md:grid-cols-2 md:gap-3">
-      <FoldCard title="Monthly dues trend" sub={growth != null ? `${growth >= 0 ? "↑" : "↓"} ${Math.abs(growth)}% avg monthly growth · last 12 months` : "last 12 months"}>
+      <FoldCard {...duesHead(trend)}>
         <DashboardFeed value={trend} pending={pending.mrrTrend} label="monthly dues trend" onRetry={onRetry}>
           <DuesTrend rows={rows} />
         </DashboardFeed>
       </FoldCard>
-      <FoldCard title="Monthly dues movement" sub="last 6 months">
+      <FoldCard {...duesMovementHead(bridge)}>
         <DashboardFeed value={bridge} pending={pending.mrrBridge} label="monthly dues movement" onRetry={onRetry}>
           <MrrBridgeCard bridge={bridge} />
         </DashboardFeed>

@@ -173,7 +173,7 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. Leads
   // counts every open estimate from this list, so a numeric page-size here would
   // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
@@ -204,7 +204,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
+// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -214,6 +214,12 @@ async function fetchEstimateAnalyticsRows() {
     rows: mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
     truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
   };
+}
+
+// The rows the Open chart on the Dashboard tab counts, every sent or viewed estimate that is not archived: nothing else can be in it.
+async function fetchOpenEstimateRows() {
+  const reads = await Promise.all(["sentOnly=1", "status=viewed"].map((which) => adminFetch(`/admin/estimates?${which}&limit=all`)));
+  return { rows: mergeEstimateRows(...reads.map((d) => d.estimates)), truncated: reads.some((d) => d.truncated) };
 }
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
@@ -2185,7 +2191,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
-      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchOpenEstimateRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

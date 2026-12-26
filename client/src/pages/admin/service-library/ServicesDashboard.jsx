@@ -3,6 +3,7 @@
 import ChartsTab from "../../../components/dashboard/ChartsTab";
 import { ChartCard, fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { RowLink } from "../dashboard/RowLink";
+import { secondServiceHead } from "../dashboard/section-headlines";
 import { serviceSlides } from "../service-slides";
 
 // How the added service came in (multi_service_sources buckets), in plain words.
@@ -17,14 +18,14 @@ const SOURCE_LABELS = {
 };
 
 function SourceList({ sources }) {
-  const rows = Object.entries(sources).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
+  const rows = Object.entries(sources).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, count, label: SOURCE_LABELS[key] || key }));
   if (!rows.length) return null;
   return (
-    <ChartCard title="How the second service came in" className="mb-3">
+    <ChartCard {...secondServiceHead(rows)} className="mb-3">
       <ul className="m-0 list-none space-y-2 p-0 text-14">
-        {rows.map(([key, count]) => (
+        {rows.map(({ key, count, label }) => (
           <li key={key} className="flex items-baseline justify-between gap-3">
-            <span>{SOURCE_LABELS[key] || key}</span>
+            <span>{label}</span>
             <span className="u-nums text-ink-secondary">{fmtInt(count)}</span>
           </li>
         ))}

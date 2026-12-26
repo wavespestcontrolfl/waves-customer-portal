@@ -210,6 +210,7 @@ it("a tap on Call today in the Open chart opens the rows it counts, oldest first
   const { container } = renderPage(1440, "?tab=dashboard");
   const row = (await screen.findByText("Call today")).closest("button");
   expect(within(row).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
+  expect(draftReadCount()).toBe(0); // no draft can be open, so the charts do not wait for that read
   fireEvent.click(row);
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
 });

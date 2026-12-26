@@ -2,7 +2,8 @@
 // The cards of the Dashboard tab in Staff: the week's hours, for everyone, and the office's own two from
 // GET /admin/timetracking/charts. Pure: no React, no fetches.
 import { CHART_BAR, CHART_BAR_SOFT } from "../../components/dashboard/chartPrimitives";
-import { ENOUGH, change, pct, row, timeOf } from "../../components/dashboard/slide-parts";
+import { ENOUGH, change, leader, pct, row, timeOf } from "../../components/dashboard/slide-parts";
+import { formatETDateOnly } from "../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../lib/staffTimeDate";
 import { blankSlide, money } from "./dashboard/key-numbers";
 import { sum } from "./dashboard/money-cards";
@@ -20,8 +21,9 @@ export function weekHours({ weekDailies, weekStart, today }, restricted) {
   }).filter((day, i) => day.key <= today && (i < 6 || day.amount > 0));
   const total = hours(sum(weekDailies, paidMinutesOf));
   const overtime = sum(weekDailies, (d) => number(d.overtime_minutes));
+  const longest = leader(days, (d) => d.amount);
   return {
-    name: "Hours", say: `${restricted ? "You" : "The team"} worked ${total} ${total === "1" ? "hour" : "hours"} this week`,
+    name: "Hours", say: `${restricted ? "You" : "The team"} worked ${total} ${total === "1" ? "hour" : "hours"} this week${longest ? `, the most on ${formatETDateOnly(longest.key, { weekday: "long" })}` : ""}`,
     line: days, unfinished: days.at(-1)?.key === today,
     note: restricted ? null : `${fmt(sum(weekDailies, (d) => number(d.revenue_generated)))} revenue, ${hours(overtime)} ${overtime === 60 ? "hour" : "hours"} of overtime`,
   };

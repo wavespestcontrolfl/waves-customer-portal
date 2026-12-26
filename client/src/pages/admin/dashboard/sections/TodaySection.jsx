@@ -10,6 +10,7 @@ import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import FoldCard from "../FoldCard";
+import { opsHead } from "../section-headlines";
 import { formatETDateOnly } from "../../../../lib/timezone";
 
 function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
@@ -19,7 +20,7 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
     <FoldCard title="Weekly & buyer numbers" folded>
       <div className="space-y-3">
         <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
-        <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
+        <ChartCard {...opsHead(opsScoreboard, opsSub)}>
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />
           </DashboardFeed>

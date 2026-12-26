@@ -34,7 +34,7 @@ const slides = (feeds, errors) => Object.fromEntries(buildMoneyCards(feeds, erro
 describe("buildMoneyCards", () => {
   it("sets each week of this month beside the same dates last month", () => {
     const { Month } = slides(values).revenue;
-    expect(Month).toMatchObject({ say: "$775 so far, $415 ahead", sub: "Revenue by week, beside the same days last month" });
+    expect(Month).toMatchObject({ say: "You are $415 ahead of last month, at $775", sub: "Revenue by week, beside the same days last month" });
     expect(Month.columns.map((c) => [c.label, c.value, c.sub])).toEqual([["1–7", "$700", "$350 last month"], ["8–9", "$75", "$10 last month"]]);
   });
 
@@ -53,7 +53,7 @@ describe("buildMoneyCards", () => {
 
   it("draws all work beside the year's largest service each month, from the first month with work", () => {
     const { Trend, Year } = slides(values).services;
-    expect(Trend).toMatchObject({ say: "$750 of Pest Control so far" });
+    expect(Trend).toMatchObject({ say: "November had the most work, $1,575" });
     expect(Trend.line.map((c) => [c.name, c.value, c.sub])).toEqual([
       ["November 2026", "$1,575", "Lawn Care $900, Pest Control $600, Rodent $50"], ["December 2026 so far", "$1,000", "Pest Control $750, Lawn Care $250"],
     ]);
@@ -77,7 +77,7 @@ describe("buildMoneyCards", () => {
     expect(Changes).toMatchObject({ say: "Lost plans beat added plans", tone: "bad", sub: "Plan dollars by month. 12 added, 8 lost" });
     expect(Changes.line.at(-1)).toMatchObject({ amount: 200, bad: 347 });
     expect(Total).toMatchObject({ say: "Down $147 since November 2026", tone: "bad" });
-    expect(Kept).toMatchObject({ say: "You kept 88.4%", sub: "Of $11,200 a month in plans a year ago" });
+    expect(Kept).toMatchObject({ say: "You kept 88.4% of last year’s plan dollars", sub: "Of $11,200 a month in plans a year ago" });
     expect(Kept.rows.map((row) => row.value)).toEqual(["$9,901", "$1,299"]);
   });
 
@@ -124,7 +124,7 @@ describe("the slider cards", () => {
     fireEvent.click(week);
     expect(screen.getByText("Dec 1 to 7, $350 last month")).toBeInTheDocument();
     fireEvent.click(week);
-    expect(screen.getByText("$775 so far, $415 ahead")).toBeInTheDocument();
+    expect(screen.getByText("You are $415 ahead of last month, at $775")).toBeInTheDocument();
   });
 
   it("names a month's figures when its point on the line is tapped", () => {

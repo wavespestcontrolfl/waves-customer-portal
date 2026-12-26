@@ -23,8 +23,8 @@ const rowsText = () => screen.getAllByRole("listitem").map((row) => row.textCont
 describe("MonthlyDuesCards", () => {
   it("shows the dues trend with its growth, and what moved them", () => {
     render(<MonthlyDuesCards mrrTrend={{ trend: [{ month: "2026-11", mrr: 1100, customers: 14 }], avg_growth_pct: 4 }} mrrBridge={{ months: [] }} />);
-    expect(screen.getByText("Monthly dues trend")).toBeInTheDocument();
-    expect(screen.getByText("↑ 4% avg monthly growth · last 12 months")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues grow 4% a month on average")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues trend · last 12 months")).toBeInTheDocument();
     expect(screen.getByText("Monthly dues movement")).toBeInTheDocument();
     expect(screen.getByText("No recurring-plan movement yet")).toBeInTheDocument();
   });

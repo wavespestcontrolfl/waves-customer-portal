@@ -2,6 +2,7 @@
 // Two of the Overview's slider cards (owner 2026-12-24): the customers each marketing channel won, and profit after the
 // owner's pay. Pure: no React, no fetches. The slide shape is in SliderCard.jsx.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
+import { leader } from "../../../components/dashboard/slide-parts";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { blankSlide, money, percent } from "./key-numbers";
 
@@ -19,12 +20,12 @@ function channelsLeftOut(channels) {
 
 // Channels too small to judge never count as making no profit.
 function profitLeader(top, channels) {
-  if (top?.profitAfterCost > 0) return `${top.source} leads`;
+  if (top?.profitAfterCost > 0) return `${top.source} makes the most profit, ${money(top.profitAfterCost)}`;
   if (!top) return channels.some((c) => plans(c) > 0) ? "Too few customers to compare" : "No plan customers won yet";
   return `No channel with ${FEW} customers made a profit`;
 }
 
-function profitByChannel(channels) {
+export function profitByChannel(channels) {
   const rows = channels.filter((c) => plans(c) >= FEW).sort((a, b) => b.profitAfterCost - a.profitAfterCost);
   return {
     name: "Profit", say: profitLeader(rows[0], channels), sub: "First-year profit by channel, last 90 days",
@@ -36,7 +37,7 @@ function valueByChannel(channels, { blendedLtv: ltv, blendedLtvCac: times }) {
   const each = (c) => c.planLifetimeValue / plans(c);
   const rows = channels.filter((c) => plans(c) >= FEW && c.planLifetimeValue != null).sort((a, b) => each(b) - each(a));
   return {
-    name: "LTV", say: ltv == null ? "No paid customers yet" : `${money(ltv)} a paid customer${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
+    name: "LTV", say: ltv == null ? "No paid customers yet" : `A paid customer is worth ${money(ltv)}${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
     rows: rows.map((c) => channelRow(c, each(c), money(each(c)))), note: channelsLeftOut(channels),
   };
 }
@@ -46,7 +47,7 @@ function costByChannel(channels, { blendedCac: cost }) {
   const wasted = channels.filter((c) => spendOf(c) > 0 && plans(c) === 0).sort((a, b) => spendOf(b) - spendOf(a));
   const paid = channels.filter((c) => c.costPerPlanCustomer != null && plans(c) >= FEW).sort((a, b) => b.costPerPlanCustomer - a.costPerPlanCustomer);
   return {
-    name: "Cost", say: cost == null ? "No paid customers yet" : `${money(cost)} to win a customer`, sub: "Marketing cost per plan customer, last 90 days",
+    name: "Cost", say: cost == null ? "No paid customers yet" : `It costs ${money(cost)} to win a customer`, sub: "Marketing cost per plan customer, last 90 days",
     rows: [
       ...wasted.map((c) => channelRow(c, 0, `${money(spendOf(c))} spent, none won`)),
       ...paid.map((c) => channelRow(c, c.costPerPlanCustomer, `${c.partialCost ? "At least " : ""}${money(c.costPerPlanCustomer)}`)),
@@ -58,8 +59,9 @@ function costByChannel(channels, { blendedCac: cost }) {
 function newByChannel(channels) {
   const won = channels.filter((c) => plans(c) > 0).sort((a, b) => plans(b) - plans(a));
   const total = won.reduce((sum, c) => sum + plans(c), 0);
+  const top = leader(won, plans);
   return {
-    name: "New", say: `${total} plan ${total === 1 ? "customer" : "customers"} won`, sub: "New plan customers by channel, last 90 days",
+    name: "New", say: top ? `${top.source} won the most plan customers, ${plans(top)} of ${total}` : `${total} plan ${total === 1 ? "customer" : "customers"} won`, sub: "New plan customers by channel, last 90 days",
     rows: won.map((c) => ({ ...channelRow(c, plans(c), String(plans(c))), label: c.source })),
   };
 }
