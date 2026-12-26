@@ -29832,6 +29832,8 @@ function withMultiServicePrepayClosed(payload, estData, estimate) {
   };
 }
 
+const { pricingBesideAppointment } = require('../services/termite-station-setup');
+
 function closeAnnualPrepayOnBundle(payload) {
   if (!payload || typeof payload !== 'object') return payload;
   const closed = (entry) => ({ ...entry, annualPrepayEligible: false });
@@ -32705,8 +32707,7 @@ async function composeEstimateDataPayload(estimate, {
     // slot-required prepay guard (Codex r1 P2).
     const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
-    const openPricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
-    const pricingBundle = require('../services/termite-station-setup').pricingBesideAppointment(openPricingBundle, bookedFirstService);
+    const pricingBundle = pricingBesideAppointment(closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstService);
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(

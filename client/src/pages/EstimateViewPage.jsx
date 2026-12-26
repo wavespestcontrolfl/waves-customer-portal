@@ -1249,23 +1249,15 @@ export function pricingForFirstBill(pricing, firstVisitService) {
 // Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
 function upFrontInvoiceRows(pricing, firstBillPricing) {
   return [
-    ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
-      ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
-      : []),
+    [pricing?.rodentBaitSetupFee, 'Bait Station Setup'],
     // The yearly termite plan's station setup bills with the first year.
-    ...(Number(firstBillPricing?.termiteStationSetupFee?.amount) > 0
-      ? [{ label: firstBillPricing.termiteStationSetupFee.label, amount: Number(firstBillPricing.termiteStationSetupFee.amount) }]
-      : []),
+    [firstBillPricing?.termiteStationSetupFee, 'Termite Station Setup'],
     // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
-    ...(Number(pricing?.mistingInstallFee?.amount) > 0
-      ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
-      : []),
+    [pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],
     // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
-    ...(Number(pricing?.palmLabTestFee?.amount) > 0
-      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
-      : []),
-  ];
+    [pricing?.palmLabTestFee, 'UF Lethal Bronzing Lab Test'],
+  ].filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));
 }
 
 // The first bill's treatment rows on a quote with the yearly termite plan: only the service booked first, as acceptance
