@@ -30,6 +30,8 @@ const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same
 const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)(?=[,.;?!]|$)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included(?=[,.;?!]|$)/i;
 const ADDS_RE = /\b(?:plus|extra|additional|add\w*|top)\b/i;
 const LINKS_TOTAL_RE = /\b(?:so|that's|that is|that'll be|comes? to|makes|bringing|altogether|total)\b/i;
+// What comes right before the $75 when it is the fee. "Sanitation is $75 for same day" is the price of something else.
+const FEE_LED_IN_RE = /(?:^|\b(?:plus|extra|additional|add|adding|there's|there is|and|charge|have)(?: an?| the| our)?(?: extra| additional)?|\b(?:fee|charge) (?:is|of))\s*\$?$/i;
 const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:it|that)) \$?\d/i;
 // Staff said the fee is charged when the sentence is made of these words only. One that says anything more ("won't",
 // "without", another job) may be about not charging it.
@@ -68,10 +70,12 @@ const withoutTimes = (said, before = '') => (PRICE_TALK_RE.test(said) ? said
 // Whole phrases that are never about the price, though a word in them could be ("that is too much"). Any other "if" is a condition.
 const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:i'll|i will|i can) pay(?= \$?\d)|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
 
+const HOUSE_75_RE = /(?<!\$)\b75(?=(?: [A-Z][a-z]+){1,3} (?:Street|St|Lane|Ln|Drive|Dr|Road|Rd|Court|Ct|Avenue|Ave|Way|Circle|Cir|Place|Pl|Boulevard|Blvd|Terrace|Trail)\b)/g;
+
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
   return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
-    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(COURTESY_RE, '').split(/(?<=[.?!])\s+|\n+/)
+    .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(HOUSE_75_RE, '#').replace(COURTESY_RE, '').split(/(?<=[.?!])\s+|\n+/)
     .map((said) => ({ text: said.trim(), staff: /^agent$/i.test(label) })))
     .map((one, i, all) => ({ ...one, text: withoutTimes(one.text, all[i - 1]?.text).trim() }));
 }
@@ -97,7 +101,8 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   const amounts = amountsIn(said).join();
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
-  if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
+  const ledIn = said.split(/\d[\d,]*(?:\.\d+)?/)[amounts.split(',').indexOf(String(fee))];
+  if (sum && FEE_LED_IN_RE.test(ledIn) && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
   // Included in the price of its own sentence, or "that includes" the one right before it, with no other price in either.
   const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
   return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || (pricedAt(run[i - 1]) && /^(?:(?:and|so) )?(?:that|this|it)\b/i.test(one.text))))
@@ -114,7 +119,7 @@ const answers = (text, asked) => (isVisitQuestion(asked) ? inSmallWords(ANSWER_W
   : /^(?:any questions)?\?$/i.test(asked) && madeOf(NO_WORDS, text, []));
 
 // Bringing the fee up, by name or not, and a customer only asking whether there is one or what it is.
-const raisesFee = (text) => namesFee(text) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
+const raisesFee = (text) => namesFee(text) || (/\b(?:same[- ]day|emergency)\b/i.test(text) && /\$|\b(?:\w*charg|cost|pay|price)/i.test(text)) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
 const FEE_QUESTION_RE = /^(?:(?:and|so|okay|ok),? )?(?:is there|do you (?:have|charge)|what is|what's|how much is) (?:an?|the|any|your) (?:(?:extra|additional|rush|same[- ]day|emergency|service) )*(?:fee|charge)(?: for (?:the )?same[- ]day(?: service)?)?(?: today)?\?$/i;
 
 // Staff saying again that the total holds the fee.
