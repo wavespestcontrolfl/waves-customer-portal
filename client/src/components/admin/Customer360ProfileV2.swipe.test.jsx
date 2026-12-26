@@ -2,7 +2,7 @@
 // On a phone, a sideways finger opens the section beside the open one in a customer record (owner 2026-12-26).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
@@ -58,6 +58,8 @@ beforeEach(() => {
     const path = String(url).split('?')[0];
     if (path.endsWith('/customer-a')) return response(customerDetail());
     if (path.endsWith('/property-map')) return response({ available: true, image: {}, zones: [{ label: 'Lanai' }], stations: [] });
+    if (path.endsWith('/admin/document-templates')) return response({ templates: [{ templateKey: 'service', name: 'Service agreement' }] });
+    if (path.endsWith('/document-templates/service/contracts')) return response({ signingUrl: 'https://example.invalid/sign' });
     if (path.endsWith('/customer-a/properties')) return response({ properties: [] });
     return response({ comms: [], commitments: [], timeline: [], enabled: true, has_more: false });
   }));
@@ -137,4 +139,34 @@ it('holds a found code once any part of it is changed, buttons too', () => {
   expect(container.querySelector('[data-swipe-hold]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'This visit only' }));
   expect(container.querySelector('[data-swipe-hold]')).not.toBeNull();
+});
+
+it('stays for one contract form while the other gets its link', async () => {
+  mount('admin', { embedded: true, initialTab: 'contracts' });
+  await open('Documents');
+  const [autopayName, documentName] = await screen.findAllByLabelText(/^Service name/i);
+  fireEvent.change(autopayName, { target: { value: 'Lawn agreement' } });
+  fireEvent.change(documentName, { target: { value: 'Lawn service' } });
+  const create = screen.getAllByRole('button', { name: 'Create Link', hidden: true }).at(-1);
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await screen.findByText('Document link created.');
+  swipe(150);
+  await settle();
+  await open('Documents');
+});
+
+it('goes on from a document whose link was made', async () => {
+  mount('admin', { embedded: true, initialTab: 'contracts' });
+  const documentName = (await screen.findAllByLabelText(/^Service name/i)).at(-1);
+  fireEvent.change(documentName, { target: { value: 'Lawn service' } });
+  swipe(150);
+  await settle();
+  await open('Documents');
+  const create = screen.getAllByRole('button', { name: 'Create Link', hidden: true }).at(-1);
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await screen.findByText('Document link created.');
+  swipe(150);
+  await open('Contacts');
 });

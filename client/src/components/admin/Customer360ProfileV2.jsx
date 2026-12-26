@@ -792,8 +792,8 @@ function ThirdPartyContractRecipientNote({ contract }) {
   );
 }
 
-function ContractSection({ title, description, defaultOpen = false, children }) {
-  return <details className="c360-contract-section" open={defaultOpen}>
+function ContractSection({ title, description, defaultOpen = false, children, ...rest }) {
+  return <details {...rest} className="c360-contract-section" open={defaultOpen}>
     <summary>
       <span><strong>{title}</strong><span>{description}</span></span>
       <ChevronDown size={18} aria-hidden="true" />
@@ -866,7 +866,10 @@ function ElectronicAuthorizationContractV2({
   });
   const [confirm, confirmDialog] = useConfirmDialog();
   const [creatingContract, setCreatingContract] = useState(false);
-  const [touched, setTouched] = useState(false); // a form here was changed since its last link
+  // Changes made in each form, and how many of them its last link had: a form is unsaved while the two differ.
+  const [edits, setEdits] = useState({ autopay: 0, document: 0 });
+  const [linked, setLinked] = useState(edits);
+  const countEdit = (form) => () => setEdits((prev) => ({ ...prev, [form]: prev[form] + 1 }));
   // The answer to the last contract button: { card, action, err, url }. `card`
   // says where it shows: a history contract's id, "document" for the document
   // form, or nothing for the Auto Pay form.
@@ -988,7 +991,7 @@ function ElectronicAuthorizationContractV2({
         url: result.signingUrl || result.contract?.signingUrl || "",
         action: "Signing link created. The template remains off until you send this manually or wire an automation.",
       });
-      setTouched(false);
+      setLinked((prev) => ({ ...prev, autopay: edits.autopay }));
       await onRefresh?.();
     } catch (err) {
       setAnswer({ err: err.message || "Could not create contract link" });
@@ -1141,7 +1144,7 @@ function ElectronicAuthorizationContractV2({
         },
       );
       setAnswer({ card: "document", url: result.signingUrl || result.contract?.signingUrl || "", action: "Document link created." });
-      setTouched(false);
+      setLinked((prev) => ({ ...prev, document: edits.document }));
       await onRefresh?.();
     } catch (err) {
       setAnswer({ card: "document", err: err.message || "Could not create document link" });
@@ -1169,7 +1172,7 @@ function ElectronicAuthorizationContractV2({
   };
 
   return (
-    <div {...swipeHold(touched)} onChange={() => setTouched(true)} className="c360-contracts-content">
+    <div {...swipeHold(edits.autopay !== linked.autopay || edits.document !== linked.document)} className="c360-contracts-content">
       <div className="c360-contracts-heading"><h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2></div>
       <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
       <div className="mt-4">
@@ -1361,7 +1364,7 @@ function ElectronicAuthorizationContractV2({
         )}
       </div>
       </ContractSection>
-      <ContractSection title={"Auto Pay authorization"}>
+      <ContractSection title={"Auto Pay authorization"} onChange={countEdit("autopay")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         {" "}
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
@@ -1524,15 +1527,14 @@ function ElectronicAuthorizationContractV2({
             )}
             {!canCreateContract && (
               <div className="mt-2 text-14 text-alert-fg">
-                Add a saved payment method before creating an authorization
-                contract.
+                Add a saved payment method before creating an authorization contract.
               </div>
             )}
           </div>{" "}
         </div>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={"Create a document"}>
+      <ContractSection title={"Create a document"} onChange={countEdit("document")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           <div className="c360-contract-form-duplicate-title">
@@ -1635,9 +1637,7 @@ function ElectronicAuthorizationContractV2({
                 : "Select an active template to create a document link."}
             </div>
             {answer.card === "document" && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
-            {documentErr && (
-              <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>
-            )}
+            {documentErr && <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>}
           </div>
         </div>
       </div>
