@@ -42,6 +42,7 @@ jest.mock('../routes/booking', () => ({
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { ROUTE_FACTS, DRIVE_KNOWN, routeFacts, MAX_ADDED_DRIVE_MINUTES, MIN_CLOSER_DAYS } = require('../services/scheduling/customer-drive-limit');
+const { resolveBookingCoords } = require('../routes/booking')._internals;
 const reschedulePublicRouter = require('../routes/reschedule-public');
 
 const day = (n) => etDateString(addETDays(new Date(), n));
@@ -211,10 +212,11 @@ describe('the search', () => {
     expect(mockBuild).toHaveBeenCalledTimes(2);
   });
 
-  test('a visit with no map pin gets no second build while its lookup is not memoized (each one is billed)', async () => {
+  test('a visit with no map pin is looked up once for both builds (each lookup is billed)', async () => {
     Object.assign(svc, { latitude: null, longitude: null, address_line1: '1 Sample St', city: 'Sarasota', state: 'FL', zip: '34236' });
-    expect(offered(await search(FAR))).toEqual([`${FAR} 16:00`]);
-    expect(mockBuild).toHaveBeenCalledTimes(1);
+    expect(offered(await search(FAR))).not.toContain(`${FAR} 16:00`);
+    expect(mockBuild.mock.calls.map(([a]) => [a.lat, a.lng])).toEqual([[27.4, -82.4], [27.4, -82.4]]);
+    expect(resolveBookingCoords).toHaveBeenCalledTimes(1);
   });
 
   test('a failed whole-range build keeps the search answer', async () => {

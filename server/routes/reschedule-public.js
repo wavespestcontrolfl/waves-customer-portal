@@ -296,14 +296,13 @@ function driveLimitCovers(svc, elig) {
 // The whole booking range that decides the drive limit for a search, as GET lists it. The late-move limit's own
 // full build is reused; otherwise one is built, only when the search found a far time. Null = nothing to decide, or
 // the build failed: the limit saves drive time and is no promise, so the search then keeps its times. The second
-// build buys no second pin lookup: the visit has a pin, or the lookup is memoized (GATE_RESCHEDULE_CAP_ALL).
+// build takes the map pin the search's own build found, so a visit with no stored pin is looked up once.
 async function driveLimitRange(svc, elig, { limit, fullRange, shown, range, config }) {
   if (!driveLimitCovers(svc, elig)) return null;
   if (fullRange) return applyMoveLimit(limit, fullRange, fullRange, range).availability;
-  const pinned = visitHasPin({ lat: svc.latitude, lng: svc.longitude }) || moveLimits.moveCapAllEnabled();
-  if (!pinned || !driveLimit.hasFarTime(shown)) return null;
+  if (!driveLimit.hasFarTime(shown)) return null;
   try {
-    return await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
+    return await buildAvailabilityForService({ ...svc, ...shown[BUILT_AT] }, { ...range, config, offer: !limit?.lastDate });
   } catch (err) {
     logger.warn(`[reschedule-public] drive-limit availability failed for ${svc.id}: ${err.message}`);
     return null;
@@ -941,6 +940,9 @@ function rescheduleEligibleDateFor(svc) {
   return null;
 }
 
+// The map pin a list was built at, on the list itself. A symbol key: no payload carries it.
+const BUILT_AT = Symbol('builtAt');
+
 async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
@@ -1024,8 +1026,10 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     ...(await offerTechnicianScope(svc)),
     mintSignedOffers: false,
   });
+  if (!availability) return availability;
+  availability[BUILT_AT] = { latitude: lat, longitude: lng };
   // Seasonal (Feb–Oct) and lawn_rounds_9 visits only offer dates the commit path accepts (codex r10 P1).
-  if (availability && eligibleDate) {
+  if (eligibleDate) {
     availability.days = (availability.days || []).filter((day) => eligibleDate(day.date));
     availability.slots = (availability.slots || []).filter((slot) => eligibleDate(slot.date || slot.day));
   }
