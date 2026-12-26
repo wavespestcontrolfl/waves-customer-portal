@@ -61,6 +61,7 @@ function NoticeButtons({ label, actions, busy = false, note = '', error = '' }) 
         key: action.key,
         label: (state.running === action.key && action.busyLabel) || action.label,
         disabled: Boolean(busy || state.running || action.disabled),
+        ...(action.variant && { variant: action.variant }),
         onClick: () => run(action),
       }))} />
       {note && <p role="status">{note}</p>}
@@ -240,7 +241,7 @@ function truckLine(truck) {
 const ownMinutes = (truck) => (truck?.minutes && truck.minutes < 1000 && !truck.shared ? truck.minutes : null);
 
 // A visit the truck never reached is more likely to be moved than finished: Open offers both.
-const visitStep = (a, visit, truck) => (truck?.seen === false ? a.open(visit) : a.finish(visit, ownMinutes(truck)));
+const visitStep = (a, visit, truck) => (truck?.seen === false ? { ...a.open(visit), variant: 'secondary' } : a.finish(visit, ownMinutes(truck)));
 
 // The evening reminder. A visit started on an earlier day has its own row or card on a technician's page, so it is only
 // counted here. An admin's page has no such rows (`earlierOnPage` false), so there Show lists them.
@@ -265,7 +266,7 @@ function OpenVisitsNotice({ n, view, tools, busy, onDismiss }) {
       {below > 0 && !tools.earlierOnPage && (
         <div className="tf-notice-visit">
           <p>{`${below} from earlier days`}</p>
-          <NoticeButtons label="earlier days" actions={[{ key: 'earlier', label: 'Show', run: () => setShowEarlier(true) }]} busy={busy} />
+          <NoticeButtons label="earlier days" actions={[{ key: 'earlier', label: 'Show', variant: 'secondary', run: () => setShowEarlier(true) }]} busy={busy} />
         </div>
       )}
       {named && !left.length && <p>Nothing left to finish here.</p>}

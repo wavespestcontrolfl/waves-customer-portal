@@ -268,7 +268,10 @@ it("the evening alert says when the truck was there, and Finish fills in the min
   expect(finish(1)).toBe(url('&completeService=v2&completeSheet=1'));
   expect(finish(2)).toBe(url('&completeService=v4&completeSheet=1'));
   // The truck never got there: Open, where the visit can be moved too.
-  fireEvent.click(within(notice).getByRole('button', { name: 'Open' }));
+  // It must not look like Finish in a list of them.
+  const open = within(notice).getByRole('button', { name: 'Open' });
+  expect(open.className).not.toBe(within(notice).getAllByRole('button', { name: 'Finish' })[0].className);
+  fireEvent.click(open);
   expect(where()).toBe(url('&appointment=v3'));
 });
 
