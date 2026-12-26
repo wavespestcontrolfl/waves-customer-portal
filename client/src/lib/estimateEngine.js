@@ -49,6 +49,7 @@ import {
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
+  computeLawnReportedCost,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
 import { setLawnStandardRetired } from '../constants/retiredSaleLabels';
@@ -2235,6 +2236,15 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
     targetGrossMargin: LAWN_PRICING_V2.targetCollectedMarginFloor,
   });
+  // Reported cost and margin: same shared math as the server, never a price input.
+  const reported = computeLawnReportedCost({
+    visits,
+    materialCostPerVisit,
+    laborRate: LAWN_PRICING_V2.laborRateLoaded,
+    callbackReservePerVisit: LAWN_PRICING_V2.callbackReservePerVisitDefault,
+    equipmentReservePerVisit: LAWN_PRICING_V2.equipmentReservePerVisit,
+    adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
+  });
   const pa = Math.ceil(floor.minimumCollectedAnnualPrice / visits);
   const ann = pa * visits;
   return {
@@ -2243,12 +2253,12 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     mo: Math.round(ann / 12 * 100) / 100,
     costFloorAnnual: floor.minimumCollectedAnnualPrice,
     costs: {
-      annualMaterial: Math.round(floor.annualMaterial * 100) / 100,
-      annualLabor: Math.round(floor.annualLabor * 100) / 100,
-      annualDrive: Math.round(floor.annualDrive * 100) / 100,
-      annualCallbackReserve: Math.round(floor.annualCallbackReserve * 100) / 100,
+      annualMaterial: Math.round(reported.annualMaterial * 100) / 100,
+      annualLabor: Math.round(reported.annualLabor * 100) / 100,
+      annualDrive: Math.round(reported.annualDrive * 100) / 100,
+      annualCallbackReserve: Math.round(reported.annualCallbackReserve * 100) / 100,
       annualAdmin: LAWN_PRICING_V2.adminAnnualDefault,
-      total: Math.round(floor.annualCost * 100) / 100,
+      total: Math.round(reported.annualCost * 100) / 100,
       pricingVersion: LAWN_PRICING_V2.pricingVersion,
     },
   };

@@ -40,7 +40,7 @@ describe('pest control margin guard (WaveGuard auto-discount)', () => {
 
   test('reports below-35% margin but never caps the discount (owner ruling 2026-07-17)', () => {
     constants.PEST.base = 89; // floor-level base → monthly + Platinum 20% dips below 35%
-    constants.GLOBAL.LABOR_RATE = 45; // at 12-min reporting drive, $35/hr stays >35%; $45/hr exercises the sub-35% reporting path
+    constants.GLOBAL.LABOR_RATE = 50; // at 12-min reporting drive, $35/hr stays >35%; $50/hr exercises the sub-35% reporting path
     // v1 replay: the v2 live-default monthly mult (0.78) keeps this fixture's
     // margin above 35% — the legacy curve still exercises the sub-35%
     // REPORTING path this test pins (never capping).

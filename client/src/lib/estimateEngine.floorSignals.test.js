@@ -226,11 +226,11 @@ describe("applyServerPestPricingConfig — live pest floor re-arm in the fallbac
 
 describe("fallback lawn margin visibility — report-only WaveGuard breach warning", () => {
   it("surfaces the below-margin lawn warning on a discounted fallback bundle and renders a review note", () => {
-    // 12,000 sqft enhanced/9x St. Augustine is a thin-margin cell; the
+    // 4,500 sqft enhanced/9x St. Augustine is a thin-margin cell; the
     // Silver 10% (pest + lawn) drops collected margin under the 35% review
     // floor. Nothing is capped — the warning is the visibility the ruling
     // depends on (codex P2 round 8 #2827).
-    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 12000, lawnFreq: "9" }));
+    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 4500, lawnFreq: "9" }));
     expect(est.error).toBeUndefined();
     const warning = (est.recurring.marginWarnings || []).find(
       (w) => w.service === "lawn_care" && w.type === "waveguard_discount_below_margin_floor",
@@ -321,16 +321,14 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
 
 describe("collectMarginReviewNotes — standing lawn margin (no discount) — codex P2 round 12 #2827", () => {
   it("surfaces a thin market-priced lawn line with no discounts at all", () => {
-    // Complex/heavy-shrub/fenced 4,500 sqft enhanced/9x St. Augustine sits
-    // below the 35% review floor at its $576 MARKET price under V13 — no
+    // 4,500 sqft enhanced/9x Zoysia (the dearest material) sits below the
+    // 35% review floor at its MARKET price — no
     // WaveGuard (single service), no manual discount, so the discount warnings
     // stay silent, but the owner still needs the report-only note before sending.
     const est = calculateEstimate(lawnInput({
       measuredTurfSf: 4500,
       lawnFreq: "9",
-      landscapeComplexity: "COMPLEX",
-      shrubDensity: "HEAVY",
-      hasPrivacyFence: true,
+      grassType: "zoysia",
     }));
     expect(est.error).toBeUndefined();
     const notes = collectMarginReviewNotes(est);

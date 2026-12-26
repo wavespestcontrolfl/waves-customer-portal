@@ -1209,7 +1209,7 @@ describe('rodent bait brackets runtime sync — quarterly invariant (codex #3591
 });
 
 describe('mosquito product costs follow the inventory catalog (owner 2026-11-01)', () => {
-  const DEFAULTS = { bifenthrinOz: 30.90 / 128, summitDunkTablet: 26.88 / 20 };
+  const DEFAULTS = { polyzoneOz: 377.73 / 128, summitDunkTablet: 26.88 / 20 };
   const catalogDb = (catalogRows, approvedIds = catalogRows.map((r) => r.best_vendor_pricing_id).filter(Boolean)) => {
     const db = (table) => {
       if (table === 'products_catalog' || table === 'vendor_pricing') {
@@ -1230,7 +1230,7 @@ describe('mosquito product costs follow the inventory catalog (owner 2026-11-01)
     db.schema = { hasTable: jest.fn(async () => true) };
     return db;
   };
-  const talak = (best, oz = 128) => ({ name: 'LESCO Crosscheck Plus', best_price: best, unit_size_oz: oz, container_size: `${oz} fl oz`, best_vendor_pricing_id: 'vp-talak' });
+  const polyzone = (best, oz = 128) => ({ name: 'Suspend Polyzone', best_price: best, unit_size_oz: oz, container_size: `${oz} fl oz`, best_vendor_pricing_id: 'vp-polyzone' });
   const summit = (best, size = '20 count') => ({ name: 'Summit Mosquito Dunk Tablets', best_price: best, unit_size_oz: null, container_size: size, best_vendor_pricing_id: 'vp-summit' });
   const costs = () => constants.MOSQUITO.productCosts;
 
@@ -1238,33 +1238,33 @@ describe('mosquito product costs follow the inventory catalog (owner 2026-11-01)
     await syncConstantsFromDB(catalogDb([]));
   });
 
-  test('the code defaults are the inventory prices: Crosscheck Plus $30.90/128 fl oz, Summit $26.88/20', () => {
-    expect(constants.MOSQUITO.productCostCatalog.bifenthrinOz.catalogProductName).toBe('LESCO Crosscheck Plus');
+  test('the code defaults are the inventory prices: Suspend PolyZone $377.73/128 fl oz, Summit $26.88/20', () => {
+    expect(constants.MOSQUITO.productCostCatalog.polyzoneOz.catalogProductName).toBe('Suspend Polyzone');
     expect(constants.MOSQUITO.productCostCatalog.summitDunkTablet.catalogProductName).toBe('Summit Mosquito Dunk Tablets');
-    expect(costs().bifenthrinOz).toBeCloseTo(0.2414, 4);
+    expect(costs().polyzoneOz).toBeCloseTo(2.951, 4);
     expect(costs().summitDunkTablet).toBeCloseTo(1.344, 3);
   });
 
   test('approved catalog prices flow in per ounce and per tablet', async () => {
-    await expect(syncConstantsFromDB(catalogDb([talak(46.81, 128), summit(20.07)]))).resolves.toBe(true);
-    expect(costs().bifenthrinOz).toBe(0.3657);
+    await expect(syncConstantsFromDB(catalogDb([polyzone(400, 128), summit(20.07)]))).resolves.toBe(true);
+    expect(costs().polyzoneOz).toBe(3.125);
     expect(costs().summitDunkTablet).toBe(1.0035);
   });
 
   test('a refused row keeps the code value: unapproved, out of band, or not a count', async () => {
-    await syncConstantsFromDB(catalogDb([talak(46.81, 128), summit(20.07)], []));
-    expect(costs().bifenthrinOz).toBe(DEFAULTS.bifenthrinOz);
+    await syncConstantsFromDB(catalogDb([polyzone(400, 128), summit(20.07)], []));
+    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
-    await syncConstantsFromDB(catalogDb([talak(5, 96), summit(20.07, '1 box')]));
-    expect(costs().bifenthrinOz).toBe(DEFAULTS.bifenthrinOz);
+    await syncConstantsFromDB(catalogDb([polyzone(5, 96), summit(20.07, '1 box')]));
+    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
   });
 
   test('a later sync without the rows falls back to the code value, not the last catalog value', async () => {
-    await syncConstantsFromDB(catalogDb([talak(46.81, 128), summit(20.07)]));
+    await syncConstantsFromDB(catalogDb([polyzone(400, 128), summit(20.07)]));
     expect(costs().summitDunkTablet).toBe(1.0035);
     await syncConstantsFromDB(catalogDb([]));
-    expect(costs().bifenthrinOz).toBe(DEFAULTS.bifenthrinOz);
+    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
   });
 });

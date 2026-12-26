@@ -1091,7 +1091,7 @@ const MOSQUITO = {
   // lots grow rather than pricing big jobs out.
   priceStepSqFt: 500,
   productCosts: {
-    bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90 (owner 2026-11-18; was Atticus Talak 96 fl oz @ $41.57).
+    polyzoneOz: 377.73 / 128,       // Suspend PolyZone 1 gal (128 fl oz) @ $377.73, the barrier product on the written card (was Crosscheck).
     tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
     summitDunkTablet: 26.88 / 20,   // Summit Mosquito Dunks 20 @ $26.88 (Amazon; SiteOne is by request only).
@@ -1100,13 +1100,15 @@ const MOSQUITO = {
   // inventory catalog's best approved price when it sits inside [0.5x, 2x] of the value above (db-bridge
   // syncMosquitoProductCostsFromCatalog). 'oz' divides by the row's unit_size_oz; 'count' by its pack count.
   productCostCatalog: {
-    bifenthrinOz: { catalogProductName: 'LESCO Crosscheck Plus', per: 'oz' },
+    polyzoneOz: { catalogProductName: 'Suspend Polyzone', per: 'oz' },
     summitDunkTablet: { catalogProductName: 'Summit Mosquito Dunk Tablets', per: 'count' },
   },
+  // One 3-gal mist-blower tank a visit, as service_product_usage holds it: the card's 1.1 fl oz of PolyZone and 1 fl oz of
+  // Tekko Pro per gallon over 4,500 sq ft of foliage. Flat at every lot size: the shrubs and shade sprayed are not a known
+  // share of the lot, so a big or heavily planted yard costs more than this shows.
   productUsage: {
-    bifenthrinBaseOz: 3,
-    bifenthrinOzPer1000: 0.5,
-    tekkoProOz: 1,
+    polyzoneOz: 3.3,
+    tekkoProOz: 3,
   },
   addOns: {
     in2CareStation: { price: r(39), cost: 13.14, label: 'Mosquito Station' },

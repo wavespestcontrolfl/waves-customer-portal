@@ -459,8 +459,7 @@ function expectMosquito({ homeSqFt, stories = 1, lotSqFt, propertyType = 'single
   const annual = perVisit * visits + annualAddOns;
   const monthly = round2(annual / 12);
   // material per visit from the engine's own product assumptions
-  const k = Math.max(1, treatable / 1000);
-  const materialPerVisit = round2(Math.max(M.productUsage.bifenthrinBaseOz, M.productUsage.bifenthrinOzPer1000 * k) * M.productCosts.bifenthrinOz + M.productUsage.tekkoProOz * M.productCosts.tekkoProOz);
+  const materialPerVisit = round2(M.productUsage.polyzoneOz * M.productCosts.polyzoneOz + M.productUsage.tekkoProOz * M.productCosts.tekkoProOz);
   return { footprint, hardscape, treatable, category: cat.key, pricingSqFt, base, pressure: round2(pressure), perVisit, visits, annualAddOns, annual, monthly, materialPerVisit };
 }
 
