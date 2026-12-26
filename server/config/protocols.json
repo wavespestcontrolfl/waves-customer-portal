@@ -3192,7 +3192,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: Crosscheck alone this visit, no PolyZone and no Tekko Pro. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Plan rotation: Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
           "Barrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
             "scope": "exterior",
@@ -3266,7 +3266,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: PolyZone alone this visit, no Tekko Pro. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Plan rotation: PolyZone alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
           "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
             "scope": "exterior",
