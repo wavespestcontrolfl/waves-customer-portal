@@ -9,6 +9,9 @@ jest.mock('../services/service-completion-profiles', () => ({
   resolveCompletionProfileForScheduledService: jest.fn(),
 }));
 
+jest.mock('../services/closeout-dosage-hints', () => ({ loadCloseoutDosageHints: jest.fn(async () => null) }));
+
+const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 const logger = require('../services/logger');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
 const {
@@ -434,6 +437,17 @@ describe('methods, areas and lawn size', () => {
     expect((await build({ customer_turf_profiles: { lawn_sqft: 0 } })).lawnSqft).toBeNull();
     const failed = await build({ customer_turf_profiles: new Error('boom') });
     expect(failed).toMatchObject({ eligible: true, lawnSqft: null });
+  });
+
+  test('with no turf profile for this address the size comes from the property or its estimate, marked when it is one', async () => {
+    const hint = (lawnSqft, lawnSqftEstimated) => loadCloseoutDosageHints.mockResolvedValueOnce({ lawnSqft, lawnSqftEstimated });
+    hint(5200, true);
+    expect(await build({})).toMatchObject({ lawnSqft: 5200, lawnSqftEstimated: true });
+    hint(5400, false);
+    expect(await build({ customer_turf_profiles: { lawn_sqft: 6400 }, customer_properties: { n: '2' } })).toMatchObject({ lawnSqft: 5400, lawnSqftEstimated: false });
+    loadCloseoutDosageHints.mockClear();
+    expect(await build({ customer_turf_profiles: { lawn_sqft: 6400 } })).toMatchObject({ lawnSqft: 6400, lawnSqftEstimated: false });
+    expect(loadCloseoutDosageHints).not.toHaveBeenCalled();
   });
 
   test('a customer with more than one property: the per-customer lawn size prefills nothing', async () => {
