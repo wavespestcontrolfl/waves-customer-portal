@@ -27,19 +27,37 @@ function wholeDays(period, now) {
   };
 }
 
+// The changes that were in force, with null for an amount the log cannot vouch for.
+// - A change made while the campaign stayed throttled or frozen can log the full budget, not the one Google ran.
+// - A change Google refused was never in force, yet the next change can log it as the budget it replaced.
+function changesInForce(log) {
+  let refused = [];
+  const changes = [];
+  for (const l of log) {
+    const before = dollars(l.previous_budget);
+    const after = dollars(l.new_budget);
+    if (l.google_ads_updated === false) {
+      if (before !== after) refused.push(after);
+      continue;
+    }
+    const throttled = l.new_mode === l.previous_mode && ['stop', 'spent'].includes(l.new_mode);
+    changes.push({ from: etDateString(new Date(l.created_at)), before: throttled || refused.includes(before) ? null : before, after: throttled ? null : after });
+    refused = [];
+  }
+  return changes;
+}
+
 /**
  * A campaign's daily budget on a past day, worked out from the changes logged for it (oldest first): the highest one in
  * force that day. null when it cannot be known: the amount before one change is not what the change before it left, so
- * someone changed it in Google Ads in between. With no change logged, it is today's budget. Nor on either side of a
- * change made while the campaign stayed throttled or frozen: that can log the full budget, not the one Google ran.
+ * someone changed it in Google Ads in between. With no change logged, it is today's budget.
  */
 function budgetOn(log, current) {
-  const changes = log.map((l) => (l.new_mode === l.previous_mode && ['stop', 'spent'].includes(l.new_mode) ? { ...l, previous_budget: null, new_budget: null } : l));
-  const spans = [{ from: '', amount: dollars(changes.length ? changes[0].previous_budget : current) }];
-  changes.forEach((change, i) => {
-    const next = dollars(changes[i + 1] ? changes[i + 1].previous_budget : current);
-    const amount = dollars(change.new_budget);
-    spans.push({ from: etDateString(new Date(change.created_at)), amount: amount === next ? amount : null });
+  const changes = changesInForce(log);
+  const spans = [{ from: '', amount: changes.length ? changes[0].before : dollars(current) }];
+  changes.forEach(({ from, after }, i) => {
+    const next = changes[i + 1] ? changes[i + 1].before : dollars(current);
+    spans.push({ from, amount: after === next ? after : null });
   });
   return (day) => {
     const amounts = spans.filter(({ from }, i) => from <= day && (!spans[i + 1] || spans[i + 1].from >= day)).map(({ amount }) => amount);
@@ -51,8 +69,7 @@ function budgetOn(log, current) {
 async function budgetDays(campaigns, start, end) {
   const [shown, log] = await Promise.all([
     db('ad_performance_daily').whereBetween('date', [start, end]).where((q) => q.where('cost', '>', 0).orWhere('impressions', '>', 0)).select('campaign_id', 'date'),
-    // A change that never reached Google was not in force. Older changes do not say.
-    db('ad_budget_log').whereRaw('google_ads_updated IS DISTINCT FROM false').orderBy('created_at').orderBy('id').select('campaign_id', 'previous_mode', 'new_mode', 'previous_budget', 'new_budget', 'created_at'),
+    db('ad_budget_log').orderBy('created_at').orderBy('id').select('campaign_id', 'previous_mode', 'new_mode', 'previous_budget', 'new_budget', 'google_ads_updated', 'created_at'),
   ]);
   const budgets = new Map(campaigns.map((c) => [c.id, budgetOn(log.filter((l) => l.campaign_id === c.id), c.daily_budget_current)]));
   return shown.map((row) => ({ day: dateOnlyString(row.date), budget: budgets.get(row.campaign_id)(dateOnlyString(row.date)) }));

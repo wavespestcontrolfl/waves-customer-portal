@@ -32,6 +32,19 @@ describe('budgetOn', () => {
   });
 });
 
+describe('a change Google refused', () => {
+  const refused = (...args) => ({ ...change(...args), google_ads_updated: false });
+
+  test('was never in force', () => {
+    expect(on([refused('2026-12-05', 40, 50)], 40, ['2026-12-04', '2026-12-06'])).toEqual([40, 40]);
+    expect(on([refused('2026-12-05', 40, 50), change('2026-12-10', 40, 60)], 60, ['2026-12-06', '2026-12-11'])).toEqual([40, 60]);
+  });
+
+  test('leaves the budget before the next change not known when that change logged it as the one it replaced', () => {
+    expect(on([refused('2026-12-05', 40, 50), change('2026-12-10', 50, 60)], 60, ['2026-12-04', '2026-12-06', '2026-12-11'])).toEqual([null, null, 60]);
+  });
+});
+
 test('GET /charts takes a period, 90 days when none is asked for, and refuses anything else', async () => {
   const read = jest.spyOn(service, 'ppcCharts').mockResolvedValue({ buckets: [] });
   const { handle } = require('../routes/admin-ads').stack.find((l) => l.route?.path === '/charts').route.stack.at(-1);
