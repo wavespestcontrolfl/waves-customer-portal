@@ -4949,8 +4949,9 @@ const customerUpdateHandler = async (req, res, next) => {
       // transition. This retains the existing audit/lane behavior while
       // preventing a stale editor from auditing or messaging a transition
       // another request already committed.
-      changed.splice(0, changed.length, ...Object.keys(updates)
-        .filter((field) => committedBefore[field] !== committedAfter[field]));
+      changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
+      // What this save itself changed, for services/tech-customer-contact.js.
+      req.committedSave = { before: committedBefore, after: committedAfter };
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084
@@ -5152,6 +5153,10 @@ const customerUpdateHandler = async (req, res, next) => {
   }
 };
 router.put('/:id', requireAdmin, customerUpdateHandler);
+// Phone and email alone, also for a technician whose route the customer is on (services/tech-customer-contact.js).
+router.put('/:id/contact', (req, res, next) => {
+  require('../services/tech-customer-contact').saveContact(req, res, next, { save: customerUpdateHandler, isEmailLike }).catch(next);
+});
 
 // PUT /api/admin/customers/:id/notification-prefs
 //

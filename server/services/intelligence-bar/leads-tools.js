@@ -14,6 +14,7 @@ const { toE164, isValidNanpNumber } = require('../../utils/phone');
 const { cleanValidEmailOrNull } = require('../../utils/intake-normalize');
 const leadAttribution = require('../lead-attribution');
 const { scopeToProspects, unlessHandledSince } = require('../lead-statuses');
+const { answersBetween } = require('../speed-to-lead');
 
 const LEAD_STATUSES = [
   'new',
@@ -109,7 +110,7 @@ Use for: "why are we losing leads?", "top lost reasons", "are we losing to compe
   },
   {
     name: 'get_response_times',
-    description: `Analyze lead response times: distribution by time bucket (<5min, 5-15min, 15-60min, 1-4hr, 4-24hr, 24hr+), and how response time correlates with conversion.
+    description: `Analyze lead response times: of everyone who asked, how many a person answered live, within 5 minutes, within 1 hour, the same day, later or not at all (from the call, text, email and quote records), and how that goes with conversion.
 Use for: "how fast are we responding to leads?", "response time breakdown", "does faster response = more conversions?"`,
     input_schema: {
       type: 'object',
@@ -211,10 +212,8 @@ async function getLeadOverview(days) {
   const active = leads.filter(l => ACTIVE_STATUSES.includes(l.status)).length;
   const unresponsive = leads.filter(l => l.status === 'unresponsive').length;
 
-  const responded = leads.filter(l => l.response_time_minutes != null);
-  const avgResponseMinutes = responded.length > 0
-    ? Math.round(responded.reduce((s, l) => s + l.response_time_minutes, 0) / responded.length)
-    : null;
+  const waits = (await answersBetween(new Date(since))).filter(a => a.at != null && !a.live).map(a => a.minutes);
+  const avgResponseMinutes = waits.length > 0 ? Math.round(waits.reduce((s, m) => s + m, 0) / waits.length) : null;
 
   // Revenue from won leads
   const revenue = leads.filter(l => l.status === 'won')
@@ -471,46 +470,25 @@ async function getLostAnalysis(days) {
 }
 
 
+// The same figure as the Quotes dashboard (services/speed-to-lead.js): every person who asked, by how soon one of us answered.
 async function getResponseTimes(days) {
-  const since = new Date(Date.now() - (days || 30) * 86400000).toISOString();
-
-  const leads = await db('leads')
-    .whereNull('deleted_at')
-    .where('first_contact_at', '>=', since)
-    .whereNotNull('response_time_minutes')
-    .modify(scopeToProspects)
-    .select('response_time_minutes', 'status');
-
-  const buckets = [
-    { label: 'Under 5 min', max: 5, count: 0, won: 0 },
-    { label: '5-15 min', max: 15, count: 0, won: 0 },
-    { label: '15-60 min', max: 60, count: 0, won: 0 },
-    { label: '1-4 hours', max: 240, count: 0, won: 0 },
-    { label: '4-24 hours', max: 1440, count: 0, won: 0 },
-    { label: '24+ hours', max: Infinity, count: 0, won: 0 },
-  ];
-
-  leads.forEach(l => {
-    const min = l.response_time_minutes;
-    for (const bucket of buckets) {
-      if (min <= bucket.max) {
-        bucket.count++;
-        if (l.status === 'won') bucket.won++;
-        break;
-      }
-    }
-  });
-
+  const { speedSummary, usualWait, bucketOf } = require('../speed-to-lead');
+  const answers = await answersBetween(new Date(Date.now() - (days || 30) * 86400000));
+  const { since, people, real, office } = await speedSummary(answers);
+  const label = {
+    live: 'Answered live, on their own call', five: 'Within 5 min', hour: 'Within 1 hour', day: 'Same day', later: 'Later than that day',
+    booked: 'Booked, no contact on record', none: 'Not answered', unclear: 'Unclear',
+  };
+  const won = answers.filter(a => a.leads.some(lead => lead.status === 'won')).map(a => bucketOf(a));
+  const share = (count) => (people > 0 ? Math.round(count / people * 100) : 0);
   return {
-    period_days: days,
-    total_with_response: leads.length,
-    buckets: buckets.map(b => ({
-      label: b.label,
-      count: b.count,
-      conversion_rate: b.count > 0 ? Math.round(b.won / b.count * 100) : 0,
+    period_days: days, counting_since: since, people_who_asked: people,
+    buckets: Object.keys(label).map(key => ({
+      label: label[key], count: real[key], share_pct: share(real[key]), count_in_office_hours: office[key],
+      conversion_rate: real[key] > 0 ? Math.round(won.filter(k => k === key).length / real[key] * 100) : 0,
     })),
-    avg_minutes: leads.length > 0 ? Math.round(leads.reduce((s, l) => s + l.response_time_minutes, 0) / leads.length) : null,
-    median_minutes: leads.length > 0 ? [...leads].sort((a, b) => a.response_time_minutes - b.response_time_minutes)[Math.floor(leads.length / 2)].response_time_minutes : null,
+    median_minutes: usualWait(answers),
+    note: 'Calls made from a personal phone are in no record. Automatic texts and quotes are not answers.',
   };
 }
 

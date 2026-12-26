@@ -64,6 +64,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
 | GET | `/api/admin/customers/:id/cards` | admin-customers |
+| PUT | `/api/admin/customers/:id/contact` | admin-customers |
 | GET | `/api/admin/customers/:id/contact-notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
@@ -491,6 +492,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/property-lookup` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/send` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/turf-preview` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/mine` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/setup` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-link-text` | tech-walkup-link-text |
 | GET | `/api/tech/walkup-link-text/setup` | tech-walkup-link-text |

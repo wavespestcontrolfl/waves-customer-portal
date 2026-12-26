@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The Dashboard tab in Quotes (owner 2026-12-25): seven charts, one time for all of them, and a search that narrows them.
+// The Dashboard tab in Quotes (owner 2026-12-25): its charts, one time for all of them, and a search that narrows them.
 // docs/design/decisions/2026-12-25-quotes-charts-on-their-own-tab.md
 import { useCallback, useState } from "react";
 import { ChartGrid, PeriodSelect } from "../../../components/dashboard/ChartsTab";
@@ -8,8 +8,8 @@ import { ActionFeedback, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { quoteSlides, slideMatches } from "./quote-slides";
 
-/** `readEstimates` answers { rows, truncated }, the open estimates. `onList(list)` opens the list a row of Open counts. */
-export default function QuotesDashboard({ readEstimates, onList }) {
+/** `readEstimates` answers { rows, truncated }, the open estimates. `onList(list)` opens the list a row of Open counts, `onLead(id)` one lead. */
+export default function QuotesDashboard({ readEstimates, onList, onLead }) {
   const [period, setPeriod] = usePeriod("6m");
   const [typed, setTyped] = useState("");
   const saves = useSaves();
@@ -18,7 +18,7 @@ export default function QuotesDashboard({ readEstimates, onList }) {
     const [{ rows, truncated }, leads] = await Promise.all([readEstimates(), adminFetch("/admin/leads?status=new&limit=1")]);
     return { estimates: rows, truncated, newLeads: Number(leads.total) || 0 };
   }, [readEstimates]), saves);
-  const shown = quoteSlides(charts, open, onList).filter((slide) => slideMatches(slide, typed));
+  const shown = quoteSlides(charts, open, { onList, onLead }).filter((slide) => slideMatches(slide, typed));
   const failed = [charts, open].filter((feed) => feed.error);
   return (
     <div className="grid gap-3">

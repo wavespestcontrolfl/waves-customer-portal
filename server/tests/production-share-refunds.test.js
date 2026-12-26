@@ -81,8 +81,8 @@ describe('the refund bell', () => {
       process.env.GATE_PAYROLL_PRODUCTION_SHARE = 'true';
       expect(await raiseRefundFlagAlerts(week, { raise })).toBe(2);
       expect(raise).toHaveBeenCalledTimes(2);
-      expect(raise.mock.calls[0][2]).toMatchObject({ dedupeKey: expect.stringMatching(/^production-share-refund:own:[0-9a-f]{20}$/) });
-      expect(raise.mock.calls[1][2]).toMatchObject({ dedupeKey: expect.stringMatching(/^production-share-refund:paid:[0-9a-f]{20}$/) });
+      expect(raise.mock.calls[0][2]).toMatchObject({ dedupeKey: expect.stringMatching(/^production-share-refund:own:[0-9a-f]{20}$/), metadata: { ownerOnly: true } });
+      expect(raise.mock.calls[1][2]).toMatchObject({ dedupeKey: expect.stringMatching(/^production-share-refund:paid:[0-9a-f]{20}$/), metadata: { ownerOnly: true } });
     } finally {
       if (old === undefined) delete process.env.GATE_PAYROLL_PRODUCTION_SHARE; else process.env.GATE_PAYROLL_PRODUCTION_SHARE = old;
     }

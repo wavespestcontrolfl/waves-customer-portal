@@ -79,8 +79,8 @@ describe('New Appointment modal', () => {
     await screen.findByRole('button', { name: 'Schedule appointment' });
     expect(screen.getByLabelText('Date')).toHaveProperty('type', 'date');
     expect(screen.getByLabelText('Time').tagName).toBe('SELECT');
-    expect(screen.getByLabelText('Customer Notes').tagName).toBe('TEXTAREA');
-    expect(screen.getByLabelText('Internal Notes (Admin only)').tagName).toBe('TEXTAREA');
+    expect(screen.getByLabelText('Customer notes').tagName).toBe('TEXTAREA');
+    expect(screen.getByLabelText('Internal notes').tagName).toBe('TEXTAREA');
     expect(screen.getAllByRole('button', { name: 'Close' }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Choose' }));
     expect(screen.getByRole('combobox', { name: 'Technician' })).toBeTruthy();

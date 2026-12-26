@@ -152,6 +152,13 @@ describe("getAdminMobileMenu", () => {
     expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
 
+  it("lists Estimates only for a technician who makes them", () => {
+    const paths = (role, options) => getAdminMobileMenu(role, options).businessGroups.flatMap(({ items }) => items.map(({ path }) => path));
+    expect(paths("technician", { estimates: true })).toContain("/admin/walkup-estimate");
+    expect(paths("technician")).not.toContain("/admin/walkup-estimate");
+    expect(paths("admin", { estimates: true })).not.toContain("/admin/walkup-estimate");
+  });
+
   it("returns empty menu sections without a role and preserves exact desktop destination parity for each role", () => {
     expect(getAdminMobileMenu(null)).toEqual({ businessGroups: [], systemLinks: [] });
     for (const role of ["admin", "technician"]) {

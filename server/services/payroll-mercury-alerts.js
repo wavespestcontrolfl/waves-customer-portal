@@ -105,7 +105,7 @@ async function raisePaymentAlert(event, row, { conn = db, raise = require('./adm
     const result = await raise(CATEGORY, specFor(event, payment, ctx), {
       dedupeKey: `${KEY_PREFIX}${payment.id}:${event}`,
       bellDefault: true,
-      metadata: { paymentId: payment.id, checkId: row.check_id, event, reminder: 'payroll_payment' },
+      metadata: { paymentId: payment.id, checkId: row.check_id, event, reminder: 'payroll_payment', ownerOnly: true },
     });
     return Boolean(result && result.id);
   } catch (err) {
@@ -128,7 +128,7 @@ async function raiseKeyAlert({ kind = 'read', raise = require('./admin-alert-com
       subject: { type: 'check', id: KEY_KEYS[kind] },
       doneWhen: 'key_working',
       who: 'person',
-    }, { dedupeKey: KEY_KEYS[kind], dedupeOpenOnly: true, bellDefault: true, metadata: { event: 'key_problem', reminder: 'payroll_payment' } });
+    }, { dedupeKey: KEY_KEYS[kind], dedupeOpenOnly: true, bellDefault: true, metadata: { event: 'key_problem', reminder: 'payroll_payment', ownerOnly: true } });
     return Boolean(result && result.id);
   } catch (err) {
     logger.error(`[payroll-mercury] key bell not raised (${(err && (err.code || err.name)) || 'error'})`);

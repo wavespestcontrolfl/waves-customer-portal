@@ -38,7 +38,7 @@ describe('estimate assistant no-guarantee context', () => {
     const answer = answerEstimateQuestionFallback('Does this include a money-back guarantee?', context);
     expect(answer).toMatch(/written service scope and terms/i);
     expect(answer).toMatch(/do not see an estimate-wide callback or money-back guarantee/i);
-    expect(answer).not.toMatch(/includes the money-back guarantee|30-day callback/i);
+    expect(answer).not.toMatch(/includes the (90-day )?money-back guarantee|30-day callback/i);
   });
 
   test.each(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub'])('ordinary recurring %s estimates retain their guarantee context', (service) => {
@@ -54,9 +54,9 @@ describe('estimate assistant no-guarantee context', () => {
 
     expect(context.guarantees.noGuaranteeClaims).toBe(false);
     expect(context.guarantees.recurringTermsEligible).toBe(true);
-    expect(context.guarantees.recurring).toMatch(/Money-back guarantee/);
+    expect(context.guarantees.recurring).toMatch(/90-day money-back guarantee/);
     expect(answerEstimateQuestionFallback('What is the guarantee?', context))
-      .toMatch(/includes the money-back guarantee/i);
+      .toMatch(/includes the (90-day )?money-back guarantee/i);
   });
 
   test.each([
@@ -78,7 +78,7 @@ describe('estimate assistant no-guarantee context', () => {
     for (const question of ['Does this include a money-back guarantee?', 'What are my WaveGuard membership benefits?']) {
       const answer = answerEstimateQuestionFallback(question, context);
       expect(answer).toMatch(/written service scope and terms/i);
-      expect(answer).not.toMatch(/includes the money-back guarantee|30-day callback/i);
+      expect(answer).not.toMatch(/includes the (90-day )?money-back guarantee|30-day callback/i);
     }
   });
 
@@ -98,7 +98,7 @@ describe('estimate assistant no-guarantee context', () => {
     const context = build(true);
     expect(context.guarantees).toMatchObject({ noGuaranteeClaims: false, recurringTermsEligible: false, recurring: null, oneTime: null });
     const answer = answerEstimateQuestionFallback('Does this include a money-back guarantee?', context);
-    expect(answer).not.toMatch(/includes the money-back guarantee|30-day callback/i);
+    expect(answer).not.toMatch(/includes the (90-day )?money-back guarantee|30-day callback/i);
   });
 
   test('each service states its own terms: pest keeps its plan terms beside rodent, under its own name only', () => {
@@ -116,16 +116,16 @@ describe('estimate assistant no-guarantee context', () => {
     const context = build(false);
     expect(context.guarantees).toMatchObject({ recurringTermsEligible: false, recurring: null });
     const pestEntry = context.guarantees.serviceTerms.find((entry) => entry.service === 'Pest Control');
-    expect(pestEntry.terms.join(' ')).toMatch(/^Money-back guarantee on recurring WaveGuard service/);
+    expect(pestEntry.terms.join(' ')).toMatch(/^90-day money-back guarantee on recurring WaveGuard service/);
     expect(context.guarantees.serviceTerms.find((entry) => /Rodent/.test(entry.service))).toBeUndefined();
     const answer = answerEstimateQuestionFallback('What is the guarantee?', context);
-    expect(answer).toContain('Pest Control: Money-back guarantee on recurring WaveGuard service');
+    expect(answer).toContain('Pest Control: 90-day money-back guarantee on recurring WaveGuard service');
     expect(answer).toMatch(/applies to that service only/);
     expect(answer).not.toMatch(/Rodent Bait Stations:/);
 
     // An authored proposal or commercial row anywhere: no service carries them.
     const commercial = build(true);
-    expect(commercial.guarantees.serviceTerms.some((entry) => /Money-back/.test(entry.terms.join(' ')))).toBe(false);
+    expect(commercial.guarantees.serviceTerms.some((entry) => /money-back/i.test(entry.terms.join(' ')))).toBe(false);
   });
 
   test('a pest + lawn bundle carries the plan terms, as the page states them (every service carries them)', () => {
@@ -137,7 +137,7 @@ describe('estimate assistant no-guarantee context', () => {
     });
     expect(context.guarantees.recurringTermsEligible).toBe(true);
     expect(answerEstimateQuestionFallback('What is the guarantee?', context))
-      .toMatch(/includes the money-back guarantee/i);
+      .toMatch(/includes the (90-day )?money-back guarantee/i);
   });
 
   test.each([
@@ -285,7 +285,7 @@ describe('estimate assistant no-guarantee context', () => {
     const answer = answerEstimateQuestionFallback('Is satisfaction guaranteed?', context);
     expect(answer).toContain('says “Satisfaction guaranteed.”');
     expect(answer).toContain('applies to that service only');
-    expect(answer).not.toMatch(/includes the money-back guarantee|free re-treat|callbacks are free/i);
+    expect(answer).not.toMatch(/includes the (90-day )?money-back guarantee|free re-treat|callbacks are free/i);
     expect(answerEstimateQuestionFallback('Are callbacks free?', context)).toMatch(/do not see an estimate-wide callback/i);
   });
 

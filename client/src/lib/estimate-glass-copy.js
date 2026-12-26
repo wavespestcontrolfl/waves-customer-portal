@@ -84,7 +84,7 @@ export const GLASS_COPY = {
   // The line under the approve button when it covers a recurring plan. A pest
   // card already lists the return visits and the guarantee above the button
   // (glassPestHighlights), so there the line is ctaMicroShort.
-  ctaMicro: 'Cancel online anytime · Unlimited free callbacks · Money-back guarantee',
+  ctaMicro: 'Cancel online anytime · Unlimited free callbacks · 90-day money-back guarantee',
   ctaMicroShort: 'Cancel online anytime',
   textButton: 'Text us — fast answers',
   setupWaivedNote: 'Pay the year up front and we waive it.',
@@ -118,7 +118,7 @@ export const GLASS_FOOTER_CITY_LINKS = [
 // or numbers are introduced here.
 const GLASS_PEST = {
   heroH1: 'Hello {first}, your pest-free {city} plan is ready!',
-  heroSub: 'We can start protecting your home as soon as {date}. Your plan includes exterior/interior pest protection, unlimited free callbacks, and a money-back guarantee \u2014 so you\u2019re not paying and praying the bugs stay gone in {city}.',
+  heroSub: 'We can start protecting your home as soon as {date}. Your plan includes exterior/interior pest protection, unlimited free callbacks, and a 90-day money-back guarantee \u2014 so you\u2019re not paying and praying the bugs stay gone in {city}.',
   eyebrow: 'Your pest-free home plan',
   aiTitle: 'Your price was built from your {city} home — not somebody else’s',
   aiBody: 'We didn’t guess. We measured your home, lot, roofline, and access points so your plan fits your actual property — not a generic average.',
@@ -218,7 +218,7 @@ const GLASS_PACKS = {
   commercial_neutral: GLASS_COMMERCIAL_NEUTRAL,
   lawn_care: {
     heroH1: 'Hello {first}, your greener-lawn game plan is ready!',
-    heroSub: 'Built for your actual turf — feeding, weed control, and fungus watch on a program that fits your lawn, backed by our money-back guarantee.',
+    heroSub: 'Built for your actual turf — feeding, weed control, and fungus watch on a program that fits your lawn, backed by our 90-day money-back guarantee.',
     eyebrow: 'Your custom lawn program',
     // Lawn CTA terms drop "Unlimited free callbacks" (owner copy ruling
     // 2026-08-04): the shared default's callback claim sits directly under
@@ -227,7 +227,7 @@ const GLASS_PACKS = {
     // issue; it cannot replay the applications a lower tier didn't buy.
     // Mixed pest+lawn bundles demote to the neutral line via the existing
     // distinct-micros rule in glassCtaMicroForKeys.
-    ctaMicro: 'Cancel online anytime · Free between-visit service calls · Money-back guarantee',
+    ctaMicro: 'Cancel online anytime · Free between-visit service calls · 90-day money-back guarantee',
     aiTitle: 'Your price was built from your lawn — not somebody else’s',
     aiBody: 'We reviewed your lawn size, turf type, and current condition before pricing this program — your lawn, your price, nothing generic.',
     askChips: [
@@ -650,7 +650,7 @@ export function glassPestInclusions(visitsPerYear, includeSetupBullet = false) {
     `Protected ${visits}× a year — full perimeter, entry points, eaves & harborage zones, every visit`,
     'Interior treatment on your first visit, then whenever you ask — no awkward upsell, no surprise charge',
     'If pests come back, so do we — unlimited free callbacks, 100% guaranteed',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online in three steps, no phone call',
   ];
   if (includeSetupBullet) {
@@ -669,7 +669,7 @@ export function glassPestHighlights(cadenceKey, scope = 'all') {
   const every = PEST_CADENCE_WORDS[cadenceKey] || 'every visit';
   const treatment = `Outside treatment ${every}, inside whenever you ask`;
   return scope === 'all'
-    ? [treatment, 'Free return visits if pests come back', 'Money-back guarantee']
+    ? [treatment, 'Free return visits if pests come back', '90-day money-back guarantee']
     : [treatment];
 }
 
@@ -698,7 +698,7 @@ const GLASS_SERVICE_INCLUSIONS = {
     'Barrier treatment where mosquitoes actually rest — shaded foliage and harborage, not a fog-and-go',
     'Standing-water and breeding-pressure checks every visit — we cut the problem at its source',
     'Weather-aware timing so treatments work instead of washing away',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online anytime',
   ],
   // Owner-approved misting plan bullets (2026-10-30, item C), then the same generic guarantee and cancel lines the barrier list ends with.
@@ -706,7 +706,7 @@ const GLASS_SERVICE_INCLUSIONS = {
     'Every month, we check the tank, the timer, the tubing and the spray from each nozzle.',
     'Every third visit, we clean every nozzle and replace the filter.',
     'Only Waves technicians refill the tank, and the cabinet stays locked.',
-    'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online anytime',
   ],
   tree_shrub: [

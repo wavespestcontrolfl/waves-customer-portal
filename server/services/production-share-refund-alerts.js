@@ -60,7 +60,7 @@ async function raiseRefundFlagAlerts(week, { raise = null } = {}) {
       }, {
         dedupeKey: `production-share-refund:${flag.kind}:${flagKeyOf(flag.visitId, flag.signals)}`,
         bellDefault: true,
-        metadata: { event: 'production_share_refund', kind: flag.kind, visitId: flag.visitId, technicianId: (week || {}).technicianId || null },
+        metadata: { event: 'production_share_refund', kind: flag.kind, visitId: flag.visitId, technicianId: (week || {}).technicianId || null, ownerOnly: true },
       });
       if (result && result.id) written += 1;
     } catch (err) {

@@ -31,6 +31,7 @@ const {
   saveEstimatePricingAuditSnapshot,
   quotedFieldsFrom,
   dimensionsFrom,
+  SERVICE_MAP,
 } = require('../services/estimate-pricing-audit');
 
 function fixtureEstimate() {
@@ -638,6 +639,36 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
       automation: { draftEstimateAutomation: { engineInput: { homeSqFt: 2400 } } },
       engineRequest: { profile: { homeSqFt: 2600 } },
     })).toMatchObject({ homeSqFt: 2600 });
+  });
+
+  describe('which mosquito product list a saved line is costed from', () => {
+    const TANK = ['Mosquito Treatment - Essential Barrier', 'Mosquito Treatment - IGR'];
+    const listsFor = async (result) => (await buildEstimatePricingAudit({ id: 'est-mosquito', estimate_data: { result } }))
+      .lines.find((l) => /mosquito/i.test(l.label)).cogsServiceTypes;
+    const mapped = (svc, v) => ({ recurring: { services: [{ ...svc, monthly: 80 }] }, ...(v ? { results: { mq: [{ v }], mqMeta: { ri: 0 } } } : {}) });
+    const raw = (item) => ({ lineItems: [{ annual: 960, ...item }] });
+
+    test.each([
+      ['a monthly plan, mapped', mapped({ name: 'Mosquito' }, 12), ['Mosquito Treatment - Monthly Plan']],
+      ['a seasonal plan, mapped', mapped({ name: 'Mosquito' }, 9), ['Mosquito Treatment - Seasonal Plan']],
+      ['a seasonal plan, mapped, with only its visit count saved', mapped({ name: 'Mosquito', visitsPerYear: 9 }), ['Mosquito Treatment - Seasonal Plan']],
+      ['a monthly plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 12 }), ['Mosquito Treatment - Monthly Plan']],
+      ['a seasonal plan, raw', raw({ service: 'mosquito', name: 'Mosquito', visits: 9 }), ['Mosquito Treatment - Seasonal Plan']],
+      ['a commercial program, mapped by name', mapped({ name: 'Commercial Mosquito' }, 9), TANK],
+      ['a commercial program, mapped by key', mapped({ service: 'commercial_mosquito', name: 'Mosquito' }, 9), TANK],
+      ['a commercial program, raw by name', raw({ name: 'Commercial Mosquito', visits: 9 }), TANK],
+      ['a commercial program, raw by key', raw({ service: 'commercial_mosquito', name: 'Mosquito', visits: 9 }), TANK],
+      ['misting system service', raw({ service: 'mosquito_misting_service', name: 'Mosquito misting service', visits: 12 }), TANK],
+      ['a one-time package, raw', raw({ service: 'one_time_mosquito', name: 'Mosquito', visits: 9 }), TANK],
+      ['a one-time spray', { oneTime: { items: [{ service: 'one_time_mosquito', name: 'One-Time Mosquito', price: 199 }] } }, TANK],
+    ])('%s', async (_label, result, lists) => {
+      expect(await listsFor(result)).toEqual(lists);
+    });
+
+    test('lines with no cost list of their own fall back to the one-time tank, never a plan list', () => {
+      expect(SERVICE_MAP.mosquito.serviceTypes).toEqual(TANK);
+      expect(SERVICE_MAP.one_time_mosquito.serviceTypes).toEqual(expect.arrayContaining(TANK));
+    });
   });
 
   test('one-time engine packages honor their explicit visit count in COGS', async () => {
