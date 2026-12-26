@@ -76,6 +76,7 @@ function buildDispatchPropertyAlerts(prefs, rawNotes, { redactNotes = false, kno
 }
 
 const techCancel = require('../services/tech-cancel-visit');
+const techSeries = require('../services/tech-move-series');
 const smsTemplatesRouter = require('./admin-sms-templates');
 const logger = require('../services/logger');
 const { VISIT_NO_CUSTOMER_CODE, VISIT_NO_CUSTOMER_MESSAGE } = require('../services/invoice-helpers');
@@ -5115,10 +5116,10 @@ router.get('/:serviceId/rain-out-options', async (req, res, next) => {
     // GATE_COLLECTIVE_SERIES_ANCHOR it refuses a non-admin any date change on
     // a recurring visit (the move would shift the whole series), so such a
     // caller gets today's options only, and `sameDayOnly` tells the sheet to
-    // keep its custom date on today. The tech route (/api/tech) is a separate
+    // keep its custom date on today (GATE_TECH_MOVE_SERIES lifts both). The tech route (/api/tech) is a separate
     // contract this route does not change (its options and commit stay as they
     // were).
-    if (req.techRole !== 'admin' && process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && svc.is_recurring) {
+    if (!techSeries.mayMoveSeries(req) && process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && svc.is_recurring) {
       // An overdue visit (dated before today): even a later-today slot is a
       // date change, so POST refuses every option. Say so here instead.
       if (serviceDateOnly(svc.scheduled_date) !== etDateString()) {
@@ -5949,7 +5950,7 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
     // radius scope='route' is already admin-gated for. Refuse it here
     // before RainOut.commit ever runs the implicit expansion.
     if (
-      req.techRole !== 'admin'
+      !techSeries.mayMoveSeries(req)
       && process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true'
       && svc.is_recurring
       && target?.date
@@ -5978,10 +5979,8 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
 
     const result = await require('../services/rain-out').commit({
       serviceId: req.params.serviceId,
-      technicianId: svc.technician_id,
-      reasonCode,
+      technicianId: svc.technician_id, reasonCode, target,
       scope: scope === 'route' ? 'route' : 'job',
-      target,
       notifyCustomer: notifyCustomer !== false,
       // Optional dispatcher note appended to the moved-SMS; the service
       // sanitizes (≤200 chars, no links, no emoji, outbound-guard-clean)
@@ -5999,7 +5998,7 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       // the lock above releases still makes the write miss and 409, instead
       // of silently letting the former technician's move commit.
       requireAssignedTechnicianId: req.techRole !== 'admin' ? req.technicianId : null,
-      // Save road buy: only an admin's Quick Move buys road times.
+      allowSeriesForAssignedTechnician: techSeries.mayMoveSeries(req), movesWholePlan: techSeries.mayMoveSeries(req),
       ...(req.techRole === 'admin' && req.technicianId ? { roadSpender: req.technicianId } : {}),
       // Set by quickMoveReply only (an approved card); an HTTP request has no such property.
       approved: req.approvedMove,
@@ -6009,9 +6008,8 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       const code = result.reason === 'not_found' ? 404
         : ['bad_reason', 'bad_target', 'noshow_route_scope', 'target_not_later',
           'note_too_long', 'note_link_blocked', 'note_guard_blocked',
-          'note_compliance_blocked', 'note_invalid',
-          'custom_route_scope', 'custom_requires_note', 'note_too_many_segments'].includes(result.reason) ? 400
-          : 409;
+          'note_compliance_blocked', 'note_invalid', 'custom_route_scope', 'custom_requires_note', 'note_too_many_segments',
+        ].includes(result.reason) ? 400 : 409;
       return res.status(code).json({ error: result.reason, results: result.results || [] });
     }
 
@@ -6051,6 +6049,7 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       logger.error(`[dispatch] rain-out route quality refresh failed: ${err.message}`);
     }
 
+    await techSeries.tellOfficeOfSeriesMove(req, req.params.serviceId, svc.scheduled_date, result.results);
     logger.info(
       `[admin-dispatch] rain-out service=${req.params.serviceId} actor=${req.technicianId} ` +
       `scope=${scope === 'route' ? 'route' : 'job'} moved=${result.movedCount} failed=${result.failedCount}`
@@ -7151,7 +7150,7 @@ async function requireSeriesMoveAck({ serviceId, newDate, body, actor, reschedul
     rescheduleOptions.expectScope = 'single';
     return null;
   }
-  // A REAL series move is admin-only. (A one-off above never reaches the series, so a technician's own
+  // A REAL series move is the office's, or a technician's while GATE_TECH_MOVE_SERIES is on. (A one-off above never reaches the series, so a technician's own
   // one-off takes the ordinary technician-authorized single path.)
   // Blast-radius: under this gate, a date-changing move on an
   // ungrouped recurring anchor widens to every future occurrence
@@ -7159,7 +7158,7 @@ async function requireSeriesMoveAck({ serviceId, newDate, body, actor, reschedul
   // sending scope='this_only' must not reach that widening by
   // acknowledging the preview (codex-review P0: seriesAck/seriesAckIds
   // was the one path this route's admin-only series check missed).
-  if (actor.techRole !== 'admin') {
+  if (!techSeries.mayMoveSeries(actor)) {
     return moveReply(403, { error: 'Admin access required for this action', code: 'admin_required' });
   }
   // Bound to the previewed OCCURRENCE SET (seriesAckIds), never a count.
@@ -7177,6 +7176,7 @@ async function requireSeriesMoveAck({ serviceId, newDate, body, actor, reschedul
     });
   }
   rescheduleOptions.expectOccurrenceIds = preview.occurrenceIds.map(String);
+  Object.assign(rescheduleOptions, techSeries.seriesFence(actor, rescheduleOptions.expect));
   rescheduleOptions.expectScope = 'series';
   return null;
 }
@@ -7553,6 +7553,7 @@ async function moveVisitForStaffWithAudit({ req, serviceId, newDate, newWindow, 
   const moved = await moveVisitForStaff({ serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor });
   if (moved.status === 200) {
     await recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId: body?.technicianId });
+    await techSeries.tellOfficeOfSeriesMove(req, serviceId, moved.body.originalDate, [moved.body]);
   }
   return moved;
 }
@@ -7587,10 +7588,8 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
         throw err;
       }
     }
-    // Blast-radius: scope='series' moves every future occurrence of the
-    // plan — admin-only even on the tech's own visit (same rationale as
-    // series/following cancel).
-    if (req.techRole !== 'admin' && scope === 'series') {
+    // Blast-radius: scope='series' moves every future occurrence of the plan.
+    if (scope === 'series' && !techSeries.mayMoveSeries(req)) {
       return res.status(403).json({ error: 'Admin access required for this action', code: 'admin_required' });
     }
     // Client-minted idempotency key for the series operation (see
@@ -7648,9 +7647,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
         // window from window_end / estimated_duration_minutes, so an edit
         // to either between the resolution and the series trx must fail the
         // fence, not commit the stale derived window over it (codex r9 P1).
-        ...(rescheduleExpectPredicate(observedAnchor)
-          ? { expectAnchor: rescheduleExpectPredicate(observedAnchor) }
-          : {}),
+        ...techSeries.seriesFence(req, rescheduleExpectPredicate(observedAnchor)),
         qualityDates,
       });
       const effects = await applySeriesMoveEffectsWithAudit({ req,
@@ -7670,6 +7667,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       } catch (err) {
         logger.error(`[dispatch] series reschedule route quality refresh failed: ${err.message}`);
       }
+      await techSeries.tellOfficeOfSeriesMove(req, req.params.serviceId, result.originalDate, [result]);
       const { rescheduledOccurrences, ...response } = result;
       return res.json({
         ...response,

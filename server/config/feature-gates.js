@@ -273,6 +273,8 @@
  *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
  *   GATE_TECH_BOOK_VISIT=true (owner 2026-12-26 "Yes." to technicians booking visits for customers on their route: Book in the stop menu, one one-time visit for themselves at the server's price; the customer gets the usual reminders, no confirmation; off = the office books; dark by default via techBookVisitLive(), owner flips; kill = unset)
  *   GATE_TECH_CANCEL_VISITS=true (owner 2026-12-26 "give him availability to cancel or skip a visit": a technician cancels or skips a visit on their own route, or ends its plan, and decides on the late-cancel fee; the customer gets the office's own cancellation text and the admins a bell each time; off = the office cancels; dark by default via techCancelVisitsLive(), owner flips; kill = unset)
+ *   GATE_TECH_BOOK_SERIES=true (owner 2026-12-26 "He should be able to move a whole recurring series or booking one" and "he should be able to do at his prices": Book in a technician's stop menu also offers how often the visit repeats and a price they type; the customer gets the office's own reminders and first-plan welcome text, and the admins a bell each time; needs GATE_TECH_BOOK_VISIT; off = one-time visits at the set price; dark by default via techBookSeriesLive(), owner flips; kill = unset)
+ *   GATE_TECH_MOVE_SERIES=true (owner 2026-12-26 "He should be able to move a whole recurring series": a technician allowed to move visits moves a recurring visit on their own route to another day and its later visits move with it, from Reschedule or Quick Move; the customer gets the office's own text and the admins a bell each time; off = the office moves a plan; dark by default via techMoveSeriesLive(), owner flips; kill = unset)
  *   GATE_WALKUP_LINK_TEXT=true (owner 2026-12-21 "ok go, build": a person types their own number on a staff phone and gets one text with the quote link; off = no button and no send; dark by default via walkupLinkTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_QUICK_LINK_TEXTS=true (owner 2026-12-21 "ok go, build": a technician may text a customer on their own route that customer's personal link from Quick Links; off = the link shows as a QR code only and POST /sms refuses a technician's text that carries one; dark by default via techQuickLinkTextsLive(), about $0.0083 a segment, owner flips; kill = unset)
  *   GATE_PARTNER_REFERRAL_TEXTS=true (owner 2026-12-18: enables the optional second-tap zero-customer-PII heads-up SMS to an opted-in referral partner after staff sends a customer referral text from Quick Links; dark by default via partnerReferralTextsLive(), ~$0.0083/segment on existing Twilio line, owner flips after checking A2P fit; kill = unset)
@@ -10456,11 +10458,23 @@ function techBookVisitLive(env = process.env) {
 }
 module.exports.techBookVisitLive = techBookVisitLive;
 
+// GATE_TECH_BOOK_SERIES read at CALL time (owner 2026-12-26, DARK by default): that booking may repeat, at the technician's price.
+function techBookSeriesLive(env = process.env) {
+  return env.GATE_TECH_BOOK_SERIES === 'true';
+}
+module.exports.techBookSeriesLive = techBookSeriesLive;
+
 // GATE_TECH_CANCEL_VISITS read at CALL time (owner 2026-12-26, DARK by default): a technician cancels their own visits.
 function techCancelVisitsLive(env = process.env) {
   return env.GATE_TECH_CANCEL_VISITS === 'true';
 }
 module.exports.techCancelVisitsLive = techCancelVisitsLive;
+
+// GATE_TECH_MOVE_SERIES read at CALL time (owner 2026-12-26, DARK by default): a technician moves a plan from their own visit.
+function techMoveSeriesLive(env = process.env) {
+  return env.GATE_TECH_MOVE_SERIES === 'true';
+}
+module.exports.techMoveSeriesLive = techMoveSeriesLive;
 
 // GATE_TECH_ESTIMATE_DISCOUNTS read at CALL time (owner 2026-12-24 "Yes, they can give discounts", DARK by default).
 // Strict 'true'. A technician may put one set discount from the Discounts list on a walk-up estimate

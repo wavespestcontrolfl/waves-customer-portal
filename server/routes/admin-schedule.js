@@ -156,7 +156,7 @@ const {
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
 const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
-const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
+const { resolveBillingLane, duesCoverNewSeries, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../services/no-cost-visit-types');
@@ -10100,8 +10100,7 @@ async function scheduleCreateHandler(req, res, next) {
     // one to an already-stripped member row must (re)price the row there —
     // the schedule card's payer prediction surfaces the missing amount.
     const memberSeriesCovered = bookingBillingTermEffective !== 'prepay_annual'
-      && !customer?.payer_id
-      && resolveBillingLane(customer).mode === 'monthly_membership' && !!isRecurring;
+      && duesCoverNewSeries(customer) && !!isRecurring;
     const createInvoiceStamp = memberSeriesCovered ? false : createInvoiceEffective;
     // A priced ADD-ON riding a covered member visit keeps a price stamp so
     // the one-per-series review alert fires and Charge Now surfaces the
@@ -15437,10 +15436,11 @@ router.post('/:id/no-show-report', async (req, res, next) => {
 });
 // What a visit costs this customer with nothing typed: the create handler's price, and its free re-service for a member.
 // `listed` is the figure the handler checks against expected_price.
-async function plainVisitPrice({ customer, service, propertyId }) {
+async function plainVisitPrice({ customer, service, propertyId, isRecurring = false, scheduledDate }) {
   const pricing = await buildAppointmentPricing({
     serviceRecord: service, serviceType: service.name, serviceId: service.id, customer,
-    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring: false },
+    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring },
+    recurringMembershipBooking: bookingCreatesWaveGuardCoverage({ isRecurring, serviceType: service.name, serviceRecord: service, customer, scheduledDate }),
   });
   const free = isReService({ serviceKey: service.service_key, serviceName: service.name, serviceType: service.name })
     && customerEligibleForFreeCallback(customer);

@@ -146,6 +146,9 @@ function impliedMonthlyStampForWrite(before = {}, after = {}) {
 // expired / was removed / autopay paused mid-month must not turn every
 // remaining plan visit into a full monthly_rate invoice on top of the dues
 // the customer already paid (2-3x double-billing).
+// A new recurring series for this customer is paid for by their monthly dues, so its visits carry no price of their own.
+const duesCoverNewSeries = (customer) => !customer?.payer_id && resolveBillingLane(customer).mode === 'monthly_membership';
+
 function membershipDuesCoverVisit({
   visitIsPayerBilled,
   perApplicationBilling,
@@ -1897,6 +1900,7 @@ async function refuseBillingLaneDriftInTrx(trx, svc) {
 }
 
 module.exports = {
+  duesCoverNewSeries,
   ANNUAL_PREPAY_PREPAID_METHOD,
   refuseBillingLaneDriftInTrx,
   visitCarriesUnappliedPrepayment,
