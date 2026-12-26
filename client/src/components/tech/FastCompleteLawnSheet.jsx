@@ -783,9 +783,6 @@ function plannedRate(planned) {
 // product has none and starts on its own default method.
 // The guide card or entry that opened a row (weeds, chinch, fungus, caterpillars, dry_spots), or
 // null; and the plan's notes for the product (a watering hold, a distance), which the row shows.
-// A tapped add-on's list line is short (method and rate); the plan's longer words for it, the
-// substitution and the protocol line, show on the row once it is added (protocolNote).
-const protocolNoteOf = (planned) => [planned?.substituteFor ? `In place of ${planned.substituteFor}` : '', planned?.line || ''].filter(Boolean).join(' · ');
 // The month's own line for a product, or undefined: it carries the rate and the water the gallons are worked out from.
 const programItemOf = (ctx, product) => [...(ctx.addOns || []), ctx.chinch?.item].find((item) => sameId(item?.productId, product.id));
 const isSpotItem = (item) => normalizeApplicationMethod(item?.applicationMethod) === 'spot_treatment';
@@ -794,7 +791,6 @@ const guideRowFields = (planned, guided, added = false) => ({
   // Opened as a spot treatment: its line stays in that list whatever its method is changed to.
   spotLine: added && isSpotItem(planned),
   gateNotes: planned?.gateNotes || [],
-  ...(added && planned ? { protocolNote: protocolNoteOf(planned) } : {}),
 });
 
 function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId }) {
@@ -2531,7 +2527,6 @@ function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
       {asksAmount && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
       {how}
       {area && area !== lawnSqft ? <p className="tech-visit-muted">{`Planned area, ${area.toLocaleString('en-US')} sq ft`}</p> : null}
-      {row.protocolNote && !row.spotRule && <p className="tech-visit-muted">{row.protocolNote}</p>}
     </>
   );
 }

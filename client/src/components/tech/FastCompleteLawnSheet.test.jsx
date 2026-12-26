@@ -2275,7 +2275,7 @@ describe('the plan\'s opt-in products', () => {
   const withAddOns = () => context({ plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: ADD_ONS, month: 10 } });
   const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
 
-  test('an offered whole-lawn product waits with the products, a spot one with the spot treatments; the plan\'s longer words show once it is added', async () => {
+  test('an offered whole-lawn product waits with the products, a spot one with the spot treatments; the plan\'s longer words never show', async () => {
     const spot = { ...ADD_ONS[1], productId: P_IRON, name: 'Iron Plus' };
     await openSheet({ request: makeRequest({ ctx: context({ plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: [...ADD_ONS, spot], month: 10 } }) }) });
     expect(within(addons()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Add Iron Plus']);
@@ -2286,7 +2286,7 @@ describe('the plan\'s opt-in products', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Green Granules' }));
     expect(screen.queryByRole('button', { name: 'Add Green Granules' })).toBeNull();
     const granules = editorFor('Green Granules');
-    expect(within(granules).getByText('In place of Old Feed · If thin turf: Green Granules')).toBeTruthy();
+    expect(within(granules).queryByText(/In place of|If thin turf/)).toBeNull();
     expect(within(granules).getByText('Granular product: apply on a spreader visit, not from the hose pass.')).toBeTruthy();
   });
 
