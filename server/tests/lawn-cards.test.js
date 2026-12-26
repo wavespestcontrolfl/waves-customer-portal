@@ -9,6 +9,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: (...args) => moc
 jest.mock('../services/knowledge-index/hybrid-search', () => ({ hybridKnowledgeSearch: (...args) => mockSearch(...args) }));
 const mockNormalize = jest.fn(async () => Buffer.from('clean'));
 jest.mock('../services/estimate-walkthrough-photos', () => ({ normalizeUploadedPhoto: (...args) => mockNormalize(...args) }));
+const mockIsHome = jest.fn(async () => true);
+jest.mock('../services/lawn-assessment-background', () => ({ ...jest.requireActual('../services/lawn-assessment-background'), isSodHome: (...args) => mockIsHome(...args) }));
 jest.mock('../models/db', () => jest.fn((table) => {
   const rows = mockTables[table] || [];
   const query = {
@@ -132,6 +134,22 @@ describe('the pipeline', () => {
     mockSearch.mockRejectedValueOnce(new Error('down'));
     expect(await run()).not.toBeNull();
     expect(mockSearch.mock.calls[0][1].sources).toEqual(['species', 'species_tech', 'kb', 'lawn_module', 'protocol']);
+  });
+
+  test('the saved grass is used only for the customer’s own home, and staff may always name it', async () => {
+    mockTables.customer_turf_profiles = [{ grass_type: 'st_augustine' }];
+    const grassOf = async (input) => (await run({ staff: {}, customerId: 'c1', visitId: 'v1', ...input })).cards.grass;
+    expect(await grassOf()).toBe('st_augustine');
+    expect(mockIsHome).toHaveBeenCalledWith({ customerId: 'c1', visitId: 'v1' });
+    mockIsHome.mockResolvedValue(false);
+    expect(await grassOf()).toBeNull();
+    expect(await grassOf({ staff: { grass: 'zoysia' } })).toBe('zoysia');
+    mockIsHome.mockResolvedValue(true);
+  });
+
+  test('a step that throws gives no cards, so the standard analysis runs', async () => {
+    mockDispatch.mockRejectedValue(new Error('socket hang up'));
+    expect(await lawnCards.runLawnCards({ photos, note: null, source: 'admin', sod: null, staff: {} })).toBeNull();
   });
 
   test('a failed look gives no cards', async () => {

@@ -310,8 +310,8 @@ function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
   // GATE_LAWN_ASSESSMENT_CARDS: a lawn assessment then asks what staff know and takes a sixth photo.
   const asksFacts = isLawn && gates?.photo_cards === true;
   const maxPhotos = asksFacts ? 6 : 5;
-  // The sod date belongs to one lawn: leaving a picked customer starts it over.
-  const pickCustomer = (next) => { if (customer) setSodLaidOn(null); setCustomer(next); };
+  // The sod date and the lawn facts belong to one lawn: leaving a picked customer starts them over.
+  const pickCustomer = (next) => { if (customer) { setSodLaidOn(null); setLawnFacts({}); } setCustomer(next); };
 
   const runAnalysis = async () => {
     if (busy) return;

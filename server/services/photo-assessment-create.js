@@ -67,7 +67,7 @@ try { PhotoService = require('./photos'); } catch { PhotoService = null; }
 
 const MAX_PHOTOS = 5;
 // A lawn assessment made of photo cards reads one photo more (lawn-cards/).
-const maxPhotosFor = (type, source) => (type === 'lawn' && lawnCards.cardsApply(source) ? lawnCards.MAX_PHOTOS : MAX_PHOTOS);
+const maxPhotosFor = (type, source, photoCards) => (type === 'lawn' && source === 'admin' && photoCards && lawnCards.cardsApply(source) ? lawnCards.MAX_PHOTOS : MAX_PHOTOS);
 const MAX_PHOTO_CHARS = 6_000_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIBRARY_BY_SLUG = new Map(PEST_LIBRARY.map((e) => [e.slug, e]));
@@ -276,14 +276,14 @@ async function builtFromVisit(visit) {
 // { error, status }. Every id must be one of THAT visit's photos, so a staff
 // session cannot read another visit's photo by id, and nothing else rides
 // along: an assessment from a visit is built from that visit's photos only.
-async function resolveVisitPhotos(body, limit = MAX_PHOTOS) {
+async function resolveVisitPhotos(body) {
   const request = body.visit_photos && typeof body.visit_photos === 'object' ? body.visit_photos : {};
   const ids = [...new Set((Array.isArray(request.photo_ids) ? request.photo_ids : []).map(String))];
   if ([body.photos, body.message_photos].some((list) => Array.isArray(list) && list.length)) {
     return { error: 'An assessment from a visit uses only that visit’s photos.', status: 400 };
   }
   if (!ids.length) return { error: 'At least one photo is required', status: 400 };
-  if (ids.length > limit) return { error: `At most ${limit} photos per assessment`, status: 400 };
+  if (ids.length > MAX_PHOTOS) return { error: `At most ${MAX_PHOTOS} photos per assessment`, status: 400 };
 
   const loaded = await loadAssessmentVisit(request.scheduled_service_id);
   if (loaded.error) return loaded;
@@ -495,9 +495,9 @@ function normalizePhotos(rawPhotos) {
 // release repair) — one analysis implementation, three front doors (tech,
 // public funnel, admin-created). A staff-created one also gives the analysis what
 // staff know: their note and the new-sod date (lawn-assessment-background.js).
-async function runLawnAnalysis(photos, prospectNote, source, sod, place = {}) {
-  // GATE_LAWN_ASSESSMENT_CARDS, staff-created only. Null (off for this source, or a step failed) runs the analysis below.
-  const cards = lawnCards.cardsApply(source) ? await lawnCards.runLawnCards({ photos, note: prospectNote, source, sod, ...place }) : null;
+async function runLawnAnalysis(photos, prospectNote, source, sod, { photoCards, ...place } = {}) {
+  // GATE_LAWN_ASSESSMENT_CARDS, created by office staff only. Null (off for this request, or a step failed) runs the analysis below.
+  const cards = photoCards && lawnCards.cardsApply(source) ? await lawnCards.runLawnCards({ photos, note: prospectNote, source, sod, ...place }) : null;
   if (cards) return cards;
   const background = staffBackground({ source, note: prospectNote, sod });
   const season = lawnAssessment.getSeason(etParts(new Date()).month);
@@ -844,12 +844,11 @@ function buildSnapshots(body, customerContact = null) {
 // is stamped server-side by each caller ('admin' or 'visit' for the route,
 // 'auto_triage' for inbound photo-text triage) — never read from a request
 // body. No lead, attribution row, or email is ever created here.
-async function createAdminAssessment({ type, source, ...body }) {
+async function createAdminAssessment({ type, source, photoCards = false, ...body }) {
   const config = configFor(type);
   if (!config) return { error: 'Unknown assessment type', status: 404 };
 
-  const limit = maxPhotosFor(type, source);
-  const requestPhotos = source === 'visit' ? await resolveVisitPhotos(body, limit) : await resolveRequestPhotos(body, limit);
+  const requestPhotos = source === 'visit' ? await resolveVisitPhotos(body) : await resolveRequestPhotos(body, maxPhotosFor(type, source, photoCards));
   if (requestPhotos.error) return requestPhotos;
   const { photos, messageCustomerId } = requestPhotos;
 
@@ -874,7 +873,7 @@ async function createAdminAssessment({ type, source, ...body }) {
   // error to tell a free failure from a spent one.
   try {
     return await analyzeAndStore({
-      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId, sod, staff: body.lawn_facts,
+      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId, sod, staff: body.lawn_facts, photoCards,
     });
   } catch (err) {
     err.analysisStarted = true;
@@ -883,9 +882,9 @@ async function createAdminAssessment({ type, source, ...body }) {
 }
 
 async function analyzeAndStore({
-  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId, sod, staff,
+  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId, sod, staff, photoCards,
 }) {
-  const analysis = await config.analyze(photos, prospectNote, source, sod, { customerId, address: addressSnapshot, staff });
+  const analysis = await config.analyze(photos, prospectNote, source, sod, { customerId, visitId, address: addressSnapshot, staff, photoCards });
   if (analysis.error) return { error: analysis.error, status: 503, analysisStarted: true };
 
   const [row] = await db(config.table).insert({
@@ -923,7 +922,6 @@ module.exports = {
   configFor,
   UUID_RE,
   MAX_PHOTOS,
-  maxPhotosFor,
   MESSAGE_PHOTO_ALLOWED_MIME,
   cleanString,
   createAdminAssessment,

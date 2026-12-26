@@ -133,6 +133,14 @@ it("a lawn made of photo cards asks what staff know and takes six photos; off, n
   fireEvent.change(await screen.findByLabelText("Grass (optional)"), { target: { value: "st_augustine" } });
   expect(screen.getByText("Photos (1–6)")).toBeInTheDocument();
   expect((await runAnalysis()).body.lawn_facts).toEqual({ grass: "st_augustine" });
+  // Leaving a picked customer starts the answers over.
+  cleanup();
+  route();
+  await openDialogWithPhoto();
+  await pickCustomer();
+  fireEvent.change(await screen.findByLabelText("Grass (optional)"), { target: { value: "bahia" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByLabelText("Grass (optional)")).toHaveValue("");
   cleanup();
   route();
   photoCards = false;

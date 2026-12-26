@@ -127,8 +127,13 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
 
   test('analyzes a photo from a customer on their route, and reads the result, offered to send but with no link or edits', async () => {
     const customerId = await addCustomer({ onRoute: true });
-    const made = await analyze({ message_photos: [await addTextedPhoto(customerId)], customer_id: customerId });
+    // A technician keeps the standard analysis while the office gets photo cards.
+    const lawnCards = require('../services/lawn-cards');
+    const spies = [jest.spyOn(lawnCards, 'cardsApply').mockReturnValue(true), jest.spyOn(lawnCards, 'runLawnCards').mockResolvedValue(null)];
+    const made = await analyze({ message_photos: [await addTextedPhoto(customerId)], customer_id: customerId, photoCards: true });
     expect(made.status).toBe(201);
+    expect(spies[1]).not.toHaveBeenCalled();
+    spies.forEach((spy) => spy.mockRestore());
 
     const read = await call('GET', `/lawn/${made.body.id}`);
     expect(read.status).toBe(200);

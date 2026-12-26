@@ -1084,6 +1084,27 @@ describe('POST /:type (admin create)', () => {
     });
   });
 
+  test('photo cards run for an office create only, and a failed card run stores the standard analysis', async () => {
+    const lawnCards = require('../services/lawn-cards');
+    const applies = jest.spyOn(lawnCards, 'cardsApply').mockReturnValue(true);
+    const cards = jest.spyOn(lawnCards, 'runLawnCards').mockResolvedValue(null);
+    mockLadder.mockResolvedValue({ findings: [], findingsSource: 'minimal_fallback', fallbackReason: null, provenance: {} });
+    const create = (base, type, count) => fetch(`${base}/api/admin/photo-assessments/${type}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photos: Array(count).fill({ data: 'aGVsbG8=' }), lawn_facts: { grass: 'zoysia' } }),
+    });
+    await withServer(async (base) => {
+      expect((await create(base, 'lawn', 6)).status).toBe(201);
+      expect(cards.mock.calls[0][0]).toMatchObject({ source: 'admin', staff: { grass: 'zoysia' } });
+      expect(mockLadder).toHaveBeenCalledTimes(1);
+      expect((await create(base, 'pest', 6)).status).toBe(400);
+    });
+    // Any caller that does not say the office asked (a technician's request, the photo triage) gets the standard analysis.
+    await assessmentCreate.createAdminAssessment({ type: 'lawn', source: 'admin', photos: [{ data: 'aGVsbG8=' }] });
+    expect(cards).toHaveBeenCalledTimes(1);
+    applies.mockRestore();
+    cards.mockRestore();
+  });
+
   test('a texted-photo triage gives the analysis no background', async () => {
     mockLadder.mockResolvedValue({ findings: [], findingsSource: 'minimal_fallback', fallbackReason: null, provenance: {} });
     await assessmentCreate.createAdminAssessment({ type: 'lawn', source: 'auto_triage', photos: [{ data: 'aGVsbG8=' }], note: 'customer words', sod_laid_on: '2026-12-01' });

@@ -44,7 +44,8 @@ async function readOr(fallback, label, read) {
   }
 }
 
-async function lawnFacts({ customerId, address, staff }) {
+async function lawnFacts({ customerId, visitId, address, staff }) {
+  const { isSodHome } = require('../lawn-assessment-background');
   const home = customerId
     ? await readOr(null, 'home', () => db('customers').where({ id: customerId }).first('address_line1', 'city', 'zip'))
     : null;
@@ -55,8 +56,10 @@ async function lawnFacts({ customerId, address, staff }) {
     service_address_line1: address?.line1, service_address_city: address?.city, service_address_zip: address?.zip,
     address_line1: home?.address_line1, city: home?.city, zip: home?.zip,
   }, profile || {});
+  // The saved grass is the customer's own home's, like the saved sod date: another property's lawn is not known.
+  const saved = STAFF_CHOICES.grass.includes(profile?.grass_type) && await isSodHome({ customerId, visitId }) ? profile.grass_type : null;
   return {
-    grass: staff.grass || (STAFF_CHOICES.grass.includes(profile?.grass_type) ? profile.grass_type : null),
+    grass: staff.grass || saved,
     ordinances: await readOr([], 'fertilizer rules', () => getApplicableOrdinances(db, place)),
   };
 }
@@ -76,9 +79,9 @@ const failed = (step, reason) => {
 };
 
 /** { cards, trail } or null. `trail` is staff-side only. */
-async function buildCards({ photos, note, sod, staff: givenStaff, customerId, address, today = etDateString() }) {
+async function buildCards({ photos, note, sod, staff: givenStaff, customerId, visitId, address, today = etDateString() }) {
   const staff = readStaffFacts(givenStaff);
-  const [look, facts] = await Promise.all([lookAtPhotos(MODELS.ROUTES.lawnCardsLook, photos), lawnFacts({ customerId, address, staff })]);
+  const [look, facts] = await Promise.all([lookAtPhotos(MODELS.ROUTES.lawnCardsLook, photos), lawnFacts({ customerId, visitId, address, staff })]);
   if (!look.ok) return failed('look', look.reason);
   const { observations } = look;
   const decided = await decideFindings(MODELS.ROUTES.lawnCardsExpert, { photos, observations, background: { note, sod, staff } });
@@ -104,7 +107,8 @@ async function runLawnCards(input) {
   const { note, source, sod } = input;
   const photos = await readOr(null, 'photo', () => withoutMetadata(input.photos));
   if (!photos) return null;
-  const built = await buildCards({ ...input, photos });
+  // A step that throws is a failed step: the standard analysis runs.
+  const built = await readOr(null, 'card analysis', () => buildCards({ ...input, photos }));
   if (!built) return null;
   const { cards, trail } = built;
   const summary = [cards.headline && `${cards.headline.charAt(0).toUpperCase()}${cards.headline.slice(1)}.`, cards.intro].filter(Boolean).join(' ')
