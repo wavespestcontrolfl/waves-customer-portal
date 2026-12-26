@@ -1,11 +1,11 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import useVisitRate, { VisitRatesContext } from "./useVisitRate";
-import { visitRate } from "../../lib/visit-rates";
+import { visitRate, watchVisitRates } from "../../lib/visit-rates";
 import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import { fieldName } from "../../lib/field-names";
-import { isTaurusProduct, taurusForSheet } from "../../lib/taurus-yearly-limit";
+import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
 import { SeenList, conditionOf, sentences } from "./SeenProducts";
 
@@ -48,8 +48,6 @@ function openingKind(kinds, kept, notes) {
   const words = JSON.stringify(notes || "").toLowerCase();
   return kinds.find((kind) => kind === kept?.kind) || kinds.find((kind) => words.includes(kind.toLowerCase().replace(/s$/, ""))) || kinds[0];
 }
-// What this home's yearly count leaves of the product.
-const yearlyOf = (card, product) => (card.serviceLine === "pest" && isTaurusProduct(product) ? taurusForSheet(card.pestSizing?.taurusYearly) : {});
 
 function Mix({ title, aside, mix, card }) {
   const [{ product, rates }] = mix;
@@ -57,12 +55,15 @@ function Mix({ title, aside, mix, card }) {
   const kinds = kindsOf(mix[0]);
   // A product with its own amounts for each tank, or each kind, is a new strength in each: it opens at the one last picked, and a new pick is kept.
   const ownAmounts = Boolean(rates[0].oneOf || kinds.length);
-  const kept = visitRate(useContext(VisitRatesContext), ownAmounts && product.id);
+  const visitId = useContext(VisitRatesContext);
+  const kept = visitRate(visitId, ownAmounts && product.id);
   const [gallons, setGallons] = useState(tanks.includes(kept?.tank) ? kept.tank : tanks[0]);
   const [kind, setKind] = useState(() => openingKind(kinds, kept, card.notes));
   const [moved, setMoved] = useState(false);
+  // A rate picked in Diagnose, open over this sheet, is for one kind: this sheet turns to it, so both show the strength the finish records.
+  useEffect(() => watchVisitRates(() => setKind((now) => visitRate(visitId, product.id)?.kind || now)), [visitId, product.id]);
   const pick = (set) => (value) => { set(value); setMoved(true); };
-  const { skip, lowOnly } = yearlyOf(card, product);
+  const { skip, lowOnly } = taurusForSheet(card, product);
   if (skip) return <Section title={title} aside={aside}><Row><ProductName product={product} /><div role="alert" style={RED}>{skip}</div></Row></Section>;
   return (
     <Section title={title} aside={aside} above={<>
@@ -74,11 +75,9 @@ function Mix({ title, aside, mix, card }) {
   );
 }
 
-// `lowOnly`: this home has no room for a stronger one this year, so the slider does not offer it.
-const withinYear = (rate, lowOnly) => (lowOnly && rate.steps ? { ...rate, steps: rate.steps.slice(0, 1) } : rate);
-
+// `lowOnly`: why this home has no High this year; its rows come from the server without one.
 function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
-  const rows = mix.map(({ product }) => ({ product, rate: withinYear(visitProductRates(protocol, product, gallons).find((rate) => rate.kind === kind), lowOnly) }));
+  const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons).find((rate) => rate.kind === kind) }));
   const slides = rows.filter(({ rate }) => rate.steps);
   // A product with a house rate sets where the slider starts; a plain range starts low.
   const [step, setStep] = useVisitRate({
@@ -91,7 +90,7 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
     <>
       <Row>
         <div style={MUTED}>{rows[0].rate.use || coversLine(mix, gallons)}</div>
-        {slides[0]?.rate.steps.length > 1 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
+        {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
         {caution && <div role="alert" style={RED}>{caution}</div>}
         {lowOnly && <div role="status">{lowOnly}</div>}
       </Row>

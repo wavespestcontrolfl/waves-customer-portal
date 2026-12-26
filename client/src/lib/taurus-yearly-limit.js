@@ -127,11 +127,13 @@ export function taurusLeftOutLine(taurusYearly) {
     : null;
 }
 
-// What a mix sheet offers of Taurus at this home: `skip` (a line in place of the amounts), `lowOnly` (why High is not there), or neither.
-export function taurusForSheet(taurusYearly) {
+// What the visit card says of Taurus at this home: `skip` (a line in place of the amounts), `lowOnly` (why High is not there), or neither.
+export function taurusForSheet(card, product) {
+  if (card.serviceLine !== 'pest' || !isTaurusProduct(product)) return {};
+  const taurusYearly = card.pestSizing?.taurusYearly;
   const skip = taurusLeftOutLine(taurusYearly);
   if (skip || taurusYearly.eligibleHigh) return { skip };
-  return { skip, lowOnly: `Low only: this home has had ${taurusYearly.count} Taurus ${taurusYearly.count === 1 ? 'treatment' : 'treatments'} this year.` };
+  return { lowOnly: `Low only: this home has had ${taurusYearly.count} Taurus ${taurusYearly.count === 1 ? 'treatment' : 'treatments'} this year.` };
 }
 
 const SHARED_COUNT_LINE = 'Taurus, Navigator and Termidor SC share one yearly count.';

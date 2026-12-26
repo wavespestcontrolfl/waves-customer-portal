@@ -1,3 +1,4 @@
+import { taurusForSheet } from "./taurus-yearly-limit";
 import { formatFlOzRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
@@ -117,7 +118,7 @@ export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
       if_needed: Boolean(product.conditional),
       planned_amount: product.planned ? formatFlOzRange(product.planned.amount, null, product.planned.unit) : undefined,
       put_down_lb: today(product)?.lb,
-      skip_today: today(product)?.skip || undefined,
+      skip_today: today(product)?.skip || taurusForSheet(card, product).skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
       ...lawnDoseForAsk(product),
