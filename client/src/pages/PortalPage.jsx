@@ -17,7 +17,7 @@ import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
 import { COLORS as B, TIER, FONTS, BUTTON_BASE } from '../theme-brand';
-import { CUSTOMER_SURFACE } from '../theme-customer';
+import { CUSTOMER_SURFACE, NOTES_BOX_HEIGHT } from '../theme-customer';
 import NotificationBell from '../components/NotificationBell';
 import { showCustomerAlert, showCustomerConfirm } from '../components/brand/CustomerDialogHost';
 import { cardBrandLabel } from '../lib/cardBrand';
@@ -8919,15 +8919,15 @@ function PropertyTab({
 
   const focusBorder = e => { e.target.style.borderColor = B.yellow; };
   const blurBorder = e => { e.target.style.borderColor = '#D8D0C0'; };
-  const textArea = (field, placeholder, rows = 2, label, valueOverride) => (
+  const textArea = (field, placeholder, label, valueOverride) => (
     <textarea
       value={valueOverride ?? prefs[field] ?? ''}
       onChange={e => updateField(field, e.target.value)}
       placeholder={placeholder}
       aria-label={label || placeholder}
-      rows={rows}
+      rows={2}
       className="waves-focus-ring"
-      style={{ ...inputStyle, minHeight: rows * 28 + 34, resize: 'vertical', lineHeight: 1.45 }}
+      style={{ ...inputStyle, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical', lineHeight: 1.45 }}
       onFocus={focusBorder}
       onBlur={blurBorder}
     />
@@ -9072,7 +9072,7 @@ function PropertyTab({
       const inches = derivedIrrigation.inchesPerWeek.toFixed(2).replace(/\.?0+$/, '');
       return explicitInchesEntered
         ? `Your ${describeRuntimeBasis(derivedIrrigation)} works out to about ${inches}" a week — your Weekly Inches entry above is what we'll use.`
-        : `About ${inches}" a week from ${describeRuntimeBasis(derivedIrrigation)} — typical head rates. If your controller runs more than one cycle a day, enter the total minutes.`;
+        : `About ${inches} ${inches === '1' ? 'inch' : 'inches'} a week. If your sprinklers run more than once a day, enter the total minutes.`;
     }
     // An explicit Weekly Inches entry is already authoritative — a decline
     // prompt asking for what's filled in above would never be satisfiable.
@@ -9350,7 +9350,7 @@ function PropertyTab({
             })}
             <div>
               <label style={labelStyle}>Anything we should know?</label>
-              {textArea('petsSecuredPlan', 'e.g., He is nervous around strangers. Text 15 minutes before so I can put him inside.', 2, 'Anything we should know about your pets', petPlan)}
+              {textArea('petsSecuredPlan', 'e.g., He is nervous around strangers. Text 15 minutes before so I can put him inside.', 'Anything we should know about your pets', petPlan)}
             </div>
           </>
         )}
@@ -9479,11 +9479,11 @@ function PropertyTab({
         <div style={{ ...fieldGrid, marginTop: 16 }}>
           <div>
             <label style={labelStyle}>Notes</label>
-            {textArea('irrigationScheduleNotes', 'e.g., The timer is in the garage. Zone 4 misses the back corner.', 3, 'Sprinkler notes')}
+            {textArea('irrigationScheduleNotes', 'e.g., The timer is in the garage. Zone 4 misses the back corner.', 'Sprinkler notes')}
           </div>
           <IfAnswered value={loadedPrefs.irrigationIssues}><div>
             <label style={labelStyle}>Known issues</label>
-            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 3, 'Known sprinkler issues')}
+            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 'Known sprinkler issues')}
           </div></IfAnswered>
         </div>
       </PropertySection>
@@ -9521,14 +9521,14 @@ function PropertyTab({
           </div></IfAnswered>
           <div>
             <label style={labelStyle}>Mowing notes</label>
-            {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.', 2)}
+            {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.')}
           </div>
         </div>
       </PropertySection>
 
       <PropertySection id="hoa" title="HOA rules" summary={hoaSummary(prefs)}>
         <label style={labelStyle}>Any HOA rules we should know?</label>
-        {textArea('hoaRestrictions', 'e.g., No lawn signs. No spraying before 9 AM.', 3, 'Any HOA rules we should know?')}
+        {textArea('hoaRestrictions', 'e.g., No lawn signs. No spraying before 9 AM.', 'Any HOA rules we should know?')}
         <div style={{ ...fieldGrid, marginTop: 16 }}>
           {RETIRED_HOA_FIELDS.filter(([field]) => hasAnswer(loadedPrefs[field])).map(([field, label, type]) => (
             <div key={field}>{textInput(field, '', label, type)}</div>
@@ -9540,11 +9540,11 @@ function PropertyTab({
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16 }}>
           <div>
             <label style={labelStyle}>Access notes</label>
-            {textArea('accessNotes', "e.g., Please don't ring doorbell - baby sleeping during morning appointments", 3)}
+            {textArea('accessNotes', "e.g., Please don't ring doorbell - baby sleeping during morning appointments")}
           </div>
           <div>
             <label style={labelStyle}>Anything else</label>
-            {textArea('specialInstructions', 'Anything else your technician should know about your property...', 3)}
+            {textArea('specialInstructions', 'Anything else your technician should know about your property...')}
           </div>
         </div>
       </PropertySection>
@@ -15698,13 +15698,13 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                   name="requestDescription"
                   value={description}
                   onChange={e => { if (e.target.value.length <= descriptionLimit) setDescription(e.target.value); }}
-                  rows={5}
+                  rows={2}
                   aria-label="Describe what's happening"
                   placeholder="Example: I am seeing ants by the kitchen window and along the lanai door."
                   className="waves-focus-ring"
                   style={{
                     width: '100%',
-                    minHeight: 132,
+                    minHeight: NOTES_BOX_HEIGHT,
                     marginTop: 10,
                     padding: '12px 13px',
                     borderRadius: 8,
