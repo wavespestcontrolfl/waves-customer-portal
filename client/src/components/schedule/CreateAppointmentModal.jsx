@@ -5097,7 +5097,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               // above).
               prepayPerVisitAmount: groupStackedPerVisitTotal(group),
             }),
-            billingTerm,
+            billingTerm, ...stationTechnician(group, groups, (one) => createdGroupKeysRef.current.get(groupKey(one))),
           };
           if (attachAnnualPrepay) prepayAttachedThisSubmit = true;
           // Codex review round 1 (PR #4656): the LAST possible check before
@@ -5212,7 +5212,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             break;
           }
           bookingPostAttempted = true;
-          const r = await adminFetch('/admin/schedule', { method: 'POST', body: JSON.stringify({ ...body, ...stationTechnician(group, groups, (one) => createdGroupKeysRef.current.get(groupKey(one))) }) });
+          const r = await adminFetch('/admin/schedule', { method: 'POST', body: JSON.stringify(body) });
           // Codex pre-push audit P1 (round 5, blocked push 9): freeze THIS
           // group's displayed total to whatever groupStackedPerVisitTotal
           // just produced (the same number that shaped this POST) before
