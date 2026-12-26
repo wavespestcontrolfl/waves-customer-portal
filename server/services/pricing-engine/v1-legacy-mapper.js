@@ -1100,7 +1100,7 @@ function mapV1ToLegacyShape(v1Result) {
       addOns: mqLI.addOns || null,
       // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
       finalMargin: mqLI.finalMargin,
-      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'belowMarginFloor']),
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'belowMarginFloor']),
       ri,
     };
   }
