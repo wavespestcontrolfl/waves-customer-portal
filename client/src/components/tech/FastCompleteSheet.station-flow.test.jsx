@@ -270,6 +270,7 @@ describe('the map edited after the report is written', () => {
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(await screen.findByRole('button', { name: 'tap ground' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save map' }));
+    await screen.findByText(/^You changed the visit after/);
     fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);
