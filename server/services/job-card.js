@@ -482,7 +482,7 @@ async function loadAddons(dbh, serviceId) {
 // bed-bug treatment → its own program) or, for the bed-bug rows booked
 // before the catalog link, by name. Inspection / other and an unknown
 // category resolve no products. `nonChemical` service keys — the mechanical
-// lawn services (core aeration, plugging) and
+// lawn services (core aeration, dethatching, plugging, top dressing) and
 // the rodent rows whose catalog scope has no bait or rodenticide (trapping
 // and its follow-ups, the trap-only retainers, exclusion / wire mesh / bird
 // box, the trapping + exclusion + sanitation bundles, the paid inspection,
@@ -502,7 +502,7 @@ const ADDON_PROGRAMS = Object.freeze({
     any: ['lawn'],
     fallback: 'lawn',
     // lawn_soil_test (20261102070000): a soil sample for the lab, no product.
-    nonChemical: ['lawn_aeration', 'plugging', 'lawn_soil_test'],
+    nonChemical: ['lawn_aeration', 'dethatching', 'plugging', 'top_dressing', 'lawn_soil_test'],
     keys: {
       area_addon_bed_pre_emergent: 'area_addon',
       area_addon_lawn_insect_spot: 'area_addon',

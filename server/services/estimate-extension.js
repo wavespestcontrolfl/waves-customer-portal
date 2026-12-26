@@ -412,6 +412,12 @@ async function stripExtendedSiblingReturningWaiversInTx(trx, { estimate, lockedG
 // verbatim. Judged on the caller's row first and again on the locked one: a
 // save can change the price's standing while the extension waits for its lock.
 async function assertExtensionDeliverable(database, estimate) {
+  if (estimateSellsRetiredLawnWork(estimate.estimate_data, estimate)) {
+    const err = new Error('This quote prices top dressing or dethatching, which Waves does not do. Write a new quote instead.');
+    err.statusCode = 409;
+    err.code = 'RETIRED_LAWN_WORK';
+    throw err;
+  }
   if (await extensionDeliverableUnderGate(database, estimate)) return;
   const err = new Error('This estimate can\'t be extended online right now — please call the office and we\'ll refresh it for you.');
   err.statusCode = 409;

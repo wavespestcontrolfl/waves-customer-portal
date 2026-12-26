@@ -376,6 +376,13 @@ describe('extendEstimate — engine-authoritative pricing gate (#3750, GH codex 
 });
 
 describe('a grouped sibling that prices lawn work Waves does not do (owner 2026-12-26)', () => {
+  it('cannot be extended by staff either: refused before any write', async () => {
+    await expect(extendEstimate({
+      estimate: { id: 'old', status: 'expired', expires_at: PAST, viewed_at: PAST, estimate_data: { result: { oneTime: { items: [{ service: 'top_dressing', name: 'Top Dressing', price: 250 }] } } } },
+      days: 7, silent: true, entryPoint: 'test', workflow: 'test',
+    })).rejects.toMatchObject({ statusCode: 409, code: 'RETIRED_LAWN_WORK' });
+  });
+
   it('stays expired when another home in the group is extended', async () => {
     const line = (service) => ({ result: { oneTime: { items: [{ service, name: service, price: 165 }] } } });
     const group = [

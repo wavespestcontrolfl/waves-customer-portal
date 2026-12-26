@@ -151,7 +151,7 @@ function noToolService(serviceType, serviceKey, resolved) {
 // Mechanical lawn work (job-card.js ADDON_PROGRAMS lawn_care.nonChemical)
 // and the web sweep use their own machines, not the spray checklist: no
 // treatment-tool hold. Legacy rows without a key match by name.
-const MECHANICAL_KEYS = new Set(['lawn_aeration', 'plugging']);
+const MECHANICAL_KEYS = new Set(['lawn_aeration', 'dethatching', 'plugging', 'top_dressing']);
 const MECHANICAL_NAME = /\b(dethatch\w*|aerat\w*|plugging|top\s*-?dress\w*)\b/i;
 // A focused job needs ONE tool of its line, not the whole treatment kit: the
 // web sweep is the pest checklist's cobweb duster and nothing else.
