@@ -461,10 +461,6 @@ async function queryCoreLeadMetrics(start, endDate) {
       db.raw("COUNT(*) as total"),
       db.raw("COUNT(*) FILTER (WHERE status = 'won') as booked"),
       db.raw("JSON_AGG(JSON_BUILD_OBJECT('first_contact_channel', first_contact_channel, 'lead_type', lead_type)) FILTER (WHERE status = 'won') as booked_origins"),
-      // MEDIAN (P50), not AVG — a handful of stale/abandoned leads with a
-      // huge or never-stamped response made the mean read ~17h when the
-      // typical response is ~25m. PERCENTILE_CONT ignores NULLs natively.
-      db.raw("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY response_time_minutes) as median_resp")
     ).first();
     const leads = parseInt(leadAgg?.total || 0);
     const booked = parseInt(leadAgg?.booked || 0);
@@ -473,15 +469,20 @@ async function queryCoreLeadMetrics(start, endDate) {
       booked,
       bookedFromCalls: (leadAgg?.booked_origins || []).filter(isCallOriginLead).length,
       conversion: leads > 0 ? Math.round((booked / leads) * 1000) / 10 : null,
-      // Keyed avgResponseMin for the client/snapshot, but it's the MEDIAN now
-      // (!= null, not truthy, so a legit 0-minute median isn't dropped).
-      avgResponseMin: leadAgg?.median_resp != null ? Math.round(parseFloat(leadAgg.median_resp)) : null,
+      // The usual (median) wait for a first answer, from the contact records.
+      avgResponseMin: await usualAnswerMinutes(start, endDate),
       error: null,
     };
   } catch (err) {
     logger.error(`[admin-dashboard] lead metrics failed: ${err.message}`);
     return { ...empty, error: err.message };
   }
+}
+
+async function usualAnswerMinutes(start, endDate) {
+  const { answersBetween, usualWait } = require('../services/speed-to-lead');
+  const before = new Date(parseETDateTime(`${endDate}T23:59:59`).getTime() + 999);
+  return usualWait(await answersBetween(parseETDateTime(`${start}T00:00:00`), before));
 }
 
 // AR Days — avg days outstanding on unpaid invoices + DSO

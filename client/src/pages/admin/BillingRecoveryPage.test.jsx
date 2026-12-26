@@ -603,13 +603,13 @@ describe("BillingRecoveryPage section reads", () => {
       ["Unpaid", ["AR Customer"], "1 invoice · $80.00"],
       ["Risk", ["Risk Account"], "1 account · $95.00/mo"],
     ];
-    const bucket = () => within(screen.getByText("1–30 days").parentElement);
+    const overdue = () => within(screen.getByText("Overdue total").parentElement);
     await screen.findByText("Queue Customer");
     await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "Risk 1"]));
     for (const [name, , total] of views) {
       openTab(name);
       expect(screen.getAllByText(total).length).toBeGreaterThan(0);
-      if (name === "Unpaid") expect(bucket().getByText("$80.00")).toBeInTheDocument();
+      if (name === "Unpaid") expect(overdue().getByText("$80.00")).toBeInTheDocument();
     }
     openTab("Visits");
     fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
@@ -619,7 +619,7 @@ describe("BillingRecoveryPage section reads", () => {
       openTab(name);
       expect(screen.getByRole("alert")).toHaveTextContent("This list may be out of date.");
       expect(screen.queryByText(total)).not.toBeInTheDocument();
-      if (name === "Unpaid") expect(bucket().getByText("—")).toBeInTheDocument();
+      if (name === "Unpaid") expect(overdue().getByText("—")).toBeInTheDocument();
       for (const row of rows) expect(screen.getByText(row)).toBeInTheDocument();
     }
   });

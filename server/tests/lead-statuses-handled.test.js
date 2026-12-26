@@ -25,6 +25,10 @@ function mockBuilder() {
   return b;
 }
 jest.mock('../models/db', () => Object.assign(jest.fn(() => mockBuilder()), { raw: (s) => s }));
+// Speed to lead reads the contact records (speed-to-lead-postgres.test.js); here it is only asked for.
+const mockAnswersBetween = jest.fn(async () => []);
+jest.mock('../services/speed-to-lead', () => ({ ...jest.requireActual('../services/speed-to-lead'), answersBetween: (...args) => mockAnswersBetween(...args), speedSummary: jest.fn(async () => mockSummary) }));
+const mockSummary = { since: '2026-12-27', people: 2, real: { live: 0, five: 2, hour: 0, day: 0, later: 0, booked: 0, none: 0, unclear: 0 }, office: { live: 0, five: 2, hour: 0, day: 0, later: 0, booked: 0, none: 0, unclear: 0 } };
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const fs = require('fs');
@@ -163,7 +167,7 @@ describe("lead status 'handled'", () => {
 
   test('the Intelligence Bar source and funnel reads apply the same prospect scope', () => {
     const ib = fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/leads-tools.js'), 'utf8');
-    expect((ib.match(/\.modify\(scopeToProspects\)/g) || []).length).toBe(4);
+    expect((ib.match(/\.modify\(scopeToProspects\)/g) || []).length).toBe(3);
   });
 
   test('the pipeline opportunity list never shows a handled lead as a new lead needing action', () => {
@@ -179,24 +183,19 @@ describe("lead status 'handled'", () => {
     expect(src).toContain(`FROM ai_leads WHERE status ${list} AND first_contact_at`);
     expect(src).toMatch(/status \[[^\]]*handled\|cancelled\|spam\]/);
   });
-  test('Intelligence Bar response-time buckets never count a handled request (behavior)', async () => {
-    mockRows.length = 0;
-    mockRows.push(
-      { status: 'won', response_time_minutes: 3 },
-      { status: 'lost', response_time_minutes: 4 },
-      { status: 'handled', response_time_minutes: 2 },
-    );
+  test('Intelligence Bar response times are the Quotes dashboard figure: everyone who asked, by how soon a person answered', async () => {
+    const answered = (status) => ({ askedAt: 0, at: 180000, minutes: 3, live: false, unclear: false, booked: false, leads: [{ status }] });
+    mockAnswersBetween.mockResolvedValueOnce([answered('won'), answered('lost')]);
     const { executeLeadsTool } = require('../services/intelligence-bar/leads-tools');
     const out = await executeLeadsTool('get_response_times', { days: 30 });
-    expect(out.total_with_response).toBe(2);
-    expect(out.buckets[0]).toMatchObject({ label: 'Under 5 min', count: 2, conversion_rate: 50 });
+    expect(out).toMatchObject({ people_who_asked: 2, counting_since: '2026-12-27', median_minutes: 3 });
+    expect(out.buckets.find((b) => b.label === 'Within 5 min')).toMatchObject({ count: 2, share_pct: 100, conversion_rate: 50 });
   });
 
   test('every remaining lead denominator applies the prospect scope (codex #5477 r2 P2)', () => {
     const read = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
-    // IB response-time buckets: the won-per-bucket denominator
-    const ib = read('../services/intelligence-bar/leads-tools.js');
-    expect(ib).toMatch(/\.whereNotNull\('response_time_minutes'\)\s*\.modify\(scopeToProspects\)/);
+    // speed to lead: everyone who asked
+    expect(read('../services/speed-to-lead.js')).toMatch(/\.modify\(scopeToProspects\)/);
     // campaign actual_leads / actual_conversions
     expect(read('../routes/admin-leads.js')).toMatch(/\.whereNull\('deleted_at'\)\s*\.modify\(scopeToProspects\)\s*\.where\('first_contact_at', '>=', c\.start_date\)/);
     // the money-model lead count

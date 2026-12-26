@@ -18,6 +18,7 @@ const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('..
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { sendCharts } = require('../services/chart-window');
 const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
@@ -3016,6 +3017,9 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
 // The recipient search in Messages (suggest=1 with search words) finds every customer for a technician who may use
 // office messages (tech-messages.js).
 const isMessagesRecipientSearch = (req) => readsAllMessages(req) && req.query.suggest === '1' && Boolean(String(req.query.search || '').trim());
+
+// GET /api/admin/customers/charts?period=6m: the Dashboard tab
+router.get('/charts', requireAdmin, sendCharts('6m', (period) => require('../services/customer-charts').customerCharts(period)));
 
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {

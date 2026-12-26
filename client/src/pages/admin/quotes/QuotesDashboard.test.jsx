@@ -13,24 +13,30 @@ import QuotesDashboard from "./QuotesDashboard";
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-const bucket = (start, end, won, lost, minutes) => ({ start, end, won: { count: won, value: won * 640 }, lost: { count: lost, value: lost * 500 }, speed: { minutes, leads: 9 } });
+const bucket = (start, end, won, lost, minutes) => ({ start, end, won: { count: won, value: won * 640 }, lost: { count: lost, value: lost * 500 }, speed: { minutes, people: 9 } });
+const counts = (fields) => ({ live: 0, five: 0, hour: 0, day: 0, later: 0, booked: 0, none: 0, unclear: 0, ...fields });
 const FEED = {
   period: "6m", unit: "month", unfinished: true, buckets: [bucket("2026-11-01", "2026-11-30", 24, 10, 48), bucket("2026-12-01", "2026-12-25", 16, 8, 22)],
+  speed: { since: "2026-12-27", people: 50, real: counts({ live: 20, five: 5, hour: 5, day: 5, later: 5, none: 10 }), office: counts({ live: 20, five: 10, hour: 5, later: 5, none: 10 }) },
+  waiting: [{ leadId: "l1", name: "Pat Fixture", askedAt: "2026-12-26T12:00:00Z" }, { leadId: "l2", name: "Sam Fixture", askedAt: "2026-12-26T15:00:00Z" }],
   steps: { asked: 80, contacted: 75, sent: 70, opened: 60, won: 40 },
   lostReasons: [{ reason: "price", count: 9 }, { reason: "no_response", count: 6 }, { reason: "none", count: 3 }],
   services: [{ key: "pest", label: "Pest Control", won: 34, total: 50, winRatePct: 68 }, { key: "wdo", label: "WDO", won: 3, total: 3, winRatePct: 100 }],
 };
 const sent = (fields) => ({ id: fields.id, status: "sent", sentAt: "2026-12-20T15:00:00Z", monthlyTotal: 60, ...fields });
 const OPEN = { estimates: [sent({ id: "a" }), sent({ id: "b", monthlyTotal: 40 }), sent({ id: "c", archivedAt: "2026-12-21T15:00:00Z" })], truncated: false, newLeads: 3 };
-const slidesOf = (feed = {}, open = OPEN, onList = () => {}) => Object.fromEntries(quoteSlides({ value: { ...FEED, ...feed } }, { value: open }, onList).map((slide) => [slide.name, slide]));
+const slidesOf = (feed = {}, open = OPEN) => Object.fromEntries(quoteSlides({ value: { ...FEED, ...feed } }, { value: open }, { onList() {}, onLead() {} }).map((slide) => [slide.name, slide]));
 
 describe("quoteSlides", () => {
-  it("opens each card with what it shows, with no gray line and no note", () => {
+  it("opens each card with what it shows, with no gray line, and a note only where the count needs one", () => {
     const slides = slidesOf();
     expect(Object.values(slides).map((s) => s.say)).toEqual([
-      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "First contact is down to 22 min", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
+      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "2 people are waiting now", "10 of 50 people got no answer", "70% answered within 1 hour, counting open hours only", "Missed calls and messages: 22 min to first answer", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
     ]);
-    for (const slide of Object.values(slides)) expect([slide.sub, slide.note || undefined]).toEqual([undefined, undefined]);
+    for (const slide of Object.values(slides)) expect(slide.sub).toBeUndefined();
+    expect(Object.values(slides).filter((s) => s.note).map((s) => [s.name, s.note])).toEqual([
+      ["Speed", "Counting from Dec 27, 2026. Personal phone calls are not counted"],
+    ]);
   });
 
   it("says won and lost for a tapped month, never accepted", () => {
@@ -41,10 +47,10 @@ describe("quoteSlides", () => {
 
   it("names a week by its days", () => {
     const buckets = [bucket("2026-11-26", "2026-12-04", 2, 1, 30), bucket("2026-12-05", "2026-12-11", 2, 1, 30), bucket("2026-12-12", "2026-12-12", 1, 0, null)];
-    const { "Won and lost": counts, Speed } = slidesOf({ unit: "week", unfinished: false, buckets });
+    const { "Won and lost": counts, "Usual wait": wait } = slidesOf({ unit: "week", unfinished: false, buckets });
     expect(counts.line.map((p) => p.name)).toEqual(["Nov 26 to Dec 4", "Dec 5 to 11", "Dec 12"]);
-    expect(Speed.say).toBe("First contact takes 30 min");
-    expect(Speed.line).toHaveLength(2); // no first contact is no point, not an instant answer
+    expect(wait.say).toBe("Missed calls and messages: 30 min to first answer");
+    expect(wait.line).toHaveLength(2); // no first contact is no point, not an instant answer
   });
 
   it("counts steps and reasons with their share, and names no winner from a few estimates", () => {
@@ -56,10 +62,32 @@ describe("quoteSlides", () => {
     expect(slidesOf({ steps: { ...FEED.steps, won: 20 } }).Steps.say).toBe("25% of people who ask say yes");
   });
 
+  it("shows how soon everyone who asked was answered, each person in one row, with a rare row only when it is used", () => {
+    const { Speed } = slidesOf();
+    expect(Speed.rows.map((r) => [r.label, r.value])).toEqual([
+      ["Picked up live", "20 (40%)"], ["Within 5 min", "5 (10%)"], ["Within 1 hour", "5 (10%)"], ["Same day", "5 (10%)"], ["Next day or later", "5 (10%)"], ["Not answered", "10 (20%)"],
+    ]);
+    const one = { since: null, people: 1, real: counts({ booked: 1 }), office: counts({ booked: 1 }) };
+    expect(slidesOf({ speed: one }).Speed).toMatchObject({ say: "Everyone got an answer or booked", note: "Personal phone calls are not counted" });
+    expect(slidesOf({ speed: one }).Speed.rows.map((r) => r.label)).toContain("Booked, no reply on record");
+    expect(slidesOf({ speed: { ...one, real: counts({ live: 1 }) } }).Speed.say).toBe("Everyone got an answer");
+    const unsure = { since: null, people: 1, real: counts({ unclear: 1 }), office: counts({ unclear: 1 }) };
+    expect(slidesOf({ speed: unsure }).Speed.say).toBe("1 of 1 person may have no answer");
+  });
+
+  it("names who still waits and for how long", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T18:00:00Z") });
+    expect(slidesOf()["Still waiting"].rows.map((r) => [r.label, r.value])).toEqual([["Pat Fixture", "6 hours"], ["Sam Fixture", "3 hours"]]);
+    vi.useRealTimers();
+    const many = Array.from({ length: 14 }, (_, i) => ({ leadId: `l${i}`, name: "Pat Fixture", askedAt: "2026-12-26T12:00:00Z" }));
+    expect(slidesOf({ waiting: many })["Still waiting"]).toMatchObject({ say: "14 people are waiting now", note: "And 2 more" });
+    expect(slidesOf({ waiting: [] })["Still waiting"]).toEqual(expect.objectContaining({ say: "Nobody is waiting" }));
+  });
+
   it("says when a period has nothing, never a zero chart", () => {
-    const slides = slidesOf({ buckets: [bucket("2026-12-01", "2026-12-01", 0, 0, null)], steps: { asked: 0 }, lostReasons: [], services: [] });
-    expect(["Won and lost", "Value", "Steps", "Speed", "Lost reasons", "Services"].map((name) => slides[name].say)).toEqual([
-      "None won or lost yet", "No dollars won yet", "Nobody asked yet", "No first contact yet", "Nobody lost", "None won or lost yet",
+    const slides = slidesOf({ buckets: [bucket("2026-12-01", "2026-12-01", 0, 0, null)], steps: { asked: 0 }, lostReasons: [], services: [], speed: { ...FEED.speed, people: 0 } });
+    expect(["Won and lost", "Value", "Steps", "Speed", "Office hours", "Usual wait", "Lost reasons", "Services"].map((name) => slides[name].say)).toEqual([
+      "None won or lost yet", "No dollars won yet", "Nobody asked yet", "Nobody asked since Dec 27, 2026", "Nobody asked since Dec 27, 2026", "No first answer yet", "Nobody lost", "None won or lost yet",
     ]);
     expect(slides["Won and lost"].line).toBeUndefined();
   });
@@ -70,11 +98,12 @@ describe("quoteSlides", () => {
 
   it("finds a card by its name, what it says and its rows", () => {
     const find = (typed) => Object.values(slidesOf()).filter((s) => slideMatches(s, typed)).map((s) => s.name);
-    expect(find("speed")).toEqual(["Speed"]);
-    expect(find("  First CONTACT ")).toEqual(["Speed"]);
+    expect(find("speed")).toEqual(["Still waiting", "Speed", "Office hours", "Usual wait"]);
+    expect(find("  First CONTACT ")).toEqual(["Speed", "Office hours", "Usual wait"]);
+    expect(find("pat fixture")).toEqual(["Still waiting"]);
     expect(find("price")).toEqual(["Lost reasons"]);
     expect(find("going cold")).toEqual(["Open"]);
-    expect(find("")).toHaveLength(7);
+    expect(find("")).toHaveLength(10);
     expect(find("xyz")).toEqual([]);
   });
 });
@@ -90,12 +119,12 @@ const answer = (charts = FEED) => adminFetch.mockImplementation(async (path) => 
 });
 
 describe("QuotesDashboard", () => {
-  it("shows seven cards for six months, and reads and keeps another time", async () => {
+  it("shows ten cards for six months, and reads and keeps another time", async () => {
     answer();
     const { container } = show();
     expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
     expect(await screen.findByText("2 open now, $100 a month")).toBeInTheDocument();
-    expect(container.querySelectorAll(".waves-slides > [role=group]")).toHaveLength(7);
+    expect(container.querySelectorAll(".waves-slides > [role=group]")).toHaveLength(10);
     expect(screen.queryByText(/Dots:/)).toBeNull();
     const time = screen.getByRole("combobox", { name: "Time" });
     expect(time).toHaveValue("6m");
@@ -121,7 +150,7 @@ describe("QuotesDashboard", () => {
     await screen.findByText("40 won, 18 lost");
     const box = screen.getByRole("searchbox", { name: "Search charts" });
     fireEvent.change(box, { target: { value: "speed" } });
-    expect(screen.getByText("First contact is down to 22 min")).toBeInTheDocument();
+    expect(screen.getByText("Missed calls and messages: 22 min to first answer")).toBeInTheDocument();
     expect(screen.queryByText("40 won, 18 lost")).toBeNull();
     fireEvent.change(box, { target: { value: "xyz" } });
     expect(screen.getByText("No charts match.")).toBeInTheDocument();
@@ -129,8 +158,10 @@ describe("QuotesDashboard", () => {
 
   it("says a tapped month in words, and opens the list a row counts", async () => {
     answer();
-    const onList = vi.fn();
-    show({ onList });
+    const [onList, onLead] = [vi.fn(), vi.fn()];
+    show({ onList, onLead });
+    fireEvent.click((await screen.findByText("Sam Fixture")).closest("button"));
+    expect(onLead).toHaveBeenLastCalledWith("l2");
     fireEvent.click(await screen.findByRole("button", { name: "Nov: 24 won, 10 lost" }));
     expect(screen.getByText("Nov: 24 won, 10 lost")).toBeInTheDocument();
     for (const [words, list] of [["New, not contacted", "new"], ["Call today", "call_today"], ["Follow-up overdue", "follow_up_overdue"], ["Going cold", "going_cold"]]) {

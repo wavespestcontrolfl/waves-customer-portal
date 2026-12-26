@@ -160,7 +160,7 @@ describe('EstimateProposalDocument', () => {
   it('a pest service keeps its own terms beside a rodent service, while the terms line stays neutral', () => {
     const { container } = render(<EstimateProposalDocument data={pestRodentDocument({ noEstimateWideGuarantee: true })} token="tok-123" />);
     const text = container.textContent;
-    expect(text).toMatch(/Money-back guarantee — if we can’t solve/);
+    expect(text).toMatch(/90-day money-back guarantee — if we can’t solve/);
     expect(text).toContain('Licensed & insured · Satisfaction guaranteed');
     expect(text).not.toContain(GLASS_COPY.ctaMicro);
   });
@@ -365,7 +365,7 @@ describe('EstimateProposalDocument', () => {
     expect(text).not.toContain('Unlimited free callbacks');
     expect(text).toContain('Free between-visit service calls');
     // Lawn is a recurring residential plan: the rate-review disclosure prints.
-    expect(text).toContain(`Money-back guarantee · ${RATE_REVIEW_TERMS_LINE}`);
+    expect(text).toContain(`90-day money-back guarantee · ${RATE_REVIEW_TERMS_LINE}`);
   });
 
   // codex #5434 r1 P1: the server classifies rows by its own taxonomy
@@ -450,7 +450,7 @@ describe('EstimateProposalDocument', () => {
       },
       cta: { commercialProposal: false, commercialAutoPriced: false },
     };
-    const PEST_TERMS = 'Cancel online anytime · Unlimited free callbacks · Money-back guarantee';
+    const PEST_TERMS = 'Cancel online anytime · Unlimited free callbacks · 90-day money-back guarantee';
     const { container } = render(<EstimateProposalDocument data={termite} token="tok-123" />);
     // The document-wide terms line drops to the neutral line: no guarantee.
     expect(container.textContent).not.toContain(PEST_TERMS);
@@ -469,7 +469,7 @@ describe('EstimateProposalDocument', () => {
     // inclusion guarantees.
     const { container: flagless } = render(<EstimateProposalDocument data={{ ...termite, estimate: { ...termite.estimate, noGuaranteeClaims: undefined } }} token="tok-123" />);
     expect(flagless.textContent).toContain(`${PEST_TERMS} · ${RATE_REVIEW_TERMS_LINE}`);
-    expect(flagless.textContent).toMatch(/Money-back guarantee — if we can’t solve/);
+    expect(flagless.textContent).toMatch(/90-day money-back guarantee — if we can’t solve/);
   });
 
   it('uses the rendered-row policy for retained disabled termite itemization beside current pest pricing', () => {
@@ -536,7 +536,7 @@ describe('EstimateProposalDocument', () => {
     const { container } = render(<EstimateProposalDocument data={pest} token="tok-123" />);
     expect(container.textContent).toContain('Pest Control');
     expect(container.textContent).toContain('$55.00');
-    expect(container.textContent).toMatch(/Money-back guarantee — if we can’t solve/);
+    expect(container.textContent).toMatch(/90-day money-back guarantee — if we can’t solve/);
     expect(container.textContent).toContain('Cancel online anytime');
   });
 
@@ -572,7 +572,7 @@ describe('EstimateProposalDocument', () => {
       ...mosquito,
       estimate: { ...mosquito.estimate, noGuaranteeClaims: undefined },
     }} token="tok-123" />);
-    expect(control.textContent).toMatch(/Money-back guarantee — if we can’t solve/);
+    expect(control.textContent).toMatch(/90-day money-back guarantee — if we can’t solve/);
   });
 
   it('authored terms govern — inclusions and plan-terms claims stay out beside them', () => {

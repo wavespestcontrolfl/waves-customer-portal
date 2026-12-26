@@ -131,7 +131,7 @@ describe('glassCtaMicroFor', () => {
     // applications.
     expect(glassCtaMicroFor('lawn_care')).toMatch(/Free between-visit service calls/);
     expect(glassCtaMicroFor('lawn_care')).not.toMatch(/Unlimited free callbacks/);
-    expect(glassCtaMicroFor('lawn_care')).toMatch(/Money-back guarantee/);
+    expect(glassCtaMicroFor('lawn_care')).toMatch(/90-day money-back guarantee/);
     // One-time projects must not advertise contract/callback terms, and the
     // license NUMBER stays out of static copy (GuaranteeStrip renders the
     // configured one — a hardcoded copy here would drift; codex P2).
@@ -229,7 +229,7 @@ describe('glassPackWithoutGuarantee (server noGuaranteeClaims on a recurring est
   it('replaces a hero subline that promises a guarantee and keeps the rest of the pack', () => {
     setGlassDefault(true);
     const pest = glassEstimateCopyFor('pest_control');
-    expect(pest.heroSub).toMatch(/money-back guarantee/);
+    expect(pest.heroSub).toMatch(/90-day money-back guarantee/);
     const stripped = glassPackWithoutGuarantee(pest);
     expect(stripped.heroSub).not.toMatch(/guarantee/i);
     expect(stripped.heroSub).toBe(glassEstimateCopyFor('bundle').heroSub);
@@ -634,12 +634,9 @@ describe('commercial glass release', () => {
   });
 });
 
-describe('the retired fixed-window refund promise never appears in glass copy (owner ruling 2026-09-26)', () => {
-  // Built via concatenation on purpose: a repo-wide grep audit for the
-  // retired promise text runs over this same directory, and a literal
-  // instance of that text right here (even inside a guard test) would be a
-  // false positive on that audit.
-  const NO_90_DAY = new RegExp('9' + '0-day money-back|don' + '.' + 't love it', 'i');
+describe('every money-back guarantee in glass copy says 90 days (owner 2026-12-26)', () => {
+  // The other retired promise ("if you ...") stays out.
+  const WRONG = /(?<!90-day )money-back|don.t love it/i;
 
   // Every category glassEstimateCopyFor can serve, plus every row-level
   // inclusions key and every micro line — walked directly so a future
@@ -675,7 +672,7 @@ describe('the retired fixed-window refund promise never appears in glass copy (o
     'commercial_pest',
   ];
 
-  it('keeps every glassEstimateCopyFor pack free of the retired promise', () => {
+  it('keeps every glassEstimateCopyFor pack on the 90-day wording', () => {
     setGlassDefault(true);
     for (const category of CATEGORIES) {
       const pack = glassEstimateCopyFor(category);
@@ -689,23 +686,23 @@ describe('the retired fixed-window refund promise never appears in glass copy (o
         pack.ctaMicro,
         ...(pack.askChips || []),
       ].join(' ');
-      expect(flat).not.toMatch(NO_90_DAY);
+      expect(flat).not.toMatch(WRONG);
     }
   });
 
-  it('keeps every glassCtaMicroFor line free of the retired promise', () => {
+  it('keeps every glassCtaMicroFor line on the 90-day wording', () => {
     for (const category of [...CATEGORIES, 'rodent_bait']) {
-      expect(glassCtaMicroFor(category) || '').not.toMatch(NO_90_DAY);
+      expect(glassCtaMicroFor(category) || '').not.toMatch(WRONG);
     }
-    expect(GLASS_COPY.ctaMicro).not.toMatch(NO_90_DAY);
+    expect(GLASS_COPY.ctaMicro).not.toMatch(WRONG);
   });
 
-  it('keeps every glassRowInclusions / glassPestInclusions stack free of the retired promise', () => {
+  it('keeps every glassRowInclusions / glassPestInclusions stack on the 90-day wording', () => {
     for (const key of ROW_INCLUSION_KEYS) {
       const stack = glassRowInclusions(key, 4, true) || [];
-      expect(stack.join(' ')).not.toMatch(NO_90_DAY);
+      expect(stack.join(' ')).not.toMatch(WRONG);
     }
-    expect(glassPestInclusions(4, true).join(' ')).not.toMatch(NO_90_DAY);
+    expect(glassPestInclusions(4, true).join(' ')).not.toMatch(WRONG);
   });
 });
 
@@ -744,7 +741,7 @@ describe('the mosquito misting system plan is its own service (owner wording 202
       'Every month, we check the tank, the timer, the tubing and the spray from each nozzle.',
       'Every third visit, we clean every nozzle and replace the filter.',
       'Only Waves technicians refill the tank, and the cabinet stays locked.',
-      'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+      '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
       'No contract, no cancellation fee — cancel online anytime',
     ]);
     expect(glassRowInclusions('mosquito', 12).join(' ')).toContain('Barrier treatment');

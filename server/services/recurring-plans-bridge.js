@@ -121,12 +121,12 @@ function keptByJoinMonth(rows, keys, today = etDateString()) {
     .map(([ym, m]) => ({ month: `${ym}-01`, ...m, pct: Math.round((m.kept / m.joined) * 1000) / 10 }));
 }
 
-// Why plan customers left since `since`, most common first. No reason on file is its own row, never hidden.
-function reasonsLeft(rows, since) {
+// Why plan customers left since `since` (through `until`, when given), most common first. No reason on file is its own row, never hidden.
+function reasonsLeft(rows, since, until = null) {
   const counts = new Map();
   for (const row of rows) {
     const exit = exitDateOf(row);
-    if (!exit || exit < since || !(planRateOf(row) > 0)) continue;
+    if (!exit || exit < since || (until && exit > until) || !(planRateOf(row) > 0)) continue;
     const label = row.churn_reason_code === 'unclassified' ? null : CODE_LABELS[row.churn_reason_code];
     counts.set(label || 'No reason given', (counts.get(label || 'No reason given') || 0) + 1);
   }

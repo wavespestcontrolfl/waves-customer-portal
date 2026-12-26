@@ -124,7 +124,7 @@ const SERVICE_DETAILS_COPY = {
         // (services/sms-company-facts.js, the same rule for Waves AI).
         ['Interior service', 'Your first visit includes an inside spray; after that, inside whenever you ask. Someone home or access needed. Exterior-only plans: ask the office to add it.'],
         ['Re-service', 'Unlimited, no charge, for covered pests between visits'],
-        ['Guarantee', 'Money-back guarantee on recurring plans'],
+        ['Guarantee', '90-day money-back guarantee on recurring plans'],
         ['Separate services', 'German-roach cleanouts, fleas, bed bugs, rodents, wildlife, turf insect programs'],
       ],
       note: 'Product selection follows the inspection and the label \u2014 not every product is used at every home or every visit. Your estimate and service agreement control the plan.',
@@ -195,7 +195,7 @@ const SERVICE_DETAILS_COPY = {
         ['Every visit', 'Adult-mosquito treatment in resting zones + inspection of accessible on-property water sources'],
         ['Larval control', 'EPA-registered larvicide or growth regulator applied only to eligible, label-approved sites within your covered area; Bti dunks and mosquito stations when your estimate includes them'],
         ['Re-service', 'No-charge re-service for qualifying mosquito activity between visits'],
-        ['Guarantee', 'Money-back guarantee on recurring plans'],
+        ['Guarantee', '90-day money-back guarantee on recurring plans'],
       ],
       note: 'This is a population-reduction program — not a promise of zero mosquitoes, zero bites, or disease prevention. Your estimate and service agreement control the plan.',
     },
@@ -272,7 +272,7 @@ const SERVICE_DETAILS_COPY = {
       ],
       closing: 'We will never tell you a pesticide is “100% safe” — no honest company can, and the EPA does not permit that claim for any product. What we can show you is every choice made to minimize exposure, and the paper trail to verify it — our technicians treat their own homes with the same products and the same rules.',
     },
-    ctaMicro: 'Month-to-month plan \u00b7 No-charge re-service for qualifying mosquito activity \u00b7 Money-back guarantee',
+    ctaMicro: 'Month-to-month plan \u00b7 No-charge re-service for qualifying mosquito activity \u00b7 90-day money-back guarantee',
     illustrations: ['treatment_notice'],
   },
   termite_bait: {

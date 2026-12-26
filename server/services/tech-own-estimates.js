@@ -1,0 +1,41 @@
+/**
+ * A technician's own estimates, newest first (owner 2026-12-26): the ones they made from a walk-up quote and the ones they
+ * made on a visit. Nobody else's, and no staff notes, costs or discounts.
+ */
+const db = require('../models/db');
+
+const LIST_LIMIT = 50;
+const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
+// Once the customer has answered, or it ran out, there is nothing left to edit.
+const EDITABLE = new Set(['draft', 'sent', 'viewed', 'send_failed']);
+
+function ownRow(row, now) {
+  const editable = EDITABLE.has(row.status) && row.intake_id && new Date(row.expires_at) > now;
+  return {
+    id: row.id,
+    name: [row.submitted_first_name, row.submitted_last_name].filter(Boolean).join(' ') || row.customer_name || null,
+    address: String(row.submitted_address || row.address || '').split(',')[0].trim() || null,
+    status: row.status,
+    createdAt: row.created_at,
+    sentAt: row.sent_at || null,
+    acceptedAt: row.accepted_at || null,
+    monthlyTotal: money(row.monthly_total),
+    oneTimeTotal: money(row.onetime_total),
+    token: row.intake_id ? row.token : null, // for Preview: only a walk-up estimate's page is open to its technician
+    editIntakeId: editable ? row.intake_id : null,
+  };
+}
+
+async function listOwnEstimates(technicianId, { now = new Date() } = {}) {
+  const rows = await db('estimates as e')
+    .leftJoin('tech_walkup_intakes as w', (join) => join.on('w.estimate_id', 'e.id').andOnVal('w.technician_id', technicianId).andOnNull('w.revoked_at'))
+    .leftJoin('tech_estimates as t', (join) => join.on('t.estimate_id', 'e.id').andOnVal('t.technician_id', technicianId))
+    .whereNull('e.archived_at')
+    .where((own) => own.whereNotNull('w.id').orWhereNotNull('t.estimate_id'))
+    .orderBy('e.created_at', 'desc').limit(LIST_LIMIT)
+    .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.address',
+      'e.customer_name', 'w.id as intake_id', 'w.expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address');
+  return rows.map((row) => ownRow(row, now));
+}
+
+module.exports = { listOwnEstimates };
