@@ -4,6 +4,7 @@
 // Certainty (EPA 59639-226, master label 2024-11-07, warm-season turf): 1.25 oz an acre; 1.25 to 2.0 oz on its "additional weeds",
 // the higher rate for dense patches; sedge 1.25 oz only; 2.5 oz an acre a year. Medium is halfway, 1.625 oz (owner 2026-12-26).
 const CERTAINTY_OVER_LOW = 'Not for sedge. This is the last Certainty this year.';
+const BLINDSIDE_LAST = 'This is the last Blindside this year.';
 const between = (low, high) => [
   { label: 'Low', ratePer1000: low },
   { label: 'Medium', ratePer1000: Number(((low + high) / 2).toFixed(4)) },
@@ -30,7 +31,12 @@ const LABEL_RATE_STEPS = {
   // Artavia 2 SC (EPA 91234-74), turf table: 0.38 to 0.77 fl oz for the patch diseases, gray leaf spot and Pythium.
   'Artavia 2 SC (Azoxy)': between(0.38, 0.77).map((step, i) => (i === 2 ? { ...step, start: true } : step)), // the program's own rate
   // Blindside (EPA 279-3411, 2024-07-18), St. Augustine: 0.115 to 0.23 oz; 0.23 oz is a whole year's amount.
-  'Blindside Herbicide': between(0.115, 0.23).map((step, i) => (i ? { ...step, note: 'This is the last Blindside this year.' } : step)),
+  // 6.5, 8.4 or 13 g in 4 gal over 2,000 sq ft (owner 2026-12-26). Medium is the program's own rate, where the slider starts.
+  'Blindside Herbicide': [
+    { label: 'Low', ratePer1000: 0.115 },
+    { label: 'Medium', ratePer1000: 0.149, start: true, note: BLINDSIDE_LAST },
+    { label: 'High', ratePer1000: 0.23, note: BLINDSIDE_LAST },
+  ],
   // Gravex 20 EW (EPA 91234-283), home lawns: 1.2 fl oz only, in about 1 gal per 1,000 sq ft for leaf diseases. One rate, no slider.
   'Gravex 20 EW': [{ label: 'Low', ratePer1000: 1.2, galPer1000: 1 }],
   // Headway (EPA 100-1216), 1.5 to 3 fl oz in the program's 5 gal per 1,000 sq ft (owner 2026-12-26), so a 4 gal tank holds 1.2 to
@@ -107,7 +113,13 @@ const RECOGNITION = between(0.03, 0.045).map(({ label, ratePer1000 }) => ({ labe
 const ML = 29.5735;
 const abamectin = (site, siteLabel, per100) => ({ site, siteLabel, serviceLines: ['tree_shrub'], basis: 'per_gallon', unit: 'mL', defaultRate: (per100 / 100) * ML, rateText: `${per100} fl oz per 100 gal`,
   perAcre: { min: 8 * ML, max: 16 * ML }, note: 'Not for lawns.' });
+// Armada 50 WDG (EPA 101563-142), weighed in grams, by disease, in 2 gal per 1,000 sq ft (owner 2026-12-26: grams in 4 gal over 2,000 sq ft).
+const armada = (site, siteLabel, ...inFourGallons) => {
+  const steps = ['Low', 'Medium', 'High'].map((label, i) => ({ label, rate: Number((inFourGallons[i] / 2).toFixed(2)) }));
+  return { site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, rateMin: steps[0].rate, defaultRate: steps[0].rate, rateMax: steps[2].rate, steps };
+};
 const TARGET_USES = {
+  'Armada 50 WDG': [armada('leaf_spot', 'Gray leaf spot and brown patch', 34.1, 59.5, 85), armada('large_patch', 'Large patch', 68.1, 76.5, 85)],
   'Recognition Post Emergent Herbicide': [
     recognition('weeds', 'Other weeds on the label', RECOGNITION), recognition('group_b', 'Purple nutsedge, torpedograss, buttonweed seedlings', RECOGNITION.slice(2)),
   ],

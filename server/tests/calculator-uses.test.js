@@ -49,3 +49,15 @@ test('Recognition is 1.70, 2.13 and 2.55 g in 4 gallons, high only for Group B w
   expect(rates(calculatorUses('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', []))).toEqual([0.37, 0.55, 0.73]);
   expect(calculatorUses('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', [])[0]).toMatchObject({ unit: 'fl oz', way: 'lawn' });
 });
+
+test('Blindside is 6.5, 8.4 and 13 g in 4 gallons over 2,000 sq ft, starting on medium', () => {
+  const { rateSteps } = require('../config/label-rate-steps');
+  const steps = rateSteps('Blindside Herbicide');
+  expect(steps.map(({ ratePer1000 }) => Number((ratePer1000 * 28.3495 * 2).toFixed(1)))).toEqual([6.5, 8.4, 13]);
+  expect(steps.filter(({ start }) => start).map(({ label }) => label)).toEqual(['Medium']);
+});
+
+test('Armada is by disease: large patch starts at twice the leaf spot rate', () => {
+  const inTank = Object.fromEntries(calculatorUses('Armada 50 WDG', []).map((one) => [one.site, one.steps.map(({ rate }) => Number(((rate / one.carrierGalPer1000) * 4).toFixed(1)))]));
+  expect(inTank).toEqual({ leaf_spot: [34.1, 59.5, 85], large_patch: [68.1, 76.5, 85] });
+});
