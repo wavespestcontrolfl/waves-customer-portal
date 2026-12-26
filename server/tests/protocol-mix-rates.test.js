@@ -83,6 +83,10 @@ describe('protocol card mix rates', () => {
     expect(row('termite', 3, 'Termidor SC').perGallon.amount).toBe(0.8);
     expect(row('termite', 3, 'Taurus SC').perGallon.amount).toBe(0.8);
     // Mosquito barrier & callback include Invatech 3-gal mist blower at standard dilution only.
+    // Antapex and Gentrol never go in the 4 gal FlowZone, nor what shares their tank (owner 2026-12-26).
+    const inside = Object.values(protocols).flatMap((program) => program?.visits || []).flatMap((visit) => visit.mixRates || []).filter((mix) => /antapex|gentrol/i.test(mix.product));
+    expect(inside.length).toBeGreaterThan(8);
+    for (const mix of [...inside, row('flea', 1, 'Tekko Pro IGR'), row('cockroach', 1, 'Tekko Pro IGR')]) expect(mix.sprayers).toEqual(['bg_1_gal']);
     expect(row('mosquito', 1, 'Suspend Polyzone').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);
     expect(row('mosquito', 1, 'Tekko Pro IGR').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);
     expect(row('mosquito', 4, 'LESCO Crosscheck Plus').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);

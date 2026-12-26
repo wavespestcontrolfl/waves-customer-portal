@@ -89,8 +89,9 @@ describe("the Job tab's grass type and lawn size", () => {
 
 describe("company stock on a product row", () => {
   const rows = [
-    product("out", "Fixture out", { onHand: 0, lowStock: true, short: true, tankNeed: { amount: 2.5, unit: "fl_oz" } }),
-    product("short", "Fixture short", { onHand: 1, lowStock: true, short: true, tankNeed: { amount: 2.5, unit: "fl_oz" } }),
+    product("out", "Fixture out", { onHand: 0, lowStock: true, short: true, tankNeed: { amount: 2.5, unit: "fl_oz", gallons: 4 } }),
+    product("short", "Fixture short", { onHand: 1, lowStock: true, short: true, tankNeed: { amount: 2.5, unit: "fl_oz", gallons: 4 } }),
+    product("hand", "Fixture hand", { onHand: 1, lowStock: true, short: true, tankNeed: { amount: 1.3, unit: "fl_oz", gallons: 1 } }),
     product("planned", "Fixture planned", { onHand: 20, short: true, planned: { amount: 48, unit: "fl oz" }, demand: { amount: 48, unit: "fl oz" } }),
     product("low", "Fixture low", { lowStock: true }),
     product("fine", "Fixture fine"),
@@ -108,11 +109,13 @@ describe("company stock on a product row", () => {
     for (const id of ["fine", "uncounted"]) expect(row(id).textContent).not.toMatch(/Out|Short|Low stock/);
   });
 
-  it("opened, a short row says what it is short of: one backpack tank, or the plan's amount", async () => {
+  it("opened, a short row says what it is short of: one full tank, or the plan's amount", async () => {
     openDrawer(card({ products: rows }), undefined, { service: { serviceType: "Quarterly Pest Control" } });
     await waitFor(() => expect(row("out")).toBeInTheDocument());
     fireEvent.click(row("short"));
     expect(screen.getByText("On hand 1 fl oz. One 4-gallon tank needs 2.5 fl oz.")).toBeInTheDocument();
+    fireEvent.click(row("hand"));
+    expect(screen.getByText("On hand 1 fl oz. One 1-gallon tank needs 1.3 fl oz.")).toBeInTheDocument();
     fireEvent.click(row("planned"));
     expect(screen.getByText("On hand 20 fl oz vs 48 fl oz planned.")).toBeInTheDocument();
     fireEvent.click(row("low"));

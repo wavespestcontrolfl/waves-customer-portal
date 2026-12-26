@@ -1970,8 +1970,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Roaches: roach card rate. Not for Pharaoh ants. 3 days between applications",
@@ -2029,8 +2028,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Not for Pharaoh ants, inside or outside",
@@ -2248,8 +2246,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "Not for Pharaoh ants, inside or outside",
@@ -3797,8 +3794,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",
@@ -3813,8 +3809,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between applications. Indoors only; add it to the tank last",
@@ -3829,8 +3824,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "epa": "53883-335"
@@ -3999,8 +3993,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "keep off electrical parts",
@@ -4120,8 +4113,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "keep off electrical parts",
@@ -4235,8 +4227,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "epa": "91234-401"
@@ -4249,8 +4240,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between inside applications",
@@ -4398,8 +4388,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",
@@ -4473,8 +4462,7 @@
               "unit": "g"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "3 days between applications",
