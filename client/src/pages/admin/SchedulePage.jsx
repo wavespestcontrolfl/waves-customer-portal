@@ -7136,19 +7136,11 @@ const jobCardRowId = (p) => p.rowId || p.id;
 // A forecast that has not come yet is no issue before the visit day; on the day, a check that could not be made is.
 const sprayIssue = (p, sprayCheck) => p.verdict !== "ok" && !(p.forecastGap && sprayCheck?.window === "not_today");
 
-// "Next 4 h: 85 to 88°F, wind 12 mph, rain 5%, partly sunny": only the readings the forecast has.
-function sprayForecastLine({ windowHours, forecast: f }) {
-  const [low, high] = f.tempF || [];
-  const temp = low === high ? `${high}°F` : `${low} to ${high}°F`;
-  const parts = [high != null && temp, f.windMph != null && `wind ${f.windMph} mph`, f.rainPct != null && `rain ${f.rainPct}%`, f.shortForecast?.toLowerCase()];
-  return `Next ${windowHours} h: ${parts.filter(Boolean).join(", ")}`;
-}
-
 const noForecastLine = (sprayCheck) => (sprayCheck.coordsSource === "none" ? "No map pin for this address, so no forecast." : "No forecast right now.");
-const upperFirst = (text) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
 // Shown only with an issue: `products` are the ones that have one. Each problem is said once in red words, after the
-// products it is about (No clutter, owner 2026-12-26); a missing forecast is one line, not one per product.
+// products it is about (No clutter, owner 2026-12-26); a missing forecast is one line, not one per product. No separate
+// forecast line: each problem gives its own reading and hour.
 function JobCardSprayCheck({ sprayCheck, products, D }) {
   const problems = new Map();
   for (const p of products) {
@@ -7158,7 +7150,6 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
   return (
     <JobCardCollapsible title="Spray check" defaultOpen D={D}>
       <div style={{ fontSize: 16, lineHeight: 1.4, color: D.text, marginTop: 10, display: "grid", gap: 8, overflowWrap: "anywhere" }}>
-        {sprayCheck?.forecast && <div style={{ fontSize: 14, color: D.muted }}>{sprayForecastLine(sprayCheck)}</div>}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
           <div data-testid="job-card-heat-safety" style={{ color: D.red, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
@@ -7167,7 +7158,7 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
         {[...problems].map(([reason, names]) => (
           <div key={reason}>
             <div>{names.join(", ")}</div>
-            <div style={{ color: D.red }}>{upperFirst(reason)}</div>
+            <div style={{ color: D.red }}>{reason}</div>
           </div>
         ))}
       </div>
@@ -7389,7 +7380,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
         {weatherIssue && p.verdictReason && (
-          <div style={{ color: D.red }}>{upperFirst(p.verdictReason)}</div>
+          <div style={{ color: D.red }}>{p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         <ProductFacts product={p} D={D} />
@@ -7548,7 +7539,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: D.heading }}>{picked.name}</div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 14, color: D.red }}>{upperFirst(mix.sprayCheck.reason)}</div>
+              <div style={{ fontSize: 14, color: D.red }}>{mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}

@@ -124,7 +124,7 @@ describe('buildSprayCheck forecast', () => {
     // Conflicting values: minutes win over a stale 6 h legacy value.
     expect(judge({ rainfast_minutes: 120, rain_free_hours: 6 }).verdict).toBe('ok');
     // Legacy hours alone still judge (6 h reaches the hour-5 rain).
-    expect(judge({ rain_free_hours: 6 })).toMatchObject({ verdict: 'caution', level: 'warning', reason: 'rain 90% inside 6 h' });
+    expect(judge({ rain_free_hours: 6 })).toMatchObject({ verdict: 'caution', level: 'warning', reason: '90% chance of rain at 1 PM. Needs 6 hours to dry.' });
     // A zero interval is no rain limit at all.
     expect(judge({ rain_free_hours: 0 })).toEqual({ productId: 'p1', verdict: 'ok', reason: null });
   });
@@ -1455,7 +1455,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       .toBe('Plan blocked, see the plan blocks · Label rate not yet verified · Spray check: No limit on file');
     expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'ok' }, labelSource: null })).toBeNull();
     // An active rain warning shows beside the guide's mix too (owner 2026-11-26).
-    expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'caution', level: 'warning', reason: 'rain 80% at 2 pm' }, labelSource: null })).toBe('Spray check: rain 80% at 2 pm');
+    expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'caution', level: 'warning', reason: '80% chance of rain at 2 PM' }, labelSource: null })).toBe('Spray check: 80% chance of rain at 2 PM');
     expect(fieldGuideMixWarning({ blocks: [{ code: 'x' }], row: null, verdict: undefined, labelSource: null }))
       .toBe('Plan blocked, see the plan blocks · Label rate not yet verified · No spray check for this product');
   });
@@ -2012,8 +2012,8 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
 
     test('above 60% at the start is a caution, above 80% the Warning level, 60% or less no chip', async () => {
         const recordSprayRainShadow = jest.fn(async () => null);
-      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 am · Talstar P' });
-      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 am · Talstar P' });
+      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 AM · Talstar P' });
+      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P' });
       expect(weather(await poll(60, { recordSprayRainShadow }))).toBeNull();
     });
 
@@ -2023,10 +2023,10 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       await new Promise((resolve) => setImmediate(resolve));
       expect(recordSprayRainShadow).toHaveBeenCalledTimes(1);
       const [arg] = recordSprayRainShadow.mock.calls[0];
-      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 am · Talstar P' };
+      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P' };
       expect(arg.live).toEqual({ hold: false, issue });
       expect(arg.shadow.issue).toEqual(issue);
-      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: 'rain 85% at 10 am, label says no spraying during rain' })]);
+      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: '85% chance of rain at 10 AM. No spraying during rain.' })]);
       expect(arg.serviceInstant.toISOString()).toBe('2026-09-04T14:00:00.000Z');
       // A failed record never takes the poll down.
       const failing = jest.fn(async () => { throw new Error('relation does not exist'); });
@@ -2454,7 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const getHourly = jest.fn(async () => windy);
     const caution = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly }, now });
     expect(getHourly).toHaveBeenCalledWith(27.4, -82.5);
-    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: 'wind 14 mph at 10 am, over the 10 mph limit' });
+    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: '14 mph wind at 10 AM. No spraying above 10 mph.' });
     expect(caution.amount).toBe(6.215);
     const calm = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly: async () => windy.map((h) => ({ ...h, windMph: 5 })) }, now });
     expect(calm.sprayCheck.verdict).toBe('ok');

@@ -33,6 +33,7 @@ const { getHourlyRainOutlook } = weatherForecast;
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { outdoorStopRows } = require('./scheduling/rain-fit');
 const { pushFieldTechnician } = require('./tech-notify');
+const { hourWords, rainWords, dryWords } = require('./weather-words');
 
 // Jobs a nudge makes sense for. on_site is excluded — the tech is
 // standing in the weather already and has the Rain Out button in hand.
@@ -177,23 +178,22 @@ function stormMessage(signal, timeLabel, where) {
   return `${signal.peak}% chance of storms near your ${whenWhere}.`;
 }
 
-// The first likely rain past the 2-hour look and inside the visit's longest dry time (4 hours at most), or null. The
+// The likeliest rain past the 2-hour look and inside the visit's longest dry time (4 hours at most), or null. The
 // forecast is judged first, so the visit's products are read only when rain is coming.
 async function dryTimeRain(job, hours, now) {
+  const from = now.getTime() + FORECAST_HORIZON_MS;
   const likely = (Array.isArray(hours) ? hours : []).map((h) => ({ at: Date.parse(h.startTime), chance: h.rainChance }))
-    .filter((h) => h.at >= now.getTime() + FORECAST_HORIZON_MS && h.at < now.getTime() + MAX_DRY_LOOK_HOURS * 3600_000 && h.chance >= RAIN_CHANCE_THRESHOLD)
-    .sort((a, b) => a.at - b.at)[0];
-  if (!likely) return null;
+    .filter((h) => h.at >= from && h.at < now.getTime() + MAX_DRY_LOOK_HOURS * 3600_000 && h.chance >= RAIN_CHANCE_THRESHOLD);
+  if (!likely.length) return null;
   const need = await require('./job-card').visitDryNeed(job.id, { now })
     .catch((err) => { logger.warn(`[storm-watch] dry time not read for job ${job.id}: ${err.message}`); return null; });
-  return need && likely.at < now.getTime() + need.hours * 3600_000 ? { ...likely, need } : null;
+  const [worst] = likely.filter((h) => need && h.at < now.getTime() + need.hours * 3600_000).sort((a, b) => b.chance - a.chance || a.at - b.at);
+  return worst ? { ...worst, need } : null;
 }
 
-function dryTimeMessage({ at, chance, need }, timeLabel, where) {
-  const { hour } = etParts(new Date(at));
-  const hoursText = `${need.hours} ${need.hours === 1 ? 'hour' : 'hours'}`;
-  return `${chance}% chance of rain around ${displayTime(`${hour}:00`)}, near your ${[timeLabel, where].filter(Boolean).join(' ')}. ${need.product} needs ${hoursText} to dry.`;
-}
+const dryTimeMessage = ({ at, chance, need }, timeLabel, where) => (
+  `${rainWords(chance, hourWords(at))} near your ${[timeLabel, where].filter(Boolean).join(' ')}. ${need.product} needs ${dryWords(need.hours)}.`
+);
 
 // What a stop's storm alert says: a storm inside 2 hours, else rain before the visit's products dry, else null.
 async function stormNotice(signal, job, { hours, now, timeLabel, where }) {

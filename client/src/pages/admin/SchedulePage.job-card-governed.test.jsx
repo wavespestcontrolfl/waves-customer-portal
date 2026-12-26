@@ -110,7 +110,7 @@ describe("a weather warning on the job card", () => {
   const theme = { ...D, card: "#fff", border: "#ddd", input: "#fff", inputBorder: "#ccc", white: "#fff" };
   const product = {
     id: "cel", rowId: "cel", name: "Celsius WG", role: "base", conditional: false, verdict: "caution", verdictLevel: "warning",
-    verdictReason: "rain 85% inside 3 h", verdictAction: "Skip it today and note why, or plan a re-treat.",
+    verdictReason: "85% chance of rain at 3 PM. Needs 3 hours to dry.", verdictAction: "Skip it today and note why, or plan a re-treat.",
     planned: { amount: 0.5, unit: "oz" }, short: false, onHand: null, lowStock: false, line: "Celsius WG + NIS broadleaf", governed: undefined,
   };
   const card = {
@@ -122,10 +122,10 @@ describe("a weather warning on the job card", () => {
   it("says the reason once in the box, with no tag, and the action on the product", () => {
     render(<JobCardTab card={card} D={theme} />);
     for (const tag of ["Warning", "Caution", "Hold"]) expect(screen.queryByText(tag)).toBeNull();
-    expect(screen.getByText("Next 4 h: 80 to 84°F, wind 6 mph, rain 85%, showers")).toBeInTheDocument();
-    expect(screen.getAllByText("Rain 85% inside 3 h")).toHaveLength(1);
+    expect(screen.queryByText(/^Next 4 h/)).toBeNull();
+    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(1);
     fireEvent.click(document.getElementById("job-card-product-cel"));
-    expect(screen.getAllByText("Rain 85% inside 3 h")).toHaveLength(2);
+    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(2);
     expect(screen.getByText("Skip it today and note why, or plan a re-treat.")).toBeInTheDocument();
   });
 });
@@ -149,14 +149,14 @@ describe("the spray check box", () => {
     expect(screen.getByRole("button", { name: /Spray check/ })).toBeInTheDocument();
     expect(screen.getAllByText("Celsius WG")).toHaveLength(1);
     expect(screen.getAllByText("Dismiss NXT")).toHaveLength(2);
-    expect(screen.getByText("Wind 14 mph")).toBeInTheDocument();
+    expect(screen.getByText("wind 14 mph")).toBeInTheDocument();
   });
 
   it("says one problem once, after every product it is about", () => {
-    const windy = { verdict: "caution", verdictReason: "wind 12 mph at 2 pm, label says no spraying above 10 mph" };
+    const windy = { verdict: "caution", verdictReason: "12 mph wind at 2 PM. No spraying above 10 mph." };
     show("today", product("Celsius WG", windy), product("Certainty", windy));
     expect(screen.getByText("Celsius WG, Certainty")).toBeInTheDocument();
-    expect(screen.getAllByText("Wind 12 mph at 2 pm, label says no spraying above 10 mph")).toHaveLength(1);
+    expect(screen.getAllByText("12 mph wind at 2 PM. No spraying above 10 mph.")).toHaveLength(1);
   });
 
   it("says a missing forecast once for the whole visit", () => {
@@ -183,7 +183,7 @@ describe("the heat safety line on the job card", () => {
   });
 
   it("shows the server's text as its own line and adds no chip", () => {
-    const text = "Heat index 106°F at 2 pm. Drink water every 15 minutes. Rest in the shade.";
+    const text = "Heat index 106°F at 2 PM. Drink water every 15 minutes. Rest in the shade.";
     render(<JobCardTab card={cardWith({ heatIndexF: 106, at: "2 pm", level: "high", text })} D={theme} />);
     expect(screen.getByTestId("job-card-heat-safety")).toHaveTextContent(text);
     expect(screen.queryByText("Spray check")).toBeNull();

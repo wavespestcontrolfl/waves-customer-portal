@@ -368,9 +368,9 @@ describe("Job card chemical area add-on", () => {
   // A rain caution keeps the dose and says why in words, with no tag.
   it("names a rain caution and shows its reason", async () => {
     const body = card();
-    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "rain 65% at 2 pm, label says no spraying during rain" }];
+    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "65% chance of rain at 2 PM. No spraying during rain." }];
     await show(body);
-    expect((await screen.findAllByText("Rain 65% at 2 pm, label says no spraying during rain"))[0]).toBeVisible();
+    expect((await screen.findAllByText("65% chance of rain at 2 PM. No spraying during rain."))[0]).toBeVisible();
     expect(screen.queryByText("Caution")).not.toBeInTheDocument();
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   });

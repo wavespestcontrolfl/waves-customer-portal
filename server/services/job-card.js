@@ -36,6 +36,7 @@ const { reviewedWeather, checkReviewedWeatherSources } = require('./product-labe
 const { stopReference } = require('./stop-reference');
 const { labelSections } = require('./protocol-product-documents');
 const { getHourlyRainOutlook } = require('./weather-forecast');
+const { hourWords, rainWords, dryWords, sentence } = require('./weather-words');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
 // visit is 'pest' there, so the history filter must agree.
@@ -976,14 +977,14 @@ const SITE_HOURS = 2;
 // "from the E" (owner 2026-10-31): the compass label of the hour that gave the wind; nothing when the forecast has none.
 const windFrom = (dir) => (dir ? ` from the ${dir}` : '');
 const SITE_TEXT = {
-  minTempF: (v, at, l) => `${v}°F at ${at}, under the ${l}°F limit`,
-  maxTempF: (v, at, l) => `${v}°F at ${at}, over the ${l}°F limit`,
-  maxWindMph: (v, at, l, dir) => `wind ${v} mph${windFrom(dir)} at ${at}, over the ${l} mph limit`,
+  minTempF: (v, at, l) => `${v}°F at ${at}. No spraying below ${l}°F.`,
+  maxTempF: (v, at, l) => `${v}°F at ${at}. No spraying above ${l}°F.`,
+  maxWindMph: (v, at, l, dir) => `${v} mph wind${windFrom(dir)} at ${at}. No spraying above ${l} mph.`,
 };
 // A label's heavy-rain line (owner 2026-10-30): the forecast gives no rain amount, so heavy rain is the start hour's
 // own words. NWS writes "Showers And Thunderstorms Likely"; the Open-Meteo backup gives no words and is not judged.
 const HEAVY_RAIN_WORDS = /\b(heavy rain|thunderstorms?|t-storms?)\b/i;
-const hourLabel = (row) => formatETTime(new Date(row.startTime)).replace(':00', '').toLowerCase();
+const hourLabel = (row) => hourWords(row.startTime);
 // The worst reading past a limit among the rows, with its hour (the lowest for a minimum, else the highest).
 function worstBreach(rows, key, breaks, low = false) {
   const past = rows.filter((h) => h[key] != null && breaks(Number(h[key])));
@@ -1084,14 +1085,18 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       if (pct > holdAbove) return 'hold';
       return pct > cautionAbove ? 'caution' : null;
     },
-    reason: (known) => text(maxOrNull(known)),
+    // The likeliest hour, so the line says when.
+    reason: (known) => {
+      const pct = maxOrNull(known);
+      return `${rainWords(pct, hourWords(rows.find((h) => Number(h.rainChance) === pct).startTime, start))}. ${text}`;
+    },
   });
 
   // The rain rules (rainRules = { waves: { [productId]: rule }, services: { [productId]: [serviceType] } }): the verified limits, the product's label rain rule (config/label-rain-rules.js), else the
   // Waves rule of its service for a tank spray, all rain on one odds table (D1 = A). Every tier is a caution that
   // keeps the dose (owner 2026-10-29).
   const startRow = startRowAt(hourly, start);
-  const startAt = startRow ? formatETTime(new Date(startRow.startTime)).replace(':00', '').toLowerCase() : null;
+  const startAt = startRow ? hourLabel(startRow) : null;
   const startRows = startRow ? [startRow] : [];
   // Wind and temperature (step 2): the forecast period the work starts in and the next one, from that period's
   // start, not a span from the minute (a 2:01 pm start reads 2 pm and 3 pm, never 4 pm). Both periods are needed.
@@ -1108,8 +1113,8 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
     const services = rainRules.services?.[productId] || [];
     const wind = [].concat(rule?.wind || []).find((line) => !line.services || services.some((s) => line.services.test(s))) || null;
     return [
-      ...(heat ? [{ ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at}, label says ${heat.text}` }] : []),
-      ...(wind ? [{ key: 'windMph', kind: 'wind', source: 'label', value: wind.mph, breaks: wind.orMore ? (v, l) => v >= l : (v, l) => v > l, text: (v, at, dir) => `wind ${v} mph${windFrom(dir)} at ${at}, label says ${wind.text || `no spraying above ${wind.mph} mph`}` }] : []),
+      ...(heat ? [{ ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at}. ${sentence(heat.text)}` }] : []),
+      ...(wind ? [{ key: 'windMph', kind: 'wind', source: 'label', value: wind.mph, breaks: wind.orMore ? (v, l) => v >= l : (v, l) => v > l, text: (v, at, dir) => `${v} mph wind${windFrom(dir)} at ${at}. ${sentence(wind.text || `no spraying above ${wind.mph} mph`)}` }] : []),
       ...LIMIT_CHECKS.filter((c) => limits[c.limit] != null).map((c) => ({
         ...c, source: 'product limit', value: limits[c.limit], low: c.limit === 'minTempF', text: (v, at, dir) => SITE_TEXT[c.limit](v, at, limits[c.limit], dir),
       })),
@@ -1126,6 +1131,7 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   // A label's heavy-rain line judges the start hour only when its forecast words say so (no row or no words: no storm);
   // its gap is not "unknown".
   const startStorm = HEAVY_RAIN_WORDS.test(String(startRow?.shortForecast));
+  const needs = (hours) => `Needs ${dryWords(hours)}.`;
   const rainRuleChecks = (product, limits) => {
     const rule = labelRainRuleFor(product);
     const dry = labelDry(rule);
@@ -1133,16 +1139,16 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
     return [
       ...siteLimitChecks(limits, rule, product.id),
       // "Do not make applications during rain": the hour the work starts (now, once the window opened).
-      rule?.duringRain && rainCheck({ rows: startRows, complete: Boolean(startRow), label: 'rain', source: 'label', at: startAt, text: (pct) => `rain ${pct}% at ${startAt}, label says ${rule.duringRain.text || 'no spraying during rain'}` }),
+      rule?.duringRain && rainCheck({ rows: startRows, complete: Boolean(startRow), label: 'rain', source: 'label', at: startAt, text: sentence(rule.duringRain.text || 'no spraying during rain') }),
       rule?.heavyRain && startStorm && rainCheck({
         rows: startRows, complete: true, gapIsUnknown: false, label: 'rain', source: 'label', at: startAt, action: 'Apply it after the storm passes, or on another day.',
-        text: (pct) => `rain ${pct}% at ${startAt}, ${startRow.shortForecast.toLowerCase()}, label says do not apply if heavy rain is expected`,
+        text: 'Do not apply before heavy rain.',
       }),
       // A label's own dry time reaches the Warning level above 80%, like every other rain rule (owner page 2026-10-29;
       // label audit 2026-10-30: it was capped at a caution while the Waves rule could warn).
-      dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: (pct) => `rain ${pct}% within ${dry} h, label says ${dry} h to dry` }),
-      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: (pct) => `rain ${pct}% inside ${limits.rainFreeHours} h` }),
-      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: (pct) => `rain ${pct}% inside ${waves.hours} h, Waves rule` }),
+      dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: needs(dry) }),
+      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: needs(limits.rainFreeHours) }),
+      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: needs(waves.hours) }),
     ].filter((c) => c && !rainRules.exempt?.[product.id]?.[c.kind]);
   };
 
@@ -1161,7 +1167,7 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       // One line per kind: two rain checks about the same rain say it once (the first, strongest).
       const shown = list.filter((c, i) => list.findIndex((d) => d.kind === c.kind) === i);
       return {
-        productId, verdict, reason: shown.map((c) => c.reason).join('; '),
+        productId, verdict, reason: shown.map((c) => c.reason).join(' '),
         kind: shown[0].kind, source: shown[0].source, at: shown[0].at || null, ...(level ? { level } : {}), action: cautionAction(shown[0], level),
       };
     };

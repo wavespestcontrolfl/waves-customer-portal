@@ -476,7 +476,7 @@ describe('rain inside a product\'s dry time', () => {
     rainIn(3);
     expect(await StormWatch.sweep(NOON_ET)).toEqual({ checked: 1, alerted: 1 });
     const row = notifInsert.mock.calls[0][0];
-    expect(row).toMatchObject({ type: 'storm_watch_alert', message: '70% chance of rain around 3:00 PM, near your 1:30 PM Venice stop. Demand CS needs 4 hours to dry.' });
+    expect(row).toMatchObject({ type: 'storm_watch_alert', message: '70% chance of rain at 3 PM near your 1:30 PM Venice stop. Demand CS needs 4 hours to dry.' });
     expect(JSON.parse(row.payload)).toMatchObject({ rain_chance: 70, has_thunder: false });
   });
 
