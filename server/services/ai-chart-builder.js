@@ -11,6 +11,7 @@ const { callAnthropic, callGemini, dispatchWithFallback } = require('./llm/call'
 const MODELS = require('../config/models');
 const { FLAGSHIP, GEMINI_VISION_BEST } = MODELS;
 const logger = require('./logger');
+const { MEMBERSHIP_TIER_SQL } = require('./billing-lane');
 
 const CHART_TYPES = ['line', 'bar', 'donut', 'kpi', 'table'];
 const Y_FORMATS = ['currency', 'percent', 'count', 'hours', 'rating', 'number'];
@@ -52,7 +53,7 @@ Hard rules for "sql" (queries that break these are rejected):
 Canonical sources — pick the RIGHT one so the same question always returns the same number (the wrong source silently returns a different total):
 - Revenue: "collected/paid" → ai_payments.amount (status='paid'); "billed" → ai_invoices.total WHERE status='paid' (exclude void/unpaid unless asked); "service/delivered" revenue & margin → ai_service_records.revenue.
 - Active customers now → COUNT(*) FROM ai_customers WHERE is_live_customer = true. A "how many" question is one number: a kpi, never a trend.
-- Monthly recurring revenue (MRR) now → SUM(monthly_rate) FROM ai_customers WHERE active AND deleted_at IS NULL AND monthly_rate > 0 AND regexp_replace(lower(COALESCE(waveguard_tier, '')), '[^a-z0-9]+', '', 'g') NOT IN ('', 'none', 'onetime', 'na', 'no', 'notset', 'commercial').
+- Monthly recurring revenue (MRR) now → SUM(monthly_rate) FROM ai_customers WHERE active AND deleted_at IS NULL AND monthly_rate > 0 AND ${MEMBERSHIP_TIER_SQL.replace(/\s+/g, ' ').trim()}.
 - The number of active customers, or MRR, OVER TIME is not kept here: set "error" to "The Dashboard shows how customers and recurring revenue change over time." New customers by month (member_since) can be charted.
 
 Domain rules (using the wrong one silently returns wrong/zero rows):
