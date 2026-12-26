@@ -49,10 +49,10 @@ brand-new row and returns 409 once the placeholder owns the email, and
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
    moved). The editor records who verified each category and when.
-   **WDO inspection** and **Arborjet injection** are two clearances below them, Off
-   for every hire. Set one to *Cleared* once the person has the WDO license category
-   or the Arborjet training. Until then booking and auto-dispatch give that work to
-   someone else, and the office sees a warning when it assigns one by hand.
+   **WDO inspection** and **Arborjet injection** are two clearances below them,
+   *Cleared* for every hire (owner 2026-12-26). Set one to *Off* for a person who should
+   not do that work: booking and auto-dispatch then give it to someone else, and the
+   office sees a warning when it assigns one by hand.
 
 ### Hired button (Google sign-in)
 

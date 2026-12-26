@@ -463,9 +463,9 @@ describe('roster summary + new-hire seed', () => {
     const rows = conn.writes[0];
     expect(rows.map((r) => r.service_category)).toEqual(EDITOR_CATEGORIES);
     for (const r of rows) {
-      // WDO and Arborjet need a clearance: a new hire starts at Off for both.
-      const active = !['wdo', 'arborjet'].includes(r.service_category);
-      expect(r).toMatchObject({ technician_id: 'new-1', capability_level: 'review_required', active, source: 'system_default' });
+      // WDO and Arborjet: a new hire starts Cleared for both (owner 2026-12-26).
+      const level = ['wdo', 'arborjet'].includes(r.service_category) ? 'qualified' : 'review_required';
+      expect(r).toMatchObject({ technician_id: 'new-1', capability_level: level, active: true, source: 'system_default' });
     }
   });
 
