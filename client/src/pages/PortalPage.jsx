@@ -82,7 +82,7 @@ import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
 import { scrollBehavior } from '../lib/scrollMotion';
-import { VisitSettingsRows, VisitSettingsScreen, VisitSettingsWaiting, visitSettingsState } from '../components/portal/VisitSettings';
+import { VisitSettingsBar, VisitSettingsRows, VisitSettingsWaiting, visitSettingsState } from '../components/portal/VisitSettings';
 
 // Bank rows arrive under BOTH aliases — the server guards handle 'ach'
 // and 'us_bank_account' equally (Codex #2706 r6), and the portal UI must
@@ -6083,10 +6083,9 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
       {visitSettings}
       </>}
 
-      <VisitSettingsWaiting state={settings} cardStyle={card} onBack={() => onSettingsView('upcoming')} onRetry={loadSchedulePreferences} />
+      <VisitSettingsWaiting state={settings} cardStyle={card} onRetry={loadSchedulePreferences} />
 
       {settings.showing === 'reminders' && (
-        <VisitSettingsScreen view="reminders" onBack={() => onSettingsView('upcoming')}>
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '0 18px' }}>
             {perPropertyTexts && (
@@ -6239,11 +6238,9 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             )}
           </div>
         </section>
-        </VisitSettingsScreen>
       )}
 
       {settings.showing === 'contacts' && (
-        <VisitSettingsScreen view="contacts" onBack={() => onSettingsView('upcoming')}>
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
             {(propertyPrefs.length > 1 || perPropertyTexts) ? (
@@ -6505,7 +6502,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             })}
           </div>
         </section>
-        </VisitSettingsScreen>
       )}
     </div>
   );
@@ -17876,7 +17872,7 @@ function VisitsTab({ customer, properties = [], activePropertyId, selectedProper
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {['upcoming', 'completed'].includes(subTab) && <section data-glass="card" style={{ ...card, padding: compact ? 16 : 24 }}>
+      {!['upcoming', 'completed'].includes(subTab) ? <VisitSettingsBar view={subTab} onBack={() => onSubTabChange('upcoming')} /> : <section data-glass="card" style={{ ...card, padding: compact ? 16 : 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
           <h1 style={{ margin: 0, color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>Visits</h1>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: compact ? '100%' : 'auto' }}>
@@ -18727,7 +18723,7 @@ export default function PortalPage() {
     ? (portalProperties.find((p) => String(p.customerId) === String(selectedProperty.customerId) && p.isPrimaryProperty === true) || null)
     : null;
   // Keep the destination explicit for Visits and watering-plan deep links.
-  const selectProperty = async (propertyId, { tab = 'dashboard' } = {}) => {
+  const selectProperty = async (propertyId, { tab = 'dashboard', visitsView = 'upcoming' } = {}) => {
     if (!propertyId || propertyId === activePropertyId || switchingPropertyId) return;
     setSwitchingPropertyId(propertyId);
     // Flush PropertyTab's debounced edits BEFORE switchProperty replaces the
@@ -18777,8 +18773,8 @@ export default function PortalPage() {
       // against the newly selected property.
       const wateringCustomerId = (targetEntry && targetEntry.customerId) || propertyId;
       const target = tab === 'visits' ? '/?tab=schedule' : (tab === 'property' ? `/?tab=property&wateringPlanCustomer=${encodeURIComponent(wateringCustomerId)}` : '/');
-      if (window.location.pathname + window.location.search !== target) navigate(target, { replace: true });
-      setVisitsSubTab('upcoming');
+      if (visitsView === 'upcoming' && window.location.pathname + window.location.search !== target) navigate(target, { replace: true });
+      setVisitsSubTab(visitsView);
       setShowMenu(false);
       setShowMoreSheet(false);
       setRequestRefreshKey(key => key + 1);
@@ -19370,7 +19366,7 @@ export default function PortalPage() {
           // same sub-tab; replace (not push) so pill toggles don't stack
           // history entries. A settings screen is still visits:upcoming: no URL change.
           syncTabUrl(sub === 'completed' ? 'services' : 'schedule', { replace: true });
-        }} onRequestVisit={cancelledAccount || viewOnlyContact ? null : () => setShowReportIssue(true)} onSelectProperty={(id) => selectProperty(id, { tab: 'visits' })} switchingPropertyId={switchingPropertyId} />}
+        }} onRequestVisit={cancelledAccount || viewOnlyContact ? null : () => setShowReportIssue(true)} onSelectProperty={(id) => selectProperty(id, { tab: 'visits', visitsView: visitsSubTab === 'contacts' ? 'contacts' : 'upcoming' })} switchingPropertyId={switchingPropertyId} />}
         {activeTab === 'billing' && <BillingTab key={`billing-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} focusPaymentMethods={new URLSearchParams(location.search).get('focus') === 'payment-methods'} openAddCard={new URLSearchParams(location.search).get('add_card') === '1'} />}
         {activeTab === 'refer' && <ReferTab key={`refer-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
         {activeTab === 'documents' && <DocumentsTab key={`documents-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}

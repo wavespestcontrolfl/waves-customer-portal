@@ -22,7 +22,9 @@ export function VisitSettingsRows({ state, eachProperty, maxContacts, notices, o
   const { hidden, ready, failed, propertyPrefs } = state;
   const views = Object.keys(TITLES).filter((view) => ready[view] || failed[view]);
   if (hidden || !views.length) return null;
-  const count = propertyPrefs.reduce((sum, p) => sum + (p.serviceContacts?.length || 0), 0);
+  // Saved properties on one profile repeat that profile's contacts.
+  const lists = new Map(propertyPrefs.map((p) => [p.contactsShared ? p.customerId : p, p.serviceContacts || []]));
+  const count = [...lists.values()].flat().length;
   const rows = {
     reminders: { sub: 'Bookings, day-before, on the way, arrival' },
     contacts: {
@@ -46,40 +48,36 @@ export function VisitSettingsRows({ state, eachProperty, maxContacts, notices, o
   );
 }
 
-export function VisitSettingsScreen({ view, onBack, children }) {
+// The way out of a settings screen. The Visits page renders it, so it stays
+// while the visits below are loading, offline or failed.
+export function VisitSettingsBar({ view, onBack }) {
   const backRef = useRef(null);
   useEffect(() => {
     backRef.current?.focus({ preventScroll: true });
     window.scrollTo?.(0, 0);
   }, [view]);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div>
-        <button ref={backRef} type="button" onClick={onBack} className="waves-focus-ring" style={{
-          display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44, padding: '0 10px 0 0', border: 'none', background: 'none',
-          color: B.glassNavy, fontFamily: FONTS.body, fontSize: 16, fontWeight: 600, cursor: 'pointer',
-        }}>
-          <Icon name="chevronRight" size={18} strokeWidth={2} style={{ transform: 'rotate(180deg)' }} />Visits
-        </button>
-        <PortalHeading as="h1" style={{ fontSize: 28, lineHeight: 1.1 }}>{TITLES[view]}</PortalHeading>
-      </div>
-      {children}
+    <div>
+      <button ref={backRef} type="button" onClick={onBack} className="waves-focus-ring" style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44, padding: '0 10px 0 0', border: 'none', background: 'none',
+        color: B.glassNavy, fontFamily: FONTS.body, fontSize: 16, fontWeight: 600, cursor: 'pointer',
+      }}>
+        <Icon name="chevronRight" size={18} strokeWidth={2} style={{ transform: 'rotate(180deg)' }} />Visits
+      </button>
+      <PortalHeading as="h1" style={{ fontSize: 28, lineHeight: 1.1 }}>{TITLES[view]}</PortalHeading>
     </div>
   );
 }
 
 // A settings screen opened before its settings arrive, or after they fail.
-export function VisitSettingsWaiting({ state, cardStyle, onBack, onRetry }) {
-  const { view } = state;
-  if (!view || state.showing) return null;
-  const error = state.failed[view];
+export function VisitSettingsWaiting({ state, cardStyle, onRetry }) {
+  if (!state.view || state.showing) return null;
+  const error = state.failed[state.view];
   return (
-    <VisitSettingsScreen view={view} onBack={onBack}>
-      <section data-glass="card" role={error ? 'alert' : 'status'} style={{ ...cardStyle, padding: '6px 18px' }}>
-        {error
-          ? <PortalRow first label={COPY_ERROR} value="Try again" onClick={onRetry} />
-          : <div style={{ padding: '12px 0', fontSize: 16, color: B.glassNavy }}>Loading…</div>}
-      </section>
-    </VisitSettingsScreen>
+    <section data-glass="card" role={error ? 'alert' : 'status'} style={{ ...cardStyle, padding: '6px 18px' }}>
+      {error
+        ? <PortalRow first label={COPY_ERROR} value="Try again" onClick={onRetry} />
+        : <div style={{ padding: '12px 0', fontSize: 16, color: B.glassNavy }}>Loading…</div>}
+    </section>
   );
 }
