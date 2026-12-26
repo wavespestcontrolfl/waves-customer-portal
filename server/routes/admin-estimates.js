@@ -5262,9 +5262,7 @@ router.get('/', async (req, res, next) => {
       soldByById,
       lastCalledById,
       lastCallOutcomeById,
-      stillDecidingById,
-      handledById,
-      leadById,
+      stillDecidingById, handledById, leadById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5358,7 +5356,6 @@ router.get('/', async (req, res, next) => {
           // mint stamp out of sentAt.
           // lastStaffFollowUpAt and visitBooked: what staff already did about it.
           ...handledById.get(e.id),
-          // The person this estimate belongs to, once in Quotes.
           ...leadById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,

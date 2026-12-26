@@ -733,93 +733,38 @@ const contactOf = ({ lead, estimate }) => ({
 });
 
 function LinkedLeadHistory({ linkedHistory, onReview }) {
+  const { original, canonical, linked = [], unresolved, hasMore } = linkedHistory;
+  const records = [
+    canonical && { ...canonical, relationship: "Primary record" },
+    original && original.id !== canonical?.id && { ...original, relationship: "Linked original" },
+    ...linked.map((record) => ({ ...record, relationship: "Linked record" })),
+  ].filter(Boolean);
   return (
-    <section
-      aria-label="Linked lead history"
-      className="mb-4 text-ui-body text-ink-secondary"
-    >
-      <h4 className="m-0 mb-2 text-ui-body text-zinc-900">
-        Linked lead history
-      </h4>
+    <section aria-label="Linked lead history" className="mb-4 text-ui-body text-ink-secondary">
+      <h4 className="m-0 mb-2 text-ui-body text-zinc-900">Linked lead history</h4>
       <p className="my-2">
-        Review each record’s own calls,
-        estimates and activities. Links do not
-        merge records or move history.
+        Review each record’s own calls, estimates and activities. Links do not merge records or move history.
       </p>
-      {linkedHistory.unresolved && (
-        <p className="my-2">
-          The original record could not be
-          resolved. Review this link before
-          changing status.
-        </p>
+      {unresolved && (
+        <p className="my-2">The original record could not be resolved. Review this link before changing status.</p>
       )}
-      {[
-        ...(linkedHistory.canonical
-          ? [
-              {
-                ...linkedHistory.canonical,
-                relationship: "Primary record",
-              },
-            ]
-          : []),
-        ...(linkedHistory.original &&
-        linkedHistory.original.id !==
-          linkedHistory.canonical?.id
-          ? [
-              {
-                ...linkedHistory.original,
-                relationship: "Linked original",
-              },
-            ]
-          : []),
-        ...(linkedHistory.linked || []).map(
-          (record) => ({
-            ...record,
-            relationship: "Linked record",
-          }),
-        ),
-      ].map((record, index) => (
-        <div
-          key={`${record.id}-${index}`}
-          className="mb-2 flex flex-wrap items-center gap-2"
-        >
+      {records.map((record, index) => (
+        <div key={`${record.id}-${index}`} className="mb-2 flex flex-wrap items-center gap-2">
           <span>
-            {record.relationship}:{" "}
-            {record.first_name}{" "}
-            {record.last_name} ·{" "}
-            {record.status
-              ? record.status.replace(/_/g, " ")
-              : "Unknown status"}
-            {record.service_interest
-              ? ` · ${record.service_interest}`
-              : ""}
+            {record.relationship}: {record.first_name} {record.last_name} ·{" "}
+            {record.status ? record.status.replace(/_/g, " ") : "Unknown status"}
+            {record.service_interest ? ` · ${record.service_interest}` : ""}
           </span>
-          <Button
-            onClick={() => onReview(record.id)}
-          >
-            Review record
-          </Button>
+          <Button onClick={() => onReview(record.id)}>Review record</Button>
         </div>
       ))}
-      {!linkedHistory.original &&
-        !linkedHistory.canonical &&
-        !linkedHistory.linked?.length &&
-        !linkedHistory.unresolved && (
-          <p className="my-2">
-            No explicitly linked records.
-          </p>
-        )}
-      {linkedHistory.hasMore && (
-        <p className="my-2">
-          Showing the 50 most recent linked
-          records.
-        </p>
-      )}
+      {!records.length && !unresolved && <p className="my-2">No explicitly linked records.</p>}
+      {hasMore && <p className="my-2">Showing the 50 most recent linked records.</p>}
     </section>
   );
 }
 
-export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = null }) {
+export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
   const startEstimate = (lead) => navigate(`/admin/pipeline?${leadEstimateParams(lead)}`);
@@ -919,7 +864,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
   const legacyLinkedLeadId = searchParams.get("leadId");
   const linkedLeadId = searchParams.get("lead") || legacyLinkedLeadId;
   const awaitingEstimate = Boolean(selectedEstimateId) && !desk.loaded;
-  const selectedLeadId = selectedEstimateId ? desk.estimates[0]?.leadId : null;
+  const { selectedLeadId } = desk;
   const setFilters = useCallback(
     (updater, { clearStage = false } = {}) => {
       setSearchParams(
