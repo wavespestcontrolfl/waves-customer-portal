@@ -189,6 +189,22 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertFalse(HouseNotes.isForTheOpenVisit("Notebook"))
     }
 
+    func testScratchThatAndAMisheardNoteAreForTheNoteUntilACommandCameInBetween() async {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "Which visit?"]]
+        await hold(rig, "No the dog is out back")
+        await hold(rig, "Scratch that")
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.kind), ["house_note", "house_note_scratch"])
+        XCTAssertTrue(rig.door.asked.isEmpty)
+        await hold(rig, "Note, the gate sticks")
+        for words in ["Cancel Shakedown Test", "No, the second one", "Scratch that"] {
+            await hold(rig, words)
+            await finished(rig)
+        }
+        XCTAssertEqual(rig.door.asked.map { $0.body["words"] as? String }, ["Cancel Shakedown Test", "No, the second one", "Scratch that"])
+        XCTAssertEqual(rig.bridge.offlineQueue.list().count, 3)
+    }
+
     func testHalfASentenceIsNoCommand() async {
         let rig = rig()
         rig.mouth.onSentence = { if $0 == WavesLine.goAhead { Task { await self.until { !rig.mouth.isTalking }; try? await Task.sleep(nanoseconds: 100_000_000); rig.ears.talkNow(); rig.ears.failed = true; rig.ears.isListening = false } } }

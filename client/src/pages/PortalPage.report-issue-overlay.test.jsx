@@ -136,7 +136,7 @@ describe('ReportIssueOverlay mount safety', () => {
     await screen.findByRole('button', { name: /submit request/i });
     expect(screen.getByRole('button', { name: /pest issue/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText("Describe what's happening")).toHaveValue('Found ants by the sink');
-    expect(screen.getByRole('button', { name: 'Inside Home' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('heading', { name: 'Where is it?' })).toBeNull();
     expect(screen.getByLabelText('Remove photo 1')).toBeInTheDocument();
 
     // Close (cancel) — PortalPage nulls its prefill on this same close.
@@ -158,8 +158,14 @@ describe('ReportIssueOverlay mount safety', () => {
     await screen.findByRole('button', { name: /submit request/i });
     expect(screen.getByRole('button', { name: /lawn concern/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText("Describe what's happening")).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Inside Home' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByLabelText('Remove photo 1')).not.toBeInTheDocument();
+    // The place told to Photo ID is not on this form, so what it sends is the only sign of a leftover.
+    const api = (await import('../utils/api')).default;
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    api.createRequest.mockClear();
+    fireEvent.change(screen.getByLabelText("Describe what's happening"), { target: { value: 'Brown patch by the driveway' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
+    await waitFor(() => expect(api.createRequest).toHaveBeenCalledWith(expect.objectContaining({ category: 'lawn_concern', locationOnProperty: null })));
   });
 
   it('submits only live photo data and the remaining saved Photo ID references after removal', async () => {

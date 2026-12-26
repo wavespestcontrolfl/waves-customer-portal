@@ -264,7 +264,7 @@ async function addOneSeasonalService() {
 
 async function addTwoSeasonalServices() {
   await addOneSeasonalService();
-  fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
   const secondSearch = screen.getByLabelText('Search to add service');
   fireEvent.change(secondSearch, { target: { value: 'Second' } });
   fireEvent.click(await screen.findByRole('button', { name: /Second seasonal service/ }));
@@ -1651,7 +1651,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
 
@@ -1697,7 +1697,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     // the merged year-round group, the OPPOSITE of UI insertion order.
     fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Monthly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
 
@@ -2003,7 +2003,7 @@ describe('GitHub review round 3 P2 :4599 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
 
@@ -2204,7 +2204,7 @@ describe('GitHub round 4 item 2: the preview request matches the real POST body 
     renderBooking();
     fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Monthly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
     fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
@@ -2291,7 +2291,7 @@ describe('GitHub round 5 P1 (Codex, blocked push 5 on PR #4656) — explicit zer
     renderBooking();
     fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Monthly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
     // Monthly (server order: primary) explicitly priced at $0 -- a
@@ -2866,7 +2866,7 @@ describe('GitHub round 6 P1 (Codex, blocked push 10 on PR #4656) — line-tier c
     renderBooking();
     fireEvent.change(screen.getByLabelText('Search services'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Monthly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
     // Both lines land in the SAME submit group (year-round cadences merge)
@@ -2899,7 +2899,7 @@ describe('GitHub round 6 P1 (Codex, blocked push 10 on PR #4656) — line-tier c
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
 
@@ -3227,7 +3227,7 @@ describe('lineIsRetiredSale drives the customer-switch effect end to end (codex 
     await waitFor(() => expect(screen.getByLabelText('Repeats for Tree & Shrub Care').value).toBe('quarterly'));
 
     // A current (non-retired) 6x plan line, added the ordinary way.
-    fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Bi-Monthly Tree' } });
     fireEvent.click(await screen.findByRole('button', { name: /Bi-Monthly Tree & Shrub Care Service/ }));
     expect(screen.getByLabelText('Repeats for Bi-Monthly Tree & Shrub Care Service')).toBeTruthy();

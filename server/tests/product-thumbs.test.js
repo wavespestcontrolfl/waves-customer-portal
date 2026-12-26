@@ -224,6 +224,7 @@ test.each([
   ['GE Seal & Fill caulk (10 oz)', 'ge-seal-fill-caulk'],
   ['GE Supreme Silicone sealant (black tube)', 'ge-supreme-silicone-black'],
   ['GE all-purpose silicone, window and door (10.1 oz)', 'ge-all-purpose-silicone-window-door'],
+  ['GreenHealth Peppermint Essential Oil (Mentha arvensis)', 'greenhealth-peppermint-essential-oil'],
   ['Goof Off Pro Strength remover (small can)', 'goof-off-pro-strength-small-can'],
   ['Goof Off Pro Strength remover (spray can)', 'goof-off-pro-strength-spray'],
   ['Gorilla construction adhesive, clear (squeeze tube)', 'gorilla-construction-adhesive-clear'],
@@ -286,7 +287,7 @@ test.each([
 ])('%s shows its shelf or tool picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // No honest shop photo yet: the LESCO 1 gal listing shows the 2 gal, and the others have no exact match.
-test.each(['LESCO Premium 1 gal handheld sprayer', 'LENOX oscillating multi-tool blades (pack)', 'Peppermint Essential Oil (Mentha piperita)',
+test.each(['LESCO Premium 1 gal handheld sprayer', 'LENOX oscillating multi-tool blades (pack)', 'Black+Decker 10 ft tape measure',
   'Shovel (blue handle, orange blade)', 'Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'Termite protection notice sticker 5.5x4',
 ])('%s stays blank', (name) => { expect(productThumb(name)).toBeNull(); });
 

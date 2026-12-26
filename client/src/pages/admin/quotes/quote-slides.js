@@ -2,7 +2,7 @@
 // The cards of the Dashboard tab in Quotes, from GET /admin/leads/analytics/quotes and the open estimates. Pure: no React,
 // no fetches. A slide's shape is in SliderCard.jsx; `words` are what else finds it in the search box.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
-import { day, pct, row, timeOf } from "../../../components/dashboard/slide-parts";
+import { day, ENOUGH, pct, row, timeOf } from "../../../components/dashboard/slide-parts";
 import { blankSlide, money } from "../dashboard/key-numbers";
 import { compact, sum } from "../dashboard/money-cards";
 import { isCallTodayEstimate } from "@estimate-call-today";
@@ -120,7 +120,6 @@ function lostReasons({ lostReasons: reasons }) {
   };
 }
 
-const ENOUGH = 10; // fewer decided estimates than this cannot name a winner
 function services({ services: lines }) {
   const shown = lines.slice(0, TOP_ROWS);
   if (!shown.length) return { say: "None won or lost yet" };

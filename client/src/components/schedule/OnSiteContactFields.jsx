@@ -190,7 +190,7 @@ export default function OnSiteContactFields(props) {
           type="button" disabled={Boolean(disabled)} onClick={() => setExpanded(true)}
           density="touch" className="w-full whitespace-normal"
         >
-          + Add on-site contact (this visit only)
+          + Contact
         </Button>
       </div>
     );

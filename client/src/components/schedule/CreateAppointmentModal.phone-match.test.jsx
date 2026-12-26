@@ -165,7 +165,7 @@ describe('New customer phone match', () => {
     fireEvent.click(save);
     await waitFor(() => expect(posts(fetcher, '/admin/customers/quick-add')).toHaveLength(1));
     // The customer exists and the booking is waiting: staff add a note now.
-    const notes = screen.getByText('Internal Notes (Admin only)').parentElement.querySelector('textarea');
+    const notes = screen.getByText('Internal notes').parentElement.querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'Dog in the back yard' } });
     await waitFor(() => expect(posts(fetcher, '/admin/schedule')).toHaveLength(1));
     expect(JSON.parse(posts(fetcher, '/admin/schedule')[0][1].body).internalNotes).toBe('Dog in the back yard');

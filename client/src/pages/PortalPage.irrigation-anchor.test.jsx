@@ -4,7 +4,7 @@
 // hash; a visit without the hash scrolls nothing. The Weekly Inches field is there for a lawn customer.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../utils/api', () => ({
@@ -46,7 +46,7 @@ describe('the portal Irrigation section is the target of the report button', () 
     render(<PropertyTab customer={lawnCustomer} />);
     const target = await irrigationSection();
     expect(target.tagName).toBe('SECTION');
-    expect(target).toHaveTextContent('Irrigation system');
+    expect(target).toHaveTextContent('Minutes per zone');
     await waitFor(() => expect(scrolled.filter((entry) => entry.id === 'irrigation').length).toBeGreaterThanOrEqual(1));
     expect(scrolled[0].options).toMatchObject({ block: 'start' });
   });
@@ -96,11 +96,13 @@ describe('the portal Irrigation section is the target of the report button', () 
     expect(scrolled).toEqual([]);
   });
 
-  it('the Weekly Inches field is in that section for a lawn customer', async () => {
+  it('a lawn customer who knows their weekly inches can open the field in that section', async () => {
     window.history.replaceState(null, '', '/?tab=property#irrigation');
     render(<PropertyTab customer={lawnCustomer} />);
     await irrigationSection();
-    expect(document.getElementById('irrigation')).toHaveTextContent('Weekly inches');
+    expect(screen.queryByLabelText('Weekly irrigation inches')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'I know my weekly inches' }));
+    expect(document.getElementById('irrigation')).toContainElement(screen.getByLabelText('Weekly irrigation inches'));
   });
 
   it('a customer the server does not count as lawn care sees no Weekly Inches field (the report button cannot help them)', async () => {
@@ -108,7 +110,7 @@ describe('the portal Irrigation section is the target of the report button', () 
     window.history.replaceState(null, '', '/?tab=property#irrigation');
     render(<PropertyTab customer={{ ...lawnCustomer, tier: null }} />);
     await irrigationSection();
-    expect(document.getElementById('irrigation')).not.toHaveTextContent('Weekly inches');
+    expect(document.getElementById('irrigation')).not.toHaveTextContent(/weekly inches/i);
   });
 });
 
