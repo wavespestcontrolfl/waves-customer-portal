@@ -1503,13 +1503,11 @@ describe('normalizeIntakeResult', () => {
   });
 
   test('every quotable key matches a services key /calculate accepts', () => {
-    // The website chat sends these two as oneTimeLawn with their treatment (AskWaves.tsx apiKey).
-    const SENT_AS_ONE_TIME_LAWN = ['lawnFertilization', 'lawnFungus'];
     const CALCULATE_KEYS = [
       'pest', 'lawn', 'mosquito', 'termite', 'rodentBait', 'flea', 'oneTimeLawn',
       'treeShrub', 'palm', 'bedBug', 'plugging', 'lawnPestControl',
     ];
-    for (const s of QUOTABLE_SERVICES) expect([...CALCULATE_KEYS, ...SENT_AS_ONE_TIME_LAWN]).toContain(s.key);
+    for (const s of QUOTABLE_SERVICES) expect(CALCULATE_KEYS).toContain(s.key);
   });
 
   test('gate-input engines survive normalization; unquotable engines stay out', () => {
