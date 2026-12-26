@@ -25,7 +25,6 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
-import { LeadCharts } from "./quotes/QuoteCharts";
 import {
   ActionFeedback,
   Badge,
@@ -400,7 +399,7 @@ function LeadStage({ lead, updateLeadStatus, phone }) {
       aria-label={`Stage for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "lead"}`}
       value={lead.status}
       onChange={(e) => updateLeadStatus(lead.id, e.target.value, lead.status, lead.updated_at)}
-      className={phone && OPEN_FILTER_STATUSES.includes(lead.status) ? "phone-lead-open" : statusSelectClass(lead.status)}
+      className={phone && OPEN_FILTER_STATUSES.includes(lead.status) ? "waves-ice-select" : statusSelectClass(lead.status)}
     >
       {STATUSES.filter((s) => PICKED_STATUSES.includes(s) || s === lead.status).map((s) => (
         <option key={s} value={s}>{stageLabel(s)}</option>
@@ -1536,7 +1535,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
-          <LeadCharts hidden={Boolean(filters.search.trim())} />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

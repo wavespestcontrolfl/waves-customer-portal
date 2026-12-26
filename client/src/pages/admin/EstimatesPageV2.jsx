@@ -138,7 +138,7 @@ import {
   scheduleMenuItem,
   useEstimateToggles,
 } from "./estimateRowActions";
-import { EstimateCharts } from "./quotes/QuoteCharts";
+import QuotesDashboard from "./quotes/QuotesDashboard";
 import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -215,7 +215,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows the list and the Open chart count, on desktop and phone: the open pipeline plus archived wins (won = won forever).
+// The rows the lists and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -244,11 +244,12 @@ const CALL_LIST_MATCHERS = {
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
   pick_reason: (e) => isPickReasonEstimate(e),
 };
+// The lists a link may open: the approval and unsent-draft bells, and the rows of Open on the Dashboard tab.
+const LINKED_LISTS = ["awaiting_approval", "drafts", "call_today", "follow_up_overdue", "going_cold"];
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
-  if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
-  if (searchParams.get("filter") === "drafts") return "drafts";
-  return null;
+  const list = searchParams.get("filter");
+  return LINKED_LISTS.includes(list) ? list : null;
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -921,10 +922,11 @@ function fmtDateTime(value) {
   }
 }
 
-// The page's one tab row. Lead sources, lost reasons and follow-up counts are on the dashboard.
+// The page's one tab row. The charts are on their own tab (owner 2026-12-25).
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
   { key: "estimates", label: "Estimates" },
+  { key: "dashboard", label: "Dashboard" },
 ];
 function PipelineCommandHeader({
   activeTab,
@@ -2191,12 +2193,7 @@ function EstimatePipelineViewV2({
     targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
   // Kept on screen while a list loads, so the row someone just tapped never disappears.
-  const controls = (
-    <>
-      <EstimateSearchBar preview={tableControlsEnabled} {...{ search, setSearch, sort, setSort }} setPage={paging.setPage} />
-      <EstimateCharts hidden={Boolean(search.trim())} {...{ loading, estimates, error }} truncated={estimatesTruncated} onList={(list) => { setFilter(list); paging.setPage(1); }} />
-    </>
-  );
+  const controls = <EstimateSearchBar preview={tableControlsEnabled} {...{ search, setSearch, sort, setSort }} setPage={paging.setPage} />;
   if (loading) {
     return (
       <div>
@@ -2919,6 +2916,9 @@ const TABS = [
   },
   {
     key: "estimates",
+  },
+  {
+    key: "dashboard",
   },
   {
     key: "new",
@@ -3817,7 +3817,6 @@ function EstimatesMobileListView({
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
-      <EstimateCharts hidden={Boolean(search.trim())} {...{ loading: blank, estimates, error }} truncated={estimatesTruncated} onList={(list) => { setFilter(list); paging.setPage(1); }} />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}
@@ -4185,18 +4184,8 @@ function EstimatesWorkspace() {
   // replaces the old mobile-only clearPrefill() the create/back handlers ran.
   useEffect(() => {
     if (activeTab === "new" || !hasPrefill) return;
-    setPrefill({
-      leadId: "",
-      customerId: "",
-      address: "",
-      customerName: "",
-      customerPhone: "",
-      customerEmail: "",
-      serviceInterest: "",
-      editEstimateId: "",
-      moveId: "",
-    });
-  }, [activeTab, hasPrefill]);
+    setPrefill(readLeadPrefill(new URLSearchParams()));
+  }, [activeTab, hasPrefill, readLeadPrefill]);
   const selectTab = useCallback((key) => {
     setNewLeadRequest(0);
     setActiveTab(key);
@@ -4207,6 +4196,7 @@ function EstimatesWorkspace() {
     else next.set("tab", key);
     setSearchParams(next, { replace: false });
   }, [searchParams, setSearchParams]);
+  const openList = (list) => setSearchParams(list === "new" ? { leadStatus: "new" } : { tab: "estimates", filter: list });
   return (
     <UiSurface
       density={activeTab === "new" ? "legacy" : "comfortable"}
@@ -4237,6 +4227,7 @@ function EstimatesWorkspace() {
             tableControlsEnabled={tableControlsEnabled}
           />
         ))}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

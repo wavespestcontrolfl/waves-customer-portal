@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { duration, quoteSlides, slideMatches } from "./quote-slides";
+
+vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
+import { adminFetch } from "../../../utils/admin-fetch";
+let saved;
+vi.mock("../../../lib/portalVersion", () => ({ subscribeApiWrites: (listen) => { saved = listen; return () => {}; }, writesInFlight: () => 0 }));
+import QuotesDashboard from "./QuotesDashboard";
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const bucket = (start, end, won, lost, minutes) => ({ start, end, won: { count: won, value: won * 640 }, lost: { count: lost, value: lost * 500 }, speed: { minutes, leads: 9 } });
+const FEED = {
+  period: "6m", unit: "month", unfinished: true, buckets: [bucket("2026-11-01", "2026-11-30", 24, 10, 48), bucket("2026-12-01", "2026-12-25", 16, 8, 22)],
+  steps: { asked: 80, contacted: 75, sent: 70, opened: 60, won: 40 },
+  lostReasons: [{ reason: "price", count: 9 }, { reason: "no_response", count: 6 }, { reason: "none", count: 3 }],
+  services: [{ key: "pest", label: "Pest Control", won: 34, total: 50, winRatePct: 68 }, { key: "wdo", label: "WDO", won: 3, total: 3, winRatePct: 100 }],
+};
+const sent = (fields) => ({ id: fields.id, status: "sent", sentAt: "2026-12-20T15:00:00Z", monthlyTotal: 60, ...fields });
+const OPEN = { estimates: [sent({ id: "a" }), sent({ id: "b", monthlyTotal: 40 }), sent({ id: "c", archivedAt: "2026-12-21T15:00:00Z" })], truncated: false, newLeads: 3 };
+const slidesOf = (feed = {}, open = OPEN, onList = () => {}) => Object.fromEntries(quoteSlides({ value: { ...FEED, ...feed } }, { value: open }, onList).map((slide) => [slide.name, slide]));
+
+describe("quoteSlides", () => {
+  it("opens each card with what it shows, with no gray line and no note", () => {
+    const slides = slidesOf();
+    expect(Object.values(slides).map((s) => s.say)).toEqual([
+      "40 won, 18 lost", "$25,600 won", "Half the people who ask say yes", "First contact is down to 22 min", "2 open now, $100 a month", "Price loses the most", "Pest Control wins 68%",
+    ]);
+    for (const slide of Object.values(slides)) expect([slide.sub, slide.note || undefined]).toEqual([undefined, undefined]);
+  });
+
+  it("says won and lost for a tapped month, never accepted", () => {
+    const { "Won and lost": counts, Value } = slidesOf();
+    expect(counts.line.map((p) => [p.name, p.value])).toEqual([["Nov", "24 won, 10 lost"], ["Dec so far", "16 won, 8 lost"]]);
+    expect(Value.line[1].value).toBe("$10,240 won, $4,000 lost");
+  });
+
+  it("names a week by its days", () => {
+    const buckets = [bucket("2026-11-26", "2026-12-04", 2, 1, 30), bucket("2026-12-05", "2026-12-11", 2, 1, 30), bucket("2026-12-12", "2026-12-12", 1, 0, null)];
+    const { "Won and lost": counts, Speed } = slidesOf({ unit: "week", unfinished: false, buckets });
+    expect(counts.line.map((p) => p.name)).toEqual(["Nov 26 to Dec 4", "Dec 5 to 11", "Dec 12"]);
+    expect(Speed.say).toBe("First contact takes 30 min");
+    expect(Speed.line).toHaveLength(2); // no first contact is no point, not an instant answer
+  });
+
+  it("counts steps and reasons with their share, and names no winner from a few estimates", () => {
+    const slides = slidesOf();
+    expect(slides.Steps.rows.map((r) => r.value)).toEqual(["80", "75 (94%)", "70 (88%)", "60 (75%)", "40 (50%)"]);
+    expect(slides["Lost reasons"].rows.map((r) => [r.label, r.value])).toEqual([["Price", "9 (50%)"], ["No response", "6 (33%)"], ["No reason given", "3 (17%)"]]);
+    expect(slides.Services.rows.map((r) => r.value)).toEqual(["68% of 50", "100% of 3"]);
+    expect(slidesOf({ services: FEED.services.slice(1) }).Services.say).toBe("Too few to name a winner");
+    expect(slidesOf({ steps: { ...FEED.steps, won: 20 } }).Steps.say).toBe("25% of people who ask say yes");
+  });
+
+  it("says when a period has nothing, never a zero chart", () => {
+    const slides = slidesOf({ buckets: [bucket("2026-12-01", "2026-12-01", 0, 0, null)], steps: { asked: 0 }, lostReasons: [], services: [] });
+    expect(["Won and lost", "Value", "Steps", "Speed", "Lost reasons", "Services"].map((name) => slides[name].say)).toEqual([
+      "None won or lost yet", "No dollars won yet", "Nobody asked yet", "No first contact yet", "Nobody lost", "None won or lost yet",
+    ]);
+    expect(slides["Won and lost"].line).toBeUndefined();
+  });
+
+  it("words a length of time at each size", () => {
+    expect([0, 59, 60, 90, 1440, 4000].map(duration)).toEqual(["0 min", "59 min", "1 hour", "1.5 hours", "1 day", "2.8 days"]);
+  });
+
+  it("finds a card by its name, what it says and its rows", () => {
+    const find = (typed) => Object.values(slidesOf()).filter((s) => slideMatches(s, typed)).map((s) => s.name);
+    expect(find("speed")).toEqual(["Speed"]);
+    expect(find("  First CONTACT ")).toEqual(["Speed"]);
+    expect(find("price")).toEqual(["Lost reasons"]);
+    expect(find("going cold")).toEqual(["Open"]);
+    expect(find("")).toHaveLength(7);
+    expect(find("xyz")).toEqual([]);
+  });
+});
+
+const Address = () => <output>{useLocation().search}</output>;
+const show = (props = {}, at = "/admin/pipeline?tab=dashboard") => render(
+  <MemoryRouter initialEntries={[at]}><QuotesDashboard readEstimates={async () => ({ rows: OPEN.estimates, truncated: false })} onList={() => {}} {...props} /><Address /></MemoryRouter>,
+);
+const answer = (charts = FEED) => adminFetch.mockImplementation(async (path) => {
+  if (path.startsWith("/admin/leads?")) return { leads: [], total: 3 };
+  if (charts instanceof Error) throw charts;
+  return charts;
+});
+
+describe("QuotesDashboard", () => {
+  it("shows seven cards for six months, and reads and keeps another time", async () => {
+    answer();
+    const { container } = show();
+    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    expect(await screen.findByText("2 open now, $100 a month")).toBeInTheDocument();
+    expect(container.querySelectorAll(".waves-slides > [role=group]")).toHaveLength(7);
+    expect(screen.queryByText(/Dots:/)).toBeNull();
+    const time = screen.getByRole("combobox", { name: "Time" });
+    expect(time).toHaveValue("6m");
+    fireEvent.change(time, { target: { value: "30d" } });
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/leads/analytics/quotes?period=30d"));
+    expect(container.querySelector("output").textContent).toBe("?tab=dashboard&period=30d");
+    expect(adminFetch.mock.calls.filter(([path]) => path.startsWith("/admin/leads?"))).toHaveLength(1); // Open is now, whatever the time
+  });
+
+  it("opens on the time in the address, and on six months when it is not one", async () => {
+    answer();
+    show({}, "/admin/pipeline?tab=dashboard&period=last_year");
+    expect(screen.getByRole("combobox", { name: "Time" })).toHaveValue("last_year");
+    cleanup();
+    show({}, "/admin/pipeline?tab=dashboard&period=never");
+    expect(screen.getByRole("combobox", { name: "Time" })).toHaveValue("6m");
+    await screen.findByText("40 won, 18 lost");
+  });
+
+  it("narrows to what is typed, and says when nothing matches", async () => {
+    answer();
+    show();
+    await screen.findByText("40 won, 18 lost");
+    const box = screen.getByRole("searchbox", { name: "Search charts" });
+    fireEvent.change(box, { target: { value: "speed" } });
+    expect(screen.getByText("First contact is down to 22 min")).toBeInTheDocument();
+    expect(screen.queryByText("40 won, 18 lost")).toBeNull();
+    fireEvent.change(box, { target: { value: "xyz" } });
+    expect(screen.getByText("No charts match.")).toBeInTheDocument();
+  });
+
+  it("says a tapped month in words, and opens the list a row counts", async () => {
+    answer();
+    const onList = vi.fn();
+    show({ onList });
+    fireEvent.click(await screen.findByRole("button", { name: "Nov: 24 won, 10 lost" }));
+    expect(screen.getByText("Nov: 24 won, 10 lost")).toBeInTheDocument();
+    for (const [words, list] of [["New, not contacted", "new"], ["Call today", "call_today"], ["Follow-up overdue", "follow_up_overdue"], ["Going cold", "going_cold"]]) {
+      fireEvent.click((await screen.findByText(words)).closest("button"));
+      expect(onList).toHaveBeenLastCalledWith(list);
+    }
+  });
+
+  it("says charts could not load, keeps the ones that did, and tries again", async () => {
+    answer(new Error("down"));
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some charts could not be loaded.");
+    expect(await screen.findByText("2 open now, $100 a month")).toBeInTheDocument();
+    answer();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads both again after a save, and keeps the charts when that read fails", async () => {
+    answer();
+    const readEstimates = vi.fn(async () => ({ rows: OPEN.estimates, truncated: false }));
+    show({ readEstimates });
+    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    answer({ ...FEED, buckets: [bucket("2026-12-01", "2026-12-25", 41, 18, 22)] });
+    act(saved);
+    expect(await screen.findByText("41 won, 18 lost")).toBeInTheDocument();
+    expect(readEstimates).toHaveBeenCalledTimes(2);
+    answer(new Error("down"));
+    act(saved);
+    await waitFor(() => expect(readEstimates).toHaveBeenCalledTimes(3));
+    expect(screen.getByText("41 won, 18 lost")).toBeInTheDocument();
+    expect(screen.queryByText("Some charts could not be loaded.")).toBeNull();
+  });
+});
