@@ -60,6 +60,8 @@ function OneAmount({ row, justAdded, ...rest }) {
 function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   const id = useId();
   const pick = (patch) => {
+    const mates = rows.filter((item) => item.sharedTank && item.sharedTank === row.sharedTank);
+    if (mates.length > 1) return onScale(Object.fromEntries(mates.map((item) => [item.productId, { ...gallonsPatch(item, eachGallon(item, 'spot_treatment'), patch), ...ON }])));
     const tank = pestTankOf(rows, row);
     if (!tank) return onChange(gallonsPatch(row, each, patch));
     const patches = pestGallonsPatches(rows, tank, patch);
@@ -69,7 +71,7 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   return (
     <>
       <p className="tech-visit-muted">{rateText(row, each)}</p>
-      {!sharesGallons(rows, row) && <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />}
+      {!sharesGallons(rows, row) && !(row.sharedTank && rows.find((item) => item.sharedTank) !== row) && <GallonsPicker quiet row={row} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}
     </>
   );
@@ -77,6 +79,7 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
 
 function lineDetail(rows, row, shown) {
   if (!shown) return 'Not used';
+  if (row.sharedTank && !hasAmount(row) && rows.find((item) => item.sharedTank) !== row) return 'Same tank';
   return !hasAmount(row) && sharesGallons(rows, row) ? 'With Crosscheck' : pestAmountText(row);
 }
 
@@ -97,6 +100,7 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
       {/* An area add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own. */}
       {measured && (
         <div className="tech-product-line-editor">
+          {!each && row.rateNote && <p className="tech-visit-muted">{row.rateNote}</p>}
           {each ? <SprayLine row={row} rows={rows} each={each} editing={editing} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
           {!each && needsLabel(row, method) && <p className="tech-visit-warning">Check the label for the amount.</p>}
           {warning && <p className="tech-visit-warning" role="status">{warning}</p>}
@@ -112,7 +116,7 @@ export default function PestProductLines({ rows, dosageCtx, editingId, methodOf,
   const over = dosageCtx.blankStart ? null : crosscheckWarning(rows, visitFeet(dosageCtx));
   return (
     <>
-      {showsHomeFeet(dosageCtx) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
+      {showsHomeFeet(dosageCtx) && rows.some((row) => pestTankOf(rows, row)) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
         {rows.map((row) => (
           <PestProductLine
