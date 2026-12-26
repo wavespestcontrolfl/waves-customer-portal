@@ -39,12 +39,12 @@ const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep 
   this also`.split(/\s+/));
 // What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
 const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today".split(' '));
-// All that may be said about the price once the total is given: agreeing, asking whether it works, saying it again, booking it.
+// What may be said once the total is given: agreeing, asking whether it works, saying it again, booking it, goodbyes.
 const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
-  bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate`.split(/\s+/));
-const YES_RE = /\b(?:okay|ok|alright|yes|yeah|yep|sure|perfect|great|fine|good|works?|absolutely|definitely|awesome|let's)\b/i;
+  bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate
+  to day you'll we'll will they got text calling waves pest control one two three four five six seven eight nine ten eleven twelve noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: small words from here, and names, which are written with a capital.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
 const answersVisitQuestion = (text) => (text.match(/[a-z][a-z'-]*/gi) || []).every((word) => /^[A-Z]/.test(word) || ANSWER_WORDS.has(word));
@@ -94,18 +94,16 @@ const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUE
 const saysItAgain = (text, amounts) => madeOf(PLAIN_WORDS, text, amounts)
   && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && amountsIn(text).every((amount) => amount === amounts[1])));
 
-// Does this sentence, said after the total was given, leave the fee in it? Said about the price: only agreeing, or staff saying
-// again that it holds the fee, and no other price. Otherwise the customer may ask what time or answer what staff just asked for
-// the visit, and staff may ask for that, or talk of anything once the customer has agreed. Anything more may be about not paying
-// the fee, however it is put.
+// Does this sentence, said after the total was given, leave the fee in it? Everything said from there on is on a closed list, by
+// staff and customer alike: agreeing, the arrival time and goodbyes in everyday words, staff saying again that the total holds the
+// fee, staff asking for an address, name or number and the customer's answer, and the customer asking what time. Anything more
+// may be about not paying the fee, however it is put.
 function leavesItIn({ text, staff }, before, amounts) {
-  if (!asks(text) || staff) {
-    const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
-    if (agrees || (staff && saysItAgain(text, amounts))) return true;
-  }
+  const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
+  if (staff) return agrees || saysItAgain(text, amounts) || isVisitQuestion(text);
+  if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text);
   const last = before[before.length - 1];
-  if (!staff) return !talksPrice(text) && (asks(text) ? TIME_QUESTION_RE.test(text) : last.staff && isVisitQuestion(last.text) && answersVisitQuestion(text));
-  return !mayMeanPrice(text) && (isVisitQuestion(text) || before.some((one) => !one.staff && !asks(one.text) && YES_RE.test(one.text)));
+  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && answersVisitQuestion(text));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
