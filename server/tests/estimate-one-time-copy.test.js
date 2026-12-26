@@ -80,8 +80,8 @@ describe('oneTimeCopyKeyFor', () => {
     expect(oneTimeCopyKeyFor({ service: 'pre_slab_termiticide', label: 'Pre-Slab Termite Treatment' })).toBeNull();
     expect(oneTimeCopyKeyFor({ service: 'bora_care', label: 'Bora-Care Wood Treatment' })).toBe('bora_care');
     expect(oneTimeCopyKeyFor({ service: 'plugging', label: 'Lawn Plugging Service' })).toBe('plugging');
-    expect(oneTimeCopyKeyFor({ service: 'dethatching', label: 'Lawn Dethatching' })).toBe('dethatching');
-    expect(oneTimeCopyKeyFor({ service: 'top_dressing', label: 'Lawn Top Dressing' })).toBe('top_dressing');
+    expect(oneTimeCopyKeyFor({ service: 'dethatching', label: 'Lawn Dethatching' })).toBeNull();
+    expect(oneTimeCopyKeyFor({ service: 'top_dressing', label: 'Lawn Top Dressing' })).toBeNull();
     expect(oneTimeCopyKeyFor({ service: 'palm_injection', label: 'Palm Injection' })).toBe('palm_injection');
     expect(oneTimeCopyKeyFor({ service: 'tree_shrub', label: 'One-Time Tree & Shrub Visit' })).toBe('tree_shrub_one_time');
   });
@@ -217,14 +217,10 @@ describe('resolveOneTimeServiceCopy', () => {
     expect(oneTimeOnlyIntelligenceCopy([legacy]).hero.sub).toMatch(/measured treatment area/);
   });
 
-  test('standalone-safe wording: sanitation, dethatching, and top dressing promise no companion service or season the engine cannot enforce', () => {
+  test('standalone-safe wording: sanitation promises no companion service or season the engine cannot enforce', () => {
     const san = ONE_TIME_SERVICE_COPY.rodent_sanitation;
     expect(`${san.outcome} ${san.hero.sub}`).not.toMatch(/coordinated|timed with|exclusion/i);
     expect(san.includes.join(' ')).not.toMatch(/coordinated with exclusion/i);
-    const de = ONE_TIME_SERVICE_COPY.dethatching;
-    expect(`${de.outcome} ${de.includes.join(' ')} ${de.hero.sub}`).not.toMatch(/right time of year|timed so/i);
-    const td = ONE_TIME_SERVICE_COPY.top_dressing;
-    expect(`${td.outcome} ${td.includes.join(' ')} ${td.hero.sub}`).not.toMatch(/coordinated with/i);
   });
 
   test('one-time pest: a unit-band (interior-only) row swaps the exterior-perimeter bullet for the interior-unit bullet', () => {
@@ -260,13 +256,6 @@ describe('resolveOneTimeServiceCopy', () => {
     expect(resolveOneTimeServiceCopy({ ...purchased, warrantyTier: 'none' }).includes).not.toContain('Annual inspection during the warranty period');
     expect(resolveOneTimeServiceCopy({ service: 'one_time_pest', label: 'Annual inspection during the warranty period', warrantyTier: 'one_year_retreat', warrantyAdder: 100 }, { noGuaranteeClaims: true }).includes).not.toContain('Annual inspection during the warranty period');
     expect(resolveOneTimeServiceCopy({ service: 'trenching', label: 'Termite Trenching' }).includes).not.toContain('Annual inspection during the warranty period');
-  });
-
-  test('dethatching: debris hauling is a bullet only when the row includes it', () => {
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching', debrisRemovalIncluded: true }).includes).toContain('Removal and disposal of thatch debris');
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching', debrisRemovalIncluded: false }).includes).not.toContain('Removal and disposal of thatch debris');
-    expect(resolveOneTimeServiceCopy({ service: 'dethatching', label: 'Lawn Dethatching' }).includes).not.toContain('Removal and disposal of thatch debris');
-    expect(ONE_TIME_SERVICE_COPY.dethatching.hero.sub).not.toMatch(/debris/);
   });
 
   test('rodent inspection: the fee-credit bullet carries the row\'s configured window, or is absent', () => {
@@ -441,7 +430,7 @@ describe('oneTimeOnlyIntelligenceCopy', () => {
     expect(ai.hero.eyebrow).toBe('Your German roach cleanout');
     expect(ai.hero.h1).toBe('Hello {first}, your German roach cleanout quote is ready!');
     expect(ai.hero.sub).toMatch(/^Two targeted visits/);
-    expect(ai.aiTitle).toBe('Waves AI sized this cleanout to your infestation');
+    expect(ai.aiTitle).toBe('Waves AI built this cleanout for German roaches');
     expect(ai.askChips[0]).toBe('How do you get rid of German roaches?');
     expect(ai.askChips).toContain('What precautions should I follow for pets and children?');
   });
@@ -475,7 +464,7 @@ describe('React /data contract', () => {
     );
     expect(contract.oneTimeBreakdown.items[0].copy.key).toBe('german_roach');
     expect(contract.oneTimeBreakdown.items[0].copy.outcome).toMatch(/Two targeted visits/);
-    expect(contract.oneTimeServiceCopy.aiTitle).toBe('Waves AI sized this cleanout to your infestation');
+    expect(contract.oneTimeServiceCopy.aiTitle).toBe('Waves AI built this cleanout for German roaches');
     expect(contract.askChips[0]).toBe('How do you get rid of German roaches?');
     expect(contract.askChips.length).toBeLessThanOrEqual(6);
   });
@@ -577,8 +566,8 @@ describe('Waves AI intelligence payload', () => {
       { result: { recurring: { services: [] }, oneTime: { items: [{ ...roach2, price: 350, name: roach2.label }] } } },
       { recurringServices: [] },
     );
-    expect(solo.title).toBe('Waves AI sized this cleanout to your infestation');
-    expect(solo.body).toMatch(/visit count fits the job/);
+    expect(solo.title).toBe('Waves AI built this cleanout for German roaches');
+    expect(solo.body).toMatch(/One price covers every visit listed here/);
 
     const plan = buildWaveGuardIntelligencePayload(
       { address: '1 Main St, Bradenton, FL 34203' },
@@ -1101,10 +1090,10 @@ describe('server-rendered page', () => {
     // Hero names the service, with the first name and the visit count filled.
     expect(html).toContain('<div class="eyebrow">Your German roach cleanout</div>');
     expect(html).toContain('<h1>Hello Test, your German roach cleanout quote is ready!</h1>');
-    expect(html).toContain('<p class="hero-sub">Two targeted visits, priced from your home');
+    expect(html).toContain('<p class="hero-sub">Two targeted visits at one price');
     expect(html).toContain('100% guaranteed with the Waves Guarantee');
     expect(html).toContain('Pay on service day. No recurring schedule, no contract.');
-    expect(html).toContain('Waves AI sized this cleanout to your infestation');
+    expect(html).toContain('Waves AI built this cleanout for German roaches');
     expect(html).toContain('data-estimate-ask-prompt="How do you get rid of German roaches?"');
     expect(html).toContain('data-estimate-ask-prompt="What should I do before the first visit?"');
   });
@@ -1130,7 +1119,7 @@ describe('server-rendered page', () => {
     expect(html).not.toContain('class="hero-sub"');
     expect(html).toContain('Gel bait placed where German roaches actually live');
     expect(html).toContain('Nest treatment — physical nest removal is available as an add-on');
-    expect(html).not.toContain('Waves AI sized this cleanout to your infestation');
+    expect(html).not.toContain('Waves AI built this cleanout for German roaches');
   });
 
   test('an engine-backed estimate (no result.oneTime rows) keeps its sold-scope flags on the SSR page', () => {

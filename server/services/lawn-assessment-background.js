@@ -164,6 +164,7 @@ function withoutBackground(summary, background) {
 }
 
 module.exports = {
+  isSodHome,
   isStaffSource,
   staffBackground, resolveAssessmentSod, backgroundPrompt, withoutBackground, repeatsNote,
 };

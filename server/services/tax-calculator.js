@@ -253,7 +253,7 @@ const TaxCalculator = {
   /**
    * A lawn or landscape treatment: the name names a lawn, turf, sod, trees,
    * shrubs, palms, weeds, fertilizer, pre-emergent or fire ants, or
-   * dethatching, topdressing, plugging or aeration. A combined visit ("A + B")
+   * dethatching, plugging or aeration. A combined visit ("A + B")
    * qualifies only when every part does, and a part that also names building
    * pest work or mosquitoes is left to the normal rules, so a combined visit
    * keeps its tax. "Lawn pest" (turf insects, as in Lawn Pest Knockdown) and

@@ -129,7 +129,7 @@ function VehicleMethod({ vehicle, onSaved }) {
     <Card className="space-y-3 p-4 text-14 text-[var(--text-secondary)]">
       {dialog}
       <Field label="Intended vehicle method (for reference: the P&L reports actual costs)">
-        <Select value={vehicle.method || ""} disabled={saving} onChange={(e) => save(e.target.value)}>
+        <Select data-swipe-free value={vehicle.method || ""} disabled={saving} onChange={(e) => save(e.target.value)}>
           {METHODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
       </Field>
@@ -182,7 +182,7 @@ export function TaxReport({ query, period, controls, note }) {
   const { pnl, error, loading, load } = useTaxPnl(query);
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
+      <div data-swipe-free className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
         {controls}
         <DownloadPnl query={query} period={period} />
       </div>

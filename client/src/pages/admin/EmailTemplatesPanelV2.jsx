@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { swipeHold } from "../../components/admin/PageSwipe";
 import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -350,7 +351,7 @@ function SuppressionsPanel({
   onRelease,
 }) {
   return (
-    <div className="space-y-4">
+    <div {...swipeHold(form.email || form.reason)} className="space-y-4">
       <Card>
         <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
@@ -616,7 +617,7 @@ function DeliverabilityPanel({ data, loading }) {
 
 function CreateTemplateCard({ value, busy, onChange, onCreate, onCancel }) {
   return (
-    <Card>
+    <Card {...swipeHold(true)}>
       <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
         <CardTitle>New email template</CardTitle>
         <div className="flex gap-2 flex-wrap">
@@ -1751,7 +1752,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
 
   // The page header, drawn here as on the Email tab, so it stays in place while the templates load.
   const header = (
-    <AdminCommandHeader {...navigation}
+    <AdminCommandHeader swipe {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
       action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />

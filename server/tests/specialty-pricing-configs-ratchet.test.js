@@ -2,7 +2,7 @@
 
 const { syncConstantsFromDB } = require('../services/pricing-engine/db-bridge');
 const constants = require('../services/pricing-engine/constants');
-const { priceFoamDrill, pricePlugging, priceTopDressing, priceDethatching } = require('../services/pricing-engine/service-pricing');
+const { priceFoamDrill, pricePlugging } = require('../services/pricing-engine/service-pricing');
 
 function makeDb(pricingRows, catalogRows = []) {
   const fn = (table) => {
@@ -38,7 +38,7 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
     await syncConstantsFromDB(makeDb([{ config_key: 'onetime_boracare', data: { gal_cost: 91.98 } }]));
   });
 
-  test('syncs onetime_foam, onetime_plugging, onetime_topdress, and onetime_dethatch and resets when removed', async () => {
+  test('syncs onetime_foam and onetime_plugging and resets when removed', async () => {
     await syncConstantsFromDB(makeDb([
       {
         config_key: 'onetime_foam',
@@ -48,38 +48,23 @@ describe('Specialty one-time pricing_config sync & Bora-Care/Foam ratchet', () =
         config_key: 'onetime_plugging',
         data: { cost_per_plug: 2.0, plugs_per_tray: 50, labor_per_plugs: 120, margin_divisor: 0.5, floor: 300 },
       },
-      {
-        config_key: 'onetime_topdress',
-        data: { eighth_sand_rate: 5.0, eighth_delivery_rate: 3.0, quarter_sand_rate: 5.5, quarter_floor: 500 },
-      },
-      {
-        config_key: 'onetime_dethatch',
-        data: { floor: 175, margin_divisor: 0.42, material_per_1k: 2.5, equip_cost: 35 },
-      },
     ]));
 
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(45);
     expect(constants.SPECIALTY.foamDrill.bitsCost).toBe(10);
     expect(constants.SPECIALTY.foamDrillRecurring.cadenceMultipliers.quarterly).toBe(0.88);
     expect(constants.SPECIALTY.plugging.costPerPlug).toBe(2.0);
-    expect(constants.SPECIALTY.topDressing.eighth.sandRate).toBe(5.0);
-    expect(constants.SPECIALTY.topDressing.quarter.floor).toBe(500);
-    expect(constants.SPECIALTY.dethatching.equipCost).toBe(35);
 
     expect(priceFoamDrill(5).price).toBeGreaterThan(0);
     // Exact plugging assertions: minimum-priced job hits configured $300 floor,
     // larger job uses configured costPerPlug ($2.00) and marginDivisor (0.50).
     expect(pricePlugging(50, 12).price).toBe(300);
     expect(pricePlugging(500, 12).price).toBe(Math.round((500 * 2.0 + (500 / 120) * constants.GLOBAL.LABOR_RATE) / 0.5));
-    expect(priceTopDressing(3000, 'eighth', true).price).toBeGreaterThan(0);
-    expect(priceDethatching(3000, { grassType: 'bermuda' }).price).toBeGreaterThan(0);
 
     // Removing overrides restores defaults
     await syncConstantsFromDB(makeDb([{ config_key: 'onetime_boracare', data: { gal_cost: 91.98 } }]));
     expect(constants.SPECIALTY.foamDrill.canCost).toBe(39.08);
     expect(constants.SPECIALTY.plugging.costPerPlug).toBeCloseTo(109.76 / 64, 4);
-    expect(constants.SPECIALTY.topDressing.eighth.sandRate).toBe(4.09);
-    expect(constants.SPECIALTY.dethatching.equipCost).toBe(27.91);
   });
 
   test('upward-only catalog ratchet raises Bora-Care and Termidor Foam costs on vendor spikes and ignores lower or out-of-band prices', async () => {

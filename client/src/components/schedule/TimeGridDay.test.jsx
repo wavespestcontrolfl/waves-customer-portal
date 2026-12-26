@@ -242,7 +242,7 @@ describe('TimeGridDay drag-drop confirm: a tapped time', () => {
     expect(modal.props.pickTimes).toBe(true);
   };
   const confirm = (target) => act(async () => {
-    await modal.props.onConfirm({ notificationType: 'none', scope: 'this_only', target });
+    await modal.props.onConfirm({ notificationType: 'none', lockFields: { customerAskedTime: true }, scope: 'this_only', target });
   });
 
   it('moves the visit to the tapped day and hour, on the dropped technician', async () => {
@@ -250,7 +250,7 @@ describe('TimeGridDay drag-drop confirm: a tapped time', () => {
     await confirm({ date: '2026-07-17', window: '13:00-14:00' });
     expect(writes).toHaveLength(1);
     expect(writes[0].url).toContain('/admin/dispatch/svc-1/reschedule');
-    expect(writes[0].body).toMatchObject({ newDate: '2026-07-17', newWindow: '13:00-14:00', technicianId: 'tech-2' });
+    expect(writes[0].body).toMatchObject({ newDate: '2026-07-17', newWindow: '13:00-14:00', technicianId: 'tech-2', customerAskedTime: true });
   });
 
   it("a tapped time at the visit's own hour only changes the technician", async () => {

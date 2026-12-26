@@ -90,7 +90,7 @@ import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
-import PhotoAssessmentSection from '../components/estimate/PhotoAssessmentSection';
+import PhotoAssessmentSection, { PRICE_SECTION_ID } from '../components/estimate/PhotoAssessmentSection';
 import CustomerNoteCard from '../components/estimate/CustomerNoteCard';
 import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
@@ -272,7 +272,6 @@ const TERMINAL_HERO = {
 };
 
 const BOOKING_SECTION_ID = 'estimate-booking-section';
-const PRICE_SECTION_ID = 'estimate-price-section';
 const PAYMENT_SECTION_ID = 'estimate-payment-section';
 const REVIEW_SECTION_ID = 'estimate-review-section';
 const SLOT_ISSUE_SECTION_ID = 'estimate-slot-issue';
@@ -1238,6 +1237,18 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
 
+// Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
+function upFrontInvoiceRows(pricing) {
+  return [
+    [pricing?.rodentBaitSetupFee, 'Bait Station Setup'],
+    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
+    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
+    [pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    [pricing?.palmLabTestFee, 'UF Lethal Bronzing Lab Test'],
+  ].filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));
+}
+
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
@@ -1276,8 +1287,7 @@ function isNonBillableBreakdownRow(item = {}) {
 }
 
 // One-time lawn work: the one_time_lawn engine row plus the lawn specialty
-// rows whose keys carry no 'lawn' substring (top-dressing / dethatching /
-// plugging) — mirrors serviceCategoryForOneTimeItem's lawn heuristics,
+// rows whose keys carry no 'lawn' substring (plugging) — mirrors serviceCategoryForOneTimeItem's lawn heuristics,
 // INCLUDING its rodent-before-lawn ordering: rodent entry-point plugging
 // (service 'rodent_plugging') is exclusion work, not turf care (codex P2).
 function isLawnOneTimeBreakdownItem(item = {}) {
@@ -1796,11 +1806,11 @@ export function oneTimeRowIdentityKey(item = {}) {
 }
 
 // One-time lawn specialty rows (engine keys from estimate-one-time-copy.json:
-// one_time_lawn, plugging, dethatching, top_dressing) carry the lawn prep &
+// one_time_lawn, plugging) carry the lawn prep &
 // service guide too. The server's service-details routes accept 'lawn_care'
 // for an estimate carrying any of these rows (estimate-public.js
 // ONE_TIME_LAWN_GUIDE_SERVICES) — keep the two lists in step.
-const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing']);
+const ONE_TIME_LAWN_GUIDE_SERVICES = new Set(['one_time_lawn', 'plugging']);
 export function oneTimeLawnGuideOffered(breakdown) {
   return (Array.isArray(breakdown?.items) ? breakdown.items : [])
     .some((item) => item && ONE_TIME_LAWN_GUIDE_SERVICES.has(item.service));
@@ -4944,7 +4954,7 @@ const SERVICE_DETAILS_GUIDE_META = {
       'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
     ],
     mechanicalOnlyBullets: [
-      'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
+      'Covers the mechanical turf work listed on your quote only (such as plugging) — no ongoing chemical program.',
       'Clear toys, furniture, and pet waste before arrival, and flag shallow sprinkler heads, valve boxes, or invisible pet fences.',
       'Follow the watering and mowing instructions on your visit report so fresh turf work settles cleanly.',
     ],
@@ -9598,20 +9608,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const rodentSetupInvoiceRows = [
-    ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
-      ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
-      : []),
-    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
-    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
-    ...(Number(pricing?.mistingInstallFee?.amount) > 0
-      ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
-      : []),
-    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
-    ...(Number(pricing?.palmLabTestFee?.amount) > 0
-      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
-      : []),
-  ];
+  const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only

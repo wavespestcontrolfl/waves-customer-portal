@@ -47,13 +47,11 @@ describe("protocol mix amounts", () => {
     expect(amounts("pest", 1, "LESCO Crosscheck Plus").flowzone_4_gal).toBe("2.5 fl oz");
     expect(amounts("pest", 1, "Taurus SC").flowzone_4_gal).toBe("1.6 fl oz");
     expect(amounts("pest", 1, "Atticus Antapex WSG").bg_1_gal).toBe("10 g");
-    expect(amounts("cockroach", 1, "Tekko Pro IGR").flowzone_4_gal).toBe("8 fl oz");
-    expect(amounts("flea", 1, "Tekko Pro IGR").flowzone_4_gal).toBe("2.64 fl oz");
-    expect(amounts("mosquito", 1, "Suspend Polyzone").mist_blower_3_gal).toBe("3.3 fl oz");
-    expect(amounts("mosquito", 1, "Suspend Polyzone").flowzone_4_gal).toBe("4.4 fl oz");
-    expect(amounts("mosquito", 1, "Suspend Polyzone").bg_1_gal).toBeUndefined();
-    expect(amounts("mosquito", 1, "Tekko Pro IGR").mist_blower_3_gal).toBe("3 fl oz");
-    expect(amounts("mosquito", 4, "LESCO Crosscheck Plus").mist_blower_3_gal).toBe("0.99 fl oz (29.3 mL)");
+    expect(amounts("cockroach", 1, "Gentrol Complete EC3")).toEqual({ bg_1_gal: "1.3 to 5.2 fl oz" });
+    expect(amounts("cockroach", 1, "Tekko Pro IGR")).toEqual({ bg_1_gal: "2 fl oz" });
+    expect(amounts("mosquito", 1, "Suspend Polyzone")).toEqual({ mist_blower_3_7_gal: "4.07 fl oz" });
+    expect(amounts("mosquito", 1, "Tekko Pro IGR").mist_blower_3_7_gal).toBe("3.7 fl oz");
+    expect(amounts("mosquito", 4, "LESCO Crosscheck Plus")).toEqual({ mist_blower_3_7_gal: "1.22 fl oz" });
     expect(amounts("area_addon", 5, "Roundup QuikPro SC").bg_1_gal).toBe("16 fl oz");
     expect(amounts("area_addon", 5, "Roundup QuikPro SC").flowzone_4_gal).toBe("64 fl oz");
     expect(amounts("flea", 1, "Tekko Pro IGR").bg_1_gal).toBe("0.66 fl oz (19.5 mL)");

@@ -2050,7 +2050,7 @@ describe('caller wiring (source)', () => {
   test('the dispatch explicit series path fences on the FULL pin the resolution read; a retryable provider failure keeps the series text pending; a partial guard map never closes an uncovered id', () => {
     const disp = read('../routes/admin-dispatch.js');
     const seriesBranch = disp.slice(disp.indexOf("if (scope === 'series') {"), disp.indexOf("const effects = await applySeriesMoveEffects({", disp.indexOf("if (scope === 'series') {")));
-    expect(seriesBranch).toContain('{ expectAnchor: rescheduleExpectPredicate(observedAnchor) }');
+    expect(seriesBranch).toContain('seriesFence(req, rescheduleExpectPredicate(observedAnchor))');
     expect(seriesBranch).not.toContain('window_start: observedAnchor.window_start ?? null');
     const fn = disp.indexOf('async function applySeriesMoveEffects(');
     const body = disp.slice(fn, disp.indexOf('async function reconcileSeriesMoveEffects('));

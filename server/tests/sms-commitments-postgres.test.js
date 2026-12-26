@@ -23,7 +23,7 @@ const { randomUUID } = require('node:crypto');
 const { recordMessageOperations, loadMessageContext, runSmsOperationalActions, replaySmsProfile, refreshSmsCommitments, listSmsCommitments, applySmsCommitmentUpdate, closeSmsCommitmentAlerts, settleCommitmentsForDoneAlert } = require('../services/sms-operational-actions');
 const numbers = require('../config/twilio-numbers');
 const { dispatchWithFallback } = require('../services/llm/call');
-const { loadSmsFulfillmentEvidence, admissibleWitness, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY } = require('../services/sms-commitment-fulfillment');
+const { loadSmsFulfillmentEvidence, admissibleWitness, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY } = require('../services/sms-commitment-fulfillment');
 const NotificationService = require('../services/notification-service');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const migration = require('../models/migrations/20260906000001_sms_operational_actions');
@@ -3037,11 +3037,53 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
     });
 
-    test('a promise Waves made to call back is not kept by the customer calling in', async () => {
+    test('a promise Waves texted to call back is kept by the customer calling in and talking to a person (owner 2026-12-26)', async () => {
       const after = await callbackAsk({ basis: 'promise' });
-      await callIn(after);
-      const evidence = await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message, new Date(after.getTime() + 120000));
-      expect(evidence.records.filter((r) => r.type === 'call')).toHaveLength(0);
+      const short = await callIn(after); // 59 seconds
+      const open = await mockPg('call_commitments').first();
+      const evidence = await loadSmsFulfillmentEvidence(mockPg, open, message, new Date(after.getTime() + 120000));
+      expect(admissibleWitness(evidence.records.find((r) => r.id === short.id), open, evidence.records)).toBe(false);
+      const voicemail = { metadata: { ended_at: new Date(after.getTime() + 90000).toISOString(), conference_path: { hold: { voicemail_at: new Date(after.getTime() + 20000).toISOString() } } } };
+      await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80, ...voicemail });
+      await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80, processing_status: 'spam' });
+      expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 0 });
+      const call = await callIn(after, { duration_seconds: 90, recording_duration_seconds: 80 });
+      expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
+      expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'call', record_id: call.id });
+    });
+
+    test('a promise Waves texted to call back is not kept by a call back later marked spam, and is by a settled one', async () => {
+      const after = await callbackAsk({ basis: 'promise' });
+      const leg = { source: 'admin-callback', duration_seconds: 178, metadata: { customer_leg: { status: 'completed', duration_seconds: 163 } } };
+      const back = await outboundCall(after, { ...leg, processing_status: 'spam' });
+      const read = async () => replyFulfillment(await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message,
+        new Date(after.getTime() + 120000)), await mockPg('call_commitments').first());
+      expect(await read()).toBeNull();
+      await mockPg('call_log').where({ id: back.id }).update({ processing_status: 'processed' });
+      expect(await read()).toMatchObject({ verdict: 'fulfilled', record_id: back.id });
+    });
+
+    test('a promise Waves texted to call back is kept by an email a person sent, never by one the lead agent sent itself', async () => {
+      const after = await callbackAsk({ basis: 'promise' });
+      const saved = [process.env.GATE_EMAIL_OPERATIONAL_ACTIONS, process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE];
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'true';
+      process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE = new Date(after.getTime() - 86400000).toISOString();
+      try {
+        await mockPg('customers').where({ id: message.customer_id }).update({ email: 'texted@example.invalid' });
+        const [sent] = await mockPg('emails').insert({ gmail_id: 'g-sent', gmail_thread_id: 't-sent', from_address: 'office@wavespestcontrol.com',
+          to_address: 'texted@example.invalid', cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), subject: 'Your question',
+          body_text: 'Here is the answer you were waiting for.', received_at: after }).returning('id');
+        const [inbox] = await mockPg('emails').insert({ gmail_id: 'g-in', gmail_thread_id: 't-sent', from_address: 'texted@example.invalid',
+          label_ids: JSON.stringify(['INBOX']), draft_gmail_id: 'auto_sent:g-sent', received_at: new Date(after.getTime() - 60000) }).returning('id');
+        const now = new Date(after.getTime() + 120000);
+        const auto = await loadSmsFulfillmentEvidence(mockPg, await mockPg('call_commitments').first(), message, now);
+        expect(auto.records.filter((r) => r.type === 'email_reply')).toHaveLength(0);
+        await mockPg('emails').where({ id: inbox.id }).update({ draft_gmail_id: null });
+        expect(await refreshSmsCommitments({ conn: mockPg, now })).toMatchObject({ fulfilled: 1 });
+        expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ record_type: 'email_reply', record_id: sent.id });
+      } finally {
+        ['GATE_EMAIL_OPERATIONAL_ACTIONS', 'GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE'].forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+      }
     });
 
     test('an email ask for a call back reads no calls in', async () => {

@@ -103,7 +103,7 @@ describe('scoped cancel stops the plan atomically (P0-2)', () => {
     expect(empty).toBeGreaterThan(-1);
     expect(empty).toBeLessThan(cancelSrc.indexOf("ongoingStopped = await trx('scheduled_services')"));
     expect(dispatchSrc.slice(BRANCH_START, BRANCH_END)).not.toContain('allowEmpty');
-    expect(dispatchSrc).toContain('if (err instanceof SeriesCancelError) return res.status(err.status).json(err.body);');
+    expect(dispatchSrc).toContain("if (err instanceof SeriesCancelError) return res.status(err.status).json(techCancel.planRefusal(req, err.body));");
   });
 });
 

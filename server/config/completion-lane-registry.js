@@ -176,9 +176,7 @@ const ONE_TIME_GENERIC_BY_DESIGN = [
   // don't exist in termite_treatment's required target_termite options.
   // Repoint via CUTOVER_IN_FLIGHT_KEYS when the lawn schema gains
   // mechanical actions / the termite form gains the WDO target list.
-  'dethatching',
   'plugging',
-  'top_dressing',
   'bora_care',
   // Area add-on treatments (owner rulings 2026-10-08, migration
   // 20261008200000), generic for the same truthfulness rule: the typed

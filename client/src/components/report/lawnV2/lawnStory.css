@@ -16,7 +16,7 @@
 html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: linear-gradient(180deg, #F8C53E 0%, #F4B014 100%) !important; border: 1.5px solid #C68B00 !important; color: #02263F !important; box-shadow: 0 12px 28px rgba(198, 139, 0, 0.22) !important; }
 .service-report-v1 .lawn-story-layout .lawn-your-part-action :is(h2, [data-gt="eyebrow"], p, a, div) { color: #02263F; }
 .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card,
-html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card { background: rgba(255, 255, 255, 0.88) !important; border: 1px solid rgba(2, 38, 63, 0.16) !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action .lawn-watering-banner-card { background: rgba(255, 255, 255, 0.88) !important; border: 1px solid rgba(2, 38, 63, 0.16) !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 /* Single merged "Lawn care this week" card: stacked visible rows (no tabs so Print keeps all three). */
 .service-report-v1 .lawn-story-layout .lawn-weekly-care-card .lawn-weekly-care-row + .lawn-weekly-care-row { margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(4, 57, 94, 0.14); }
 .service-report-v1 .lawn-story-layout .lawn-weekly-care-card .lawn-weekly-care-row h2 { font-size: 18px !important; }

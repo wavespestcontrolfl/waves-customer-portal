@@ -104,6 +104,47 @@ async function messagesForTechnician(conn, rows) {
   return shown.filter((_row, i) => !pieces[i]);
 }
 
+// A technician's search is answered from the texts they may read, so a hidden one neither matches nor counts. Newest first, a
+// batch at a time, each starting after the last row read (compared in the database, which keeps finer times than a JS date).
+// `pendingIds`: the texts the "needs a reply" list puts ahead of the rest.
+const SEARCH_BATCH = 500;
+const pendingRank = (id) => `CASE WHEN ${id} = ANY (?::uuid[]) THEN 1 ELSE 0 END`;
+async function* readableMatches(matches, pendingIds = []) {
+  const next = matches.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(SEARCH_BATCH);
+  let batch = await next.clone();
+  while (batch.length) {
+    yield await messagesForTechnician(db, batch);
+    if (batch.length < SEARCH_BATCH) return;
+    batch = await next.clone().whereRaw(
+      `(${pendingRank('messages.id')}, messages.created_at, messages.id) < (SELECT ${pendingRank('id')}, created_at, id FROM messages WHERE id = ?)`,
+      [pendingIds, pendingIds, batch.at(-1).id],
+    );
+  }
+}
+
+// The contacts whose texts match a search, for a whereIn: a subquery, or a technician's list.
+async function matchedPeers(req, matches, { peerSql, contactPhoneSql }) {
+  if (!isTechnicianRequest(req)) return { peers: matches.select(db.raw(peerSql)) };
+  const peers = new Set();
+  for await (const rows of readableMatches(matches.select(
+    'messages.id', 'messages.body', 'messages.message_type', 'messages.metadata', 'messages.direction', 'messages.created_at', 'messages.twilio_sid',
+    'conversations.contact_phone', db.raw(`${contactPhoneSql} as effective_contact_phone`), db.raw(`${peerSql} as peer`),
+  ))) for (const { peer } of rows) if (peer) peers.add(peer);
+  return { peers: [...peers] };
+}
+
+async function logPageRows(req, query, { searchTerm, pendingIds, limit, offset }) {
+  if (!searchTerm || !isTechnicianRequest(req)) return query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(limit).offset(offset);
+  const page = [];
+  let skip = offset;
+  for await (const rows of readableMatches(query, pendingIds)) {
+    page.push(...rows.slice(skip, skip + limit - page.length));
+    skip = Math.max(0, skip - rows.length);
+    if (page.length >= limit) break;
+  }
+  return page;
+}
+
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 const ADMIN_PHONE_RAW = '9415993489';
@@ -2614,22 +2655,16 @@ router.get('/log', async (req, res, next) => {
       if (needsResponse === 'true') {
         // Reuse every visibility/filter constraint when selecting peers. Return
         // their history, including pending rows whose body did not match search.
-        query = query.whereIn(
-          db.raw(addressProjection.peerSql),
-          matchingMessages.select(db.raw(addressProjection.peerSql)),
-        );
+        const { peers } = await matchedPeers(req, matchingMessages, addressProjection);
+        query = query.whereIn(db.raw(addressProjection.peerSql), peers);
       }
     }
 
     const filtered = query.clone();
-    query = query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
-
     const requestedPage = parsePositiveInt(page) || 1;
     const requestedLimit = parsePositiveInt(limit) || DEFAULT_SMS_LOG_LIMIT;
     const effectiveLimit = Math.min(requestedLimit, MAX_SMS_LOG_LIMIT);
-    const rowsPlusOne = await query
-      .limit(effectiveLimit + 1)
-      .offset((requestedPage - 1) * effectiveLimit);
+    const rowsPlusOne = await logPageRows(req, query, { searchTerm, pendingIds, limit: effectiveLimit + 1, offset: (requestedPage - 1) * effectiveLimit });
     const hasMore = rowsPlusOne.length > effectiveLimit;
     const pageRows = hasMore ? rowsPlusOne.slice(0, effectiveLimit) : rowsPlusOne;
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)

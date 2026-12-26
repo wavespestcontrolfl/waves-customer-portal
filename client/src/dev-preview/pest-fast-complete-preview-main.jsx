@@ -44,12 +44,19 @@ const LAWN_VISIT = {
 // ?visit=reservice opens the free re-service instead.
 // ?visit=german | palmetto | followup | vehicle opens a cockroach visit.
 const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
+// ?visit=bora opens a Bora-Care wood treatment; &attic=lookup its attic size from the property record, &attic=none with none on file.
+const BORA = new URLSearchParams(window.location.search).get('visit') === 'bora';
+const BORA_HINTS = {
+  none: { mixGalPerAtticSqFt: 0.00875, atticFloorSqFt: null, atticSource: null, dilutionLabel: '1:1 mix' },
+  lookup: { mixGalPerAtticSqFt: 0.00875, atticFloorSqFt: 1800, atticSource: 'property_lookup', dilutionLabel: '1:1 mix' },
+}[new URLSearchParams(window.location.search).get('attic')] || { mixGalPerAtticSqFt: 13.6 / 1554, atticFloorSqFt: 1554, atticSource: 'accepted_estimate', estimatedFinishedGal: 13.6, estimatedConcentrateGal: 6.8, dilutionLabel: '1:1 mix', linkedEstimateStatus: 'accepted' };
 const RESERVICE = new URLSearchParams(window.location.search).get('visit') === 'reservice';
 const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
   serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
   ...(RESERVICE && { serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true }),
   ...(ROACH_VISIT && { serviceType: ROACH_VISIT.serviceType, serviceKey: ROACH_VISIT.serviceKey }),
+  ...(BORA && { serviceType: 'Bora-Care Wood Treatment Service', serviceKey: 'bora_care' }),
 };
 const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
 const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
@@ -137,6 +144,12 @@ if (ROACH_VISIT) {
     [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
   });
 }
+if (BORA) {
+  Object.assign(EXACT_PREVIEW_ROUTES, {
+    [`/admin/dispatch/${PEST_ID}/default-products`]: { matchedVisit: { reason: 'bora_care', completionDefaultProducts: ['Bora-Care'] }, products: [{ name: 'Bora-Care' }], pickerProducts: [{ name: 'Bora-Care', productId: 'bora' }] },
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, boraCare: true, dosageHints: { boraCare: BORA_HINTS }, service: PEST_VISIT, products: [{ id: 'bora', name: 'Bora-Care', epa_reg: '64405-1', category: 'termiticide', default_rate: '1', default_unit: 'gal/gal' }], contact: {} },
+  });
+}
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
@@ -185,7 +198,7 @@ function Preview() {
   }
   return (
     <FastCompleteSheet
-      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false }) }}
+      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false }), ...(BORA && { serviceType: PEST_VISIT.serviceType, boraCareFlow: true, traceEligible: false }) }}
       request={previewRequest}
       operatorId="preview-op"
       voiceFillEnabled

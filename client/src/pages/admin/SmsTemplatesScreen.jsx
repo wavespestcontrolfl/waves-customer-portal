@@ -21,7 +21,7 @@ export default function SmsTemplatesScreen({ navigation }) {
   return (
     <>
       {dialog}
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         {...navigation}
         onSectionChange={leaveTo(navigation.onSectionChange)}
         onSecondaryChange={leaveTo(navigation.onSecondaryChange)}

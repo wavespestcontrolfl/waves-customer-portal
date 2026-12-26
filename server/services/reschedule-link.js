@@ -123,16 +123,18 @@ async function hasUnblockedVisitGroup(conn, visitId) {
 // out of buildRescheduleLink to keep the builder's own branching down
 // (AGENTS.md — see deadLinkGuardVerdict's header for the fuller rationale)
 // — no behavior change.
+//
+// The same for services booked as separate visits at one time (owner
+// 2026-12-26 "We can't have the see open times"): the link would move only
+// one of them, so the office moves the stop.
 async function linkSuppressedByVisitGroup(svc, scheduledServiceId) {
-  if (svc.visit_id) {
-    try {
-      return !(await hasUnblockedVisitGroup(db, svc.visit_id));
-    } catch (vgErr) {
-      logger.warn(`[reschedule-link] grouped-visit check failed for ${scheduledServiceId} — link suppressed: ${vgErr.message}`);
-      return true;
-    }
+  try {
+    if (svc.visit_id) return !(await hasUnblockedVisitGroup(db, svc.visit_id));
+    return !!svc.window_start && (await require('./same-slot-visits').sameSlotVisits(db, scheduledServiceId)).length > 1;
+  } catch (err) {
+    logger.warn(`[reschedule-link] same-stop check failed for ${scheduledServiceId} — link suppressed: ${err.message}`);
+    return true;
   }
-  return require('./multi-service-booking-split').hasSameSlotSplitSibling(db, svc);
 }
 
 // Dead-link guard (C3/C6, see header) — the same chokepoint every OTHER

@@ -3108,7 +3108,7 @@ function completionStructuredObservationAllowlist({
   resolvedSpecialtyServiceKey = null,
   completionProfile = null,
 }) {
-  // A specialty lane on the lawn line (dethatching, plugging, top dressing, soil test) sends its own findings.
+  // A specialty lane on the lawn line (plugging, soil test) sends its own findings.
   const specialtyObservations = observationsForSpecialtyService(resolvedSpecialtyServiceKey);
   const legacyObservations = reportServiceLine === 'lawn' && !typedFindingsType
     ? [...LAWN_STRUCTURED_OBSERVATIONS, ...specialtyObservations]

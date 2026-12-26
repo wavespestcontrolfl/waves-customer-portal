@@ -158,7 +158,7 @@ async function checkScenario(browser, baseUrl, scenario, viewportName, viewport,
       await page.getByText('Side Yard was marked skipped.', { exact: true }).waitFor();
     }
     if (scenario.name === 'completion') {
-      for (const preset of ['fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'bed_bug_treatment', 'mosquito', 'dethatching', 'plugging']) {
+      for (const preset of ['fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'bed_bug_treatment', 'mosquito', 'plugging']) {
         await page.selectOption('#preset', preset);
         assert.ok(await page.locator('[id^="preview-"]').count() >= 2, `${preset}: missing finding controls`);
       }

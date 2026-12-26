@@ -8,23 +8,20 @@ import { SectionCard, SectionTitle, TEXT, BODY } from './photoReportCard';
 const LINE = { margin: 0, color: BODY, fontSize: 16, lineHeight: 1.55 };
 const capitalized = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-// Two photos sit side by side on a phone, and stack beside the words on a wider screen.
+// The photo sits above the words on a phone, and beside them on a wider screen.
 const LAYOUT_CSS = `
   .lawn-photo-card { display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
-  .lawn-photo-card__photos { position: relative; display: grid; gap: 3px; aspect-ratio: 4 / 3; }
-  .lawn-photo-card__photos[data-count="2"] { grid-template-columns: 3fr 2fr; }
-  .lawn-photo-card__photos img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
-  .lawn-sod-steps { display: grid; gap: 10px; }
+  .lawn-photo-card__photo { position: relative; aspect-ratio: 4 / 3; }
+  .lawn-photo-card__photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .lawn-steps { list-style: none; margin: 0; padding: 0; }
+  .lawn-steps li { position: relative; margin-left: 7px; padding: 0 0 16px 24px; border-left: 2px solid rgba(4, 57, 94, 0.18); }
+  .lawn-steps li:last-child { padding-bottom: 0; border-left-color: transparent; }
+  .lawn-steps li::before { content: ""; position: absolute; left: -8px; top: 4px; width: 14px; height: 14px; border-radius: 7px; background: ${COLORS.yellow}; }
   @media (min-width: 641px) {
-    .lawn-photo-card[data-photos="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .lawn-photo-card__photos { aspect-ratio: auto; min-height: 270px; }
-    .lawn-photo-card__photos img { position: absolute; inset: 0; }
-    .lawn-photo-card__photos[data-count="2"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: 3fr 2fr; }
-    .lawn-photo-card__photos > div { position: relative; overflow: hidden; }
-    .lawn-sod-steps { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .lawn-photo-card[data-photo="true"] { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+    .lawn-photo-card__photo { align-self: start; }
   }
-  .lawn-photo-card__photos > div { min-height: 0; min-width: 0; }
-  @media print { .lawn-photo-card { break-inside: avoid; } }
+  @media print { .lawn-photo-card, .lawn-steps li { break-inside: avoid; } }
 `;
 
 function headlineFor(cards, firstName) {
@@ -42,46 +39,74 @@ export function LawnAssessmentHeader({ cards, firstName }) {
   );
 }
 
+const HEADING = { margin: 0, fontFamily: FONTS.heading, fontWeight: 700, lineHeight: 1.3, color: TEXT };
+
 function FindingCard({ finding, number, urls }) {
-  const photos = (finding.photos || []).map((index) => urls[index]).filter(Boolean);
+  const url = urls[finding.photos?.[0]];
+  // A copy an estimate froze before the fixes has none.
+  const fixes = finding.fixes || [];
   return (
-    <article className="lawn-photo-card" data-photos={photos.length > 0} data-glass="soft" style={estimateInnerBox({ padding: 0 })}>
-      {photos.length ? (
-        <div className="lawn-photo-card__photos" data-count={photos.length}>
-          {photos.map((url, i) => (
-            <div key={url}><img src={url} alt={`${finding.title}${photos.length > 1 ? `, photo ${i + 1} of ${photos.length}` : ''}`} /></div>
-          ))}
+    <article className="lawn-photo-card" data-photo={Boolean(url)} data-glass="soft" style={estimateInnerBox({ padding: 0 })}>
+      {url ? (
+        <div className="lawn-photo-card__photo">
+          <img src={url} alt={finding.title} />
           <span aria-hidden="true" style={{ position: 'absolute', top: 10, left: 10, width: 28, height: 28, borderRadius: 14, display: 'grid', placeItems: 'center', background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontSize: 14, fontWeight: 700 }}>{number}</span>
         </div>
       ) : null}
       <div style={{ padding: '14px 16px 16px', display: 'grid', gap: 10, alignContent: 'start' }}>
-        <h3 style={{ margin: 0, fontFamily: FONTS.heading, fontSize: 18, fontWeight: 700, lineHeight: 1.3, color: TEXT }}>{finding.title}</h3>
-        <p style={LINE}>{finding.see}</p>
-        <p style={LINE}><strong style={{ color: TEXT }}>What it could be:</strong> {finding.could_be}</p>
-        {finding.visit ? (
-          <p style={{ ...LINE, padding: '10px 12px', background: '#EEF6FB', borderRadius: 6 }}>
-            <strong style={{ color: TEXT }}>On your first visit:</strong> {finding.visit}
-          </p>
-        ) : null}
+        <h3 style={{ ...HEADING, fontSize: 18 }}>{finding.title}</h3>
+        <p style={LINE}>{finding.see} {finding.could_be}</p>
+        {finding.visit || fixes.length ? <h4 style={{ ...HEADING, marginTop: 4, fontSize: 16 }}>What we would do</h4> : null}
+        {finding.visit ? <p style={LINE}>On your first visit: {finding.visit}</p> : null}
+        {fixes.map((fix) => (
+          <div key={fix.when} style={{ borderLeft: `3px solid ${COLORS.yellow}`, padding: '2px 0 2px 12px' }}>
+            <h5 style={{ ...HEADING, fontSize: 16, fontWeight: 600 }}>{fix.when}</h5>
+            <p style={LINE}>{fix.text}</p>
+          </div>
+        ))}
+        {finding.first ? <p style={{ ...LINE, color: TEXT, fontWeight: 600 }}>{finding.first}</p> : null}
       </div>
     </article>
   );
 }
 
-function SodCard({ sod }) {
+function ShortFinding({ finding, urls }) {
+  const url = urls[finding.photos?.[0]];
+  return (
+    <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+      {url ? <img src={url} alt="" style={{ width: 72, height: 72, flex: 'none', objectFit: 'cover', borderRadius: 10 }} /> : null}
+      <div style={{ minWidth: 0 }}>
+        <h4 style={{ ...HEADING, fontSize: 16 }}>{finding.title}</h4>
+        <p style={LINE}>{finding.could_be} {finding.visit}</p>
+      </div>
+    </div>
+  );
+}
+
+function Findings({ findings, urls }) {
+  const short = findings.filter((finding) => finding.short);
+  return (
+    <div style={{ display: 'grid', gap: 14 }}>
+      {findings.filter((finding) => !finding.short).map((finding, i) => <FindingCard key={finding.id} finding={finding} number={i + 1} urls={urls} />)}
+      {short.length ? <h3 style={{ ...HEADING, marginTop: 4, fontSize: 18 }}>Smaller things</h3> : null}
+      {short.map((finding) => <ShortFinding key={finding.id} finding={finding} urls={urls} />)}
+    </div>
+  );
+}
+
+function StepsCard({ plan }) {
   return (
     <SectionCard>
-      <SectionTitle>What happens when, on new sod</SectionTitle>
-      <p style={{ ...LINE, marginBottom: 12 }}>{sod.based_on}</p>
-      <div className="lawn-sod-steps">
-        {sod.steps.map((step) => (
-          <div key={step.what} data-glass="soft" style={estimateInnerBox({ padding: '14px 16px' })}>
-            <div style={{ fontSize: 14, color: BODY }}>{step.when}</div>
-            <div style={{ margin: '2px 0 6px', fontFamily: FONTS.heading, fontSize: 17, fontWeight: 700, lineHeight: 1.25, color: TEXT }}>{step.what}</div>
-            <p style={LINE}>{step.note}</p>
-          </div>
+      <SectionTitle>Your lawn, step by step</SectionTitle>
+      {plan.based_on ? <p style={{ ...LINE, marginBottom: 14 }}>{plan.based_on}</p> : null}
+      <ol className="lawn-steps">
+        {plan.steps.map((step) => (
+          <li key={step.what}>
+            <h3 style={{ ...HEADING, fontSize: 16 }}>{step.when}</h3>
+            <p style={LINE}>{step.what}</p>
+          </li>
         ))}
-      </div>
+      </ol>
     </SectionCard>
   );
 }
@@ -101,12 +126,10 @@ export default function LawnPhotoCards({ cards, withHeadline = false, hidePhotos
       <SectionCard>
         <SectionTitle>What we found</SectionTitle>
         {cards.findings.length ? (
-          <div style={{ display: 'grid', gap: 14 }}>
-            {cards.findings.map((finding, i) => <FindingCard key={finding.id} finding={finding} number={i + 1} urls={urls} />)}
-          </div>
+          <Findings findings={cards.findings} urls={urls} />
         ) : <p style={LINE}>{cards.healthy ? 'Nothing in these photos needs attention right now.' : 'Ask us what we saw in these photos.'}</p>}
       </SectionCard>
-      {cards.sod ? <SodCard sod={cards.sod} /> : null}
+      {cards.plan ? <StepsCard plan={cards.plan} /> : null}
       {cards.tips.length ? (
         <SectionCard>
           <SectionTitle>What you can do now</SectionTitle>

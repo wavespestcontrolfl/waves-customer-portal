@@ -166,7 +166,7 @@ function decisionAction(action) {
 // editable, and cannot be sent without one.
 const needsBedArea = (product) => /\b13-0-13\b/.test(String(product?.name || ''));
 
-function productRow(product, { method, last = null, added = false, bedSqft = null, heldReason = '' }) {
+function productRow(product, { method, last = null, added = false, bedSqft = null, bedSqftEstimated = false, heldReason = '' }) {
   const flags = flagsOf(product);
   const own = productUnits(product, { method });
   // The 13-0-13 amount starts blank (its dose follows the treated square feet, not last time's bag).
@@ -192,7 +192,7 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
     totalAmount: seeded.amount,
     amountUnit: seeded.unit,
     fromLast: seeded.amount !== '',
-    ...(needsBedArea(product) ? { needsArea: true, areaValue: positiveOrNull(bedSqft) ? String(positiveOrNull(bedSqft)) : '' } : {}),
+    ...(needsBedArea(product) ? { needsArea: true, areaValue: positiveOrNull(bedSqft) ? String(positiveOrNull(bedSqft)) : '', areaEstimated: bedSqftEstimated } : {}),
   };
 }
 
@@ -275,7 +275,7 @@ function monthRows(data, products, lastVisit) {
     const product = byId.get(id);
     if (!product || seen.has(id)) continue;
     seen.add(id);
-    rows.push(productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft }));
+    rows.push(productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated }));
   }
   return rows;
 }
@@ -352,7 +352,7 @@ function useTreeShrubContext({ base, request, service }) {
     let active = true;
     setCtx(EMPTY_CONTEXT);
     request(`${base}/tree-shrub/fast-context`)
-      .then((data) => { if (active) setCtx({ ...contextFrom(data, service), palmSizes: data?.palmSizes }); })
+      .then((data) => { if (active) setCtx({ ...contextFrom(data, service), palmSizes: data?.palmSizes, bedSqftEstimated: data?.bedSqftEstimated }); })
       .catch((err) => {
         if (!active) return;
         // 404 {enabled:false}: the gate is off for this visit.
@@ -389,7 +389,7 @@ function useProductRows(ctx) {
       ...prev,
       {
         ...productRow(product, {
-          method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, heldReason,
+          method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated, heldReason,
         }),
         // An interval/history or N/P blackout warning is advisory for an
         // application the tech is already recording, so selecting the catalog
@@ -398,7 +398,7 @@ function useProductRows(ctx) {
         active: !flags.nutriRootHoldReason,
       },
     ]));
-  }, [lastAmounts, ctx.bedSqft, ctx.monthProductHolds]);
+  }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
@@ -999,7 +999,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       {row.needsArea && (
         <div>
-          <label className="tech-product-editor-label" htmlFor={areaId}>Treated square feet</label>
+          <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>
           <input
             id={areaId}
             className="ui-control tech-visit-control"
@@ -1010,7 +1010,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
             value={row.areaValue}
             disabled={locked}
             placeholder="Enter bed square feet"
-            onChange={(e) => onChange({ areaValue: e.target.value })}
+            onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
           />
           <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
           {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}

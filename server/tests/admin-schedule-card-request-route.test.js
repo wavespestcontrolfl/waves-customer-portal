@@ -318,6 +318,25 @@ describe('Book at the Table (GATE_IN_PERSON_CARD)', () => {
     });
   });
 
+  test('availability: names each service New Appointment books as its own visit, only while its gate is on', async () => {
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async () => (await (await fetch(`${baseUrl}/admin/schedule/card-request-availability`)).json()).visitPerService;
+      expect(await read()).toBeUndefined();
+      try {
+        process.env.GATE_BOOK_EACH_SERVICE = 'true';
+        const kinds = (await read()).map((source) => new RegExp(source));
+        const kindOf = (key) => kinds.findIndex((kind) => kind.test(key));
+        const keys = ['pest_general_quarterly', 'lawn_care_recurring', 'tree_shrub_program', 'mosquito_monthly', 'termite_bait_quarterly', 'termite_liquid', 'rodent_bait_quarterly', 'rodent_trapping', 'rodent_exclusion'];
+        expect(new Set(keys.map(kindOf)).size).toBe(keys.length);
+        expect(keys.map(kindOf)).not.toContain(-1);
+        expect(['wdo_inspection', 'pest_re_service', 'rodent_bait_setup'].map(kindOf)).toEqual([-1, -1, -1]);
+      } finally {
+        delete process.env.GATE_BOOK_EACH_SERVICE;
+      }
+    });
+  });
+
   test('availability: names the station visits a pest sheet finishes, by their own gates', async () => {
     stubTables({});
     await withServer(async (baseUrl) => {
@@ -451,13 +470,13 @@ describe('source guards — booking hook and client defaults', () => {
     // definition, the card flag that rides on it, and the call-site wiring, so the
     // guard still proves only the first created group carries the link.
     expect(createModalSrc).toContain(
-      'const firstGroupOfBooking = resultsCount === 0 && createdCount === 0;',
+      'const firstGroupOfBooking = resultsCount === 0 && saved.size === 0;',
     );
     expect(createModalSrc).toContain(
       'sendCardOnFileLink: (cardLinkAvailable && sendCardLink && firstGroupOfBooking) ? true : undefined,',
     );
     expect(createModalSrc).toContain('resultsCount: results.length,');
-    expect(createModalSrc).toContain('createdCount: createdGroupKeysRef.current.size,');
+    expect(createModalSrc).toContain('saved: createdGroupKeysRef.current, last: group === groups.at(-1),');
     // The checkbox must not render while the lane is dark (Codex #2921 P2).
     expect(createModalSrc).toContain("adminFetch('/admin/schedule/card-request-availability')");
     expect(createModalSrc).toContain('{cardLinkAvailable && (');

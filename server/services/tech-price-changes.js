@@ -146,4 +146,4 @@ async function recordCheckoutExtras(req, visit, { lines, reason, invoiceId }) {
   }, 'visit.checkout_extras_added', { invoice_id: invoiceId, lines: lines.map(({ description, amount }) => ({ description, amount })), reason });
 }
 
-module.exports = { changeVisitPrice, checkoutServices, checkoutExtrasReason, recordCheckoutExtras };
+module.exports = { priceFrom, money, changeVisitPrice, checkoutServices, checkoutExtrasReason, recordCheckoutExtras };

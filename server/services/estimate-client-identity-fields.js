@@ -32,6 +32,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   // Flea interior size basis a stored estimate replays under (estimate-flea-size-replay): a posted copy would pick the retired
   // ground-floor price.
   'fleaSizeBasisReplay',
+  // The price and visits a saved German roach cleanout was sold with (estimate-german-roach-replay).
+  'germanRoachReplay',
   // Route-set flea inputs of the public website quote (the server lookup's measured home beside the substituted 2,000 default).
   'fleaMeasuredHomeSqFt',
   'homeSqFtIsDefault',
@@ -116,6 +118,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoWaterFlat',
   // Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
   'legacyMosquitoPlanPrices',
+  // Spot sealing at $175 (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
+  'legacySealSpotPrice',
   // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
   'pluggingV2Replay',
   'pluggingPricingKnobs',

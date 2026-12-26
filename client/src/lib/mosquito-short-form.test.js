@@ -2,10 +2,11 @@
 import { describe, expect, test } from 'vitest';
 import shortForm from '../../../shared/mosquito-short-form.json';
 import protocols from '../../../server/config/protocols.json';
-import { isCounted, isMosquitoShortFormProfile, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from './mosquito-short-form';
+import { isCounted, isMosquitoShortFormProfile, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons, yardPatches } from './mosquito-short-form';
 
 const CATALOG = shortForm.mixes.start.products.map(({ name }, i) => ({ id: `p${i}`, name }));
-const [POLY, TEKKO, DUNK] = protocolRows(CATALOG);
+const [POLY, TEKKO, DUNK] = protocolRows(CATALOG, 'start', 6500);
+const sprayed = (row, gallons, mixRate) => ({ ...row, sprayedGallons: gallons, totalAmount: String(gallons * mixRate) });
 
 test('the plans and the one-time spray, never a misting system', () => {
   for (const [serviceKey, findingsType] of [['mosquito_monthly', null], ['mosquito_seasonal', undefined], ['mosquito_one_time', 'mosquito_event']]) expect(isMosquitoShortFormProfile({ serviceKey, findingsType })).toBe(true);
@@ -28,24 +29,31 @@ test('a callback starts with no spray, and a plan’s single product takes a gal
   expect(protocolRows(catalog, 'callback').map((row) => [row.kind, row.active])).toEqual([['dunk', false]]);
   expect(tankGallons(1600, 'callback')).toBeNull();
   for (const [mix, name, totalAmount] of [['bifenthrin', 'LESCO Crosscheck Plus', 1.6], ['polyzone', 'Suspend Polyzone', 1.2]]) {
-    const [spray, ...rest] = protocolRows(catalog, mix);
+    const [spray, ...rest] = protocolRows(catalog, mix, 1600);
     expect([spray.name, rest.map((row) => row.kind)]).toEqual([name, ['dunk']]);
-    expect(rowAmount(spray, { gallons: tankGallons(1600, mix) })).toEqual({ totalAmount, amountUnit: 'fl_oz' });
+    expect(rowAmount(spray)).toEqual({ totalAmount, amountUnit: 'fl_oz' });
   }
 });
 
 test('amounts from the yard; none without a size', () => {
   expect([POLY.active, TEKKO.active, DUNK.active]).toEqual([true, true, false]);
   expect([tankGallons(6500), tankGallons(40), tankGallons(null), tankGallons(0)]).toEqual([4.3, 0.1, null, null]);
-  expect(rowAmount(POLY, { gallons: '4.3' })).toEqual({ totalAmount: 4.73, amountUnit: 'fl_oz' });
-  expect(rowAmount(TEKKO, { gallons: '4.3' })).toEqual({ totalAmount: 4.3, amountUnit: 'fl_oz' });
-  expect(rowAmount(DUNK, { dunks: '2' })).toEqual({ totalAmount: 2, amountUnit: 'each' });
+  expect([POLY, TEKKO].map((row) => [row.plannedGallons, rowAmount(row)])).toEqual([[4.3, { totalAmount: 4.73, amountUnit: 'fl_oz' }], [4.3, { totalAmount: 4.3, amountUnit: 'fl_oz' }]]);
+  expect(rowAmount({ ...DUNK, totalAmount: '2' })).toEqual({ totalAmount: 2, amountUnit: 'each' });
   // The PolyZone visit is 0.75 fl oz a gallon: the recorded ounces match the recorded rate.
-  expect([1, 3].map((gallons) => rowAmount(protocolRows(CATALOG, 'polyzone')[0], { gallons }).totalAmount)).toEqual([0.75, 2.25]);
-  for (const gallons of ['', '0', '-2']) expect(rowAmount(POLY, { gallons })).toBeNull();
-  expect(rowAmount(DUNK, { dunks: '' })).toBeNull();
+  expect([1000, 3000].map((sqft) => rowAmount(protocolRows(CATALOG, 'polyzone', sqft)[0]).totalAmount)).toEqual([0.75, 2.25]);
+  expect(rowAmount(protocolRows(CATALOG)[0])).toBeNull();
+  for (const totalAmount of ['', '0', '-2']) for (const row of [POLY, DUNK]) expect(rowAmount({ ...row, totalAmount })).toBeNull();
   expect(protocolRows([{ id: 'x', name: 'Other' }])).toEqual([]);
   expect([isCounted({ name: 'In2Care Mosquito Station' }), isCounted({ name: 'Altosid 30 Day Briquets' }), isCounted({ name: 'LESCO Crosscheck Plus' })]).toEqual([true, true, false]);
+});
+
+test('another yard size moves the plan, never what was tapped or typed', () => {
+  const tapped = sprayed(POLY, 2, 1.1);
+  const typed = { ...TEKKO, totalAmount: '3', amountTyped: true };
+  expect(yardPatches([POLY, tapped, DUNK], 3000)).toEqual({ [POLY.productId]: { plannedGallons: 2 } });
+  expect(yardPatches([POLY, typed], '3000')).toEqual({ [POLY.productId]: { plannedGallons: 2, totalAmount: '2.2' }, [TEKKO.productId]: { plannedGallons: 2 } });
+  expect(yardPatches([POLY], '')).toEqual({ [POLY.productId]: { plannedGallons: null, totalAmount: '' } });
 });
 
 describe('the note', () => {
@@ -82,7 +90,7 @@ describe('the note', () => {
 
 describe('the record', () => {
   const heard = readMosquitoNote('Sprayed the shrubs and the entryway. Dumped a bucket.');
-  const base = { rows: [POLY, TEKKO], gallons: '4.3', dunks: '1', yardSqft: 6500, heard };
+  const base = { rows: [POLY, TEKKO], yardSqft: 6500, heard };
 
   test('a plan visit records the lane’s own findings, work and places', () => {
     const record = mosquitoRecord({ ...base, typed: false });
@@ -98,13 +106,17 @@ describe('the record', () => {
     });
   });
 
-  test('typed gallons record no yard size; a dunk is a larvicide in the water', () => {
-    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, rows: [POLY, DUNK], heard: { ...heard, water: '' }, gallons: '2', gallonsTyped: true, yardSqft: null });
+  test('tapped gallons record no yard size; a dunk is a larvicide in the water', () => {
+    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, rows: [sprayed(POLY, 2, 1.1), DUNK], heard: { ...heard, water: '' } });
     expect(products[0]).not.toHaveProperty('areaValue');
     expect(products[0].sprayedGallons).toBe(2);
     expect(products[1]).not.toHaveProperty('sprayedGallons');
-    // Typed, and the same as the yard's own number: still a measurement.
-    expect(mosquitoRecord({ ...base, typed: false, gallonsTyped: true }).products[0].sprayedGallons).toBe(4.3);
+    // Tapped, and the same as the yard's own number: still a measurement.
+    expect(mosquitoRecord({ ...base, typed: false, rows: [sprayed(POLY, 4.3, 1.1)] }).products[0].sprayedGallons).toBe(4.3);
+    // An amount the technician typed says nothing about the strength or the yard.
+    const [typedAmount] = mosquitoRecord({ ...base, typed: false, rows: [{ ...POLY, totalAmount: '5', amountTyped: true }] }).products;
+    expect(typedAmount.totalAmount).toBe(5);
+    for (const field of ['rate', 'areaValue', 'sprayedGallons']) expect(typedAmount).not.toHaveProperty(field);
     // Worked out from the yard: a plan, not a measurement.
     expect(mosquitoRecord({ ...base, typed: false }).products[0]).not.toHaveProperty('sprayedGallons');
     expect(products[1]).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 1, amountUnit: 'each', applicationArea: 'Standing-water source' });
@@ -150,7 +162,7 @@ test.each([
 
 test('a dunk beside "no standing water" claims neither', () => {
   const heard = readMosquitoNote('No standing water today.');
-  const record = { rows: [POLY, DUNK], gallons: '4', dunks: '1', yardSqft: 6500, heard };
+  const record = { rows: [POLY, DUNK], yardSqft: 6500, heard };
   expect(mosquitoRecord({ ...record, typed: true }).structuredFindings.values).not.toHaveProperty('standing_water');
   expect(mosquitoRecord({ ...record, typed: false }).structuredObservations).toEqual([]);
 });

@@ -1951,47 +1951,6 @@ const SPECIALTY = {
       maxAutoQuoteSqFt: 256,
     },
   },
-  topDressing: {
-    eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin
-    quarter: { formula: 'double', floor: r(450), marginDivisor: 0.35, sandRate: 4.09, deliveryRate: 5.24 },  // 65% target margin
-  },
-  dethatching: {
-    floor: r(150),
-    marginDivisor: 0.40,
-    materialPer1K: 2.10,
-    // Machine cost per job, priced as if the Classen TR-20H (LAWN-001) were bought (owner
-    // 2026-11-01: "assume we bought the machine at siteone's listed price and price
-    // accordingly"). SiteOne does not list the TR-20H; $2,453.99 is the lowest orderable dealer
-    // price read 2026-11-01 (Russo Power Equipment, special order). Straight line over the
-    // LAWN-001 record's 7-year life and $500 salvage, spread over an assumed 10 jobs a year.
-    equipCost: Math.round(((2453.99 - 500) / (7 * 10)) * 100) / 100, // $27.91
-    timeModel: {
-      primaryPassSqFtPerMin: 100,
-      crossPassSqFtPerMin: 200,
-      setupMin: 30,
-    },
-    cleanup: {
-      none: { minutesPer1K: 0, pricePer1K: 0, label: 'No debris removal' },
-      light: { minutesPer1K: 3, pricePer1K: 10, label: 'Light cleanup' },
-      moderate: { minutesPer1K: 7, pricePer1K: 20, label: 'Moderate cleanup' },
-      heavy: { minutesPer1K: 12, pricePer1K: 35, label: 'Heavy cleanup / bagging' },
-    },
-    accessMinutes: {
-      easy: 0,
-      moderate: 10,
-      difficult: 20,
-    },
-    manualReview: {
-      largeLawnSqFt: 10000,
-      heavyCleanupSqFt: 6000,
-      stAugustineRequiresApproval: true,
-    },
-    equipment: {
-      equipmentAssetTag: 'LAWN-001',
-      equipmentName: 'Classen TR-20H Dethatcher',
-      seasonalUse: 'spring/fall',
-    },
-  },  // 60% target margin
   trenching: {
     dirtPerLF: r(10),
     concretePerLF: r(14),
@@ -2393,15 +2352,17 @@ const SPECIALTY = {
     defaultCadence: 'quarterly',
   },
   germanRoach: {
-    // Severity-based, all-in flat pricing. The tier price is the full customer
-    // total — there is no separate setup charge, and footprint/square-footage is
-    // no longer a factor (German roach cost is driven by infestation severity /
-    // number of return trips to break the breeding cycle, not home size).
-    defaultSeverity: 'light',
-    tiers: {
-      light: { price: r(350), visits: 2 },
-      moderate: { price: r(450), visits: 3 },
-      heavy: { price: r(550), visits: 4 },
+    // Every new home quote is one all-in price (owner 2026-12-26): no severity,
+    // no setup charge, no footprint factor. Restaurants price separately
+    // (priceCommercialGermanRoach).
+    price: r(350),
+    visits: 2,
+    // Retired severity levels, read only for quotes saved before 2026-12-26
+    // (estimate-german-roach-replay.js). Never prices a new quote.
+    legacyTiers: {
+      light: { price: 350, visits: 2 },
+      moderate: { price: 450, visits: 3 },
+      heavy: { price: 550, visits: 4 },
     },
   },
   bedBug: {
@@ -2893,7 +2854,7 @@ const WAVEGUARD = {
     // and the recurring-customer one-time perk. Staff-entered checkout
     // discounts are a separate application-discount policy.
     rodent_trap_check_additional: true,
-    // Active German Roach Cleanout is a 3-visit specialty/cost-recovery line,
+    // Active German Roach Cleanout is a multi-visit specialty/cost-recovery line,
     // not a recurring-service benefit or one-time perk candidate.
     german_roach: true,
     // Vehicle German roach rows (owner 2026-10-06, migration

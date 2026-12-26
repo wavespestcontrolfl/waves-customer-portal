@@ -969,7 +969,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
   const request = { token: 'tok-otl', customerEmail: 'a@b.com', customerPhone: '+19415551234', disabled: false, preview: false };
   const lawnBreakdown = (service) => ({ total: 450, items: [{ service, label: 'Lawn work', amount: 450, kind: 'charge' }] });
 
-  it.each(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
+  it.each(['one_time_lawn', 'plugging'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown(service)} serviceDetailsRequest={request} />);
     const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
     // The one-time card asks for the one-time variant of the guide.
@@ -1003,8 +1003,8 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
   });
 
-  it('oneTimeLawnGuideOffered only matches the four lawn specialty keys', () => {
-    expect(oneTimeLawnGuideOffered({ items: [{ service: 'top_dressing' }] })).toBe(true);
+  it('oneTimeLawnGuideOffered only matches the lawn specialty keys', () => {
+    expect(oneTimeLawnGuideOffered({ items: [{ service: 'plugging' }] })).toBe(true);
     expect(oneTimeLawnGuideOffered({ items: [{ service: 'lawn_care' }, { service: 'termite_foam' }] })).toBe(false);
     expect(oneTimeLawnGuideOffered(null)).toBe(false);
   });
@@ -2609,9 +2609,9 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(src).toContain('const rodentSetupInvoiceRows = [');
-    expect(src).toContain("Number(pricing?.mistingInstallFee?.amount) > 0");
-    expect(src).toContain("label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount)");
+    expect(src).toContain('const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);');
+    expect(src).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
+    expect(src).toContain(".filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));");
     // the same rows feed the payment choices, the after-visit shape checks (rows beyond the WaveGuard setup)
     // and the first-visit line under the price, which shows no total when such a row exists
     expect(src.match(/extraInvoiceRows=\{rodentSetupInvoiceRows\}/g)).toHaveLength(2);

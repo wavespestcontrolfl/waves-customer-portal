@@ -144,10 +144,11 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
   });
 
   test('priceGermanRoach emits multi-visit cleanout costs and margin without changing prices', () => {
-    const light = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'light' });
-    const mod = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'moderate' });
-    const heavy = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'heavy' });
-    expect([light.price, mod.price, heavy.price]).toEqual([350, 450, 550]); // in-code defaults unchanged ($0 price change)
+    const { legacyTiers } = require('../services/pricing-engine/constants').SPECIALTY.germanRoach;
+    const [light, mod, heavy] = ['light', 'moderate', 'heavy']
+      .map((severity) => priceGermanRoach({ homeSqFt: 2000 }, { soldTerms: { ...legacyTiers[severity], severity } }));
+    expect(priceGermanRoach({ homeSqFt: 2000 }).costs).toEqual(light.costs); // a new quote costs what the two-visit level did
+    expect([light.price, mod.price, heavy.price]).toEqual([350, 450, 550]);
     expect([light.visits, mod.visits, heavy.visits]).toEqual([2, 3, 4]);
     for (const r of [light, mod, heavy]) {
       expect(r.costs.totalCost).toBeGreaterThan(0);

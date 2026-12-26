@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
 // A card of charts you swipe between, or pick by tab. Each slide opens with what its chart shows (`say`), then draws when
 // it comes into view. `title` and the gray line on what a chart is (`sub`) are optional. Without a `sub`, a tapped point says
-// its name before its value. A slide is { name, say, sub, tone, floor, note, legend, line | columns | rows, whole }.
+// its name before its value. A slide is { name, say, sub, tone, floor, note, legend, line | columns | rows | table, whole }.
 // `line` is anything over time: points of { key, name, label, amount, text, value, sub, soft, bad }, and `unfinished` when the last is still running.
 // `whole` is what a full row bar stands for; without it the longest row fills the width.
+// A slide whose answer is a list of facts takes `table`: { columns, rows } of ready words, in place of a chart.
 import { useEffect, useRef, useState } from "react";
-import { Card, CardTitle, Tab, TabList, Tabs, UiSurface, cn } from "../ui";
+import { Card, CardTitle, TBody, TD, TH, THead, TR, Tab, TabList, Table, Tabs, UiSurface, cn } from "../ui";
 import { BarRow, CHART_BAR } from "./chartPrimitives";
 import RoundedColumns from "./RoundedColumns";
 import SmoothLine from "./SmoothLine";
@@ -51,7 +52,19 @@ function Rows({ rows, label, whole }) {
   );
 }
 
-function Chart({ slide: { name, line, columns, rows, sub, floor, whole, unfinished }, picked, onPick }) {
+function Facts({ table: { columns, rows }, label }) {
+  return (
+    <Table layout="records" aria-label={label}>
+      <THead><TR>{columns.map((name) => <TH key={name}>{name}</TH>)}</TR></THead>
+      <TBody>
+        {rows.map((cells, i) => <TR key={i}>{cells.map((words, c) => <TD key={columns[c]} nums data-label={columns[c]}>{words}</TD>)}</TR>)}
+      </TBody>
+    </Table>
+  );
+}
+
+function Chart({ slide: { name, line, columns, rows, table, sub, floor, whole, unfinished }, picked, onPick }) {
+  if (table) return <Facts table={table} label={sub || name} />;
   if (line?.length > 0) {
     const points = line.map((p) => ({ ...p, value: p.amount, spoken: p.sub ? `${p.value} ${p.sub}` : p.value }));
     return <SmoothLine points={points} label={sub || name} unfinished={unfinished} picked={picked} onPick={onPick} />;

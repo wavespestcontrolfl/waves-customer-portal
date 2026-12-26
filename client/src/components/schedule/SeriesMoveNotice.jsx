@@ -18,7 +18,7 @@ export default function SeriesMoveNotice({
     return (
       <p
         role="status"
-        className={inline ? className : `text-12 text-ink-secondary ${className}`}
+        className={inline ? className : `text-14 text-ink-secondary ${className}`}
         style={inline ? { fontSize: 12, color: '#64748B', ...(style || {}) } : style}
       >
         Checking the recurring plan…
@@ -31,21 +31,21 @@ export default function SeriesMoveNotice({
     <div
       role="status"
       data-testid="series-move-notice"
-      className={inline ? className : `rounded-sm px-3 py-2 ${className}`}
+      className={inline ? className : `rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-hover)] px-3 py-2 ${className}`}
       style={inline
         ? { padding: '10px 12px', borderRadius: 10, border: '1px solid #E2E8F0', background: '#F1F5F9', ...(style || {}) }
-        : { border: '1px solid #E4E4E7', background: '#FAFAFA', ...(style || {}) }}
+        : style}
     >
       {stale ? (
         <p
-          className={inline ? '' : 'text-12 font-medium text-ink-primary mb-1'}
+          className={inline ? '' : 'text-14 font-medium text-ink-primary mb-1'}
           style={inline ? { fontSize: 12, fontWeight: 500, color: '#334155', marginBottom: 4 } : undefined}
         >
           The recurring plan changed since you looked — review the updated line and confirm again.
         </p>
       ) : null}
       <p
-        className={inline ? '' : 'text-13 text-ink-primary leading-relaxed'}
+        className={inline ? '' : 'm-0 text-14 text-ink-primary leading-relaxed'}
         style={inline ? { fontSize: 13, color: '#334155', lineHeight: 1.5 } : undefined}
       >
         <strong className={inline ? '' : 'font-medium'} style={inline ? { fontWeight: 500 } : undefined}>Recurring plan:</strong>{' '}

@@ -82,6 +82,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/dispatch/:reserviceAsksServiceId/reservice-asks` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/agreement-status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/blog-posts` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/card-hold` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/complete` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/complete-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-profile` | admin-dispatch |
@@ -296,6 +297,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
 | POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
+| GET | `/api/admin/schedule/:id/plan` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/plan` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch/undo` | admin-schedule |

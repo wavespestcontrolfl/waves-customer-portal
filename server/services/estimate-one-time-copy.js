@@ -98,8 +98,6 @@ const SERVICE_KEY_TO_COPY = {
   bora_care: 'bora_care',
   boracare: 'bora_care',
   plugging: 'plugging',
-  dethatching: 'dethatching',
-  top_dressing: 'top_dressing',
   palm_injection: 'palm_injection',
   tree_shrub: 'tree_shrub_one_time',
 };
@@ -398,11 +396,6 @@ function resolveOneTimeServiceCopy(item = {}, options = {}) {
     lines = lines.filter((line) => line !== PURCHASED_TRENCHING_WARRANTY_BULLET);
   }
   lines = fillAreaAddOnLines(lines, item);
-  // Dethatching: debris hauling is priced separately (cleanupLevel) — the
-  // bullet rides only when the row says it is included (codex #3823 r3 P1).
-  if (key === 'dethatching' && item.debrisRemovalIncluded !== true) {
-    lines = lines.filter((line) => line !== entry.debrisBullet);
-  }
   // Unit-band one-time pest (GATE_UNIT_BAND_PRICING) is interior-only —
   // the row's includedScope says so and its scopeNote already lists the
   // exclusions, so the exterior-perimeter bullet is swapped for the
@@ -582,4 +575,5 @@ module.exports = {
   oneTimeCopyKeyFor,
   resolveOneTimeServiceCopy,
   oneTimeOnlyIntelligenceCopy,
+  rowVisits,
 };

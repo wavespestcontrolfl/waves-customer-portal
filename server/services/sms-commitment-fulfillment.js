@@ -2,6 +2,7 @@
 
 const Ajv = require('ajv/dist/2020');
 const MODELS = require('../config/models');
+const { answeredTalkSql, settledCallSql } = require('./callback-contact-proof');
 const { dispatchWithFallback } = require('./llm/call');
 const { scrubSegments } = require('../utils/pan-scrub');
 const { VERSION, stringifySmsEvidence } = require('./sms-operational-extractor');
@@ -204,10 +205,15 @@ const callbackPromise = (commitment) => commitment.kind === 'callback' && commit
 // ruling 2026-09-28), the alert means nobody from Waves responded, so who
 // the text asked Waves to call (a manager, another number) is the person's
 // to handle on that call, not the alert's. Never an email ask (its own
-// lane) and never a promise Waves made: a promise made on a call is not kept
-// by the customer phoning in (owner audit 2026-10-05, call-commitments.js).
+// lane).
 const textCallbackAsk = (commitment) => commitment.kind === 'callback' && commitment.sms_context?.basis === 'request'
   && commitment.sms_context?.channel !== 'email';
+// A callback Waves promised by TEXT: kept by a call in on which a person talked
+// with them, or by a person's email (owner 2026-12-26). One promised on a call
+// has the same rule in callback-contact-proof.js.
+const textedCallbackPromise = (commitment) => callbackPromise(commitment) && commitment.sms_context.made_on !== 'phone_call'
+  && commitment.sms_context.channel !== 'email';
+const callInCounts = (commitment) => textCallbackAsk(commitment) || textedCallbackPromise(commitment);
 // A call in that a person answered, as the Messages reader reads it
 // (sms-pending-conversations.js, PR #5860). The loader admits such a row only
 // for a text call-back ask and only when the call began after the text;
@@ -435,6 +441,22 @@ async function loadCustomerEmails(conn, customerId, after, now) {
   return merged;
 }
 
+// A reply the lead agent sent by itself (loadAutoSentGmailIds reads the same stamp) is no person's.
+const NOT_AUTO_SENT_SQL = `NOT EXISTS (SELECT 1 FROM emails auto WHERE auto.gmail_thread_id = er.gmail_thread_id
+  AND auto.draft_gmail_id = 'auto_sent:' || er.gmail_id)`;
+
+// The extra call fields for a promise a call in can keep (callInCounts); none for any other.
+function callInSelects(conn, commitment) {
+  if (!callInCounts(commitment)) return [];
+  return ['direction', 'answered_by',
+    // A callback-card attempt (call-commitments.js cardLegSql) gets its
+    // customer leg's result from a later webhook (personCallBackFor).
+    conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
+      OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`),
+    ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql()}) IS TRUE as answered_talk`),
+      conn.raw(`(${settledCallSql()}) IS TRUE as settled_call`)] : [])];
+}
+
 async function loadCustomerEvidence(conn, commitment, message, now) {
   const after = new Date(message.created_at);
   const customerId = message.customer_id;
@@ -467,9 +489,9 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         conn.raw("sms_log.metadata->>'property_id' as linked_property_id")),
     call: async () => {
       // A text call-back ask also reads the calls in that a person answered
-      // (textCallbackAsk). Every other ask reads outbound calls only, with
+      // (callInCounts). Every other ask reads outbound calls only, with
       // exactly the fields it read before, so its evidence hash is unchanged.
-      const callIn = textCallbackAsk(commitment);
+      const callIn = callInCounts(commitment);
       const { POST_CALL_ROW_SOURCES } = require('../utils/call-timeline');
       const rows = await conn('call_log').where({ customer_id: customerId })
         .where((q) => (callIn
@@ -498,10 +520,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         .where('created_at', '>', after).where('created_at', '<=', now).orderBy('created_at', 'desc').limit(LIMIT + 1)
         // Who placed the call and whether it reached the customer (personCallBack).
         .select('id', 'status', 'duration_seconds', 'transcription', 'created_at', ...callContactSelects(conn), ...connectedCallSelects(conn),
-          // A callback-card attempt (call-commitments.js cardLegSql) gets its
-          // customer leg's result from a later webhook (personCallBackFor).
-          ...(callIn ? ['direction', 'answered_by', conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
-            OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`)] : []))
+          ...callInSelects(conn, commitment))
         // Last in the chain, after every call_log reference: the sandbox
         // census (voice-relay-sandbox-dry-run.test.js) reads each one forward.
         .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b));
@@ -545,6 +564,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
           `LOWER(CONCAT_WS(',', er.to_address, er.cc_address, er.bcc_address)) LIKE '%' || (SELECT LOWER(TRIM(email)) FROM customers WHERE id = ? AND deleted_at IS NULL AND email IS NOT NULL) || '%'`,
           [customerId],
         ))
+        .modify((q) => { if (textedCallbackPromise(commitment)) q.whereRaw(NOT_AUTO_SENT_SQL); })
         // A wider raw window than LIMIT: rows the resolver rejects below
         // (internal forwards, mixed-recipient sends) must not crowd out an
         // older valid reply, and raw overflow is reported as truncation.
@@ -1065,7 +1085,9 @@ function customerWitness(record, commitment, records = []) {
     // counts only on that full proof with its customer leg completed
     // (personCallBackFor, the cardLegSql bar), for the model too.
     call: () => {
-      if (record.direction === 'inbound') return textCallbackAsk(commitment) && personAnsweredCallIn(record);
+      if (record.direction === 'inbound') {
+        return callInCounts(commitment) && personAnsweredCallIn(record) && (textCallbackAsk(commitment) || record.answered_talk === true);
+      }
       if (record.status !== 'completed') return false;
       if (textCallbackAsk(commitment)) {
         return record.card_attempt ? personCallBackFor(record) : Number(record.duration_seconds) >= 60 || personCallBack(record);
@@ -1284,20 +1306,22 @@ function replyFulfillment(evidence, commitment, { eventOnly = false } = {}) {
   // closed only by a TEXT a person wrote after it (owner 2026-10-01: a
   // promise the office then resolved by text, and the customer thumbed-up,
   // still rang the bell); calls and emails stay with the model for a promise,
-  // which judges whether they delivered it.
+  // which judges whether they delivered it, except a texted callback promise
+  // (textedCallbackPromise): talking to them, or a person's email, keeps it.
   const ask = customerAsk(commitment);
   // A customer's text asking for a call back is closed once a person spoke
   // with them by phone after it (owner 2026-10-03): they phoned in and a
   // person answered, or a staff call back reached them (personCallBack). A
   // text or an email is not the call they asked for.
-  const callBack = textCallbackAsk(commitment);
+  const callBack = callInCounts(commitment);
   if (!ask && !callBack && !staffPromise(commitment)) return null;
   // email_reply (a person's Gmail SENT row resolved to this customer) closes
   // a general ask exactly like sms/call — NEVER email_delivery, which is an
   // automated SendGrid send (coordinator correction #1, 2026-09-29).
   const answers = (row) => {
     if (ask) return ['sms', 'call', 'email_reply'].includes(row.type);
-    if (callBack) return row.type === 'call' && (personAnsweredCallIn(row) || personCallBackFor(row));
+    // A callback Waves promised is also kept by a person's email (owner 2026-12-26); one the customer asked for is not.
+    if (callBack) return (row.type === 'call' && (personAnsweredCallIn(row) || (personCallBackFor(row) && (textCallbackAsk(commitment) || row.settled_call === true)))) || (row.type === 'email_reply' && textedCallbackPromise(commitment));
     return row.type === 'sms' && operatorReply(row);
   };
   const replies = evidence.records.filter((row) => answers(row) && witnessAllowed(row, commitment, evidence.records, eventOnly));

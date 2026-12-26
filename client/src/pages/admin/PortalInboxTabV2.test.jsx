@@ -544,9 +544,13 @@ describe("Portal inbox tab: answers in the portal", () => {
     const row = (await screen.findByText("Pat Synthetic")).closest("[data-testid]");
     fireEvent.click(within(row).getByRole("button", { name: "Reply in portal" }));
     expect(within(row).getByText("They get a notice in the Waves app, or an email with your answer when they don't have the app.")).toBeInTheDocument();
+    const held = () => row.querySelector("[data-swipe-hold]"); // a swipe to another section would drop the answer
+    expect(held()).toBeNull();
     fireEvent.change(within(row).getByRole("textbox", { name: "Answer in the portal" }), { target: { value: "Friday works." } });
+    expect(held()).not.toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: "Send in portal" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent(changed);
+    expect(held()).not.toBeNull();
     expect(within(row).getByText("We text them your answer as soon as you send it, at any hour. If no text can go, we email it.")).toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Send in portal" }));
     expect(await screen.findByTestId("portal-sent-note")).toHaveTextContent("Sent to Pat Synthetic in the portal. We texted them your answer.");

@@ -5,6 +5,8 @@
 
 const mockDb = jest.fn();
 mockDb.schema = { hasTable: jest.fn(async () => true) };
+// This visit is the only one at its time (same-slot-visits-postgres.test.js covers several).
+jest.mock('../services/same-slot-visits', () => ({ ...jest.requireActual('../services/same-slot-visits'), sameSlotVisits: jest.fn(async () => []) }));
 jest.mock('../models/db', () => mockDb);
 jest.mock('../services/weather-forecast', () => ({
   getDailyRainOutlookBounded: jest.fn().mockResolvedValue(null),
@@ -466,14 +468,14 @@ describe('grouped confirm + calendar guards (codex #3609 r12)', () => {
     expect(confirmedRowStillShown(cur, svc, {})).toBe(false);
   });
 
-  test('reschedule CTA keeps inactive-account and unreviewed-dispatch guards without grouped-visit blocking', () => {
-    const src = require('fs').readFileSync(require.resolve('../routes/appointment-public'), 'utf8');
-    const tokenExpr = src.slice(src.indexOf('rescheduleToken: ('), src.indexOf('? null : svc.reschedule_token'));
-    expect(tokenExpr).not.toMatch(/visitInfo\.visit\b/);
-    expect(tokenExpr).not.toMatch(/frozenVisitVerdict/);
+  test('reschedule CTA keeps inactive-account and unreviewed-dispatch guards, and is off when the stop has several services (owner 2026-12-26)', () => {
+    const { pageRescheduleToken } = appointmentRouter._test;
+    const svc = { customer_active: true, status: 'pending', source_action: null, reschedule_token: 'tok' };
+    expect(pageRescheduleToken(svc, {})).toBe('tok');
+    expect(pageRescheduleToken(svc, { visit: { serviceCount: 2 } })).toBeNull();
     // Cancelled/inactive accounts get no CTA either (codex GH #3671 r8 P2).
-    expect(tokenExpr).toMatch(/svc\.customer_active !== true/);
-    expect(tokenExpr).toMatch(/dispatchOwnedUnreviewed\(svc\)/);
+    expect(pageRescheduleToken({ ...svc, customer_active: false }, {})).toBeNull();
+    expect(pageRescheduleToken({ ...svc, source_action: 'voice_agent' }, {})).toBeNull();
   });
 
   test('calendar eligibility is the SHARED grouped verdict (appointment-ics-eligibility.groupedIcsVerdict — the same one schedule.js advertises links from): a chained stop stays eligible after an earlier member\'s own window ended; ungrouped keeps the row rule; the token row\'s terminal state outranks (codex r24 P2 + uncapped audit)', () => {
@@ -544,7 +546,7 @@ describe('lone-member visit keeps the confirm race verdict (local codex audit)',
     const trx = jest.fn((table) => {
       const call = table === 'scheduled_services' ? ss++ : -1;
       const api = {
-        where: () => api, whereNot: () => api, whereNotIn: () => api, forUpdate: () => api,
+        where: () => api, whereIn: () => api, whereNot: () => api, whereNotIn: () => api, forUpdate: () => api,
         first: async () => anchor,
         select: async () => (call === 2 ? pendingSiblings : (call >= 4 && after ? after : members)),
         update: async (v) => { log.push(['update', table, v]); return 1; },
@@ -600,13 +602,10 @@ describe('lone-member visit keeps the confirm race verdict (local codex audit)',
     // page showed two but a sibling was cancelled since ⇒ CHANGED; garbage key ⇒ CHANGED
     await expect(membersMatchShown(membersTrx([{ id: 'a' }]), svc, { membershipKey: AB })).rejects.toMatchObject({ code: 'VISIT_STOP_MOVED' });
     await expect(membersMatchShown(membersTrx([{ id: 'a' }, { id: 'b' }]), svc, { membershipKey: 'nope' })).rejects.toMatchObject({ code: 'VISIT_STOP_MOVED' });
-    // matches ⇒ the live members come back; an ungrouped row never queries
+    // matches ⇒ the live members come back
     const okTrx = membersTrx([{ id: 'a' }, { id: 'b' }]);
     expect((await membersMatchShown(okTrx, svc, { membershipKey: AB })).map((m) => m.id)).toEqual(['a', 'b']);
     expect(okTrx.__api.forUpdate).toHaveBeenCalled(); // the whole live set is locked while the key is proven (codex r18)
-    trx = membersTrx([]);
-    expect(await membersMatchShown(trx, { id: 'a', visit_id: null }, { membershipKey: null })).toEqual([]);
-    expect(trx).not.toHaveBeenCalled();
   });
 
   test('a member awaiting its replacement slot makes the whole stop pendingRebook (local audit)', async () => {
@@ -767,7 +766,7 @@ describe('lone-member visit keeps the confirm race verdict (local codex audit)',
     const wire = (live, anchor = anchorRow) => {
       const updates = [];
       const api = {
-        where(w) { api._w = w; return api; }, whereNot(col, v) { api._not = v; return api; }, whereNotIn: () => api, forUpdate: () => api,
+        where(w) { api._w = w; return api; }, whereIn: () => api, whereNot(col, v) { api._not = v; return api; }, whereNotIn: () => api, forUpdate: () => api,
         // the anchor FOR UPDATE read (status in the projection) vs lockStopForRow's peek + verify
         first: async (...cols) => (cols.includes('status') ? anchor : { property_id: 'p1', customer_id: 'c1', scheduled_date: '2026-08-05' }),
         select: async () => { const not = api._not; api._not = null; return live.filter((m) => m.id !== not); }, // the sibling read excludes the anchor

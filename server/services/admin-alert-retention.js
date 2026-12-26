@@ -195,6 +195,8 @@ const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
 //   kind 'periodic' : a sweep raises it again while the condition holds.
 //   live            : name of a check in LIVE_CHECKS; a row it calls live is skipped.
 const RERING = [
+  { emitter: 'tech-cancel', files: ['services/tech-cancel-visit.js'], prefixes: ['tech-cancel:'], kind: 'event',
+    decision: 'expire: only a technician cancelling, skipping or ending that visit or plan again raises it again' },
   { emitter: 'station-placement', files: ['services/station-placement.js'], prefixes: ['station-placement:'], kind: 'event',
     decision: 'expire: only a new plan for the same visit (placed again, or blank for another reason) raises it again' },
   { emitter: 'autopay-paused', files: ['routes/customer-autopay.js'], prefixes: ['autopay-paused:'], kind: 'event',

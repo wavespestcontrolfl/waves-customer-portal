@@ -124,7 +124,7 @@ function spotRatePerGallon({ lineMeta, product, ratePer1000, bigTank, percent })
   if (bigTank || percent) return null;
   const declared = labelUseRate(lineMeta, product);
   // The spray volume the label states the rate over (Tekko Pro on cockroaches: 2 fl oz per gallon at 1 gal per 1,000 sq ft), if any.
-  if (declared) return { lo: declared.amount, hi: declared.amount, unit: declared.unit, carrier: labelRateCarrier(lineMeta, product) };
+  if (declared) return { lo: declared.amount, hi: declared.amountMax, unit: declared.unit, carrier: labelRateCarrier(lineMeta, product) };
   return Number(ratePer1000) > 0 ? null : perGallonRate(product);
 }
 

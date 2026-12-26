@@ -33,7 +33,7 @@ const visit = (serviceType, serviceKey, typedType, defaults) => ({
 });
 
 export const ROACH_VISITS = {
-  german: visit('German Roach Cleanout Service', 'german_roach', 'german_roach_knockdown', card(1, 'german_roach_cleanout', [line('antapex'), line('gentrol', 'spot_treatment', '2.6')])),
+  german: visit('German Roach Cleanout Service', 'german_roach', 'german_roach_knockdown', card(1, 'german_roach_cleanout', [line('antapex'), line('gentrol', 'spot_treatment', '1.3-5.2')])),
   palmetto: visit('Palmetto Roach Knockdown Service', 'pest_initial_palmetto_knockdown', 'palmetto_roach_knockdown', card(2, 'american_roach_exterior', [line('crosscheck'), line('granule', 'granular_broadcast')])),
   followup: visit('Cockroach Follow-Up', 'cockroach_control', 'cockroach', card(3, 'cockroach_followup', [])),
   vehicle: visit('Vehicle German Roach Treatment', 'vehicle_german_roach', 'cockroach', card(4, 'vehicle_roach', [line('antapex'), line('tekko', 'spot_treatment', '2')])),

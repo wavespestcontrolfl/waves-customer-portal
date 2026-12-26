@@ -21,8 +21,6 @@ describe("pickedServiceCanReadTreeDensity", () => {
     ["recurring mosquito", { svcMosquito: true }],
     ["lawn care", { svcLawn: true }],
     ["one-time lawn", { svcOnetimeLawn: true }],
-    ["dethatching", { svcDethatch: true }],
-    ["top dressing", { svcTopdress: true }],
     ["the flea exterior spray", { svcFlea: true, svcFleaExterior: true }],
   ])("is true for %s, alone or beside pest", (_label, picked) => {
     expect(pickedServiceCanReadTreeDensity(picked)).toBe(true);
@@ -32,6 +30,5 @@ describe("pickedServiceCanReadTreeDensity", () => {
   it("does not hide the box on other inputs: a service that can read it keeps it shown", () => {
     expect(pickedServiceCanReadTreeDensity({ svcTs: true, treeCount: "6" })).toBe(true);
     expect(pickedServiceCanReadTreeDensity({ svcLawn: true, measuredTurfSf: "4200" })).toBe(true);
-    expect(pickedServiceCanReadTreeDensity({ svcTopdress: true, topDressArea: "800" })).toBe(true);
   });
 });

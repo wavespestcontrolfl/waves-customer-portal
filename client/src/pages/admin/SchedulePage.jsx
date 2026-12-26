@@ -232,10 +232,9 @@ import {
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
 import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
-import { confirmCardHoldFeeChoice } from "../../lib/cardHoldCancel";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
 import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
-import { useCancelFeeNotice } from "../../components/schedule/CancelFeeNotice";
+import CancelVisitDialog from "../../components/schedule/CancelVisitDialog";
 import {
   deleteCompletionResumeBody,
   getCompletionResumeBody,
@@ -404,7 +403,6 @@ const MANAGER_APPROVAL_CODES = new Set([
   "repeat_irac_group",
   "repeat_hrac_group",
   "pgr_on_stressed_turf",
-  "st_augustine_dethatching",
 ]);
 function normalizeRateUnit(value) {
   const normalized = String(value || "")
@@ -2009,7 +2007,7 @@ const EDIT_MODAL_COMPLETE_BLOCKED = new Set(["completed", "cancelled", "canceled
 
 function EditModalCompleteButton({ service, onComplete, busy, confirmLeave, className = "font-medium flex-1 md:flex-initial", style }) {
   if (!onComplete || EDIT_MODAL_COMPLETE_BLOCKED.has(String(service?.status || ""))) return null;
-  const disabled = Boolean(busy?.saving || busy?.cancelling || busy?.newPayerSaving);
+  const disabled = Boolean(busy?.saving || busy?.newPayerSaving);
   return (
     <button
       type="button"
@@ -2217,17 +2215,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   useEffect(() => {
     setSeriesStale("");
   }, [form.scheduledDate]);
-  // Cancel-appointment confirm overlay.
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelScope, setCancelScope] = useState("this_only");
-  // Will the saved card be charged by this cancel, and why — fetched only
-  // while the cancel dialog is open (Codex #3800 r1 P2: this retained V1
-  // modal is the common desktop Edit → cancel path).
-  const cancelFee = useCancelFeeNotice(service?.id, { enabled: cancelOpen, scope: cancelScope });
-  const [cancelNotificationType, setCancelNotificationType] = useState("text");
-  const [cancelling, setCancelling] = useState(false);
-  const cancellingRef = useRef(false);
-  const [cancelError, setCancelError] = useState("");
   const [serviceGroups, setServiceGroups] = useState(EDIT_FALLBACK_SERVICES);
   // True once the live service catalog loaded; the static fallback carries
   // no server-derived percent-exclusion flags, so percentage previews are
@@ -2627,13 +2615,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   const [newPayerError, setNewPayerError] = useState("");
   const [newPayerNotice, setNewPayerNotice] = useState("");
   const closeEditor = () => {
-    if (!savingRef.current && !cancellingRef.current && !newPayerSaving) onClose();
-  };
-  const closeCancel = () => {
-    if (!cancellingRef.current) setCancelOpen(false);
+    if (!savingRef.current && !newPayerSaving) onClose();
   };
   const editorRef = useModalFocus(true, closeEditor);
-  const cancelRef = useModalFocus(cancelOpen, closeCancel);
   useLockBodyScroll();
 
   useEffect(() => {
@@ -2987,9 +2971,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       is_stackable: d.is_stackable,
     };
   };
-  const editorBusy = () => savingRef.current || cancellingRef.current || discountEntry.open;
+  const editorBusy = () => savingRef.current || discountEntry.open;
   const setLineDiscount = (key, presetId, customAmount) => {
-    if (savingRef.current || cancellingRef.current) return;
+    if (savingRef.current) return;
     const preset = linePresetById(presetId);
     if (discountEntry.needsAmount(preset, customAmount, key)) return;
     const picked = pickLineDiscount(preset, customAmount);
@@ -4100,44 +4084,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // no_show → cancelled transition) — don't offer a cancel that must fail.
   const canCancelAppointment = !isTerminalVisit;
 
-  const handleCancelAppointment = async () => {
-    if (cancellingRef.current || savingRef.current) return;
-    cancellingRef.current = true;
-    setCancelError("");
-    setCancelling(true);
-    // Card-hold visits inside the late-cancel window: the fee decision comes
-    // first — backing out of it aborts the cancel entirely.
-    try {
-      const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(service.id, { scope: cancelScope });
-      if (!proceed) return;
-      const result = await adminFetch(`/admin/dispatch/${service.id}/status`, {
-        method: "PUT",
-        body: JSON.stringify({
-          status: "cancelled",
-          scope: cancelScope,
-          notifyCustomer: cancelNotificationType === "text",
-          waiveCardHoldFee,
-          notes: "Cancelled from Edit appointment",
-        }),
-      });
-      if (
-        cancelNotificationType === "text" &&
-        result?.notificationSent === false
-      ) {
-        showScheduleSaveNotice(
-          `Appointment cancelled, but the text failed: ${result.notificationError || "customer was not notified"}`,
-        );
-      }
-      setCancelOpen(false);
-      onSaved?.();
-    } catch (e) {
-      setCancelError("Failed to cancel appointment: " + e.message);
-    } finally {
-      cancellingRef.current = false;
-      setCancelling(false);
-    }
-  };
-
   const customer = customerData?.customer || {};
   const customerDetailsId =
     serviceCustomerId || customer.id || null;
@@ -5090,7 +5036,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <button
                   type="button"
                   onClick={closeEditor}
-                  disabled={saving || cancelling || newPayerSaving}
+                  disabled={saving || newPayerSaving}
                   style={{
                     width: 44,
                     height: 44,
@@ -5158,15 +5104,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 justifyContent: "flex-end",
               }}
             >
-              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }} confirmLeave={confirmLeave} />{" "}
+              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, newPayerSaving }} confirmLeave={confirmLeave} />{" "}
               {canCancelAppointment && (
                 <button
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });
-                    setCancelError("");
                     setCancelOpen(true);
                   }}
-                  disabled={saving || cancelling}
+                  disabled={saving}
                   className="font-medium flex-1 md:flex-initial"
                   style={{
                     minHeight: 44,
@@ -5176,8 +5121,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     color: D.red,
                     border: `1px solid ${D.alertBorder}`,
                     fontSize: 14,
-                    cursor: saving || cancelling ? "wait" : "pointer",
-                    opacity: saving || cancelling ? 0.6 : 1,
+                    cursor: saving ? "wait" : "pointer",
+                    opacity: saving ? 0.6 : 1,
                     whiteSpace: "nowrap",
                   }}
                 >
@@ -5186,7 +5131,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}{" "}
               <button
                 onClick={() => handleSave({ takePayment: true })}
-                disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+                disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
                   ...editorAction,
@@ -5199,7 +5144,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               </button>{" "}
               <button
                 onClick={() => handleSave()}
-                disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+                disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
                   ...editorAction,
@@ -5212,7 +5157,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               </button>{" "}
               <button
                 onClick={closeEditor}
-                disabled={saving || cancelling || newPayerSaving}
+                disabled={saving || newPayerSaving}
                 className="font-medium"
                 style={{
                   width: 44,
@@ -5499,7 +5444,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   <label htmlFor="appointment-property" style={{ ...labelStyle, fontSize: 14 }}>Service address</label>
                   <select id="appointment-property" value={selectedPropertyId}
                     onChange={(event) => setSelectedPropertyId(event.target.value)}
-                    disabled={saving || cancelling || newPayerSaving} style={{ ...inputStyle, maxWidth: "100%" }}>
+                    disabled={saving || newPayerSaving} style={{ ...inputStyle, maxWidth: "100%" }}>
                     <option value="">Keep current appointment address</option>
                     {addressOptions.map((property) => (
                       <option key={property.id} value={property.id}>
@@ -6766,10 +6711,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     type="button"
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
-                      setCancelError("");
-                      setCancelOpen(true);
+                        setCancelOpen(true);
                     }}
-                    disabled={saving || cancelling}
+                    disabled={saving}
                     style={{
                       width: "100%",
                       minHeight: 44,
@@ -6780,8 +6724,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       border: `1px solid ${D.alertBorder}`,
                       fontSize: 14,
                       fontWeight: 700,
-                      cursor: saving || cancelling ? "wait" : "pointer",
-                      opacity: saving || cancelling ? 0.6 : 1,
+                      cursor: saving ? "wait" : "pointer",
+                      opacity: saving ? 0.6 : 1,
                     }}
                   >
                     Cancel appointment
@@ -6809,7 +6753,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             <button
               type="button"
               onClick={() => handleSave({ takePayment: true })}
-              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+              disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
                 ...editorBarAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
@@ -6821,7 +6765,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             <button
               type="button"
               onClick={() => handleSave()}
-              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+              disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
                 ...editorBarAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
@@ -6830,169 +6774,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             >
               {saving ? "Saving..." : "Save"}
             </button>
-            <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }}
+            <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, newPayerSaving }}
               confirmLeave={confirmLeave} className="" style={editorBarAction} />
           </div>
         )}
       </div>{" "}
       {cancelOpen && (
-        <div
-          onClick={closeCancel}
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.5)",
-            zIndex: 1100,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: isMobile ? 0 : 20,
-          }}
-        >
-          {" "}
-          <div
-            ref={cancelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cancel-appointment-title"
-            tabIndex={-1}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: D.card,
-              color: D.text,
-              borderRadius: 14,
-              padding: 24,
-              maxWidth: 460,
-              width: "100%",
-              border: `1px solid ${D.border}`,
-              ...(isMobile
-                ? {
-                    width: "100%",
-                    maxWidth: "none",
-                    height: "100%",
-                    maxHeight: "none",
-                    borderRadius: 0,
-                    boxSizing: "border-box",
-                    overflowY: "auto",
-                    paddingTop: "calc(24px + env(safe-area-inset-top, 0px))",
-                    paddingBottom: "calc(24px + env(safe-area-inset-bottom, 0px))",
-                    paddingLeft: "calc(24px + env(safe-area-inset-left, 0px))",
-                    paddingRight: "calc(24px + env(safe-area-inset-right, 0px))",
-                  }
-                : {}),
-            }}
-          >
-            {" "}
-            <div
-              id="cancel-appointment-title"
-              style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 8,
-              }}
-            >
-              Cancel appointment
-            </div>{" "}
-            <div style={{ fontSize: 14, color: D.muted, marginBottom: 16 }}>
-              This appointment will be removed from your calendar and will
-              appear as canceled in {customerName}&rsquo;s appointment history.
-            </div>{" "}
-            {cancelError && <p role="alert" style={{ color: D.red, fontSize: 14 }}>{cancelError}</p>}
-            {serviceHasSeries && (
-              <div style={{ marginBottom: 14 }}>
-                {" "}
-                <label style={labelStyle}>Apply changes to</label>{" "}
-                <select
-                  value={cancelScope}
-                  onChange={(e) => setCancelScope(e.target.value)}
-                  disabled={cancelling}
-                  className="font-medium"
-                  style={inputStyle}
-                >
-                  <option value="this_only">This appointment only</option>
-                  <option value="following">
-                    This and following appointments
-                  </option>
-                  <option value="series">All appointments in series</option>
-                </select>{" "}
-              </div>
-            )}{" "}
-            <div style={{ marginBottom: 18 }}>
-              {" "}
-              <label style={labelStyle}>Client booking notifications</label>{" "}
-              <select
-                value={cancelNotificationType}
-                onChange={(e) => setCancelNotificationType(e.target.value)}
-                disabled={cancelling}
-                className="font-medium"
-                style={inputStyle}
-              >
-                <option value="text">Text message (preferred)</option>
-                <option value="none">Don&rsquo;t send a notification</option>
-              </select>{" "}
-            </div>{" "}
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="cancel-fee-notice"
-              data-rule-code={cancelFee.code}
-              style={{ borderTop: `1px solid ${D.border}`, paddingTop: 12, marginBottom: 18 }}
-            >
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  letterSpacing: "0.04em",
-                  textTransform: "uppercase",
-                  color: cancelFee.tone === "charge" ? D.red : D.muted,
-                }}
-              >
-                {cancelFee.label}
-              </div>
-              <div style={{ fontSize: 14, lineHeight: "22px", color: D.text, marginTop: 4 }}>{cancelFee.text}</div>
-            </div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 8,
-                flexWrap: "wrap",
-              }}
-            >
-              {" "}
-              <button
-                onClick={closeCancel}
-                disabled={cancelling}
-                className="font-medium"
-                style={{
-                  minHeight: 44,
-                  padding: "10px 14px",
-                  borderRadius: 4,
-                  background: "transparent",
-                  color: D.text,
-                  border: "none",
-                  fontSize: 14,
-                  cursor: cancelling ? "wait" : "pointer",
-                }}
-              >
-                Keep appointment
-              </button>{" "}
-              <button
-                onClick={handleCancelAppointment}
-                disabled={cancelling}
-                className="font-medium"
-                style={{
-                  ...editorAction,
-                  cursor: cancelling ? "wait" : "pointer",
-                  opacity: cancelling ? 0.6 : 1,
-                }}
-              >
-                {cancelling ? "Cancelling..." : "Cancel appointment"}
-              </button>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>
+        <CancelVisitDialog service={service} series={Boolean(serviceHasSeries)} origin="Edit appointment"
+          onClose={() => setCancelOpen(false)} onDone={() => { setCancelOpen(false); onSaved?.(); }} />
       )}
     </div>,
     document.body,
@@ -7370,8 +7159,8 @@ function ProductSheetBody({ right, aside, summary, children }) {
 function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
   const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
-  const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
+  // What a short row is short of: the plan's amount, even when no dose is stated, or one full tank when none is planned.
+  const shortOf = p.tankNeed ? `. One ${p.tankNeed.gallons}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
   const stock = pending ? null : stockWord(p);
   const right = (
     <>
@@ -14035,7 +13824,7 @@ export function CompletionPanel({
   // noApplicationOutcomeConflict guard treats as "no application
   // performed"). That guard never runs for cockroach OR general/one-time
   // pest — it is scoped to specialty-service-closeouts.json's own service
-  // list (dethatching, plugging, mosquito, fire_ant, tick_control,
+  // list (plugging, mosquito, fire_ant, tick_control,
   // bee/wasp/mud-dauber removal, bed bug), which neither is in — so a
   // seeded default left on the form after switching to one of these
   // outcomes would still submit real service_products rows, compliance
@@ -14605,7 +14394,7 @@ export function CompletionPanel({
   });
   const managerPlanBlocks = treatmentPlanBlocks.filter((block) => {
     if (!MANAGER_APPROVAL_CODES.has(block?.code)) return false;
-    if (!block?.productId) return block?.code === "st_augustine_dethatching";
+    if (!block?.productId) return false;
     return selectedProductIds.has(String(block.productId));
   });
   const managerApprovalBlocks = [

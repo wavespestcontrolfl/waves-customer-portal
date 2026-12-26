@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import {
   ActionFeedback,
   Badge,
@@ -317,7 +318,7 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const submit = (e) => { e.preventDefault(); onSave(bodyFrom(form)); };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2">
+    <form data-swipe-free {...swipeHold(dirty)} onSubmit={submit} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-start gap-2">
         <Field label="Filing status" className="flex-1 min-w-[180px]">
           <Select value={form.filing_status} disabled={disabled} onChange={set("filing_status")}>
@@ -420,7 +421,7 @@ export default function ReturnTab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">Federal return</strong>
-            <Select aria-label="Tax year" className="sm:w-32" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
+            <Select data-swipe-free aria-label="Tax year" className="sm:w-32" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </Select>
             {filed && <Badge tone="strong">Filed {readableDate(detail.row.filed_on)}</Badge>}

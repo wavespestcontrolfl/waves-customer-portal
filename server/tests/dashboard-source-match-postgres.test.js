@@ -189,6 +189,30 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(overview.topline.totalRevenue).toBe(100);
   });
 
+  test('a lead is active and no customer: no count of customers takes it in', async () => {
+    const counts = async () => {
+      const [tier, city] = await Promise.all(['tier', 'city'].map(async (group_by) => (await executeDashboardTool('get_revenue_breakdown', { group_by })).rows));
+      const { topline } = await (await fetch(`${base}/revenue/overview`)).json();
+      const { overview } = await require('../services/pricing-intelligence').getMoneyModel();
+      const all = (rows) => rows.reduce((n, row) => n + row.count, 0);
+      return { tier: all(tier), city: all(city), overview: topline.activeCustomers, pricing: overview.totalCustomers };
+    };
+    const before = await counts();
+    await customer();
+    for (const pipeline_stage of ['new_lead', 'churned']) await customer({ pipeline_stage });
+    const after = await counts();
+    expect(Object.keys(after).map((key) => after[key] - before[key])).toEqual([1, 1, 1, 1]);
+  });
+
+  test('a Waves AI chart leaves out a review Google removed', async () => {
+    const reviews = async () => Number((await trx.raw('SELECT COUNT(*) AS n FROM ai_reviews')).rows[0].n);
+    const before = await reviews();
+    const review = (missing_since) => trx('google_reviews').insert({ google_review_id: randomUUID(), location_id: 'bradenton', reviewer_name: 'Synthetic', star_rating: 5, review_created_at: new Date(), missing_since });
+    await review(null);
+    await review(new Date());
+    expect(await reviews() - before).toBe(1);
+  });
+
   test('callback rate counts the Schedule: completed visits once each, callbacks it marks, cost from the costing ledger', async () => {
     const id = await customer();
     const visitOn = async (fields) => (await trx('scheduled_services').insert({

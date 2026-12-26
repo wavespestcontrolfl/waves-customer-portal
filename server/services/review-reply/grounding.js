@@ -195,8 +195,6 @@ const PUBLIC_FAMILY_BY_TYPE = Object.freeze({
   'Lawn Care': 'Lawn Care',
   'Lawn Fertilization': 'Lawn Care',
   'Weed Control': 'Lawn Care',
-  'Lawn Dethatching Service': 'Lawn Care',
-  'Lawn Top Dressing Service': 'Lawn Care',
   'Lawn Aeration': 'Lawn Care',
   'Sod Installation': 'Lawn Care',
   'Seasonal Mosquito Control Service': 'Mosquito Control',

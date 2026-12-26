@@ -1,4 +1,4 @@
-// Real migrated PostgreSQL, synthetic committed records removed afterwards. A technician corrects the phone or email of a
+// Real migrated PostgreSQL, synthetic committed records removed afterwards. A technician corrects the name, phone, email or address of a
 // customer on their route through the real route and the office's real save (owner 2026-12-26).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -17,9 +17,9 @@ const { etDateString } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
-postgres('a technician corrects a phone or email against migrated PostgreSQL', () => {
+postgres('a technician corrects a customer record against migrated PostgreSQL', () => {
   let db;
-  const made = { customers: [], technicians: [] };
+  const made = { customers: [], technicians: [], accounts: [] };
 
   beforeAll(() => {
     const url = new URL(process.env.DATABASE_URL);
@@ -30,6 +30,7 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     await db('notifications').whereRaw("metadata->'subject'->>'id' = ANY(?)", [made.customers]).del();
     await db('scheduled_services').whereIn('customer_id', made.customers).del();
     await db('customers').whereIn('id', made.customers).del();
+    await db('customer_accounts').whereIn('id', made.accounts).del();
     await db('technicians').whereIn('id', made.technicians).del();
     await db.destroy();
   });
@@ -74,14 +75,27 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     const phone = number();
     const email = `new-${row.id}@example.invalid`;
     const saved = await put(`/${row.id}/contact`, {
-      phone: `(${phone.slice(2, 5)}) ${phone.slice(5, 8)}-${phone.slice(8)}`, email: email.toUpperCase(), firstName: 'Changed', monthlyRate: 1, active: false, addressLine1: '9 Other St',
+      phone: `(${phone.slice(2, 5)}) ${phone.slice(5, 8)}-${phone.slice(8)}`, email: email.toUpperCase(), monthlyRate: 1, active: false, state: 'GA', waveguardTier: 'Gold', payerId: 1,
     });
     expect(saved).toEqual({ status: 200, body: { success: true } });
-    expect(await stored(row.id)).toMatchObject({ phone, email, first_name: 'Synthetic', active: row.active, address_line1: '1 Test Way', monthly_rate: row.monthly_rate });
+    expect(await stored(row.id)).toMatchObject({ phone, email, first_name: 'Synthetic', active: row.active, address_line1: '1 Test Way', state: row.state, waveguard_tier: row.waveguard_tier, payer_id: row.payer_id, monthly_rate: row.monthly_rate });
     const [note, ...more] = await bell(row.id);
     expect(more).toEqual([]);
     expect(note.title).toBe("Customers — check Synthetic Contact's new phone and email");
     expect(note.detail).toContain(`Phone: ${row.phone} to ${phone}.`);
+  });
+
+  test('saves a corrected name and address, on the main home too, and tells the admins each change', async () => {
+    const row = await customer({ address_line2: 'Apt 4', city: 'Bradenton', state: 'FL', zip: '34205' });
+    await db('customer_properties').insert({ customer_id: row.id, is_primary: true, active: true, address_line1: '1 Test Way', address_line2: 'Apt 4', city: 'Bradenton', state: 'FL', zip: '34205' });
+    await onRoute(row);
+    expect(await put(`/${row.id}/contact`, { lastName: 'Married', addressLine1: '22 New Rd', addressLine2: '', city: 'Venice', zip: '34285' })).toEqual({ status: 200, body: { success: true } });
+    const home = { address_line1: '22 New Rd', address_line2: null, city: 'Venice', zip: '34285' };
+    expect(await stored(row.id)).toMatchObject({ first_name: 'Synthetic', last_name: 'Married', phone: row.phone, ...home });
+    expect(await db('customer_properties').where({ customer_id: row.id, is_primary: true }).first()).toMatchObject(home);
+    const [note] = await bell(row.id);
+    expect(note.title).toBe("Customers — check Synthetic Married's new name and address");
+    expect(note.detail).toContain('Last name: Contact to Married. Address: 1 Test Way to 22 New Rd. Unit: Apt 4 to none. City: Bradenton to Venice. ZIP code: 34205 to 34285.');
   });
 
   test('the bell reports what this save changed, not another save that landed at the same moment', async () => {
@@ -116,7 +130,87 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     expect((await stored(mine.id)).phone).toBe(mine.phone);
   });
 
-  test.each([[{}], [{ phone: '' }], [{ email: ' ' }], [{ email: 'nobody' }], [{ phone: '12' }], [{ phone: { a: 1 } }]])('refuses %j and changes nothing', async (body) => {
+  test('with a second active home on the account, only the office changes the phone; the email stays open', async () => {
+    const accountId = randomUUID();
+    made.accounts.push(accountId);
+    await db('customer_accounts').insert({ id: accountId, first_name: 'Synthetic' });
+    const mine = await customer({ account_id: accountId, active: true });
+    const second = await customer({ account_id: accountId, active: true, address_line1: '2 Test Way' });
+    await onRoute(mine);
+    const refusal = { status: 409, body: { error: 'This customer has more than one home. Ask the office to change the phone.' } };
+    expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual(refusal);
+    // Digits in front of the number they have are not the same number.
+    expect(await put(`/${mine.id}/contact`, { phone: `44${mine.phone.slice(2)}` })).toEqual(refusal);
+    // The number as it will be saved is what counts: this one, sent back as stored, would be saved as another.
+    await db('customers').where({ id: mine.id }).update({ phone: '+4740000000' });
+    expect(await put(`/${mine.id}/contact`, { phone: '+4740000000' })).toEqual(refusal);
+    await db('customers').where({ id: mine.id }).update({ phone: mine.phone });
+    // Nothing of a refused save is kept, the email in it included.
+    expect(await put(`/${mine.id}/contact`, { phone: number(), email: `both-${mine.id}@example.invalid` })).toEqual(refusal);
+    expect(await stored(mine.id)).toMatchObject({ phone: mine.phone, email: mine.email });
+    expect(await bells(mine.id)).toEqual([]);
+
+    // The email alone, also beside the number they already have, however it is typed.
+    const email = `new-${mine.id}@example.invalid`;
+    const typed = `(${mine.phone.slice(2, 5)}) ${mine.phone.slice(5, 8)}-${mine.phone.slice(8)}`;
+    expect(await put(`/${mine.id}/contact`, { phone: typed, email })).toEqual({ status: 200, body: { success: true } });
+    expect(await stored(mine.id)).toMatchObject({ phone: mine.phone, email });
+
+    // The office still changes it.
+    mockStaff = { ...mockStaff, role: 'admin' };
+    const byOffice = number();
+    expect((await put(`/${mine.id}`, { phone: byOffice })).status).toBe(200);
+    expect((await stored(mine.id)).phone).toBe(byOffice);
+
+    // A closed or deleted second home does not count.
+    mockStaff = { ...mockStaff, role: 'technician' };
+    for (const gone of [{ active: false }, { active: true, deleted_at: new Date() }]) {
+      await db('customers').where({ id: second.id }).update(gone);
+      expect((await put(`/${mine.id}/contact`, { phone: number() })).status).toBe(200);
+    }
+
+    // Two homes kept on one profile count the same.
+    const home = (line, primary) => db('customer_properties').insert({ customer_id: mine.id, address_line1: line, city: 'Bradenton', zip: '34211', is_primary: primary, address_key: randomUUID() });
+    await db('customer_properties').where({ customer_id: mine.id }).del();
+    await home('1 Test Way', true);
+    expect((await put(`/${mine.id}/contact`, { phone: number() })).status).toBe(200);
+    await home('3 Test Way', false);
+    expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual(refusal);
+  });
+
+  test('two homes count when the first one carries no account id of its own', async () => {
+    const mine = await customer({ account_id: null, active: true });
+    made.accounts.push(mine.id);
+    await db('customer_accounts').insert({ id: mine.id, first_name: 'Synthetic' });
+    const second = await customer({ account_id: mine.id, active: true, address_line1: '2 Test Way' });
+    for (const home of [mine, second]) {
+      await onRoute(home);
+      expect((await put(`/${home.id}/contact`, { phone: number() })).body.error).toMatch(/more than one home/);
+      expect((await stored(home.id)).phone).toBe(home.phone);
+    }
+  });
+
+  test('a phone is not saved while a second home is being added', async () => {
+    const accountId = randomUUID();
+    made.accounts.push(accountId);
+    await db('customer_accounts').insert({ id: accountId, first_name: 'Synthetic' });
+    const mine = await customer({ account_id: accountId, active: true });
+    await onRoute(mine);
+    const adding = await db.transaction();
+    try {
+      // The lock a new home takes on the customer its phone matched.
+      await require('../utils/customer-comms-lock').lockCustomerComms(adding, mine.id);
+      expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual({ status: 409, body: { error: 'This customer is being updated. Try again in a moment.' } });
+      const id = randomUUID();
+      made.customers.push(id);
+      await adding('customers').insert({ id, account_id: accountId, active: true, first_name: 'Synthetic', last_name: 'Contact', phone: mine.phone, address_line1: '2 Test Way' });
+    } finally { await adding.commit(); }
+    expect((await put(`/${mine.id}/contact`, { phone: number() })).body.error).toMatch(/more than one home/);
+    expect((await stored(mine.id)).phone).toBe(mine.phone);
+  });
+
+  test.each([[{}], [{ phone: '' }], [{ email: ' ' }], [{ email: 'nobody' }], [{ phone: '12' }], [{ phone: { a: 1 } }],
+    [{ firstName: ' ' }], [{ addressLine1: '' }], [{ addressLine2: null }], [{ zip: '3428' }], [{ city: 'x'.repeat(201) }]])('refuses %j and changes nothing', async (body) => {
     const row = await customer();
     await onRoute(row);
     expect((await put(`/${row.id}/contact`, body)).status).toBe(400);

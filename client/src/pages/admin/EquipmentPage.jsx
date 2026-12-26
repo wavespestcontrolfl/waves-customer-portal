@@ -4,6 +4,7 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
@@ -160,7 +161,7 @@ export default function EquipmentPage() {
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
-      <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
+      <AdminCommandHeader swipe title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
       label: "Add",
       icon: Plus,
       onClick: event => {
@@ -194,7 +195,7 @@ export default function EquipmentPage() {
 // ── Equipment Tab ──
 // tool and safety: hand tools and PPE that ride on a truck (the truck kit,
 // docs/tool-inventory-tracker-scope.md); the Fleet icon map already knew them.
-const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "dethatcher", "backpack", "tool", "safety", "vehicle", "other"];
+const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "backpack", "tool", "safety", "vehicle", "other"];
 const STATUSES = ["active", "maintenance", "retired", "sold", "lost"];
 // A select's options, plus the row's own value when the list does not name it
 // (a category a seed wrote, a status the server set). Without it the select
@@ -421,7 +422,7 @@ function EquipmentForm({
         : type === "textarea" ? <Textarea {...input(key)} rows={3} /> : <Input type={type} {...input(key)} />}
     </Field>;
   const [title] = useState(e.id ? e.name : "New equipment");
-  return <div ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
+  return <div {...swipeHold(true)} ref={showForm} tabIndex={-1} role="group" aria-label={title} className="inv-product-form">
         <h2 className="inv-detail-title">{title}</h2>
         {error && <ActionFeedback error className="mb-4">
             {error}

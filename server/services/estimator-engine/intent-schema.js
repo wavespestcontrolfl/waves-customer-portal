@@ -15,7 +15,7 @@ const Ajv = require('ajv');
 // Engine service keys the composer may select, with the option enums the
 // pricing engine actually reads (see pricing-engine/estimate-engine.js).
 // Keys NOT listed here (wdo, exclusion, rodentTrapping, foam, plugging,
-// topDressing, dethatching, sanitation…) are deliberately excluded from
+// sanitation…) are deliberately excluded from
 // autonomous drafting — they are manual-scope or transaction-driven services;
 // the composer must `skip` with a reason instead of guessing.
 const SERVICE_OPTION_SCHEMAS = {
@@ -34,17 +34,10 @@ const SERVICE_OPTION_SCHEMAS = {
   germanRoach: {
     type: 'object',
     properties: {
-      // The cleanout pricer's tier keys. 'severe' exists as a pricer alias
-      // (collapses to heavy) but stays out of the enum — one canonical word
-      // per tier keeps the composer's choice auditable against the call.
+      // Never priced: a new home cleanout is one price (owner 2026-12-26).
+      // Kept so an intent written before that still validates.
       severity: { enum: ['light', 'moderate', 'heavy'] },
     },
-    // priceGermanRoach silently DEFAULTS a missing/invalid severity to the
-    // light (cheapest) tier — an intent without severity would green-lane a
-    // guessed underquote instead of skipping. Required forces the composer
-    // to establish infestation severity on the call or skip with a reason
-    // (same contract as stinging/bedBug).
-    required: ['severity'],
     additionalProperties: false,
   },
   lawn: {
@@ -104,8 +97,7 @@ const SERVICE_OPTION_SCHEMAS = {
     properties: { tier: { enum: ['seasonal9', 'monthly12'] } },
     // An unset tier silently priced the pricer's default program — a
     // program CHOICE (9-visit seasonal vs 12-visit monthly) the call must
-    // establish or the composer must skip, same contract as germanRoach
-    // severity.
+    // establish or the composer must skip, same contract as fleaComplexity.
     required: ['tier'],
     additionalProperties: false,
   },
@@ -132,7 +124,7 @@ const SERVICE_OPTION_SCHEMAS = {
       // fleaComplexity is the key the engine reads off services.flea
       // (estimate-engine's flea block); normalizeFleaComplexity silently
       // defaults anything else to 'light' (cheapest) — same
-      // guessed-underquote trap as germanRoach severity, so infestation
+      // guessed-underquote trap as stinging tier, so infestation
       // complexity is REQUIRED: establish it or skip.
       fleaComplexity: { enum: ['light', 'moderate', 'heavy'] },
       // Yard/exterior treatment selection — absent silently priced

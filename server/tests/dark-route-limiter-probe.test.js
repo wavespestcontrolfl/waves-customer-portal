@@ -48,7 +48,7 @@ jest.mock('express-rate-limit', () => {
   limiter.default = limiter;
   limiter.rateLimit = limiter;
   limiter.ipKeyGenerator = (ip) => ip;
-  limiter.MemoryStore = class MemoryStore {};
+  limiter.MemoryStore = class MemoryStore { init() {} };
   return limiter;
 });
 

@@ -36,6 +36,7 @@ const {
   applySplitBookingPrimaryIfActive,
   writeAddonsOrSplitSiblingsInTx,
   registerSplitReminders,
+  sendBookingConfirmations,
   splitAppointmentsResponseField,
 } = require('../services/multi-service-booking-split');
 const { collectiveMoveGateOn, movesAsSeries, singleMoveStamp } = require('../services/rebooker');
@@ -92,8 +93,7 @@ const {
 const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
 // An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
-// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
-// test) stay on the full form rather than the chemical lawn Fast Complete sheet.
+// mechanical/soil-test lawn jobs (plugging, soil test) stay on the full form rather than the chemical lawn Fast Complete sheet.
 function lawnFastCompleteOffered(completionProfile) {
   return lawnFastCompleteLive()
     && !isAreaAddOnCatalogKey(completionProfile?.serviceKey)
@@ -156,7 +156,7 @@ const {
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
 const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
-const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
+const { resolveBillingLane, duesCoverNewSeries, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../services/no-cost-visit-types');
@@ -8155,8 +8155,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true.
-      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(),
+      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true. GATE_TECH_CANCEL_VISITS: the same for Cancel appointment, GATE_TECH_CHANGE_PLAN for Plan.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(), techCancelVisits: require('../config/feature-gates').techCancelVisitsLive(), techChangePlan: require('../config/feature-gates').techChangePlanLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -10100,8 +10100,7 @@ async function scheduleCreateHandler(req, res, next) {
     // one to an already-stripped member row must (re)price the row there —
     // the schedule card's payer prediction surfaces the missing amount.
     const memberSeriesCovered = bookingBillingTermEffective !== 'prepay_annual'
-      && !customer?.payer_id
-      && resolveBillingLane(customer).mode === 'monthly_membership' && !!isRecurring;
+      && duesCoverNewSeries(customer) && !!isRecurring;
     const createInvoiceStamp = memberSeriesCovered ? false : createInvoiceEffective;
     // A priced ADD-ON riding a covered member visit keeps a price stamp so
     // the one-per-series review alert fires and Charge Now surfaces the
@@ -11333,10 +11332,9 @@ async function scheduleCreateHandler(req, res, next) {
     const stampCreatedRowsFromEstimateProperty = async () => {
       if (!createdAppointments.length) return;
       await require('../services/estimate-property-linkage').linkAcceptedEstimateProperty({
-        estimateId: linkedEstimateId,
-        customerId,
-        onlyServiceIds: createdAppointments.map((a) => a.id),
+        estimateId: linkedEstimateId, customerId, onlyServiceIds: createdAppointments.map((a) => a.id),
       });
+      await require('../services/package-followup-booking').bookFollowUpAfterEstimateLink(db, svc.id);
     };
     // Record the win for a phone-accepted quote — only now that the appointment
     // series is committed, so a booking failure can never strand an accepted
@@ -11704,17 +11702,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Fire the deferred confirmation SMS for any appointment that wants one
         // (the reminder rows were already inserted durably above). This is the
         // slow, Twilio-bound step: landline lookup + send.
-        try {
-          const AppointmentReminders = require('../services/appointment-reminders');
-          for (const appt of createdAppointments) {
-            if (!appt.confirmation) continue;
-            try {
-              await AppointmentReminders.sendConfirmation(appt.id);
-            } catch (e) {
-              logger.error(`Appointment confirmation SMS failed for ${appt.id}: ${e.message}`);
-            }
-          }
-        } catch (e) { logger.error(`Appointment confirmation SMS failed: ${e.message}`); }
+        await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
 
         // Office opted in to the secure-card / Auto Pay setup text (the
         // "Text card-on-file link" checkbox, OFF by default). Parent visit
@@ -15437,15 +15425,28 @@ router.post('/:id/no-show-report', async (req, res, next) => {
 });
 // What a visit costs this customer with nothing typed: the create handler's price, and its free re-service for a member.
 // `listed` is the figure the handler checks against expected_price.
-async function plainVisitPrice({ customer, service, propertyId }) {
+async function plainVisitPrice({ customer, service, propertyId, isRecurring = false, scheduledDate }) {
   const pricing = await buildAppointmentPricing({
     serviceRecord: service, serviceType: service.name, serviceId: service.id, customer,
-    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring: false },
+    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring },
+    recurringMembershipBooking: bookingCreatesWaveGuardCoverage({ isRecurring, serviceType: service.name, serviceRecord: service, customer, scheduledDate }),
   });
   const free = isReService({ serviceKey: service.service_key, serviceName: service.name, serviceType: service.name })
     && customerEligibleForFreeCallback(customer);
   return { price: free ? 0 : pricing.finalPrice ?? null, listed: pricing.finalPrice };
 }
+// A technician changes the plan of a stop on their own route (services/tech-change-plan.js).
+router.get('/:id/plan', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-change-plan').readPlan(req));
+  } catch (err) { next(err); }
+});
+router.put('/:id/plan', async (req, res, next) => {
+  try {
+    const { status, json } = await require('../services/tech-change-plan').changePlan(req, updateVisitDetails);
+    res.status(status).json(json);
+  } catch (err) { next(err); }
+});
 // A technician books a visit from a stop on their own route (services/tech-book-visit.js).
 router.get('/:id/next-visit', async (req, res, next) => {
   try {
@@ -25241,6 +25242,7 @@ async function assertGuardInputsFresh(trx, dateStr, technicianId, snapshot) {
     select: ['scheduled_services.id', ...ROUTE_WRITE_GUARD_COLUMNS.map((c) => `scheduled_services.${c}`),
       ...CUSTOMER_PREMISE_ALIASES, ...guardedCoordSelects(trx)],
   }).forUpdate('scheduled_services');
+  await require('../services/property-sizing-sync').attachAddOnVisits(trx, fresh);
   const changed = fresh.length !== snapshot.size
     || fresh.some((row) => routeWriteGuardSignature(row) !== snapshot.get(row.id));
   if (changed) throw Object.assign(new Error('schedule changed while optimizing'), { code: 'STALE_OPTIMIZE' });
@@ -25292,7 +25294,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone from customer city/zip if not already set
     for (const svc of services) {
@@ -25501,7 +25503,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone
     for (const svc of services) {
@@ -26385,6 +26387,7 @@ router.get('/card-request-availability', async (req, res, next) => {
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
     const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
     if (stations.length) payload.stationsWithPest = stations;
+    if (gates.bookEachServiceLive()) payload.visitPerService = require('../services/stop-reports').SHARED.map(({ source }) => source);
     res.json(payload);
   } catch (err) { next(err); }
 });

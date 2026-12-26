@@ -21,15 +21,18 @@
 // with the termite inspection (FastCompleteTermiteParts.jsx).
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { amountText, productUnits } from '../../lib/fast-complete-products';
+import { PEST_GALLON_CHOICES } from '../../lib/pest-sheet-rows';
 import {
   PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
-import { AmountEntry, OtherProductButton, useProductPicker } from './FastCompleteParts';
-import ProductList, { useOpenProduct } from './ProductList';
+import AmountTile, { useAmountTap } from './AmountTile';
+import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastCompleteParts';
+import GallonsPicker from './GallonsPicker';
 import ProductsHead from './ProductsHead';
+import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { Button, Input } from '../ui';
+import { Input } from '../ui';
 
 const WORK = 'termite treatment';
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
@@ -41,21 +44,22 @@ const PHOTO_SLOTS = [
 
 // The tech's words for the typed form's posted_notice options.
 const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }, { value: 'Not applicable', label: 'Not needed' }];
-const SOIL_STRENGTHS = SOIL_MIXES.map(({ strength }) => ({ value: strength, label: strength }));
 const TYPE_REMINDER = 'Your note doesn’t say which termites. Add it if you know. You can still finish.';
 
-function productRow(product, { where = '', added = false } = {}) {
+// `active` is null until the tech taps the product: it is on while the work is what it is `usualFor`.
+function productRow(product, { usualFor = [], added = false } = {}) {
   const { dimension, unit } = productUnits(product, { method: '' });
   return {
-    product, productId: product.id, name: product.name, where, added, active: added, info: termiteProductKind(product),
+    product, productId: product.id, name: product.name, usualFor, added, active: added || null, info: termiteProductKind(product),
     dimension, totalAmount: '', amountUnit: unit, gallons: null, strength: '', epa: '',
   };
 }
 
 const protocolRows = (products) => PROTOCOL_PRODUCTS
-  .map(({ name, where }) => ({ product: products.find((product) => name.test(product.name)), where }))
+  .map(({ name, usualFor }) => ({ product: products.find((product) => name.test(product.name)), usualFor }))
   .filter(({ product }) => product)
-  .map(({ product, where }) => productRow(product, { where }));
+  .map(({ product, usualFor }) => productRow(product, { usualFor }));
+const turnedOn = (row, work) => ({ ...row, active: row.active ?? row.usualFor.includes(work) });
 
 function treatmentContext(data) {
   const products = (Array.isArray(data?.products) ? data.products : []).filter(Boolean);
@@ -63,21 +67,23 @@ function treatmentContext(data) {
     products,
     rows: protocolRows(products),
     work: WORK_CHOICES.some((choice) => choice.value === data?.bookedWork) ? data.bookedWork : 'trench',
-    // The tech's own trace, else the feet on file for the home.
-    feet: [data?.tracedFeet, data?.homeFeet].map(Number).find((feet) => feet > 0) || '',
+    // The tech's own trace, else the feet the estimate priced, else the feet on file for the home.
+    feet: [data?.tracedFeet, data?.quotedFeet, data?.homeFeet].map(Number).find((feet) => feet > 0) || '',
     depth: Number(data?.quotedDepthFt) > 0 ? String(data.quotedDepthFt) : USUAL_DEPTH_FT,
   };
 }
 
+// A mix the tech adds went down in place of the usual one, unless that one was tapped on too.
+const madeWay = (row, added) => (row.active === null && row.info.kind === 'mix' && added.info.kind === 'mix' ? { ...row, active: false } : row);
+
 function useProductRows(ctx, form) {
   const [typed, setRows] = useState(ctx.rows);
-  const rows = useMemo(() => withLabelGallons(typed, form).map((row) => withSoilMix(row, form.work)), [typed, form]);
+  const rows = useMemo(() => withLabelGallons(typed.map((row) => turnedOn(row, form.work)), form).map((row) => withSoilMix(row, form.work)), [typed, form]);
   const updateRow = useCallback((productId, patch) => setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row))), []);
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)
     ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row))
-    : [...prev, productRow(product, { added: true })])), []);
-  const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
-  return { rows, active: useMemo(() => rows.filter((row) => row.active), [rows]), updateRow, addProduct, removeRow };
+    : [...prev.map((row) => madeWay(row, productRow(product))), productRow(product, { added: true })])), []);
+  return { rows, active: useMemo(() => rows.filter((row) => row.active), [rows]), updateRow, addProduct };
 }
 
 function noticeHold(work, notice) {
@@ -146,46 +152,43 @@ function TreatmentForm(props) {
       applicationsRecorded={active.length > 0}
       picker={picker}
     >
-      {isSoilRun(form.work) && <SoilSection form={form} locked={locked} setField={setField} />}
-      <ProductsSection products={products} work={form.work} locked={locked} picker={picker} />
+      <ProductsSection products={products} form={form} locked={locked} setField={setField} picker={picker} />
       <ChoiceChips title="Notice posted?" columns={3} choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
     </TermiteVisitForm>
   );
 }
 
-function tileDetail(row) {
-  const amount = row.active ? rowAmount(row) : null;
-  if (amount) return row.info.kind === 'mix' ? `${row.gallons} gal of mix` : amountText(row.totalAmount, row.amountUnit);
-  if (row.active) return 'How much?';
-  return [row.where, 'Tap if applied'].filter(Boolean).join(' · ');
+function lineDetail(row) {
+  if (!row.active) return 'Not used';
+  const amount = rowAmount(row);
+  if (!amount) return 'How much?';
+  const used = amountText(amount.totalAmount, amount.amountUnit);
+  return row.info.kind === 'mix' ? `${row.gallons} gal · ${used}` : used;
 }
 
-function SoilSection({ form, locked, setField }) {
+// Trench and rod work: what the gallons come from.
+function SoilFields({ form, locked, setField }) {
   const size = trenchSize(form);
   const box = (label, key, value = form[key]) => <NumberBox label={label} value={value} locked={locked} onChange={(next) => setField(key, next)} />;
   return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-product-editor-actions">
-        {box('Feet treated', 'feet')}
-        {box('Treatment depth (ft)', 'depth')}
-        {size && box('Trench width (in)', 'trenchWidth', size.width)}
-        {size && box('Trench depth (in)', 'trenchDepth', size.depth)}
-      </div>
-    </section>
+    <div className="tech-soil-fields">
+      {box('Feet treated', 'feet')}
+      {box('Treatment depth (ft)', 'depth')}
+      {size && box('Trench width (in)', 'trenchWidth', size.width)}
+      {size && box('Trench depth (in)', 'trenchDepth', size.depth)}
+    </div>
   );
 }
 
-function ProductsSection({ products, work, locked, picker }) {
-  const { rows, updateRow, removeRow } = products;
-  const [openId, setOpenId] = useOpenProduct(rows);
+function ProductsSection({ products, form, locked, setField, picker }) {
+  const { rows, updateRow } = products;
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
-      <ProductList
-        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
-        onActive={(row, active) => updateRow(row.productId, { active })}
-        editor={(row) => <ProductEditor row={row} soilMixes={hasSoilMixes(row, work)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />}
-      />
+      {isSoilRun(form.work) && <SoilFields form={form} locked={locked} setField={setField} />}
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+        {rows.map((row) => <ProductLine key={row.productId} row={row} work={form.work} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} />)}
+      </div>
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}
     </section>
   );
@@ -212,34 +215,48 @@ function TextBox({ label, placeholder, value, locked, onChange }) {
   );
 }
 
-// "51.2 fl oz Termidor SC · 0.06% · EPA 7969-210": what goes on the record.
-function recordLine(row) {
-  const amount = rowAmount(row);
-  if (!amount) return '';
-  const known = [strengthOf(row), epaOf(row) && `EPA ${epaOf(row)}`].filter(Boolean);
-  return [`${amountText(amount.totalAmount, amount.amountUnit)} ${row.name}`, ...known].join(' · ');
-}
-
-function ProductEditor({ row, soilMixes, locked, onChange, onRemove }) {
-  const amountId = useId();
-  const mix = row.info.kind === 'mix';
-  const line = recordLine(row);
+/** A tap on the product takes it off or puts it back; a tap on its amount opens the box that changes it. */
+function ProductLine({ row, work, locked, onChange }) {
+  const { groupRef, editing, tap, shut } = useAmountTap();
   return (
-    <div className="tech-product-editor">
-      {mix ? (
-        <NumberBox label="Gallons of mix" value={row.gallons} locked={locked} onChange={(gallons) => onChange({ gallons })} />
-      ) : (
-        <AmountEntry id={amountId} row={row} locked={locked} onChange={onChange} />
-      )}
-      {soilMixes && <ChoiceChips title="Strength" columns={3} choices={SOIL_STRENGTHS} value={row.info.strength} locked={locked} onPick={(soilStrength) => onChange({ soilStrength })} />}
-      {!row.info.strength && <TextBox label="Strength" placeholder="e.g. 0.06%" value={row.strength} locked={locked} onChange={(strength) => onChange({ strength })} />}
-      {!row.product?.epa_reg_number && <TextBox label="EPA number" placeholder="On the label" value={row.epa} locked={locked} onChange={(epa) => onChange({ epa })} />}
-      {line && <p className="tech-visit-muted" role="status">{line}</p>}
-      {row.added && (
-        <div className="tech-product-editor-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+    <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
+      <AmountTile
+        row={row} detail={lineDetail(row)} off={!row.active} added={row.active} disabled={locked}
+        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name} — not used` }}
+        onClick={() => { shut(); onChange({ active: !row.active }); }}
+        onAmount={row.active ? tap : undefined}
+      />
+      {row.active && (
+        <div className="tech-product-line-editor">
+          {row.info.kind === 'mix' ? <MixAmount row={row} work={work} editing={editing} locked={locked} onChange={onChange} /> : <UsedAmount row={row} locked={locked} onChange={onChange} />}
+          {!row.info.strength && <TextBox label="Strength" placeholder="e.g. 0.06%" value={row.strength} locked={locked} onChange={(strength) => onChange({ strength })} />}
+          {!row.product?.epa_reg_number && <TextBox label="EPA number" placeholder="On the label" value={row.epa} locked={locked} onChange={(epa) => onChange({ epa })} />}
         </div>
       )}
     </div>
+  );
+}
+
+function UsedAmount(props) {
+  const id = useId();
+  return <AmountEntry id={id} oneUnit {...props} />;
+}
+
+// A concentrate: its rate, its strength where the label has more than one, and its gallons.
+function MixAmount({ row, work, editing, locked, onChange }) {
+  const soil = isSoilRun(work);
+  const typed = row.gallons ?? '';
+  return (
+    <>
+      <p className="tech-visit-muted">{`${row.info.ozPerGal} fl oz per gallon`}</p>
+      {hasSoilMixes(row, work) && (
+        <SlideRow role="group" aria-label="Strength">
+          {SOIL_MIXES.map(({ strength }) => <Chip key={strength} label={strength} pressed={row.info.strength === strength} disabled={locked} onClick={() => onChange({ soilStrength: strength })} />)}
+        </SlideRow>
+      )}
+      {/* Along the foundation the gallons come from the feet and depth, so they are typed only to change them. */}
+      {!soil && <GallonsPicker quiet row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" options={PEST_GALLON_CHOICES} locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
+      {soil && (editing || !(Number(typed) > 0)) && <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" aria-label="Gallons sprayed" placeholder="Gallons" disabled={locked} value={typed} onChange={(e) => onChange({ gallons: e.target.value })} />}
+    </>
   );
 }

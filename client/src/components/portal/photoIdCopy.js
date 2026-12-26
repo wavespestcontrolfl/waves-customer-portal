@@ -27,19 +27,19 @@ export const SUBJECT_BODY_VALUE = { lawn: 'lawn', tree_shrub: 'tree_shrub', palm
 // unchanged; these are labels only, not separate upload slots.
 export const GUIDED_SHOT_LABELS = {
   lawn: [
-    'The whole affected area from standing height, with a landmark',
-    'The edge where bad meets good, from about 3 feet away',
-    'A blade or a pulled-up plug (roots and thatch), close, next to a coin',
+    'The whole spot from standing height, with a tree or driveway in view',
+    'The edge where good grass meets bad, from about 3 feet away',
+    'Up close, next to a coin: one blade, or a pulled-up piece with its roots',
   ],
   tree_shrub: [
     'The whole plant',
-    'A leaf, top side, in the shade of your hand',
-    'The leaf underside or the stem/bark where it looks wrong',
+    'The top of a leaf, in the shade of your hand',
+    'Under the leaf, or the stem or bark, where it looks wrong',
   ],
   palm: [
     'The whole palm',
-    'The oldest (lowest) fronds',
-    'The newest fronds and the spear at the top; the trunk base if anything looks soft, cracked, or has a shelf growing on it',
+    'The oldest fronds, at the bottom',
+    'The newest fronds at the top. If the trunk base is soft, cracked or has a growth on it, show that too',
   ],
 };
 

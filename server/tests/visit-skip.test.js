@@ -92,7 +92,7 @@ const planVisit = (over = {}) => ({
   is_callback: false, followup_included: false, scheduled_date: '2027-03-20', recurring_pattern: 'quarterly',
   service_id: 'pest-service', property_id: 'house-1', window_start: '09:00:00', ...over,
 });
-const office = (conn = memoryConn([])) => ({ conn, isAdmin: true, actorId: 'admin-1' });
+const office = (conn = memoryConn([])) => ({ conn, allowed: true, actorId: 'admin-1' });
 const bare = () => mockImpact.mockResolvedValue({ card_cancel_refusals: [] });
 const refused = (...codes) => mockImpact.mockResolvedValue({ card_cancel_refusals: codes });
 
@@ -115,7 +115,7 @@ describe('who may skip, and which visit', () => {
     expect(mockImpact).toHaveBeenLastCalledWith('visit-2', { conn, actorId: 'admin-1', piCache, piCacheOnly: false });
   });
 
-  test.each([[{ isAdmin: false }], [{}]])('a caller that is not the office is refused before anything is read (%j)', async (who) => {
+  test.each([[{ allowed: false }], [{}]])('a caller that is not the office is refused before anything is read (%j)', async (who) => {
     await expect(skipVerdict(planVisit(), { conn: memoryConn([]), ...who }))
       .resolves.toEqual({ eligible: false, code: 'admin_only', message: 'Only the office can skip a visit.' });
     expect(mockImpact).not.toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe('assertSkippable: the check at commit', () => {
   test('it reads the visit through the transaction it is given and lets an eligible skip pass', async () => {
     bare();
     const trx = memoryConn([planVisit()]);
-    await expect(assertSkippable(trx, 'visit-2', { isAdmin: true, actorId: 'admin-1' })).resolves.toBeUndefined();
+    await expect(assertSkippable(trx, 'visit-2', { allowed: true, actorId: 'admin-1' })).resolves.toBeUndefined();
     expect(mockImpact).toHaveBeenCalledWith('visit-2', { conn: trx, actorId: 'admin-1' });
   });
 
@@ -207,21 +207,21 @@ describe('assertSkippable: the check at commit', () => {
     bare();
     const trx = memoryConn([planVisit()]);
     const piCache = new Map();
-    await assertSkippable(trx, 'visit-2', { isAdmin: true, actorId: 'admin-1', piCache });
+    await assertSkippable(trx, 'visit-2', { allowed: true, actorId: 'admin-1', piCache });
     expect(mockImpact).toHaveBeenCalledWith('visit-2', { conn: trx, actorId: 'admin-1', piCache, piCacheOnly: true });
   });
 
   test('a PaymentIntent that appeared after the first check fails the skip: the classifier\'s throw is not swallowed', async () => {
     mockImpact.mockRejectedValue(new Error('PaymentIntent pi_1 was not checked before the lock'));
-    await expect(assertSkippable(memoryConn([planVisit()]), 'visit-2', { isAdmin: true, piCache: new Map() })).rejects.toThrow('was not checked before the lock');
+    await expect(assertSkippable(memoryConn([planVisit()]), 'visit-2', { allowed: true, piCache: new Map() })).rejects.toThrow('was not checked before the lock');
   });
 
   test.each([
-    ['a paid visit', () => refused('prepaid_coverage'), [planVisit()], { isAdmin: true }, 409, 'skip_prepaid', MESSAGES.prepaid],
-    ['a visit with an invoice', () => refused('invoice_linked'), [planVisit()], { isAdmin: true }, 409, 'skip_has_money_or_links', MESSAGES.has_money_or_links],
-    ['a visit another request completed first', bare, [planVisit({ status: 'completed' })], { isAdmin: true }, 409, 'skip_not_live', MESSAGES.not_live],
-    ['a visit that is gone', bare, [], { isAdmin: true }, 409, 'skip_not_live', MESSAGES.not_live],
-    ['a technician', bare, [planVisit()], { isAdmin: false }, 403, 'skip_admin_only', MESSAGES.admin_only],
+    ['a paid visit', () => refused('prepaid_coverage'), [planVisit()], { allowed: true }, 409, 'skip_prepaid', MESSAGES.prepaid],
+    ['a visit with an invoice', () => refused('invoice_linked'), [planVisit()], { allowed: true }, 409, 'skip_has_money_or_links', MESSAGES.has_money_or_links],
+    ['a visit another request completed first', bare, [planVisit({ status: 'completed' })], { allowed: true }, 409, 'skip_not_live', MESSAGES.not_live],
+    ['a visit that is gone', bare, [], { allowed: true }, 409, 'skip_not_live', MESSAGES.not_live],
+    ['a technician', bare, [planVisit()], { allowed: false }, 403, 'skip_admin_only', MESSAGES.admin_only],
   ])('%s is refused with a status, a code and a sentence for the office', async (_label, arrange, rows, who, status, code, message) => {
     arrange();
     await expect(assertSkippable(memoryConn(rows), 'visit-2', who)).rejects.toMatchObject({ status, code, message });
@@ -271,7 +271,7 @@ describe('skipPreview: what the cancel window shows', () => {
   });
 
   test('a technician gets the refusal, not the plan\'s dates', async () => {
-    await expect(skipPreview('visit-2', { conn: memoryConn(quarterly()), isAdmin: false }))
+    await expect(skipPreview('visit-2', { conn: memoryConn(quarterly()), allowed: false }))
       .resolves.toEqual({ eligible: false, code: 'admin_only', message: MESSAGES.admin_only, nextVisitDate: null, lawnRound: null });
   });
 

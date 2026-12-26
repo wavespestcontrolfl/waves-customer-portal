@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './ScheduleSaveNotice';
 import { adminFetch } from '../../lib/adminFetch';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
@@ -263,7 +263,7 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     adminFetch.mockImplementation((path, options) => (path === PREVIEW_PATH
       ? Promise.resolve({ ok: true, json: async () => preview })
       : profileFetch(path, options)));
-    render(<ScheduleCustomerSidebar service={recurring} onClose={() => {}} onCancel={onCancel} />);
+    render(<ScheduleCustomerSidebar service={recurring} canCancel onClose={() => {}} onCancel={onCancel} />);
     await waitFor(() => expect(screen.getByText('Visit 0')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
   }
@@ -277,7 +277,7 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     await openCancelWindow({ role: 'admin' }, { skip: eligible }, onCancel);
     const button = await screen.findByRole('button', { name: 'Skip this visit' });
     expect(previewAsked()).toBe(true);
-    expect(screen.getByText('The visit is marked Skipped. No make-up visit is booked. No text is sent to the customer.')).toBeTruthy();
+    expect(screen.getByText('No make-up visit is booked. No text is sent to the customer.')).toBeTruthy();
     expect(screen.getByText('Next visit: Mon, Feb 22, 2027')).toBeTruthy();
     fireEvent.click(button);
     await waitFor(() => expect(onCancel).toHaveBeenCalledWith(recurring));
@@ -303,7 +303,7 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     const onCancel = vi.fn();
     await openCancelWindow({ role: 'admin' }, { skip: eligible }, onCancel);
     const button = await screen.findByRole('button', { name: 'Skip this visit' });
-    fireEvent.change(screen.getByLabelText('Note for the office (not sent to the customer)'), { target: { value: '  away until April ' } });
+    fireEvent.change(screen.getByLabelText('Office note'), { target: { value: '  away until April ' } });
     const refusal = 'This visit has an invoice, a card or a linked visit on it. Cancel it instead.';
     // The profile and the preview are read by now, so the next request is the skip itself: the server refuses it.
     adminFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: refusal, code: 'skip_has_money_or_links' }) });
@@ -330,20 +330,23 @@ describe('ScheduleCustomerSidebar skip this visit', () => {
     confirmCardHoldFeeChoice.mockResolvedValue({ proceed: true, waiveCardHoldFee: false });
     await openCancelWindow({ role: 'admin' }, preview);
     await waitFor(() => expect(previewAsked()).toBe(true));
-    await screen.findByText('Client booking notifications');
+    await screen.findByRole('button', { name: 'Text customer' });
     expect(screen.queryByRole('button', { name: 'Skip this visit' })).toBeNull();
     expect(screen.queryByText(/Only a visit of a recurring plan/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment(s)' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Cancel appointment' })).getByRole('button', { name: 'Cancel appointment' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0][1].body).toMatchObject({ status: 'cancelled', scope: 'this_only' });
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith('v0', { scope: 'this_only' });
   });
 
-  it('a technician is never offered a skip, and the window does not ask the server for it', async () => {
-    adminFetch.mockClear();
+  it('a technician has no Cancel while it is off for them, and the same window as the office once it is on', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    render(<ScheduleCustomerSidebar service={recurring} onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('Visit 0')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Cancel appointment' })).toBeNull();
+    cleanup();
     await openCancelWindow({ role: 'technician' }, { skip: eligible });
-    await screen.findByText('Client booking notifications');
-    expect(previewAsked()).toBe(false);
-    expect(screen.queryByRole('button', { name: 'Skip this visit' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Skip this visit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Whole series' }).disabled).toBe(false);
   });
 });

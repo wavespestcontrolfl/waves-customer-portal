@@ -1,6 +1,6 @@
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // admin-ui-standard: v1
-import { Button } from '../ui';
+import { Button, Input } from '../ui';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 
@@ -97,10 +97,11 @@ function SkipEffectLines({ preview }) {
  * @param {object} props
  * @param {object} props.service      the visit (its `id` is read)
  * @param {boolean} props.enabled     an office login; false for a technician
+ * @param {boolean} [props.disabled] the window is saving, or not yet armed
  * @param {string} props.origin       the screen, for the status history note
  * @param {Function} [props.onSkipped] called with `service` once the skip is saved
  */
-export default function SkipVisitOption({ service, enabled, origin, onSkipped }) {
+export default function SkipVisitOption({ service, enabled, disabled = false, origin, onSkipped }) {
   const preview = useSkipPreview(service?.id, enabled);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -108,7 +109,7 @@ export default function SkipVisitOption({ service, enabled, origin, onSkipped })
   if (!preview) return null;
   if (!preview.eligible) {
     return preview.code === 'prepaid'
-      ? <div className="mt-3 text-14 leading-6 text-ink-secondary">{preview.message}</div>
+      ? <div className="text-14 leading-6 text-ink-secondary">{preview.message}</div>
       : null;
   }
 
@@ -125,27 +126,24 @@ export default function SkipVisitOption({ service, enabled, origin, onSkipped })
   };
 
   return (
-    <div className="mt-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
-      <div className="text-14 font-medium text-zinc-900">Or skip this visit</div>
+    <div className="rounded-[14px] border border-solid border-[var(--border-default)] px-3 py-3">
+      <div className="text-14 font-semibold text-ink-primary">Or skip this visit</div>
       <div className="mt-1 text-14 leading-6 text-ink-secondary">
-        The visit is marked Skipped. No make-up visit is booked. No text is sent to the customer.
+        No make-up visit is booked. No text is sent to the customer.
       </div>
       <SkipEffectLines preview={preview} />
-      <label className="mt-3 block text-14 text-zinc-900" htmlFor="skip-visit-note">
-        Note for the office (not sent to the customer)
-      </label>
-      <input
-        id="skip-visit-note"
-        type="text"
+      <Input
+        className="mt-3"
+        aria-label="Office note"
+        placeholder="Office note"
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        disabled={busy}
-        className="mt-1 w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+        disabled={busy || disabled}
       />
       <Button variant="primary" density="comfortable"
         type="button"
         onClick={confirmSkip}
-        disabled={busy}
+        disabled={busy || disabled}
         className="mt-3 w-full min-h-11"
       >
         {busy ? 'Skipping...' : 'Skip this visit'}

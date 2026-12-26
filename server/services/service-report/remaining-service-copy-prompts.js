@@ -195,7 +195,7 @@ Connect a recommendation to the finding and its documented rationale. A proposal
 
 Do not claim an inspection 'passed' or confer structural, regulatory, medical, or occupancy clearance. WDO/formal inspections use their authoritative form and the dedicated companion module. Administrative-only appointments or records without a completed assessment should not receive a fabricated service-performance report.`,
   physical_lawn: `SERVICE MODULE — PHYSICAL / RESTORATIVE LAWN WORK
-Use the precise physical service recorded: aeration, dethatching, topdressing, plugging, sod work, or another verified restoration service. These are distinct operations. Do not imply fertilization, herbicide, insecticide, fungicide, grading, irrigation repair, or mowing unless separately completed.
+Use the precise physical service recorded: aeration, plugging, sod work, or another verified restoration service. These are distinct operations. Do not imply fertilization, herbicide, insecticide, fungicide, grading, irrigation repair, or mowing unless separately completed.
 
 Describe the recorded area, material, and method and its supported objective. A requested quantity or property area does not prove the entire lawn received the work. Preserve sections deferred, excluded, or inaccessible and any documented limitations affecting establishment or recovery.
 
@@ -336,9 +336,7 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   termite_inspection: ['assessment', 'termite_inspection'],
   rodent_inspection: ['assessment', 'rodent_inspection'],
   rodent_general_one_time: ['assessment', 'rodent_inspection'],
-  dethatching: ['physical_lawn', null],
   plugging: ['physical_lawn', null],
-  top_dressing: ['physical_lawn', null],
   // Lawn soil test (20261102070000): a sample for the UF/IFAS soil lab. The assessment module keeps a collected sample
   // apart from a finished lab result.
   lawn_soil_test: ['assessment', null],

@@ -118,7 +118,7 @@ const DEFAULT_VISION_MIN_REMAINING_MS = 10000;
 const TURF_REVIEW_THRESHOLD_SQFT = 15000;
 const TURF_MANUAL_CONFIRMATION_SQFT = 20000;
 const TURF_HIGH_LOT_RATIO = 0.55;
-const TURF_PRICED_SERVICES = new Set(['LAWN', 'OT_LAWN', 'TOPDRESS', 'DETHATCH', 'PLUGGING']);
+const TURF_PRICED_SERVICES = new Set(['LAWN', 'OT_LAWN', 'PLUGGING']);
 // County-facts turf prior (2026-07-09 shadow-delta judgment, 95 paired prod
 // lookups): the vision estimate sits at ~half the deterministic county-facts
 // ceiling (lot − building footprint − assessed impervious) — vision/ceiling
@@ -4007,23 +4007,14 @@ function needsTurfManualConfirmation(profile = {}, selectedServices = [], option
     // (Codex r4 P1 #4639). Beds count — a no-lawn yard can still have them.
     if (!(unobservable && mosquitoSelected) || confirmedOutdoorAreaSf(profile) > 0) return null;
   }
-  // Services whose treated area is entered directly (front/back-yard scope)
-  // don't need whole-lawn turf confirmation when an explicit area is given.
-  // Exempt only when EVERY selected turf service is such a bounded add-on, so a
-  // Top Dressing + Plugging combo (each with its own area) clears together,
-  // while any whole-lawn service (LAWN/OT_LAWN/DETHATCH) still requires it.
-  // Plugging is always exempt: it never prices from turf (no plug area = no
-  // price, owner 2026-10-31).
-  const topDressArea = firstNonNegativeNumber(options.topDressArea);
-  const areaBoundedExempt = {
-    PLUGGING: true,
-    TOPDRESS: topDressArea > 0,
-  };
+  // Plugging never prices from turf (no plug area = no price, owner
+  // 2026-10-31), so a selection with no other turf service needs no whole-lawn
+  // confirmation. Any whole-lawn service (LAWN/OT_LAWN) still does.
   // (An empty turf list here means the unobservable mosquito case — never
   // vacuously exempt; and a bounded add-on's own area says nothing about the
   // mosquito yard, so the exemption never clears an unobservable mosquito
   // selection either.)
-  if (allTurfServices.length > 0 && allTurfServices.every((service) => areaBoundedExempt[service])
+  if (allTurfServices.length > 0 && allTurfServices.every((service) => service === 'PLUGGING')
       && !(unobservable && mosquitoSelected)) return null;
 
   // Stale-imagery conflict profiles (turfObservation 'unobservable') have
@@ -4057,8 +4048,6 @@ function needsTurfManualConfirmation(profile = {}, selectedServices = [], option
     turfServices = turfServices.filter((service) => ![
       'LAWN',
       'OT_LAWN',
-      'TOPDRESS',
-      'DETHATCH',
       'PLUGGING',
     ].includes(service));
   }
@@ -6077,13 +6066,13 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       exteriorSourceSuspected: !!o.fleaExteriorSourceSuspected,
     };
   }
-  // ROACH: manual specialty (full $450+ program) vs recurring auto-fire.
+  // ROACH: manual specialty (flat $350, two-visit home cleanout) vs recurring auto-fire.
   // The modular estimate engine auto-adds pest_initial_roach when recurring
   // pest carries any non-none roachType. Do not also inject the older
   // germanRoachInitial service here, or German jobs get billed twice.
   //
   // Standalone Cockroach Treatment routes by the form's roachType selector:
-  //   GERMAN  → priceGermanRoach (3-visit specialty, $450+)
+  //   GERMAN  → priceGermanRoach (two visits, $350; saved quotes keep their own terms)
   //   REGULAR → pricePestInitialRoach('regular', standalone=true) —
   //             single-visit native knockdown using the standalone scale
   //             ($202.50/$239/$289 by footprint).
@@ -6101,11 +6090,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   }
   if (roachServiceSelected) {
     if (standaloneRoachMeta.roachType === 'german') {
-      services.germanRoach = {
-        ...(o.germanRoachSeverity || o.roachSeverity
-          ? { severity: o.germanRoachSeverity || o.roachSeverity, severitySource: 'admin' }
-          : {}),
-      };
+      services.germanRoach = {};
     } else if (sel.has('PEST') && roachType === 'regular') {
       addSkippedService({
         skippedDuplicateRoachLine: true,
@@ -6220,29 +6205,6 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
         exclusionCompleted: !!o.rgExclusionCompleted,
         noActivityAfterFinalTrapCheck: !!o.rgNoActivityAfterFinalCheck,
       },
-    };
-  }
-  if (sel.has('TOPDRESS')) {
-    const topDressArea = Math.max(0, Number(o.topDressArea) || 0);
-    services.topDressing = topDressArea > 0
-      ? { depth: 'eighth', lawnSqFt: topDressArea }
-      : { depth: 'eighth' };
-  }
-  if (sel.has('DETHATCH')) {
-    services.dethatching = {
-      cleanupLevel: o.dethatchingCleanupLevel || o.cleanupLevel || 'none',
-      access: o.dethatchingAccess || o.dethatchingAccessDifficulty || o.access || 'easy',
-      grassType: track,
-      track,
-      debrisRemovalIncluded: o.dethatchingDebrisRemovalIncluded ?? o.debrisRemovalIncluded,
-      managerApproved: o.dethatchingManagerApproved ?? o.managerApproved,
-      managerApprovalReason: o.dethatchingManagerApprovalReason || o.managerApprovalReason || null,
-      thatchProbe1Inches: measurementValue(o.thatchProbe1Inches, o.dethatchingThatchProbe1Inches),
-      thatchProbe2Inches: measurementValue(o.thatchProbe2Inches, o.dethatchingThatchProbe2Inches),
-      thatchProbe3Inches: measurementValue(o.thatchProbe3Inches, o.dethatchingThatchProbe3Inches),
-      thatchDepthInches: measurementValue(o.thatchDepthInches, o.dethatchingThatchDepthInches),
-      thatchMeasurementSource: o.thatchMeasurementSource || o.dethatchingThatchMeasurementSource || 'manual',
-      manuallyEnteredLawnSqFt: measurementValue(p.measuredTurfSf, p.lawnSqFt),
     };
   }
   if (sel.has('PLUGGING')) {
@@ -6666,7 +6628,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
     v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
-    let fleaRecord = null, storedBlobForPriceRaise = null; await require('../services/termite-bait-length-source').setPreviewBaitLength(v1Input, req); await require('../services/estimate-tree-shrub-knob-replay').keepIntakeMosquitoPrices(v1Input, req._intakeEstimateId);
+    let fleaRecord = null, storedBlobForPriceRaise = null; await require('../services/termite-bait-length-source').setPreviewBaitLength(v1Input, req); await require('../services/estimate-tree-shrub-knob-replay').keepIntakePriceLists(v1Input, req._intakeEstimateId);
     if (options?.reviseEstimateId && req.techRole === 'admin') {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {

@@ -42,8 +42,6 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcBedbug', ['bedbug']],
   ['svcWasp', ['stinging', 'stingingv2', 'stinginginsect', 'stinginginsectv2', 'wasp']],
   ['svcPlugging', ['plugging', 'lawnplugging']],
-  ['svcTopdress', ['topdressing']],
-  ['svcDethatch', ['dethatching']],
 ]);
 const STRUCTURED_SERVICE_KEY_MAP = Object.freeze(
   Object.fromEntries(SERVICE_KEY_GROUPS.flatMap(([cb, keys]) => keys.map((k) => [k, cb]))),
@@ -57,13 +55,6 @@ const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
   pest: 'PEST',
   lawnpest: 'PEST',
   fungicide: 'FUNGICIDE',
-});
-
-const GERMAN_SEVERITY_MAP = Object.freeze({
-  light: 'light',
-  moderate: 'moderate',
-  medium: 'moderate',
-  heavy: 'heavy',
 });
 
 function canonicalKey(raw) {
@@ -115,8 +106,6 @@ function applyServiceSubtypes(key, val, flags) {
   }
   if (key === 'germanroach' || key === 'germanroachinitial') {
     flags.roachType = 'GERMAN';
-    const sev = GERMAN_SEVERITY_MAP[canonicalKey(val.severity)];
-    if (sev) flags.germanRoachSeverity = sev;
   }
 }
 

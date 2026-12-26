@@ -38,6 +38,14 @@ test.each([
   expect(seedAddOnRows({ ...own, key }, products, () => ({}))[0].methodInput).toBe(method);
 });
 
+test('the whole area starts at what the estimate sold, with its total, until the tech types another; spot work stays blank', () => {
+  const [row] = seedAddOnRows({ ...own, areaSqFt: 900 }, products, build);
+  expect(row).toMatchObject({ areaSqFt: '900', areaEstimated: true, totalAmount: '3.105', amountUnit: 'lb' });
+  expect(addOnRowPatch({ areaSqFt: '1000' }, { rate: '3.45', rateUnit: 'lb', areaSqFt: '900' })).toMatchObject({ areaSqFt: '1000', areaEstimated: false, totalAmount: '3.45' });
+  expect(seedAddOnRows({ ...own, areaSqFt: 900, governed: { ...governed, withheld: 'Not verified.' } }, products, build)[0]).not.toHaveProperty('totalAmount');
+  for (const key of ['area_addon_hardscape_weed', 'area_addon_lawn_insect_spot']) expect(seedAddOnRows({ ...own, key, areaSqFt: 900 }, products, build)[0]).not.toHaveProperty('areaSqFt');
+});
+
 test('a rate the server holds back starts blank; no product, no row; a web sweep and an ordinary visit seed nothing', () => {
   const [held] = seedAddOnRows({ ...own, governed: { ...governed, withheld: 'The label rate is not verified yet.' } }, products, build);
   expect(held).toMatchObject({ rateInput: '' });
@@ -47,8 +55,8 @@ test('a rate the server holds back starts blank; no product, no row; a web sweep
 });
 
 test('a cleared area clears the total it gave; a tank-mix rate leaves the typed total alone', () => {
-  expect(addOnRowPatch({ areaSqFt: '' }, { rate: 2, rateUnit: 'lb', areaSqFt: '900' })).toEqual({ areaSqFt: '', totalAmount: '' });
-  expect(addOnRowPatch({ areaSqFt: '900' }, { rate: 1, rateUnit: 'fl_oz/gal' })).toEqual({ areaSqFt: '900' });
+  expect(addOnRowPatch({ areaSqFt: '' }, { rate: 2, rateUnit: 'lb', areaSqFt: '900' })).toEqual({ areaSqFt: '', areaEstimated: false, totalAmount: '' });
+  expect(addOnRowPatch({ areaSqFt: '900' }, { rate: 1, rateUnit: 'fl_oz/gal' })).toEqual({ areaSqFt: '900', areaEstimated: false });
   expect(addOnRowPatch({ rate: '3' }, { rate: 2, rateUnit: 'lb', areaSqFt: '1000' })).toMatchObject({ rateInput: '3', rateUnitOverride: 'lb', totalAmount: '3' });
 });
 

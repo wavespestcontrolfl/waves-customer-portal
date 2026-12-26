@@ -282,7 +282,7 @@ describe('the sections', () => {
       for (const drawn of result.content.sections) expect([drawn.key, drawn.bullets.length > 0]).toEqual([drawn.key, true]);
       const tags = section(result, 'not_included');
       expect(tags.bullets).toEqual(tags.visual.items);
-      expect(tags.visual.items).toEqual(['Irrigation repairs', 'Mowing', 'Sod', 'Seed', 'Topdressing', 'Cultural repairs', 'Heavy shade corrections']);
+      expect(tags.visual.items).toEqual(['Irrigation repairs', 'Mowing', 'Sod', 'Seed', 'Cultural repairs', 'Heavy shade corrections']);
       expect(tags.visual.note).toMatch(/watering or mowing height/);
       const steps = section(result, 'typical_visit');
       expect(steps.visual.items.map((t) => t.title)).toEqual(['Check', 'Decide', 'Treat', 'Report']);

@@ -1921,7 +1921,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, services: { exclusion: { selected: true, approvedTotal: 1 } } } } },
       { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, services: { specialty: { selected: true, specialtyCustomTotal: 1 } } } } },
       { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, costPlusListBasis: 1, services: { pest: { selected: true, frequency: 4 } } } } },
-      { estimateData: { engineRequest: { profile: { homeSqFt: 2200 }, selectedServices: ['DETHATCHING'], options: { dethatchingManagerApprovalTrusted: true } } } },
+      { estimateData: { engineRequest: { profile: { homeSqFt: 2200 }, selectedServices: ['PLUGGING'], options: { managerApprovalTrusted: true } } } },
       { estimateData: { engineInputs: { property: { sqft: 2200 }, managerApprovalTrusted: true, services: { pest: { selected: true } } } } },
     ];
     for (const bad of extraAdjustmentPayloads) {
