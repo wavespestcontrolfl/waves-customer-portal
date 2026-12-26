@@ -322,8 +322,9 @@ describe('PR A: estimate page layout improvements', () => {
 
     // Entering a promo code triggers a /data refresh (repricing before approval).
     const dataCallsBefore = fetchMock.mock.calls.filter(([u]) => String(u).includes('/data')).length;
-    fireEvent.change(within(promoSection).getByRole('textbox'), { target: { value: 'SAVE20' } });
-    fireEvent.click(within(promoSection).getByRole('button', { name: /apply/i }));
+    fireEvent.click(within(promoSection).getByRole('button', { name: /^Add a / }));
+    fireEvent.change(screen.getByLabelText(/code$/i), { target: { value: 'SAVE20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => {
       expect(container.querySelector('[data-promo-applied="true"]')).not.toBeNull();
       const dataCallsAfter = fetchMock.mock.calls.filter(([u]) => String(u).includes('/data')).length;

@@ -770,7 +770,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
      `data-glass` attributes, so forced colours left it rendering glass over
      the user's own palette (G-10). Enumerated rather than `[class*="gc-"]`:
      that substring match also catches text and layout helpers
-     (`.gc-proof-item`, `.gc-gr-name`, `.gc-phone-cam`), and giving each of
+     (`.gc-gr-name`, `.gc-gr-text`), and giving each of
      those a Canvas background and a border turns the page into nested boxes.
      These are the `.gc-*` rules that actually paint a translucent or blurred
      material — grep `glass-components.css` for backdrop-filter / rgba
@@ -778,7 +778,6 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] .gc-freq-btn,
   html[data-glass-theme] .gc-mbb,
   html[data-glass-theme] .gc-mbb-btn,
-  html[data-glass-theme] .gc-proof,
   html[data-glass-theme] .gc-scarcity,
   html[data-glass-theme] .gc-section-cta,
   html[data-glass-theme] .gc-slot-priority,
@@ -799,11 +798,7 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass]::before,
   html[data-glass-theme] [data-glass]::after,
   .glass-scene-orbs,
-  .glass-scene-grain,
-  /* Decoration, not a surface: an absolutely positioned `inset: -30px` radial
-     glow behind the phone mockups. Flattening it to Canvas would draw a
-     bordered ellipse around them; it hides, like the scene orbs above. */
-  html[data-glass-theme] .gc-av-glow {
+  .glass-scene-grain {
     display: none !important;
   }
 }

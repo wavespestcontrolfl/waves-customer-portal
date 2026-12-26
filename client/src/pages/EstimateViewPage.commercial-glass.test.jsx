@@ -248,8 +248,8 @@ describe('residential estimate page is unchanged', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(residentialQuotePayload())));
     render(<EstimateViewPage />);
     await screen.findByText('Sample property review title');
-    expect(screen.getByText('The Waves app')).toBeInTheDocument();
-    expect(await screen.findByText('Reviews')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Track visits in the Waves app' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What neighbors say' })).toBeInTheDocument();
     expect(screen.getByLabelText('Ask Waves about this estimate')).toBeInTheDocument();
     expect(screen.queryByTestId('proposal-next-steps')).not.toBeInTheDocument();
   });
