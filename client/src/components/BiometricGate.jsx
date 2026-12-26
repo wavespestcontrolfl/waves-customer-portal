@@ -434,11 +434,9 @@ export default function BiometricGate({ children, graceMs = UNLOCK_GRACE_MS }) {
     if (el) {
       try { el.inert = locked; } catch { /* very old webview without inert */ }
     }
-    if (locked) {
-      const id = setTimeout(() => { try { unlockBtnRef.current?.focus(); } catch { /* noop */ } }, 0);
-      return () => clearTimeout(id);
-    }
-    return undefined;
+    if (!locked) return undefined;
+    const id = setTimeout(() => { try { unlockBtnRef.current?.focus(); } catch { /* noop */ } }, 0);
+    return () => clearTimeout(id);
   }, [locked]);
 
   // Activate the shared glass theme (glass-theme.css) so the overlay's
