@@ -3,10 +3,9 @@ import useVisitRate, { VisitRatesContext } from "./useVisitRate";
 import { visitRate } from "../../lib/visit-rates";
 import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
-import { Instructions, RateSlider } from "./MixParts";
+import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import { fieldName } from "../../lib/field-names";
 import ProductName from "./ProductName";
-import { MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 import { SeenList, conditionOf, sentences } from "./SeenProducts";
 
 // Any other spray service (cockroaches, fleas, bed bugs, mosquitoes, wasps) as orders: what goes in the tank on one slider, then
