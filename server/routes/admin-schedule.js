@@ -6226,6 +6226,8 @@ async function propagatePriceServiceToFollowingSiblings(conn, {
   return updatedIds;
 }
 
+const { oneTimeLawnNamer } = require('../services/one-time-lawn-visit');
+
 function formatServiceDisplay(primaryType, addons = []) {
   const names = [primaryType, ...addons.map((a) => a.serviceName || a.service_name)].filter(Boolean);
   if (names.length <= 1) return names[0] || primaryType || 'Service';
@@ -7458,7 +7460,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
+    const [addonsByServiceId, lawnNameOf] = [await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id)), await oneTimeLawnNamer(services)];
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -7636,7 +7638,7 @@ router.get('/', async (req, res, next) => {
       const normalizedType = normalizeServiceType(s.service_type);
       const category = detectServiceCategory(normalizedType);
       const serviceAddons = addonsByServiceId.get(s.id) || [];
-      const serviceTypeDisplay = formatServiceDisplay(normalizedType, serviceAddons);
+      const serviceTypeDisplay = formatServiceDisplay(lawnNameOf(s.id, normalizedType), serviceAddons);
       const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
 
       const rawNotes = String(s.notes ?? ''); const cleanedNotes = rawNotes.trim();
@@ -8306,7 +8308,7 @@ router.get('/week', async (req, res, next) => {
     const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
     const traceGateOn = weekTraceGateOn();
 
-    const weekNow = new Date();
+    const [weekNow, lawnNameOf] = [new Date(), await oneTimeLawnNamer(allServices)];
     const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
     const {
       addonsByServiceId,
@@ -8341,7 +8343,7 @@ router.get('/week', async (req, res, next) => {
       const servicePayloads = await runBoundedPool(effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY), services.map((s) => async () => {
         const svcType = normalizeServiceType(s.service_type);
         const serviceAddons = addonsByServiceId.get(s.id) || [];
-        const serviceTypeDisplay = formatServiceDisplay(svcType, serviceAddons);
+        const serviceTypeDisplay = formatServiceDisplay(lawnNameOf(s.id, svcType), serviceAddons);
         const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
         const checkoutInvoice = checkoutInvoicesResult.ok
           ? (checkoutInvoicesResult.value.get(String(s.id)) || null)
@@ -8712,7 +8714,7 @@ router.get('/month', async (req, res, next) => {
       .orderBy('scheduled_services.scheduled_date')
       .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
 
-    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id));
+    const [addonsByServiceId, lawnNameOf] = await Promise.all([loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services)]);
 
     // Group by date
     const byDate = {};
@@ -8729,7 +8731,7 @@ router.get('/month', async (req, res, next) => {
         customerId: s.customer_id,
         customerName: `${s.first_name || ''} ${s.last_name || ''}`.trim(),
         serviceType: svcType,
-        serviceTypeDisplay: formatServiceDisplay(svcType, serviceAddons),
+        serviceTypeDisplay: formatServiceDisplay(lawnNameOf(s.id, svcType), serviceAddons),
         serviceAddons,
         extraServiceTypes: serviceAddons.map((a) => a.serviceName).filter(Boolean),
         // Raw name for the same reason as the day/week payloads — the combined

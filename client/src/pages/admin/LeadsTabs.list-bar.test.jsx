@@ -49,8 +49,8 @@ describe('Leads search', () => {
     type('estimate sent');
     await waitFor(() => expect(lastRequest().get('search')).toBe('estimate sent'));
     expect(lastRequest().get('status')).toBeNull();
-    // One request for the plain list and one for the word: the stage does not ask by itself first.
-    expect(queueCalls()).toHaveLength(2);
+    // The plain list, then the word with the open leads beside it: the stage does not ask by itself first.
+    expect(queueCalls()).toHaveLength(3);
     type('');
     await waitFor(() => expect(lastRequest().get('search')).toBeNull());
     expect(lastRequest().get('status')).toBe('open');
@@ -78,9 +78,9 @@ describe('Leads search', () => {
     expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
   });
 
-  it('summarizes and clears active filters on a phone while preserving search, sort, and unrelated params', async () => {
+  it('summarizes and clears active filters on a phone while preserving search and unrelated params', async () => {
     vi.stubGlobal('innerWidth', 390);
-    mount('?keep=1&leadSort=source&leadPage=2&source_name=Google&from=2026-04-01&to=2026-04-30&status=won&builder_warranty=expiring');
+    mount('?keep=1&leadPage=2&source_name=Google&from=2026-04-01&to=2026-04-30&status=won&builder_warranty=expiring');
     await screen.findByRole('button', { name: 'QA Prospect' });
     expect(screen.getByText(/4 filters active.*Won/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
@@ -88,13 +88,11 @@ describe('Leads search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(lastRequest().get('status')).toBe('open'));
     expect(lastRequest().get('page')).toBe('1');
-    expect(lastRequest().get('sort')).toBe('source');
     expect(lastRequest().get('source_name')).toBeNull();
     expect(lastRequest().get('start_date')).toBeNull();
     expect(lastRequest().get('end_date')).toBeNull();
     expect(lastRequest().get('builder_warranty')).toBeNull();
     expect(route().get('keep')).toBe('1');
-    expect(route().get('leadSort')).toBe('source');
     expect(route().get('status')).toBeNull();
     expect(route().get('leadStatus')).toBeNull();
     expect(route().get('leadPage')).toBeNull();

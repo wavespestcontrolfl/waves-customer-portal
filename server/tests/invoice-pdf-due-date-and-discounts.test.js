@@ -73,12 +73,12 @@ describe('invoice PDF ET due-date overdue boundary (B-39)', () => {
     jest.setSystemTime(new Date('2026-07-19T01:00:00Z'));
 
     const callsStr = await captureCalls(() => buildInvoicePDFBuffer(invoice({ due_date: '2026-07-19' })));
-    expect(callsStr.map((c) => c.text)).toContain('DUE');
-    expect(callsStr.map((c) => c.text)).not.toContain('OVERDUE');
+    expect(callsStr.some((c) => /^Due \$/.test(c.text))).toBe(true);
+    expect(callsStr.some((c) => /^Overdue/.test(c.text))).toBe(false);
 
     const callsDate = await captureCalls(() => buildInvoicePDFBuffer(invoice({ due_date: new Date('2026-07-19T00:00:00.000Z') })));
-    expect(callsDate.map((c) => c.text)).toContain('DUE');
-    expect(callsDate.map((c) => c.text)).not.toContain('OVERDUE');
+    expect(callsDate.some((c) => /^Due \$/.test(c.text))).toBe(true);
+    expect(callsDate.some((c) => /^Overdue/.test(c.text))).toBe(false);
   });
 
   test('renders DUE (not OVERDUE) when due_date is today in ET', async () => {
@@ -87,8 +87,8 @@ describe('invoice PDF ET due-date overdue boundary (B-39)', () => {
     jest.setSystemTime(new Date('2026-07-19T16:00:00Z'));
 
     const calls = await captureCalls(() => buildInvoicePDFBuffer(invoice({ due_date: '2026-07-19' })));
-    expect(calls.map((c) => c.text)).toContain('DUE');
-    expect(calls.map((c) => c.text)).not.toContain('OVERDUE');
+    expect(calls.some((c) => /^Due \$/.test(c.text))).toBe(true);
+    expect(calls.some((c) => /^Overdue/.test(c.text))).toBe(false);
   });
 
   test('renders OVERDUE once ET calendar day passes due_date', async () => {
@@ -97,7 +97,7 @@ describe('invoice PDF ET due-date overdue boundary (B-39)', () => {
     jest.setSystemTime(new Date('2026-07-20T04:05:00Z'));
 
     const calls = await captureCalls(() => buildInvoicePDFBuffer(invoice({ due_date: '2026-07-19' })));
-    expect(calls.map((c) => c.text)).toContain('OVERDUE');
+    expect(calls.some((c) => /^Overdue \$/.test(c.text))).toBe(true);
   });
 
   test('keeps PAID and PREPAID badges even when due_date is in the past', async () => {
@@ -105,12 +105,12 @@ describe('invoice PDF ET due-date overdue boundary (B-39)', () => {
     jest.setSystemTime(new Date('2026-07-25T16:00:00Z'));
 
     const paidCalls = await captureCalls(() => buildInvoicePDFBuffer(invoice({ status: 'paid', due_date: '2026-07-19' })));
-    expect(paidCalls.map((c) => c.text)).toContain('PAID');
-    expect(paidCalls.map((c) => c.text)).not.toContain('OVERDUE');
+    expect(paidCalls.map((c) => c.text)).toContain('Paid');
+    expect(paidCalls.some((c) => /^Overdue/.test(c.text))).toBe(false);
 
     const prepaidCalls = await captureCalls(() => buildInvoicePDFBuffer(invoice({ status: 'prepaid', due_date: '2026-07-19' })));
-    expect(prepaidCalls.map((c) => c.text)).toContain('PREPAID');
-    expect(prepaidCalls.map((c) => c.text)).not.toContain('OVERDUE');
+    expect(prepaidCalls.map((c) => c.text)).toContain('Prepaid');
+    expect(prepaidCalls.some((c) => /^Overdue/.test(c.text))).toBe(false);
   });
 });
 
@@ -140,7 +140,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
     const calls = await captureCalls(() => buildInvoicePDFBuffer(inv));
     const row1 = calls.find((c) => c.text === label1);
     const row2 = calls.find((c) => c.text === label2);
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
 
     expect(row1).toBeDefined();
     expect(row2).toBeDefined();
@@ -177,7 +177,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
       line_items: lines,
     })));
     const firstDiscount = calls.find((c) => c.text === `${longLabel} #1`);
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     expect(firstDiscount).toBeDefined();
     expect(totalRow).toBeDefined();
     expect(firstDiscount.page).toBe(totalRow.page);
@@ -203,7 +203,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
     })));
     const subtotalRow = calls.find((c) => c.text === 'Subtotal');
     const discountRow = calls.find((c) => c.text === wrappedDiscount);
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     expect(subtotalRow).toBeDefined();
     expect(discountRow).toBeDefined();
     expect(totalRow).toBeDefined();
@@ -244,7 +244,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
       },
     ));
     const surchargeRow = calls.find((c) => c.text === 'Credit card surcharge (2.9%)');
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     expect(surchargeRow).toBeDefined();
     expect(totalRow).toBeDefined();
     expect(surchargeRow.page).toBe(totalRow.page);
@@ -321,7 +321,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
       total: 620,
       line_items: lines,
     })));
-    const totalLabel = calls.find((c) => c.text === 'TOTAL');
+    const totalLabel = calls.find((c) => c.text === 'Total');
     const totalAmount = calls.find((c) => c.text === '$620.00' && c.y === totalLabel?.y && c.page === totalLabel?.page);
     expect(totalLabel).toBeDefined();
     expect(totalAmount).toBeDefined();
@@ -335,7 +335,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
     }
   });
 
-  test('keeps a 17-line receipt totals block and PAID IN FULL stamp on page 1 when space permits', async () => {
+  test('keeps a 17-line receipt totals block on page 1 when space permits, and says Paid once', async () => {
     const lines = Array.from({ length: 17 }, (_, i) => ({
       description: `Quarterly Pest Service Row ${i + 1}`,
       quantity: 1,
@@ -361,13 +361,10 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
         metadata: { invoice_id: 'inv-1' },
       },
     ));
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
-    const stampRow = calls.find((c) => c.text === 'PAID IN FULL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     expect(totalRow).toBeDefined();
-    expect(stampRow).toBeDefined();
     expect(totalRow.page).toBe(1);
-    expect(stampRow.page).toBe(1);
-    expect(stampRow.y).toBeLessThanOrEqual(730);
+    expect(calls.some((c) => /paid in full/i.test(c.text))).toBe(false);
   });
 
   test('keeps Subtotal and TOTAL on the same page for a 15-row invoice with wrapped descriptions', async () => {
@@ -386,7 +383,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
       line_items: lines,
     })));
     const subtotalRow = calls.find((c) => c.text === 'Subtotal');
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     expect(subtotalRow).toBeDefined();
     expect(totalRow).toBeDefined();
     expect(subtotalRow.page).toBe(totalRow.page);
@@ -430,7 +427,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
         metadata: { invoice_id: 'inv-1' },
       },
     ));
-    const totalRow = calls.find((c) => c.text === 'TOTAL');
+    const totalRow = calls.find((c) => c.text === 'Total');
     const noteRow = calls.find((c) => c.text.includes('Keep this receipt for your records.'));
     expect(totalRow).toBeDefined();
     expect(noteRow).toBeDefined();
@@ -443,9 +440,9 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
     const calls = await captureCalls(() => buildInvoicePDFBuffer(invoice({
       notes: longNotes,
     })));
-    const notesHeading = calls.find((c) => c.text === 'NOTES');
+    const notesHeading = calls.find((c) => c.text === 'Notes');
     const lastLine = calls.find((c) => c.text.includes('Customer note line 70:'));
-    const continuation = calls.find((c) => c.text === 'Billing document · continued');
+    const continuation = calls.find((c) => c.text === 'Continued');
     expect(notesHeading).toBeDefined();
     expect(notesHeading.page).toBe(1);
     expect(lastLine).toBeDefined();
@@ -482,7 +479,7 @@ describe('invoice PDF wrapped discount labels in totalsBlock (B-39)', () => {
     const firstChunk = calls.find((c) => c.text.includes('Segment001'));
     const lastChunk = calls.find((c) => c.text.includes('Segment120'));
     const amountCall = calls.find((c) => c.text === '- $40.00');
-    const totalCall = calls.find((c) => c.text === 'TOTAL');
+    const totalCall = calls.find((c) => c.text === 'Total');
     expect(firstChunk).toBeDefined();
     expect(lastChunk).toBeDefined();
     expect(amountCall).toBeDefined();

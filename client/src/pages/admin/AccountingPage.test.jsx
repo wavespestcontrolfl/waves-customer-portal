@@ -34,7 +34,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
-    expect((await screen.findAllByText(/GATE_ACCOUNTING_GL=true/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Turned off")).length).toBeGreaterThan(0);
   });
 
   it("retries an unavailable status without presenting the ledger as disabled", async () => {
@@ -44,9 +44,9 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
 
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByRole("alert")).textContent).toContain("Status unavailable");
-    expect(screen.queryByText(/GATE_ACCOUNTING_GL=true/)).toBeNull();
+    expect(screen.queryByText("Turned off")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText(/GATE_ACCOUNTING_GL=true/)).toBeTruthy();
+    expect(await screen.findByText("Turned off")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });

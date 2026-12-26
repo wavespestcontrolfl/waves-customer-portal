@@ -87,14 +87,15 @@ function SpotRow({ mix, gallons }) {
   );
 }
 
-function SpotSection({ title, mixes, others = [], protocol }) {
+function SpotSection({ title, aside, note, mixes, others = [], protocol }) {
   const [gallons, setGallons] = useState(SPOT_TANKS[1]);
   const byTank = mixes.flat().some(({ lawnDose }) => spotText(lawnDose, 1) !== spotText(lawnDose, 4));
   if (!mixes.length && !others.length) return null;
   return (
-    <Section title={title} above={byTank && <TankPicker tanks={SPOT_TANKS} gallons={gallons} onPick={setGallons} />}>
+    <Section title={title} aside={aside} above={byTank && <TankPicker tanks={SPOT_TANKS} gallons={gallons} onPick={setGallons} />}>
       {mixes.map((mix) => <SpotRow key={mix[0].id} mix={mix} gallons={gallons} />)}
       {others.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={protocol} gallons={gallons} />)}
+      {note && <Row>{note}</Row>}
     </Section>
   );
 }
@@ -118,20 +119,26 @@ function sortProducts({ products, lawnGrass }) {
   };
 }
 
+// A one-time weed visit's own spray leads the sheet (owner 2026-12-26); the rest stay "only if you see it".
+const soldSpots = (spots) => ({ mix: spots.filter((product) => product.visitMix), ifSeenSpots: spots.filter((product) => !product.visitMix) });
+const lawnText = (lawnGrass) => [lawnGrass?.grassLabel, lawnGrass?.lawnSqft && `${lawnGrass.lawnSqft.toLocaleString("en-US")} sq ft`].filter(Boolean).join(" · ");
+
 export default function LawnMixSheet({ card, colors, lawn, children }) {
   if (!card.products.some((product) => product.lawnDose)) return children;
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
+  const { mix, ifSeenSpots } = soldSpots(spots);
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {lawn?.pending ? <p role="status">Checking the amounts…</p> : (
         <>
+          <SpotSection title={card.treatmentSheet?.title} aside={lawnText(card.lawnGrass)} note={card.treatmentSheet?.note} mixes={spotMixes(mix)} />
           {spread.length > 0 && (
             <Section title="Spread" aside={spread[0].lawnDose.sqft && `${Math.round(spread[0].lawnDose.sqft).toLocaleString("en-US")} sq ft`}>
               {spread.map((product) => <SpreadRow key={product.id} product={product} />)}
             </Section>
           )}
           {sprayTanks(spray).map((tank) => <SprayTank key={`${tank.waterGal}|${tank.sqft}`} {...tank} />)}
-          {spread.length + spray.length + skip.length === 0 && !card.planBlocks?.length && (
+          {spread.length + spray.length + skip.length === 0 && !card.planBlocks?.length && !card.treatmentSheet && (
             <Section title="Whole lawn"><Row>Nothing today. Look the lawn over and treat spots only.</Row></Section>
           )}
           {skip.length > 0 && (
@@ -145,7 +152,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
               {sold.map((product) => <SoldRow key={product.rowId || product.id} product={product} />)}
             </Section>
           )}
-          <SpotSection title="Only if you see it" mixes={spotMixes(spots)} others={ifSeen} protocol={card.protocol} />
+          <SpotSection title="Only if you see it" mixes={spotMixes(ifSeenSpots)} others={ifSeen} protocol={card.protocol} />
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}

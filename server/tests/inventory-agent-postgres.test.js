@@ -1162,6 +1162,8 @@ jest.setTimeout(30000);
       'auto_inventory_shadow_runs.product_id', 'auto_inventory_truck_sku_state.product_id',
       // a technician's ask for something not listed: a count and a name, no unit, rate or stock; a deleted product only clears it
       'item_asks.product_id',
+      // a duplicate's link to the product it was merged into: identity only, no rate, unit or stock; a removed product only empties it
+      'products_catalog.merged_into_id',
     ];
     const classified = new Set([...operational, ...notOperational]);
     expect(rows.map((row) => row.ref).filter((ref) => !classified.has(ref)).sort()).toEqual([]);

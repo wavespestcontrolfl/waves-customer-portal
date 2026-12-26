@@ -118,9 +118,9 @@ export default function AccountingPage() {
     return (
       <UiSurface className="max-w-4xl mx-auto">
         <Card>
-          <CardHeader><CardTitle>Ledger is disabled</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Ledger</CardTitle></CardHeader>
           <CardBody className="text-14 text-[var(--text-secondary)]">
-            An administrator can enable the ledger with <code>GATE_ACCOUNTING_GL=true</code>.
+            Turned off
           </CardBody>
         </Card>
       </UiSurface>

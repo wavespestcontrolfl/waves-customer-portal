@@ -88,7 +88,7 @@ function headerBar(doc, title) {
 }
 
 function sectionHeading(doc, text) {
-  ensureRoom(doc, 46);
+  ensureRoom(doc, 150);
   doc.moveDown(0.8);
   doc.y = drawFieldSectionHeading(doc, text, L, doc.y, W);
 }
@@ -155,7 +155,8 @@ function drawChunkedHardLine(doc, line, setBodyFont) {
     const firstTok = tokens[idx].trimEnd();
     const firstH = Math.ceil(doc.heightOfString(firstTok, { width: W, lineGap: 2 }));
     if (firstH > availH) {
-      if (doc.y > 72) {
+      // Not already at the top of a fresh page (72pt): a new page gives more room.
+      if (doc.y > 80) {
         advancePrepPage(doc);
         continue;
       }

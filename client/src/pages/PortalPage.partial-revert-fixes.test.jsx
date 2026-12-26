@@ -23,6 +23,7 @@ vi.mock('../utils/api', () => ({
 
 import api from '../utils/api';
 import { PropertyTab, DocumentSection } from './PortalPage';
+import { openPropertySection } from '../test-property-sections';
 
 // Matches the { customerId } session JWT payload tokenCustomerId decodes.
 const fakeJwt = (customerId) => `h.${btoa(JSON.stringify({ customerId }))}.s`;
@@ -34,6 +35,7 @@ const customer = {
 };
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/?tab=property#access'); // opens that section
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   api.getWateringPlan.mockResolvedValue({ available: false });
@@ -43,6 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/');
   cleanup();
   vi.restoreAllMocks();
 });
@@ -51,7 +54,7 @@ describe('PropertyTab pending-edit flush', () => {
   it('flushes a still-debounced edit when the tab unmounts', async () => {
     const { unmount } = render(<PropertyTab customer={customer} />);
 
-    const input = await screen.findByLabelText('Side Gate / Backyard Access');
+    const input = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(input, { target: { value: 'Lift latch, no code' } });
 
     // Unmount inside the 1s debounce window — the save must leave NOW (one
@@ -73,7 +76,7 @@ describe('PropertyTab pending-edit flush', () => {
       .mockResolvedValue({ preferences: {} });
 
     render(<PropertyTab customer={customer} />);
-    const input = await screen.findByLabelText('Side Gate / Backyard Access');
+    const input = await screen.findByLabelText('Side gate / backyard access');
 
     fireEvent.change(input, { target: { value: 'first value' } });
     fireEvent(window, new CustomEvent('waves:property-switching', { detail: { waiters: [] } }));
@@ -96,7 +99,7 @@ describe('PropertyTab pending-edit flush', () => {
   it('drops pending edits when the token was swapped to another property', async () => {
     api.token = fakeJwt('cust-1');
     const { unmount } = render(<PropertyTab customer={customer} />);
-    const input = await screen.findByLabelText('Side Gate / Backyard Access');
+    const input = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(input, { target: { value: 'gate code 4821' } });
 
     // Another tab switched properties: the storage handler adopts the new
@@ -113,7 +116,7 @@ describe('PropertyTab pending-edit flush', () => {
   it('still saves on unmount while the token belongs to this property', async () => {
     api.token = fakeJwt('cust-1');
     const { unmount } = render(<PropertyTab customer={customer} />);
-    const input = await screen.findByLabelText('Side Gate / Backyard Access');
+    const input = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(input, { target: { value: 'same identity save' } });
 
     unmount();
@@ -128,7 +131,7 @@ describe('PropertyTab pending-edit flush', () => {
   it('still flushes via the property-switching event while mounted', async () => {
     render(<PropertyTab customer={customer} />);
 
-    const input = await screen.findByLabelText('Side Gate / Backyard Access');
+    const input = await screen.findByLabelText('Side gate / backyard access');
     fireEvent.change(input, { target: { value: 'Gate stays open' } });
 
     const waiters = [];
@@ -151,6 +154,7 @@ describe('watering plan invalidation during irrigation autosave', () => {
     api.updatePropertyPreferences.mockImplementationOnce(() => new Promise((done) => { resolveFirst = done; }))
       .mockImplementationOnce(() => new Promise((done) => { resolveSecond = done; }));
     render(<PropertyTab customer={customer} />);
+    await openPropertySection('Sprinklers');
     expect(await screen.findByText('Run 30 minutes')).toBeInTheDocument();
     const input = screen.getByRole('spinbutton', { name: /Total minutes each zone runs/ });
     fireEvent.change(input, { target: { value: '25' } });

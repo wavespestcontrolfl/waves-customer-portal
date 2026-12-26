@@ -62,31 +62,29 @@ async function renderBilling(customer, props = {}) {
   render(<BillingTab customer={customer} refreshCustomer={vi.fn()} {...props} />);
   await waitFor(() => expect(api.getBalance).toHaveBeenCalled());
   // The loading copy also mentions payment history; wait for the section title.
-  await screen.findByText(/^Payment History$/i);
+  await screen.findByText(/^Payments$/);
 }
 
 describe('BillingTab — cancelled account is read-only (C4)', () => {
   it('hides Payment Methods, the auto-apply toggle, and Billing Preferences when cancelled', async () => {
     await renderBilling({ ...baseCustomer, cancelled: true, cancelledAt: '2026-08-22' });
-    expect(screen.queryByText('Payment Methods')).not.toBeInTheDocument();
-    expect(screen.queryByText('Billing Preferences')).not.toBeInTheDocument();
+    expect(screen.queryByText('Payment methods')).not.toBeInTheDocument();
+    expect(screen.queryByText('Bill reminders')).not.toBeInTheDocument();
     expect(screen.queryByTestId('auto-apply-credit-row')).not.toBeInTheDocument();
     // Reads survive.
-    expect(screen.getByText(/Payment History/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Payments$/)).toBeInTheDocument();
   });
 
   it('renders the management surfaces unchanged for an active account', async () => {
     await renderBilling({ ...baseCustomer, cancelled: false });
-    expect(screen.getByText('Payment Methods')).toBeInTheDocument();
-    expect(screen.getByText('Billing Preferences')).toBeInTheDocument();
+    expect(screen.getByText('Payment methods')).toBeInTheDocument();
+    expect(screen.getByText('Bill reminders')).toBeInTheDocument();
   });
 });
 
-// Owner 2026-11-21: Billing also carries Home's add-a-service offer (pest or
-// lawn, from the same recommendations read) and a refer-a-friend card. Home's
-// other cards (the mosquito note, irrigation advice) stay on Home, and a
-// cancelled account sees neither card.
-describe('BillingTab — add-a-service and refer cards', () => {
+// Offers and the refer card are on Home and My Plan (owner 2026-12-26). Billing
+// still finishes a purchase that returns here from a bank page.
+describe('BillingTab — a purchase returning from a bank page', () => {
   const RECS = {
     available: true,
     oneTap: false,
@@ -107,20 +105,12 @@ describe('BillingTab — add-a-service and refer cards', () => {
     slot: { date: '2026-08-20', windowStart: '08:00', windowEnd: '10:00', holdExpiresAt: new Date(Date.now() + 900000).toISOString() },
   });
 
-  it('an active account sees the offer (offers only) and the refer card', async () => {
+  it('an active account sees no offer and no refer card, and asks for no recommendations', async () => {
     api.getPropertyRecommendations.mockResolvedValue(RECS);
-    const onSwitchTab = vi.fn();
-    render(<BillingTab customer={{ ...baseCustomer, cancelled: false }} refreshCustomer={vi.fn()} onSwitchTab={onSwitchTab} />);
-    expect(await screen.findByText('Lawn Care')).toBeInTheDocument();
-    expect(screen.queryByText('Mosquito coverage')).not.toBeInTheDocument();
-    screen.getByRole('button', { name: 'Refer a friend' }).click();
-    expect(onSwitchTab).toHaveBeenCalledWith('refer');
-    // The request says which tab the customer tapped on, so the office
-    // request names Billing and not Home.
-    screen.getByRole('button', { name: 'Get estimate' }).click();
-    await waitFor(() => expect(api.requestPropertyRecommendation).toHaveBeenCalledWith(
-      expect.objectContaining({ cardId: 'plan_offer', serviceKey: 'lawn_care', surface: 'billing' }),
-    ));
+    await renderBilling({ ...baseCustomer, cancelled: false }, { onSwitchTab: vi.fn() });
+    expect(screen.queryByText('Lawn Care')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refer a friend' })).not.toBeInTheDocument();
+    expect(api.getPropertyRecommendations).not.toHaveBeenCalled();
   });
 
   // The offer's purchase overlay can save a payment method, and a consented
@@ -170,7 +160,7 @@ describe('BillingTab — add-a-service and refer cards', () => {
       expect(api.saveStripeCard).toHaveBeenCalledWith(null, 'si_1');
 
       fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
-      await screen.findByText(/^Payment History$/i);
+      await screen.findByText(/^Payments$/);
       expect(screen.getByRole('dialog', { name: /Add Lawn Care/ })).toBeInTheDocument();
       // One instance: the return was read once, and no card unmounted on
       // the way (an unmounted overlay releases the held purchase).
@@ -181,18 +171,11 @@ describe('BillingTab — add-a-service and refer cards', () => {
     }
   });
 
-  // Billing shows the plan (tier, discount, services under Plan Charges). A
-  // purchase confirmed from its offer card changes the plan, so Billing
-  // reloads the customer, and reads the offers again so the service just
-  // bought is no longer offered. The confirmation stays open through both.
-  it('a purchase confirmed from the Billing offer reloads the customer and the offers', async () => {
+  // The purchase can change how the account is billed, so the customer record,
+  // the payment methods and Auto Pay read again. The confirmation stays open.
+  it('a purchase confirmed on Billing reloads the customer, the cards and Auto Pay', async () => {
     window.history.replaceState({}, '', '/?stripe_setup_flow=one_tap_card&setup_intent=si_1&redirect_status=succeeded&one_tap_resume=p-7');
     try {
-      // The second read fails: the offer for the service just bought must
-      // still go away, and must not come back.
-      api.getPropertyRecommendations
-        .mockResolvedValueOnce(RECS)
-        .mockRejectedValue(new Error('recommendations read failed'));
       api.saveStripeCard.mockResolvedValue({});
       api.oneTapGet.mockResolvedValue(heldPurchase());
       api.oneTapConfirm.mockResolvedValue({
@@ -201,19 +184,15 @@ describe('BillingTab — add-a-service and refer cards', () => {
       });
       const refreshCustomer = vi.fn();
       render(<BillingTab customer={{ ...baseCustomer, cancelled: false }} refreshCustomer={refreshCustomer} onSwitchTab={vi.fn()} />);
-      expect(await screen.findByText('Not on your plan yet.')).toBeInTheDocument();
+      const confirm = await screen.findByText('Confirm');
       expect(refreshCustomer).not.toHaveBeenCalled();
-
-      fireEvent.click(await screen.findByText('Confirm'));
+      fireEvent.click(confirm);
       expect(await screen.findByText('Lawn Care is confirmed')).toBeInTheDocument();
       expect(api.oneTapConfirm).toHaveBeenCalledWith('p-7', { termsAccepted: true });
       expect(refreshCustomer).toHaveBeenCalledTimes(1);
-      // The payment methods and the Auto Pay data (the billing terms Plan
-      // Charges shows) read again: at mount, after the bank-page save, and
+      // The payment methods read again: at mount, after the bank-page save, and
       // after the purchase.
       await waitFor(() => expect(api.getCards).toHaveBeenCalledTimes(3));
-      await waitFor(() => expect(screen.queryByText('Not on your plan yet.')).not.toBeInTheDocument());
-      expect(api.getPropertyRecommendations).toHaveBeenCalledTimes(2);
       expect(screen.getByText('Lawn Care is confirmed')).toBeInTheDocument();
     } finally {
       window.history.replaceState({}, '', '/');

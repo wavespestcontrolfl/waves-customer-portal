@@ -402,11 +402,10 @@ function ReportFooterInteractiveLink({ reportUrl }) {
   }
   return (
     <>
-      Full interactive report:{' '}
       {/* a real <a> so the PDF carries a link annotation — viewer URL
           autodetection is optional, and this is the only route to the
           analysis this record intentionally omits */}
-      <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>{reportUrl}</a>
+      <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>Open the full report</a>
     </>
   );
 }
@@ -1140,8 +1139,7 @@ export default function ServiceReportDocument({ data, token }) {
       `}</style>
       <div className="doc-keep doc-letterhead" data-testid="doc-letterhead"><FieldMasthead /></div>
       <FieldTitle
-        eyebrow="Visit documentation"
-        title="SERVICE REPORT"
+        title="Service report"
         subtitle={data.serviceDisplayName || data.serviceType || null}
         reference={(
           <>
@@ -1152,7 +1150,7 @@ export default function ServiceReportDocument({ data, token }) {
       />
 
         {/* Info grid */}
-        <div className="doc-keep doc-info-grid field-info-grid" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.1fr 0.9fr' }}>
+        <div className="doc-keep doc-info-grid field-info-grid">
           {/* minWidth:0 on each column: grid otherwise honours a long unbroken
               email's min-content width and squeezes the other two columns. */}
           <div style={{ minWidth: 0 }}>
@@ -1176,20 +1174,16 @@ export default function ServiceReportDocument({ data, token }) {
             <InfoRow label="Time out">{fmtTime(data.visitTiming?.exitedAt)}</InfoRow>
             <InfoRow label="Contact">{interaction}</InfoRow>
           </div>
-          <div>
-            <SectionHeader>Conditions</SectionHeader>
-            {conditions ? (
-              <>
-                <InfoRow label="Temp">{conditions.temp_f != null ? `${conditions.temp_f} °F` : null}</InfoRow>
-                <InfoRow label="Humidity">{conditions.humidity_pct != null ? `${conditions.humidity_pct}%` : null}</InfoRow>
-                <InfoRow label="Wind">{conditions.wind_mph != null ? `${conditions.wind_mph} mph` : null}</InfoRow>
-                <InfoRow label={rainLabel}>{rainValue != null ? `${rainValue} in` : null}</InfoRow>
-                <InfoRow label="Sky">{conditions.sky}</InfoRow>
-              </>
-            ) : (
-              <div style={{ fontSize: 11, color: MUTED, padding: '2px 0' }}>Not recorded for this visit.</div>
-            )}
-          </div>
+          {conditions ? (
+            <div>
+              <SectionHeader>Conditions</SectionHeader>
+              <InfoRow label="Temp">{conditions.temp_f != null ? `${conditions.temp_f} °F` : null}</InfoRow>
+              <InfoRow label="Humidity">{conditions.humidity_pct != null ? `${conditions.humidity_pct}%` : null}</InfoRow>
+              <InfoRow label="Wind">{conditions.wind_mph != null ? `${conditions.wind_mph} mph` : null}</InfoRow>
+              <InfoRow label={rainLabel}>{rainValue != null ? `${rainValue} in` : null}</InfoRow>
+              <InfoRow label="Sky">{conditions.sky}</InfoRow>
+            </div>
+          ) : null}
         </div>
 
         {/* Summary */}
@@ -1902,8 +1896,8 @@ export default function ServiceReportDocument({ data, token }) {
         <RodentInspectionScopeFooter typed={typed} />
 
         {/* Record footer */}
-        <div className="doc-keep" style={{ borderTop: `1px solid ${LINE}`, marginTop: 18, paddingTop: 8, textAlign: 'center' }}>
-          <div style={{ fontSize: 10, color: MUTED, lineHeight: 1.6 }}>
+        <div className="doc-keep" style={{ borderTop: `1px solid ${LINE}`, marginTop: 8, paddingTop: 4, textAlign: 'center' }}>
+          <div style={{ fontSize: 10, color: MUTED, lineHeight: 1.45 }}>
             {/* No next-service line: stripLiveOnlyScheduleFields deletes
                 nextAppointment (and reportV2.snapshot.nextVisit) from EVERY
                 non-live render, precisely so a reschedule can't fossilize a

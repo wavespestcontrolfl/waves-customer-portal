@@ -15,6 +15,7 @@ const { liveStops } = require('./visit-tech-relay');
 const { spreaderSetting, spreaderCatalog, bagWeightForProduct } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
 const protocols = require('../config/protocols.json');
+const { surfactantWarning } = require('../../shared/surfactant-rules.cjs');
 
 const DAY_PLAN_ORDER = "COALESCE(scheduled_services.route_order, 999), COALESCE(scheduled_services.window_start, '23:59'), scheduled_services.created_at, scheduled_services.id";
 
@@ -391,15 +392,12 @@ function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }
 }
 
 const NON_SELECTIVE_RE = /\b(roundup|quik\s*pro|ranger\s*pro|glyphosate|diquat)\b/i;
-const SEDGEHAMMER_PLUS_RE = /\bsedge\s*hammer\s*(?:\+|plus)\b|halosulfuron[^a-z0-9]*5%/i;
 const FUSILADE_RE = /\bfusilade\b|fluazifop/i;
 const VENDRA_RE = /\bvendra\b/i;
 const RECOGNITION_RE = /\brecognition\b/i;
-const SURFACTANT_RE = /\b(surfactant|surf-?ac|90\/10|non-?ionic)\b/i;
 
 const productText = (p) => `${p?.name || ''} ${p?.active_ingredient || ''}`;
 const isHerbicideProduct = (p) => /\bherbicide\b/i.test(String(p?.category || '')) || NON_SELECTIVE_RE.test(productText(p));
-const isSurfactantProduct = (p) => /\badjuvant\b/i.test(String(p?.category || '')) || SURFACTANT_RE.test(String(p?.name || ''));
 
 function summarizeTankProducts(products) {
   const list = Array.isArray(products) ? products.filter(Boolean) : [];
@@ -409,8 +407,7 @@ function summarizeTankProducts(products) {
     hasVendra: list.some((p) => VENDRA_RE.test(productText(p))),
     hasFusilade: list.some((p) => FUSILADE_RE.test(productText(p)) && !VENDRA_RE.test(productText(p))),
     hasRecognition: list.some((p) => RECOGNITION_RE.test(String(p.name || ''))),
-    hasSedgePlus: list.some((p) => SEDGEHAMMER_PLUS_RE.test(productText(p))),
-    hasSurfactant: list.some(isSurfactantProduct),
+    surfactantLine: list.map((p) => surfactantWarning(p, list)).find(Boolean) || null,
   };
 }
 
@@ -439,9 +436,9 @@ const SPRAYER_WARNING_CHECKS = [
     message: () => 'Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.',
   },
   {
-    code: 'sedgehammer_plus_extra_surfactant',
-    when: (_rig, f) => f.hasSedgePlus && f.hasSurfactant,
-    message: () => 'SedgeHammer+ already includes surfactant — remove extra nonionic surfactant from this tank.',
+    code: 'surfactant',
+    when: (_rig, f) => Boolean(f.surfactantLine),
+    message: (_rig, f) => f.surfactantLine,
   },
 ];
 
@@ -454,7 +451,7 @@ function checkSprayerCompatibility(rigId, products = []) {
   const flags = summarizeTankProducts(products);
   const warnings = SPRAYER_WARNING_CHECKS
     .filter((check) => check.when(rig, flags))
-    .map((check) => ({ code: check.code, severity: 'warning', message: check.message(rig) }));
+    .map((check) => ({ code: check.code, severity: 'warning', message: check.message(rig, flags) }));
   return { ok: warnings.length === 0, rigId: rigId || null, rigName: rig?.name || null, warnings };
 }
 

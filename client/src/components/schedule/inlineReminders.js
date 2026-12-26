@@ -152,24 +152,6 @@ export function computeDispatchInlineIds({ active, date, isMobile, dayLayout, te
   }).inlineIds;
 }
 
-export function techStopMinutes(stop, win = null) {
-  const planned = win?.plannedArrivalMin ?? stop?.primary?.plannedArrivalMin;
-  if (Number.isFinite(planned)) return planned;
-  const raw = win?.windowStart || stop?.primary?.windowStart || stop?.primary?.window_start;
-  return parseReminderMinutes(typeof raw === 'string' ? raw.slice(0, 5) : null);
-}
-
-export function computeTechInlineReminders({ active, date, stops, staff, loading = false, error = null }) {
-  if (loading || error) return { inline: [], inlineIds: new Set() };
-  return selectInlineReminders(active, {
-    date,
-    items: stops,
-    assignedToId: staff?.id || null,
-    getItemMinutes: (stop) => techStopMinutes(stop),
-    getItemAddress: (stop) => stop?.primary?.address || '',
-  });
-}
-
 export function interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTime }) {
   const { inline } = selectInlineReminders(reminders, {
     date: dateStr,

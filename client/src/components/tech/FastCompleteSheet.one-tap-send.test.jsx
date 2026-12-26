@@ -271,7 +271,6 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       stops,
       operatorId: 'tech-adam',
       request,
-      rawHandleEnRoute: vi.fn(),
       openServiceReport,
       clearActiveSheets,
       fetchSchedule,

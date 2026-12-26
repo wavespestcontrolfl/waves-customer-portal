@@ -2,7 +2,7 @@
 // Payment Methods row hierarchy (owner ruling 2026-08-27): the row Auto Pay
 // is USING — from the server's autopay_selected_method_ids, never the
 // per-row autopayEnabled flag — offers Replace card / Turn off Auto Pay and
-// NO Remove; every other row keeps Set default / Remove. Gate off (or a
+// NO Remove; every other row keeps Use for Auto Pay / Remove. Gate off (or a
 // stale getAutopay) renders the legacy layout unchanged.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -102,7 +102,7 @@ describe('Payment Methods row hierarchy', () => {
     api.getAutopay.mockResolvedValue(autopayPayload());
     render(<BillingTab customer={customer} />);
 
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     const live = rowFor('4242');
     expect(within(live).getByRole('button', { name: 'Replace card' })).toBeInTheDocument();
     expect(within(live).getByRole('button', { name: 'Turn off' })).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe('Payment Methods row hierarchy', () => {
 
     const spare = rowFor('1881');
     expect(within(spare).getByRole('button', { name: 'Remove' })).toBeInTheDocument();
-    expect(within(spare).getByRole('button', { name: 'Set default' })).toBeInTheDocument();
+    expect(within(spare).getByRole('button', { name: 'Use for Auto Pay' })).toBeInTheDocument();
     expect(within(spare).queryByRole('button', { name: 'Replace card' })).not.toBeInTheDocument();
   });
 
@@ -121,7 +121,7 @@ describe('Payment Methods row hierarchy', () => {
     ] });
     api.getAutopay.mockResolvedValue(autopayPayload({ autopay_payment_method_id: 'pm-bank', autopay_selected_method_ids: ['pm-bank'] }));
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     const live = rowFor('6789');
     expect(within(live).getByRole('button', { name: 'Replace bank account' })).toBeInTheDocument();
     expect(within(live).queryByRole('button', { name: 'Replace card' })).not.toBeInTheDocument();
@@ -132,26 +132,26 @@ describe('Payment Methods row hierarchy', () => {
     api.getCards.mockResolvedValue({ cards: cards.map((c) => ({ ...c, autopayEnabled: true })) });
     api.getAutopay.mockResolvedValue(autopayPayload());
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     expect(within(rowFor('1881')).getByRole('button', { name: 'Remove' })).toBeInTheDocument();
-    expect(screen.getAllByText(/Auto Pay method/)).toHaveLength(1);
+    expect(screen.getAllByText('Used for Auto Pay')).toHaveLength(1);
   });
 
   it('Turn off Auto Pay confirms, then disables server-side and refreshes', async () => {
     api.getAutopay.mockResolvedValue(autopayPayload());
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     fireEvent.click(within(rowFor('4242')).getByRole('button', { name: 'Turn off' }));
     await waitFor(() => expect(api.updateAutopay).toHaveBeenCalledWith({ autopay_enabled: false }));
     expect(showCustomerConfirm).toHaveBeenCalled();
     await waitFor(() => expect(api.getCards).toHaveBeenCalledTimes(2));
   });
 
-  it('gate off → legacy layout: every row has Remove, no Auto Pay method badge', async () => {
+  it('gate off → legacy layout: every row has Remove, no Used for Auto Pay badge', async () => {
     api.getAutopay.mockResolvedValue(autopayPayload({ removal_guard: false }));
     render(<BillingTab customer={customer} />);
     await waitFor(() => expect(within(list()).getAllByRole('button', { name: 'Remove' })).toHaveLength(2));
-    expect(screen.queryByText(/Auto Pay method/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Used for Auto Pay')).not.toBeInTheDocument();
   });
 
   it('removing a verified bank row under ANY bank alias carries the 3-business-day ACH copy', async () => {
@@ -161,7 +161,7 @@ describe('Payment Methods row hierarchy', () => {
     ] });
     api.getAutopay.mockResolvedValue(autopayPayload());
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     fireEvent.click(within(rowFor('9001')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(showCustomerConfirm).toHaveBeenCalledWith(expect.stringMatching(/3 business days/), expect.anything()));
   });
@@ -180,7 +180,7 @@ describe('Payment Methods row hierarchy', () => {
     api.getAutopay.mockResolvedValue(autopayPayload());
     showCustomerConfirm.mockResolvedValue(false);
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     fireEvent.click(within(rowFor('1881')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(showCustomerConfirm).toHaveBeenCalledTimes(1));
     const [message, options] = showCustomerConfirm.mock.calls[0];
@@ -200,7 +200,7 @@ describe('Payment Methods row hierarchy', () => {
     api.getAutopay.mockResolvedValue(autopayPayload());
     showCustomerConfirm.mockResolvedValue(false);
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     fireEvent.click(within(rowFor('1881')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(showCustomerConfirm).toHaveBeenCalledTimes(1));
     const { container } = render(<div>{showCustomerConfirm.mock.calls[0][0]}</div>);
@@ -211,7 +211,7 @@ describe('Payment Methods row hierarchy', () => {
     api.getCards.mockResolvedValue({ cards: holdingCards() });
     api.getAutopay.mockResolvedValue(autopayPayload());
     render(<BillingTab customer={customer} />);
-    await screen.findByText(/Auto Pay method/);
+    await screen.findByText('Used for Auto Pay');
     fireEvent.click(within(rowFor('1881')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.removeCard).toHaveBeenCalledWith('pm-spare'));
   });

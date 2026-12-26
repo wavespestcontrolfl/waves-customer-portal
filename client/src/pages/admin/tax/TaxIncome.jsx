@@ -95,7 +95,7 @@ function DownloadPnl({ query, period }) {
   };
   return (
     <div className="col-span-2 space-y-2 md:ml-auto">
-      <Button variant="primary" className="w-full md:w-auto" onClick={download} loading={busy} disabled={busy || !query}>Download P&amp;L</Button>
+      <Button variant="primary" className="w-full md:w-auto" onClick={download} loading={busy} disabled={busy || !query}>Download</Button>
       {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
     </div>
   );
@@ -151,7 +151,9 @@ function TaxStatement({ pnl, onSaved }) {
     <>
       {/* Refunds and fees come from the synced payout records: while those lag, the figures are not final. */}
       {pnl.coverage?.note ? (
-        <div className="rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">{pnl.coverage.note}</div>
+        <div className="text-14 text-alert-fg">
+          {pnl.coverage.lastBalanceSyncAt ? "Refunds and card fees are not up to date." : "Refunds and card fees are missing."} Sync them in Banking.
+        </div>
       ) : null}
       <StatementView model={taxIncome(pnl)} />
       {pnl.depreciationDisclosure?.note ? (

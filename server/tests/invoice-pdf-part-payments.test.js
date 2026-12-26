@@ -107,17 +107,19 @@ describe('invoice PDF totals block', () => {
   test('$40 paid and $10 credit: prints Paid so far and Amount due $50.00, keeps TOTAL $100.00', async () => {
     const inv = invoice({ credit_applied: 10 });
     const texts = await renderedText(() => buildInvoicePDFBuffer(inv));
-    expect(valueAfter(texts, 'TOTAL')).toBe('$100.00');
+    expect(valueAfter(texts, 'Total')).toBe('$100.00');
     // The PDF's Helvetica has no U+2212 minus sign (it printed a quote mark), so deductions print a hyphen.
     expect(valueAfter(texts, 'Account credit applied')).toBe('- $10.00');
     expect(valueAfter(texts, 'Paid so far')).toBe('- $40.00');
     expect(valueAfter(texts, 'Amount due')).toBe('$50.00');
+    // The top of the page names what is still owed, not the original total.
+    expect(texts.some((text) => /^(Due|Overdue) \$50\.00$/m.test(text))).toBe(true);
     expect(texts).not.toContain('$90.00');
   });
 
   test('$40 paid, no credit: prints Amount due $60.00 (it printed none before)', async () => {
     const texts = await renderedText(() => buildInvoicePDFBuffer(invoice()));
-    expect(valueAfter(texts, 'TOTAL')).toBe('$100.00');
+    expect(valueAfter(texts, 'Total')).toBe('$100.00');
     expect(texts).not.toContain('Account credit applied');
     expect(valueAfter(texts, 'Paid so far')).toBe('- $40.00');
     expect(valueAfter(texts, 'Amount due')).toBe('$60.00');

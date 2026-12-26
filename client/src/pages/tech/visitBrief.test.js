@@ -1,30 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fmtMoney,
-  lawnGateLabels,
-  prepaidLine,
-  quotedLineLabel,
-  quotedTermsLabel,
-  recordlessVisitNeedsCloseout,
-  shortAddress,
-  smsHref,
-  stopAccessIndicator,
-  stopCollectSummary,
-  telHref,
-  visitMoneySummary,
+  fmtMoney, quotedLineLabel, quotedTermsLabel, shortAddress, smsHref, stopAccessIndicator, stopCollectSummary, telHref, visitMoneySummary,
 } from './visitBrief';
-
-describe('recordlessVisitNeedsCloseout', () => {
-  const closeout = { status: 'completed', has_service_record: false, visitId: 'visit-1', visitCloseoutEnabled: true };
-
-  it('allows only an explicitly recordless completed combined visit', () => {
-    expect(recordlessVisitNeedsCloseout(closeout)).toBe(true);
-    expect(recordlessVisitNeedsCloseout({ ...closeout, has_service_record: true })).toBe(false);
-    expect(recordlessVisitNeedsCloseout({ ...closeout, has_service_record: undefined })).toBe(false);
-    expect(recordlessVisitNeedsCloseout({ ...closeout, status: 'cancelled' })).toBe(false);
-    expect(recordlessVisitNeedsCloseout({ ...closeout, visitId: null })).toBe(false);
-  });
-});
 
 describe('fmtMoney', () => {
   it('formats and trims .00; refuses non-numbers', () => {
@@ -146,32 +123,6 @@ describe('visitMoneySummary', () => {
   });
 });
 
-describe('prepaidLine', () => {
-  it('names annual-prepay coverage ONLY when the term-validated prediction confirms it', () => {
-    expect(prepaidLine({
-      prepaidAmount: 999,
-      prepaidMethod: 'annual_prepay_invoice',
-      billingLane: { prediction: { kind: 'covered_annual', amount: 0 } },
-    })).toBe('Annual prepay on file');
-    // A stale stamp (refund/void/expired term → prediction 'invoice')
-    // must never claim coverage next to a Collect headline.
-    expect(prepaidLine({
-      prepaidAmount: 999,
-      prepaidMethod: 'annual_prepay_invoice',
-      billingLane: { prediction: { kind: 'invoice', amount: 150 } },
-    })).toBe(null);
-    expect(prepaidLine({ prepaidAmount: 999, prepaidMethod: 'annual_prepay_invoice' })).toBe(null);
-  });
-  it('shows the recorded prepayment amount and method', () => {
-    expect(prepaidLine({ prepaidAmount: 115, prepaidMethod: 'card' })).toBe('Prepaid $115 (card)');
-    expect(prepaidLine({ prepaidAmount: 115 })).toBe('Prepaid $115');
-  });
-  it('null when nothing was prepaid', () => {
-    expect(prepaidLine({})).toBe(null);
-    expect(prepaidLine({ prepaidAmount: 0 })).toBe(null);
-  });
-});
-
 describe('quotedLineLabel', () => {
   it('per-application wins, then monthly, then accepted one-time, then price', () => {
     expect(quotedLineLabel({ perApplicationPrice: 55, monthlyPrice: 110, price: 660 })).toBe('$55 /application');
@@ -215,47 +166,6 @@ describe('quotedTermsLabel', () => {
     })).toBe('$450');
     expect(quotedTermsLabel({ linked: false })).toBe(null);
     expect(quotedTermsLabel(null)).toBe(null);
-  });
-});
-
-describe('lawnGateLabels', () => {
-  it('renders every structured gate in operational wording', () => {
-    expect(lawnGateLabels({
-      premiumTier: true,
-      maxTempF: 90,
-      soilKGatePpmBelow: 80,
-      blockInOrdinanceZones: ['north_port'],
-      annualMaxApps: 3,
-    })).toEqual([
-      'premium plan only',
-      'skip above 90°F',
-      'soil K below 80 ppm',
-      'not in north port',
-      'max 3 apps/year',
-    ]);
-  });
-
-  it('skips bookkeeping keys, keeps triggers, degrades unknown keys to key:value', () => {
-    expect(lawnGateLabels({
-      trigger: 'armyworm_threshold_3_per_sqft',
-      gateProduct: 'SpeedZone',
-      annualCounter: 'celsius_oz_per_1000',
-      someFutureGate: 42,
-    })).toEqual(['armyworm threshold 3 per sqft', 'some future gate: 42']);
-    expect(lawnGateLabels(null)).toEqual([]);
-  });
-
-  it('renders every application-limit violation message, deduped against the mirrored trigger', () => {
-    expect(lawnGateLabels({
-      trigger: 'Annual max reached for Celsius WG',
-      applicationLimits: [
-        { severity: 'block', type: 'annual_max', message: 'Annual max reached for Celsius WG' },
-        { severity: 'warn', type: 'min_interval', message: 'Applied 5 days ago — 7-day minimum interval' },
-      ],
-    })).toEqual([
-      'Annual max reached for Celsius WG',
-      'Applied 5 days ago — 7-day minimum interval',
-    ]);
   });
 });
 

@@ -2,8 +2,10 @@
 
 ## Field document standard (owner approved 2026-10-25)
 
-The **Field** design is the layout of the PDFs: white paper, blue left rail,
-navy masthead rule, gold reference accent, ruled metadata and tables, and quiet
+The **Field** design is the layout of the PDFs: white cards on a pale blue
+page and a soft blue band behind section headings (owner 2026-12-25,
+`decisions/2026-12-25-customer-pdfs-white-cards.md`; staff documents keep white
+paper), navy masthead rule, gold reference accent, ruled metadata and tables, and quiet
 continuation/footer treatment. It applies to every generated customer PDF:
 service and project reports, proposals and estimates, invoices/receipts,
 account statements, agreements, prep guides, treatment records, annual-plan

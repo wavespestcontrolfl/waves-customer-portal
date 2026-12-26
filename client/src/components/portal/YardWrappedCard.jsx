@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import Icon from '../Icon';
-import { BUTTON_BASE, COLORS as B, CUSTOMER_SECTION_LABEL } from '../../theme-brand';
+import { BUTTON_BASE, COLORS as B } from '../../theme-brand';
 import { CUSTOMER_SURFACE as SHELL } from '../../theme-customer';
 import { YARD_WRAPPED_COPY as COPY } from './yardWrappedCopy';
 import {
@@ -67,7 +66,6 @@ export function YardWrappedBody({ data, cardStyle = DEFAULT_CARD }) {
   const treatedFor = Array.isArray(data.treatedFor) ? data.treatedFor : [];
   return (
     <section data-glass="card" data-testid="yard-wrapped-card" style={{ ...cardStyle, padding: 20, display: 'grid', gap: 14 }}>
-      <div data-glass="chip" style={CUSTOMER_SECTION_LABEL}><Icon name="sparkles" size={14} strokeWidth={2} />{COPY.kicker}</div>
       <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: B.glassNavy, lineHeight: 1.25 }}>{COPY.title(data.year)}</h2>
 
       <div>

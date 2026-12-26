@@ -16,6 +16,7 @@ vi.mock('../utils/api', () => ({
 
 import api from '../utils/api';
 import { PropertyTab } from './PortalPage';
+import { openPropertySection } from '../test-property-sections';
 import { AWAY_WATCH_COPY } from '../lib/awayWatchCopy';
 
 const customer = {
@@ -76,7 +77,8 @@ describe('Multi-home PropertyTab', () => {
     // Away Watch is primary-only and must stay hidden on secondary properties.
     expect(screen.queryByText(AWAY_WATCH_COPY.title)).toBeNull();
 
-    // Open Access & Entry and update gate code; autosave must pass PROP_SECOND.
+    // Open Getting in and update gate code; autosave must pass PROP_SECOND.
+    await openPropertySection('Getting in');
     const gateInput = await screen.findByDisplayValue('#1111');
     fireEvent.change(gateInput, { target: { value: '#2222' } });
 

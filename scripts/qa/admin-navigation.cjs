@@ -55,7 +55,6 @@ async function main() {
         '/admin/dispatch/technicians': { technicians: [] },
         '/admin/services': { services: [] },
         '/admin/estimates': { estimates: [], total: 0, stats: {} },
-        '/admin/estimates/win-loss-slices': { slices: [] },
         '/admin/estimates/source-performance': { sources: [] },
         '/admin/intelligence-bar/quick-actions': { actions: [] },
         '/admin/intelligence-bar/threads/latest': { thread: null },

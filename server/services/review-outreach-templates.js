@@ -333,7 +333,7 @@ function renderOutreachBody(body, vars = {}, opts = {}) {
 
 // The review_request_email intro when nothing was drafted. Here (not in
 // review-request.js) so the tech-voice writer can show it as a prior touch.
-const GENERIC_EMAIL_INTRO = "We're a small, family-owned pest and lawn company here in Southwest Florida, and word of mouth is how neighbors find us. Would you take 15 seconds to share a quick Google review of your recent service?";
+const GENERIC_EMAIL_INTRO = "We are a small, family-owned company in Southwest Florida. Would you leave a Google review of your recent service?";
 
 module.exports = {
   GENERIC_EMAIL_INTRO,

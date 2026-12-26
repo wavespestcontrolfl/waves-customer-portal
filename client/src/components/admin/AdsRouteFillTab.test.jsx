@@ -111,7 +111,7 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
     expect(screen.getByText("Watch only")).toBeInTheDocument();
-    expect(screen.getByText("Off (read-only watch)")).toBeInTheDocument();
+    expect(screen.getByText("Off")).toBeInTheDocument();
     expect(screen.getByText("$2,140")).toBeInTheDocument();
     expect(screen.getByText("Google Ads $940")).toBeInTheDocument();
     expect(screen.getByText("Google LSA $1,200")).toBeInTheDocument();

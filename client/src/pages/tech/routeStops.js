@@ -123,7 +123,7 @@ export function nextStopOf(stops) {
 
 // Stops with any on_site member. A tech often starts the next stop before
 // finishing the last one in the app, so more than one stop can be on site.
-export function onSiteStopsOf(stops) {
+function onSiteStopsOf(stops) {
   return (stops || []).filter((st) => st.services.some((s) => s.status === 'on_site' && !isHeld(s)));
 }
 
@@ -160,118 +160,6 @@ export function currentStopOf(stops) {
     || nextStopOf(stops);
 }
 
-/** On-site stops other than `current`, oldest arrival first (no time last). */
-export function stillOpenStopsOf(stops, current) {
-  return onSiteStopsOf(stops)
-    .filter((st) => st.key !== current?.key)
-    .map((st) => ({ st, ms: stopArrivalMs(st) }))
-    .sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity))
-    .map(({ st }) => st);
-}
-
-/** Preserve mixed member state instead of presenting a partial stop as done. */
-export function stopStatusLabel(stop) {
-  const statuses = new Set(stop.services.map((service) => service.status || 'pending'));
-  return statuses.size > 1 ? 'mixed' : [...statuses][0].replace(/_/g, ' ');
-}
-
-/**
- * The stop's window = union of the members' windows (the visit parent
- * stores the same union; a 09-10 + 10-11 chain is one 09-11 stop) —
- * codex #3603 r1. Falls back to the primary's own window for a single row.
- */
-function parsePlannedMin(value) {
-  if (value == null || value === '' || typeof value === 'boolean') return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-function stopPlannedArrivalMin(rows) {
-  const live = rows.filter((m) => !TERMINAL_STATUSES.has(m.status));
-  const pool = live.length ? live : rows;
-  const vals = pool
-    .map((m) => parsePlannedMin(m?.plannedStopArrivalMin ?? m?.plannedArrivalMin))
-    .filter((v) => v != null);
-  return vals.length ? Math.min(...vals) : null;
-}
-
-export function stopWindow(stop) {
-  if (!stop) return { windowStart: null, windowEnd: null, windowDisplay: null };
-  if (!stop.isVisit) {
-    const p = stop.primary || {};
-    const plannedArrivalMin = stopPlannedArrivalMin([p]);
-    return {
-      windowStart: p.windowStart || null,
-      windowEnd: p.windowEnd || null,
-      windowDisplay: p.windowDisplay || null,
-      ...(plannedArrivalMin != null ? { plannedArrivalMin } : {}),
-    };
-  }
-  const starts = stop.services.map((s) => s.windowStart).filter(Boolean).sort();
-  const ends = stop.services.map((s) => s.windowEnd).filter(Boolean).sort();
-  const plannedArrivalMin = stopPlannedArrivalMin(stop.services);
-  return {
-    windowStart: starts[0] || null,
-    windowEnd: ends[ends.length - 1] || null,
-    windowDisplay: null,
-    ...(plannedArrivalMin != null ? { plannedArrivalMin } : {}),
-  };
-}
-
-/**
- * Every member's property alerts, deduplicated by text (two services at
- * one stop can carry different field instructions — codex #3603 r1). Keeps
- * the first object form seen so type-driven accents still apply.
- */
-export function stopPropertyAlerts(stop) {
-  if (!stop) return [];
-  const seen = new Map();
-  const out = [];
-  stop.services.forEach((s) => {
-    (Array.isArray(s.propertyAlerts) ? s.propertyAlerts : []).forEach((a) => {
-      const text = typeof a === 'string' ? a : a && a.text;
-      if (!text) return;
-      if (seen.has(text)) {
-        // A neighborhood gate line is tagged with its directory entry only on
-        // a member that can act on it (a skipped sibling carries the same
-        // text untagged): the tagged copy wins, in the first one's place.
-        const at = seen.get(text);
-        if (a?.neighborhoodEntryId && !out[at]?.neighborhoodEntryId) out[at] = a;
-        return;
-      }
-      seen.set(text, out.length);
-      out.push(a);
-    });
-  });
-  return out;
-}
-
-// Customer-visit-photos scope doc §5.4 item 2 (PR 3b) — GET
-// /api/admin/schedule sets `customerSentPhotos: true` on every member row
-// of a stop that has one (server-side, ONE batched query, CURRENT
-// scheduled_services membership; see admin-schedule.js). A grouped stop
-// therefore shows the chip once here even though the server may have
-// stamped it on more than one member.
-export function stopHasCustomerSentPhotos(stop) {
-  return !!stop && stop.services.some((s) => s.customerSentPhotos === true);
-}
-
-/**
- * The customer's email bounced (server: email-bounce-notice.js, open visits
- * only): the card shows EmailBouncedNote.
- */
-export function stopEmailBounced(stop) {
-  return !!stop && stop.services.some((s) => s.emailBounced === true);
-}
-
-/** "2 services · ~55 min" for a grouped stop; null for a single row. */
-export function stopSummaryLabel(stop) {
-  if (!stop || !stop.isVisit) return null;
-  const minutes = stop.services.reduce((acc, s) => acc + (Number(s.estimatedDuration) || 0), 0);
-  const n = stop.services.length;
-  return `${n} service${n === 1 ? '' : 's'}${minutes ? ` · ~${minutes} min` : ''}`;
-}
-
 // Day-view stops come from GET /api/admin/schedule, whose payload is
 // camelCase and carries the arrival window as windowStart/windowEnd/
 // windowDisplay — there is no `time`/`scheduled_time` field, so the old
@@ -292,16 +180,6 @@ export const serviceWindowLabel = (service) => {
   const end = fmtWindowClock(service.windowEnd);
   return end ? `${start}–${end}` : start;
 };
-
-// Resolve `?visit=` by exact stop key, else `row:<id>` matching any stop.services member (grouped/driveway).
-export function findSelectedStop(stops, selectedVisitKey) {
-  if (!selectedVisitKey || !Array.isArray(stops)) return null;
-  const exact = stops.find((stop) => stop.key === selectedVisitKey);
-  if (exact) return exact;
-  if (!selectedVisitKey.startsWith('row:')) return null;
-  const serviceId = selectedVisitKey.slice(4);
-  return serviceId ? stops.find((stop) => stop.services.some((s) => String(s.id) === serviceId)) || null : null;
-}
 
 const PRE_EN_ROUTE_STATUSES = new Set(['pending', 'confirmed', 'rescheduled']);
 
@@ -326,22 +204,12 @@ export function findStopMember(stops, visitId) {
   return null;
 }
 
-export function resolveSelectedService(stop, selectedVisitKey) {
-  if (!stop) return null;
-  if (selectedVisitKey && selectedVisitKey.startsWith('row:')) {
-    const id = selectedVisitKey.slice(4);
-    const exact = stop.services.find((s) => String(s.id) === id);
-    if (exact) return exact;
-  }
-  return stop.primary;
-}
-
 export function isStoredVisitGroupStop(stop) {
   return Boolean(stop && !stop.isDrivewayGroup && stop.services.length > 1);
 }
 
 // Server visit-hold.js rejects Hold whenever a visit_id exists on the row, even if only 1 sibling is visible today.
-export function isStoredVisitGroupService(stop, service) {
+function isStoredVisitGroupService(stop, service) {
   return Boolean(service?.visitId || service?.visit_id || service?.visit?.id || isStoredVisitGroupStop(stop));
 }
 
@@ -445,15 +313,3 @@ export function resolveAlertVisitTarget(visitId, { stops, notices = [], todayET,
   };
 }
 
-// Pre-select Running late only when an active arrival alert exists or the 2-hour promised arrival window has already passed today.
-export function quickMoveReasonForStop({ service, notice = null, todayET = null, now = new Date() } = {}) {
-  if (notice) return 'running_late';
-  if (!service) return undefined;
-  const svcDay = dayKeyOf(service);
-  if (todayET && svcDay && svcDay !== todayET) return undefined;
-  const startMin = parseClockMinutes(service.windowStart || service.window_start);
-  if (startMin == null) return undefined;
-  const deadlineMin = startMin + 120;
-  const { hour, minute } = etParts(now);
-  return (hour * 60 + minute) >= deadlineMin ? 'running_late' : undefined;
-}

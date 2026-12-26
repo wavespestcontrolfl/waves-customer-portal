@@ -91,6 +91,8 @@ import {
 } from "../../lib/areaAddOns";
 import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm";
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
+import { hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from "../../lib/oneTimeLawnTreatment";
+import LawnTreatmentPicker from "../../components/estimates/LawnTreatmentPicker";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
 import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
@@ -2787,7 +2789,7 @@ function EstimateToolViewV2({
     mosquitoDunkCount: "0",
     _legacyRecurringMosquitoStationCount: 0,
     _legacyRecurringMosquitoDunkCount: 0,
-    otLawnType: "FERT",
+    otLawnType: linkedLawnTreatment({}, serviceInterest),
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
     exclStandardBirdBox: "0",
@@ -3225,7 +3227,7 @@ function EstimateToolViewV2({
           ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
-          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d),
+          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d), ...hydratedLawnTreatment(d.inputs),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
           palmLabTestMode: hydratedPalmLabTestMode(d),
@@ -3983,7 +3985,7 @@ function EstimateToolViewV2({
     if (dropSearchLead) setLinkedLead(null);
     setForm((f) => ({
       ...f,
-      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "" } : {}),
+      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "", otLawnType: linkedLawnTreatment(f, "") } : {}),
       customerId: c.id || "",
       propertyId: "",
       // A different link is a different home: the roof style and eave feet were confirmed for the old one, address or not.
@@ -4044,7 +4046,7 @@ function EstimateToolViewV2({
       // removed (typedContact / pickedContactRef).
       customerPhone: lead.phone || (hadSelection ? "" : typedContact(f, "customerPhone", previousPick)),
       customerEmail: lead.email || (hadSelection ? "" : typedContact(f, "customerEmail", previousPick)),
-      leadServiceInterest: lead.service_interest || "",
+      leadServiceInterest: lead.service_interest || "", otLawnType: linkedLawnTreatment(f, lead.service_interest),
       // A lead is not a recurring customer; the loyalty flag may have been set
       // for whoever was linked before.
       isRecurringCustomer: "NO",
@@ -5305,10 +5307,10 @@ function EstimateToolViewV2({
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
     if (scopeQuestion) return null;
-    const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
-      || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
-    if (wholeHomeBlock) {
-      await tell(wholeHomeBlock);
+    const pricingBlock = [wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable),
+      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm))].find(Boolean);
+    if (pricingBlock) {
+      await tell(pricingBlock);
       return null;
     }
     // Snapshot the invalidation version. Inputs stay editable while the
@@ -8275,19 +8277,8 @@ function EstimateToolViewV2({
               <SubGroupLabel className="mt-3">Lawn</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimeLawn" label="One-Time Lawn Care Service" />
               {form.svcOnetimeLawn && (
-                <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                  {" "}
-                  <Field label="Type" className="mb-0" id="estimate-otLawnType">
-                    <SelectV2
-                      k="otLawnType"
-                      options={[
-                        { value: "FERT", label: "Fertilization (base)" },
-                        { value: "WEED", label: "Weed Control (+15%)" },
-                        { value: "PEST", label: "Lawn Pest (+30%)" },
-                        { value: "FUNGICIDE", label: "Fungicide (+45%)" },
-                      ]}
-                    />
-                  </Field>{" "}
+                <div className="mb-3">
+                  <LawnTreatmentPicker commercial={commercialDetected} value={form.otLawnType} serviceInterest={form.leadServiceInterest} onPick={(value) => set("otLawnType", value)} />
                 </div>
               )}
               <details

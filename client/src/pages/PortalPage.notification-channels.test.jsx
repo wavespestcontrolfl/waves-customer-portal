@@ -172,7 +172,7 @@ it('keeps the scalar delivery controls for an older server without the array cap
   expect(await screen.findByRole('combobox', { name: 'Delivery method for invoices' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Delivery method for billing reminders' })).toBeInTheDocument();
   expect(screen.queryByRole('combobox', { name: 'Delivery method for payment receipts' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save billing preferences' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
 });
 
 // The scalar form sends its receipt channel only on a save where the customer changed the selector, with a
@@ -184,18 +184,18 @@ it('sends and marks a scalar receipt choice only on a save where the customer ch
   prefs.receiptChannelEditMark = true;
   render(<BillingTab customer={customer} />);
   const select = await screen.findByRole('combobox', { name: 'Delivery method for payment confirmations' });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(1));
   expect(api.updateNotificationPrefs.mock.calls[0][0]).toMatchObject({ billingEmail: '', billingReminderChannel: 'sms' });
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannel');
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannelEdited');
   await waitFor(() => expect(within(select).getByRole('option', { name: 'App', exact: true })).not.toBeDisabled());
   fireEvent.change(select, { target: { value: 'push' } });
-  fireEvent.click(await screen.findByRole('button', { name: /^(Save billing preferences|Saved)$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^(Save|Saved)$/ }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(2));
   expect(api.updateNotificationPrefs.mock.calls[1][0]).toMatchObject({ paymentConfirmationChannel: 'push', paymentConfirmationChannelEdited: true });
   // The change covers one save: the next untouched save sends neither the channel nor the mark.
-  fireEvent.click(await screen.findByRole('button', { name: /^(Save billing preferences|Saved)$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^(Save|Saved)$/ }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(3));
   expect(api.updateNotificationPrefs.mock.calls[2][0]).not.toHaveProperty('paymentConfirmationChannel');
   expect(api.updateNotificationPrefs.mock.calls[2][0]).not.toHaveProperty('paymentConfirmationChannelEdited');
@@ -214,7 +214,7 @@ it.each([
   const select = await screen.findByRole('combobox', { name: 'Delivery method for payment confirmations' });
   await waitFor(() => expect(select).toHaveValue(shown));
   prefs.paymentConfirmationChannel = stored;
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(1));
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannel');
   await screen.findByRole('button', { name: 'Saved', exact: true });
@@ -229,7 +229,7 @@ it('still saves Text for a scalar receipt Email choice that has no deliverable e
   render(<BillingTab customer={{ ...customer, email: '' }} />);
   const select = await screen.findByRole('combobox', { name: 'Delivery method for payment confirmations' });
   await waitFor(() => expect(select).toHaveValue('sms'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(1));
   expect(api.updateNotificationPrefs.mock.calls[0][0]).toMatchObject({ paymentConfirmationChannel: 'sms' });
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannelEdited');
@@ -243,7 +243,7 @@ it('never sends the receipt mark to a server that did not say it accepts it', as
   const select = await screen.findByRole('combobox', { name: 'Delivery method for payment confirmations' });
   await waitFor(() => expect(within(select).getByRole('option', { name: 'App', exact: true })).not.toBeDisabled());
   fireEvent.change(select, { target: { value: 'push' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(1));
   expect(api.updateNotificationPrefs.mock.calls[0][0]).toMatchObject({ paymentConfirmationChannel: 'push' });
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannelEdited');
@@ -263,13 +263,13 @@ it('does not show Saved for a receipt App pick the server did not store, and the
     return { success: true, preferences: prefs };
   });
   fireEvent.change(select, { target: { value: 'push' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(select).toHaveValue('sms'));
   expect(api.updateNotificationPrefs.mock.calls[0][0]).not.toHaveProperty('paymentConfirmationChannelEdited');
   expect(screen.queryByRole('button', { name: 'Saved', exact: true })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save billing preferences' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   fireEvent.change(select, { target: { value: 'push' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(2));
   expect(api.updateNotificationPrefs.mock.calls[1][0]).toMatchObject({ paymentConfirmationChannel: 'push', paymentConfirmationChannelEdited: true });
   await screen.findByRole('button', { name: 'Saved', exact: true });
@@ -288,12 +288,12 @@ it('locks the scalar receipt selector while a billing save is in flight', async 
   api.updateNotificationPrefs.mockImplementationOnce((changes) => new Promise((resolve) => {
     finish = () => { prefs = { ...prefs, ...changes }; resolve({ success: true, preferences: prefs }); };
   }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(select).toBeDisabled());
   finish();
   await waitFor(() => expect(select).not.toBeDisabled());
   fireEvent.change(select, { target: { value: 'push' } });
-  fireEvent.click(await screen.findByRole('button', { name: /^(Save billing preferences|Saved)$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^(Save|Saved)$/ }));
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(2));
   expect(api.updateNotificationPrefs.mock.calls[1][0]).toMatchObject({ paymentConfirmationChannel: 'push', paymentConfirmationChannelEdited: true });
 });
@@ -312,7 +312,7 @@ it('opens the payment methods section after loading an App action destination', 
 it('saves a billing category the moment it changes and never changes the global text or email opt-outs', async () => {
   render(<BillingTab customer={customer} />);
   await screen.findByRole('combobox', { name: 'Delivery method for invoices' });
-  expect(screen.queryByRole('button', { name: /Save billing/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   fireEvent.change(billingSelect('Invoices'), { target: { value: 'push' } });
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledWith({ invoiceChannels: ['push'] }));
   expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(1);
@@ -326,7 +326,7 @@ it('requires a usable alternative before clearing the only billing email destina
   render(<BillingTab customer={noAccountEmail} />);
   await screen.findByRole('combobox', { name: 'Delivery method for invoices' });
   fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing email' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(screen.getByRole('alert')).toHaveTextContent(/Add an available Text or App option/);
   expect(api.updateNotificationPrefs).not.toHaveBeenCalled();
   // With the address cleared, an Email choice can't be newly picked.
@@ -334,7 +334,7 @@ it('requires a usable alternative before clearing the only billing email destina
   const labels = ['Invoices', 'Payment problems', 'Billing reminders', 'Payment receipts'];
   for (const label of labels) fireEvent.change(billingSelect(label), { target: { value: 'sms' } });
   await waitFor(() => expect(api.updateNotificationPrefs).toHaveBeenCalledTimes(4));
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing email' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Saved', exact: true });
   expect(api.updateNotificationPrefs).toHaveBeenLastCalledWith({ billingEmail: '' });
   expect(prefs).toMatchObject({ invoiceChannels: ['sms'], paymentIssueChannels: ['sms'], billingReminderChannels: ['sms'], paymentConfirmationChannels: ['sms'] });
@@ -501,11 +501,11 @@ it('blocks invalid billing email before saving and accepts a corrected address',
   render(<BillingTab customer={customer} />);
   const field = await screen.findByRole('textbox', { name: 'Billing email', exact: true });
   fireEvent.change(field, { target: { value: 'invalid-email' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing email' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(field.validity.typeMismatch).toBe(true);
   expect(api.updateNotificationPrefs).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: 'corrected@example.com' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save billing email' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Saved', exact: true });
   expect(api.updateNotificationPrefs).toHaveBeenCalledWith(expect.objectContaining({ billingEmail: 'corrected@example.com' }));
 });
