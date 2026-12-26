@@ -6,7 +6,7 @@ import { PhoneListLoading } from '../../hooks/usePhoneListReturn';
 import { readLastList } from '../../lib/adminReadCache';
 import { canIdlePrefetch } from '../../lib/adminRoutePreload';
 import { addETDays, etDateString, isETToday } from '../../lib/timezone';
-import { dayWeatherOf, finishTimeOf } from './dayFacts';
+import { dayWeatherOf } from './dayFacts';
 import { mergeScheduleFeedReminders } from './inlineReminders';
 import { plannedMinutes, rangeTotals } from './rangeTotals';
 import { stopScopeOf } from './StopScope';
@@ -27,7 +27,7 @@ function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
   return cloneElement(list, {
     date, services, outlet: null, place: null, held: false, dayReady: true, compactDay: true, offlineSnapshotAt: null,
     onlyTechId: scoped.onlyTechId, technicians: day.technicians || [], bookingHours: day.bookingHours || null,
-    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), strip: isAdminRole },
+    dayPlan: { range, today: isETToday(date), strip: isAdminRole },
     dayWeather: dayWeatherOf(day), scheduleBlocks: day.scheduleBlocks || [], dayDriveMinutes: day.dayDriveMinutes ?? null,
     reminders: mergeScheduleFeedReminders([], day.calendarReminders),
   });

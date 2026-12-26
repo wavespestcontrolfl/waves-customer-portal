@@ -85,7 +85,7 @@ import TimeGridDays from "../../components/schedule/TimeGridDays";
 import PhoneScheduleDay, { PendingDayControls } from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
 import DaySwipe from "../../components/schedule/DaySwipe";
-import { dayWeatherOf, finishTimeOf } from "../../components/schedule/dayFacts";
+import { dayWeatherOf } from "../../components/schedule/dayFacts";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
 import StopBriefSheet from "../../components/schedule/StopBrief";
@@ -1701,11 +1701,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // Totals reflect the actual planned figures on the visible services: one
   // without a price or duration contributes 0 on Day.
   const range = useGridStats ? gridStats : rangeTotals({ services: scoped.services, minutesOf: plannedMinutes });
-  // ETA is "now + remaining time" — only meaningful when looking at a
-  // single day; on multi-day views it's suppressed since the implied
-  // finish time spans days. Hide it when no remaining time is known so
-  // we don't render "ETA now".
-  const estFinishTime = isDayView ? finishTimeOf(range.remainingMin) : null;
   const dayWeather = dayWeatherOf(safeData);
 
   // Day uses the single-day fetch; Week and 5-Day use the visible range's own
@@ -1713,7 +1708,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // (statsAvailable). Month has its own summary; the phone shows its day's
   // totals in the status strip (dayPlan).
   const totals = !isMobile && statsAvailable && (
-    <ScheduleTotals range={range} finishTime={estFinishTime} showRevenue={isAdminRole} />
+    <ScheduleTotals range={range} today={isDayView && isToday(date)} showRevenue={isAdminRole} />
   );
 
   return (
@@ -1945,7 +1940,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           <DaySwipe date={date} fresh={fresh} onSelect={setDate} warmDay={warmDay} stopScope={stopScope} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}>
           <MobileDispatchList
             date={date} compactDay={compactDay} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
-            dayPlan={{ range, finishTime: isToday(date) && estFinishTime, strip: canBook }}
+            dayPlan={{ range, today: isToday(date), strip: canBook }}
             dayWeather={dayWeather}
             outlet={outlet} place={place} dayReady={dayReady} held={held} offlineSnapshotAt={offlineSnapshotAt}
             onReschedule={setRescheduleService} onBlockTime={isAdminRole ? (stop) => setShowBlockModal({ stop }) : undefined}
