@@ -412,7 +412,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
   };
 
-  // The customer's own tap (not the silent reconnect below): visit updates follow it to the app.
+  // The customer's own tap (not the silent reconnect below): the invite then offers to move visit updates to the app.
   const allowOnThisPhone = async () => {
     if (await handleEnablePush()) window.dispatchEvent(new Event(APP_ALERTS_ALLOWED_EVENT));
   };

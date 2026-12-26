@@ -236,15 +236,19 @@ const APP_FIRST_CHOICE_COLUMNS = {
 
 // The visit updates whose channel the customer set themselves (GATE_APP_ALERTS_INVITE).
 // The app's invite moves only the others to the app; without this list it never asks.
-const VISIT_CHOICE_MARKERS = {
-  appointmentConfirmationChannel: 'appointment_confirmation_channel_explicit',
-  ...Object.fromEntries(Object.entries(APP_FIRST_CHOICE_COLUMNS)
-    .filter(([key]) => key !== 'paymentConfirmationChannel').map(([key, [, marker]]) => [key, marker])),
+// 'sms' is the only seeded value, so any other stored channel was a choice even where it
+// predates its marker. Request updates default to email, where a NULL marker is an
+// unknown older choice and only false is an untouched default.
+const VISIT_CHOICE_COLUMNS = {
+  appointmentConfirmationChannel: ['appointment_confirmation_channel', 'appointment_confirmation_channel_explicit'],
+  ...Object.fromEntries(Object.entries(APP_FIRST_CHOICE_COLUMNS).filter(([key]) => key !== 'paymentConfirmationChannel')),
 };
 
 function visitChannelsChosen(prefs, channelPrefs) {
-  const keys = Object.keys(VISIT_CHOICE_MARKERS).filter((key) => channelPrefs[VISIT_CHOICE_MARKERS[key]] === true);
-  return prefs.request_channel_explicit === true ? [...keys, 'requestChannel'] : keys;
+  const keys = Object.entries(VISIT_CHOICE_COLUMNS)
+    .filter(([, [column, marker]]) => channelPrefs[marker] === true || (channelPrefs[column] || 'sms') !== 'sms')
+    .map(([key]) => key);
+  return prefs.request_channel_explicit === false ? keys : [...keys, 'requestChannel'];
 }
 
 function channelValue(value, appPreferences = false) {

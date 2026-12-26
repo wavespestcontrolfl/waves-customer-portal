@@ -3,7 +3,7 @@ import api from '../utils/api';
 // The visit updates a customer can receive in the app (channel keys on /notifications/preferences).
 export const VISIT_APP_CHANNEL_KEYS = ['appointmentConfirmationChannel', 'serviceReminder72hChannel', 'serviceReminder24hChannel', 'enRouteChannel', 'techArrivedChannel', 'serviceCompleteChannel', 'requestChannel'];
 
-// Raised when the customer allows alerts from the bell, so the invite moves their updates too.
+// Raised when the customer allows alerts from the bell, so the invite offers to move their updates too.
 export const APP_ALERTS_ALLOWED_EVENT = 'waves:app-alerts-allowed';
 
 const ASK_AGAIN_DAYS = 30;

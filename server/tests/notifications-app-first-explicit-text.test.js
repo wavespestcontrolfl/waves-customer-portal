@@ -348,19 +348,33 @@ describe('settings payload: visit channels the customer set themselves (app aler
     [HOME]: { customer_id: HOME, en_route_channel_explicit: true, request_channel_explicit: true },
     'primary-1': { customer_id: 'primary-1', service_reminder_72h_channel: 'sms', service_reminder_72h_channel_explicit: true, payment_receipt_channel_explicit: true, tech_arrived_channel_explicit: false },
   };
+  let request = true;
   const read = async () => {
     db.mockImplementation((table) => {
       let row = null;
-      const q = { where: (cond) => { row = table === 'notification_prefs' ? rows[cond.customer_id] : null; return q; }, whereIn: () => q, select: async () => [], first: async () => row };
+      const q = { where: (cond) => { row = table === 'notification_prefs' ? { ...rows[cond.customer_id], request_channel_explicit: request } : null; return q; }, whereIn: () => q, select: async () => [], first: async () => row };
       return q;
     });
     return loadPreferencePayload({ customerId: HOME, query: { appPreferences: '1' } });
   };
-  afterEach(() => { delete process.env.GATE_APP_ALERTS_INVITE; delete process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST; });
+  afterEach(() => { request = true; delete process.env.GATE_APP_ALERTS_INVITE; delete process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST; });
 
   test('lists account channels from the primary profile and requests from this home, never billing', async () => {
     process.env.GATE_APP_ALERTS_INVITE = 'true';
     expect((await read()).visitChannelsChosen).toEqual(['serviceReminder72hChannel', 'requestChannel']);
+  });
+
+  test('keeps an older email choice that was saved before its marker existed', async () => {
+    process.env.GATE_APP_ALERTS_INVITE = 'true';
+    rows['primary-1'].en_route_channel = 'email';
+    expect((await read()).visitChannelsChosen).toContain('enRouteChannel');
+    delete rows['primary-1'].en_route_channel;
+  });
+
+  test.each([[null, true], [true, true], [false, false]])('request updates with marker %s count as chosen: %s', async (marker, chosen) => {
+    process.env.GATE_APP_ALERTS_INVITE = 'true';
+    request = marker;
+    expect((await read()).visitChannelsChosen.includes('requestChannel')).toBe(chosen);
   });
 
   test('is absent while the invite is off, so the app never asks', async () => {

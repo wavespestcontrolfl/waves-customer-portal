@@ -120,10 +120,12 @@ describe('AppAlertsInvite', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('moves the updates when alerts are allowed from the bell', async () => {
+  it('says what will move before moving anything when alerts are allowed from the bell', async () => {
     await show({ quiet: false });
     await act(async () => { window.dispatchEvent(new Event(APP_ALERTS_ALLOWED_EVENT)); });
+    expect(screen.getByRole('dialog')).toHaveTextContent('here instead of by text');
+    expect(m.put).not.toHaveBeenCalled();
+    await tap('Turn on alerts');
     expect(m.put).toHaveBeenCalledWith(MOVED);
-    expect(screen.getByRole('button', { name: 'Keep texts' })).toBeInTheDocument();
   });
 });

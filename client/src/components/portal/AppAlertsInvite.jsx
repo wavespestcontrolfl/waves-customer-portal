@@ -30,7 +30,7 @@ function InviteSheet({ busy, error, onAccept, onLater }) {
   useLockBodyScroll(true);
   const dialogRef = useModalFocus(true, onLater);
   return createPortal(
-    <div style={{ position: 'fixed', inset: 0, zIndex: 9000, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', background: 'rgba(4,57,94,0.16)' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', background: 'rgba(4,57,94,0.16)' }}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="app-alerts-title" data-glass="card" style={{
         ...TEXT, width: 'min(520px, 100%)', outline: 'none', maxHeight: '90dvh', overflowY: 'auto', boxSizing: 'border-box', textAlign: 'center',
         padding: '28px 24px calc(12px + env(safe-area-inset-bottom, 0px))', borderRadius: '22px 22px 0 0',
@@ -92,7 +92,12 @@ export default function AppAlertsInvite({ customerId, quiet }) {
   };
 
   useEffect(() => {
-    const onAllowed = () => { move().catch(() => { /* Updates stay as they were; Home asks again. */ }); };
+    // Allowed from the bell: say what moves before anything does.
+    const onAllowed = () => {
+      api.getNotificationPrefs().then((prefs) => {
+        if (Object.keys(updatesToMove(prefs)).length) setOpen(true);
+      }).catch(() => { /* Updates stay as they were; Home asks later. */ });
+    };
     window.addEventListener(APP_ALERTS_ALLOWED_EVENT, onAllowed);
     return () => window.removeEventListener(APP_ALERTS_ALLOWED_EVENT, onAllowed);
   }, []);
