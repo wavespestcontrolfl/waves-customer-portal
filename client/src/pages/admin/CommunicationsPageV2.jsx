@@ -4202,7 +4202,7 @@ export default function CommunicationsPageV2() {
           <EmailPage key={staffUser.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
+      {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader swipe {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SwipeScope open={activeTab === "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></SwipeScope></div>}

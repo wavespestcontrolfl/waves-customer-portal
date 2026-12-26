@@ -8,6 +8,7 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
+import { gallonsOf } from './lawn-weed-gallons';
 import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
@@ -28,23 +29,38 @@ const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || 
  */
 export const mosquitoMixFor = (mix) => shortForm.mixes[mix === 'callback' ? 'none' : mix || 'start'];
 
-/**
- * The mix's products the catalog holds: `tank` goes in the barrier
- * tank (`ozPerGal`) and starts on; the dunk starts off.
- */
-export const protocolRows = (products, mix) => mosquitoMixFor(mix).products.flatMap(({ name, where, flOzPerGallon }) => {
+// The barrier tank's products share one tap on the gallons (PestProductLines); the dunk is counted.
+// 3.7 is a full tank of the Invatech, which sprays every mosquito visit (owner 2026-12-26).
+const GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3.7, '3.7'], [4, '4'], [6, '6'], [8, '8']];
+const TANK_LINE = { kind: 'tank', gallonChoices: GALLON_CHOICES, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
+const DUNK_LINE = { kind: 'dunk', active: false, dimension: 'count', amountUnit: 'each', totalAmount: '1', rateNote: '1 per 100 sq ft of water' };
+
+/** The mix's products the catalog holds: what goes in the barrier tank starts on, at the yard's gallons; the dunk starts off. */
+export const protocolRows = (products, mix, yardSqft = null) => mosquitoMixFor(mix).products.flatMap(({ name, flOzPerGallon }) => {
   const product = products.find((item) => sameName(item.name, name));
-  return product ? [{ product, productId: product.id, name: product.name, where, kind: flOzPerGallon ? 'tank' : 'dunk', ozPerGal: flOzPerGallon || null, active: !!flOzPerGallon }] : [];
+  if (!product) return [];
+  const line = flOzPerGallon ? { ...TANK_LINE, mixRate: String(flOzPerGallon), ...plannedTank(flOzPerGallon, tankGallons(yardSqft, mix)) } : DUNK_LINE;
+  return [{ product, productId: product.id, name: product.name, ...line }];
 });
+
+const plannedTank = (mixRate, gallons) => ({ plannedGallons: gallons, totalAmount: gallons ? String(round2(gallons * mixRate)) : '' });
+
+/** What another yard size changes: the planned gallons, and the amounts still worked out from them. */
+export function yardPatches(rows, yardSqft, mix) {
+  const gallons = tankGallons(yardSqft, mix);
+  return Object.fromEntries(rows.filter((row) => row.kind === 'tank').map((row) => [
+    row.productId, gallonsOf(row) || row.amountTyped ? { plannedGallons: gallons } : plannedTank(Number(row.mixRate), gallons),
+  ]));
+}
 
 /** The barrier tank for this many sprayed square feet, in gallons, or null when the size is not known or nothing is sprayed. */
 export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? Math.max(0.1, round1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon)) : null);
 
 /** What the record gets for one row, or null while its amount is missing. */
-export function rowAmount(row, { gallons, dunks }) {
-  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.01, round2(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
-  if (row.kind === 'dunk') return Number(dunks) > 0 ? { totalAmount: Number(dunks), amountUnit: 'each' } : null;
-  return hasAmount(row) ? submittedAmount(row.totalAmount, row.amountUnit) : null;
+export function rowAmount(row) {
+  if (!hasAmount(row)) return null;
+  if (row.kind === 'tank') return { totalAmount: Math.max(0.01, round2(Number(row.totalAmount))), amountUnit: 'fl_oz' };
+  return row.kind === 'dunk' ? { totalAmount: Number(row.totalAmount), amountUnit: 'each' } : submittedAmount(row.totalAmount, row.amountUnit);
 }
 
 const LARVICIDE = /\bdunks?\b|\bbits\b|\bbriquets?\b|\blarvicid\w*\b|\baltosid\b|\bbti\b/i;
@@ -167,20 +183,28 @@ const PLAN_NOTHING = 'Inspection and source assessment only';
 const EVENT_WORK = { barrier: 'Barrier treatment', water: 'Larvicide applied' };
 const joined = (values) => values.join(', ');
 
-function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, sourceArea }) {
+// A tank product's strength, the gallons it went out in, and the yard's size only while the amount is the one worked out from it.
+// Gallons worked out from the yard are a plan; only the ones the technician tapped were measured.
+function tankRecord(row, yardSqft) {
+  if (row.kind !== 'tank') return {};
+  const gallons = gallonsOf(row);
+  return {
+    ...(row.amountTyped ? {} : { rate: Number(row.mixRate), rateUnit: 'fl_oz/gal' }),
+    ...(gallons ? { sprayedGallons: gallons } : {}),
+    ...(yardSqft && !gallons && !row.amountTyped ? { areaValue: yardSqft, areaUnit: 'sqft' } : {}),
+  };
+}
+
+function productRecords({ rows, yardSqft, places, sourceArea }) {
   return rows.map((row) => {
     const work = workOf(row);
     return {
       productId: row.productId,
       applicationMethod: METHOD[work],
-      ...rowAmount(row, { gallons, dunks }),
-      ...(row.kind === 'tank' ? { rate: row.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
-      // Gallons worked out from the yard are a plan; only the ones the technician typed were measured.
-      ...(row.kind === 'tank' && gallonsTyped ? { sprayedGallons: Number(gallons) } : {}),
+      ...rowAmount(row),
+      ...tankRecord(row, yardSqft),
       applicationArea: work === 'water' ? sourceArea : joined(places),
       targets: TARGETS,
-      // The yard's size only while the tank is the one worked out from it.
-      ...(row.kind === 'tank' && yardSqft ? { areaValue: yardSqft, areaUnit: 'sqft' } : {}),
     };
   });
 }
@@ -188,14 +212,14 @@ function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, 
 /**
  * The /complete fields. The one-time spray is a typed mosquito_event; a plan visit
  * records the mosquito lane's own findings, work and places, as the full form does.
- * `yardSqft` is null once the tech typed the gallons. Nothing the tech did not say is added.
+ * Nothing the tech did not say is added.
  */
-export function mosquitoRecord({ typed, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
+export function mosquitoRecord({ typed, rows, yardSqft, heard }) {
   const work = [...new Set(rows.map(workOf))];
   // "No standing water" beside a larvicide contradicts itself, so neither is claimed.
   const water = heard.water === 'none' && work.includes('water') ? '' : heard.water;
   const dumped = water === 'dumped';
-  const products = productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
+  const products = productRecords({ rows, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
   if (typed) {
     const treated = [...work.map((key) => EVENT_WORK[key]).filter(Boolean), ...(dumped ? ['Source reduction'] : [])];
     const values = {

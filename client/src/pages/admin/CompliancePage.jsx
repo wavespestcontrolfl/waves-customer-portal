@@ -486,7 +486,7 @@ export default function CompliancePage() {
     setSearchParams(nextParams);
   };
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
-    <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
+    <AdminCommandHeader swipe variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
       navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-3"} />
     {tab === "log" && <div className="space-y-5"><DashboardTab token={token} /><ApplicationLogTab token={token} /></div>}

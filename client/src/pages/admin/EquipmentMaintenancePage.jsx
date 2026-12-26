@@ -8,6 +8,7 @@ import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFil
 // admin-ui-standard: v1
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import { equipmentSlides } from "./equipment-slides";
+import { swipeHold } from "../../components/admin/PageSwipe";
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
 // (alert tone); medium stays prominent (strong); low is informational (neutral).
@@ -1304,7 +1305,7 @@ export function MaintenanceForm({
       actionRef.current = false;
     }
   };
-  return <Card style={{
+  return <Card {...swipeHold(true)} style={{
     marginBottom: 16
   }} className="p-4 mb-3">
       {actionError && <ActionFeedback error className="mb-4">
@@ -1553,7 +1554,7 @@ export function MileageForm({
       actionRef.current = false;
     }
   };
-  return <Card style={{
+  return <Card {...swipeHold(true)} style={{
     marginBottom: 16
   }} className="p-4 mb-3">
       {actionError && <ActionFeedback error className="mb-4">

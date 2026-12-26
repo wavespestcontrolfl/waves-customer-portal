@@ -20,6 +20,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
   useDiscountStackingState: vi.fn(() => ({ enabled: false, known: true, retry: vi.fn() })),
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
+import { pickDiscount } from './pickDiscount.testutil';
 import CreateAppointmentModal, { newCallerBookBlockReason, newCallerRequestBody, newCallerCallLabel } from './CreateAppointmentModal.jsx';
 
 const json = (body, { ok = true, status = 200 } = {}) => ({ ok, status, json: vi.fn(async () => body) });
@@ -200,8 +201,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     fireEvent.click(book);
     await waitFor(() => expect(quoteReads).toBe(2));
     // The office picks a line discount while Book re-reads the price. Book's body cannot carry a discount.
-    fireEvent.focus(screen.getByLabelText(/Search discounts for WDO Inspection Service/));
-    fireEvent.click(await screen.findByRole('button', { name: /Neighbor credit/ }));
+    await pickDiscount(/Discount for WDO Inspection Service/, /Neighbor credit/);
     held.forEach((release) => release());
     await new Promise((resolve) => { setTimeout(resolve, 20); });
     expect((await screen.findAllByText('Discounts wait until the customer exists. Remove the discount to book now.')).length).toBeGreaterThan(0);

@@ -352,7 +352,7 @@ export function AnalyticsTab() {
   const loadAhead = data?.loadAhead || {};
   return (
     <UiSurface density="comfortable" className="grid gap-4">
-      <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+      <div data-swipe-free className="grid grid-cols-2 gap-3 sm:max-w-md">
         <Field label="Start"><Input type="date" value={range.start} onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))} /></Field>
         <Field label="End"><Input type="date" value={range.end} onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))} /></Field>
       </div>

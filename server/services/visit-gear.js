@@ -82,7 +82,7 @@ const VISIT_GEAR = {
   'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
-const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_gal: 'mist_blower' };
+const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_7_gal: 'mist_blower' };
 // Charged the night before: the backpack's own, and the ones the lawn blower runs on.
 function batteriesFor(keys, isLawn) {
   return [keys.has('backpack_sprayer') && 'flowzone_battery', isLawn && keys.size > 0 && 'milwaukee_batteries'].filter(Boolean);

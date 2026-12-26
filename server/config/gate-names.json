@@ -811,6 +811,7 @@
   "GATE_TECH_ARRIVED_SMS": ["Technician arrived text to customers", "Texts the customer when their technician has arrived."],
   "GATE_TECH_BILLING": ["Billing actions for chosen technicians", "Lets approved technicians set annual prepay, take payments, void invoices and refund payments."],
   "GATE_TECH_BOOK_VISIT": ["Technician booking from a stop", "Lets a technician book a visit for a customer on their route, who then gets the usual reminder texts."],
+  "GATE_TECH_CANCEL_VISITS": ["Technician cancels visits", "Lets a technician cancel or skip a visit on their route, or end its plan, and decide on the late-cancel fee."],
   "GATE_TECH_CARD_ON_FILE": ["Technician charges saved card at visit", "Lets a technician charge a customer's saved card for their own completed visit today."],
   "GATE_TECH_CART_ORDERS": ["Technician supply cart requests", "Lets technicians request supplies from a weekly-limited cart, which the office then buys."],
   "GATE_TECH_COST_RATES": ["Job costs from real technician rates", "Costs each visit from the technician's hourly cost, on-site time, drive time and vehicle miles."],
