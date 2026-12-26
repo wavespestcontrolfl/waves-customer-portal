@@ -7,7 +7,7 @@ const mockCalls = [];
 jest.mock('../models/db', () => {
   const makeChain = (table) => {
     const chain = { _table: table };
-    for (const m of ['leftJoin', 'select', 'orderBy', 'whereIn', 'whereNotNull', 'whereRaw']) {
+    for (const m of ['leftJoin', 'modify', 'groupBy', 'select', 'orderBy', 'whereIn', 'whereNotNull', 'whereRaw']) {
       chain[m] = jest.fn(() => chain);
     }
     chain.where = jest.fn((...args) => { mockCalls.push([table, ...args]); return chain; });

@@ -47,7 +47,7 @@ function sendReferralRefusal(err, res, next) {
 // =========================================================================
 router.get('/stats', async (req, res, next) => {
   try {
-    const [promoters, referrals, payouts] = await Promise.all([
+    const [promoters, referrals, payouts, creditCost] = await Promise.all([
       db('referral_promoters').select(
         db.raw("COUNT(*) as total"),
         db.raw("COUNT(*) FILTER (WHERE status = 'active') as active"),
@@ -63,13 +63,14 @@ router.get('/stats', async (req, res, next) => {
         db.raw("COUNT(*) FILTER (WHERE status = 'pending') as pending"),
         db.raw("COALESCE(SUM(CASE WHEN status = 'applied' THEN amount_cents ELSE 0 END), 0) as total_paid"),
       ).first(),
+      engine.convertedReferralCost(db),
     ]);
 
     const totalRewards = parseFloat(referrals.total_rewards || 0);
     const totalMonthlyValue = parseFloat(referrals.total_monthly_value || 0);
-    const roi = totalRewards > 0
-      ? Math.round(((totalMonthlyValue * 12 - totalRewards) / totalRewards) * 100)
-      : 0;
+    const roi = creditCost > 0
+      ? Math.round(((totalMonthlyValue * 12 - creditCost) / creditCost) * 100)
+      : null;
 
     res.json({
       activePromoters: parseInt(promoters.active),

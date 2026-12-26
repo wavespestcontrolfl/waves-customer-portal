@@ -52,7 +52,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
   test('excludes invoices dated BEFORE the lead converted (no pre-conversion history)', async () => {
     const convertedAt = new Date('2026-06-15T00:00:00Z');
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: convertedAt }],
       invoices: [
         { id: 'i1', customer_id: 'c1', total: '500', created_at: new Date('2026-06-10T00:00:00Z') }, // pre-conversion → ignored
@@ -67,7 +67,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('excludeCustomerNames filters internal/test accounts out of the leads query', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: start }],
       invoices: [{ customer_id: 'c1', total: '100', created_at: start }],
     });
@@ -79,7 +79,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
   });
 
   test('non-engaged rows (spam / cancelled / auto-filed duplicate) are excluded from the source population', async () => {
-    setup({ costs: [{ cost_amount: 3 }], leads: [], invoices: [] });
+    setup({ costs: [{ month: '2026-06-01', cost_amount: 3 }], leads: [], invoices: [] });
     await calculateSourceROI('src-1', start, end);
     const statusExclusion = mockWhereCalls.find((c) => c[0] === 'leads' && c[1] === 'whereNotIn' && c[2] === 'leads.status');
     expect(statusExclusion).toBeTruthy();
@@ -169,7 +169,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('bounds the invoice query to the period end (created_at <= end)', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: start }],
       invoices: [{ customer_id: 'c1', total: '100', created_at: start }],
     });
@@ -183,7 +183,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('falls back to captured monthly_value + initial_service_value when not yet billed', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{
         id: 'L1', status: 'won', customer_id: 'c1', converted_at: end,
         monthly_value: '80', initial_service_value: '200',
@@ -198,7 +198,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('a source with cost but no conversions reads negative ROI, not a placeholder', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'new', customer_id: null }],
     });
 
@@ -210,7 +210,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('de-duplicates an invoice across repeat won leads for the same customer', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [
         { id: 'L1', status: 'won', customer_id: 'c1', converted_at: new Date('2026-06-10T00:00:00Z') },
         { id: 'L2', status: 'won', customer_id: 'c1', converted_at: new Date('2026-06-12T00:00:00Z') },
@@ -226,7 +226,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('skips the captured-value fallback when the conversion is AFTER the report end', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       // First-contacted in window but won after `end` → no revenue in this closed period.
       leads: [{
         id: 'L1', status: 'won', customer_id: 'c1',
@@ -243,7 +243,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('uses the window start (NOT updated_at) as the cutoff when converted_at is missing', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       // converted_at null + a late updated_at; the in-window invoice predates
       // updated_at and would be wrongly dropped if updated_at were the cutoff.
       leads: [{
@@ -259,7 +259,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('credits NO revenue when another source is the customer’s earliest-conversion winner', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{
         id: 'L1', status: 'won', customer_id: 'c1', converted_at: start,
         monthly_value: '80', initial_service_value: '200',
@@ -278,7 +278,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('credits revenue when THIS source is the customer’s winner', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: start }],
       invoices: [{ id: 'i1', customer_id: 'c1', total: '200', created_at: new Date('2026-06-20T00:00:00Z') }],
     });
@@ -290,7 +290,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
   });
 
   test('bounds lead_source_costs by an ET date string, not the month-start timestamp', async () => {
-    setup({ costs: [{ cost_amount: 5 }], leads: [] });
+    setup({ costs: [{ month: '2026-06-01', cost_amount: 5 }], leads: [] });
     await calculateSourceROI('src-1', start, end);
 
     const costLower = mockWhereCalls.find(
@@ -305,7 +305,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 
   test('credits a service_record fallback (ET date-bounded) when the customer has no invoices', async () => {
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: new Date('2026-06-05T00:00:00Z') }],
       invoices: [],
       services: [{ id: 's1', customer_id: 'c1', revenue: '90', service_date: '2026-06-10', status: 'completed' }],
@@ -326,7 +326,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
   test('filters to billed invoices and completed services (status guards)', async () => {
     // A won lead with a customer makes the invoice/service queries run.
     setup({
-      costs: [{ cost_amount: 3 }],
+      costs: [{ month: '2026-06-01', cost_amount: 3 }],
       leads: [{ id: 'L1', status: 'won', customer_id: 'c1', converted_at: start }],
       invoices: [],
       services: [],
@@ -347,7 +347,7 @@ describe('calculateSourceROI — window- and conversion-bounded revenue', () => 
 });
 
 describe('calculateSourceROI — channelSpend (the poolable share of cost)', () => {
-  const start = new Date('2026-06-01T00:00:00Z');
+  const start = new Date('2026-06-01T04:00:00Z');
   const end = new Date('2026-06-30T23:59:59Z');
   beforeEach(() => { mockDbConfig = {}; mockWhereCalls = []; });
 
@@ -355,9 +355,9 @@ describe('calculateSourceROI — channelSpend (the poolable share of cost)', () 
     mockDbConfig = {
       lead_sources: { id: 'g', name: 'Google Ads — Pest (call-extension)', source_type: 'google_ads', monthly_cost: 0 },
       leads: [], lead_source_costs: [
-        { cost_amount: 500, cost_category: 'monthly_fee' }, // Log Cost UI default
-        { cost_amount: 250, cost_category: 'ad_spend' },
-        { cost_amount: 40, cost_category: 'setup' },
+        { month: '2026-06-01', cost_amount: 500, cost_category: 'monthly_fee' }, // Log Cost UI default
+        { month: '2026-06-01', cost_amount: 250, cost_category: 'ad_spend' },
+        { month: '2026-06-01', cost_amount: 40, cost_category: 'setup' },
       ], invoices: [], service_records: [],
     };
     const r = await calculateSourceROI('g', start, end);
@@ -368,11 +368,23 @@ describe('calculateSourceROI — channelSpend (the poolable share of cost)', () 
   test('monthly_cost still applies when only one-off costs were logged (mixed configuration)', async () => {
     mockDbConfig = {
       lead_sources: { id: 'g', name: 'Google Ads — Pest (call-extension)', source_type: 'google_ads', monthly_cost: 300 },
-      leads: [], lead_source_costs: [{ cost_amount: 40, cost_category: 'setup' }], invoices: [], service_records: [],
+      leads: [], lead_source_costs: [{ month: '2026-06-01', cost_amount: 40, cost_category: 'setup' }], invoices: [], service_records: [],
     };
     const r = await calculateSourceROI('g', start, end);
     expect(r.channelSpend).toBe(300);
     expect(r.totalCost).toBe(340);
+  });
+
+  test('a window charges each month for the days of it that it covers', async () => {
+    mockDbConfig = {
+      lead_sources: { id: 'g', name: 'Google Ads — Pest (call-extension)', source_type: 'google_ads', monthly_cost: 310 },
+      leads: [], lead_source_costs: [{ month: '2026-06-01', cost_amount: 300, cost_category: 'ad_spend' }], invoices: [], service_records: [],
+    };
+    const day = (date) => new Date(`${date}T16:00:00Z`);
+    // Ten days of June logged at $300, and ten of May at the usual $310.
+    expect((await calculateSourceROI('g', day('2026-06-21'), day('2026-06-30'))).totalCost).toBe(100);
+    expect((await calculateSourceROI('g', day('2026-05-22'), day('2026-06-10'))).totalCost).toBe(200);
+    expect((await calculateSourceROI('g', day('2026-05-01'), day('2026-06-30'))).channelSpend).toBe(610);
   });
 
   test('the monthly_cost fallback is channel spend', async () => {

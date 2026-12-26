@@ -392,13 +392,13 @@ function ServiceBucketCard({ bucket }) {
           <h3 className="m-0 mb-2 text-ui-body font-medium text-ink-secondary">Money in and out</h3>
           <BarList rows={[
             { label: "Ad spend", amount: b.adSpend, value: fmt(b.adSpend), color: CHART_WARN },
-            { label: "Completed revenue", amount: b.completedRevenue, value: `${fmt(b.completedRevenue)} · ${b.roas}x ROAS`, color: CHART_SUCCESS },
+            { label: "Completed revenue", amount: b.completedRevenue, value: b.roas == null ? fmt(b.completedRevenue) : `${fmt(b.completedRevenue)} · ${b.roas}x ROAS`, color: CHART_SUCCESS },
           ]} />
         </div>
       </div>
       <ChartFigures items={[
-        ["Cost/lead", fmtDec(b.costPerLead)],
-        ["Cost/booked job", fmtDec(b.costPerBookedJob)],
+        ["Cost/lead", b.costPerLead == null ? "--" : fmtDec(b.costPerLead)],
+        ["Cost/booked job", b.costPerBookedJob == null ? "--" : fmtDec(b.costPerBookedJob)],
         ["Avg ticket", fmt(b.avgTicket)],
         ["Gross margin", pct(b.grossMargin)],
         b.ltvToCAC != null

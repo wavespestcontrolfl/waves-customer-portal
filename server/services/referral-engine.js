@@ -1518,6 +1518,22 @@ async function step2TermsFor(conn, memberId) {
   return { ...step2.ruleTerms(live, atCap), forCustomerId: memberId ? String(memberId) : null };
 }
 
+// What the referrals that became customers cost in credits, both sides, the ones still waiting included: the member's
+// recorded credit or the reward it was promised, and the friend's own credit row, or for a referral that has not settled
+// the friend credit in the settings. The same referrals as the "converted" count.
+async function convertedReferralCost(conn) {
+  const { referee_discount_cents: friendCents } = await getSettings();
+  const row = await conn('referrals as r')
+    .whereIn('r.status', ['signed_up', 'credited'])
+    .whereRaw("r.referrer_reward_status IS DISTINCT FROM 'superseded'")
+    .select(conn.raw(`COALESCE(SUM(COALESCE(r.referrer_credit_cents / 100.0, r.referrer_reward_amount, 0)
+      + COALESCE((SELECT SUM(l.delta) FROM customer_credit_ledger l
+          WHERE l.referral_id = r.id AND l.source = 'referral' AND l.delta > 0 AND l.customer_id <> r.referrer_customer_id),
+        CASE WHEN r.referrer_credit_cents IS NULL THEN ?::numeric ELSE 0 END)), 0) as cost`, [(Number(friendCents) || 0) / 100]))
+    .first();
+  return round2(row.cost);
+}
+
 // What a set of referred customers cost in referral credits: the posted amounts for a settled Step 2 referral (the
 // member's referrer_credit_cents plus the credit the friend actually got), the flat `perConversionDollars` for any
 // other (legacy, or still waiting). Gate off: the flat amount for all, as before. Returns dollars.
@@ -2055,6 +2071,7 @@ module.exports = {
   checkMilestones,
   milestoneLevelEarned,
   getSettings,
+  convertedReferralCost,
   getLiveSettings,
   step2FriendCreditCents,
   step2FriendCreditCentsOf,

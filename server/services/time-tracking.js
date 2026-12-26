@@ -18,6 +18,7 @@ const { paidLineCoveringWeeks, finalRunClosesWeeks } = require('./payroll-paid-l
 const { shiftCloseReviewLive, truckClockOutMode } = require('../config/feature-gates');
 const { recordAuditEvent } = require('./audit-log');
 const { formatETTime } = require('../utils/datetime-et');
+const { visitRevenue, revenueOf } = require('./staff-revenue');
 
 const UNDO_STOP_WINDOW_MINUTES = 30;
 
@@ -1360,18 +1361,8 @@ async function computeDailySummaryInTransaction(trx, technicianId, workDate) {
     ? roundedPayrollRatio(totalJobUnits, totalShiftUnits, 10000n)
     : 0;
 
-  // Revenue from completed jobs that day
-  const jobIds = jobEntries.filter(e => e.job_id).map(e => e.job_id);
-  let revenueUnits = 0n;
-  if (jobIds.length > 0) {
-    const jobs = await trx('scheduled_services')
-      .whereIn('id', jobIds)
-      .select('estimated_price');
-    revenueUnits = jobs.reduce(
-      (sum, job) => sum + payrollUnits(job.estimated_price),
-      0n,
-    );
-  }
+  // What that day's visits brought in, as every other revenue figure has it.
+  const revenueUnits = payrollUnits(revenueOf(await visitRevenue(workDate, workDate, trx), technicianId, workDate));
   const revenue = payrollNumber(revenueUnits);
 
   // RPMH = revenue per man-hour

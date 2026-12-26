@@ -49,12 +49,14 @@ postgres('operations charts against migrated PostgreSQL', () => {
   test('staff: paid hours leave out the unpaid lunch, and an office day is no tech', async () => {
     const { staffCharts } = require('../services/staff-charts');
     const [tech, office] = [await technician('Sample Tech'), await technician('Sample Office')];
-    const day = (technicianId, date, fields) => ({ technician_id: technicianId, work_date: date, total_shift_minutes: 510, unpaid_meal_minutes: 30, total_job_minutes: 240, job_count: 4, revenue_generated: 800, ...fields });
+    const day = (technicianId, date, fields) => ({ technician_id: technicianId, work_date: date, total_shift_minutes: 510, unpaid_meal_minutes: 30, total_job_minutes: 240, job_count: 4, ...fields });
     await trx('time_entry_daily_summary').insert([
       day(tech, '2031-01-31'), // the day before the period
       day(tech, '2031-06-30'), day(tech, '2031-07-01', { total_job_minutes: 360 }),
-      day(office, '2031-07-01', { job_count: 0, revenue_generated: 0, total_job_minutes: 0 }),
+      day(office, '2031-07-01', { job_count: 0, total_job_minutes: 0 }),
     ]);
+    const id = await customer();
+    for (const [date, revenue] of [['2031-01-31', 5], ['2031-06-30', 700], ['2031-07-01', 500], ['2031-07-01', 400], ['2031-07-02', 60]]) await visit(id, date, { technician_id: tech, revenue }); // Jul 2 has no hours
     const feed = await staffCharts('6m', NOW);
     expect(feed.techs).toEqual([{ id: tech, name: 'Sample Tech', hours: 16, revenue: 1600 }]);
     expect(feed.buckets.slice(-2)).toEqual([expect.objectContaining({ start: '2031-06-01', paidHours: 8, jobHours: 4 }), expect.objectContaining({ start: '2031-07-01', paidHours: 16, jobHours: 6 })]);
