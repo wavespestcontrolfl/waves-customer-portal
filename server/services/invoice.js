@@ -13560,6 +13560,14 @@ const InvoiceService = {
       // stamp/claim mutated — ambiguity stays anchor-less/paged.
       if (baitRoots.length === 1) anchorId = baitRoots[0];
     }
+    // Checked before the sibling cleanup below: that voids an unpaid replacement whole, and the install's bill also
+    // carries the first year.
+    if (claimRecord?.termite && await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceRow.id)) {
+      const message = `Cannot restore invoice ${invoiceRow.id}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
+      if (strict) throw new Error(message);
+      logger.error(`[invoice] FIX: ${message}`);
+      return { retired: false, voidedRebills: 0 };
+    }
     let retired = 0;
     if (anchorId) {
       const parent = await conn("scheduled_services").where({ id: anchorId }).forUpdate().first("id", "pending_setup_fee");
@@ -13627,11 +13635,6 @@ const InvoiceService = {
       } else if (stamp != null && stamp !== 0) {
         logger.error(`[invoice] FIX: invoice ${invoiceRow.id} left 'refunded' but series ${anchorId} carries a $${stamp} stamp that is not its $${amount.toFixed(2)} setup — reconcile so the setup is not collected twice`);
       }
-    }
-    if (claimRecord?.termite && await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceRow.id)) {
-      const message = `Cannot restore invoice ${invoiceRow.id}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
-      if (strict) throw new Error(message);
-      logger.error(`[invoice] FIX: ${message}`);
     }
     const voidedRebills = await InvoiceService._voidUntouchedRodentSetupRebills(conn, invoiceRow.id);
     if (retired || voidedRebills) {

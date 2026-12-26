@@ -249,6 +249,25 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(await setupOwedAtVisit(mockTransaction, pestRoot)).toBeNull();
   });
 
+  test('an appointment already booked for pest: the page leaves the setup out of that visit\'s bill', async () => {
+    const data = quote({ ...YEARLY, ...PEST });
+    const { estimateId, token, phone } = await estimateFixture(mockTransaction, {
+      estimateData: data, monthly: data.result.recurring.monthlyTotal, annual: data.result.recurring.monthlyTotal * 12, onetime: data.result.oneTime.total,
+    });
+    const customerId = randomUUID();
+    await mockTransaction('customers').insert({ id: customerId, first_name: 'Fixture', phone, property_type: 'residential' });
+    await mockTransaction('estimates').where({ id: estimateId }).update({ customer_id: customerId });
+    const read = async () => (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+    expect((await read()).pricing.termiteStationSetupFee.amount).toBe(setupRowOf(data).price);
+    await mockTransaction('scheduled_services').insert({
+      customer_id: customerId, source_estimate_id: estimateId, scheduled_date: etDateString(addETDays(new Date(), 9)), window_start: '09:00:00',
+      window_end: '10:30:00', service_type: 'Quarterly Pest Control Service', status: 'confirmed', estimated_duration_minutes: 75,
+    });
+    const booked = await read();
+    expect(JSON.stringify(booked)).toContain('"mode":"existing_appointment"');
+    expect(booked.pricing.termiteStationSetupFee).toBeUndefined();
+  });
+
   test('a takeover home (setup waived) is never billed one', async () => {
     const waive = (data) => { Object.assign(setupRowOf(data), { price: 0, waived: true }); };
     for (const options of [{ invoiceMode: true }, {}]) {

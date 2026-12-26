@@ -124,6 +124,15 @@ async function cleanup(f) {
   await mockPg('service_completion_attempts').whereIn('service_id', ids).del().catch(() => {});
   await mockPg('invoices').where({ customer_id: f.customerId }).update({ service_record_id: null }).catch(() => {});
   for (const table of ['service_records', 'invoices']) await drop(table, { customer_id: f.customerId });
+  if (f.visitGroupId) {
+    await mockPg('visit_effects').where({ visit_id: f.visitGroupId }).del().catch(() => {});
+    await mockPg('invoices').where({ customer_id: f.customerId }).del().catch(() => {});
+    await mockPg('visit_completion_packets').where({ visit_id: f.visitGroupId }).del().catch(() => {});
+    await mockPg('scheduled_services').whereIn('id', [f.rootId, f.pestId]).update({ visit_id: null }).catch(() => {});
+    await drop('service_visits', { id: f.visitGroupId });
+    await drop('scheduled_services', { id: f.pestId });
+  }
+  if (f.setupVisitId) await drop('scheduled_services', { id: f.setupVisitId });
   await drop('scheduled_services', { id: f.childId });
   await drop('scheduled_services', { id: f.rootId });
   if (f.rodentId) await drop('scheduled_services', { id: f.rodentId });
@@ -239,6 +248,107 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect(invoices.map((inv) => Number(inv.subtotal))).toEqual([YEAR + SETUP]);
     expect(setupLines(invoices)).toHaveLength(0);
     expect(await officeAlerts(f)).toHaveLength(0);
+  });
+
+  const bookSetup = async (visitId, { key = 'termite_installation_setup', pattern = null } = {}) => {
+    const catalog = await mockPg('services').where({ service_key: key }).first('id', 'name');
+    await mockPg('scheduled_service_addons').insert({
+      scheduled_service_id: visitId, service_id: catalog.id, service_name: catalog.name,
+      service_key_snapshot: key, estimated_price: SETUP, recurring_pattern: pattern,
+    });
+  };
+
+  test('the office booked the catalog\'s own Installation Setup, as an add-on or as its own visit: nothing is added', async () => {
+    const f = await make();
+    await bookSetup(f.rootId);
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
+    await mockPg('scheduled_service_addons').where({ scheduled_service_id: f.rootId }).del();
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toMatchObject({ amount: SETUP });
+    const catalog = await mockPg('services').where({ service_key: 'termite_installation_setup' }).first('id', 'name');
+    f.setupVisitId = randomUUID();
+    await mockPg('scheduled_services').insert({
+      id: f.setupVisitId, customer_id: f.customerId, service_id: catalog.id, service_type: catalog.name, source_estimate_id: f.estimateId,
+      scheduled_date: (await visitRow(f.rootId)).scheduled_date, status: 'confirmed', estimated_price: SETUP, is_recurring: false,
+    });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
+  });
+
+  test.each(['customer_declined', 'incomplete'])('a setup booked on a visit that ended %s: the visit that does the install still bills it', async (visitOutcome) => {
+    const f = await make();
+    await bookSetup(f.rootId, { key: 'termite_bait', pattern: 'one_time' });
+    await complete(f, f.rootId, { visitOutcome });
+    expect(await invoicesOf(f)).toHaveLength(0);
+    await complete(f, f.childId);
+    expect(setupLines(await invoicesOf(f))).toHaveLength(1);
+  });
+
+  test('a hand-made setup bill linked only through the visit\'s service record is seen when an old one is restored', async () => {
+    const f = await make();
+    const InvoiceService = require('../services/invoice');
+    const old = await InvoiceService.create({ customerId: f.customerId, title: 'Termite Bait', lineItems: setupInvoiceLine(SETUP) });
+    await recordSetupOnAcceptInvoice(mockPg, { invoiceId: old.id, estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+    await complete(f, f.rootId);
+    const record = await mockPg('service_records').where({ scheduled_service_id: f.rootId }).first('id');
+    const byHand = await InvoiceService.create({ customerId: f.customerId, title: 'Setup', lineItems: setupInvoiceLine(SETUP) });
+    await mockPg('invoices').where({ id: byHand.id }).update({ service_record_id: record.id, scheduled_service_id: null });
+    await expect(InvoiceService.retireRodentSetupObligationForReinstatedInvoice(mockPg, old.id, { strict: true }))
+      .rejects.toThrow(/booked or billed elsewhere/);
+  });
+
+  // Visits closed out together share one bill (visit-completion-invoice.js).
+  describe('closed out together with a pest visit', () => {
+    async function closeTogether(f, { pestPrice = 100, hold = false } = {}) {
+      const { stopBaseKey } = require('../services/visit-groups');
+      const { etDateString } = require('../utils/datetime-et');
+      const pest = await mockPg('services').where({ service_key: 'pest_general_quarterly' }).first('id', 'name');
+      f.pestId = randomUUID();
+      f.visitGroupId = randomUUID();
+      const packetId = randomUUID();
+      const date = etDateString();
+      await mockPg('service_visits').insert({
+        id: f.visitGroupId, customer_id: f.customerId, technician_id: f.techId, scheduled_date: date, status: 'closed',
+        stop_base_key: stopBaseKey({ customerId: f.customerId, scheduledDate: date }), created_by: 'test', billing_hold: hold,
+      });
+      await mockPg('scheduled_services').insert({
+        id: f.pestId, customer_id: f.customerId, technician_id: f.techId, service_id: pest?.id || null, service_type: 'Quarterly Pest Control Service',
+        source_estimate_id: f.estimateId, scheduled_date: date, window_start: '10:00', window_end: '11:00', estimated_price: pestPrice,
+        is_recurring: true, recurring_pattern: 'quarterly', status: 'completed', visit_id: f.visitGroupId,
+      });
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ status: 'completed', visit_id: f.visitGroupId });
+      await mockPg('visit_completion_packets').insert({
+        id: packetId, visit_id: f.visitGroupId, idempotency_key: packetId, request_hash: 'x'.repeat(64), payload: '{}', status: 'processing',
+      });
+      for (const id of [f.rootId, f.pestId]) {
+        const [record] = await mockPg('service_records').insert({
+          customer_id: f.customerId, technician_id: f.techId, scheduled_service_id: id, service_date: date, service_type: 'Fixture',
+          status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'completed' }),
+        }).returning('id');
+        await mockPg('visit_completion_packet_items').insert({
+          packet_id: packetId, scheduled_service_id: id, service_record_id: record.id, derived_idempotency_key: `${packetId}:${id}`,
+        });
+      }
+      return require('../services/visit-completion-invoice').createVisitCompletionInvoice(packetId, mockPg);
+    }
+
+    test('one bill carries both visits and the setup, once', async () => {
+      const f = await make();
+      expect(await closeTogether(f)).toMatchObject({ state: 'invoice_ready' });
+      const invoices = await invoicesOf(f);
+      expect(invoices.map((inv) => Number(inv.subtotal))).toEqual([YEAR + SETUP + 100]);
+      expect(await mockPg('setup_fee_claims').where({ invoice_id: invoices[0].id }).first('scheduled_service_id', 'estimate_id'))
+        .toEqual({ scheduled_service_id: f.rootId, estimate_id: f.estimateId });
+      expect(await officeAlerts(f)).toHaveLength(0);
+      await complete(f, f.childId);
+      expect(setupLines(await invoicesOf(f))).toHaveLength(1);
+    });
+
+    test('billing held for the office: the setup is handed over with it', async () => {
+      const f = await make();
+      expect(await closeTogether(f, { hold: true })).toMatchObject({ state: 'office_required' });
+      expect(await invoicesOf(f)).toHaveLength(0);
+      expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
+      expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    });
   });
 
   test('an install that bills nothing itself hands the setup to the office once', async () => {
@@ -378,7 +488,14 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       await complete(f, f.rootId);
       await setStatus(invoice.id, 'draft');
       await expect(InvoiceService.retireRodentSetupObligationForReinstatedInvoice(mockPg, invoice.id, { strict: true }))
-        .rejects.toThrow(/already collected this series/);
+        .rejects.toThrow(/booked or billed elsewhere/);
+      // The install's bill, first year and all, is untouched.
+      const live = (await invoicesOf(f)).filter((inv) => inv.id !== invoice.id);
+      expect(live.map((inv) => [inv.status !== 'void', Number(inv.subtotal)])).toEqual([[true, YEAR + SETUP]]);
+      // A payment webhook cannot refuse: it leaves that bill alone too, also while it is unpaid.
+      await mockPg('invoices').where({ id: live[0].id }).update({ status: 'sent', paid_at: null, payment_recorded_at: null, stripe_payment_intent_id: null });
+      await InvoiceService.retireRodentSetupObligationForReinstatedInvoice(mockPg, invoice.id);
+      expect((await mockPg('invoices').where({ id: live[0].id }).first()).status).toBe('sent');
     });
 
     test('restored after the office booked the setup itself: refused, so it is never billed twice', async () => {

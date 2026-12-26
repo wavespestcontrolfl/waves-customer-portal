@@ -13,6 +13,8 @@ const { invoiceDueBaseDay } = require('../utils/invoice-due-base-day');
 const { resolveBillingLane, completionInvoiceAmount } = require('./billing-lane');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { parkSetupFeeStampForOffice, isPlanApplicationRow } = require('./setup-fee-obligation');
+const { setupForCombinedInvoice, setupInvoiceLine, queueSetupForVisit } = require('./termite-station-setup');
+const { recordSetupFeeClaimForInvoice } = require('./secure-appointment-plans');
 const { acquireEstimateDepositLedgerLock, pendingDepositCredit, consumeDepositCredit } = require('./estimate-deposits');
 const { APPLICATION_REQUIRED_CODE } = require('./area-addon-governed-rate');
 
@@ -391,6 +393,8 @@ async function parkQueuedSetupClaimsForOffice(trx, members, { packet, visit }) {
   const seen = new Set();
   for (const member of members) {
     if (!memberPerformedForSetupClaim(member)) continue;
+    // A yearly termite setup the combined invoice did not bill is the office's too.
+    await queueSetupForVisit(trx, member);
     const claim = await liveSetupClaim(trx, member);
     if (!claim?.queued || seen.has(claim.parentId)) continue;
     seen.add(claim.parentId);
@@ -599,6 +603,9 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
     });
     if (offer) { offers.push(offer); lineItems.push(offer.lineItem); }
   }
+  // The yearly termite plan's station setup bills with its first year on this one invoice.
+  const termiteSetup = await setupForCombinedInvoice(trx, billed.map(({ member }) => member).filter(memberPerformedForSetupClaim));
+  if (termiteSetup) lineItems.push(...setupInvoiceLine(termiteSetup.amount));
   const sourceEstimateId = sourceIds[0];
   // The packet already holds customer, visit and billed-member locks. Keep
   // the deposit key through the read, invoice insert and exact consumption;
@@ -620,6 +627,7 @@ async function mintPacketInvoiceInner({ packet, visit, members, customer, trx })
   }, { packetId: packet.id });
   // create() resolves Bill-To itself: it must land on the payer this mint decided on (none = self-pay).
   if (String(invoice.payer_id || '') !== String(payerId || '')) throw new Error('Visit Bill-To changed during invoice creation');
+  if (termiteSetup) await recordSetupFeeClaimForInvoice(trx, { invoiceId: invoice.id, ...termiteSetup });
   const applied = Number(invoice.applied_deposit_credit) || 0;
   if (applied > 0) {
     const consumed = await consumeDepositCredit({ estimateId: sourceEstimateId, amount: applied, invoiceId: invoice.id, trx });

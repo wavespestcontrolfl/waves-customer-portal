@@ -30068,6 +30068,10 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     multiHourMinutes,
     multiHourMultiDay,
     acceptance,
+    // The service of an already booked first visit (never a hold: the page follows the customer's pick) when it bills alone.
+    bookedFirstService: linkedAppointment?.customer_id && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
+      ? require('../services/recurring-appointment-seeder').serviceKeyFor({ service_key: linkedAppointment.catalog_service_key, service_type: linkedAppointment.service_type })
+      : null,
   };
 }
 
@@ -32691,14 +32695,15 @@ async function composeEstimateDataPayload(estimate, {
     const pricingNow = new Date(); const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate, now: pricingNow });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-      recurringMultiHourOfficeSchedule, acceptance,
+      recurringMultiHourOfficeSchedule, acceptance, bookedFirstService,
     } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
     // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
     // slotless; close annual prepay on /data so the UI matches /accept's
     // slot-required prepay guard (Codex r1 P2).
     const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
-    const pricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
+    const pricingBundle = require('../services/termite-station-setup').withoutSetupBesideAppointment(
+      closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstService);
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(

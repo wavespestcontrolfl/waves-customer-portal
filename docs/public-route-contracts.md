@@ -6587,7 +6587,7 @@ Commercial manual-only gate (`GATE_COMMERCIAL_MANUAL_ONLY`, `commercialManualOnl
 Yearly termite plan setup billed with its first year (`GATE_TERMITE_SETUP_WITH_FIRST_YEAR`, owner 2026-12-26, off by default).
 No route, auth, header or status code changes. While the gate is `true`, GET `/api/estimates/:token/data` adds the optional
 `pricing.termiteStationSetupFee: { service: 'termite_bait_installation', amount, label, waivedWithPrepay: false }` on a yearly bait plan
-quote whose stored setup is above zero, not waived, and not beside a rodent bait setup; the page lists it in the first bill. The same row
+quote whose stored setup is above zero, not waived, not beside a rodent bait setup, and not booked with another service first (an existing appointment); the page lists it in the first bill. The same row
 stays in `pricing.oneTimeBreakdown`. PUT `/api/estimates/:token/accept` keeps its shape; an acceptance invoice that bills the plan's first
 year also carries a "Termite Station Setup" line, so its amounts include the setup. Gate off or any other quote: no key and no line. With or
 without the gate, a bill-by-invoice accept of the yearly plan alone titles its line "first year", not "first quarterly visit".
