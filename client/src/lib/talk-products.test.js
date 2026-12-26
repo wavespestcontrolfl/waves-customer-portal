@@ -51,6 +51,10 @@ describe('the usual', () => {
     expect(rules(note, {}).products.map((product) => product.productId)).toEqual(want);
     expect(rules(note, { rows: MIX }).kept.map((row) => row.productId)).toEqual(want);
   });
+  test('"same as last time" is kept for a spot product, and not for the house mix, which is sized', () => {
+    const products = ['t', 'gel'].map((productId) => ({ productId, amount: null, sameAsLast: true }));
+    expect(rules('Taurus and Advion gel, same as last time.', { products }).products.map((p) => [p.productId, p.sameAsLast])).toEqual([['t', false], ['gel', true]]);
+  });
   test('a product already on the sheet comes off, unless the technician set its amount: then it is asked about', () => {
     const note = 'Did the usual, but no Taurus today.';
     const auto = rules(note, { rows: MIX });

@@ -115,7 +115,8 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const keyOf = new Map(mix.map((row) => [id(row.productId), mixKeyOf(row.name)]));
   // The server's reader can still name a product that was only said to be left out ("the usual except Taurus").
   const used = (product) => product.amount || !leftOut.keys.has(keyOf.get(id(product.productId)));
-  const products = (fill.products || []).filter(used).map((product) => ({ ...product, sameAsLast: false }));
+  // The house mix is sized for this home; anything else keeps "same as last time".
+  const products = (fill.products || []).filter(used).map((product) => (keyOf.has(id(product.productId)) ? { ...product, sameAsLast: false } : product));
   const said = new Set(products.map((product) => id(product.productId)));
   // The surfactant only rides with Crosscheck.
   const without = (key) => leftOut.keys.has(keyOf.get(key)) || (keyOf.get(key) === 'surfactant' && leftOut.keys.has('crosscheck'));
