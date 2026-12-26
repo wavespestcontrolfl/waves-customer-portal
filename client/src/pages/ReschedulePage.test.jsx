@@ -101,8 +101,8 @@ describe('ReschedulePage load failures', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't load that appointment")).toBeInTheDocument();
-    expect(screen.queryByText("We couldn't find that appointment")).not.toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your appointment')).toBeInTheDocument();
+    expect(screen.queryByText('We can’t find that appointment')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => {

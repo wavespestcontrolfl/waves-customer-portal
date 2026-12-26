@@ -84,6 +84,11 @@ describe("SmoothLine", () => {
     expect(screen.getByRole("button", { pressed: true })).toHaveAccessibleName("Dec 28: 28");
   });
 
+  it("draws a second line that is never above zero", () => {
+    const { container } = render(<SmoothLine points={[-300, -500].map((soft, i) => day(i + 1, 400, { soft }))} />);
+    expect(container.querySelectorAll(".waves-line-soft")).toHaveLength(1);
+  });
+
   it("draws a single day", () => {
     render(<SmoothLine points={[day(1, 4, { bad: 1, spoken: "4, 1 failed" })]} />);
     expect(screen.getByRole("button", { name: "Dec 1: 4, 1 failed" })).toBeInTheDocument();

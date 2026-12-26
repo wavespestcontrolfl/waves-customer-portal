@@ -1,0 +1,104 @@
+// Real migrated PostgreSQL, synthetic records, rolled back after every test. A technician's Estimates page lists their own
+// estimates and nobody else's (owner 2026-12-26).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  return db;
+});
+let mockStaff;
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockStaff, technicianId: mockStaff.id, techRole: mockStaff.role }); next(); },
+  requireTechOrAdmin: (_req, _res, next) => next(),
+  requireAdmin: (_req, res) => res.status(403).json({ error: 'Admin access required' }),
+}));
+
+const { randomUUID } = require('node:crypto');
+const express = require('express');
+
+jest.setTimeout(60000);
+
+postgres("a technician's own estimates against migrated PostgreSQL", () => {
+  let database;
+  let trx;
+
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+  });
+  beforeEach(async () => {
+    process.env.GATE_WALKUP_TECH_ESTIMATE = 'true';
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+    mockStaff = await technician();
+  });
+  afterEach(async () => { delete process.env.GATE_WALKUP_TECH_ESTIMATE; if (trx) await trx.rollback(); });
+  afterAll(async () => { await database?.destroy(); });
+
+  async function technician(fields = {}) {
+    const id = randomUUID();
+    return (await trx('technicians').insert({ id, name: 'Synthetic Tech', email: `${id}@example.invalid`, role: 'technician', active: true, can_create_estimates: true, ...fields }).returning('*'))[0];
+  }
+  async function estimate(fields = {}) {
+    const id = randomUUID();
+    return (await trx('estimates').insert({ id, token: `fixture-${id}`, status: 'draft', customer_name: 'Office Name', address: '9 Office Rd, Bradenton, FL', monthly_total: 59, ...fields }).returning('*'))[0];
+  }
+  async function walkup(tech, estimateFields, intakeFields = {}) {
+    const est = await estimate(estimateFields);
+    const customerId = randomUUID();
+    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Sample', phone: `fixture-${customerId.slice(0, 8)}` });
+    const [intake] = await trx('tech_walkup_intakes').insert({
+      technician_id: tech.id, customer_id: customerId, estimate_id: est.id, customer_was_created: true,
+      submitted_first_name: 'Dana', submitted_last_name: 'Sample', submitted_phone_raw: '9415550103', submitted_address: '1 Main St',
+      consent_text_version: 'v', consent_text: 't', consent_phone_normalized: '+19415550103', consent_at: new Date(),
+      idempotency_key: randomUUID(), expires_at: new Date(Date.now() + 3600000), ...intakeFields,
+    }).returning('*');
+    return { est, intake };
+  }
+  async function mine() {
+    const app = express();
+    app.use('/e', require('../routes/tech-walkup-estimates'));
+    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/e/mine`);
+      return { status: res.status, body: await res.json() };
+    } finally { await new Promise((resolve) => { server.close(resolve); }); }
+  }
+
+  test('lists their walk-up and visit estimates, newest first, and never another person\'s, an archived one or a revoked one', async () => {
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    const open = await walkup(mockStaff, { created_at: day(0) });
+    const old = await walkup(mockStaff, { created_at: day(2), status: 'sent', sent_at: day(2), onetime_total: 99 }, { expires_at: day(1) });
+    const visit = await estimate({ created_at: day(3) });
+    await trx('tech_estimates').insert({ technician_id: mockStaff.id, estimate_id: visit.id });
+    await walkup(await technician(), {});
+    await walkup(mockStaff, { archived_at: new Date() });
+    await walkup(mockStaff, {}, { revoked_at: new Date() });
+    await estimate();
+
+    const { status, body } = await mine();
+    expect(status).toBe(200);
+    expect(body.map(({ id }) => id)).toEqual([open.est.id, old.est.id, visit.id]);
+    expect(body[0]).toEqual({
+      id: open.est.id, name: 'Dana Sample', address: '1 Main St', status: 'draft', createdAt: expect.any(String), sentAt: null, acceptedAt: null,
+      monthlyTotal: 59, oneTimeTotal: null, token: open.est.token, editIntakeId: open.intake.id,
+    });
+    // After its 24 hours a walk-up can be looked at and no longer edited. A visit estimate's page is not opened from here.
+    expect(body[1]).toMatchObject({ token: old.est.token, editIntakeId: null, oneTimeTotal: 99 });
+    expect(body[2]).toMatchObject({ name: 'Office Name', address: '9 Office Rd', token: null, editIntakeId: null });
+  });
+
+  test('an answered estimate is not offered for editing', async () => {
+    await walkup(mockStaff, { status: 'accepted', accepted_at: new Date() });
+    expect((await mine()).body[0]).toMatchObject({ status: 'accepted', editIntakeId: null });
+  });
+
+  test('a technician the office has not let make estimates gets no list', async () => {
+    mockStaff = await technician({ can_create_estimates: false });
+    expect((await mine()).status).toBe(404);
+  });
+});

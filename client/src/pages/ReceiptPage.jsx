@@ -255,9 +255,7 @@ function ReceiptPageInner({ token }) {
         <CustomerColumn>
           {/* contact="none": the affordance here has always been the phone
               number inside the sentence, not a button pair. */}
-          <PublicStateCard state="not-found" title="We couldn't find that receipt" contact="none">
-            The link may be mistyped. Give us a call and we'll pull up your records — <HelpPhoneLink tone="dark" inline />.
-          </PublicStateCard>
+          <PublicStateCard state="not-found" resource="receipt" />
         </CustomerColumn>
       </WavesShell>
     );
@@ -267,13 +265,7 @@ function ReceiptPageInner({ token }) {
     return (
       <WavesShell variant="customer" topBar="solid">
         <CustomerColumn>
-          <PublicStateCard
-            state="error"
-            title="We couldn't load that receipt"
-            onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
-          >
-            This looks temporary. Your link is still valid&mdash;try again in a moment.
-          </PublicStateCard>
+          <PublicStateCard state="error" resource="receipt" onRetry={() => setLoadAttempt((attempt) => attempt + 1)} />
         </CustomerColumn>
       </WavesShell>
     );

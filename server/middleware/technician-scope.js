@@ -102,7 +102,7 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   // Walk-up Quote QR scoped full estimator (GATE_WALKUP_TECH_ESTIMATE + technicians.can_create_estimates;
   // every intake route pins customer/estimate/recipient strictly to the caller's own unexpired intake row).
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/setup$/ },
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine)$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/pricing-config\/[a-z0-9_]+$/ },
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },

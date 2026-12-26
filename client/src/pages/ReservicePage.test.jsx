@@ -125,7 +125,7 @@ describe('ReservicePage states', () => {
     stubFetch({ get: jsonResponse({ error: 'x' }, 500) });
     renderPage();
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Call Waves' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call us' })).toBeInTheDocument();
   });
 
   it('an already-booked lane pivots to the existing visit + its reschedule link instead of double-booking', async () => {

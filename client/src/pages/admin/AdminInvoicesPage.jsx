@@ -19,6 +19,8 @@ import {
   cn,
   useConfirmDialog,
 } from "../../components/ui";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { invoiceSlides } from "./invoice-slides";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
   isInvoiceChemicalReviewHold,
@@ -149,8 +151,18 @@ const INVOICE_SECTIONS = [
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
+  { key: "dashboard", label: "Dashboard" },
 ];
 const SECTION_KEYS = INVOICE_SECTIONS.map(({ key }) => key);
+// A link to an invoice or a customer's invoices, or an invoice just saved, is seen in the list, not behind the charts.
+const toList = (section) => (section === "dashboard" ? "all" : section);
+function useInvoiceSection() {
+  const [section, setSection] = useState("all");
+  const [links] = useSearchParams();
+  const linked = links.get("invoice") || links.get("customer") || links.get("customerId");
+  useEffect(() => { if (linked) setSection(toList); }, [linked]);
+  return [section, setSection];
+}
 // V2 token pass: teal/blue/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly — sent/viewed were both #0A7EC2 in V1, stay identical post-fold.
 
@@ -1111,7 +1123,7 @@ const invoiceFormTitle = (editInvoice) =>
 
 export default function AdminInvoicesPage() {
   const [tab, setTab] = useState("list");
-  const [section, setSection] = useState("all");
+  const [section, setSection] = useInvoiceSection();
   const [builderPending, setBuilderPending] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   // True while the open create/edit form holds work that is not saved yet.
@@ -1162,10 +1174,8 @@ export default function AdminInvoicesPage() {
         onSectionChange={setSection}
         ariaLabel="Invoice sections"
       />
-      {tab === "list" && (
+      {tab === "list" && (<>
         <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
-      )}
-      {tab === "list" && (
         <CheckDepositsSection
           adminFetch={adminFetch}
           adminUpload={adminUpload}
@@ -1176,9 +1186,7 @@ export default function AdminInvoicesPage() {
           onRefresh={handleDepositRefresh}
           isMobile={isMobile}
         />
-      )}
-      {tab === "list" && (
-        <InvoiceList
+        {section === "dashboard" ? <ChartsTab path="/admin/invoices/charts" usual="6m" slides={invoiceSlides} /> : <InvoiceList
           section={section}
           showToast={showToast}
           onRefresh={handleInvoiceRefresh}
@@ -1190,8 +1198,8 @@ export default function AdminInvoicesPage() {
           isMobile={isMobile}
           promptResendId={promptResendId}
           onPromptResendHandled={() => setPromptResendId(null)}
-        />
-      )}
+        />}
+      </>)}
       {tab === "create" && (
         <CreateInvoice
           showToast={showToast}
@@ -1201,6 +1209,7 @@ export default function AdminInvoicesPage() {
           onCreated={(opts) => {
             setEditInvoice(null);
             setTab("list");
+            setSection(toList);
             setPromptResendId(opts?.promptResendId || null);
           }}
           isMobile={isMobile}

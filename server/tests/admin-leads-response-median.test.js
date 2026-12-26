@@ -4,6 +4,8 @@ jest.mock('../middleware/admin-auth', () => ({
   requireTechOrAdmin: (_req, _res, next) => next(),
   requireAdmin: (_req, _res, next) => next(),
 }));
+const mockAnswersBetween = jest.fn(async () => []);
+jest.mock('../services/speed-to-lead', () => ({ ...jest.requireActual('../services/speed-to-lead'), answersBetween: (...args) => mockAnswersBetween(...args) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../routes/admin-ads', () => ({ capitalAllocationFor: jest.fn(async () => ({ headline: { blendedCac: null } })) }));
 jest.mock('../services/lead-attribution', () => ({
@@ -25,12 +27,10 @@ function appServer(router = leadsRouter) {
   return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
-// Chainable knex mock that distinguishes the three db('leads') chains the
-// overview runs: the month cohort (awaited array), the open-backlog query
-// (has where('status','new'), awaited array), and the rolling-7d responded
-// query (terminated by .pluck). `raw` serves the backlog's internal-test-name
+// Chainable knex mock that distinguishes the two db('leads') chains the overview runs: the month cohort and the
+// open-backlog query (has where('status','new')), both awaited arrays. `raw` serves the backlog's internal-test-name
 // exclusion (lead-waiting-queue.js).
-function mockLeadsDb({ monthLeads, openLeads, recentMinutes }, captured = {}, dbFn = db) {
+function mockLeadsDb({ monthLeads, openLeads }, captured = {}, dbFn = db) {
   dbFn.raw = (sql) => ({ sql });
   dbFn.mockImplementation(() => {
     const calls = [];
@@ -41,7 +41,6 @@ function mockLeadsDb({ monthLeads, openLeads, recentMinutes }, captured = {}, db
       modify(fn) { fn(builder); return builder; },
       whereNotNull(...a) { calls.push(['whereNotNull', ...a]); return builder; },
       whereRaw(...a) { calls.push(['whereRaw', ...a]); return builder; },
-      pluck() { return Promise.resolve(recentMinutes); },
       then(resolve, reject) {
         const isOpen = calls.some((c) => c[0] === 'where' && c[1] === 'status' && c[2] === 'new');
         if (isOpen) captured.openWheres = calls.slice(); // Speed-to-Lead backlog query
@@ -56,29 +55,21 @@ function mockLeadsDb({ monthLeads, openLeads, recentMinutes }, captured = {}, db
 describe('GET /admin/leads/analytics/overview — response-time headline', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  test('headline is the MEDIAN (outlier-robust); mean kept as avgResponseTime; recent 7d median returned', async () => {
-    mockLeadsDb({
-      // responded minutes [10,20,30,40,5000]: median 30, mean 1020 — one late reply
-      // must NOT define the headline. Unresponded lead is excluded from both.
-      monthLeads: [
-        { status: 'new', response_time_minutes: 10 },
-        { status: 'won', response_time_minutes: 20 },
-        { status: 'new', response_time_minutes: 30 },
-        { status: 'contacted', response_time_minutes: 40 },
-        { status: 'new', response_time_minutes: 5000 },
-        { status: 'new', response_time_minutes: null },
-      ],
-      openLeads: [],
-      recentMinutes: [5, 15], // 7-day median = 10
-    });
+  test('headline is the MEDIAN of the first answers on record, never the stamp; the mean and the last 7 days come beside it', async () => {
+    mockLeadsDb({ monthLeads: [{ status: 'new', response_time_minutes: 1 }], openLeads: [] });
+    const answered = (minutes, daysAgo = 1) => ({ minutes, live: false, at: Date.now() - daysAgo * 86400000 });
+    // Answered in [10,20,30,40,5000]: median 30, mean 1020. One late reply must not set the headline; a live
+    // call (0) and a person nobody answered are in neither.
+    mockAnswersBetween
+      .mockResolvedValueOnce([10, 20, 30, 40, 5000].map((m) => answered(m)).concat({ minutes: 0, live: true, at: Date.now() }, { minutes: null, live: false, at: null }))
+      .mockResolvedValueOnce([answered(5), answered(15), answered(900, 20)]);
 
     const { server, baseUrl } = appServer();
     try {
       const res = await fetch(`${baseUrl}/admin/leads/analytics/overview`);
-      const body = await res.json();
-      expect(body.medianResponseTime).toBe(30);
-      expect(body.avgResponseTime).toBe(1020);
-      expect(body.recentMedianResponseTime).toBe(10);
+      expect(await res.json()).toMatchObject({ medianResponseTime: 30, avgResponseTime: 1020, recentMedianResponseTime: 10 });
+      // Someone who asked months ago and was answered this week counts, so it reads back to the start of the count.
+      expect(mockAnswersBetween.mock.calls.at(-1)[0].toISOString().slice(0, 10)).toBe('2026-07-01');
     } finally {
       await new Promise((r) => server.close(r));
     }
@@ -88,7 +79,6 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
     mockLeadsDb({
       monthLeads: [{ status: 'new', response_time_minutes: null }],
       openLeads: [{ status: 'new', first_contact_at: new Date().toISOString() }],
-      recentMinutes: [],
     });
 
     const { server, baseUrl } = appServer();
@@ -107,7 +97,6 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
     const captured = mockLeadsDb({
       monthLeads: [{ status: 'new', response_time_minutes: null }],
       openLeads: [{ status: 'new', first_contact_at: new Date().toISOString() }],
-      recentMinutes: [],
     }, {});
 
     const { server, baseUrl } = appServer();
@@ -146,7 +135,6 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
     const captured = mockLeadsDb({
       monthLeads: [{ status: 'new', response_time_minutes: null }],
       openLeads: [{ status: 'new', first_contact_at: new Date().toISOString() }],
-      recentMinutes: [],
     }, {}, freshDb);
 
     const { server, baseUrl } = appServer(freshRouter);

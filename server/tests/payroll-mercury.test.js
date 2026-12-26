@@ -96,6 +96,12 @@ describe('bells follow the admin notification rules', () => {
     }
   });
 
+  test('a problem with the Mercury key is for the owner alone', async () => {
+    const raise = jest.fn(async () => ({ id: 1 }));
+    expect(await alerts.raiseKeyAlert({ raise })).toBe(true);
+    expect(raise.mock.calls[0][2].metadata).toMatchObject({ ownerOnly: true });
+  });
+
   test('a re-raised month-mismatch bell reads a posted date that pg returns as a Date (Codex P2 on #7213)', async () => {
     const raise = jest.fn(async () => ({ id: 1 }));
     const conn = () => ({ where: () => ({ first: async () => ({ employee_name: 'Sample Employee', pay_date: '2026-09-25' }) }) });

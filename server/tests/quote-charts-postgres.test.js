@@ -2,6 +2,7 @@
 // The Dashboard tab in Quotes: every chart follows the period, on Eastern days, and nobody is counted twice.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
+process.env.SPEED_TO_LEAD_FRESH_START = ''; // no start date: the made-up year is long before it
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
@@ -46,17 +47,33 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
   const [testFirst, ...testLast] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
   const testPerson = { first_name: testFirst, last_name: testLast.join(' ') };
 
-  test('first contact: the median of each month, on Eastern days, without spam or test records', async () => {
+  const APP_ONLY = lead('2003-06-05T14:00:00Z', 1);
+
+  // A text one of us typed to a lead, so many minutes after they asked.
+  const typed = (to, minutes, fields = {}) => ({
+    id: randomUUID(), direction: 'outbound', to_phone: to.phone, from_phone: '+12025550999', message_type: 'manual', status: 'delivered', message_body: 'Synthetic',
+    metadata: JSON.stringify({ human_authored: true }), created_at: new Date(new Date(to.first_contact_at).getTime() + minutes * 60000), ...fields,
+  });
+
+  test('first answer: the usual wait of each month from the records, on Eastern days, never from the stamp, without spam or test records', async () => {
+    const [ten, fifteen, long, may] = [lead('2003-06-02T15:00:00Z', 1, 'won'), lead('2003-06-03T15:00:00Z', 1), lead('2003-06-04T15:00:00Z', 1, 'won'), lead('2003-06-01T03:00:00Z', 1)];
+    const [spam, tester] = [lead('2003-06-06T15:00:00Z', 1, 'spam'), lead('2003-06-06T15:00:00Z', 1, 'won', testPerson)];
     await trx('leads').insert([
-      lead('2003-06-02T15:00:00Z', 10, 'won'), lead('2003-06-03T15:00:00Z', 15), lead('2003-06-04T15:00:00Z', 200, 'won'), lead('2003-06-05T15:00:00Z', null, 'new'),
+      ten, fifteen, long,
+      // Stamped as answered in a minute, but only the app wrote to them; and one nobody wrote to.
+      APP_ONLY, lead('2003-06-05T15:00:00Z', null, 'new'),
       // 11 PM ET on May 31 is June in UTC and must stay in May.
-      lead('2003-06-01T03:00:00Z', 5000),
-      lead('2003-06-06T15:00:00Z', 1, 'spam'), lead('2003-06-06T15:00:00Z', 1, 'won', testPerson), lead('2002-12-31T15:00:00Z', 1, 'won'),
+      may, spam, tester, lead('2002-12-31T15:00:00Z', 1, 'won'),
     ]);
-    const { buckets, unit, unfinished, steps } = await charts.quoteCharts('6m', NOW);
+    await trx('sms_log').insert([
+      typed(ten, 4), typed(fifteen, 15), typed(long, 200), typed(may, 5000), typed(spam, 1), typed(tester, 1),
+      typed(APP_ONLY, 1, { message_type: 'auto_reply', metadata: '{}' }),
+    ]);
+    const { buckets, unit, unfinished, steps, speed } = await charts.quoteCharts('6m', NOW);
     expect([unit, unfinished, buckets.length, buckets[0].start]).toEqual(['month', true, 6, '2003-01-01']);
-    expect(buckets.slice(-2).map((b) => b.speed)).toEqual([{ minutes: 5000, leads: 1 }, { minutes: 15, leads: 3 }]);
-    expect(steps).toEqual({ asked: 5, contacted: 4, sent: 2, opened: 2, won: 2 });
+    expect(buckets.slice(-2).map((b) => b.speed)).toEqual([{ minutes: 5000, people: 1 }, { minutes: 15, people: 5 }]);
+    expect(speed).toMatchObject({ people: 6, real: { live: 0, five: 1, hour: 1, day: 1, later: 1, none: 2, unclear: 0 } });
+    expect(steps).toEqual({ asked: 6, contacted: 4, sent: 2, opened: 2, won: 2 });
   });
 
   test('won and lost: each decided estimate once, one booked another way as won without dollars', async () => {
@@ -79,11 +96,13 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
   test('steps: a step never holds more people than the one above it', async () => {
     const [sent, opened, self] = [estimate('sent'), estimate('viewed', { viewed_at: '2003-06-05T15:00:00Z' }), estimate('expired', { expires_at: '2003-06-10T15:00:00Z', disposition: 'converted_other_path', sent_at: null })];
     await trx('estimates').insert([sent, opened, self]);
+    const spoken = lead('2003-06-02T15:00:00Z', null);
     await trx('leads').insert([
-      lead('2003-06-02T15:00:00Z', null, 'new'), lead('2003-06-02T15:00:00Z', 5), lead('2003-06-02T15:00:00Z', null, 'contacted', { estimate_id: sent.id }),
-      // Nobody recorded a response, yet they opened it, and one booked by phone.
+      lead('2003-06-02T15:00:00Z', null, 'new'), spoken, lead('2003-06-02T15:00:00Z', null, 'contacted', { estimate_id: sent.id }),
+      // Nobody answered on record, yet they opened it, and one booked by phone.
       lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: opened.id }), lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: self.id }),
     ]);
+    await trx('sms_log').insert(typed(spoken, 5));
     expect((await charts.quoteCharts('30d', NOW)).steps).toEqual({ asked: 5, contacted: 4, sent: 3, opened: 2, won: 1 });
   });
 
@@ -98,9 +117,9 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
       lead('2003-04-02T15:00:00Z', 5, 'contacted', dee), lead('2003-06-05T15:00:00Z', 5, 'won', dee),
     ]);
     const month = await charts.quoteCharts('month', NOW);
-    expect(month.steps).toEqual({ asked: 3, contacted: 3, sent: 1, opened: 1, won: 1 });
+    expect(month.steps).toEqual({ asked: 3, contacted: 1, sent: 1, opened: 1, won: 1 }); // a stamp alone is no contact
     expect(month.lostReasons).toEqual([{ reason: 'diy', count: 1 }]);
-    expect(month.buckets.reduce((all, b) => all + b.speed.leads, 0)).toBe(7);
+    expect(month.speed).toMatchObject({ people: 4, real: { booked: 2, none: 2 } });
     expect((await charts.quoteCharts('6m', NOW)).steps).toMatchObject({ asked: 4, won: 2 });
   });
 

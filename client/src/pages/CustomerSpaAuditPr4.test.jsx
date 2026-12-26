@@ -115,17 +115,6 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     }
   });
 
-  it('DocumentActionBar gives primary gold accent only to Download PDF and chip styling to secondary actions', () => {
-    nativeState.native = false;
-    const { container } = render(<DocumentActionBar pdfUrl="/api/doc/1.pdf" />);
-    const accented = container.querySelectorAll('[data-glass-accent]');
-    expect(accented).toHaveLength(1);
-    expect(accented[0]).toHaveTextContent('Download PDF');
-    expect(screen.getByRole('button', { name: /Share/i })).toHaveAttribute('data-glass', 'chip');
-    expect(screen.getByRole('button', { name: /Print/i })).toHaveAttribute('data-glass', 'chip');
-    expect(screen.getByRole('link', { name: /Portal Login/i })).toHaveAttribute('data-glass', 'chip');
-  });
-
   it('HelpPhoneLink customer portal icon navigates via React Router without a full page reload', () => {
     render(
       <MemoryRouter initialEntries={['/pay/abc']}>

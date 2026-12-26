@@ -24,7 +24,7 @@ describe('CustomerReviews', () => {
 
     render(<CustomerReviews />);
 
-    expect(await screen.findByRole('heading', { name: 'Customer reviews' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What neighbors say' })).toBeInTheDocument();
     expect(screen.getByText('Dana R.')).toBeInTheDocument();
     expect(screen.getByText(/never looked better/)).toBeInTheDocument();
   });

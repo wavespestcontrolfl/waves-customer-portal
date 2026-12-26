@@ -320,17 +320,13 @@ export default function PrepGuidePage() {
     : error === 'temporary'
       ? (
         <CustomerColumn>
-          <PublicStateCard state="error" title="We couldn&rsquo;t load that prep guide" onRetry={() => setLoadAttempt(a => a + 1)}>
-            This looks temporary. Your link is still valid&mdash;check your connection and try again.
-          </PublicStateCard>
+          <PublicStateCard state="error" resource="prep guide" onRetry={() => setLoadAttempt(a => a + 1)} />
         </CustomerColumn>
       )
     : error === 'notfound' || !data
       ? (
         <CustomerColumn>
-          <PublicStateCard state="not-found" title="Prep guide not found" contact="call">
-            This link may have expired or is no longer available. If you need help preparing for your service, give us a call.
-          </PublicStateCard>
+          <PublicStateCard state="not-found" resource="prep guide" />
         </CustomerColumn>
       )
       : (

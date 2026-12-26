@@ -1,21 +1,14 @@
 /**
- * Waves app showcase — the estimate page's "get the app" card. One layout
- * only (owner ask 2026-07-09: the legacy four-iPhone-screenshot variant is
- * gone): two Android-style phone mocks (home dashboard front, Billing &
- * Auto Pay behind — owner 2026-07-07), the six trust features as gold
- * chips, the household line, and the store badges. The #1 switcher
- * complaint is "never knew when techs were coming or what got done" — this
- * card answers it with the actual app.
+ * The estimate page's Waves app card: what the app is for and the store
+ * badges. Hidden inside the native app, where the badges have nowhere to go.
  *
  * Store URLs mirror the server's WAVES_IOS_APP_URL / WAVES_ANDROID_APP_URL
  * envs (VITE_-prefixed for the client build, same defaults). Both stores
  * are live (Play went live 2026-07-09, owner confirmed).
  */
 import { estimateCard } from './cardStyles';
-import { GLASS_COPY } from '../../lib/estimate-glass-copy';
 import { isNativeApp } from '../../native/platform';
 import { W } from './tokens';
-
 
 const APP_STORE_URL = import.meta.env.VITE_IOS_APP_URL
   || 'https://apps.apple.com/us/app/waves-pest-control/id6782775654';
@@ -63,104 +56,20 @@ function StoreBadge({ url, label, children }) {
 // under the app line) — one badge source, no duplicated SVGs.
 export { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL };
 
-// onBookToday: scroll-to-booking callback — the "Book today!" CTA renders
-// only when the page can actually self-book (omitted on accepted/terminal
-// and review-before-booking states).
-export default function AppShowcaseCard({ onBookToday = null }) {
-  // Inside the native app the store badges are dead weight (and an App
-  // Store review flag) — every other surface hides them via isNativeApp().
-  // Only the badge row goes, though: the rest of the card (and especially
-  // the "Book today!" CTA on self-bookable estimates) must stay.
-  const native = isNativeApp();
+export default function AppShowcaseCard() {
+  if (isNativeApp()) return null;
   return (
     <section style={estimateCard()}>
-      <div style={{
-        fontSize: 14, fontWeight: 700, color: W.textCaption,
-        textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: 8,
-      }}>
-        The Waves app
-      </div>
-      <h2 style={{
-        fontSize: 24, fontWeight: 500, lineHeight: 1.2,
-        color: W.blueDeeper, margin: '0 0 8px',
-      }}>
-        {GLASS_COPY.appTitle}
-      </h2>
-      <p style={{ fontSize: 14, color: W.textCaption, margin: '0 0 16px', lineHeight: 1.5 }}>
-        {GLASS_COPY.appExcerpt}
+      <h3 style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.2, color: W.blueDeeper, margin: '0 0 4px' }}>
+        Track visits in the Waves app
+      </h3>
+      <p style={{ fontSize: 16, color: W.textBody, margin: '0 0 16px', lineHeight: 1.5 }}>
+        See when your technician is on the way, read reports and pay.
       </p>
-
-      <div className="gc-app-visual">
-        <div className="gc-av-left">
-          <div className="gc-av-glow" aria-hidden="true" />
-          {/* Two Android-style phones, two different in-app screens
-              (owner 2026-07-07): the home dashboard up front, the
-              Billing & Auto Pay screen behind. */}
-          <figure className="gc-phone gc-phone--android">
-            <span className="gc-phone-cam" aria-hidden="true" />
-            <img
-              src="/images/app/app-dashboard-glass.webp"
-              width="780"
-              height="1688"
-              loading="lazy"
-              alt="Waves app home screen with your plan, balance, and next visit"
-            />
-          </figure>
-          <figure className="gc-phone gc-phone--android gc-phone--b">
-            <span className="gc-phone-cam" aria-hidden="true" />
-            <img
-              src="/images/app/app-billing-glass.webp"
-              width="780"
-              height="1688"
-              loading="lazy"
-              alt="Waves app Billing screen with Auto Pay, saved card, and payment history"
-            />
-          </figure>
-        </div>
-        <div className="gc-av-right">
-          <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em', color: W.navyDeep }}>
-            It&rsquo;s all in the Waves app
-          </div>
-          <p style={{ fontSize: 14, color: W.textBody, margin: '8px 0 0', lineHeight: 1.5 }}>
-            {GLASS_COPY.appHouseholdLine}
-          </p>
-          {/* The six feature chips were removed (owner 2026-07-11) — the
-              phones + household line carry the pitch. */}
-          {native ? null : (
-          /* Badges centered under the copy column (owner ask 07-07), always
-             SIDE BY SIDE (owner 2026-07-09) — the pair is ~280px, so nowrap
-             fits even a 390px phone; wrap made them stack in the narrow
-             copy column. */
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'center', flexWrap: 'nowrap' }}>
-            <StoreBadge url={APP_STORE_URL} label="Download Waves on the App Store"><AppStoreBadge /></StoreBadge>
-            <StoreBadge url={PLAY_STORE_URL} label="Get Waves on Google Play"><GooglePlayBadge /></StoreBadge>
-          </div>
-          )}
-        </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <StoreBadge url={APP_STORE_URL} label="Download Waves on the App Store"><AppStoreBadge /></StoreBadge>
+        <StoreBadge url={PLAY_STORE_URL} label="Get Waves on Google Play"><GooglePlayBadge /></StoreBadge>
       </div>
-
-      {onBookToday ? (
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 20 }}>
-          <button
-            type="button"
-            onClick={onBookToday}
-            style={{
-              minHeight: 44,
-              minWidth: 220,
-              padding: '0 24px',
-              background: W.blueDeeper,
-              color: W.white,
-              border: 'none',
-              borderRadius: 10,
-              fontSize: 15,
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            {GLASS_COPY.ctaBook}
-          </button>
-        </div>
-      ) : null}
     </section>
   );
 }

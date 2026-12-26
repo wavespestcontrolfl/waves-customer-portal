@@ -85,8 +85,8 @@ it.each([
   ['a network error', async () => { throw new Error('offline'); }],
 ])('shows the same unavailable state for %s', async (_name, impl) => {
   renderPage(impl);
-  expect(await screen.findByRole('heading', { level: 1, name: 'This page is not available' })).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+  expect(await screen.findByRole('heading', { level: 1, name: 'We can’t find that page' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Call us' })).toHaveAttribute('href', 'tel:+19412975749');
   expect(screen.queryByTestId('monthly-price')).not.toBeInTheDocument();
   expect(document.body.textContent).not.toContain(TOKEN);
 });

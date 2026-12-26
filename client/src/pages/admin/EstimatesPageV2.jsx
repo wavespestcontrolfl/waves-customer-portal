@@ -2184,7 +2184,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
-      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} />}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

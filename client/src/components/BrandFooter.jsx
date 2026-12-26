@@ -90,13 +90,10 @@ function GooglePlayBadgeSvg({ fill }) {
   );
 }
 
-function StoreBadges({ ctaColor }) {
+function StoreBadges() {
   if (isNativeApp()) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, minWidth: 0, maxWidth: '100%' }}>
-      <div style={{ fontSize: 14, fontWeight: 700, color: ctaColor, fontFamily: FONTS.heading, lineHeight: 1.5, maxWidth: 320 }}>
-        Track, pay, message — one tap.
-      </div>
       {/* Badges sit side by side (owner: inline, not stacked); flexWrap
           stacks them only when the column is too narrow for both. */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' }}>
@@ -149,8 +146,6 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
           <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: B.navy, textDecoration: 'none', fontWeight: 500, whiteSpace: 'nowrap' }}>{CONTACT_EMAIL}</a>
           {' '}<span aria-hidden="true" style={{ margin: '0 4px', color: B.grayMid }}>·</span>{' '}
           <a href={`tel:${CONTACT_PHONE_TEL}`} style={{ color: B.navy, textDecoration: 'none', fontWeight: 500, whiteSpace: 'nowrap' }}>{CONTACT_PHONE_DISPLAY}</a>
-          {' '}<span aria-hidden="true" style={{ margin: '0 4px', color: B.grayMid }}>·</span>{' '}
-          <a href="https://www.wavespestcontrol.com" target="_blank" rel="noopener noreferrer" style={{ color: B.navy, textDecoration: 'none', fontWeight: 500, whiteSpace: 'nowrap' }}>wavespestcontrol.com</a>
         </div>
         {/* Glass estimates (PR B) replace the single office address
             with the four GBP city profiles — service-area-first framing. */}
@@ -249,10 +244,10 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
           socials → app block → legal. */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: '100%' }}>
         <img src="/waves-logo.png" alt="" style={{ height: 28, opacity: logoOpacity }} />
-        <div style={{ fontSize: 15, fontWeight: 700, color: headingColor, fontFamily: FONTS.heading, lineHeight: 1.4 }}>Waves Pest Control</div>
+        <div style={{ fontSize: 16, fontWeight: 700, color: headingColor, fontFamily: FONTS.heading, lineHeight: 1.4 }}>Waves Pest Control</div>
         {/* Tagline + cities match the contact links: same ink, weight 500. */}
         <div style={{ fontSize: 14, fontWeight: 500, color: headingColor, lineHeight: 1.4 }}>Family-owned pest control &amp; lawn care</div>
-        {/* Contact: email, phone, site stacked one per line, centered, no
+        {/* Contact: email and phone stacked one per line, centered, no
             bullets (owner 2026-10-22, "make this vertical stacked"). */}
         <div style={{
           display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -260,7 +255,6 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
         }}>
           <a href={`mailto:${CONTACT_EMAIL}`} style={contactLink}>{CONTACT_EMAIL}</a>
           <a href={`tel:${CONTACT_PHONE_TEL}`} style={contactLink}>{CONTACT_PHONE_DISPLAY}</a>
-          <a href="https://www.wavespestcontrol.com" target="_blank" rel="noopener noreferrer" style={contactLink}>wavespestcontrol.com</a>
           {/* Products & Safety intentionally NOT in the footer (owner
               2026-07-23) — the estimate's in-content safety link (#2890)
               is the one sanctioned surface for it. */}
@@ -270,9 +264,6 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
         </div>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: headingColor, fontFamily: FONTS.heading, lineHeight: 1.5 }}>
-          Real jobs. Real results. Follow along.
-        </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
         {socials.map(s => (
           <a key={s.name} href={s.url} target="_blank" rel="noopener noreferrer" title={s.name} aria-label={s.name} style={{
@@ -286,7 +277,7 @@ export default function BrandFooter({ borderColor, variant, appBadges = true }) 
         ))}
         </div>
       </div>
-      {appBadges ? <StoreBadges ctaColor={headingColor} /> : null}
+      {appBadges ? <StoreBadges /> : null}
       {!inShell ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
           <div style={{ fontSize: 14, lineHeight: 1.5 }}>

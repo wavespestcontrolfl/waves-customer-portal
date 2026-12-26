@@ -362,17 +362,13 @@ function MovingPageInner({ token }) {
   } else if (state === 'error') {
     content = (
       <CustomerColumn>
-        <PublicStateCard state="error" title="We couldn&rsquo;t load that page" onRetry={() => setAttempt((a) => a + 1)}>
-          This looks temporary. Your link is still good. Check your connection and try again.
-        </PublicStateCard>
+        <PublicStateCard state="error" resource="page" onRetry={() => setAttempt((a) => a + 1)} />
       </CustomerColumn>
     );
   } else if (state === 'notfound' || !view) {
     content = (
       <CustomerColumn>
-        <PublicStateCard state="not-found" title="Page not found" contact="call">
-          This link is no longer available. Give us a call and we will help with your move.
-        </PublicStateCard>
+        <PublicStateCard state="not-found" resource="page" />
       </CustomerColumn>
     );
   } else if (receipt && !editing) {
