@@ -194,6 +194,20 @@ describe('flea and bed bug visits, on the same lines', () => {
     expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', rate: 20 });
   });
 
+  test('Onslaught has its own gallons for each sprayer, and the visit records it once', async () => {
+    const sheet = await openVisit('flea2');
+    const under = (sprayer) => within(screen.getByRole('region', { name: sprayer }));
+    fireEvent.click(under('1 gallon').getByRole('button', { name: /not used/ }));
+    fireEvent.click(under('1 gallon').getByRole('button', { name: '1' }));
+    fireEvent.click(under('4 gallon').getByRole('button', { name: /not used/ }));
+    expect(under('1 gallon').getByText('1 gal · 0.5 fl oz')).toBeTruthy();
+    // The second sprayer is on with no gallons yet, so the visit waits for them.
+    expect(screen.getByText('Enter the amount for Onslaught Fastcap.')).toBeTruthy();
+    fireEvent.click(under('4 gallon').getByRole('button', { name: '4' }));
+    expect(under('4 gallon').getByText('4 gal · 2 fl oz')).toBeTruthy();
+    expect((await sentProducts(sheet)).onslaught).toMatchObject({ totalAmount: 2.5, amountUnit: 'fl_oz', rate: 0.5 });
+  });
+
   test('a follow-up where nothing is found records no product', async () => {
     const sheet = await openVisit('bedbug2');
     expect(isOnVisit(ANTAPEX)).toBe(false);

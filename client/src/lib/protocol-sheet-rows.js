@@ -10,7 +10,8 @@ const MOST_PLANNED_GALLONS = 8;
 // `optional`: what a follow-up may use, only where something live is found.
 const CARDS = {
   flea_service: { strengths: [[/\bantapex\b/i, 10], [/\btekko\b/i, 0.66]], sharedTank: true, sqFtPerGallon: 1000 },
-  flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true },
+  // Out of either sprayer. Fleas have the one strength on its label (EPA 1021-2574), light or heavy.
+  flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true, sprayerTanks: true },
   bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]] },
   bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]], optional: true },
 };
@@ -33,10 +34,13 @@ function cardRow(row, card, plannedGallons) {
   if (!strength || row.mixRate === '') return row;
   return {
     ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
-    ...(card.sharedTank && { sharedTank: true }),
+    ...(card.sharedTank && { sharedTank: true }), ...(card.sprayerTanks && { sprayerTanks: true }),
     ...(plannedGallons && { plannedGallons, totalAmount: String(Math.round(plannedGallons * strength * 100) / 100) }),
   };
 }
+
+// The server sends a blank rate for a product another booked card mixes differently.
+const rateWithheld = (response, product) => (response.cardRates || []).some((rate) => rate.cardStartRate === '' && String(rate.id) === String(product.id));
 
 /** The sheet's rows. `rows`: the card's products. `home`: what sizes the spray. */
 export function protocolRows({ rows, card: response, products, makeRow, home, blankStart }) {
@@ -45,5 +49,5 @@ export function protocolRows({ rows, card: response, products, makeRow, home, bl
   if (!card) return rows;
   if (!card.optional) return rows.map((row) => cardRow(row, card, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));
   return card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
-    .map((product) => ({ ...cardRow(makeRow(product), card, null), active: false }));
+    .map((product) => ({ ...cardRow({ ...makeRow(product), ...(rateWithheld(response, product) && { mixRate: '' }) }, card, null), active: false }));
 }

@@ -11,8 +11,8 @@ const TEKKO = row('tekko', 'Tekko Pro IGR', 'fl_oz', '1');
 const CROSSFIRE = row('crossfire', 'MGK Crossfire Bed Bug Concentrate', 'fl_oz', '13');
 const ONSLAUGHT = row('onslaught', 'Onslaught Fastcap', 'fl_oz', '0.5-1');
 const all = [ANTAPEX, TEKKO, CROSSFIRE, ONSLAUGHT];
-const open = (programKey, reason, rows, homeSqft = null) => protocolRows({
-  rows, card: { programKey, matchedVisit: { reason } }, products: all.map((item) => item.product),
+const open = (programKey, reason, rows, homeSqft = null, cardRates = []) => protocolRows({
+  rows, card: { programKey, matchedVisit: { reason }, cardRates }, products: all.map((item) => item.product),
   makeRow: (product) => all.find((item) => item.productId === product.id), home: { dosageHints: { homeSqft } },
 });
 const strengths = (rows) => rows.map((item) => [item.productId, eachGallon(item, item.methodInput)]);
@@ -53,6 +53,11 @@ describe('a bed bug visit', () => {
 
   test('a follow-up offers both, off', () => {
     expect(open('bed_bug', 'bed_bug_followup', []).map((item) => [item.productId, item.active])).toEqual([['crossfire', false], ['antapex', false]]);
+  });
+
+  test('a follow-up leaves a strength blank when the server withholds it, and keeps the others', () => {
+    const rows = open('bed_bug', 'bed_bug_followup', [], null, [{ id: 'antapex', cardStartRate: '' }]);
+    expect(strengths(rows)).toEqual([['crossfire', { amount: 13, unit: 'fl_oz' }], ['antapex', null]]);
   });
 
   test('an inspection lists no product', () => {
