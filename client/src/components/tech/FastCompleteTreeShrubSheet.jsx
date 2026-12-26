@@ -199,12 +199,13 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
 const hasBedArea = (row) => !row.needsArea || Number(row.areaValue) > 0;
 
 // A product the server held back as this month's suggestion can still be added by hand. The sheet never refuses it; it says why it
-// was held. Only a held 13-0-13 is promised an office review (its history check at closeout rings the office); any other held
-// product, such as the palm feed, gets the reason alone.
+// was held. Only a held 13-0-13 is promised an office review (its history check at closeout rings the office). Palm feed timing is a
+// note, not a stop, and says so (owner 2026-12-25: "dont block techs"). Any other held product gets the reason alone.
 const heldLine = (row, holds) => {
   const hold = holds.find((item) => item.name === row.name);
   const reason = String(row.heldReason || hold?.reason || '').replace(/\.\s*$/, '');
   if (!reason) return null;
+  if (hold && /\bpalm\b/i.test(row.name)) return `${reason}. You can still use it.`;
   return row.needsArea ? `Held: ${reason}. It will be recorded and the office will review it.` : `Held: ${reason}.`;
 };
 
