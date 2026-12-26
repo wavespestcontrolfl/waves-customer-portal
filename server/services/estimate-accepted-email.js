@@ -1,6 +1,6 @@
 /**
  * "You're booked — here's what happens next" email, fired post-commit
- * from the public estimate /accept handler (estimate.accepted_onboarding
+ * from the public estimate /accept handler (estimate.accepted_signup
  * template). Closes the gap between acceptance and the appointment
  * confirmation — the highest-anxiety window in the funnel.
  *
@@ -36,7 +36,7 @@ const { portalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { withAccountPrimaryContact, getServiceContactSlots, SERVICE_CONTACT_COLUMNS } = require('./customer-contact');
 const {
-  BASE_TEMPLATE_KEY, SIGNUP_TEMPLATE_KEY, SHORT_TEMPLATE_KEY, SIGNUP_FULL_CATEGORY, SIGNUP_SHORT_CATEGORY,
+  SIGNUP_TEMPLATE_KEY, SHORT_TEMPLATE_KEY, SIGNUP_FULL_CATEGORY, SIGNUP_SHORT_CATEGORY,
   QUERY_STATUSES, RETRY_COLUMNS, acceptedForSending, signupGateLive, membershipCoveredBy,
 } = require('./signup-single-email');
 const { propertyStreetAddress, propertyStreetLine } = require('../utils/property-display');
@@ -381,7 +381,7 @@ async function resolveLiveAppointmentForEmail(appointment) {
 async function sendOnboardingTemplateCore(ctx, variant) {
   const liveAppointment = ctx.appointment?.id ? await resolveLiveAppointmentForEmail(ctx.appointment) : ctx.appointment;
   const send = (v) => EmailTemplateLibrary.sendTemplate({
-    templateKey: v ? v.templateKey : BASE_TEMPLATE_KEY,
+    templateKey: v ? v.templateKey : SIGNUP_TEMPLATE_KEY,
     to: ctx.recipient.email,
     payload: {
       first_name: ctx.recipient.firstName,
@@ -439,7 +439,7 @@ async function sendOnboardingTemplate(ctx, variant) {
 async function stampAcceptanceCopy({ acceptanceNote, acceptanceId, estimateId, result }) {
   if (!acceptanceNote || !result?.sent) return false;
   if (!renderedCarriesAcceptanceCopy(result)) {
-    logger.error(`[estimate-accepted-email] onboarding email for estimate ${estimateId} rendered WITHOUT the acceptance copy — the active estimate.accepted_onboarding version lacks {{acceptance_note}}`);
+    logger.error(`[estimate-accepted-email] onboarding email for estimate ${estimateId} rendered WITHOUT the acceptance copy — the active estimate.accepted_signup version lacks {{acceptance_note}}`);
     return true;
   }
   await db('estimate_acceptances')

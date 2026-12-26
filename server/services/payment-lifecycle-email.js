@@ -493,14 +493,22 @@ async function sendLifecycleTemplate({
 }
 
 async function sendAutopayEnabled({ customerId, paymentMethodId, enabledDate = new Date(), idempotencyKey } = {}) {
+  // A customer who signed an authorization gets this same email with their copy
+  // of it, once per agreement. Everyone else gets it without that section, and so
+  // does a customer turning Auto Pay on again more than a day after their copy.
+  const { sendAutopayEnrollmentConfirmation, autopayTimingPayload } = require('./card-enrollment-email');
+  const copy = await sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowId: paymentMethodId }) || { sent: false };
+  const sentAt = copy.deduped ? copy.message?.sent_at : Date.now();
+  if (copy.sent && Date.now() - new Date(sentAt) < 24 * 60 * 60 * 1000) return { ok: true, messageId: copy.message?.provider_message_id || null };
   const method = await loadPaymentMethod(paymentMethodId);
   const payload = {
     autopay_enabled_date: displayDate(enabledDate),
   };
-  assignMethodPayload(payload, method || {});
+  const isBank = ['ach', 'us_bank_account'].includes(assignMethodPayload(payload, method || {}).type);
+  Object.assign(payload, await autopayTimingPayload(customerId, isBank));
   return sendLifecycleTemplate({
     customerId,
-    templateKey: 'payment.autopay_enabled',
+    templateKey: isBank ? 'autopay.enrollment_confirmation_ach' : 'autopay.enrollment_confirmation',
     eventType: 'payment.autopay_enabled',
     payload,
     paymentMethodId: paymentMethodId || null,
