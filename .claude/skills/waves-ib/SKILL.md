@@ -98,6 +98,9 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
   in its name and description, so put the words staff say in the description.
 - *Likely tools.* `likely-tools.js` picks up to 4 tools from the question's words before the first turn and sends
   them as a tool addition, so `tools` never changes. Add a line to `INTENTS` when a new tool answers a common question.
+- *Product rates.* `get_product_info` is the one lookup for any product's rate, tank amount, water and yearly limit, for the
+  office and the technician. `product-rate-card.js` reads the mix calculator (`calculatorUses`, `calculateProductMix`), so a
+  rate added there reaches the bar. The open card (`visit_protocol`) is one visit's list, never the whole catalog.
 - *One lookup for the past.* `get_customer_history` returns one customer's calls, texts, emails, visits and bills
   together. A new kind of customer record goes in as a source in `customer-history.js`, not as another tool.
 - *Current stop.* `current-stop-hint.js` adds the one customer whose visit is on site now to the page text, only

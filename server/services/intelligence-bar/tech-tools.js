@@ -22,6 +22,7 @@ const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const { searchApprovedSpecies } = require('../species-staff-search');
+const { productRateCard, closeProductNames } = require('./product-rate-card');
 
 const TECH_TOOLS = [
   {
@@ -64,13 +65,16 @@ Use for: "what products did we use on the Henderson property last time?", "servi
   },
   {
     name: 'get_product_info',
-    description: `Look up product information: active ingredient, MOA group, label rate, mixing instructions, target pests, safety notes, and how much is on hand.
-Use for: "how much Talak do we have left?", "what's the label rate for Demand CS?", "mixing ratio for Bifen IT", "what MOA group is Celsius?"
-If it returns candidates, ask which product is meant. If it returns rate_note, give no rate.`,
+    description: `Look up any product we carry: our rate for each use, how much to put in a tank, the water, the yearly limit, active ingredient, MOA group, safety notes, and how much is on hand.
+Use for: "how much Arena in half a gallon?", "what's the rate for Demand CS?", "how much Talak do we have left?", "what MOA group is Celsius?"
+Pass water_gal or area_sqft when one is named and read back amount as written; never work an amount out yourself. Give the rate marked start_here first, and yearly_limit, conditions and every warning with it.
+If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate. water_note says when there is no tank amount.`,
     input_schema: {
       type: 'object',
       properties: {
-        product_name: { type: 'string' },
+        product_name: { type: 'string', description: 'The product as the person said it, even when it is not on the open visit' },
+        water_gal: { type: 'number', description: 'Gallons of water in the sprayer, when named (half a gallon is 0.5)' },
+        area_sqft: { type: 'number', description: 'Square feet to treat, when named and no gallons are' },
       },
       required: ['product_name'],
     },
@@ -260,7 +264,7 @@ const TECH_TOOL_HANDLERS = {
   get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
   get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
-  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech }),
+  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech, gallons: input.water_gal, sqft: input.area_sqft }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
@@ -615,7 +619,15 @@ function onHandText(product, forTech) {
   return `${Number(amount)} ${String(product.inventory_unit).replace(/_/g, ' ')}`;
 }
 
-async function getProductInfo(productName, { forTech = false } = {}) {
+// Nothing has that name: the close spellings to ask about, never a rate for one of them.
+async function closeNamesResult(productName, result) {
+  if (result.ambiguous) return result;
+  const rows = await db('products_catalog').where({ active: true }).select('name');
+  const close = closeProductNames(productName, rows.map((row) => row.name));
+  return close.length ? { ...result, close_names: close } : result;
+}
+
+async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
   // Every match is read: an exact name or a second active match beyond a
   // row cap would otherwise be missed. Only the candidate list is capped.
   const rows = await db('products_catalog')
@@ -624,7 +636,8 @@ async function getProductInfo(productName, { forTech = false } = {}) {
   // Aliases resolve through the purchase matcher's own rule.
   const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
   const { product, result } = pickProduct(rows || [], productName, aliasProducts);
-  if (!product) return result;
+  if (!product) return closeNamesResult(productName, result);
+  const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // Label/SDS-derived safety fields so the model states grounded PPE / re-entry
   // instead of recalling them from training memory. Null fields are omitted so
@@ -672,12 +685,11 @@ async function getProductInfo(productName, { forTech = false } = {}) {
     container_size: product.container_size,
     default_rate: withheldRate ? null : product.default_rate,
     default_unit: withheldRate ? null : product.default_unit,
-    // A blank rate must never invite a number from memory. Per-1,000 sq ft
-    // catalog rates are not returned here: some are planning figures, and
-    // their verification stamp does not prove a label source.
+    // A blank rate must never invite a number from memory.
     rate_note: withheldRate || !isPresent(product.default_rate)
       ? 'No rate available here. Check the current label before mixing.'
       : undefined,
+    ...rateCard,
     sku: product.sku,
     on_hand: onHandText(product, forTech),
     safety,

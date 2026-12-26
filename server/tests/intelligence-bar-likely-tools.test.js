@@ -19,6 +19,11 @@ test.each([
   ['Turn the gate off for the voice assistant', 'set_railway_gate'],
 ])('%s -> %s', (prompt, name) => expect(pick(prompt)).toContain(name));
 
+test.each(['How much Arena goes in half a gallon?', "What's the Arena rate"])('%s: a rate question finds the product lookup on a page without it', (prompt) => {
+  expect(likelyTools({ prompt, scope: { ...scope, context: 'customers' } }).map(d => d.name)).toContain('get_product_info');
+  expect(registry.initialTools('dispatch', scope).map(t => t.name)).toContain('get_product_info');
+});
+
 test('a gate code question does not offer the switch tools', () => {
   expect(pick('What is the gate code for this house?')).toEqual([]);
 });

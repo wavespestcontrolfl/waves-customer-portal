@@ -27,6 +27,7 @@ const INTENTS = [
   [/\b(?:add|create|new)\b.*\b(?:customer|client|directory)\b/, ['create_customer']],
   [/\b(?:primary|secondary|extra|second|another) contact\b/, ['set_customer_service_contact']],
   [/\b(?:accept(?:ed|s)?|per application|annual prepay|said yes)\b/, ['accept_estimate', 'get_closeout_bill_preview']],
+  [/\b(?:label|mix(?:es|ed|ing)?|fl oz|ounces?|grams?|gallons?|per (?:1,?000|thousand|gallon)|flow ?zone|backpack|sprayer|rates?)\b/, ['get_product_info']],
   [/\b(?:texts?|texted|sms|messages?|messaged)\b/, ['send_sms', 'search_messages']],
   [/\bemails?\b|\binbox\b|\S@\S/, ['search_emails', 'get_email_thread']],
   [/\b(?:prices?|charged?|charges|setup fee|invoices?|billing|billed|owes?|paid)\b/, ['get_customer_invoices', 'get_closeout_bill_preview']],

@@ -1,0 +1,103 @@
+// Owner 2026-12-26: "I asked twice about the Arena rates ... and he gave me 2 answers, but for the wrong products."
+// get_product_info gives the mix calculator's own amounts, for any product, and never an amount for a guessed name.
+let mockCatalog = [];
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../models/db', () => jest.fn((table) => (String(table).startsWith('product_aliases')
+  ? { join: () => ({ where: () => ({ select: async () => [] }) }) }
+  : {
+    whereILike: (_column, like) => ({ orderBy: async () => mockCatalog.filter((row) => row.name.toLowerCase().includes(like.slice(1, -1).toLowerCase())) }),
+    where: () => ({ select: async () => mockCatalog }),
+  })));
+
+const { executeTechTool } = require('../services/intelligence-bar/tech-tools');
+const { CHINCH_USE } = require('../models/migrations/20261226110000_arena_once_a_year');
+
+const VERIFIED = '2026-07-01T00:00:00Z';
+const GRUB_USE = { ...CHINCH_USE, site: 'turf_grubs', siteLabel: 'Lawn grubs', carrierGalPer1000: 2, note: null };
+const ARENA = { name: 'Arena 50 WDG', active: true, label_verified_at: VERIFIED, service_lines: ['lawn'], use_site_rates: [CHINCH_USE] };
+const ARTAVIA = { name: 'Artavia 2 SC (Azoxy)', active: true, label_verified_at: VERIFIED };
+const NUTRA = { name: 'Nutra-TECH', active: true, label_verified_at: VERIFIED };
+const TECH = { techId: 'tech-1', techName: null };
+const ask = (input, context = {}) => executeTechTool('get_product_info', { product_name: 'arena', ...input }, context);
+
+const gateBefore = process.env.GATE_LAWN_V13;
+afterAll(() => { if (gateBefore === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gateBefore; });
+beforeEach(() => { process.env.GATE_LAWN_V13 = 'true'; mockCatalog = [ARENA, ARTAVIA, NUTRA]; });
+
+test.each([['the office', {}], ['a technician', TECH]])('Arena in half a gallon, for %s: the program rate, 4 gal per 1,000 sq ft, once a year', async (_who, context) => {
+  const result = await ask({ water_gal: 0.5 }, context);
+  expect(result.name).toBe('Arena 50 WDG');
+  expect(result.uses).toHaveLength(1);
+  expect(result.uses[0]).toMatchObject({ use: 'Lawn chinch bugs (4 gal/1k)', water: '4 gal per 1,000 sq ft' });
+  expect(result.uses[0].rates[0]).toMatchObject({ step: 'Low', start_here: true, rate: '6.2 g per 1,000 sq ft', amount: '0.775 g', water_gal: 0.5, covers_sqft: 125 });
+  expect(result.uses[0].rates.map(({ step }) => step)).toEqual(['Low', 'Medium', 'High']);
+  expect(result.yearly_limit).toBe('1 application per lawn per year');
+  expect(result.conditions).toContain('Once a year on each lawn');
+  expect(result.rate_note).toBeUndefined();
+});
+
+test('an area gives the amount and the water; with neither there is only the rate', async () => {
+  expect((await ask({ area_sqft: 2000 })).uses[0].rates[0]).toMatchObject({ amount: '12.4 g', water_gal: 8, covers_sqft: 2000 });
+  expect((await ask({})).uses[0].rates[0].amount).toBeUndefined();
+});
+
+test('each use is sized with its own water', async () => {
+  mockCatalog = [{ ...ARENA, use_site_rates: [CHINCH_USE, GRUB_USE] }];
+  const { uses } = await ask({ water_gal: 4 });
+  expect(uses.map((one) => [one.use, one.rates[0].amount, one.rates[0].covers_sqft])).toEqual([['Lawn chinch bugs (4 gal/1k)', '6.2 g', 1000], ['Lawn grubs', '12.4 g', 2000]]);
+});
+
+test('a misheard name comes back as names to ask about, with no rate', async () => {
+  const result = await ask({ product_name: 'arina', water_gal: 0.5 });
+  expect(result.close_names[0]).toBe('Arena 50 WDG');
+  expect(result.uses).toBeUndefined();
+  expect((await ask({ product_name: 'zzzqqq' })).close_names).toBeUndefined();
+});
+
+test('a label nobody checked: the office is warned, a technician gets no rate', async () => {
+  mockCatalog = [{ ...ARENA, label_verified_at: null }];
+  expect((await ask({})).label_warning).toMatch(/Check the container/);
+  const forTech = await ask({}, TECH);
+  expect(forTech.uses).toBeUndefined();
+  expect(forTech.rate_note).toMatch(/No rate available/);
+});
+
+test('an office-only product gives a technician no rate; a product no longer used gives nobody one', async () => {
+  mockCatalog = [{ ...ARENA, tech_selectable: false }, { name: 'Atticus Talak 7.9', active: true, label_verified_at: VERIFIED }];
+  expect((await ask({}, TECH)).uses).toBeUndefined();
+  const talak = await ask({ product_name: 'talak' });
+  expect(talak.uses).toBeUndefined();
+  expect(talak.not_used).toMatch(/no longer use/);
+});
+
+test('an mL rate is never read out', async () => {
+  mockCatalog = [{ name: 'Quali-Pro Abamectin 0.15 EC', active: true, label_verified_at: VERIFIED }];
+  const result = await ask({ product_name: 'abamectin', water_gal: 4 });
+  expect(result.uses).toBeUndefined();
+  expect(result.rate_note).toMatch(/No rate available/);
+});
+
+test('the lawn program yearly limit is left out while that program is off', async () => {
+  process.env.GATE_LAWN_V13 = 'false';
+  expect((await ask({})).yearly_limit).toBeUndefined();
+});
+
+test('a program product with no water on file gives its rate and no tank amount; an area still sizes it', async () => {
+  const inTank = await ask({ product_name: 'artavia', water_gal: 0.5 });
+  expect(inTank.uses[0].rates[0]).toMatchObject({ rate: '0.38 fl oz per 1,000 sq ft' });
+  expect(inTank.uses[0].rates[0].amount).toBeUndefined();
+  expect(inTank.uses[0].water_note).toMatch(/no tank amount/);
+  expect((await ask({ product_name: 'artavia', area_sqft: 1000 })).uses[0].rates[0]).toMatchObject({ amount: '0.38 fl oz', covers_sqft: 1000 });
+});
+
+test('Strobe Pro in a backpack takes the label\'s 5 gal per 1,000 sq ft, so it stays under 0.62 fl oz a gallon', async () => {
+  const [name] = Object.entries(require('../config/target-rates')).find(([, uses]) => uses.some((use) => use.spotGalPer1000 === 5));
+  mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }];
+  const { uses } = await ask({ product_name: name, water_gal: 4 });
+  const sprayed = uses.filter((use) => use.rates);
+  expect(sprayed.length).toBeGreaterThan(0);
+  for (const use of sprayed) {
+    expect(use.water).toBe('5 gal per 1,000 sq ft');
+    for (const { amount } of use.rates) expect(parseFloat(amount) / 4).toBeLessThanOrEqual(0.62);
+  }
+});

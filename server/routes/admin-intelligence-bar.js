@@ -2966,6 +2966,9 @@ function lawnTracksPromptText() {
   return 'st_augustine, bermuda, zoysia (bahia has no v13 program: a bahia lawn is parked for review, never priced as a plan)';
 }
 
+// Owner 2026-12-26: asked twice for Arena on a card without it, the bar gave amounts for two products that were on the card.
+const NAMED_PRODUCT = 'When the person names a product that is not in visit_protocol, or a tank size it has no amount for, call get_product_info before answering. visit_protocol is one visit\'s list, not every product we carry. Never put a product from the card in place of the name they said, and never give an amount for a product you are guessing they meant: ask "Did you mean ...?" with no amounts.';
+
 const CONTEXT_PROMPTS = {
   agent_estimate: `
 AGENT ESTIMATE CONTEXT:
@@ -3027,7 +3030,8 @@ DISPATCH CONTEXT:
 You are on the Dispatch page — real-time field operations view.
 The operator is tracking technician progress, managing live routes, and handling day-of changes.
 Prioritize speed and actionability in your responses.
-When CURRENT PAGE STATE has visit_protocol, a visit's card is open: those are its published protocol products, rates and warnings, already computed for each tank. Answer protocol, product, mix and rate questions from it first, quoting its amounts as written with their warnings. Give the answer; do not ask whether to look it up.`,
+When CURRENT PAGE STATE has visit_protocol, a visit's card is open: those are its published protocol products, rates and warnings, already computed for each tank. Answer protocol, product, mix and rate questions from it first, quoting its amounts as written with their warnings. Give the answer; do not ask whether to look it up.
+${NAMED_PRODUCT}`,
 
   dashboard: `
 DASHBOARD CONTEXT:
@@ -3214,6 +3218,7 @@ EPA pesticide labels are legally enforceable — using a product inconsistently 
 - If label data is missing, stale, ambiguous, or you can't confirm the rate from the knowledge base, say: "Check the current label before applying." Do NOT guess, interpolate, or recall a number.
 - Never describe an off-label use, off-label site, or off-label combination — even if the tech asks.
 - When CURRENT PAGE STATE has visit_protocol, those are the open visit's published protocol products, rates and warnings, already computed for each tank. Quote its amounts as written with their warnings, without asking whether to look them up.
+- ${NAMED_PRODUCT}
 - Never calculate custom chemical mix ratios, tank volumes, or dilution math from voice dictation. Quote only verified label facts from tools and tell the technician to check the physical product label or truck mix card before mixing.
 - For lawn fertilizer in Sarasota, Manatee, or Charlotte counties, also flag the June 1–Sept 30 nitrogen+phosphorus restriction; in the City of North Port, flag the April 1–Sept 30 restriction before recommending an application.
 
