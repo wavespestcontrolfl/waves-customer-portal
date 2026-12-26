@@ -7,8 +7,7 @@
 const mockRecordAuditEvent = jest.fn(async () => {});
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: (...a) => mockRecordAuditEvent(...a) }));
 const migration = require('../models/migrations/20261001130000_review_email_fixture_neutral_intro');
-// The intro production sent when this migration shipped.
-const NEUTRAL_INTRO = "We're a small, family-owned pest and lawn company here in Southwest Florida, and word of mouth is how neighbors find us. Would you take 15 seconds to share a quick Google review of your recent service?";
+const { GENERIC_EMAIL_INTRO } = require('../services/review-outreach-templates');
 
 const OLD_INTRO = "We're a small, family-owned pest and lawn company here in Southwest Florida, and word of mouth is how neighbors find us. If your recent service hit the mark, would you take 15 seconds to share a quick review?";
 
@@ -41,7 +40,7 @@ test('up() puts the neutral intro production sends into the default fixture, wit
   const tables = seeded();
   await migration.up(createKnex(tables));
   const payload = JSON.parse(tables.email_template_fixtures[0].payload);
-  expect(payload.intro_paragraph).toBe(NEUTRAL_INTRO);
+  expect(payload.intro_paragraph).toBe(GENERIC_EMAIL_INTRO);
   expect(payload.first_name).toBe('Stan');
   expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
   expect(mockRecordAuditEvent.mock.calls[0][0]).toMatchObject({

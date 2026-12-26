@@ -908,9 +908,9 @@ function decideWeeklyEmail({
     target_inches: target,
     difference_inches: formatInches(differenceDisplayNum),
     ...(summaryLine ? { summary_line: summaryLine } : {}),
-    // The add-water email prints its summary_line, which already explains a dry
-    // forecast; a second forecast sentence would repeat it.
-    forecast_line: reason === 'balanced_dry_forecast' ? '' : forecastLine({
+    // The forecast-rerouted cases explain the forecast in their summary_line —
+    // a second forecast sentence would repeat it.
+    forecast_line: (reason === 'deficit_rain_forecast' || reason === 'balanced_dry_forecast') ? '' : forecastLine({
       forecastRainInches,
       status: advice.status,
       targetInches: advice.recommendedInchesPerWeek,

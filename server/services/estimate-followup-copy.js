@@ -37,16 +37,16 @@ const RECURRING_TERMS_BENEFIT =
 const LAWN_BENEFIT =
   'No long-term contract, free between-visit service calls, and a money-back guarantee.';
 const TREE_SHRUB_BENEFIT =
-  'No long-term contract, and free between-visit service calls.';
+  'No long-term contract, free between-visit service calls, and a real person answers when you reply.';
 const NEUTRAL_BENEFIT =
-  'Licensed and insured, satisfaction guaranteed.';
+  'Licensed and insured, satisfaction guaranteed — and a real person answers when you reply.';
 // Termite and palm injection carry no guarantee of any kind (owner ruling:
 // termite re-treatment requires the paid bond; palm injections are protection
 // only, never a guarantee), so any estimate with a termite or palm injection
 // lane, and any estimate whose lanes are unknown, gets the neutral line without
 // "satisfaction guaranteed".
 const NO_GUARANTEE_BENEFIT =
-  'FDACS-licensed and insured, with the work documented when it’s done.';
+  'FDACS-licensed and insured, with the work documented when it’s done — and a real person answers when you reply.';
 const TERMITE_LANES = new Set(['termite', 'commercial_termite_bait']);
 const NO_GUARANTEE_LANES = new Set([...TERMITE_LANES, 'palm_injection']);
 const RECURRING_TERMS_LANES = Object.freeze(['pest', 'lawn', 'mosquito', 'tree_shrub']);
@@ -68,10 +68,10 @@ const FAQ_BETWEEN_VISITS_RECURRING =
 const FAQ_BETWEEN_VISITS_TREE_SHRUB =
   'Free between-visit service calls. Reply to a service reminder text and we’ll come take a look.';
 const FAQ_PRICE =
-  'For the quoted service, your price holds until the expiration date on your estimate. We’ll tell you before anything changes.';
+  'Yes — for the quoted service, your price holds until the expiration date on your estimate. We’ll always tell you before anything changes.';
 
 const ONE_TIME_MULTI_VISIT_HOOK =
-  'Priced from your property.';
+  'Priced from your actual property — not somebody else’s.';
 const ONE_TIME_MULTI_VISIT_INCLUDED =
   'Priced from your actual property — with every visit documented so you know exactly what was done.';
 
@@ -136,10 +136,10 @@ const PACKS = {
     label: 'pest control',
     smsHook: 'pest-free home plan',
     headline: 'Your pest-free home plan is ready',
-    hook: 'The price is based on your lot, roofline and entry points.',
+    hook: 'Your price was built from your home — lot, roofline, and entry points — not somebody else’s.',
     benefit: RECURRING_TERMS_BENEFIT,
-    question: 'Wondering about pets and kids, interior treatment, or what happens if bugs come back? Reply with your question.',
-    included: 'Exterior and interior pest protection on a recurring schedule, with free, unlimited callbacks if pests show up between visits.',
+    question: 'Wondering about pets and kids, interior treatment, or what happens if bugs come back? Reply and ask — a real person answers.',
+    included: 'Exterior and interior pest protection on a recurring schedule, built around how bugs actually get into your home. And if pests show up between visits, callbacks are free and unlimited — that’s part of the plan, not an upsell.',
     process: 'Approve online, pick a time for your first visit, and your tech protects the outside and inside of your home — with a full report of what was treated and found after every visit.',
     faq: {
       start: FAQ_START,
@@ -153,9 +153,9 @@ const PACKS = {
     label: 'lawn care',
     smsHook: 'greener-lawn program',
     headline: 'Your greener-lawn game plan is ready',
-    hook: 'The price is based on your lawn’s size, turf type and current condition.',
+    hook: 'Your price was built from your lawn — size, turf type, and current condition — nothing generic.',
     benefit: LAWN_BENEFIT,
-    question: 'Wondering when you’ll see results, or what happens with weeds? Reply with your question.',
+    question: 'Wondering when you’ll see results, or what happens with weeds? Reply and ask — a real person answers.',
     included: 'Feeding, weed control, and fungus watch on a program built for your turf type and its current condition — the applications your lawn needs, when it needs them.',
     process: 'Approve online and we schedule your first application. After every application you get a report of exactly what went down and why — and if something looks off between applications, you reply and we handle it.',
     faq: {
@@ -170,10 +170,10 @@ const PACKS = {
     label: 'mosquito protection',
     smsHook: 'mosquito-free backyard plan',
     headline: 'Your mosquito-free backyard plan is ready',
-    hook: 'The barrier treatment targets where mosquitoes breed and rest on your lot.',
+    hook: 'Targeted barrier protection where mosquitoes actually breed and rest on your lot — so evenings outside belong to you again.',
     benefit: RECURRING_TERMS_BENEFIT,
-    question: 'Wondering how fast it works, or about pets and the pool area? Reply with your question.',
-    included: 'Barrier treatment targeted at the spots where mosquitoes breed and rest on your lot.',
+    question: 'Wondering how fast it works, or about pets and the pool area? Reply and ask — a real person answers.',
+    included: 'Barrier treatment targeted at the spots where mosquitoes actually breed and rest on your lot — not a blanket fog and a hope.',
     process: 'Approve online, we schedule your first treatment, and your barrier stays maintained on schedule — with a report after every visit so you know exactly what was done.',
     faq: {
       start: FAQ_START,
@@ -188,7 +188,7 @@ const PACKS = {
     headline: 'Your landscape protection plan is ready',
     hook: 'Priced bed by bed from what’s actually planted — insects, mites, disease, and nutrition handled before problems cost you a plant.',
     benefit: TREE_SHRUB_BENEFIT,
-    question: 'Wondering which trees get treated or what gets applied? Reply with your question.',
+    question: 'Wondering which trees get treated or what gets applied? Reply and ask — a real person answers.',
     included: 'Insects, mites, disease, and nutrition for the palms, trees, and shrubs you’ve invested in — professional care that catches problems before they cost you a plant.',
     process: 'Approve online and we schedule your first visit. Your landscape gets looked at bed by bed, treated for what it actually needs, and documented in your report every time.',
     faq: {
@@ -203,9 +203,9 @@ const PACKS = {
     label: 'palm injection',
     smsHook: 'palm treatment plan',
     headline: 'Your palm treatment plan is ready',
-    hook: 'The price is based on your palms and their condition.',
+    hook: 'Priced from your actual palms and their condition — treatment matched to what’s planted, not a generic average.',
     benefit: NO_GUARANTEE_BENEFIT,
-    question: 'Wondering how injections work or when to treat? Reply with your question.',
+    question: 'Wondering how injections work or when to treat? Reply and ask — a real person answers.',
     included: 'Treatment matched to your actual palms and their condition — targeted protection for the trees that anchor your landscape.',
     process: 'Approve online and we schedule your first visit — every treatment is documented in your report so you can see exactly what your palms received.',
     faq: {
@@ -220,10 +220,10 @@ const PACKS = {
     label: 'rodent defense',
     smsHook: 'rodent defense plan',
     headline: 'Your rodent defense plan is ready',
-    hook: 'The plan is based on your property’s conditions and entry risks.',
+    hook: 'Built from your property’s actual conditions and entry risks — the plan matches the problem, not a one-size-fits-all box of traps.',
     benefit: NEUTRAL_BENEFIT,
-    question: 'Wondering about trapping vs exclusion, or how long until they’re gone? Reply with your question.',
-    included: 'A defense plan built around your property’s entry risks.',
+    question: 'Wondering about trapping vs exclusion, or how long until they’re gone? Reply and ask — a real person answers.',
+    included: 'A defense plan built around your property’s actual entry risks — matched to the problem you have, not a one-size-fits-all box of traps.',
     process: 'Approve online and we schedule your first visit — what we find and what we do is documented for you at every step.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },
   },
@@ -231,10 +231,10 @@ const PACKS = {
     label: 'termite protection',
     smsHook: 'termite protection quote',
     headline: 'Your termite protection quote is ready',
-    hook: 'Measured from your home, and documented when the work is done.',
+    hook: 'Measured from your home — not a ballpark — and documented when the work is done.',
     benefit: NO_GUARANTEE_BENEFIT,
-    question: 'Wondering what’s covered or how long protection lasts? Reply with your question.',
-    included: 'Protection measured from your home’s footprint, and documented when the work is done.',
+    question: 'Wondering what’s covered or how long protection lasts? Reply and ask — a real person answers.',
+    included: 'Protection measured from your home’s actual footprint — quoted from real measurements, not a ballpark, and documented when the work is done.',
     process: 'Approve online and we schedule the work — you get documentation of exactly what was done when it’s completed.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },
   },
@@ -242,9 +242,9 @@ const PACKS = {
     label: 'commercial service',
     smsHook: 'commercial service proposal',
     headline: 'Your commercial service proposal is ready',
-    hook: 'Scoped and priced from your property and service schedule.',
+    hook: 'Scoped from your property and service cadence — priced for what the site actually needs.',
     benefit: NEUTRAL_BENEFIT,
-    question: 'Questions about scope, cadence, or documentation? Reply with your question.',
+    question: 'Questions about scope, cadence, or documentation? Reply here — a real person answers.',
     included: 'Service scoped to your site and your cadence — with the service documentation your business needs on file.',
     process: 'Approve the proposal and we coordinate scheduling around your operation — every service documented for your records.',
     faq: { start: FAQ_START_COMMERCIAL, terms: '', betweenVisits: '', price: FAQ_PRICE },
@@ -253,9 +253,9 @@ const PACKS = {
     label: 'home protection',
     smsHook: 'complete home protection plan',
     headline: 'Your complete home protection plan is ready',
-    hook: 'Every service on this plan was priced from your property.',
+    hook: 'Every service on this plan was priced from your actual property — one plan, one team accountable for all of it.',
     benefit: NEUTRAL_BENEFIT,
-    question: 'Wondering what’s included or how the services work together? Reply with your question.',
+    question: 'Wondering what’s included or how the services work together? Reply and ask — a real person answers.',
     included: 'Every service on your plan was priced from your actual property — one plan, separate service visits on each service’s own schedule, and one team accountable for all of it.',
     process: 'Approve online once and we schedule everything — each service runs on its own right cadence, and every visit is documented in your report.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },
@@ -271,9 +271,9 @@ const PACKS = {
     label: 'service quote',
     smsHook: 'service quote',
     headline: 'Your service quote is ready',
-    hook: 'One visit, priced from your property.',
+    hook: 'One visit, priced from your actual property — not somebody else’s.',
     benefit: NEUTRAL_BENEFIT,
-    question: 'Wondering what’s included, or about pricing and scheduling? Reply with your question.',
+    question: 'Wondering what’s included, or about pricing and scheduling? Reply and ask — a real person answers.',
     included: 'One visit, priced from your actual property — with the work documented so you know exactly what was done.',
     process: 'Approve online, pick a time, and your tech completes the treatment — documented so you know exactly what was done.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },
@@ -285,9 +285,9 @@ const PACKS = {
     label: 'service',
     smsHook: 'plan',
     headline: 'Your Waves plan is ready',
-    hook: 'The price is based on your property.',
+    hook: 'Your price was built from your actual property — not somebody else’s.',
     benefit: NO_GUARANTEE_BENEFIT,
-    question: 'Wondering what’s included, or about pricing and scheduling? Reply with your question.',
+    question: 'Wondering what’s included, or about pricing and scheduling? Reply and ask — a real person answers.',
     included: 'A plan priced from your actual property — with every visit documented so you always know what was done.',
     process: 'Approve online, we schedule your first visit, and you get a report after every visit.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },

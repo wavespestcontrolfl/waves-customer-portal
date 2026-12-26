@@ -3,7 +3,7 @@ const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
 const EmailService = require('./email');
 const { applyListSearch } = require('./list-search-sql');
-const { renderCodeEmail } = require('./email-template-library');
+const { wrapEmail, plainText } = require('./email-template');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { toE164 } = require('../utils/phone');
 const { googleMailboxIdentity } = require('../utils/customer-comms-lock');
@@ -652,22 +652,42 @@ function customerEmailPayload({ contract, customer, signingUrl, action }) {
   const reminder = action === 'reminder';
   const needsSignature = requiresSignature(contract);
   const title = clean(contract.title) || 'Waves document';
+  const titleHtml = escapeHtml(title);
   const subject = reminder ? `Reminder: ${title} from Waves` : `${title} from Waves`;
-  const heading = `${reminder ? 'Reminder: document' : 'Document'} ready to ${needsSignature ? 'sign' : 'view'}`;
-  const email = renderCodeEmail({
-    preheader: `${title} is ready to ${needsSignature ? 'sign' : 'view'}.`,
-    blocks: [
-      { type: 'heading', content: heading },
-      { type: 'paragraph', content: `Hi {{first_name}}, please review${needsSignature ? ' and sign' : ''} your {{document_title}}.` },
-      { type: 'details', rows: [{ label: 'Link expires', value: '{{expires_on}}' }] },
-      { type: 'cta', label: needsSignature ? 'Review and sign' : 'View document', url_variable: 'signing_url' },
-      { type: 'small_note', content: `Questions? Reply to this email or call ${BUSINESS_PHONE}.` },
-    ],
-    payload: { first_name: firstName(customer), document_title: title, expires_on: dateLabel(contract.share_token_expires_at) || '', signing_url: signingUrl },
+  const heading = reminder ? 'Document reminder' : needsSignature ? 'Document ready for review' : 'Document ready to view';
+  const reviewAction = needsSignature ? 'review and electronic signature' : 'review';
+  const intro = `Hi ${escapeHtml(firstName(customer))}, ${reminder ? 'this is a reminder that ' : ''}Waves has a document ready for your ${reviewAction}.`;
+  const lines = [
+    ['Document', escapeHtml(title), true],
+    ['Recipient', escapeHtml(clean(contract.recipient_name) || customerName(customer))],
+    contract.share_token_expires_at ? ['Link expires', escapeHtml(dateLabel(contract.share_token_expires_at))] : null,
+  ].filter(Boolean);
+  const ctaLabel = needsSignature ? 'Review and sign' : 'View document';
+  const html = wrapEmail({
+    preheader: reminder
+      ? `${titleHtml} is still ready for review.`
+      : needsSignature
+        ? `${titleHtml} is ready to sign.`
+        : `${titleHtml} is ready to view.`,
+    heading,
+    intro,
+    lines,
+    ctaHref: signingUrl,
+    ctaLabel,
+    footerNote: `Questions? Reply to this email or call ${escapeHtml(BUSINESS_PHONE)}.`,
   });
-  // The staff approval card shows this text before the link, and so its expiry date, exists.
-  const text = email.text.replace(/^Link expires: .*\n+/m, '');
-  return { subject, heading, html: email.html, text };
+  const text = plainText([
+    `Hi ${firstName(customer)},`,
+    '',
+    reminder
+      ? `Reminder from Waves: ${title} is still ready for ${needsSignature ? 'review and signature' : 'review'}.`
+      : `Waves has a document ready for your ${needsSignature ? 'review and electronic signature' : 'review'}: ${title}.`,
+    '',
+    `${ctaLabel}: ${signingUrl}`,
+    '',
+    `Questions? Reply to this email or call ${BUSINESS_PHONE}.`,
+  ]);
+  return { subject, heading, html, text };
 }
 
 function emailPayload(args) {

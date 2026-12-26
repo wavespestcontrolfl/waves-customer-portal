@@ -423,13 +423,13 @@ function renderBlocks(blocks, payload) {
     if (block.type === 'heading') {
       const content = renderInline(block.content, payload);
       if (content) {
-        htmlParts.push(`<h2 class="dm-ink" style="margin:${htmlParts.length ? '22px' : '0'} 0 ${htmlParts.length ? '8px' : '12px'} 0;font-family:${B.font};font-size:${htmlParts.length ? 16 : 20}px;line-height:1.3;color:${B.heading};font-weight:700;">${content}</h2>`);
+        htmlParts.push(`<h2 class="dm-ink" style="margin:0 0 12px 0;font-family:${B.font};font-size:18px;line-height:1.3;color:${B.heading};font-weight:700;">${content}</h2>`);
         textParts.push(renderInline(block.content, payload, { html: false }).toUpperCase());
       }
     } else if (block.type === 'callout') {
       const content = renderInline(block.content, payload);
       if (content) {
-        htmlParts.push(`<div class="dm-box" style="margin:18px 0;padding:14px 16px;border-left:4px solid ${B.calloutBorder};background:${B.calloutBg};color:${B.calloutText};font-family:${B.font};font-size:16px;line-height:1.5;">${content}</div>`);
+        htmlParts.push(`<div class="dm-box" style="margin:18px 0;padding:14px 16px;border-left:4px solid ${B.calloutBorder};background:${B.calloutBg};color:${B.calloutText};font-family:${B.font};font-size:14px;line-height:1.55;">${content}</div>`);
         textParts.push(renderInline(block.content, payload, { html: false }));
       }
     } else if (block.type === 'details') {
@@ -450,8 +450,8 @@ function renderBlocks(blocks, payload) {
         htmlParts.push(`
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:18px 0;">
             ${rows.map((row) => `
-              <tr><td class="dm-ink" style="padding:7px 0 1px 0;font-family:${B.font};font-size:16px;color:${B.heading};font-weight:700;">${row.labelHtml}</td></tr>
-              <tr><td class="dm-text" style="padding:0 0 7px 0;font-family:${B.font};font-size:16px;line-height:1.55;color:${B.text};white-space:pre-line;">${row.valueHtml}</td></tr>
+              <tr><td class="dm-ink" style="padding:7px 0 1px 0;font-family:${B.font};font-size:14px;color:${B.heading};font-weight:700;">${row.labelHtml}</td></tr>
+              <tr><td class="dm-text" style="padding:0 0 7px 0;font-family:${B.font};font-size:14px;line-height:1.55;color:${B.text};">${row.valueHtml}</td></tr>
             `).join('')}
           </table>
         `);
@@ -522,7 +522,7 @@ function renderBlocks(blocks, payload) {
             ${items.map((item) => `
               <tr>
                 <td valign="top" width="22" class="dm-ink" style="padding:5px 8px 5px 0;font-family:${B.font};font-size:14px;line-height:1.55;color:${B.heading};font-weight:700;">&#10003;</td>
-                <td class="dm-text" style="padding:5px 0;font-family:${B.font};font-size:16px;line-height:1.55;color:${B.text};">${item.html}</td>
+                <td class="dm-text" style="padding:5px 0;font-family:${B.font};font-size:14px;line-height:1.55;color:${B.text};">${item.html}</td>
               </tr>
             `).join('')}
           </table>
@@ -533,35 +533,27 @@ function renderBlocks(blocks, payload) {
       htmlParts.push(`<hr class="dm-rule" style="border:none;border-top:1px solid ${B.rule};margin:22px 0;" />`);
       textParts.push('---');
     } else if (block.type === 'signature') {
-      // Default sign-off (owner 2026-12-25; it replaced "— The Waves Team").
-      const signOff = block.content || 'Thank you,\nThe Waves Team';
-      const content = renderInline(signOff, payload);
-      // white-space:pre-line keeps the two lines without HTML in block content.
-      htmlParts.push(`<p class="dm-text" style="margin:18px 0 0 0;font-family:${B.font};font-size:16px;line-height:1.58;color:${B.text};white-space:pre-line;">${content}</p>`);
-      textParts.push(renderInline(signOff, payload, { html: false }));
+      // Default sign-off is "— The Waves Team" (owner call 2026-07-21) —
+      // company-name signatures were retired across every template by
+      // migration 20260721100020.
+      const content = renderInline(block.content || '— The Waves Team', payload);
+      // white-space:pre-line lets authored signatures split onto two lines
+      // ("We look forward to servicing your home.\n— The Waves Team")
+      // without HTML in block content; single-line signatures render
+      // exactly as before.
+      htmlParts.push(`<p class="dm-text" style="margin:18px 0 0 0;font-family:${B.font};font-size:15px;line-height:1.58;color:${B.text};white-space:pre-line;">${content}</p>`);
+      textParts.push(renderInline(block.content || '— The Waves Team', payload, { html: false }));
     } else {
       const content = renderInline(block.content, payload);
       if (content) {
         const small = block.type === 'small_note';
-        htmlParts.push(`<p class="${small ? 'dm-muted' : 'dm-text'}" style="margin:0 0 ${small ? '10' : '16'}px 0;font-family:${B.font};font-size:${small ? '14' : '16'}px;line-height:1.58;color:${small ? B.mutedText : B.text};${small ? '' : 'white-space:pre-line;'}">${content}</p>`);
+        htmlParts.push(`<p class="${small ? 'dm-muted' : 'dm-text'}" style="margin:0 0 ${small ? '10' : '16'}px 0;font-family:${B.font};font-size:${small ? '14' : '15'}px;line-height:1.58;color:${small ? B.mutedText : B.text};">${content}</p>`);
         textParts.push(renderInline(block.content, payload, { html: false }));
       }
     }
   }
 
   return { bodyHtml: htmlParts.join('\n'), bodyText: textParts.filter(Boolean).join('\n\n') };
-}
-
-/**
- * A short email built in code, in the same card and type as the stored templates. Values belong in `payload`, never
- * in the block text, so a customer-typed name or title is escaped and cannot open a link.
- */
-function renderCodeEmail({ preheader, blocks, payload = {} }) {
-  const { bodyHtml, bodyText } = renderBlocks([...blocks, { type: 'signature' }], payload);
-  return {
-    html: wrapServiceEmail({ body: bodyHtml, preheader: escapeHtml(preheader), darkAwareBody: bodyIsDarkAware(bodyHtml) }),
-    text: bodyText,
-  };
 }
 
 function hasCtaBlock(blocks) {
@@ -2168,7 +2160,6 @@ function thrownSendDeliveryOutcome(err) {
 }
 
 module.exports = {
-  renderCodeEmail,
   // Read by the Multi-Home Discount email job (multi-home-discount-email.js) so it skips an earlier attempt this
   // library would hold (a provider retry owns it, or the handoff is ambiguous) instead of re-trying it every tick.
   providerRetryHoldErrorForExistingMessage,

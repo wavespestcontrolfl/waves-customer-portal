@@ -616,7 +616,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
     extraAttachmentCount > 0 ? `${extraAttachmentCount} additional invoice attachment${extraAttachmentCount === 1 ? ' is' : 's are'} available from that link.` : null,
     '',
     `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
-    'Thank you,\nThe Waves Team',
+    '— Waves Pest Control',
   ]);
 
   const invoiceDispatchOwnershipRefusal = async (trx, current) => {
@@ -1232,7 +1232,7 @@ async function sendReceiptEmail(invoiceId, options = {}) {
     '',
     `View receipt online: ${receiptUrl}`,
     '',
-    'Thank you,\nThe Waves Team',
+    '— Waves Pest Control',
   ]);
 
   // GATE_DOC_CROSS_SELL_EMAIL (owner 2026-11-21): one closing line about the

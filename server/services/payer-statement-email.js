@@ -256,7 +256,7 @@ async function sendStatementEmail(statementId, { dryRun = false, forceResend = f
       `Amount due: ${currency(statement.total)}${dueLabel ? ` by ${dueLabel}` : ''}${termsLabel ? ` (${termsLabel})` : ''}`,
       '',
       `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
-      'Thank you,\nThe Waves Team',
+      '— Waves Pest Control',
     ].join('\n');
     try {
       await transporter.sendMail({

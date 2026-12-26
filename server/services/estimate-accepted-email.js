@@ -249,10 +249,11 @@ async function acceptanceNoteFor(estimateId, acceptanceId = null) {
   const when = at && !Number.isNaN(at.getTime())
     ? ` on ${formatETDay(at)}, ${at.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: TZ })} at ${formatETTime(at)} ET`
     : '';
-  // The line, then each drawer line on its own line (the renderer keeps line breaks).
+  // One paragraph (the template renderer does not keep line breaks): the
+  // line, then each drawer line separated by a middle dot.
   const lines = String(row.terms_text || '').split('\n').map((l) => l.trim()).filter(Boolean);
   const [line, ...terms] = lines;
-  return `You accepted electronically${when} (terms ${row.terms_version}).\n\u201c${line || ''}\u201d${terms.map((term) => `\n\u2022 ${term}`).join('')}`;
+  return `You accepted electronically${when} (terms ${row.terms_version}). What you accepted: \u201c${line || ''}\u201d${terms.length ? ` ${terms.join(' \u00b7 ')}` : ''}`;
 }
 
 // `acceptanceId` scopes the copy to ONE acceptance event: an estimate can be

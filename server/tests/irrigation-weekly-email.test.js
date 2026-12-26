@@ -164,10 +164,10 @@ describe('buildWeeklyEmailDecision', () => {
     expect(decision.shouldSend).toBe(true);
     expect(decision.templateKey).toBe(TEMPLATE_ON_TRACK);
     expect(decision.reason).toBe('deficit_rain_forecast');
-    // The on-track email prints the forecast line, not the summary, so the rain must be in it.
+    // The summary carries the forecast explanation; no separate forecast line.
     expect(decision.payload.summary_line).toContain('1.5"');
     expect(decision.payload.summary_line).toContain('has it covered');
-    expect(decision.payload.forecast_line).toContain('1.5"');
+    expect(decision.payload.forecast_line).toBe('');
   });
 
   test('deficit is REROUTED to on-track when schedule + forecast together cover the week ahead', () => {
