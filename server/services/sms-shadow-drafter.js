@@ -279,8 +279,10 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // stripe-pricing.CONFIGURED_COST_BPS + saved-card-to-Zelle policy gated on ZELLE_RECIPIENT) and narrow PAYMENT_MONEY_EXTRA_RULES
 // exception for general card-fee / saved-card-Zelle policy replies. Static COMPANY_FACTS is untouched so
 // COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 113; cumulative fact key moves n -> o and versions move to 121o / 122o / 123o / 124o.
+// 2026-12-26 owner ruling ("Yes, change them both"): Company Fact line 11 reworded (a home German roach cleanout is two visits), so
+// COMPANY_FACTS_CURRENT_PROMPT_NUMBER moves to 125 and prompt versions move to 125o / 126o (here) and 127o / 128o (B1).
 // sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}121o`;
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}125o`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -290,7 +292,7 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}121o`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}122o`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}126o`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
@@ -298,8 +300,8 @@ const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}122o`;
 // cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers120n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}123o`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}124o`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}127o`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}128o`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──

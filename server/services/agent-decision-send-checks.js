@@ -208,8 +208,10 @@ async function labelFactsBlock({ decision, outgoingBody }) {
 // Parrish and Duette, so an unedited draft from any prompt below 109n is refused; a person rewrites it.
 // TAEXX / IN-WALL TUBE CLEANUP (owner 2026-12-18 "ok clean up"): prompts below 113n carried retired COMPANY FACTS line 28
 // promising to "fix the moisture problems" and phrasing "without spraying inside your walls", so an unedited draft from any
-// prompt below 113n is refused; a person rewrites it. 113n on carry today's lines.
-const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 113;
+// prompt below 113n is refused; a person rewrites it.
+// HOME GERMAN ROACH CLEANOUT IS TWO VISITS (owner 2026-12-26): prompts below 125o carried retired COMPANY FACTS line 11 saying a
+// cleanout "can take more visits", so an unedited draft from any prompt below 125o is refused. 125o on carry today's lines.
+const COMPANY_FACTS_CURRENT_PROMPT_NUMBER = 125;
 function draftedBeforeAnswerBook(decision) {
   const m = /^house_voice_v12_real_answers(\d*)/.exec(String(decision?.prompt_version || ''));
   if (!m) return false;
