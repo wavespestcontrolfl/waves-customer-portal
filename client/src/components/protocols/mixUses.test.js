@@ -91,3 +91,8 @@ it("keeps a per-acre product inside its label for the area covered", () => {
   expect(acreMix(mites, "4", "2000").formatted).toBe("10.86 mL"); // 8 fl oz per acre
   expect(acreMix(mites, "4", "300")).toEqual({ formatted: "3.26 mL", limit: "Most the label allows per acre" }); // 16 fl oz
 });
+
+it("gives a label's milliliters as they are", () => {
+  const grubs = { basis: "per_1000", unit: "mL", carrierGalPer1000: 2, defaultRate: 10.2 };
+  expect(mixOf({ product: {}, use: grubs, rate: "10.2", carrier: "2", sizes: { gallons: "4" } })).toEqual({ formatted: "20.4 mL", coverageSqft: 2000 });
+});

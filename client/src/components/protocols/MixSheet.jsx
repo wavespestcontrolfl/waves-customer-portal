@@ -155,7 +155,8 @@ function ProductMix({ product, lines, ...sizes }) {
       {!use && <option value="">Use</option>}
       {uses.map(({ site, siteLabel }) => <option key={site} value={site}>{siteLabel}</option>)}
     </Select>}
-    {use ? <UseMix key={JSON.stringify(use)} product={product} use={use} lines={lines} {...sizes} />
+    {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
+    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} lines={lines} {...sizes} />
       : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
   </>;
 }

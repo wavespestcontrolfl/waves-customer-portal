@@ -106,11 +106,11 @@ const CUP_MARKS = [{ label: 'Low', rate: 10 }, { label: 'Medium', rate: 20 }, { 
 const target = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['pest'], basis: 'per_gallon', unit: 'g', rateMin: low, defaultRate: low, rateMax: high,
   ...(high > low && { steps: CUP_MARKS.filter(({ rate }) => rate >= low && rate <= high) }) });
 // Dylox 6.2 G (EPA 432-1308), pounds per 1,000 sq ft (owner 2026-12-26). The visit's program keeps it to grubs, mole crickets and chinch bugs.
-const onLawn = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'lb', rateMin: low, defaultRate: low, rateMax: high,
+const onLawn = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'lb', rateMin: low, defaultRate: (low + high) / 2, rateMax: high,
   ...(high > low && { steps: between(low, high).map(({ label, ratePer1000 }) => ({ label, rate: ratePer1000 })) }) });
 // Recognition, weighed in grams, in 2 gal per 1,000 sq ft: 0.03 to 0.045 oz, and the high rate only for the label's Group B weeds.
 const recognition = (site, siteLabel, steps) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, note: 'Add nonionic surfactant, 0.25%.',
-  rateMin: steps[0].rate, defaultRate: steps[0].rate, rateMax: steps[steps.length - 1].rate, ...(steps.length > 1 && { steps }) });
+  rateMin: steps[0].rate, defaultRate: (steps[1] || steps[0]).rate, rateMax: steps[steps.length - 1].rate, ...(steps.length > 1 && { steps }) });
 const RECOGNITION = between(0.03, 0.045).map(({ label, ratePer1000 }) => ({ label, rate: inGrams(ratePer1000) }));
 // Abamectin 0.15 EC, ornamentals only: 4 or 8 fl oz per 100 gallons by pest, and always 8 to 16 fl oz per acre, so the area covered sets the amount (no slider).
 const ML = 29.5735;
@@ -119,7 +119,7 @@ const abamectin = (site, siteLabel, per100) => ({ site, siteLabel, serviceLines:
 // Armada 50 WDG (EPA 101563-142), weighed in grams, by disease, in 2 gal per 1,000 sq ft (owner 2026-12-26: grams in 4 gal over 2,000 sq ft).
 const armada = (site, siteLabel, ...inFourGallons) => {
   const steps = ['Low', 'Medium', 'High'].map((label, i) => ({ label, rate: Number((inFourGallons[i] / 2).toFixed(2)) }));
-  return { site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, rateMin: steps[0].rate, defaultRate: steps[0].rate, rateMax: steps[2].rate, steps };
+  return { site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'g', carrierGalPer1000: 2, rateMin: steps[0].rate, defaultRate: steps[1].rate, rateMax: steps[2].rate, steps };
 };
 const TARGET_USES = {
   ...require('./target-rates'),

@@ -41,3 +41,38 @@ test('Strobe Pro from a backpack stays under the label\'s 0.62 fl oz a gallon; e
     expect(new Set(sites).size).toBe(sites.length);
   }
 });
+
+const starts = (use) => use.steps.find(({ rate }) => rate === use.defaultRate).label;
+
+test('the 25 answers give the amounts on the owner\'s sheet, starting on medium', () => {
+  expect(inTank(usesOf('Cyzmic CS').Spiders)).toEqual([0.53, 1.07, 2.13]);
+  expect(inTank(usesOf('Scion Insecticide').Cockroaches)).toEqual([0.43, 0.88, 1.73]);
+  expect(inTank(usesOf('Atticus Talak')['Chinch bugs, lawn'])).toEqual([0.5, 0.75, 1]);
+  expect(inTank(usesOf('Bifen I/T')['Chinch bugs, lawn'])).toEqual([1, 1.5, 2]);
+  expect(inTank(usesOf('Bifen I/T')['Fire ants, lawn'])).toEqual([2]);
+  expect(inTank(usesOf('Talstar P')['Fire ants, lawn'])).toEqual([1.2, 1.6, 2]);
+  expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge, whole lawn'])).toEqual([0.87, 1.3, 1.73]);
+  expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge spots'])).toEqual([1.8]);
+  expect(inTank(usesOf('Dismiss NXT')['Yellow nutsedge'])).toEqual([0.46, 0.57, 0.68]);
+  expect(inTank(usesOf('SpeedZone Southern')['Broadleaf weeds'])).toEqual([1.4, 2.2, 3]);
+  expect(inTank(usesOf('LESCO Stonewall 4L Herbicide').Goosegrass)).toEqual([0.97, 1.1, 1.46]);
+  expect(inTank(usesOf('Acelepryn Xtra')['White grubs'], 1)).toEqual([13.6, 20.4, 27.1]);
+  expect(usesOf('SuffOil-X Spray Oil Emulsion')['Scale and mites'].steps.map(({ rate }) => rate * 4)).toEqual([5.1, 7.6, 10]);
+  expect(starts(usesOf('Cyzmic CS').Ants)).toBe('Medium');
+  expect(starts(usesOf('Advion Insect Granule').Earwigs)).toBe('Low');
+  expect(starts(usesOf('Termidor SC').Termites)).toBe('Low');
+});
+
+test('a target the label leaves out says so and has no rate; Bora-Care is its share of the finished tank', () => {
+  for (const [name, site] of [['Torque SC', 'Home lawns'], ['Torocity Herbicide', 'St. Augustine'], ['Medallion SC', 'Large patch'], ['Vendetta Plus', 'American roaches']]) {
+    expect(usesOf(name)[site].warn).toBeTruthy();
+    expect(usesOf(name)[site].defaultRate).toBeUndefined();
+  }
+  const bora = usesOf('Bora-Care');
+  expect(bora['New construction'].defaultRate).toBe(0.5);
+  expect(bora['Drywood termites, prevention'].defaultRate).toBeCloseTo(1 / 6, 3);
+});
+
+test('every target of a product has its own id', () => {
+  for (const [name, uses] of Object.entries(require('../config/target-rates'))) expect([name, new Set(uses.map(({ site }) => site)).size]).toEqual([name, uses.length]);
+});

@@ -62,6 +62,7 @@ export function mixOf({ product, use, rate, carrier, sizes }) {
   if (!size) return Number(rate) > 0 ? { formatted: counted(rate, use.unit) } : {};
   const needed = [rate, sizes[size], byWater(use) ? carrier : 1];
   if (!needed.every((typed) => Number(typed) > 0)) return {};
+  if (use.unit === "mL") return { formatted: `${Math.round((rate / carrier) * sizes[size] * 10) / 10} mL`, coverageSqft: Math.round((sizes[size] / carrier) * 1000) };
   return computeSiteMix({ product, site: use, rate, carrier, [size]: Number(sizes[size]) });
 }
 
