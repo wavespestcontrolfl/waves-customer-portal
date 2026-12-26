@@ -25267,8 +25267,8 @@ const PRODUCT_DESCRIPTIONS = {
   "medallion sc":
     "fungicide for large patch — different mode of action (FRAC 12)",
   medallion: "fungicide for large patch — different mode of action (FRAC 12)",
-  "torque sc": "fungicide for fall disease prevention (FRAC 3)",
-  torque: "fungicide for fall disease prevention (FRAC 3)",
+  "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
+  armada: "fungicide for fall disease prevention (FRAC 3+11)",
   velista: "fungicide for large patch rescue — SDHI mode of action (FRAC 7)",
   "sedgehammer plus": "kills nutsedge without damaging turf",
   sedgehammer: "kills nutsedge without damaging turf",
