@@ -59,7 +59,7 @@ describe('FieldAiScoreboardTab', () => {
     expect(screen.getByText('Evening spot-check (through 2/3/2027)')).toBeInTheDocument();
     expect(screen.getByText(/Confirm active lawn grass types \(1 of 44 left\)/i)).toBeInTheDocument();
     expect(screen.getByText('Current: St. Augustine (from the estimate)')).toBeInTheDocument();
-    expect(screen.getByText('8 of 10 lawn stops verified · target 70% or more')).toBeInTheDocument();
+    expect(screen.getByText('8 of 10 stops. Target 70%')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoysia' }));
     await waitFor(() => expect(screen.getByText(/All active recurring lawns have owner-confirmed grass types/i)).toBeInTheDocument());

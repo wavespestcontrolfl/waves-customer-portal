@@ -14,7 +14,7 @@ describe('Shared table controls', () => {
     const onReset = vi.fn();
     const props = { label: 'Customers', search: '', onSearchChange, onReset };
     const { rerender } = render(<TableToolbar {...props}><button>Filters</button></TableToolbar>);
-    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Example' } });
     expect(onSearchChange).toHaveBeenCalledWith('Example');
     rerender(<TableToolbar {...props} search="Example" canReset><button>Filters</button></TableToolbar>);

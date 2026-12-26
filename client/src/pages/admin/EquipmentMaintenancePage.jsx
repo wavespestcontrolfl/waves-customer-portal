@@ -1,8 +1,8 @@
-import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, useConfirmDialog } from "../../components/ui";
+import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, cn, useConfirmDialog } from "../../components/ui";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
-import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
+import { CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 // admin-ui-standard: v1
@@ -350,6 +350,21 @@ export default function EquipmentMaintenancePage({
 // Open alerts. The text sits above its actions, so three buttons never
 // squeeze it on a phone. Lost and Retired change the item's status on the
 // server: both ask first. Only the pressed button shows busy.
+// The job an alert is about: its stored title without the state in front, which AlertNote says.
+const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(" — ", ", ");
+
+function AlertNote({ alert }) {
+  if (alert.alert_type === "follow_up_due") return <span className="block text-ink-secondary">Follow-up due</span>;
+  const late = alert.alert_type === "maintenance_overdue";
+  const days = late && /Due date: (\d+)\/(\d+)\/(\d+)/.exec(alert.description || "");
+  const written = late && /\d+ days? overdue/.exec(alert.description || "");
+  if (written) return <span className="block text-alert-fg">{written[0]}</span>;
+  if (!days) return <span className={cn("block", late ? "text-alert-fg" : "text-ink-secondary")}>{alert.description}</span>;
+  const due = `${days[3]}-${days[1].padStart(2, "0")}-${days[2].padStart(2, "0")}`;
+  const count = Math.round((Date.parse(etDateString()) - Date.parse(due)) / 86400000);
+  return <span className="block text-alert-fg">{count} day{count === 1 ? "" : "s"} overdue</span>;
+}
+
 function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
   // Every open alert must be reachable: a truck check can report more than
   // five tools, and each tool alert closes only from its own buttons.
@@ -363,17 +378,14 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
   return <Card className="mb-3 p-4">
       {confirmDialog}
       <div className="mb-2 text-14 font-medium text-alert-fg">
-        {alerts.length} Active Alert{alerts.length > 1 ? "s" : ""}
+        {alerts.length} need{alerts.length > 1 ? "" : "s"} work
       </div>
-      {(showAll ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} className="border-b border-zinc-200 py-2">
-          <div className="flex items-start gap-2">
-            <Badge tone={SEVERITY_TONES[a.severity] || "neutral"}>{a.severity}</Badge>
-            <span className="min-w-0 flex-1 text-14 text-ink-primary">
-              {a.title}
-              {a.description && <span className="block text-ink-tertiary">{a.description}</span>}
-            </span>
-          </div>
-          {!readOnly && <div className="u-mobile-slider u-action-row mt-2 flex gap-2">
+      {(showAll ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-200 py-2 last:border-b-0">
+          <span className="min-w-0 flex-1 text-14 text-ink-primary">
+            {alertJob(a)}
+            <AlertNote alert={a} />
+          </span>
+          {!readOnly && <div className="flex shrink-0 flex-wrap gap-2">
               {(TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(option => <Button key={option.label} onClick={() => resolve(a, option)} disabled={!!resolving} loading={resolving === `${a.id}:${option.outcome}`} type="button" variant={option.outcome == null || option.sets ? "ghost" : "primary"} className="min-w-11">
                   {option.label}
                 </Button>)}
@@ -417,9 +429,6 @@ function FleetTab({
 
       {/* Stats */}
       {overview && <div className="mb-4">
-        <CompactStatSummary items={[
-          { label: "Overdue Maintenance", value: overview.overdue_maintenance, alert: overview.overdue_maintenance > 0 },
-        ]} />
         <CompactStatDisclosure label="Year-to-date totals" items={[
           !readOnly && { label: "YTD Maintenance", value: fmt(overview.ytd_maintenance_spend) },
           { label: "YTD Mileage", value: fmtN(Math.round(overview.ytd_total_miles)), sub: "miles" },
@@ -471,6 +480,7 @@ function EquipmentFormButton({ open, onClick, disabled, children }) {
   );
 }
 
+const EQUIPMENT_TONES = { lost: "alert" };
 function EquipmentCard({
   eq,
   isExpanded,
@@ -561,7 +571,7 @@ function EquipmentCard({
           }}>
               {eq.name}
             </span>{" "}
-            <Badge tone={eq.status === "lost" ? "alert" : "neutral"}>{eq.status}</Badge>{" "}
+            {eq.status !== "active" && <Badge tone={EQUIPMENT_TONES[eq.status]}>{plainWords(eq.status)}</Badge>}{" "}
           </div>{" "}
           <div style={{
           fontSize: 14,

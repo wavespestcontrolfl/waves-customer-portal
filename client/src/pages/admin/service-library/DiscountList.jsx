@@ -17,6 +17,7 @@ const RULES = [
 export function discountAmount(discount) {
   const amount = Number(discount.amount || 0);
   if (discount.discount_type === "free_service") return "Free";
+  if (!amount) return discount.discount_type.includes("percentage") ? "Any percent" : "Any amount";
   if (discount.discount_type.includes("percentage")) return `${Number(amount.toFixed(2))}%`;
   return `−$${amount.toFixed(2)}`;
 }
@@ -25,17 +26,17 @@ export function discountAmount(discount) {
 function discountFacts(discount) {
   return [
     discount.is_active === false && "Off",
-    discount.discount_type.startsWith("variable") && "Variable",
+    discount.discount_type.startsWith("variable") && Number(discount.amount) > 0 && "Variable",
     discountAmount(discount),
     ...RULES.filter(([key]) => discount[key]).map(([, label]) => label),
     discount.requires_waveguard_tier,
     discount.stack_group && `Stack ${discount.stack_group}`,
     discount.is_auto_apply && "Auto",
-    `Used ${discount.times_applied || 0}`,
-    `$${Number(discount.total_discount_given || 0).toFixed(2)} given`,
+    discount.times_applied > 0 && `Used ${discount.times_applied}`,
+    discount.times_applied > 0 && `$${Number(discount.total_discount_given || 0).toFixed(2)} given`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 function DiscountRow({ discount, onOpen }) {

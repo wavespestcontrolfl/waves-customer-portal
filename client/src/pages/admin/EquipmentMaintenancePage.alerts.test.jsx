@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import EquipmentMaintenancePage from './EquipmentMaintenancePage';
 const ok = body => ({ ok: true, json: async () => body });
 const alerts = [
- { id: 'a1', severity: 'critical', title: 'Engine overheating' },
+ { id: 'a1', severity: 'critical', alert_type: 'maintenance_overdue', title: 'OVERDUE: Oil Change — Service truck', description: 'Last completed: never. Due date: 1/2/2020' },
  { id: 'a2', severity: 'high', title: 'Brake wear' },
  { id: 'a3', severity: 'medium', title: 'Filter due' },
  { id: 'a4', severity: 'low', title: 'Wash reminder' },
@@ -23,19 +23,17 @@ beforeEach(() => {
  }));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-it('renders fleet alert badges with severity-mapped tones', async () => {
+it('lists each open alert by its job, in red with the days when overdue, and no severity tag', async () => {
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
- await screen.findByText(/4 Active Alerts/);
- const tone = label => screen.getByText(label).className;
- expect(tone('critical')).toContain('text-alert-fg');
- expect(tone('high')).toContain('text-alert-fg');
- expect(tone('medium')).toContain('text-zinc-900');
- expect(tone('low')).toContain('text-zinc-700');
- expect(tone('critical')).not.toEqual(tone('low'));
+ await screen.findByText('4 need work');
+ expect(screen.getByText('Oil Change, Service truck')).toBeInTheDocument();
+ expect(screen.getByText(/^\d+ days overdue$/)).toHaveClass('text-alert-fg');
+ expect(screen.getByText('Brake wear')).toBeInTheDocument();
+ expect(screen.queryByText('critical')).not.toBeInTheDocument();
 });
 it('keeps filter selects accessible without adding visible label copy', async () => {
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
- await screen.findByText(/4 Active Alerts/);
+ await screen.findByText('4 need work');
  expect(screen.getByRole('combobox', { name: 'Category' })).toBeInTheDocument();
  expect(screen.getByRole('combobox', { name: 'Status' })).toBeInTheDocument();
  expect(screen.getByRole('combobox', { name: 'Sort by' })).toBeInTheDocument();
@@ -65,7 +63,7 @@ it('keeps loaded fleet data visible when a post-save refresh fails', async () =>
  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
  const fleetNotice = (await screen.findByText(/Could not refresh fleet/)).closest('[role="alert"]');
  expect(screen.getByText(eq.name)).toBeInTheDocument();
- expect(screen.getByText(/4 Active Alerts/)).toBeInTheDocument();
+ expect(screen.getByText('4 need work')).toBeInTheDocument();
  failReads = false;
  // The expanded card's own detail retry also renders 'Retry'; scope to the fleet notice.
  fireEvent.click(within(fleetNotice).getByRole('button', { name: 'Retry' }));

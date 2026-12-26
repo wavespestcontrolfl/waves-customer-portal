@@ -1,12 +1,5 @@
 /* Scoped compact Inventory layout — semantic Waves Admin V2 theme tokens only. */
-.inv-compact .inv-header { margin-bottom: 8px; }
-.inv-compact .inv-header-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
-.inv-compact .inv-header-title { margin: 0; color: var(--waves-navy); font-size: 20px; font-weight: 600; line-height: 1.25; }
-.inv-compact .inv-add-btn { flex-shrink: 0; min-height: 44px; padding-inline: 12px; gap: 6px; font-size: 14px; }
-.inv-compact .inv-section-strip { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--border-default); scroll-snap-type: x proximity; }
-.inv-compact .inv-section-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; scroll-snap-align: start; cursor: pointer; }
-.inv-compact .inv-section-btn:hover { color: var(--waves-navy); }
-.inv-compact .inv-section-btn-active { color: var(--waves-ocean); border-bottom-color: var(--waves-ocean); font-weight: 600; }
+
 
 
 .inv-compact .inv-search-sticky { position: sticky; top: 0; z-index: 15; padding-top: 4px; margin-bottom: 8px; background: var(--surface-page); }
@@ -41,9 +34,6 @@
 .inv-compact .inv-stock-low { font-size: 14px; font-weight: 600; }
 
 @media (max-width: 767px) {
-  .inv-compact .inv-header-top { margin-bottom: 0; }
-  .inv-compact .inv-header-top:has(.inv-add-btn) { margin-bottom: 10px; }
-  .inv-compact .inv-add-btn { flex: 1 0 auto; width: 100%; padding: 8px; }
   .inv-compact .inv-search-sticky { top: -16px; } /* Remove only the gutter. Shell padding includes the 52px header and safe area. */
 }
 

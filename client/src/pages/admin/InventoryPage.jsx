@@ -371,7 +371,7 @@ export default function InventoryPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
+      className="inv-compact ui-tags-plain mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     ><MobileActionScope>
       <InventorySectionHeader
         visibleTabs={visibleTabs} vendorTabs={VENDOR_TABS}

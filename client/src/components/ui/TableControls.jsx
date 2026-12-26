@@ -14,7 +14,7 @@ export function TableToolbar({ label, search, onSearchChange, children, onReset,
     <SearchInput className="grow basis-64" aria-label={`${label} search`} value={search}
       onChange={(event) => onSearchChange(event.target.value)} />
     {children}
-    {onReset && <Button variant="ghost" disabled={!canReset} onClick={onReset}>Reset filters</Button>}
+    {onReset && canReset && <Button variant="ghost" onClick={onReset}>Reset filters</Button>}
   </section>;
 }
 

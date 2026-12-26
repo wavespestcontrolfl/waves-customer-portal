@@ -65,10 +65,10 @@ function ScoreboardGrid({ board }) {
   const unmeasured = cu.unmeasuredVisits > 0 ? ` (${cu.unmeasuredVisits} with no zoom data)` : '';
   const callbacks = board.freeLawnCallbacks90d ?? 0;
   return (
-    <CompactStatSummary columns={4} ariaLabel="Field AI scoreboard" items={[
-      { label: 'Usable close-ups (30 days)', value: `${rate}%`, sub: `${cu.usableVisits ?? 0} of ${total} lawn stops verified${unmeasured} · target ${target}% or more`, alert: total > 0 && rate < target },
+    <CompactStatSummary columns={4} className="[&_.border-l-alert-fg]:border-l-0" ariaLabel="Field AI scoreboard" items={[
+      { label: 'Usable close-ups (30 days)', value: `${rate}%`, sub: `${cu.usableVisits ?? 0} of ${total} stops${unmeasured}. Target ${target}%`, alert: total > 0 && rate < target },
       { label: 'Free lawn callbacks (90 days)', value: callbacks, alert: callbacks >= 6 },
-      { label: 'Tree & Shrub logged (90 days)', value: `${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}`, sub: 'Completed stops with products logged' },
+      { label: 'Tree & Shrub logged (90 days)', value: `${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}` },
       techStopItem(board),
     ]} />
   );
@@ -201,7 +201,7 @@ export default function FieldAiScoreboardTab({ token }) {
 
   if (loading && !board) return <ActionFeedback>Loading Field AI scoreboard…</ActionFeedback>;
   return (
-    <div className="space-y-4">
+    <div className="ui-tags-plain space-y-4">
       {loadError && <ActionFeedback error onRetry={load}>{loadError}</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <FlagPhotoCard photo={flagPhoto} onClose={() => setFlagPhoto(null)} />
