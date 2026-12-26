@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import PageSwipe, { SwipeScope, useSwipeRow } from './PageSwipe';
+import PageSwipe, { SwipeScope, swipeHold, useSwipeRow } from './PageSwipe';
 import { MemoryRouter } from 'react-router-dom';
 import { StaffInboxPane } from './StaffChatInbox';
 import { registerLeaveGuard } from '../../lib/navigation-guard';
@@ -217,4 +217,27 @@ it('does nothing while a technician chat is open, and swipes again once it close
   expect(follows()).toBe(false);
   rerender(page(''));
   expect(follows()).toBe(true);
+});
+
+it('slides inside a pop-up, leaves the page behind it where it was, and stays while a form in it is open', () => {
+  const popup = (form) => (
+    <>
+      <main id="admin-main">Behind</main>
+      <div role="dialog">
+        <PageSwipe sections={['summary', 'billing']} active="summary" onSelect={opened} data-testid="page"><form {...swipeHold(form)} /></PageSwipe>
+      </div>
+    </>
+  );
+  const swipePage = () => {
+    fireEvent.touchStart(screen.getByTestId('page'), finger(200));
+    fireEvent.touchMove(screen.getByTestId('page'), finger(50));
+    fireEvent.touchEnd(screen.getByTestId('page'), { touches: [] });
+  };
+  const { rerender } = render(popup(true));
+  swipePage();
+  expect(opened).not.toHaveBeenCalled();
+  rerender(popup(false));
+  swipePage();
+  expect(opened).toHaveBeenCalledWith('billing');
+  expect(scrollTo).not.toHaveBeenCalled();
 });

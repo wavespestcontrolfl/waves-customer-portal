@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import AdminLink from "./AdminLink";
 import { ActionFeedback, Button, SearchInput, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import { swipeHold } from "./PageSwipe";
 
 // "Same family" link between customer profiles (owner 2026-11-04). Staff group
 // profiles so the 10% Multi-Home Discount counts them as one family.
@@ -25,7 +26,7 @@ function pickerBadges(c) {
 
 function LinkPicker({ query, onQuery, searchFailed, results, picked, onPick, busy, onCancel, onLink }) {
   return (
-    <div className="mt-2 flex flex-col gap-2">
+    <div {...swipeHold(true)} className="mt-2 flex flex-col gap-2">
       <div className="text-14 text-ink-secondary">
         Profiles linked here count as one family for the 10% Multi-Home Discount. Linking sends nothing and changes no price.
       </div>

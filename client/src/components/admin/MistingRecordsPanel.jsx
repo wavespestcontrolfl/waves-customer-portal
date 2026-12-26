@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { Button, Checkbox, Field, Input, Select, Textarea, cn } from "../ui";
 import ActionSlider from "./ActionSlider";
+import { swipeHold } from "./PageSwipe";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { computeCalibration, formatOzPair, overLabelMessage } from "../../lib/mistingCalibrationMath";
 import PRODUCT_FILE from "../../../../shared/misting-products.json";
@@ -165,7 +166,7 @@ function Row({ label, children }) {
 
 function VoidBox({ state, onChange, onConfirm, onCancel }) {
   return (
-    <div className="mt-2 flex flex-col gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-2">
+    <div {...swipeHold(true)} className="mt-2 flex flex-col gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-2">
       <Field label="Why void this record?" help="3 to 300 characters. The row stays on file, struck through.">
         <Input value={state.reason} onChange={(e) => onChange(e.target.value)} maxLength={300} />
       </Field>
@@ -213,7 +214,7 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
   };
 
   return (
-    <form onSubmit={submit} className="mt-3 flex flex-col gap-3" aria-label="Install calibration">
+    <form {...swipeHold(true)} onSubmit={submit} className="mt-3 flex flex-col gap-3" aria-label="Install calibration">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {properties.length >= 2 && (
           <Field label="Property" required>
@@ -334,7 +335,7 @@ function RefillForm({ calibration, onSaved, onCancel, onNewCalibration, customer
   };
 
   return (
-    <form onSubmit={submit} className="mt-3 flex flex-col gap-3" aria-label="Log refill">
+    <form {...swipeHold(true)} onSubmit={submit} className="mt-3 flex flex-col gap-3" aria-label="Log refill">
       <div className="text-14">
         <div>{calibration.productName} (EPA Reg. No. {calibration.epaRegNo})</div>
         <Button variant="ghost" className="-ml-3 !justify-start" onClick={onNewCalibration}>Product changed? Record a new calibration.</Button>
