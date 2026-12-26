@@ -497,9 +497,7 @@ export default function NewsletterPage() {
     // Retired composer deep-link params must not follow the user to another tab.
     newParams.delete("draftId");
     newParams.delete("autopilotType");
-    setSearchParams(newParams, {
-      replace: true,
-    });
+    setSearchParams(newParams, { replace: true });
   };
 
   return (
