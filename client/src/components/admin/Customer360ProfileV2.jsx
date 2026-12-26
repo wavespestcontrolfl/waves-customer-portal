@@ -2516,7 +2516,7 @@ function PropertyZonesPanel({ customerId }) {
   };
 
   return (
-    <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
+    <div {...swipeHold(dirtyRef.current.size)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">
           Satellite Coverage Zones
@@ -2558,7 +2558,7 @@ function PropertyZonesPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && zones.length > 0 && (
-            <div data-own-swipe {...swipeHold(dirtyRef.current.size)}>
+            <div data-own-swipe>
               {lineOptions.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="text-14 text-ink-secondary">Service line</span>
@@ -2842,7 +2842,7 @@ function TermiteStationsPanel({ customerId }) {
   };
 
   return (
-    <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
+    <div {...swipeHold(dirtyCount)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">Bait Stations</SectionTitle>
         {open
@@ -2876,7 +2876,7 @@ function TermiteStationsPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && (
-            <div data-own-swipe {...swipeHold(dirtyCount)}>
+            <div data-own-swipe>
               <div className="flex flex-wrap items-center gap-2 mb-2">
                 <span className="text-14 text-ink-secondary">Program</span>
                 {["termite", "rodent", "trapping"].map((opt) => (

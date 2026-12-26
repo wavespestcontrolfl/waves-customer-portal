@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
+import { FoundCodeCard } from './AccessCodePanels';
 import { CustomerSmsProvider } from './customer360/CustomerSmsPanel';
 
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
@@ -15,11 +16,11 @@ vi.mock('./CallBridgeLink', () => ({
   callViaBridge: vi.fn(),
 }));
 vi.mock('../../pages/admin/SchedulePage', () => ({
-  ZoneMarkingStep: () => null,
-  StationMarkingStep: () => null,
+  ZoneMarkingStep: ({ onSetMark }) => <button type="button" onClick={() => onSetMark('Lanai', { type: 'circle', cx: 0.5, cy: 0.5, r: 0.1 })}>Draw zone</button>,
+  StationMarkingStep: ({ onAddStation }) => <button type="button" onClick={() => onAddStation({ cx: 0.5, cy: 0.5 })}>Drop station</button>,
 }));
 vi.mock('../../hooks/useFeatureFlag', () => ({
-  useFeatureFlagReady: () => ({ enabled: false, ready: true }),
+  useFeatureFlagReady: (key) => ({ enabled: key === 'station-map-v1', ready: true }),
 }));
 
 function response(body, status = 200) {
@@ -56,6 +57,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn((url) => {
     const path = String(url).split('?')[0];
     if (path.endsWith('/customer-a')) return response(customerDetail());
+    if (path.endsWith('/property-map')) return response({ available: true, image: {}, zones: [{ label: 'Lanai' }], stations: [] });
     if (path.endsWith('/customer-a/properties')) return response({ properties: [] });
     return response({ comms: [], commitments: [], timeline: [], enabled: true, has_more: false });
   }));
@@ -118,4 +120,21 @@ it('stays while a form is open, and goes on once it is closed', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   swipe(-150);
   await open('Contacts');
+});
+
+it.each([['Mark treated areas', 'Draw zone'], ['Mark stations', 'Drop station']])('stays while marks are not saved, even with the map hidden: %s', async (openMap, mark) => {
+  mount('admin', { embedded: true, initialTab: 'property' });
+  fireEvent.click(await screen.findByRole('button', { name: openMap }));
+  fireEvent.click(await screen.findByRole('button', { name: mark }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+  swipe(-150);
+  await settle();
+  await open('Property');
+});
+
+it('holds a found code once any part of it is changed, buttons too', () => {
+  const { container } = render(<FoundCodeCard row={{ id: 'f1', kind: 'door', life: 'standing', code: '0000' }} visits={[]} homes={[]} />);
+  expect(container.querySelector('[data-swipe-hold]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'This visit only' }));
+  expect(container.querySelector('[data-swipe-hold]')).not.toBeNull();
 });
