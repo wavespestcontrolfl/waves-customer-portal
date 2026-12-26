@@ -575,8 +575,8 @@ async function queryCoreRetention(start) {
   try {
     // The day a customer left, as recurring-plans-bridge.js reads it: a later move to dormant is not a second loss.
     const departedInWindow = "COALESCE(churned_at, (pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date) >= ?";
-    const cohort = () => db('customers')
-      .modify(whereNotInternalTestCustomer, 'customers.id')
+    const cohort = () => db('customers as c')
+      .modify(whereNotInternalTestCustomer, 'c.id')
       .whereRaw(`${CONVERSION_DATE_SQL} < ?`, [start])
       .where(function notDeletedBeforeStart() {
         this.whereNull('deleted_at').orWhereRaw(`deleted_at >= ${ET_MIDNIGHT_TS}`, [etDayStart(start)]);
@@ -590,7 +590,8 @@ async function queryCoreRetention(start) {
           });
       });
 
-    const planTotals = [db.raw('COUNT(*) as c'), db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}), 0) as mrr`)];
+    // A plan sold in the window to a customer from before it is no loss here: queryCoreMomentum counts it on both sides.
+    const planTotals = [db.raw('COUNT(*) as c'), db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}) FILTER (WHERE ${PLAN_SOLD_SQL} < ?), 0) as mrr`, [start])];
     const baseRow = await cohort().select(planTotals).first();
     const base = parseInt(baseRow?.c || 0);
     const baseMRR = parseFloat(baseRow?.mrr || 0);

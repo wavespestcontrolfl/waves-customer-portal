@@ -67,6 +67,19 @@ postgres('page numbers against migrated PostgreSQL', () => {
     expect((await computeCoreKpis('mtd', { from: '2002-02-01', to: '2002-02-28' })).financial.rpmh).toBe(100);
   });
 
+  test('Dashboard: a first plan a customer of years took and cancelled in the window is one gain and one loss', async () => {
+    const { computeCoreKpis } = require('../routes/admin-dashboard');
+    const momentum = async () => (await computeCoreKpis('last_7')).momentum;
+    const before = await momentum();
+    const day = (n) => addETDays(new Date(), -n);
+    const id = await customer({ member_since: '2020-01-10', monthly_rate: null, churn_mrr: 50, active: false, pipeline_stage: 'churned', churned_at: etDateString(day(1)) });
+    await trx('estimates').insert({ id: randomUUID(), token: randomUUID(), customer_id: id, customer_name: 'Sample Customer', status: 'accepted', accepted_at: day(4), monthly_total: 50 });
+    const after = await momentum();
+    const change = (key) => after.mrr[key] - before.mrr[key];
+    expect([change('new'), change('churned'), change('net')]).toEqual([50, 50, 0]);
+    expect(after.customers.lost - before.customers.lost).toBe(1);
+  });
+
   test('Dashboard: a plan counts on the day it was sold, also to a customer of years', async () => {
     const { PLAN_SOLD_SQL } = require('../services/monthly-snapshot-buyer-columns');
     const accepted = (customerId, at, monthly = 50) => trx('estimates').insert({ id: randomUUID(), token: randomUUID(), customer_id: customerId, customer_name: 'Sample Customer', status: 'accepted', accepted_at: at, monthly_total: monthly });
@@ -106,9 +119,13 @@ postgres('page numbers against migrated PostgreSQL', () => {
     const referral = (fields) => add('referrals', { referrer_customer_id: member, referee_name: 'Sample Friend', referee_phone: '+12025550123', referral_code: `fx-${randomUUID().slice(0, 8)}`, ...fields });
     const settled = await referral({ status: 'credited', referrer_credit_cents: 4000, referrer_reward_amount: 25, referrer_reward_status: 'earned' });
     await trx('customer_credit_ledger').insert([[member, 40], [friend, 30]].map(([customerId, delta]) => ({ customer_id: customerId, delta, balance_after: delta, source: 'referral', referral_id: settled })));
-    await referral({ status: 'signed_up', referrer_reward_amount: 25, referrer_reward_status: 'pending' });
+    await referral({ status: 'signed_up', referrer_reward_amount: 25, referrer_reward_status: 'pending_service' });
+    await referral({ status: 'signed_up', referrer_reward_amount: 15, referrer_reward_status: 'earned' }); // paid at conversion: no friend credit
     await referral({ status: 'pending', referrer_reward_amount: 25 });
-    expect(await convertedReferralCost(trx) - before).toBeCloseTo(40 + 30 + 25 + friendDollars, 2);
+    expect(await convertedReferralCost(trx) - before).toBeCloseTo(40 + 30 + 25 + friendDollars + 15, 2);
+    // The two were found to be one person: both credits still count.
+    await trx('customer_credit_ledger').where({ customer_id: friend }).update({ customer_id: member });
+    expect(await convertedReferralCost(trx) - before).toBeCloseTo(40 + 30 + 25 + friendDollars + 15, 2);
     expect((await read('/referrals/stats')).programROI).toEqual(expect.any(Number));
   });
 
