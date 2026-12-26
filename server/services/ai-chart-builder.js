@@ -53,8 +53,8 @@ Hard rules for "sql" (queries that break these are rejected):
 Canonical sources — pick the RIGHT one so the same question always returns the same number (the wrong source silently returns a different total):
 - Revenue: "collected/paid" → ai_payments.amount (status='paid'); "billed" → ai_invoices.total WHERE status='paid' (exclude void/unpaid unless asked); "service/delivered" revenue & margin → ai_service_records.revenue.
 - Active customers now → COUNT(*) FROM ai_customers WHERE is_live_customer = true. A "how many" question is one number: a kpi, never a trend.
-- Monthly recurring revenue (MRR) now → SUM(monthly_rate) FROM ai_customers WHERE active AND deleted_at IS NULL AND monthly_rate > 0 AND ${MEMBERSHIP_TIER_SQL.replace(/\s+/g, ' ').trim()}.
-- The number of active customers, or MRR, OVER TIME is not kept here: set "error" to "The Dashboard shows how customers and recurring revenue change over time." New customers by month (member_since) can be charted.
+- Recurring revenue now, as the Dashboard shows it: what every plan is worth a month, however it is billed → SUM(monthly_rate) FROM ai_customers WHERE active AND deleted_at IS NULL AND monthly_rate > 0 AND ${MEMBERSHIP_TIER_SQL.replace(/\s+/g, ' ').trim()}. Title it "Recurring revenue a month", never MRR: elsewhere in Waves MRR is only the customers who pay monthly dues. When MRR is what was asked for, say in "explanation" that this is every plan, not only monthly dues.
+- The number of active customers, recurring revenue, or MRR, OVER TIME is not kept here: set "error" to "The Dashboard shows how customers and recurring revenue change over time." New customers by month (member_since) can be charted.
 
 Domain rules (using the wrong one silently returns wrong/zero rows):
 - A real/active customer = is_live_customer = true (do NOT use "active" alone — it's true for CRM leads). Use it for current-book metrics ("active customers", "customer count").
