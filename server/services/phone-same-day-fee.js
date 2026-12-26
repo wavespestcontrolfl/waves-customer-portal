@@ -66,7 +66,7 @@ const withoutTimes = (said, before = '') => (PRICE_TALK_RE.test(said) ? said
   : said.replace(CLOCK_RE, (time) => (/:\d|\d ?[ap]\.?m\b/i.test(time) || ARRIVAL_RE.test(said) || (asks(before) && TIME_QUESTION_RE.test(before)) ? '' : time)));
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much"). Any other "if" is a condition.
-const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:i'll|i will|i can) pay(?= \$?\d)|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
 
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
@@ -113,6 +113,10 @@ const NO_WORDS = new Set(['no', 'nope', ...AGREED_WORDS]);
 const answers = (text, asked) => (isVisitQuestion(asked) ? inSmallWords(ANSWER_WORDS, text) || isName(text, asked)
   : /^(?:any questions)?\?$/i.test(asked) && madeOf(NO_WORDS, text, []));
 
+// Bringing the fee up, by name or not, and a customer only asking whether there is one or what it is.
+const raisesFee = (text) => namesFee(text) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
+const FEE_QUESTION_RE = /^(?:(?:and|so|okay|ok),? )?(?:is there|do you (?:have|charge)|what is|what's|how much is) (?:an?|the|any|your) (?:(?:extra|additional|rush|same[- ]day|emergency|service) )*(?:fee|charge)(?: for (?:the )?same[- ]day(?: service)?)?(?: today)?\?$/i;
+
 // Staff saying again that the total holds the fee.
 const saysItAgain = (text, amounts) => !asks(text) && madeOf(PLAIN_WORDS, text, amounts)
   && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && !amountsIn(text.replace(INCLUDES_FEE_RE, '')).length));
@@ -144,10 +148,10 @@ function feeInPrice(price, serviceKey, sentences) {
   if (!run) return false;
   // From the first time anyone brought up the fee, by name or as the $75: what staff gave up before the quote, they may still have given up.
   const quoted = sentences.indexOf(run[0]);
-  const named = sentences.findIndex((one) => namesFee(one.text) || amountsIn(one.text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge)\b/i.test(one.text));
+  const named = sentences.findIndex((one) => raisesFee(one.text));
   // Said in halves ("plus $75" / "for same day"), no one sentence names it.
   const from = named < 0 ? quoted : Math.min(quoted, named);
-  return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && one.staff && states(one)) || leavesItIn(one, rest.slice(0, i), amounts));
+  return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && (one.staff ? states(one) : FEE_QUESTION_RE.test(one.text))) || leavesItIn(one, rest.slice(0, i), amounts));
 }
 
 const savedAt = (price) => (price == null ? 'This visit has no price yet' : `This visit is saved at ${dollars(price)}`);
