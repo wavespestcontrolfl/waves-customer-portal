@@ -593,7 +593,7 @@ function formatProjectedLateLine(projectedLateDays = []) {
 }
 
 module.exports = {
-  fmtShortDate, formatPackGainTag, newestPlanByTechDate, extractUnplannablePlans, extractHighWasteDays,
+  fmtShortDate, formatPackGainTag, extractUnplannablePlans, extractHighWasteDays,
   buildUnplannableDayIssues, buildDoubleMoveIssues, buildUnsureHoldIssues,
   summarizePhysicalGpsRows, loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
   computeProjectedLateDays, formatProjectedLateLine, buildUnnumberedStopIssues,

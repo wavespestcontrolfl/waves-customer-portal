@@ -45,8 +45,8 @@ jest.mock('../services/auto-dispatch/nightly-audit-email', () => ({ runAutoDispa
 
 const db = require('../models/db');
 const cron = require('../utils/scheduled-cron');
-const { runExclusive, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS } = require('../utils/cron-lock');
-const { retryDeployKilledJobs, _private } = require('../utils/deploy-kill-retry');
+const { runExclusive, settleDeadRunningJobs, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS } = require('../utils/cron-lock');
+const { retryDeployKilledJobs } = require('../utils/deploy-kill-retry');
 const { isEnabled, dayReplanMode, autoDispatchMultidaySolverMode } = require('../config/feature-gates');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { runOpenBlocksAlert } = require('../services/day-replan/open-blocks-alert');
@@ -133,13 +133,17 @@ describe('a restart that cuts the run off runs it again', () => {
   const noRows = db.getMockImplementation();
   afterEach(() => { db.mockImplementation(noRows); });
 
-  test('the retry is the cron tick itself, and re-plans under the same locks', async () => {
+  test('the retry finishes the cut-off run under the same locks; the 4:40 tick starts a new one', async () => {
     const tick = await booted();
-    expect(_private.registry.get(JOB).run).toBe(tick);
     dayReplanMode.mockReturnValue('apply');
+    await tick('2026-12-26T09:40:00Z');
+    expect(runDayReplanIfEnabled).toHaveBeenCalledWith(expect.objectContaining({ resume: false }));
+    runDayReplanIfEnabled.mockClear();
+    runExclusive.mockClear();
     withKilledRow(killedRow('2026-12-26T09:40:00Z'));
     expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([JOB]);
     expect(runDayReplanIfEnabled).toHaveBeenCalledTimes(1);
+    expect(runDayReplanIfEnabled).toHaveBeenCalledWith(expect.objectContaining({ resume: true }));
     expect(runExclusive.mock.calls.map(([name]) => name)).toEqual([`deploy-kill-retry:${JOB}`, JOB, 'auto-dispatch-recurring']);
   });
 
@@ -149,6 +153,18 @@ describe('a restart that cuts the run off runs it again', () => {
     withKilledRow(killedRow('2026-12-26T07:40:00Z'));
     expect(await retryDeployKilledJobs({ now: NOW.getTime() })).toEqual([]);
     expect(runDayReplanIfEnabled).not.toHaveBeenCalled();
+  });
+
+  test('the 5:15 audit email waits for a cut-off run to be finished first', async () => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
+    withKilledRow(killedRow(new Date(Date.now() - 35 * 60 * 1000).toISOString()));
+    const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    await catchUp();
+    expect(settleDeadRunningJobs.mock.invocationCallOrder.at(-1)).toBeLessThan(runDayReplanIfEnabled.mock.invocationCallOrder[0]);
+    expect(runDayReplanIfEnabled.mock.invocationCallOrder[0]).toBeLessThan(runAutoDispatchAuditEmail.mock.invocationCallOrder[0]);
   });
 
   test('switched off since the kill: no retry, no audit email, no shadow solver', async () => {

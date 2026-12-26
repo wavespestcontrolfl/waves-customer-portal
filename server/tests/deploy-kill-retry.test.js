@@ -192,6 +192,16 @@ describe('retryDeployKilledJobs', () => {
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('throws: retry failed, left for the next pass (boom)'));
   });
 
+  test('only: a caller waiting for one job runs that job and leaves the others for the next pass', async () => {
+    const wanted = jest.fn();
+    const other = jest.fn();
+    registerDeployKillRetry('wanted', wanted);
+    registerDeployKillRetry('other', other);
+    mockHealthRows = [killedRow('wanted'), killedRow('other')];
+    expect(await retryDeployKilledJobs({ now: NOW, only: 'wanted' })).toEqual(['wanted']);
+    expect(other).not.toHaveBeenCalled();
+  });
+
   test('an empty registry reads nothing', async () => {
     expect(await retryDeployKilledJobs({ now: NOW })).toEqual([]);
     expect(mockQueries).toHaveLength(0);

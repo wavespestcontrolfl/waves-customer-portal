@@ -81,7 +81,8 @@ async function retryUnderLock(jobName, entry, now) {
   return true;
 }
 
-async function retryDeployKilledJobs({ now = Date.now() } = {}) {
+/** `only`: one job, for a caller that must wait for that job and not for the others. */
+async function retryDeployKilledJobs({ now = Date.now(), only = null } = {}) {
   if (!registry.size) return [];
   let rows;
   try {
@@ -94,7 +95,7 @@ async function retryDeployKilledJobs({ now = Date.now() } = {}) {
   await Promise.all((rows || []).map(async (row) => {
     const jobName = row.job_name;
     const entry = registry.get(jobName);
-    if (!entry || !withinBounds(row, now)) return;
+    if (!entry || (only && jobName !== only) || !withinBounds(row, now)) return;
     try {
       const ran = await runAsScheduledTick(() => runExclusive(
         `deploy-kill-retry:${jobName}`,

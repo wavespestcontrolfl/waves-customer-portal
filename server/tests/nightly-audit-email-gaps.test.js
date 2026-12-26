@@ -34,24 +34,6 @@ const refusedPlan = (over = {}) => ({
   changes: [], apply_status: 'skipped', apply_reason: 'visit_not_movable:reminder_24h_sent', created_at: '2026-12-22T09:40:04Z', ...over,
 });
 
-describe('a day planned twice because a restart cut the first run off', () => {
-  const repair = (over) => refusedPlan({ reason: 'overlap_cleared', apply_reason: null, ...over });
-  test.each([[null], ['failed']])('a first attempt left %s is not reported once the second run fixed the day', async (first) => {
-    const replan = await loadReplan([
-      repair({ id: 'cut-off', apply_status: first }),
-      repair({ id: 'retry', apply_status: 'applied', created_at: '2026-12-22T09:48:04Z' }),
-    ]);
-    expect(replan).toMatchObject({ status: 'ran', failedPlanCount: 0, unappliedOverlapCount: 0, appliedPlanCount: 1 });
-  });
-  test('a day the second run left alone still counts what the first run saved', async () => {
-    const replan = await loadReplan([
-      repair({ id: 'saved', apply_status: 'applied' }),
-      repair({ id: 'retry', accepted: false, reason: 'no_change', apply_status: null, created_at: '2026-12-22T09:48:04Z' }),
-    ]);
-    expect(replan).toMatchObject({ appliedPlanCount: 1, unappliedOverlapCount: 0 });
-  });
-});
-
 describe('a refused overnight plan', () => {
   test('is one medium issue with drive, end time and a plain reason, and shows in the status line', async () => {
     const email = compose({ dayReplan: await loadReplan([refusedPlan()]) });

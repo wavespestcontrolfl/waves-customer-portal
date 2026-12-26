@@ -869,21 +869,74 @@ describe('6. Nightly applied cap: max 3 overlap_cleared plans per night (Must-Fi
     expect(byDate[dates[2]]).toMatchObject({ status: 'applied' });
     expect(byDate[dates[3]]).toMatchObject({ status: 'applied' });
   });
+});
 
-  // The retry after a restart (owner 2026-12-26) is a second run the same morning, under one nightly cap.
-  test.each([
-    ['this morning, before a restart', '2026-11-03T09:40:05Z', 'skipped', 'overlap_clear_nightly_cap'],
-    ['the night before', '2026-11-02T09:40:05Z', 'applied', 'applied'],
-  ])('three repairs saved %s: the next one follows the cap', async (_when, createdAt, status, reason) => {
+// Owner 2026-12-26: a restart cut the 4:40 run off. The retry finishes that run; it never plans a finished day again.
+describe('7. The retry after a restart finishes the cut-off run', () => {
+  const THIS_MORNING = '2026-11-03T09:40:05Z';
+  const PLANNED = ['2026-11-04', '2026-11-05'];
+  const pair = (date, tag) => [row(`x-${tag}`, 0.01, 14, { scheduled_date: date }), row(`y-${tag}`, 0.015, 14, { scheduled_date: date })];
+  const hours = (db, tag) => db.rows.filter((r) => r.id.endsWith(`-${tag}`)).map((r) => r.window_start.slice(0, 5));
+  const setup = () => {
     process.env.GATE_DAY_REPLAN = 'true';
-    process.env.DAY_REPLAN_DAYS_AHEAD = '1';
-    const rows = overlapDay('2026-11-04', 'r1');
+    const rows = [...pair(PLANNED[0], 'd1'), ...pair(PLANNED[1], 'd2')];
     const { conn, db } = makeDb({ rows, log: nightLog(rows) });
-    db.plans.push(...[1, 2, 3].map((n) => ({
-      id: `earlier-${n}`, service_date: `2026-11-1${n}`, reason: 'overlap_cleared', apply_status: 'applied', created_at: createdAt,
-    })));
     const { deps } = makeApplyDeps(db, { now: NOW });
-    const out = await runDayReplanIfEnabled({ now: NOW, conn, deps });
-    expect(out.apply).toEqual([expect.objectContaining({ date: '2026-11-04', status, reason })]);
+    const run = async (days, resume) => {
+      process.env.DAY_REPLAN_DAYS_AHEAD = String(days);
+      const out = await runDayReplanIfEnabled({ now: NOW, conn, deps, resume });
+      db.plans.forEach((p) => { p.created_at = p.created_at || THIS_MORNING; });
+      return out;
+    };
+    return { conn, db, deps, run };
+  };
+
+  test('a day already saved keeps its hours, and the days not reached are planned under the same run', async () => {
+    const { db, run } = setup();
+    const cut = await run(1, false);
+    expect(cut.appliedVisits).toBe(1);
+    const saved = hours(db, 'd1');
+    const out = await run(2, true);
+    expect(hours(db, 'd1')).toEqual(saved);
+    expect(out.runId).toBe(cut.runId);
+    expect(out.apply).toEqual([expect.objectContaining({ date: PLANNED[1], status: 'applied' })]);
+    expect(db.plans.map((p) => [p.service_date, p.run_id, p.apply_status])).toEqual(PLANNED.map((d) => [d, cut.runId, 'applied']));
+  });
+
+  test('a day caught between its plan and its save is finished in its own row', async () => {
+    const { db, run } = setup();
+    db.plans.push({
+      id: 'half', run_id: 'run-cut', mode: 'apply', service_date: PLANNED[0], technician_id: 'tech-1',
+      accepted: true, reason: 'overlap_cleared', apply_status: null, created_at: THIS_MORNING,
+    });
+    const out = await run(1, true);
+    expect(out.appliedVisits).toBe(1);
+    expect(db.plans).toEqual([expect.objectContaining({ id: 'half', run_id: 'run-cut', apply_status: 'applied' })]);
+  });
+
+  const threeRepairs = (createdAt) => [1, 2, 3].map((n) => ({
+    id: `earlier-${n}`, run_id: 'run-cut', mode: 'apply', service_date: `2026-11-1${n}`, technician_id: 'tech-1',
+    accepted: true, reason: 'overlap_cleared', apply_status: 'applied', created_at: createdAt,
+  }));
+  test.each([
+    ['before the restart: the cap is spent', THIS_MORNING, 'skipped', 'overlap_clear_nightly_cap'],
+    ['the night before: they do not count', '2026-11-02T09:40:05Z', 'applied', 'applied'],
+  ])('three double-booking repairs saved %s', async (_when, createdAt, status, reason) => {
+    const { db, run } = setup();
+    db.plans.push(...threeRepairs(createdAt));
+    const out = await run(1, true);
+    expect(out.apply).toEqual([expect.objectContaining({ date: PLANNED[0], status, reason })]);
+  });
+
+  test('the finished days cannot be read: nothing is moved', async () => {
+    const { conn, db, deps } = setup();
+    const failing = new Proxy(conn, {
+      apply(target, self, args) {
+        if (args[0] === 'day_replan_plans') throw new Error('read failed');
+        return Reflect.apply(target, self, args);
+      },
+    });
+    await expect(runDayReplanIfEnabled({ now: NOW, conn: failing, deps, resume: true })).rejects.toThrow('read failed');
+    expect([...hours(db, 'd1'), ...hours(db, 'd2')]).toEqual(['14:00', '14:00', '14:00', '14:00']);
   });
 });

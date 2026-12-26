@@ -60,6 +60,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { dayReplanMode } = require('../../config/feature-gates');
 const { etDateString, etParts, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
@@ -1332,9 +1333,10 @@ async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, sum
   }
   const { entries, check, verdict, staleReasons, result, plannerResult } = plan;
   const apply = env.mode === 'apply';
-  const planId = apply ? crypto.randomUUID() : null;
+  const unfinishedId = env.run.unfinished.get(techDayKey(dateStr, techId));
+  const planId = apply ? unfinishedId || crypto.randomUUID() : null;
   const closeGaps = await measureCloseGaps(conn, env, plan, { techId });
-  await conn(PLAN_TABLE).insert(planRow({
+  await savePlan(conn, unfinishedId, planRow({
     runId: env.runId, techId, dateStr, entries, result, check, verdict, closeGaps, ...(apply ? { mode: 'apply', planId } : {}),
   }));
   summary.days += 1;
@@ -1394,6 +1396,35 @@ function groupByTech(rows) {
   return [...byTech.entries()].sort(([a], [b]) => String(a).localeCompare(String(b)));
 }
 
+const techDayKey = (date, techId) => `${dateOnlyString(date)}|${techId}`;
+
+/**
+ * The run to write under: a new one, or for the retry after a restart (`resume`) this morning's cut-off run. That one
+ * brings the tech-days it settled (never planned again, so no visit moves twice), the plan it was still writing, and
+ * the repairs it spent of the night's cap. A failed read throws: without that list a second pass could move a visit again.
+ */
+async function openRun(conn, { now, mode, resume }) {
+  const rows = resume ? await conn(PLAN_TABLE).where({ mode }).where('created_at', '>=', sameEtDayRange(now).dayStart)
+    .orderBy('created_at', 'desc')
+    .select('id', 'run_id', 'service_date', 'technician_id', 'accepted', 'reason', 'apply_status') : [];
+  const runId = rows.length ? rows[0].run_id : crypto.randomUUID();
+  const run = rows.filter((r) => r.run_id === runId);
+  const unfinished = run.filter((r) => mode === 'apply' && r.accepted && !r.apply_status);
+  const keyOf = (r) => techDayKey(r.service_date, r.technician_id);
+  return {
+    runId,
+    settled: new Set(run.filter((r) => !unfinished.includes(r)).map(keyOf)),
+    unfinished: new Map(unfinished.map((r) => [keyOf(r), r.id])),
+    overlapClearedApplied: run.filter((r) => r.apply_status === 'applied' && r.reason === 'overlap_cleared').length,
+  };
+}
+
+/** One plan row per tech-day and run: a day the restart caught mid-write gets its own row again. */
+async function savePlan(conn, unfinishedId, plan) {
+  if (unfinishedId) await conn(PLAN_TABLE).where({ id: unfinishedId }).update(plan);
+  else await conn(PLAN_TABLE).insert(plan);
+}
+
 async function planDate(conn, env, dateStr, now, summary) {
   let dayContext;
   try {
@@ -1406,6 +1437,7 @@ async function planDate(conn, env, dateStr, now, summary) {
   if (!dayContext) return;
   let techDays = groupByTech(dayContext.allRows);
   for (const [techId, firstRows] of techDays) {
+    if (env.run.settled.has(techDayKey(dateStr, techId))) continue;
     try {
       // Apply mode: once a tech-day was written, the date's rows changed. The next technician plans from a fresh read
       // (their blocked hours and version hash must see the new hours).
@@ -1437,30 +1469,15 @@ async function loadTechRoles(conn) {
   }
 }
 
-/**
- * Double-booking repairs already saved today: a run that a restart cut off counts toward the night's cap. Unreadable:
- * the cap counts as used, so the run makes no repair and still plans every route.
- */
-async function overlapClearedAppliedToday(conn, now) {
-  try {
-    const rows = await conn(PLAN_TABLE).where({ apply_status: 'applied', reason: 'overlap_cleared' })
-      .where('created_at', '>=', sameEtDayRange(now).dayStart).select('id');
-    return rows.length;
-  } catch (err) {
-    logger.warn(`[day-replan] today's saved repairs are unreadable (${err.message}); no double-booking repair this run`);
-    return MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT;
-  }
-}
-
 /** The run's environment: start points, the departure minute, the occupancy rule, the night pass's day bounds. */
-async function buildEnv(conn, { apply, runId, deps, now }) {
+async function buildEnv(conn, { apply, run, deps, now }) {
   // Same reader occupancy.js uses: tech-blind (another technician's row blocks an hour too) unless the gate is on.
   const { techScopedConfirmActive } = require('../scheduling/occupancy');
   // The night pass's own day bounds (candidate-slots.js DAY_OPEN / DAY_CLOSE, the after_hours rule), not a copy.
   const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
   const sharedWindowsMode = sharedArrivalWindowsMode();
   return {
-    runId,
+    runId: run.runId,
     runNow: now,
     mode: apply ? 'apply' : 'shadow',
     techHomes: await loadTechStartPoints(conn),
@@ -1473,22 +1490,25 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
-    overlapClearedApplied: apply ? await overlapClearedAppliedToday(conn, now) : 0,
+    run,
+    overlapClearedApplied: run.overlapClearedApplied,
     deps: apply ? (deps || applyDeps()) : null,
   };
 }
 
-async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null } = {}) {
+/** `resume`: the retry after a restart. It finishes this morning's cut-off run instead of planning every day again. */
+async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null, resume } = {}) {
   const mode = dayReplanMode();
   if (mode === 'off') return { status: 'off' };
   const apply = mode === 'apply';
-  const runId = crypto.randomUUID();
+  const run = await openRun(conn, { now, mode, resume });
+  const { runId } = run;
   const summary = { status: 'completed', runId, days: 0, accepted: 0, packed: 0, savedMin: 0, changedVisits: 0, plans: [], skipped: [], failed: [] };
   // Apply mode only: what the writer did, per tech-day.
   if (apply) Object.assign(summary, { apply: [], appliedVisits: 0 });
   let env;
   try {
-    env = await buildEnv(conn, { apply, runId, deps, now });
+    env = await buildEnv(conn, { apply, run, deps, now });
   } catch (err) {
     logger.error(`[day-replan] could not read start points, departure time or shift hours (${err.message}); nothing planned`);
     return { ...summary, status: 'failed' };
