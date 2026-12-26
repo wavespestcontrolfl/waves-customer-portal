@@ -936,6 +936,29 @@ async function runDayReplanNightlyWithAudit(runReplan) {
   if (replanErr) throw replanErr;
 }
 
+// The 4:40 AM tick, and the retry after a restart cut it off.
+async function runDayReplanTick() {
+  try {
+    await runDayReplanNightlyWithAudit(() => runExclusive('day-replan-nightly', async () => {
+      const { runDayReplanIfEnabled } = require('./day-replan');
+      // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
+      // 'day-replan-nightly' job records the health.
+      const inner = await runExclusive('auto-dispatch-recurring', async () => runDayReplanIfEnabled({ now: new Date() }), nightPassLockOptions());
+      if (inner && inner.skipped === true) {
+        logger.warn(`[day-replan] tick skipped (${inner.reason}) - another night writer holds the lock`);
+        throw new Error(`day-replan tick skipped (${inner.reason}) - the run lock was held`);
+      }
+      const result = inner || {};
+      // Anything short of a clean run fails job health, so a night with no plans is never read as healthy.
+      if (result.status !== 'off' && result.status !== 'completed') {
+        throw new Error(`day-replan run unhealthy: status=${result.status ?? 'unknown'} failed=${(result.failed || []).length}`);
+      }
+    }));
+  } catch (err) {
+    logger.error(`Day re-plan run failed: ${err.message}`);
+  }
+}
+
 async function runMorningEstimateSweeps() {
   void runMorningOpsAuditTick();
   logger.info('Running: converted-customer estimate archive sweep');
@@ -2649,27 +2672,11 @@ function initScheduledJobs() {
   // (services/day-replan/apply.js). Nested inside the 4:10 writer lock
   // so it never overlaps a night writer. Gate off: returns before any read.
   // =========================================================================
-  cron.schedule('40 4 * * *', async () => {
-    try {
-      await runDayReplanNightlyWithAudit(() => runExclusive('day-replan-nightly', async () => {
-        const { runDayReplanIfEnabled } = require('./day-replan');
-        // recordHealth:false - this only BORROWS the 4:10 writer lock; the outer
-        // 'day-replan-nightly' job records the health.
-        const inner = await runExclusive('auto-dispatch-recurring', async () => runDayReplanIfEnabled({ now: new Date() }), nightPassLockOptions());
-        if (inner && inner.skipped === true) {
-          logger.warn(`[day-replan] tick skipped (${inner.reason}) - another night writer holds the lock`);
-          throw new Error(`day-replan tick skipped (${inner.reason}) - the run lock was held`);
-        }
-        const result = inner || {};
-        // Anything short of a clean run fails job health, so a night with no plans is never read as healthy.
-        if (result.status !== 'off' && result.status !== 'completed') {
-          throw new Error(`day-replan run unhealthy: status=${result.status ?? 'unknown'} failed=${(result.failed || []).length}`);
-        }
-      }));
-    } catch (err) {
-      logger.error(`Day re-plan run failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('40 4 * * *', runDayReplanTick, { timezone: 'America/New_York' });
+  // A restart that cuts the 4:40 run off runs it again (owner 2026-12-26; that morning a 4:40:07 restart left the last
+  // days unplanned). Safe to repeat: each day is one transaction, a day already re-timed has nothing left to save,
+  // every visit is checked again against its 24-hour lock, and the audit email goes out once a day.
+  registerDeployKillRetry('day-replan-nightly', runDayReplanTick);
 
   // DAILY 07:05 — open blocks to sell (owner 2026-11-18, "shadow, but i want admin notifications"). One admin
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could
