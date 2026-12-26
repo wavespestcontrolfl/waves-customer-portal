@@ -114,6 +114,8 @@ test.each([
   ['said in halves, then dropped', "Agent: It's $594 plus $75\nAgent: for same day, so $669.\nCaller: Can you drop the fee?\nAgent: Sure."],
   ['said in halves, and the customer has the last word', "Agent: It's $594 plus $75\nAgent: for same day, so $669.\nCaller: Please drop that."],
   ['a sum with an if', "Agent: The same-day fee is $75, bringing that to $669 if we charge it.\nCaller: Okay."],
+  ['the if said first, on its own', "Agent: If we add the same-day fee,\nCaller: Okay.\nAgent: That's $594 plus $75 for same day, so $669.\nCaller: Okay."],
+  ['a second total', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: That is $75 total with the same-day fee.\nCaller: Okay."],
   ['a sum that starts with an if', "Agent: If we charge the $75 same-day fee, that makes it $669.\nCaller: Okay."],
   ['a counteroffer in words', "Agent: It is $669 with the same-day fee.\nCaller: I can do five nine four dollars.\nAgent: We can do that."],
   ['a counteroffer in words that sounds like a time', "Agent: It is $669 with the same-day fee.\nCaller: Let's go to five ninety four.\nAgent: Sure."],

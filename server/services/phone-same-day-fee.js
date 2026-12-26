@@ -36,7 +36,7 @@ const ADDS_UP_TO_RE = /\b(?:bringing (?:that|it) to|that comes to|that makes (?:
 const PLAIN_WORDS = new Set(`okay ok so alright all right and plus yes yeah yep sure perfect great now well it's it is that's that that'll it'll be
   will the a an our your total price comes makes altogether bringing to with including includes included for removal
   sanitation cleanup dead rodent rat mouse animal there's there there'll we do charge have fee extra additional added add adding of
-  same day same-day emergency service today dollar dollars bucks if you want need us get come coming out since because
+  same day same-day emergency service today dollar dollars bucks you us get come coming out since because
   this also`.split(/\s+/));
 // What may link the $75 to the total it adds up to ("for same day, so", "same-day fee. That comes to").
 const SUM_WORDS = new Set("for the same day same-day emergency service fee charge dollars bucks so that's that that'll is it it's your total price comes come makes to altogether bringing will be today a of".split(' '));
@@ -65,8 +65,8 @@ const ARRIVAL_RE = /\b(?:arriv\w*|be (?:there|here|out)|see you|schedul\w*|tech\
 const withoutTimes = (said, before = '') => (PRICE_TALK_RE.test(said) ? said
   : said.replace(CLOCK_RE, (time) => (/:\d|\d ?[ap]\.?m\b/i.test(time) || ARRIVAL_RE.test(said) || (asks(before) && TIME_QUESTION_RE.test(before)) ? '' : time)));
 
-// Whole phrases that are never about the price, though a word in them could be ("that is too much").
-const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
+// Whole phrases that are never about the price, though a word in them could be ("that is too much"). Any other "if" is a condition.
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
 
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
@@ -91,21 +91,17 @@ const madeOf = (words, text, amounts) => (text.toLowerCase().match(/[a-z][a-z'-]
 
 // One to three staff sentences in a row that say the total holds the fee: "$594 plus $75 for same day, so $669", "$669
 // including the same-day fee", or "the same-day fee is $75, bringing that to $669". "$669 plus $75" says no such thing.
-// "$669 if the fee is included" does not say it is.
-const IN_DOUBT_RE = new RegExp(String.raw`${ADDS_RE.source}|\bif\b`, 'i');
-const saysIncluded = (text) => INCLUDES_FEE_RE.test(text) && !IN_DOUBT_RE.test(text);
+const saysIncluded = (text) => INCLUDES_FEE_RE.test(text) && !ADDS_RE.test(text);
 function saysTotalHoldsFee(run, [list, fee, price]) {
   const said = run.map((one) => one.text).join(' ');
   const amounts = amountsIn(said).join();
   const [between, tail] = said.split(/\d[\d,]*(?:\.\d+)?/).slice(-2);
   const sum = amounts === [list, fee, price].join() || (amounts === [fee, price].join() && ADDS_UP_TO_RE.test(said));
-  // "If you want us to come out today, there's an extra $75" is how the fee is explained; any other "if" is a condition.
-  const only = /\bif\b(?! you (?:want|need) us (?:to come|out|there|today)\b)/i.test(said);
-  if (sum && !only && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
+  if (sum && FEE_75_RE.test(said) && !INCLUDES_FEE_RE.test(said) && LINKS_TOTAL_RE.test(between) && madeOf(SUM_WORDS, between, []) && !ADDS_RE.test(tail)) return true;
   // Included in the price of its own sentence, or "that includes" the one right before it, with no other price in either.
   const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
   return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || (pricedAt(run[i - 1]) && /^(?:(?:and|so) )?(?:that|this|it)\b/i.test(one.text))))
-    && !IN_DOUBT_RE.test(said) && amountsIn(said.replace(INCLUDES_FEE_RE, '')).join() === String(price);
+    && !ADDS_RE.test(said) && amountsIn(said.replace(INCLUDES_FEE_RE, '')).join() === String(price);
 }
 
 // "Sam Example." after staff ask for a name: nothing but two or three words written as names.
@@ -114,7 +110,7 @@ const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUE
 
 // Staff saying again that the total holds the fee.
 const saysItAgain = (text, amounts) => !asks(text) && madeOf(PLAIN_WORDS, text, amounts)
-  && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && amountsIn(text).every((amount) => amount === amounts[1])));
+  && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && !amountsIn(text.replace(INCLUDES_FEE_RE, '')).length));
 
 // Does this sentence, said after the total was given, leave the fee in it? Everything said from there on is on a closed list, by
 // staff and customer alike: agreeing, the arrival time and goodbyes in everyday words, staff saying again that the total holds the
