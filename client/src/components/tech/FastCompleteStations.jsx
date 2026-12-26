@@ -158,7 +158,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   } : NO_STATION_READ;
 
   return {
-    active,
+    active, service,
     planned: plan != null, plan,
     program,
     state: registry.state,
@@ -294,6 +294,9 @@ export function StationMapPart({ checks, locked }) {
   );
 }
 
+// By its kind when rodent and termite stations are on one sheet.
+const titleOf = ({ service }) => service.stationsTitle || 'Bait stations';
+
 export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
   ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
@@ -308,7 +311,7 @@ export function StationMapCard({ checks, locked = false }) {
   const summary = checks.inspectionOnly || checks.declined ? inspectionSummary(checks) : `${count} station${count === 1 ? '' : 's'} on the map`;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
       {!checks.map.open && (
         <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">
           {checks.hold || summary}
@@ -332,7 +335,7 @@ export function StationPlanCard({ checks, locked = false }) {
   const say = PLAN_NOTES[checks.outcome.id] || PLAN_NOTES.other;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
       <p className="tech-lane-value" role="status">{say(checks.map.stations.length)}</p>
       {checks.program === 'termite' && <p className="tech-visit-muted">On your way around, look for wet spots and wood touching the soil.</p>}
       <StationMapEditor map={checks.map} locked={locked} />
@@ -374,7 +377,7 @@ export function StationCard({ checks, locked = false, shown = true }) {
   const warn = (checks.hold && checks.state !== 'loading') || view.warn;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
       {!checks.map.open && <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">{summary}</p>}
       <LoadAgain checks={checks} locked={locked} />
       {usable && <StationMarks checks={checks} view={view} locked={locked} />}

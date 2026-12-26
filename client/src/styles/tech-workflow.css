@@ -376,6 +376,7 @@
 .tech-visit-mark-badge--above { bottom: 13px; }
 .tech-visit-mark-badge--below { top: 13px; }
 .tech-visit-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tech-visit-section-head + .tech-visit-section-head { margin-top: 8px; }
 .tech-visit-amount-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 88px; align-items: center; gap: 8px; margin: 8px 0; }
 .tech-visit-amount-label { font-size: 14px; color: var(--tech-text); overflow-wrap: anywhere; }
 
