@@ -254,12 +254,22 @@ describe('PublicBookingPage customers-only gate (GATE_BOOKING_CUSTOMERS_ONLY)', 
 
     render(<MemoryRouter initialEntries={['/book']}><PublicBookingPage /></MemoryRouter>);
 
-    expect(await screen.findByText('Book your next visit')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Your visits' })).toBeInTheDocument();
+    expect(screen.getByText('Enter your mobile number and we’ll text you a sign-in code.')).toBeInTheDocument();
     expect(screen.getByLabelText('Mobile number')).toBeInTheDocument();
     const quoteLink = screen.getByRole('link', { name: /Get your free quote/ });
     expect(quoteLink).toHaveAttribute('href', ESTIMATE_QUOTE_URL);
     // The wizard itself stays hidden until verification.
     expect(screen.queryByLabelText('Service address')).not.toBeInTheDocument();
+  });
+
+  it('signing in from a link that names a service still says it leads to booking', async () => {
+    stubFetch({ config: { enabled: true, customers_only: true } });
+
+    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
+
+    expect(await screen.findByRole('heading', { name: 'Book your next visit' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Mobile number')).toBeInTheDocument();
   });
 
   it('two failed verifies surface the "may not be on file" hint without leaking which numbers exist', async () => {
@@ -316,7 +326,8 @@ describe('PublicBookingPage customers-only gate (GATE_BOOKING_CUSTOMERS_ONLY)', 
 
     render(<MemoryRouter initialEntries={['/book']}><PublicBookingPage /></MemoryRouter>);
 
-    expect(await screen.findByRole('heading', { name: 'Your visits' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'No visits scheduled' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mobile number')).not.toBeInTheDocument();
     expect(screen.queryByText(/What can we help with/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Service address')).not.toBeInTheDocument();
     expect(screen.queryByText('Book your next visit')).not.toBeInTheDocument();
