@@ -129,9 +129,13 @@ describe('a restart that cuts the run off runs it again', () => {
     where() { return this; }, whereIn() { return this; }, select: async () => [row], del: jest.fn().mockResolvedValue(0),
   }));
 
+  // Only the clock is faked: the retry reads the time of day.
+  const setClock = (at) => jest.useFakeTimers({ now: new Date(at), doNotFake: ['setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'hrtime'] });
+  beforeEach(() => { setClock(NOW); });
+
   // clearAllMocks keeps an implementation, so the killed row would leak into every later test.
   const noRows = db.getMockImplementation();
-  afterEach(() => { db.mockImplementation(noRows); });
+  afterEach(() => { db.mockImplementation(noRows); jest.useRealTimers(); });
 
   test('the retry finishes the cut-off run under the same locks; the 4:40 tick starts a new one', async () => {
     const tick = await booted();
@@ -160,7 +164,8 @@ describe('a restart that cuts the run off runs it again', () => {
     isEnabled.mockReturnValue(true);
     dayReplanMode.mockReturnValue('apply');
     runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
-    withKilledRow(killedRow(new Date(Date.now() - 35 * 60 * 1000).toISOString()));
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    runDayReplanIfEnabled.mockImplementationOnce(async () => { db.mockImplementation(noRows); return { status: 'completed' }; });
     const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
     await catchUp();
     expect(settleDeadRunningJobs.mock.invocationCallOrder.at(-1)).toBeLessThan(runDayReplanIfEnabled.mock.invocationCallOrder[0]);
@@ -171,13 +176,36 @@ describe('a restart that cuts the run off runs it again', () => {
     await booted();
     isEnabled.mockReturnValue(true);
     dayReplanMode.mockReturnValue('apply');
-    withKilledRow(killedRow(new Date(Date.now() - 35 * 60 * 1000).toISOString()));
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
     runExclusive.mockImplementation(async (name, task) => (name.startsWith('deploy-kill-retry:') ? { skipped: true, reason: 'lease_held' } : task()));
     const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
     await catchUp();
     runExclusive.mockImplementation(async (_key, task) => task());
     expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('waiting for its retry'));
+  });
+
+  test('restarted again and again: no retry starts after 6:45 AM', async () => {
+    await booted();
+    dayReplanMode.mockReturnValue('apply');
+    withKilledRow(killedRow('2026-12-26T10:30:00Z'));
+    setClock('2026-12-26T11:48:00Z');
+    expect(await retryDeployKilledJobs()).toEqual([]);
+    setClock('2026-12-26T11:33:00Z');
+    expect(await retryDeployKilledJobs()).toEqual([JOB]);
+  });
+
+  test.each([['2026-12-26T09:48:00Z', false], ['2026-12-26T10:18:00Z', true]])('a retry ending at %s sends the email as the catch-up: %s', async (at, isCatchUpTick) => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    runAutoDispatchAuditEmail.mockResolvedValue({ sent: true });
+    // The retry's own start clears the killed row, as the real health record does.
+    withKilledRow(killedRow('2026-12-26T09:40:00Z'));
+    runDayReplanIfEnabled.mockImplementationOnce(async () => { db.mockImplementation(noRows); return { status: 'completed' }; });
+    setClock(at);
+    await retryDeployKilledJobs();
+    expect(runAutoDispatchAuditEmail).toHaveBeenCalledWith(expect.objectContaining({ isCatchUpTick }));
   });
 
   test('switched off since the kill: no retry, no audit email, no shadow solver', async () => {

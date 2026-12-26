@@ -925,6 +925,24 @@ describe('7. The retry after a restart finishes the cut-off run', () => {
     expect(db.plans).toEqual([expect.objectContaining({ id: 'half', accepted: false, apply_status: 'skipped', apply_reason: 'day_changed', close_gaps: null })]);
   });
 
+  test('a cut-off day that cannot be read stays unfinished for the next retry', async () => {
+    const { conn, db, deps } = setup();
+    db.plans.push({
+      id: 'half', run_id: 'run-cut', mode: 'apply', service_date: PLANNED[0], technician_id: 'tech-1',
+      accepted: true, reason: 'overlap_cleared', apply_status: null, created_at: THIS_MORNING,
+    });
+    process.env.DAY_REPLAN_DAYS_AHEAD = '1';
+    const failing = new Proxy(conn, {
+      apply(target, self, args) {
+        if (/^scheduled_services/.test(String(args[0]))) throw new Error('read failed');
+        return Reflect.apply(target, self, args);
+      },
+    });
+    const out = await runDayReplanIfEnabled({ now: NOW, conn: failing, deps, resume: true });
+    expect(out).toMatchObject({ status: 'completed_with_errors', failed: [{ date: PLANNED[0], reason: 'LOAD_FAILED' }] });
+    expect(db.plans).toEqual([expect.objectContaining({ id: 'half', accepted: true, apply_status: null })]);
+  });
+
   const threeRepairs = (createdAt) => [1, 2, 3].map((n) => ({
     id: `earlier-${n}`, run_id: 'run-cut', mode: 'apply', service_date: `2026-11-1${n}`, technician_id: 'tech-1',
     accepted: true, reason: 'overlap_cleared', apply_status: 'applied', created_at: createdAt,

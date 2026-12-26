@@ -19,7 +19,7 @@ jest.mock('../models/db', () => jest.fn(() => {
       mockQueries.push(q);
       if (mockHealthReadFails) throw new Error('db down');
       return mockHealthRows.filter((r) => {
-        if (q.where && r.last_error !== q.where.last_error) return false;
+        if (q.where && Object.entries(q.where).some(([k, v]) => r[k] !== v)) return false;
         if (q.whereLike && !String(r[q.whereLike.col] || '').startsWith(q.whereLike.prefix)) return false;
         if (q.whereIn && !q.whereIn.vals.includes(r[q.whereIn.col])) return false;
         return true;
@@ -48,6 +48,7 @@ const { DEAD_RUN_ERROR, runExclusive } = require('../utils/cron-lock');
 const {
   registerDeployKillRetry,
   retryDeployKilledJobs,
+  deployKillRetryPending,
   RETRY_MAX_AGE_MS,
   RETRY_MAX_CONSECUTIVE_FAILURES,
   _private,
@@ -200,6 +201,14 @@ describe('retryDeployKilledJobs', () => {
     mockHealthRows = [killedRow('wanted'), killedRow('other')];
     expect(await retryDeployKilledJobs({ now: NOW, only: 'wanted' })).toEqual(['wanted']);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  test('pending: a row still running counts only for a caller that holds the job lock', async () => {
+    registerDeployKillRetry('job', jest.fn());
+    mockHealthRows = [{ ...killedRow('job'), last_status: 'running', last_error: null }];
+    expect(await deployKillRetryPending('job', { now: NOW })).toBe(false);
+    expect(await deployKillRetryPending('job', { now: NOW, lockHeld: true })).toBe(true);
+    expect(await deployKillRetryPending('other', { now: NOW, lockHeld: true })).toBe(false);
   });
 
   test('an empty registry reads nothing', async () => {

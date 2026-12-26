@@ -70,10 +70,16 @@ function withinBounds(row, now) {
   return Number.isFinite(failures) && failures <= RETRY_MAX_CONSECUTIVE_FAILURES && interrupts <= RETRY_MAX_CONSECUTIVE_FAILURES;
 }
 
-/** True when a deploy killed this job and a pass will still re-run it. Throws when job_health cannot be read. */
-async function deployKillRetryPending(jobName, now = Date.now()) {
+/**
+ * True when a deploy killed this job and a pass will still re-run it. Throws when job_health cannot be read.
+ * `lockHeld`: the caller holds the job's own lock, so a row still 'running' is a dead run no pass has settled yet.
+ */
+async function deployKillRetryPending(jobName, { now = Date.now(), lockHeld = false } = {}) {
   const entry = registry.get(jobName);
-  const row = entry && (await readKilledRows()).find((r) => r.job_name === jobName);
+  if (!entry) return false;
+  const running = lockHeld ? await db('job_health').where({ job_name: jobName, last_status: 'running' })
+    .select('job_name', 'last_started_at', 'consecutive_failures', 'last_error') : [];
+  const row = [...await readKilledRows(), ...running].find((r) => r.job_name === jobName);
   if (!row || !withinBounds(row, now)) return false;
   return !entry.shouldRetry || Boolean(await entry.shouldRetry(row));
 }
@@ -81,7 +87,7 @@ async function deployKillRetryPending(jobName, now = Date.now()) {
 // Runs under the retry lock. Reads the row again: the first read was only a
 // cheap filter, and another instance may have retried the job since.
 async function retryUnderLock(jobName, entry, now) {
-  if (!(await deployKillRetryPending(jobName, now))) return false;
+  if (!(await deployKillRetryPending(jobName, { now }))) return false;
   logger.warn(`[deploy-kill-retry] ${jobName}: re-running after a deploy killed it mid-run`);
   await entry.run();
   return true;

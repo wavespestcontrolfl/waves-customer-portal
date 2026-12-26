@@ -1430,8 +1430,9 @@ async function savePlan(conn, env, plan) {
 }
 
 /** A day the cut-off run did not save and the retry had no plan for (it changed since): its old plan no longer counts. */
-async function closeUnfinished(conn, run) {
-  if (!run.unfinished.size) return;
+async function closeUnfinished(conn, run, failed) {
+  // A day that could not be read or planned stays unfinished, for the next retry.
+  if (failed.length || !run.unfinished.size) return;
   await conn(PLAN_TABLE).whereIn('id', [...run.unfinished.values()]).update({
     accepted: false, reason: 'day_changed', changes: '[]', close_gaps: null, apply_status: 'skipped', apply_reason: 'day_changed',
   });
@@ -1530,7 +1531,7 @@ async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null,
   for (const dateStr of horizonDates(now)) {
     await planDate(conn, env, dateStr, now, summary);
   }
-  await closeUnfinished(conn, run);
+  await closeUnfinished(conn, run, summary.failed);
   // A day the writer could not write (nothing changed) shows in the job's health.
   if (summary.failed.length || (summary.apply || []).some((a) => a.status === 'failed')) summary.status = 'completed_with_errors';
   const baselines = summary.plans.reduce((counts, p) => ({ ...counts, [p.baseline]: (counts[p.baseline] || 0) + 1 }), {});
