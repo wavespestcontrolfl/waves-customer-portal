@@ -5245,6 +5245,20 @@ function mosquitoCostMinutes(sprayedSqFt, gallons) {
   return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
 }
 
+// The average visit of the planned year: the first visit's mix, then bifenthrin and PolyZone in turn (12 visits are 1, 6 and 5).
+function mosquitoPlannedVisit(sprayedSqFt, visits) {
+  const counts = { start: 1, bifenthrin: Math.ceil((visits - 1) / 2), polyzone: Math.floor((visits - 1) / 2) };
+  const year = { material: 0, minutes: 0 };
+  for (const [mix, count] of Object.entries(counts)) {
+    const { sqFtPerGallon, ozPerGallon } = MOSQUITO.productUsage.mixes[mix];
+    const gallons = sprayedSqFt / sqFtPerGallon;
+    const perGallon = Object.entries(ozPerGallon).reduce((sum, [product, oz]) => sum + oz * MOSQUITO.productCosts[product], 0);
+    year.material += count * gallons * perGallon;
+    year.minutes += count * mosquitoCostMinutes(sprayedSqFt, gallons);
+  }
+  return { materialPerVisit: roundMoney(year.material / visits), minutes: year.minutes / visits };
+}
+
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
   const { driveMinutes, vehicle, callbackReserve } = MOSQUITO.visitCost;
   const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + driveMinutes) / 60;
@@ -5361,14 +5375,10 @@ function priceMosquito(property, options = {}) {
   const monthly = Math.round(annual / 12 * 100) / 100;
 
   // Cost estimate
-  const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const sprayedSqFt = lotSqFtUsed * usage.sprayedLotShare;
-  const gallons = sprayedSqFt / usage.sprayedSqFtPerGallon;
-  const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
-  const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
+  const { materialPerVisit, minutes } = mosquitoPlannedVisit(lotSqFtUsed * MOSQUITO.productUsage.sprayedLotShare, visits);
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: mosquitoCostMinutes(sprayedSqFt, gallons), visits, addOnCost, annual });
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
@@ -5459,7 +5469,7 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Deltamethrin',
+      adulticide: 'Deltamethrin and bifenthrin in turn',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,

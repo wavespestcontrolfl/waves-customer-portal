@@ -27,7 +27,7 @@ describe('mosquito & misting audit cleanup', () => {
     expect(small.diagnosticMargin).toBeLessThan(small.margin);
 
     const large = priceMosquito({ lotSqFt: 87120, homeSqFt: 3000 });
-    expect(large.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (190 + 10) / 60));
+    expect(large.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * ((190 + 8 * 195) / 9 + 10) / 60));
     expect(large.diagnosticEstimatedMinutes).toBeGreaterThan(30);
     expect(large.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (large.diagnosticEstimatedMinutes + 10) / 60));
     expect(large.diagnosticMarginFloorOk).toBe(large.diagnosticMargin >= GLOBAL.MARGIN_FLOOR);
