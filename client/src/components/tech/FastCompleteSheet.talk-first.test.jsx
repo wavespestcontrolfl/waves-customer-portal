@@ -130,6 +130,15 @@ test('a product it could not tell is asked about, never guessed', async () => {
   expect(line('Taurus SC')).toBeNull();
 });
 
+test('a described spray is asked about on an empty list, and answered once the products are on it', async () => {
+  const box = await open(makeRequest({ unclear: [{ heard: 'a non-repellent solution', reason: 'unknown_product' }, { heard: 'this surfactant', reason: 'ambiguous_product' }, { heard: 'the pink stuff', reason: 'unknown_product' }] }));
+  say(box, 'Sprayed a non-repellent solution with this surfactant, and the pink stuff.');
+  expect(await screen.findByText('3 to look at')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Usual mix' }));
+  expect(await screen.findByText('1 to look at')).toBeTruthy();
+  expect(screen.getByText(/the pink stuff/, { selector: '.tech-visit-check-text' })).toBeTruthy();
+});
+
 test('a failed read adds nothing, and the mix is still one tap away', async () => {
   const request = makeRequest({ fail: true });
   const box = await open(request);

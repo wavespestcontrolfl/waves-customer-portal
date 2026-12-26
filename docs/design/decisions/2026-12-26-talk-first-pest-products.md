@@ -11,6 +11,7 @@ Owner, 2026-12-26: the technician should only have to talk. Shown to the owner a
 - **A spot product with no amount** opens on its amounts and holds the send until one is entered.
 - **No ✓ per product.** The list is what the technician checks. This replaces the 2026-10-02 confirm tap for these visits.
 - **Nothing is guessed.** Words that match no product are asked about under "Check".
+- **A description is not a question once the list answers it** (owner, 2026-12-26, "go ahead and do the shared fixes"; every sheet that reads products from the note, lawn included). "A non-repellent solution" is asked about only while no spray is on the list, and "this surfactant" only while no surfactant is. A name the list does not know ("the pink stuff") is always asked about. Two sprays described with one on the list is not pointed out.
 - **A corrected note** ("the usual, but no Taurus") takes the product back off, unless the technician set its amount: then it is asked about.
 - **A note that could not be read** is one red line with Retry. Skip leaves the products to the technician.
 - **The product lines** are the ones in [one unit each, gallons in sight](2026-12-26-pest-products-one-unit-gallons-in-sight.md): rate, gallons, fluid ounces, feet around the home. That decision's regular visit opened with the planned products on it; the owner chose this opening for everyone the same evening ("Yes, go ahead and put it live for everyone", from pictures of the two joined). A re-service still opens blank as it says there.
