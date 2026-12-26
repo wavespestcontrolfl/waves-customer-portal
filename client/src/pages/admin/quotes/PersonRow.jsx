@@ -96,7 +96,7 @@ export default function PersonRow({ person, desk, buttons, service, contact, ope
       <div className="grid gap-1 xl:grid-cols-[1fr_1.3fr_1.4fr_1.1fr_140px_72px] xl:items-center xl:gap-x-4">
         <div className="flex min-w-0 items-center justify-between gap-2">
           <Button variant="ghost" aria-expanded={open} onClick={onToggle}
-            className="h-auto min-h-11 min-w-0 !justify-start whitespace-normal p-0 text-left text-16 font-semibold !text-[var(--waves-navy)] [overflow-wrap:anywhere]">
+            className="h-auto min-h-11 min-w-0 !justify-start whitespace-normal p-0 text-left !text-16 font-semibold !text-[var(--waves-navy)] [overflow-wrap:anywhere]">
             {name}
           </Button>
           {urgent && <span className="xl:hidden"><Urgent /></span>}

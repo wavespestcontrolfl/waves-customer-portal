@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadsSection } from './LeadsTabs';
+import { LeadsSection } from './quotes/leads-test-kit';
 import { addETDays, etDateString } from '../../lib/timezone';
 // Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
 vi.mock('./quotes/QuoteCharts', () => ({ EstimateCharts: () => null, LeadCharts: () => null }));
@@ -146,7 +146,7 @@ describe('saving from an open lead', () => {
     lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
     await openLead();
     const actions = screen.getByRole('group', { name: 'Actions for QA Prospect' });
-    fireEvent.click(within(actions).getByRole('button', { name: 'Add appointment' }));
+    fireEvent.click(within(actions).getByRole('button', { name: 'Book' }));
     fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
     await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
     expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: true, seen_status: 'won', seen_updated_at: lead.updated_at });
@@ -203,7 +203,7 @@ describe('what the popups offer', () => {
       activities: [{ id: 'a1', activity_type: 'ai_triage', metadata: { suggestedReply: 'Hi, when is a good time?' } }] };
     await openLead();
     expect(await screen.findByText('Hi, when is a good time?')).toBeVisible();
-    expect(Boolean(screen.queryByRole('button', { name: 'Review reply' }))).toBe(offered);
+    expect(Boolean(screen.queryByRole('button', { name: 'Review' }))).toBe(offered);
   });
 });
 

@@ -160,6 +160,8 @@
     grid-column: 2; justify-self: end; flex-direction: row-reverse;
   }
 }
+/* + Lead and + Estimate keep one order on every screen (owner 2026-12-25). */
+.admin-shell-v2 .ui-workspace-command[data-workspace="Quotes"] .ui-command-actions:not(.tech-field *):has(> :nth-child(2)) { flex-direction: row; }
 /* `safe center` falls back to the start edge when the row overflows instead of
    centering oversized contents around an unreachable negative scroll offset. */
 .ui-workspace-nav { box-sizing: border-box; display: flex; justify-content: safe center; gap: 3px; width: 100%; max-width: 100%; overflow-x: auto; padding: 4px; border: 1px solid #e4e4e7; border-radius: 7px; background: #fafafa; }

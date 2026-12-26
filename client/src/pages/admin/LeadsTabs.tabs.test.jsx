@@ -48,30 +48,19 @@ describe('Quotes tab row', () => {
     vi.stubGlobal('innerWidth', width);
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Estimates']);
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads']);
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: /Work queue|Tools|Filters/ })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();
   });
 
-  it('offers one action in each section: New lead on Leads, Create estimate on Estimates', async () => {
+  it('makes a lead or an estimate from one place, in one order', async () => {
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(screen.getByRole('button', { name: 'New lead' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create estimate' })).toBeNull();
-    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
-    expect(screen.getByRole('button', { name: 'Create estimate' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'New lead' })).toBeNull();
-  });
-
-  it('keeps the chosen section in the address, so Back returns to the list as it was', async () => {
-    mount('?leadSearch=mosquito');
-    await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
-    expect(Object.fromEntries(route())).toEqual({ tab: 'estimates', leadSearch: 'mosquito' });
-    expect(tabs().getByRole('button', { name: 'Estimates' })).toHaveAttribute('aria-current', 'page');
-    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
-    expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('mosquito');
+    const makes = screen.getAllByRole('button', { name: /^(Lead|Estimate)$/ }).filter((button) => button.closest('.ui-command-actions'));
+    expect(makes.map((button) => button.textContent)).toEqual(['Lead', 'Estimate']);
+    fireEvent.click(makes[0]);
+    expect(screen.getByRole('dialog', { name: 'New lead' })).toBeVisible();
   });
 
   // Bells sent before the Follow-Up tab went away still carry its link.
@@ -81,11 +70,9 @@ describe('Quotes tab row', () => {
     expect(lastRequest().get('id')).toBe('lead-qa');
   });
 
-  it.each(['?followup=1', '?tab=leads&leadsTab=sources', '?leadsTab=analytics'])('opens the leads list for an old link to a tab that is gone: %s', async (link) => {
+  it.each(['?followup=1', '?tab=estimates', '?tab=leads&leadsTab=sources', '?leadsTab=analytics'])('opens the leads list for an old link to a tab that is gone: %s', async (link) => {
     mount(link);
     await screen.findByRole('button', { name: 'QA Prospect' });
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
-    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
-    expect(Object.fromEntries(route())).toEqual({ tab: 'estimates' });
   });
 });

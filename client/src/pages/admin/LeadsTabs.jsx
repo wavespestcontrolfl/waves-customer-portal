@@ -23,7 +23,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
 import PersonRow from "./quotes/PersonRow";
-import { draftHold, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
+import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
 import {
   ActionFeedback,
   Badge,
@@ -651,6 +651,76 @@ function useLeadCalls(leads, isCurrent) {
   return { callLead, callDialog: dialog };
 }
 
+function LeadCalls({ calls }) {
+  if (!calls.length) return null;
+  return (
+    <div className="mt-3">
+      <h4 className="m-0 mb-2 text-zinc-900 text-ui-body">Calls</h4>
+      {calls.map((call) => (
+        <div key={call.id} className="mb-2 rounded-md border-hairline border-zinc-200 p-2 text-ui-body text-ink-secondary">
+          <div className="mb-1">
+            {[call.direction === "outbound" ? "We called" : "They called", eventTime(call.created_at), call.duration_seconds && fmtCallDuration(call.duration_seconds)].filter(Boolean).join(", ")}
+          </div>
+          {call.has_recording && <AuthenticatedCallAudio recordingId={call.recording_sid || call.id} className="mb-1 text-zinc-900" />}
+          {call.transcription && (
+            <details>
+              <summary className="min-h-11 cursor-pointer content-center text-zinc-900 md:min-h-8">Transcript</summary>
+              <div className="mt-1 max-h-[180px] overflow-y-auto whitespace-pre-wrap text-zinc-900">{call.transcription}</div>
+            </details>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const metaOf = (activity) => {
+  if (!activity?.metadata) return {};
+  if (typeof activity.metadata !== "string") return activity.metadata;
+  try { return JSON.parse(activity.metadata) || {}; } catch { return {}; }
+};
+function LeadHistoryLine({ activity, evidence }) {
+  const notes = createdActivityNotes(activity);
+  const triage = activity.activity_type === "ai_triage" ? metaOf(activity) : {};
+  const by = activity.performed_by;
+  return (
+    <li className="py-2 text-ui-body text-ink-secondary">
+      <span className="font-medium text-zinc-900">{activityLabel(activity.activity_type)}</span>
+      {`, ${eventTime(activity.created_at)}`}{by && `, ${by}`}
+      {activity.description && <div className="text-zinc-900">{activity.description}</div>}
+      {evidence && <ContactEvidenceExplanation activity={activity} />}
+      {notes && <div className="whitespace-pre-wrap break-words text-zinc-900">Notes: {notes}</div>}
+      {triage.call_summary && <div className="text-zinc-900">{triage.call_summary}</div>}
+      {triage.pain_points && <div className="text-zinc-900">Concerns: {triage.pain_points}</div>}
+    </li>
+  );
+}
+function LeadHistory({ activities, loading, error, evidence }) {
+  if (loading) return <div className="text-ui-body text-ink-secondary">Loading…</div>;
+  if (error) return <div className="text-ui-body text-alert-fg">History failed to load: {error.message || String(error)}</div>;
+  return (
+    <>
+      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">History</h4>
+      {!activities.length && <div className="text-ui-body text-ink-secondary">Nothing yet</div>}
+      <ul className="m-0 max-h-[240px] list-none overflow-y-auto p-0">
+        {activities.map((activity) => <LeadHistoryLine key={activity.id} activity={activity} evidence={evidence} />)}
+      </ul>
+    </>
+  );
+}
+
+function SuggestedReply({ lead, activities, onReview }) {
+  const { suggestedReply } = metaOf(activities.find((a) => a.activity_type === "ai_triage" && a.metadata));
+  if (!suggestedReply) return null;
+  return (
+    <div className="mb-3">
+      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">Suggested reply</h4>
+      <p className="m-0 mb-2 text-ui-body text-zinc-900">{suggestedReply}</p>
+      {lead.phone && <Button variant="secondary" onClick={() => onReview(lead, suggestedReply)}>Review</Button>}
+    </div>
+  );
+}
+
 const NONE = [];
 const emptyWords = (selected, search) => {
   if (selected) return "This estimate is gone.";
@@ -761,6 +831,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
   );
   const legacyLinkedLeadId = searchParams.get("leadId");
   const linkedLeadId = searchParams.get("lead") || legacyLinkedLeadId;
+  const awaitingEstimate = Boolean(selectedEstimateId) && !desk.loaded;
   const selectedLeadId = selectedEstimateId ? desk.estimates[0]?.leadId : null;
   const setFilters = useCallback(
     (updater, { clearStage = false } = {}) => {
@@ -873,7 +944,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
       if (filters.search !== debouncedSearch) return;
       // A link to one estimate shows its person: their lead, once the estimate says which it is.
       if (selectedEstimateId && !selectedLeadId) {
-        if (desk.loaded) { setLeads([]); setPipelineLoadState("success"); }
+        if (!awaitingEstimate) { setLeads([]); setPipelineLoadState("success"); }
         return;
       }
       // The requested scope depends on the filters, so a slow response
@@ -921,7 +992,7 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
       linkedLeadId,
       selectedEstimateId,
       selectedLeadId,
-      desk.loaded,
+      awaitingEstimate,
       filters.status,
       filters.source_name,
       filters.start_date,
@@ -1429,207 +1500,18 @@ export function LeadsSection({ newLeadRequest = 0, desk, selectedEstimateId = nu
                 setShowModal("builderWarranty");
               }} />
             <LeadOwedPromises leadId={lead.id} />
-            {leadCalls.length > 0 && (
-              <div className="mt-[12px]">
-                <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
-                  Calls
-                </h4>
-                {leadCalls.map((call) => (
-                  <div
-                    key={call.id}
-                    className="border-hairline border-zinc-200 rounded-md p-[10px] mb-[8px] text-ui-body text-ink-secondary"
-                  >
-                    <div className="mb-[6px]">
-                      {new Date(
-                        call.created_at,
-                      ).toLocaleString()}
-                      {call.duration_seconds
-                        ? ` — ${fmtCallDuration(call.duration_seconds)}`
-                        : ""}
-                      {call.direction === "outbound"
-                        ? " (outbound)"
-                        : ""}
-                    </div>
-                    {call.has_recording && (
-                      <AuthenticatedCallAudio
-                        recordingId={
-                          call.recording_sid || call.id
-                        }
-                        className="mb-[6px] text-zinc-900"
-                      />
-                    )}
-                    {call.transcription && (
-                      <details>
-                        <summary className="cursor-pointer text-zinc-900 text-ui-body">
-                          View transcript
-                        </summary>
-                        <div className="mt-[6px] max-h-[180px] overflow-y-auto whitespace-pre-wrap text-zinc-900 text-ui-body">
-                          {call.transcription}
-                        </div>
-                      </details>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <LeadCalls calls={leadCalls} />
           </div>{" "}
           <div className="flex-[1_1_300px]">
-            {" "}
-            <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">
-              History
-            </h4>{" "}
-            <div className="max-h-[200px] overflow-y-auto">
-              {leadActivitiesLoading && (
-                <div className="text-ink-secondary text-ui-body">
-                  Loading…
-                </div>
-              )}
-              {!leadActivitiesLoading &&
-                leadActivitiesError && (
-                  <div className="text-alert-fg text-ui-body">
-                    Activity failed to load:{" "}
-                    {leadActivitiesError.message ||
-                      String(leadActivitiesError)}
-                  </div>
-                )}
-              {!leadActivitiesLoading &&
-                !leadActivitiesError &&
-                leadActivities.length === 0 && (
-                  <div className="text-ink-secondary text-ui-body">
-                    No activities logged
-                  </div>
-                )}
-              {leadActivities.map((a) => (
-                <div
-                  key={a.id}
-                  // border-left is not a Tailwind
-                  // utility, and border-hairline
-                  // sets width+style on all four
-                  // sides — main's 2px left-side
-                  // timeline connector needs the
-                  // side-specific utilities below.
-                  className="text-ui-body text-ink-secondary border-l-2 border-solid border-zinc-200 pl-[12px] ml-[4px] mb-[4px]"
-                >
-                  {" "}
-                  <LeadBadge
-                    label={activityLabel(a.activity_type)}
-                    tone={"strong"}
-                    className="mr-[8px]"
-                  />{" "}
-                  <span className="text-zinc-900">
-                    {a.description}
-                  </span>{" "}
-                  {leadReviewEnabled && (
-                    <ContactEvidenceExplanation
-                      activity={a}
-                    />
-                  )}
-                  {createdActivityNotes(a) && (
-                    <div className="mt-[2px] text-zinc-900 whitespace-pre-wrap break-words">
-                      Notes: {createdActivityNotes(a)}
-                    </div>
-                  )}
-                  {(() => {
-                    if (
-                      a.activity_type !== "ai_triage" ||
-                      !a.metadata
-                    )
-                      return null;
-                    let meta = {};
-                    try {
-                      meta =
-                        typeof a.metadata === "string"
-                          ? JSON.parse(a.metadata)
-                          : a.metadata;
-                    } catch (e) {}
-                    const lines = [
-                      meta.call_summary,
-                      meta.pain_points &&
-                        `Concerns: ${meta.pain_points}`,
-                    ].filter(Boolean);
-                    if (!lines.length) return null;
-                    return (
-                      <div className="mt-[2px] text-zinc-900">
-                        {lines.join(" — ")}
-                      </div>
-                    );
-                  })()}
-                  <div className="text-ui-body mt-[2px]">
-                    {a.performed_by} -{" "}
-                    {new Date(
-                      a.created_at,
-                    ).toLocaleString()}
-                  </div>{" "}
-                </div>
-              ))}
-            </div>{" "}
-          </div>{" "}
+            <LeadHistory activities={leadActivities} loading={leadActivitiesLoading} error={leadActivitiesError} evidence={leadReviewEnabled} />
+          </div>
         </div>
         {leadReviewEnabled && (
           <LeadStatusReviewPanel
             reconciliation={leadStatusReview}
           />
         )}
-        {/* AI Suggested Reply */}
-        {(() => {
-          const triageActivity = leadActivities.find(
-            (a) =>
-              a.activity_type === "ai_triage" &&
-              a.metadata,
-          );
-          if (!triageActivity) return null;
-          let meta = {};
-          try {
-            meta =
-              typeof triageActivity.metadata ===
-              "string"
-                ? JSON.parse(triageActivity.metadata)
-                : triageActivity.metadata;
-          } catch (e) {}
-          if (!meta.suggestedReply) return null;
-          return (
-            <div className="border-hairline border-zinc-200 rounded-md p-[14px] mb-[14px]">
-              {" "}
-              <div className="text-ui-body text-zinc-900 font-medium mb-[6px]">
-                Suggested reply
-              </div>{" "}
-              <div className="text-ui-body text-zinc-900 mb-[8px]">
-                {meta.suggestedReply}
-              </div>
-              {meta.serviceInterest && (
-                <LeadBadge
-                  label={meta.serviceInterest}
-                  tone={"strong"}
-                  className="mr-[6px]"
-                />
-              )}
-              {meta.urgency &&
-                meta.urgency !== "normal" && (
-                  <LeadBadge
-                    label={meta.urgency}
-                    tone={
-                      meta.urgency === "urgent"
-                        ? "alert"
-                        : "neutral"
-                    }
-                    className={
-                      meta.urgency === "urgent"
-                        ? "mr-[6px]"
-                        : "mr-[6px] !bg-zinc-600/15 !text-zinc-600"
-                    }
-                  />
-                )}
-              {lead.phone && (
-                <Button
-                  className="mt-[10px]"
-                  onClick={() => messageLead(lead, meta.suggestedReply)}
-                >
-                  Review reply
-                </Button>
-              )}
-            </div>
-          );
-        })()}
+        <SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} />
         {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
         <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(lead)}>Delete lead</Button>
     </div>

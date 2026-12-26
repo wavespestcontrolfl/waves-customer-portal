@@ -96,6 +96,17 @@ function LeadPlaces({ lead, extracted }) {
   );
 }
 
+// The home as the draft was priced on it, with the pool cage.
+function homeSize({ measurements: m } = {}) {
+  if (!m) return "";
+  const feet = (n) => `${Math.round(n).toLocaleString()} sq ft`;
+  return [
+    m.homeSqFt > 0 && feet(m.homeSqFt),
+    m.lotSqFt > 0 && `${feet(m.lotSqFt)} lot`,
+    m.features?.poolCage && (m.features.poolCageSqft > 0 ? `${feet(m.features.poolCageSqft)} pool cage` : "pool cage"),
+  ].filter(Boolean).join(", ");
+}
+
 function LeadRequest({ lead, extracted }) {
   const quiz = quizAnswerLine(extracted.quiz);
   const quote = [
@@ -111,6 +122,7 @@ function LeadRequest({ lead, extracted }) {
       <Fact label="Concerns">{extracted.pain_points}</Fact>
       <Fact label="Asked for">{asked}</Fact>
       {quiz && <div>{quiz.name}{quiz.answers ? ": " : ""}<span className="text-zinc-900">{quiz.answers}</span></div>}
+      <Fact label="Home">{homeSize(lead.estimate_preview || undefined)}</Fact>
       <Fact label="Wants service">{TIMELINE_LABELS[extracted.timeline]}</Fact>
       <Fact label="Preferred time">{extracted.preferred_date_time && fmtPreferredDateTime(extracted.preferred_date_time)}</Fact>
       <Fact label="How they asked">{lead.quote_path_label}</Fact>

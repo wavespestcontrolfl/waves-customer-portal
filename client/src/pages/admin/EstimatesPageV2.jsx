@@ -1167,15 +1167,15 @@ function estimateHasLawnLine(estimate = {}) {
 const SOURCE_ICON = {
   lead_webhook: {
     Icon: WavesMark,
-    title: "Website lead",
+    title: "Website",
   },
   quote_wizard: {
     Icon: WavesMark,
-    title: "Website quote",
+    title: "Website",
   },
   email_inquiry: {
     Icon: GmailMark,
-    title: "Email inquiry",
+    title: "Email",
   },
   sms_intake: {
     Icon: MessageSquare,
@@ -1183,15 +1183,15 @@ const SOURCE_ICON = {
   },
   booking_assessment: {
     Icon: CalendarCheck,
-    title: "Assessment booking",
+    title: "Booked a visit",
   },
   service_report_cta: {
     Icon: FileText,
-    title: "Service report tap",
+    title: "Service report",
   },
   lead_agent: {
     Icon: Bot,
-    title: "Lead agent draft",
+    title: "AI draft",
   },
   referral: {
     Icon: Users,
@@ -1199,15 +1199,15 @@ const SOURCE_ICON = {
   },
   ai_agent: {
     Icon: Bot,
-    title: "AI agent draft — review before sending",
+    title: "AI draft",
   },
   call_recording: {
     Icon: Phone,
-    title: "Phone call recording draft",
+    title: "Phone call",
   },
   estimator_engine: {
     Icon: Bot,
-    title: "Estimator engine draft — review before sending",
+    title: "AI draft",
   },
 };
 
