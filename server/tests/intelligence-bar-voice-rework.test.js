@@ -126,6 +126,9 @@ describe('words that limit what he asks are never lost', () => {
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
     ["take me off Jane Doe's visit tomorrow", { ...cancel, current_day: '2026-12-22' }],
+    ["take him off Jane Doe's appointment tomorrow", { ...cancel, current_day: '2026-12-22' }],
+    ["cancel Jane Doe's visit, book her for March 22", { ...cancel, current_day: '2027-03-22' }],
+    ["set Jane Doe's pest price to 95 dollars for the one visit", { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95, left_over: 'the one visit' }],
     ["cancel Jane Doe's visit and book her for March 22", { ...cancel, current_day: '2027-03-22' }],
     ["what do I need to do to cancel Jane Doe's visit", cancel],
     ["what do I need to do to move Jane Doe's visit to Thursday", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
@@ -215,9 +218,9 @@ describe('words that limit what he asks are never lost', () => {
     expect(got).toMatchObject({ kind: 'full_bar', reason: 'visit_not_followed' });
   });
 
-  test('"tree and shrub" is the Tree & Shrub she has already', async () => {
+  test.each(['quarterly tree and shrub care', 'quarterly tree and shrubs care'])('%s is the Tree & Shrub she has already', async (service) => {
     const openVisits = async (id) => [{ id: 'tree', customer_id: id, date: '2026-12-29', time: '09:00', service_type: 'Quarterly Tree & Shrub Care Service', technician_id: 'adam' }];
-    expect(await check('schedule Jane Doe for quarterly tree and shrub care Wednesday at 2 PM', { action: 'book_visit', person: 'Jane Doe', service: 'quarterly tree and shrub care', day: '2026-12-23', time: '14:00' }, { find: { ...World.find, openVisits } }))
+    expect(await check(`schedule Jane Doe for ${service} Wednesday at 2 PM`, { action: 'book_visit', person: 'Jane Doe', service, day: '2026-12-23', time: '14:00' }, { find: { ...World.find, openVisits } }))
       .toMatchObject({ kind: 'ask', reason: 'already_booked' });
   });
 

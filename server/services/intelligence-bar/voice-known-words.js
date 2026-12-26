@@ -9,7 +9,7 @@ const set = (text) => new Set(text.split(/\s+/));
 // How he says that one visit goes, and nothing else.
 const TO_CANCEL = set(`a an the this that it its s i m we re us me my you ya your he she they them him her his their so for of on in at to from with up down is are be do will
   has have had got gotta get gets need needs want wants wanna gonna going go ahead can could would let lets just please thanks thank uh um hey oh okay ok alright yeah yes well man waves actually right now here d ll ve
-  customer client one looking control care treatment visit visits appointment appt stop service job slot next upcoming coming booked scheduled schedule calendar book books board list lineup screen
+  customer client one looking control care treatment visit visits appointment appt stop service job slot next upcoming coming booked scheduled calendar books board list lineup screen
   cancel canceled cancelled canceling cancelling called open come comes off out over take taken taking remove drop dropped scratch kill nix axe yank pull pulled cross knock wipe clear scrap ditch dump strike delete cut rid`);
 // The same for the other commands about a visit. A new way to say it goes the slower way; it never makes a wrong card.
 const ANY_COMMAND = `a an the this that it its s i m d ll re we us me my you ya your he she they him them her his their our and so for of on in at to by with up be is has have get gets got gotta
@@ -25,6 +25,7 @@ const TO_CHANGE = {
 };
 // "Cancel her visit and book her for March 22" is two things; "go ahead and cancel" is one.
 const ONE_THING = /\b(?:go(?:ing)? (?:ahead|on)|call|please|okay|ok|hey|yeah) and\b|^and\b|\b(?:you|ya|y) know what\b|\b(?:see|check) if (?:you|we|i) (?:can|could)\b/gi;
+const THE_CALENDAR = /\b(?:the|my|your|our|his|her|their|today|tomorrow)(?:[’']?s)? (?:schedule|book)\b/gi; // "schedule her", "book her" is a second request
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else
 // "The Venice one on Elm Street": these say which customer, and must be right about the one found. "Palm Drive" is not Palm Avenue.
 const WHERE = set('in at on over the one');
@@ -44,7 +45,7 @@ function unknownWords(action, { words, fields, customer = {}, now, smallTalk = '
   const rest = Words.timesIn(day.rest).times.reduceRight((left, { index, end }) => `${left.slice(0, index)} ${left.slice(end)}`, day.rest);
   const his = new Set([fields.person, fields.service, fields.technician, customer.name].flatMap(plain));
   const known = TO_CHANGE[action] || TO_CANCEL;
-  const said = plain(rest).join(' ').replace(ONE_THING, ' ').replace(action === 'cancel_visit' ? '' : plain(smallTalk).join(' '), ' ');
+  const said = plain(rest).join(' ').replace(ONE_THING, ' ').replace(THE_CALENDAR, ' ').replace(action === 'cancel_visit' ? '' : plain(smallTalk).join(' '), ' ');
   return plain(said).filter((word) => !known.has(word) && !saysWhere(word, customer) && !his.has(word) && !his.has(word.replace(/s$/, '')) && !(action === 'visit_price' ? /^\d+$/.test(word) : word === '1'));
 }
 

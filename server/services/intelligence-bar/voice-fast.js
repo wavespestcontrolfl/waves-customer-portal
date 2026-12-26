@@ -385,7 +385,9 @@ const call = (name, input) => ({ kind: 'action', toolUse: { name, input: Object.
 const BOOKS_ONE_MORE = /\b(?:book|another|extra|additional|one more|new (?:visit|appointment)|add (?:a|an|another)|schedule (?:a|an|another))\b/;
 function alreadyBooked(fields, words, visits) {
   if (BOOKS_ONE_MORE.test(norm(words))) return null;
-  const same = visits.find((v) => sameService(v, fields.service));
+  // Any visit of the same kind is worth the question: "tree and shrubs" is her Tree & Shrub Care.
+  const kind = kindOf(fields.service);
+  const same = visits.find((v) => sameService(v, fields.service) || (kind !== 'general' && kindOf(v.service_type) === kind));
   return same ? ask('already_booked', `There is already a visit: ${visitText(same)}. Move that one, or book another?`, ['Move that one', 'Book another']) : null;
 }
 
@@ -398,11 +400,12 @@ const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|yank|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
-const HIMSELF_OFF = /\b(?:take|taking|pull|get|remove|drop|knock|cross|scratch|strike) (?:me|us)\b/; // "take me off her visit": somebody else can still go
+// "Take me off her visit", "take him off Jane Doe's appointment": somebody else can still go.
+const SOMEBODY_OFF = /\b(?:take|taking|pull|get|remove|drop|knock|cross|scratch|strike) (?:(?:me|us)\b|(?:him|her|them) (?:off|from|out of)\b.*\b(?:visit|appointment|appt|stop|job|service)\b)/;
 function cancelsOneVisit(words, { said, pointed, screen }) {
   const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
   const theOpenOne = Boolean(screen?.visitId) && /\bthis(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
-  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || HIMSELF_OFF.test(plain) || A_QUESTION.test(plain)) return false;
+  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || SOMEBODY_OFF.test(plain) || A_QUESTION.test(plain)) return false;
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
@@ -416,6 +419,8 @@ function pricedByPeriod(fields, words) {
   return PRICE_FOR_A_PERIOD.test(said) || /\b(?:monthly|quarterly|weekly|annual|annually|yearly)\b/.test(said.replace(HOW_OFTEN_SHE_HAS_IT, ' ')) || A_PERIOD.test(said.replace(norm(fields.service), ''));
 }
 
+const ONE_ONLY = /\b(?:one|single|1) (?:visit|appointment|appt|stop|service|treatment|time)\b/;
+const priceOfOne = (words, pointed) => Boolean(monthOfVisit(words)) || (!pointed && ONE_ONLY.test(norm(words)));
 const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
 
 const BUILD = {
@@ -449,7 +454,7 @@ const BUILD = {
   },
   async visit_price(fields, { customer, visits, screen, words, now, pointed }) {
     const day = Words.daysIn(Words.fold(words), now);
-    if (monthOfVisit(words)) return bar('price_of_one_visit');
+    if (priceOfOne(words, pointed)) return bar('price_of_one_visit');
     if (day.days.length || day.unsupported) return bar('price_from_a_day');
     if (pricedByPeriod(fields, words)) return bar('price_of_a_period');
     const read = readPrice(fields, words, now);
