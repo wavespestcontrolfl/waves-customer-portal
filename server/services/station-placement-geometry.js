@@ -7,7 +7,8 @@
 //                    but sat 10 to 25 ft off in every Manatee sample).
 //   routeAround      the line stations stand on: the outside edge of the house plus everything a station may not be
 //                    inside of (pool cage, pool deck, patio), a fixed distance out.
-//   placeTermite     15 ft or closer along that line wherever there is soil (Trelona label: 20 ft at most).
+//   placeTermite     19 ft or closer along that line wherever there is soil (owner 2026-12-24: 20 ft, the Trelona label's
+//                    most; the last foot is for setting it by hand), and closer when the quote counted more stations.
 //   placeRodent      the quoted number against the HOUSE wall, never along the pool cage (owner 2026-12-23): corners,
 //                    where the cage meets the house and beside the driveway first, then the middle of the longest gaps,
 //                    slid up to 10 ft toward cover and away from the front door.
@@ -18,7 +19,9 @@ const HALF_FT = 110;
 // A house or cage past this would have its line cut off at the grid's edge.
 const ROOM_FT = HALF_FT - 10;
 const SIZE = Math.round((HALF_FT * 2) / CELL_FT);
-const TERMITE_SPACING_FT = 15;
+const TERMITE_SPACING_FT = 19;
+// As close as a quoted number may bring them: a number past that is not this home's.
+const TERMITE_CLOSEST_FT = 12;
 const TERMITE_LABEL_FT = 20;
 const TERMITE_OFFSET_FT = 1.5;
 const RODENT_OFFSET_FT = 1;
@@ -298,8 +301,16 @@ function evenSpots(route, stretch, corners, spacing) {
   return Array.from({ length: gaps + 1 }, (_, i) => stretch.from + 1 + (i * (stretch.feet - 2)) / gaps);
 }
 
-/** 15 ft or closer along the soil. Wide paving ends a stretch with a station at its edge; a walk just moves one to the closest soil. */
-function placeTermite(route, house, paved, spacing = TERMITE_SPACING_FT) {
+/** 19 ft or closer along the soil, and never fewer than the quote promised: quotes made before 2026-12-24 counted one per 15 ft. */
+function placeTermite(route, house, paved, quoted = 0) {
+  for (let spacing = TERMITE_SPACING_FT; ; spacing -= 0.5) {
+    const spots = termiteEvery(spacing, route, house, paved);
+    if (spots.length >= quoted || spacing <= TERMITE_CLOSEST_FT) return spots;
+  }
+}
+
+// Wide paving ends a stretch with a station at its edge; a walk just moves one to the closest soil.
+function termiteEvery(spacing, route, house, paved) {
   const corners = outerCorners(route, house);
   const spots = [];
   soilStretches(route, paved).flatMap((stretch) => evenSpots(route, stretch, corners, spacing)).forEach((d) => {

@@ -4,14 +4,12 @@ const PaymentLifecycleEmail = require('./payment-lifecycle-email');
 const { billingChannelAllowed } = require('./billing-delivery-channels');
 const { etDateString } = require('../utils/datetime-et');
 const { withCustomerCommsLock } = require('../utils/customer-comms-lock');
-const { isEnabled } = require('../config/feature-gates');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { loadRetryContext, classifyFailedPaymentRetry, DISPOSITIONS } = require('./retry-collectibility');
 const { isParkedNoRetryMetadata } = require('./autopay-retry-policy');
 
 const ENTRY_POINT = 'billing_retry_email_deferred';
 const DESCRIPTOR_FIELD = 'billing_retry_email_notice';
-const COVERED_REASONS = new Set(['enrolled', 'deduped', 'no_email', 'no_customer']);
 
 function retryDateKey(retryDate) {
   // A descriptor already carries an ET calendar date, not midnight UTC.
@@ -175,18 +173,29 @@ async function reconcilePendingNotices({ paymentId = null, limit = 50, database 
   return { checked: payments.length, queued };
 }
 
-async function automationCoverage(customerId, database = db) {
+// One payment-failed email per customer in 14 days across the retry ladder: a
+// notice this rail already sent, or the retired payment_failed automation. A
+// pay-page failure email (payment.failed:<intent>) does not count.
+async function recentlyNotified(customerId, database = db) {
+  const since = new Date(Date.now() - 14 * 24 * 3600 * 1000);
   try {
-    const row = await database('automation_enrollments')
+    const enrolled = await database('automation_enrollments')
       .where({ customer_id: customerId, template_key: 'payment_failed' })
       .where(function deliveredOrActive() {
         this.where('status', 'active').orWhereNotNull('last_sent_at');
       })
-      .where('enrolled_at', '>', new Date(Date.now() - 14 * 24 * 3600 * 1000))
+      .where('enrolled_at', '>', since)
       .first('id');
-    return row ? true : false;
+    if (enrolled) return true;
+    const emailed = await database('email_messages')
+      .where({ recipient_type: 'customer', recipient_id: String(customerId) })
+      .where('idempotency_key', 'like', 'payment.retry_notice:%')
+      .whereIn('status', ['sent', 'delivered', 'opened', 'clicked'])
+      .where('sent_at', '>', since)
+      .first('id');
+    return !!emailed;
   } catch (err) {
-    logger.warn(`[billing-retry-email] automation coverage unavailable for ${customerId}: ${err.message}`);
+    logger.warn(`[billing-retry-email] recent-notice read failed for ${customerId}: ${err.message}`);
     return undefined;
   }
 }
@@ -230,24 +239,11 @@ async function resolveReplayDeliveryMode(meta, database) {
       ? { mode: 'payment_failed' }
       : { outcome: { sent: false, retryable: true, code: 'BILLING_EMAIL_MODE_PERSIST_FAILED', deliveryOutcome: 'not_sent' } };
   }
-  const covered = await automationCoverage(meta.customer_id, database);
+  const covered = await recentlyNotified(meta.customer_id, database);
   if (covered === undefined) {
-    return { outcome: { sent: false, retryable: true, code: 'AUTOMATION_COVERAGE_UNAVAILABLE', deliveryOutcome: 'not_sent' } };
+    return { outcome: { sent: false, retryable: true, code: 'RECENT_NOTICE_UNAVAILABLE', deliveryOutcome: 'not_sent' } };
   }
-  if (covered) return { outcome: { sent: true, channel: 'email', code: 'AUTOMATION_COVERED', deliveryOutcome: 'accepted' } };
-  if (isEnabled('paymentFailedEnroll')) {
-    const result = await require('./automation-enroll').enrollSequenceFromEvent({
-      templateKey: 'payment_failed', customerId: meta.customer_id, dedupe: 14,
-      recipient: 'billing', checkSuppression: true, retryFailedUnsent: false,
-      source: 'billing_retry_email_deferred',
-    });
-    if (COVERED_REASONS.has(result?.reason)) {
-      return { outcome: { sent: true, channel: 'email', code: 'AUTOMATION_ENROLLED', deliveryOutcome: 'accepted' } };
-    }
-    if (result?.reason === 'error') {
-      return { outcome: { sent: false, retryable: true, code: 'AUTOMATION_ENROLL_FAILED', deliveryOutcome: 'not_sent' } };
-    }
-  }
+  if (covered) return { outcome: { sent: true, channel: 'email', code: 'ALREADY_NOTIFIED', deliveryOutcome: 'accepted' } };
   const saved = meta.scheduled_sms_log_id
     && await updateQueueMetadata(database, meta.scheduled_sms_log_id, { billing_retry_email_mode: 'branded' }) === 1;
   return saved
@@ -337,25 +333,15 @@ async function sendPaymentFailedNotice({ customerId, paymentId, legacy = false }
   });
 }
 
-async function dispatchLegacyFailureEmail({ customerId, paymentId, attemptPaymentId, retryDate, parkedNoRetry, source }) {
+async function dispatchLegacyFailureEmail({ customerId, paymentId, attemptPaymentId, retryDate, parkedNoRetry }) {
   if (parkedNoRetry) {
     await sendPaymentFailedNotice({ customerId, paymentId: attemptPaymentId || paymentId, legacy: true })
       .catch((e) => logger.warn(`[billing-cron] Parked payment-failed email failed for payment ${paymentId}: ${e.message}`));
     return;
   }
-  let emailed = false;
-  if (isEnabled('paymentFailedEnroll')) {
-    const { enrollSequenceFromEvent } = require('./automation-enroll');
-    const enrollResult = await enrollSequenceFromEvent({
-      templateKey: 'payment_failed', customerId, dedupe: 14,
-      recipient: 'billing', checkSuppression: true, retryFailedUnsent: false, source,
-    });
-    emailed = COVERED_REASONS.has(enrollResult.reason);
-  }
-  if (!emailed) {
-    await sendPaymentRetryNotice({ customerId, paymentId, retryDate, legacy: true })
-      .catch((e) => logger.warn(`[billing-cron] Retry notice email failed for payment ${paymentId}: ${e.message}`));
-  }
+  if (await recentlyNotified(customerId)) return;
+  await sendPaymentRetryNotice({ customerId, paymentId, retryDate, legacy: true })
+    .catch((e) => logger.warn(`[billing-cron] Retry notice email failed for payment ${paymentId}: ${e.message}`));
 }
 
 module.exports = {

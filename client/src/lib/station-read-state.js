@@ -87,6 +87,7 @@ export const READ_VIEW = {
     hold: '',
   },
   hand: {
+    asksNote: false,
     known: true, warn: false, opensCard: true, handButton: false, undoButton: true, retryHint: false,
     summary: ({ count, flagged }) => `${plural(count, 'station')}, checked by hand${flagged ? `, ${flaggedText(flagged)}` : ', all OK'}`,
     hold: '',

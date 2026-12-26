@@ -66,10 +66,8 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 
 .admin-shell-v2 :is(.ui-command-title h1, .ui-record-title) { color: var(--waves-navy); }
-@media (min-width: 768px) {
-  .admin-shell-v2 .md\:bg-surface-page { background-color: var(--surface-page); }
-}
-.admin-shell-v2 .ui-card.rounded-md:not(.tech-field *) { border-radius: 14px; border-color: var(--border-default); }
+.admin-shell-v2 .ui-card.rounded-md:not(.tech-field *),
+html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-card.rounded-md:not(.tech-field *) { border-radius: 14px; border-color: var(--border-default); }
 .admin-shell-v2 .admin-waves-panel {
   background: var(--surface-primary);
   border: 1px solid var(--border-default);
@@ -124,7 +122,6 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 /* The last list while its fresh rows load: actions dim, words stay readable. */
 .admin-shell-v2 [data-held] :is(a.ui-control, summary) { opacity: 0.5; }
-.admin-shell-v2 [data-held] .lead-queue-record button.ui-control[aria-expanded] { opacity: 1; }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }
 .admin-shell-v2 .admin-mobile-topbar-action:hover { background-color: var(--surface-hover); }
 
@@ -432,7 +429,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     border-bottom-color: var(--waves-ocean);
     color: var(--waves-ocean);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon,
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(.ui-command-icon, .money-title-icon),
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-command-icon.bg-zinc-900.text-white {
     background-color: var(--waves-ice);
     border: 1px solid var(--waves-ice-border);
@@ -526,49 +523,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   }
   /* Main section rows are words only; size sets them above the second row (owner 2026-12-20). */
   .admin-shell-v2 .waves-section-row .ui-workspace-nav-action { font-size: 16px; }
-  .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record {
-    padding: 9px clamp(9px, 3vw, 14px) 12px;
-    border-color: var(--border-default);
-  }
-  .admin-shell-v2 .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
-  .admin-shell-v2 .phone-lead-line, .admin-shell-v2 .phone-lead-info {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .admin-shell-v2 .phone-lead-line > button[aria-expanded] {
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    padding: 0;
-    min-width: 44px;
-    height: auto;
-    justify-content: flex-start;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    color: var(--waves-ocean);
-  }
-  .admin-shell-v2 .phone-lead-line > button.ui-btn-primary { flex: none; padding-inline: 10px; }
-  .admin-shell-v2 .phone-lead-line select.ui-control {
-    field-sizing: content;
-    min-width: 76px;
-    min-height: 44px;
-    border-radius: 10px;
-    padding-inline: 10px 26px;
-    font-size: 16px;
-    font-weight: 500;
-    text-transform: capitalize;
-  }
-  .admin-shell-v2 .phone-lead-line select.phone-lead-open {
-    background-color: var(--waves-ice);
-    border-color: var(--waves-ice-border);
-    color: var(--waves-navy);
-  }
-  .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
-  .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
-  .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
 }
 
 /* Dialog and Sheet portal to body. Only inherit the office theme with a mounted staff shell. */
@@ -618,6 +572,18 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   border-color: var(--border-strong);
   color: var(--text-primary);
   border-radius: 10px;
+}
+/* The light-blue dropdown: a list's stage, a Dashboard's time (owner 2026-12-25). <Select className="waves-ice-select"> */
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) select.ui-control.waves-ice-select:not(:disabled, .tech-field, .tech-field *) {
+  background-color: var(--waves-ice);
+  border-color: var(--waves-ice-border);
+  color: var(--waves-navy);
+  font-weight: 500;
+}
+@media not print {
+  html.admin-app[data-admin-theme="dark"] :is(.admin-shell-v2, .ui-dialog) select.ui-control.waves-ice-select:not(.tech-field, .tech-field *) {
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2010%206'%3E%3Cpath%20d='M1%201l4%204%204-4'%20stroke='%23e2ecf8'%20stroke-width='1'%20fill='none'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
 }
 :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(input, select, textarea).ui-control[aria-invalid="true"]:not(.tech-field, .tech-field *) {
   border-color: var(--waves-ring-alert);
@@ -677,6 +643,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 html.admin-app:has(.admin-shell-v2) .waves-fig .ui-card { border-radius: 24px; }
 html.admin-app:has(.admin-shell-v2) .waves-line-stroke { fill: none; stroke: var(--waves-bar); stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 html.admin-app:has(.admin-shell-v2) .waves-line-bad { stroke: var(--waves-ring-alert); }
+html.admin-app:has(.admin-shell-v2) .waves-line-soft { stroke: var(--waves-bar-soft); }
+html.admin-app:has(.admin-shell-v2) .waves-line-open { stroke-dasharray: 1 8; }
+html.admin-app:has(.admin-shell-v2) .waves-line-zero { stroke: var(--border-default); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+html.admin-app:has(.admin-shell-v2) .waves-line i.waves-line-below { background: var(--waves-ring-alert); }
 html.admin-app:has(.admin-shell-v2) .waves-line i { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 999px; background: var(--waves-bar); }
 html.admin-app:has(.admin-shell-v2) .waves-fig-track { display: block; height: 14px; overflow: hidden; border-radius: 999px; background: var(--waves-bar-track); }
 html.admin-app:has(.admin-shell-v2) .waves-fig-track i { display: block; height: 100%; border-radius: 999px; background: var(--waves-bar); transform-origin: left; }
@@ -712,7 +682,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 
 /* Complete Service overlays opened inside Waves Admin V2 (Fast Complete lanes,
    photos, photo marks, and treatment zone). Strictly scoped to .admin-shell-v2
-   so the separate /admin/today technician workspace keeps its own look. */
+   so other surfaces keep their own look. */
 .admin-shell-v2.tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2 .tech-visit-surface:not(.tech-visit-surface--dark), .admin-shell-v2.tech-tz-modal-root, .admin-shell-v2 .tech-lawn-sheet, .admin-shell-v2 .tech-wrapup {
   --tech-page: var(--surface-page);
   --tech-bg: var(--surface-primary);
@@ -829,7 +799,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     color: var(--tech-cta-disabled-fg);
     opacity: var(--tech-cta-disabled-opacity);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action[aria-pressed="true"], html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--added, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-product-unit[aria-pressed="true"] {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action[aria-pressed="true"], html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--added:not(:where(.tech-product-lines *)), html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-product-unit[aria-pressed="true"] {
     background-color: var(--tech-selected-bg);
     border-color: var(--tech-selected-border);
     color: var(--tech-selected-fg);

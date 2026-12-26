@@ -931,7 +931,7 @@ function seriesOperationKey(serviceId, newDate, newWindow, options = {}) {
   // …and the office's "customer asked for this time" box, which the anchor's UPDATE records (time-promise moveIntentFor):
   // the same slot with the box flipped is a different request (local audit 2026-11-22). Only a ticked box adds to the key,
   // so an unticked request keeps the key it had before this field existed (a retry across the deploy still replays).
-  const askedKey = options.customerAskedTime === true ? ':asked=1' : '';
+  const askedKey = `${options.customerAskedTime === true ? ':asked=1' : ''}${options.releaseStaffLock === true ? ':unlock' : ''}`;
   const requestKey = `${serviceId}:${dateOnly(newDate)}:${hm(win.start)}:${hm(win.end)}${options.clearAnchorWindow === true ? ':clear' : ''}${confirmationKey}${techKey}${askedKey}`;
   const technician = techRequested ? { id: options.technicianId ? String(options.technicianId) : null } : null;
   if (typeof options.operationKey === 'string' && options.operationKey) {

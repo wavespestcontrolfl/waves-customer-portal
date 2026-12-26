@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
-import AutoDispatchLockBox, { autoDispatchLockSeed, isCoveredByAskedTime } from './AutoDispatchLockBox';
+import AutoDispatchLockSwitch, { lockSaveFields, lockSeed } from './AutoDispatchLockSwitch';
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from './ScheduleAppointmentNoteField';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -168,7 +168,7 @@ function MobileServiceEditModal({
   const [showStaffPicker, setShowStaffPicker] = useState(false);
   // Auto-dispatch lock: recurring occurrences only. Sent with the save as the
   // box's value and the value it opened with; the server acts only on a flip.
-  const autoDispatchLockedSeed = autoDispatchLockSeed(service);
+  const autoDispatchLockedSeed = lockSeed(service);
   const [autoDispatchLocked, setAutoDispatchLocked] = useState(autoDispatchLockedSeed);
   // "Apply price change to": the choice Edit appointment offers, under the
   // same conditions — a BASE-series row (boosters share recurring_parent_id
@@ -249,8 +249,7 @@ function MobileServiceEditModal({
             : undefined,
           windowStart: service.windowStart,
           windowEnd: service.windowEnd,
-          autoDispatchLocked,
-          autoDispatchLockedWas: autoDispatchLockedSeed,
+          ...lockSaveFields(service, autoDispatchLocked, { hasWindowStart: Boolean(service.windowStart) }),
           serviceType: nextServiceType,
           estimatedDuration: Number(duration) || 30,
           technicianId: technicianId || null,
@@ -566,16 +565,7 @@ function MobileServiceEditModal({
           </span>
         </div>
 
-        <AutoDispatchLockBox
-          service={service}
-          checked={autoDispatchLocked}
-          onChange={setAutoDispatchLocked}
-          disabled={saving}
-          boxSize={22}
-          helperColor="var(--text-secondary, #475569)"
-          coveredByAskedTime={isCoveredByAskedTime(service, { hasWindowStart: Boolean(service.windowStart) })}
-          rowProps={{ className: 'visit-sheet-panel mb-3 text-inherit', style: { padding: '14px 16px' } }}
-        />
+        <AutoDispatchLockSwitch service={service} checked={autoDispatchLocked} onChange={setAutoDispatchLocked} disabled={saving} />
 
         {/* Notes */}
         <div

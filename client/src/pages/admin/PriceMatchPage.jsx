@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandName } from "../../components/admin/BrandLogo";
-import PriceMatchSearch from "../../components/admin/PriceMatchSearch";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
 import {
   UiSurface,
@@ -282,7 +281,6 @@ export default function PriceMatchPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <PriceMatchSearch />
       <PriceMatchWeek />
       <ActionSlider
         label="Scan actions"

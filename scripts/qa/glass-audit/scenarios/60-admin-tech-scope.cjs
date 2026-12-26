@@ -181,9 +181,9 @@ module.exports = [
     notes: 'Customer 360 workspace opened for the fictional customer-example-a fixture; sub-panels answer empty. Expect glass=OFF.',
   },
   {
-    id: 'tech-home', family: 'theme-scope', surface: 'tech', role: 'technician', route: '/tech',
-    url: '/tech', ready: 'Today', localStorage: seed(TECH_USER), handle: techHandle, settle: 1500,
-    notes: "Tech portal home (Today's route) with an empty schedule under a technician-role session. Expect glass=OFF, dark inline palette.",
+    id: 'tech-home', family: 'theme-scope', surface: 'tech', role: 'technician', route: '/admin/dispatch?tab=schedule',
+    url: '/admin/dispatch?tab=schedule', ready: ADMIN_SHELL, localStorage: seed(TECH_USER), handle: techHandle, settle: 1500,
+    notes: 'Schedule with no visits under a technician-role session. Expect glass=OFF.',
   },
   {
     id: 'tech-protocols', family: 'theme-scope', surface: 'tech', role: 'technician', route: '/tech/protocols',

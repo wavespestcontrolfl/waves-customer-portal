@@ -84,15 +84,15 @@ function collectCampaignAlerts(campaigns = []) {
 function StatusCard({ data }) {
   const meta = STATUS_META[data.status] || STATUS_META.watch_only;
   const watch = data.watchOnlySummary || { totalChecks: 0, wouldChangeCount: 0 };
-  const changesLabel = data.gates?.effectiveMode === "live" ? "Enabled (live budget and pause)" : "Off (read-only watch)";
+  const changesLabel = data.gates?.effectiveMode === "live" ? "On" : "Off";
   const lastTone = data.health?.isStale ? "alert" : data.window?.at ? "ok" : "default";
-  const watchLabel = watch.coverageLabel || `Recent watch-only (${watch.windowDays || 14}d)`;
-  const watchValue = `${watch.totalChecks} checks · ${watch.wouldChangeCount} ${watch.wouldChangeLabel || "stop/change recs"}`;
+  const watchLabel = `Last ${watch.windowDays || 14} days`;
+  const watchValue = `${watch.totalChecks} checks, ${watch.wouldChangeCount} changes suggested`;
   return (
     <Card className="p-4 flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-ui-body font-medium text-ink-primary">Route Fill status</h2>
-        <Badge tone={meta.tone}>{meta.label}</Badge>
+        {data.status !== "never_ran" && <Badge tone={meta.tone}>{meta.label}</Badge>}
       </div>
       <div>
         <CheckRow label="Google changes" value={changesLabel} />
@@ -129,7 +129,6 @@ function SpendWatchCard({ portfolio }) {
       </div>
       {platforms.length > 0 && <div className="text-ui-body text-ink-secondary u-nums">{platforms.map((item) => <Fragment key={item.key}><SourceLabel kind={item.key}>{item.label} {fmtDollars(item.amount)}</SourceLabel> · </Fragment>)}Warns at {fmtDollars(p.warnDollars ?? 3600)} (80%)</div>}
       {p.error && <div className="text-ui-body text-alert-fg">{p.error}</div>}
-      <div className="text-ui-body text-ink-secondary">{p.scopeNote}</div>
     </Card>
   );
 }

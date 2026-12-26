@@ -1429,12 +1429,13 @@ describe('engine replay guards', () => {
     // visit-completion-invoice.js mintPacketInvoice: one invoice under billed[0].member.id, members linked via visit_completion_packet_items.invoice_id
     expect(revenue).toMatch(/OR EXISTS \(SELECT 1 FROM visit_completion_packet_items pm2 WHERE pm2\.invoice_id = i\.id AND pm2\.scheduled_service_id = s\.id\)/);
     expect(revenue).toMatch(/LEFT JOIN LATERAL \(/);
-    expect(revenue).toMatch(/COALESCE\(s\.estimated_price, s\.primary_line_price, 0\) \/ sum\(COALESCE\(m\.estimated_price, m\.primary_line_price\)\)/);
+    expect(revenue).toMatch(/own\.invoice_id = i\.id\),\s+s\.estimated_price, s\.primary_line_price, 0\) \/ sum\(\$\{MEMBER_WEIGHT_SQL\}\)/);
     expect(revenue).toMatch(/HAVING count\(\*\) > 1/);
     // a combined first-application invoice (estimate-converter stamps the anchor AND each covered sibling with its id) splits the same way; a member with no price makes the whole invoice unattributable
     expect(revenue).toMatch(/OR s\.first_application_invoice_id = i\.id/);
     expect(revenue).toMatch(/SELECT b\.id FROM scheduled_services b WHERE b\.first_application_invoice_id = i\.id/);
-    expect(revenue).toMatch(/WHEN count\(\*\) FILTER \(WHERE COALESCE\(m\.estimated_price, m\.primary_line_price\) > 0\) < count\(\*\) THEN 0/);
+    expect(revenue).toMatch(/WHEN count\(\*\) FILTER \(WHERE \$\{MEMBER_WEIGHT_SQL\} > 0\) < count\(\*\) THEN 0/);
+    expect(src).toContain("const MEMBER_WEIGHT_SQL = 'COALESCE(lm.amount, m.estimated_price, m.primary_line_price)';");
     // the deposit paid at acceptance is consideration: total is the remaining balance, the credit survives as the negative deposit_credit line
     expect(P.depositCreditSql('i')).toMatch(/WHERE dc ->> 'category' = 'deposit_credit'/);
     expect(P.depositCreditSql('i')).toMatch(/SELECT -sum\(NULLIF\(regexp_replace\(dc ->> 'amount'/);

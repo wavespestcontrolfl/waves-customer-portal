@@ -117,6 +117,19 @@ describe("App's existing admin aliases", () => {
     expect(Object.fromEntries(actual.searchParams)).toEqual(expected);
   });
 
+  it("opens an old field link to a staff document on the same document in Staff, for a technician too", () => {
+    const declaration = adminRoutes.match(/<Route path="today\/documents" element=\{(.+?)\} \/>\n/);
+    const props = Object.fromEntries(parseExpression(declaration[1], { plugins: ["jsx"] }).openingElement.attributes.map((a) => [a.name.name, a.value.value]));
+    expect(isPathAdminOnly("/admin/today/documents")).toBe(false);
+    render(<MemoryRouter initialEntries={["/admin/today/documents?document=doc-1&version=ver-1"]}>
+      <Routes>
+        <Route path="/admin/today/documents" element={<AdminTabRedirect {...props} />} />
+        <Route path="*" element={<Probe />} />
+      </Routes>
+    </MemoryRouter>);
+    expect(screen.getByTestId("location").textContent).toBe("/admin/timetracking?document=doc-1&version=ver-1&tab=documents");
+  });
+
   it.each(retiredNavigateCases)("redirects retired %s bookmark cleanly with replace", (source, target) => {
     const declaration = adminRoutes.match(new RegExp(`<Route path="${source}" element=\\{([^\\n]+?)\\} />`));
     expect(declaration).not.toBeNull();
@@ -126,6 +139,23 @@ describe("App's existing admin aliases", () => {
     expect(props.to).toBe(target);
     expect(props.replace).toBe(true);
     expect(isPathAdminOnly(`/admin/${source}`)).toBe(true);
+  });
+
+  it("opens an old truck check link as the pop-up on the Truck tab, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />');
+    expect(isPathAdminOnly("/admin/today/truck-check")).toBe(false);
+  });
+
+  it("opens an old Lawn Diagnostic link as the pop-up on the Lawn SOPs, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />');
+    expect(isPathAdminOnly("/admin/today/lawn-diagnostic")).toBe(false);
+  });
+
+  it("opens an old ID guide link on SOPs, for a technician too", () => {
+    expect(adminRoutes).toContain('<Route path="today/protocols" element={<Navigate to="/admin/dispatch?tab=protocols" replace />} />');
+    expect(isPathAdminOnly("/admin/today/protocols")).toBe(false);
+    expect(adminRoutes).toContain('<Route path="today/reference" element={<AdminTabRedirect to="/admin/dispatch" tab="protocols" />} />');
+    expect(isPathAdminOnly("/admin/today/reference")).toBe(false);
   });
 });
 

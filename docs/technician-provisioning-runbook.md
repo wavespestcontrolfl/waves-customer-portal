@@ -42,13 +42,17 @@ brand-new row and returns 409 once the placeholder owns the email, and
    take work.
 5. Team tab → **Capabilities**: a hire starts with all six dispatch
    categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
-   bait, rodent exclusion, termite/WDO) at *Needs review*, except that a job
+   bait, rodent exclusion, termite) at *Needs review*, except that a job
    title with "Pest" and no lawn or tree word starts lawn and exclusion at
    *Off*. At *Needs review* auto-dispatch may still place them there
    but scores those stops lower. Mark a category *Qualified* once you have
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
    moved). The editor records who verified each category and when.
+   **WDO inspection** and **Arborjet injection** are two clearances below them,
+   *Cleared* for every hire (owner 2026-12-26). Set one to *Off* for a person who should
+   not do that work: booking and auto-dispatch then give it to someone else, and the
+   office sees a warning when it assigns one by hand.
 
 ### Hired button (Google sign-in)
 
@@ -120,7 +124,7 @@ completed through an emailed reset link.
    or by voice — not SMS/email that persists next to the address).
 2. First login forces them to set their own password before anything else
    works (the middleware 403s every API call until they do). Both entry
-   points lead to the same flow: `/admin/today` (and `/tech`, which now
+   points lead to the same flow: `/admin` (and `/tech`, which now
    redirects there) bounces unauthenticated visitors to the shared
    `/admin/login`, and logging in there with the temporary
    password discards the session and routes to the reset screen, which
@@ -128,12 +132,12 @@ completed through an emailed reset link.
    password from that link and log in again. This is the deliberate
    forced-reset flow — do not hand-edit it.
 3. Install the **Waves Admin** iPhone app on their company/work iPhone
-   (see **Phone app setup** below) and have them sign in to `/admin/today`.
+   (see **Phone app setup** below) and have them sign in. It opens on Schedule.
    Push notifications and location are enabled during first launch.
 
 ### Phone app setup (Day-1 onboarding)
 
-Phone installation is a Day-1 onboarding step handled here — `/admin/today`
+Phone installation is a Day-1 onboarding step handled here — Waves Admin
 does not show an in-app Safari "Add to Home Screen" banner (owner
 2026-12-19), so new hires are not steered into a browser shortcut instead
 of the native app.
@@ -145,9 +149,9 @@ of the native app.
    - Install **Waves Admin** onto the iPhone (Xcode or TestFlight), open it,
      and allow **Location** and **Notifications** on first launch.
    - Sign in with their company Google account (or email + password + two-step
-     code); technicians land directly on `/admin/today`.
+     code); technicians land directly on Schedule.
 2. **Temporary Safari fallback (only before the native app is installed):**
-   - Open `https://portal.wavespestcontrol.com/admin/today` in iOS Safari.
+   - Open `https://portal.wavespestcontrol.com/admin` in iOS Safari.
    - Tap the **Share** button (square with up arrow), choose **Add to Home
      Screen**, and open the saved icon to sign in once.
    - Switch to the native **Waves Admin** iPhone app before solo routes so
@@ -156,14 +160,14 @@ of the native app.
 ### Truck & tool-kit assignment (Day-1 onboarding)
 
 Assign the hire's truck and equipment kit before their first shift so
-**Tools → Truck check** loads their vehicle instead of showing an unassigned
-empty state:
+**Schedule → Truck → Check** loads their vehicle instead of saying that no
+truck is assigned to them:
 
 1. Open **Equipment → Assets** in Waves Admin and assign the technician to
    their vehicle.
 2. Add or verify every tool, sprayer, spreader, and safety item riding on that
    truck under **Equipment → Assets** so it appears on the technician's
-   pre-shift/weekly **Truck check**.
+   pre-shift/weekly truck check.
 
 ### Lawn assessment photo framing (Day-1 training)
 
@@ -208,7 +212,7 @@ to it is lost.
    it assigned but inert — an inactive holder never rings). Reassign it to
    the next hire from the same picker.
 
-6. **From the field app (`/admin/today`)**: once the line is assigned, the visit brief's
+6. **From Schedule**: once the line is assigned, the stop's
    *Call* rings the tech's own phone first (press 1) and then the customer
    with the line as caller ID; *Text* opens a compose that sends from the
    line. Both reach only the customer of a visit on the tech's route, and
@@ -251,8 +255,8 @@ Gate off: the card is hidden and nothing is logged.
 
 ## What the account can do
 
-A technician logs in to the admin app and lands on `/admin/today`; `/tech`
-is retired and redirects there. What the role may reach is an allow-list in
+A technician logs in to the admin app and lands on Schedule; `/tech`
+is retired and redirects into the admin app. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the

@@ -33,7 +33,7 @@ const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.te
 const lineStyle = { fontSize: 14, color: C.muted, margin: '3px 0 0' };
 const btnStyle = { minHeight: 48, padding: '8px 16px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 };
 // The yellow main button on technician cards.
-export const GOLD_FILL = { border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
+const GOLD_FILL = { border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
 const primaryBtn = { ...btnStyle, ...GOLD_FILL };
 const quietBtn = { ...btnStyle, border: 'none', background: 'transparent', color: C.text };
 
@@ -292,7 +292,7 @@ function useNoteEditing({ request, services, route, stopKey, memberId, note: { l
   };
 }
 
-export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved, serviceId = null }) {
+export default function HomeNoteSection({ request, path, stopKey, services, byService, onSaved, onDraft, serviceId = null }) {
   const { picked, wrongCustomer } = briefView(services, byService);
   const fed = Boolean(services);
   const draft = usePinnedDraft(services, stopKey, wrongCustomer);
@@ -306,6 +306,8 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
   const moved = movedToOtherCustomer(pin, picked?.customerId);
   useEffect(() => { if (moved) drop(); }, [moved, drop]);
   useEffect(() => drop, [fed, path, serviceId, drop]);
+  const drafting = Boolean(draft.text);
+  useEffect(() => { onDraft?.(drafting); return () => onDraft?.(false); }, [drafting, onDraft]);
 
   const onPhotos = useCallback((photos) => { setLoad((prev) => ({ ...prev, photos })); onSaved?.(); }, [setLoad, onSaved]);
   const photos = useHomePhotos({ request, route: saveRouteFor(services, { route, memberId, customerId }), customerId, homeKey, onPhotos });

@@ -44,11 +44,11 @@ describe('MobileDayStrip', () => {
     expect(new Set(days).size).toBe(181);
   });
 
-  it('shows the month and year of the selected date', () => {
-    render(<MobileDayStrip date="2026-12-30" onSelect={() => {}} />);
-    expect(screen.getByText('December 2026')).toBeInTheDocument();
-    // The window crosses the year boundary and labels January's first day.
-    expect(screen.getByText('Jan')).toBeInTheDocument();
+  it('names a month only beside its first day, never above the days', () => {
+    const { container } = render(<MobileDayStrip date="2026-12-30" onSelect={() => {}} />);
+    expect([...container.firstChild.children]).toEqual([screen.getByRole('listbox')]);
+    expect(screen.queryByText(/’26/)).toBeNull();
+    expect(screen.getByText('Jan').closest('[data-iso]')).toHaveAttribute('data-iso', '2027-01-01');
   });
 
   it('tapping a day reports it and scrolling alone does not', () => {
@@ -67,7 +67,6 @@ describe('MobileDayStrip', () => {
     const days = options();
     expect(isoOf(days[0])).toBe('2027-04-16');
     expect(isoOf(days[days.length - 1])).toBe('2027-10-13');
-    expect(screen.getByText('June 2027')).toBeInTheDocument();
   });
 
   it('keeps only the selected day in the tab order and walks the strip with arrow keys', () => {

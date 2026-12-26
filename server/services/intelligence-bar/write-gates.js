@@ -110,6 +110,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'move_stops_to_day',
   'swap_tech_assignments',
   'adjust_stock',
+  // save_shelf_counts (owner 2026-12-23): several adjust_stock corrections on one card, saved together or not at all.
+  'save_shelf_counts',
   'create_restock_request',
   'update_restock_request',
   'cancel_plan',
@@ -218,7 +220,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'approve_agent_review_draft',
   'revise_agent_review_draft',
   'ignore_agent_review_draft',
-  // resolve_dispatch_alert (IB gap #4) and unblock_sender (IB gap #6): the Dispatch board's single-card Resolve and the
+  // resolve_dispatch_alert (IB gap #4) and unblock_sender (IB gap #6): Done on Schedule > Follow-ups and the
   // Email page's Unblock, run in process behind a card; each sends nothing.
   'resolve_dispatch_alert',
   'unblock_sender',

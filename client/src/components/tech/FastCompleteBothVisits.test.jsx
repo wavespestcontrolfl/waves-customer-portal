@@ -11,6 +11,7 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 
@@ -59,7 +60,7 @@ const answer = (value) => {
   if (next instanceof Error) throw next;
   return next;
 };
-function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ } = {}) {
+function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
@@ -72,7 +73,7 @@ function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ suc
     ['/blog-posts', () => ({ available: false, posts: [] })],
     ['/photos', () => ({ photos: [] })],
     ['/treatment-zone', () => ({ enabled: true, treatmentZone: null })],
-    ['svc-bait/property-map', () => REGISTRY],
+    ['svc-bait/property-map', () => registry],
     ['/admin/schedule/generate-report', () => ({ report: REPORT })],
     ['svc-pest/voice-facts', () => ({ available: true, status: 'read', areas: ['Outside'], pests: ['ghost ants'], spray: 'perimeter' })],
     ['svc-bait/typed-facts', () => stations],
@@ -98,6 +99,7 @@ const press = async (name) => {
 async function toReport(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 5000 });
+  sprayBothTanks();
 }
 async function generate() {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
@@ -142,6 +144,30 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body.termiteStations).toHaveLength(3);
     expect(bait.body.idempotencyKey).not.toBe(pest.body.idempotencyKey);
   });
+
+  test('stations AI planned are installed with the bait station visit: the pest report never says they were checked', async () => {
+    const shapes = [0.3, 0.6].map((cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { lat: 27.4, lng: -82.5, zoom: 20, width: 640, height: 340, photo: 'p' } }));
+    const request = makeRequest({
+      registry: { ...REGISTRY, stations: [], nextStationNumberByProgram: { rodent: 1 }, stationPlan: { program: 'rodent', shapes }, stationPhoto: { photo: 'p', url: 'county.jpg' } },
+      stations: { available: true, status: 'read', type: 'rodent_bait_station', heard: {}, unclearFields: [], values: {} },
+    });
+    await toReport(request);
+    const plan = '2 planned. Finishing the visit records them as installed.';
+    expect(await screen.findByText(plan)).toBeTruthy();
+    // Left open, that visit installs nothing, so its plan is not shown.
+    fireEvent.click(button('Leave open'));
+    expect(screen.queryByText(plan)).toBeNull();
+    fireEvent.click(button('Add back'));
+    expect(await screen.findByText(plan)).toBeTruthy();
+    await generate();
+    expect(request.body('/generate-report').observations).toEqual([]);
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    const [pest, bait] = request.completes();
+    expect(pest.body).not.toHaveProperty('termiteStations');
+    expect(bait.body.termiteStations.map((entry) => [entry.id, entry.shape.cx])).toEqual([[undefined, 0.3], [undefined, 0.6]]);
+    expect(bait.body.structuredFindings.values).toMatchObject({ bait_consumption: 'None', stations_checked: '2' });
+  }, 20000);
 
   test('the sheet closes by itself only once the bait station visit is finished too', async () => {
     let finishBait;
@@ -266,9 +292,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, alsoFinish: { ...SERVICE.alsoFinish, ...BILLED } };
     const request = makeRequest({ pestContext: { ...wrapUp, service: { ...PEST, serviceKey: 'pest_re_service', isCallback: true } } });
     await toReport(request, { service });
+    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await generate();
     setBaitAmount();
-    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.includePayLink)).toEqual([false, true]);
@@ -301,9 +327,9 @@ describe('pest and bait stations on one sheet', () => {
     const service = { ...SERVICE, ...(pestCharges ? charges : {}), alsoFinish: { ...SERVICE.alsoFinish, ...charges } };
     const request = makeRequest({ pestContext: { wrapUp: true } });
     await toReport(request, { service });
+    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await generate();
     setBaitAmount();
-    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.body.skipCardCharge)).toEqual(expected);
@@ -326,7 +352,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     await screen.findByRole('region', { name: 'Bait used' }, { timeout: 5000 });
     setBaitAmount();
-    await press('Write again');
+    await press('Rewrite');
     await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/generate-report'))).toHaveLength(2), { timeout: 5000 });
     await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
     await waitFor(() => expect(button('Send and finish both').disabled).toBe(false), { timeout: 5000 });
@@ -368,7 +394,6 @@ describe('pest and bait stations on one sheet', () => {
     setBaitAmount();
     await press('Back');
     fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Didn’t use' }));
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });
 });

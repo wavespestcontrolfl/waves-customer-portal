@@ -1,9 +1,6 @@
-// @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import VisitNotes, { visitNoteRows } from './VisitNotes';
+import { describe, expect, it } from 'vitest';
+import { visitNoteRows } from './VisitNotes';
 
-afterEach(cleanup);
 const rowsOf = (...propertyAlerts) => visitNoteRows({ propertyAlerts }).map((r) => [r.label, r.text, r.warn]);
 
 describe('visit notes', () => {
@@ -49,10 +46,5 @@ describe('visit notes', () => {
     const rows = visitNoteRows({ propertyAlerts: [
       { type: 'access', text: '[call 2026-12-20] Unit B: in back | Access: tenant John\n[call Wed Aug 12] Use the left walkway\nKnock first' },
     ] });
-  });
-
-  it('draws nothing for a visit with no notes', () => {
-    render(<VisitNotes rows={visitNoteRows({})} />);
-    expect(screen.queryByTestId('visit-notes')).toBeNull();
   });
 });

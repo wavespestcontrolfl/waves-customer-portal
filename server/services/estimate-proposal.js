@@ -63,6 +63,7 @@ function normalizeFrequency(value) {
 }
 
 const { PROPOSAL_UNITS, roundDecimal, proposalLineAmount } = require('../../shared/proposal-bid.cjs');
+const { isNoChargeStationSetup } = require('./pricing-engine/termite-operator-terms');
 
 // Standalone Fire Ant / Tick Control identity comes only from the line's own service key.
 // A shared catalogServiceKey on an `area_addon` line must not rewrite that add-on.
@@ -70,6 +71,8 @@ const STANDALONE_NEW_SERVICE_IDENTITY = new Map([
   ['area_addon_fire_ant_yard', { service: 'area_addon_fire_ant_yard', catalogServiceKey: 'area_addon_fire_ant_yard' }],
   ['tick_control', { service: 'tick_control', catalogServiceKey: 'tick_control' }],
 ]);
+
+const noChargeMarker = (raw, unitPrice) => (raw.noCharge === true && unitPrice === 0 ? { noCharge: true } : {});
 
 function normalizeLineItem(raw = {}) {
   const mistingIdentity = require('../utils/mosquito-misting-system').mistingProposalIdentity(raw);
@@ -106,6 +109,8 @@ function normalizeLineItem(raw = {}) {
     // A one-time line priced per application (an area add-on) reads "Per application", as on the estimate page. It stays a
     // one-time line for the totals; the marker rides the line so a re-normalization keeps the label.
     ...(perApplicationUnit ? { priceUnit: 'application' } : {}),
+    // Free station setup prints "No charge" in place of $0.00, on the document page and the PDF.
+    ...noChargeMarker(raw, unitPrice),
     frequencyLabel: perApplicationUnit ? FREQUENCY_LABELS.per_application : FREQUENCY_LABELS[frequency],
     taxable: raw.taxable === true,
     amount,
@@ -664,7 +669,9 @@ function candidateRowDraft(row, candidate, hasRows, rowlessName) {
   // and every real combo carries a mandatory pest row, so inferring from
   // the row alone is what makes combos describable at all (codex #3120 r2).
   const hasPerApp = perApplication > 0 && visits > 0;
-  const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true;
+  // One visit a year is the yearly termite plan: one bill a year, never a flat month.
+  const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true
+    || (section === 'termite_bait' && visits === 1);
   if (hasPerApp && provable) {
     const name = candidateRowName(row, hasRows, rowlessName);
     return { draft: { name, visits, perApplication, annual: roundMoney(perApplication * visits) } };
@@ -773,6 +780,12 @@ function filterAcceptedModeProposalLines(lineItems, estimate) {
   return lineItems;
 }
 
+// The free station setup prints last, whether the one-time rows print or a discount leaves one total in their place.
+function pushNoChargeSetup(lineItems, oneTimeRows) {
+  const row = oneTimeRows.find((r) => r && isNoChargeStationSetup(r));
+  if (row) lineItems.push(normalizeLineItem({ service: row.service, description: row.label || 'Station setup', noCharge: true, unitPrice: 0, frequency: 'one_time', taxable: false }));
+}
+
 // Build a single-building fallback proposal from the engine line items /
 // estimate fields so ANY estimate can still produce a PDF even before the
 // operator has authored an explicit multi-building proposal.
@@ -853,7 +866,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     keptOneTimeRows = dropUnselectedOneTimePestRows(normalizedRows, estimate);
     normalizedRows = keptOneTimeRows;
     const charged = normalizedRows.filter((row) => row && row.kind === 'charge' && num(row.amount) > 0);
-    const included = normalizedRows.filter((row) => row && row.kind === 'included');
+    const included = normalizedRows.filter((row) => row && row.kind === 'included' && !isNoChargeStationSetup(row));
     const rowsTotal = Math.round(charged.reduce((sum, row) => sum + num(row.amount), 0) * 100) / 100;
     // Included-only (every row comped, stored total $0) still prints the
     // approved scope — the charged sum ($0) reconciles to the $0 total.
@@ -883,12 +896,11 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData, recurringMode);
     if (fallbackLine) lineItems.push(fallbackLine);
   }
-  if (shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows)) {
-    const oneTime = num(estimate.onetime_total);
-    if (oneTime > 0) {
-      lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));
-    }
+  const oneTime = num(estimate.onetime_total);
+  if (oneTime > 0 && shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows)) {
+    lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));
   }
+  pushNoChargeSetup(lineItems, keptOneTimeRows);
 
   return {
     enabled: false,

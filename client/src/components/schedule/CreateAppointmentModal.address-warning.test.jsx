@@ -3417,14 +3417,14 @@ describe('requireTimeChoice', () => {
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     const time = screen.getByRole('option', { name: 'Choose a time' }).closest('select');
     expect(time.value).toBe('');
-    expect(screen.queryByTestId('asked-time-hint')).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Lock from auto-dispatch' })).toBeNull();
     // The other fields are ready; only the time is missing.
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     expect(submit.disabled).toBe(true);
 
     fireEvent.change(time, { target: { value: '14:00' } });
     expect(screen.queryByRole('option', { name: 'Choose a time' })).toBeNull();
-    expect(screen.getByTestId('asked-time-hint')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Lock from auto-dispatch' })).toBeTruthy();
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));

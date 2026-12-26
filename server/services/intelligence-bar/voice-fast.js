@@ -335,8 +335,20 @@ function readStock(fields, words, now) {
 
 const CODE_TALK = new RegExp(`\\b(?:to get into|the|a|an|is|to|his|her|their|hoa|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
-// Nothing but the name and words about the code itself.
-const onlyTheCode = (text, fields) => !norm(text).replace(norm(fields.person), '').replace(CODE_TALK, '').replace(/\bit\b/g, '').trim();
+// "<name>'s garage code changed": the only wording whose name may be dropped. Anything more after the code ("... back door entry") may be a way in.
+const NAMED_CODE = new RegExp(`^(?:\\w+ ){0,3}codes? ?(?:\\b(?:is|are|was|has|now|new|changed|updated?|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b ?)*$`);
+
+const WAY_IN = /\b(?:entry|entrance)\b/;
+
+// Nothing but words about the code itself: "driveway gate", "Tom Nguyen's garage code changed". "Main entry is the back door" is a way in.
+function onlyTheCode(text, fields) {
+  const plain = norm(text);
+  if (/\bentry is (?:now )?(?:the|a|his|her|their)\b/.test(plain)) return false;
+  const name = `${norm(fields.person)} `;
+  if (!WAY_IN.test(plain)) return !plain.replace(name.trim(), '').replace(CODE_TALK, '').replace(/\bit\b/g, '').trim();
+  const named = plain.startsWith(name) && NAMED_CODE.test(plain.slice(name.length));
+  return !(named ? plain.slice(name.length) : plain).replace(CODE_TALK, '').trim();
+}
 
 function readAccess(fields, words) {
   const folded = Words.fold(words);
@@ -355,8 +367,8 @@ function readAccess(fields, words) {
   const saved = Object.values(input);
   const note = saved.length && onlyTheCode(fields.access_note, fields) ? '' : fields.access_note;
   if (Words.digitRuns(Words.fold(note)).some((run) => saved.includes(run))) return bar('code_in_note');
-  // "Texted over her gate code", "use 9931 on the keypad": talk about the code that is no way in. Today's path tells them apart.
-  if (saved.length && note) return bar('note_beside_a_code');
+  // "Texted over her gate code", "use 9931 on the keypad": talk about the code that is no way in: today's path. "For entry it's the side gate" stays.
+  if (saved.length && note && !WAY_IN.test(norm(note))) return bar('note_beside_a_code');
   if (fields.pets) input.pet_details = fields.pets;
   if (note) input.access_notes = note;
   const notes = `${fields.pets} ${note}`;
@@ -837,4 +849,4 @@ function readBack({ name, input }, preview, card) {
   return `${sentence}${message} Nothing changes until you confirm.`;
 }
 
-module.exports = { run, record, readBack, spokenReply, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };
+module.exports = { run, soundOf, record, readBack, spokenReply, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };

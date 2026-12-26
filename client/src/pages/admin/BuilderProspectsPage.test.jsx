@@ -40,7 +40,7 @@ it("opens on pool builders with the summary sentence, the county note, the table
   route({ "/admin/prospects/builders?kind=pool": () => reply(POOL) });
   renderPage();
   expect(await screen.findByText("41 pool permits in the 7 days to Nov 13, from 17 builders.")).toBeInTheDocument();
-  expect(screen.getByText(/Unincorporated Manatee County only/)).toBeInTheDocument();
+  expect(screen.getByText("Unincorporated Manatee only")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Pool builders" })).toHaveAttribute("aria-pressed", "true");
 
   const table = screen.getByRole("table", { name: "Builders" });
@@ -117,7 +117,7 @@ it("a success answer whose body cannot be read shows Try again, and recovers", a
 it("says no county data is on file when the permit list is empty, and claims no week and no 12 months", async () => {
   route({ "/admin/prospects/builders?kind=pool": () => reply({ kind: "pool", dataThrough: null, week: null, builders: [] }) });
   renderPage();
-  expect(await screen.findByText("No county permit data on file.")).toBeInTheDocument();
+  expect(await screen.findByText("No permits yet")).toBeInTheDocument();
   expect(screen.queryByText(/in the 7 days to|newest 7 days|last 12 months/)).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
 });

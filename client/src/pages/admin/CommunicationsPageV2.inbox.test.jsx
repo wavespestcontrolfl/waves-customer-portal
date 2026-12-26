@@ -447,7 +447,7 @@ it("restores each conversation's own text and attachments when switching custome
   fireEvent.click(screen.getByRole("button", { name: "Text" }));
   const field = screen.getByRole("textbox", { name: "Text message" });
   fireEvent.change(field, { target: { value: "Gate reply" } });
-  fireEvent.click(screen.getByRole("button", { name: "Override" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
   const sender = screen.getByRole("combobox", { name: "Send from" });
   const chosenLine = [...sender.options].find((option) => option.value && option.value !== line).value;
   fireEvent.change(sender, { target: { value: chosenLine } });
@@ -633,7 +633,7 @@ it("keeps a manual profile sender override when newer history arrives", async ()
   const history = [{ channel: "sms", contactPhone: profile.phone, ourEndpointId: line }];
   const view = render(<SmsTab active customer={profile} customerMessages={history} />, { wrapper: MemoryRouter });
   await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Override" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
   const sender = screen.getByRole("combobox", { name: "Send from" });
   const chosenLine = [...sender.options].find((option) => option.value && option.value !== line).value;
   fireEvent.change(sender, { target: { value: chosenLine } });
@@ -693,7 +693,7 @@ it.each([
   const webLine = "+19412542617";
   window.history.replaceState({}, "", `/?phone=%2B19415550100&fromNumber=${encodeURIComponent(webLine)}`);
   setup(); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Override" })); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Change" })); await tick();
   const sender = screen.getByRole("combobox", { name: "Send from" });
   expect(sender).toBeEnabled();
   expect(sender).toHaveValue(webLine);

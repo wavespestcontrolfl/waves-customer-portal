@@ -112,7 +112,9 @@ describe("lead status 'handled'", () => {
     expect(la).toMatch(/\.modify\(\(q\) => \{ if \(onlyIf\) q\.where\(onlyIf\); \}\)\.update\(\{\s*status: 'lost',/);
     const ui = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
     expect(ui).toMatch(/body: \{ status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}/);
-    expect(ui).toMatch(/updateLeadStatus\(lead\.id, e\.target\.value, lead\.status, lead\.updated_at\)/);
+    // the stage dropdown hands over the lead its row showed
+    expect(ui).toMatch(/updateLeadStatus\(lead, stage\)/);
+    expect(ui).toMatch(/const \{ id: leadId, status: seenStatus, updated_at: seenUpdatedAt \} = lead;/);
     // Lost and Won open their popups from the stage dropdown, with what the page showed.
     expect(ui).toMatch(/openLostModal\(leadId, seenStatus, seenUpdatedAt\)/);
     expect(ui).toMatch(/leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}\);\s*setShowModal\("convert"\)/);
@@ -131,9 +133,9 @@ describe("lead status 'handled'", () => {
     expect(handledStatusRefusal('handled', 'handled', 'new')).toMatchObject({ code: 400 });
     expect(handledStatusRefusal('handled', 'handled', 'handled')).toBeNull(); // a no-op re-save
     // the stage picker never offers handled, except on a lead that already is (codex #5477 r11)
-    const picker = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
-    expect(picker).toContain('const PICKED_STATUSES = ["new", "contacted", "estimate_sent", "won", "lost"];');
-    expect(picker).toContain('STATUSES.filter((s) => PICKED_STATUSES.includes(s) || s === lead.status)');
+    const picker = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/quotes/PersonRow.jsx'), 'utf8');
+    expect(picker).toContain('const LEAD_STAGES = [["new", "New"], ["contacted", "Contacted"], ["estimate_sent", "Sent"], ["won", "Won"], ["lost", "Lost"]];');
+    expect(picker).toContain('options: known ? LEAD_STAGES : [...LEAD_STAGES, [value, stageWord(value)]]');
   });
 
   test('Add Appt and the Intelligence Bar never act on a request a booking closed after the view was built (codex #5477 r18)', () => {

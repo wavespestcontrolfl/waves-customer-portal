@@ -29,7 +29,7 @@ import HeldBestTime from './HeldBestTime';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // Same deep link the notification triggers and the Follow-through cards use.
-export const callHref = (callLogId) => `/admin/communications#tab=calls&call=${encodeURIComponent(callLogId)}`;
+const callHref = (callLogId) => `/admin/communications#tab=calls&call=${encodeURIComponent(callLogId)}`;
 
 // The Communications text box with this number filled in (the Portal inbox's deep link).
 export const textHref = (phone) => `/admin/communications?phone=${encodeURIComponent(phone)}&action=sms#tab=sms`;
@@ -45,7 +45,7 @@ export const dismissQuestion = (row) => DISMISS_QUESTION[row.kind] || DISMISS_QU
 
 // The one fact beside the name: the agreed time ("Promised 11:00 AM"), else that no time is
 // set, with the part of the day asked for. Only a confirmed row is ever called a promise.
-export function heldWhen(row) {
+function heldWhen(row) {
   if (row.overdue) return `Overdue, ${row.kind === 'confirmed' ? 'promised' : 'asked for'} ${[dayLabel(row.date_et), row.time_label || row.daypart].filter(Boolean).join(', ')}`;
   if (row.kind === 'confirmed') return `Promised ${row.time_label}`;
   if (row.kind === 'move_day_only') return row.from_date_et ? `Move from ${fromDayLabel(row)}, no time set` : 'Move, no time set';
@@ -63,17 +63,17 @@ const fromDayLabel = (row) => dayLabel(row.from_date_et);
 
 // The existing visit a day-only move would move: the Schedule on its day, opened on that visit
 // (the same ?appointment= deep link the Auto-Dispatch audit uses). No new write.
-export const moveVisitHref = (row) => `/admin/dispatch?tab=schedule&date=${encodeURIComponent(row.from_date_et)}${row.from_visit_id ? `&appointment=${encodeURIComponent(row.from_visit_id)}` : ''}`;
+const moveVisitHref = (row) => `/admin/dispatch?tab=schedule&date=${encodeURIComponent(row.from_date_et)}${row.from_visit_id ? `&appointment=${encodeURIComponent(row.from_visit_id)}` : ''}`;
 
 // The move link's words: "the visit" only when the server named exactly one; with several
 // movable visits on the old day the link opens that day's schedule (Codex #6345 r3).
-export const moveLinkLabel = (row) => {
+const moveLinkLabel = (row) => {
   if (!row.from_date_et) return 'Open the schedule';
   return row.from_visit_id ? `Open the ${fromDayLabel(row)} visit` : `Open ${fromDayLabel(row)} on the schedule`;
 };
 
 // "Call from Wed, 3:38 PM": the words of the link to the recording and transcript.
-export function fromCall(row) {
+function fromCall(row) {
   if (!row.call_at) return 'Call';
   return `Call from ${formatETDate(row.call_at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(row.call_at)}`;
 }

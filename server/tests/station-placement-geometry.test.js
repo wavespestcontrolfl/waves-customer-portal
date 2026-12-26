@@ -18,17 +18,26 @@ const place = (program, areas, extra = {}) => {
 };
 const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-test('termite: every station sits just off the wall and no stretch of open soil is over 15 ft', () => {
+test('termite: every station sits just off the wall and no stretch of open soil is over 19 ft', () => {
   const spots = place('termite');
-  expect(spots.length).toBeGreaterThanOrEqual(14);
+  expect(spots.length).toBeGreaterThanOrEqual(11);
+  expect(spots.length).toBeLessThanOrEqual(13);
   for (const spot of spots) {
     expect(G.pointInPolygon(spot, HOUSE)).toBe(false);
     // Corners are walked round, so a corner station stands a little closer than the 1.5 ft of a straight wall.
     expect(G.distanceToPolygonEdge(spot, HOUSE)).toBeGreaterThan(0.5);
     expect(G.distanceToPolygonEdge(spot, HOUSE)).toBeLessThan(2.1);
   }
-  // On a home with nothing beside it every foot is soil, so neighbours are 15 ft or closer along the wall.
-  spots.forEach((spot, i) => expect(apart(spot, spots[(i + 1) % spots.length])).toBeLessThanOrEqual(15.01));
+  // On a home with nothing beside it every foot is soil, so neighbours are 19 ft or closer along the wall.
+  spots.forEach((spot, i) => expect(apart(spot, spots[(i + 1) % spots.length])).toBeLessThanOrEqual(19.01));
+});
+
+test('termite: a quote that counted more stations gets them, and one that counted too few still leaves no wide gap', () => {
+  const usual = place('termite').length;
+  expect(place('termite', {}, { quoted: 15 })).toHaveLength(15);
+  expect(place('termite', {}, { quoted: 4 })).toHaveLength(usual);
+  // A number that cannot be this home's stops at 12 ft apart.
+  expect(place('termite', {}, { quoted: 80 }).length).toBeLessThan(20);
 });
 
 test('nothing goes inside a pool cage, on the driveway or by the water', () => {

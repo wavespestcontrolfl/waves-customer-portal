@@ -28,182 +28,86 @@ function matchesDateAndTech(visit, { currentDate, techMode, techId }) {
   return true;
 }
 
-export function isAlreadyPairedWithVisit(visit, state) {
+function isAlreadyPairedWithVisit(visit, state) {
   if (!visit?.wholeHourStart) return false;
   if (!matchesDateAndTech(visit, state)) return false;
   return Boolean(state.timeChosen && String(state.currentStart || '').slice(0, 5) === visit.wholeHourStart);
 }
 
-export function isSameDateOnlyMatch(visit, state) {
+function isSameDateOnlyMatch(visit, state) {
   if (!visit || visit.wholeHourStart) return false;
   return matchesDateAndTech(visit, state);
 }
 
-function uniqueActionVisits(visits, skipId = null) {
-  const seen = new Set();
-  const out = [];
+const MAX_ROWS = 2;
+
+// One row per stop: services at the same day, hour and technician share it.
+// The stop the form already matches comes first.
+function stopsOf(visits, state) {
+  const stops = new Map();
   for (const visit of visits) {
-    if (skipId && visit.id === skipId) continue;
-    const key = `${visit.date}|${visit.wholeHourStart || ''}|${visit.technicianId || ''}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(visit);
-    if (out.length >= 2) break;
+    const key = `${visit.date}|${visit.windowStart || ''}|${visit.technicianId || ''}`;
+    if (!stops.has(key)) stops.set(key, { key, visit, services: [] });
+    stops.get(key).services.push(visit.serviceType);
   }
-  return out;
+  const matched = (stop) => (stopStatus(stop.visit, state) ? 0 : 1);
+  return [...stops.values()].sort((a, b) => matched(a) - matched(b)).slice(0, MAX_ROWS);
 }
 
-function ActionButtons({ visits, disabled, onPair, borderColor, textColor }) {
-  if (!visits.length) return null;
+function stopStatus(visit, state) {
+  if (isAlreadyPairedWithVisit(visit, state)) return 'Paired';
+  return isSameDateOnlyMatch(visit, state) ? 'Same day' : null;
+}
+
+function StopRow({ stop, status, disabled, onPair }) {
+  const { visit } = stop;
+  const when = `${formatShortDate(visit.date)}, ${formatArrivalRange(visit.windowStart)}`;
+  const action = visit.wholeHourStart ? 'Pair' : 'Same day';
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      {visits.map((visit) => (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>{when}</div>
+        <div style={{ color: 'var(--text-secondary, #475569)' }}>{[stop.services.join(' & '), visit.technicianName].filter(Boolean).join(' · ')}</div>
+      </div>
+      {status ? <strong>{status}</strong> : (
         <button
-          key={visit.id}
           type="button"
           disabled={disabled}
+          aria-label={`${action}: ${when}`}
           onClick={() => onPair?.(visit)}
           style={{
-            minHeight: 36,
-            padding: '6px 12px',
-            borderRadius: 6,
-            border: `1px solid ${borderColor}`,
-            background: '#FFFFFF',
-            color: textColor,
-            fontSize: 13,
-            fontWeight: 600,
-            cursor: disabled ? 'not-allowed' : 'pointer',
-            opacity: disabled ? 0.5 : 1,
+            flex: '0 0 auto', minHeight: 44, padding: '8px 16px', borderRadius: 10, border: 0, fontFamily: 'inherit', fontSize: 16, fontWeight: 600,
+            background: 'var(--waves-gold, #FFD700)', color: 'var(--waves-gold-ink, #04395E)',
+            cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.5 : 1,
           }}
         >
-          {visit.wholeHourStart
-            ? `Pair at same arrival hour (${formatShortDate(visit.date)}, ${formatArrivalRange(visit.wholeHourStart)})`
-            : `Use same date (${formatShortDate(visit.date)})`}
+          {action}
         </button>
-      ))}
+      )}
     </div>
   );
 }
 
+// Other visits booked at this property within 14 days (owner 2026-12-01),
+// cut to the facts and one button (owner 2026-12-24).
 export default function NearbyPropertyVisitsNotice({
-  visits,
-  currentDate,
-  currentStart,
-  timeChosen,
-  techMode,
-  techId,
-  disabled = false,
-  onPair,
-  style,
+  visits, currentDate, currentStart, timeChosen, techMode, techId, disabled = false, onPair, style,
 }) {
   if (!Array.isArray(visits) || visits.length === 0) return null;
   const state = { currentDate, currentStart, timeChosen, techMode, techId };
-  const pairedVisit = visits.find((v) => isAlreadyPairedWithVisit(v, state));
-  const sameDateVisit = pairedVisit ? null : visits.find((v) => isSameDateOnlyMatch(v, state));
-  const primary = pairedVisit || sameDateVisit || visits[0];
-  const extraCount = visits.length - 1;
-  const techLabel = primary.technicianName ? ` · ${primary.technicianName}` : '';
-  const windowLabel = primary.windowStart ? ` (${formatArrivalRange(primary.windowStart)})` : '';
-
-  if (pairedVisit) {
-    return (
-      <div
-        data-testid="nearby-property-visits-notice"
-        role="status"
-        style={{
-          padding: '10px 12px',
-          borderRadius: 6,
-          border: '1px solid #BBF7D0',
-          background: '#F0FDF4',
-          color: '#166534',
-          fontSize: 13,
-          lineHeight: 1.45,
-          ...style,
-        }}
-      >
-        <strong>Paired at same arrival hour</strong>
-        {' — '}
-        {primary.serviceType} on {formatShortDate(primary.date)}
-        {windowLabel}
-        {techLabel}
-        . Separate visits &amp; invoices; one arrival reminder.
-      </div>
-    );
-  }
-
-  if (sameDateVisit) {
-    const otherActions = uniqueActionVisits(visits, sameDateVisit.id);
-    return (
-      <div
-        data-testid="nearby-property-visits-notice"
-        role="status"
-        style={{
-          padding: '10px 12px',
-          borderRadius: 6,
-          border: '1px solid #CBD5E1',
-          background: '#F8FAFC',
-          color: '#334155',
-          fontSize: 13,
-          lineHeight: 1.45,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-          ...style,
-        }}
-      >
-        <div>
-          <strong>Same date selected</strong>
-          {' — '}
-          {primary.serviceType} on {formatShortDate(primary.date)}
-          {windowLabel}
-          {techLabel}
-          . Existing visit has a custom or unscheduled start time, so choose an arrival hour manually; reminders stay separate unless start hours match.
-        </div>
-        <ActionButtons
-          visits={otherActions}
-          disabled={disabled}
-          onPair={onPair}
-          borderColor="#64748B"
-          textColor="#334155"
-        />
-      </div>
-    );
-  }
-
   return (
     <div
       data-testid="nearby-property-visits-notice"
       role="status"
       style={{
-        padding: '10px 12px',
-        borderRadius: 6,
-        border: '1px solid #FDE68A',
-        background: '#FFFBEB',
-        color: '#92400E',
-        fontSize: 13,
-        lineHeight: 1.45,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        ...style,
+        padding: 12, borderRadius: 14, border: '1px solid var(--border-default, #d7e4ef)', background: 'var(--surface-primary, #ffffff)',
+        color: 'var(--text-primary, #1b2c5b)', fontSize: 14, lineHeight: 1.45, display: 'flex', flexDirection: 'column', gap: 8, ...style,
       }}
     >
-      <div>
-        <strong>Already visiting this property within 14 days</strong>
-        {' — '}
-        {primary.serviceType} on {formatShortDate(primary.date)}
-        {windowLabel}
-        {techLabel}
-        {extraCount > 0 ? ` (+${extraCount} more nearby)` : ''}
-        . Pair at the same arrival hour to save a return trip and send one reminder.
-      </div>
-      <ActionButtons
-        visits={uniqueActionVisits(visits)}
-        disabled={disabled}
-        onPair={onPair}
-        borderColor="#D97706"
-        textColor="#92400E"
-      />
+      <div style={{ fontWeight: 700 }}>Also booked here</div>
+      {stopsOf(visits, state).map((stop) => (
+        <StopRow key={stop.key} stop={stop} status={stopStatus(stop.visit, state)} disabled={disabled} onPair={onPair} />
+      ))}
     </div>
   );
 }

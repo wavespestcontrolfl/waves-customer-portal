@@ -39,33 +39,6 @@ export function formatMixAmount(amount, unit, amountMax, gallons = 1) {
   return text;
 }
 
-// Sprayers used by this visit card, in first-seen order so each card starts on its own first sprayer.
-export function sprayersForMixRates(mixRates, sprayers = SPRAYERS) {
-  const byKey = new Map(sprayers.map((s) => [s.key, s]));
-  const seen = new Set();
-  const ordered = [];
-  for (const row of Array.isArray(mixRates) ? mixRates : []) {
-    if (!(Number(row?.perGallon?.amount) > 0) || !row?.perGallon?.unit) continue;
-    for (const key of Array.isArray(row.sprayers) ? row.sprayers : []) {
-      if (seen.has(key) || !byKey.has(key)) continue;
-      seen.add(key);
-      ordered.push(byKey.get(key));
-    }
-  }
-  return ordered;
-}
-
-// Part-tank gallon buttons: 1..N for handheld/backpack sprayers, 25-gal steps for a rig.
-export function partTankOptions(sprayer) {
-  const max = Number(sprayer?.gallons);
-  if (!(max > 0)) return [];
-  if (max <= 6 && Number.isInteger(max)) {
-    return Array.from({ length: max }, (_, idx) => idx + 1);
-  }
-  const steps = [25, 50, 75].filter((g) => g < max);
-  return [...steps, max];
-}
-
 // `sprayers` defaults to the pest cards' three; a card with its own tanks (Tree & Shrub: its rig is 110 gal) passes them.
 export function mixTable(mixRates, sprayers = SPRAYERS) {
   const rows = (Array.isArray(mixRates) ? mixRates : []).filter((row) => row && row.product);

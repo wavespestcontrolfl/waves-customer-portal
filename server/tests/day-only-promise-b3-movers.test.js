@@ -274,6 +274,16 @@ describe('moveIntentColumns (the one helper every mover uses)', () => {
     expect(moveIntentColumns(conn, { customerAskedTime: true, sourceSurface: 'dispatch_board' }, { series: true, anchor: false })).toEqual({});
     expect(moveIntentColumns(conn, { sourceSurface: 'dispatch_board' }, { series: true, anchor: true })).toEqual({});
   });
+
+  test('the lock switch turned off clears the staff lock with the move: a single move, or a series anchor only', () => {
+    const off = { customerAskedTime: false, releaseStaffLock: true };
+    expect(moveIntentColumns(conn, off)).toMatchObject({ customer_asked_time: false, auto_dispatch_locked: false });
+    expect(moveIntentColumns(conn, off, { series: true, anchor: true }).auto_dispatch_locked).toBe(false);
+    expect(moveIntentColumns(conn, off, { series: true })).toEqual({});
+    expect(moveIntentColumns(conn, off, { slotChanged: false })).toEqual({});
+    expect(moveIntentColumns(conn, { customerAskedTime: true })).not.toHaveProperty('auto_dispatch_locked');
+    expect(moveIntentColumns(conn, { customerAskedTime: false, releaseStaffLock: 'true' })).not.toHaveProperty('auto_dispatch_locked');
+  });
 });
 
 describe('single move (rebooker.reschedule): the intent rides the move\'s own UPDATE', () => {
@@ -369,7 +379,7 @@ describe('series move (rebooker.rescheduleSeries): a customer series move record
     const read = (rel) => require('fs').readFileSync(require('path').join(__dirname, rel), 'utf8');
     const dispatch = read('../routes/admin-dispatch.js');
     const series = dispatch.slice(dispatch.indexOf('SmartRebooker.rescheduleSeries(req.params.serviceId'), dispatch.indexOf('qualityDates,\n      });', dispatch.indexOf('SmartRebooker.rescheduleSeries(req.params.serviceId')));
-    expect(series).toMatch(/customerAskedTime: req\.body\?\.customerAskedTime === true,/);
+    expect(series).toContain('...moveLockOptions(req.body, req.techRole),');
     const schedule = read('../routes/admin-schedule.js');
     const edit = schedule.slice(schedule.indexOf("sourceSurface: 'edit_modal',"), schedule.indexOf('carryVisit: false,', schedule.indexOf("sourceSurface: 'edit_modal',")));
     expect(edit).toMatch(/typeof req\.body\?\.customerAskedTime === 'boolean'/);
@@ -380,7 +390,8 @@ describe('series move (rebooker.rescheduleSeries): a customer series move record
   test('the series request key carries a ticked office box only (an unticked request keeps its pre-deploy key)', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '../services/rebooker.js'), 'utf8');
     const fn = src.slice(src.indexOf('function seriesOperationKey('), src.indexOf('\n}\n', src.indexOf('function seriesOperationKey(')));
-    expect(fn).toMatch(/const askedKey = options\.customerAskedTime === true \? ':asked=1' : '';/);
+    expect(fn).toContain("options.customerAskedTime === true ? ':asked=1' : ''");
+    expect(fn).toContain("options.releaseStaffLock === true ? ':unlock' : ''");
     expect(fn).toMatch(/\$\{techKey\}\$\{askedKey\}`;/);
   });
 

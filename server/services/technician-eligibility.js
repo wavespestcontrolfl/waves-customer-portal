@@ -223,7 +223,7 @@ async function dayWarningFor(technicianId, dateStr, { conn = db, block = null, s
  * for Lawn, tree & shrub work."), one line per distinct category (GATE_TECH_JOB_TYPE_CHECKS).
  * `services` is the visit's rows: { service_type, service_id?, service_key? };
  * the category comes from the service library first, then the name
- * (technician-capabilities.categoriesForServices). Same shape as dayWarningsFor:
+ * (technician-capabilities.capabilitiesForServices, a WDO or Arborjet clearance included). Same shape as dayWarningsFor:
  * [] when the gate is off, nothing is chosen, or the read fails (an advisory line
  * never blocks a save). Needs-review and qualified never warn (owner 2026-09-05:
  * every hire may treat every service); only Off does. Office paths warn, never block.
@@ -232,9 +232,9 @@ async function capabilityOffWarningsFor(technicianId, services, { conn = db } = 
   const rows = (Array.isArray(services) ? services : [services]).filter((row) => row && (row.service_type || row.service_id || row.service_key));
   if (!techJobTypeChecksLive() || !technicianId || !rows.length) return [];
   try {
-    const { categoriesForServices, CATEGORY_LABELS } = require('./technician-capabilities');
+    const { capabilitiesForServices, CATEGORY_LABELS } = require('./technician-capabilities');
     const read = async (c) => {
-      const categories = [...new Set(await categoriesForServices(c, rows))].filter(Boolean);
+      const categories = [...new Set((await capabilitiesForServices(c, rows)).flat())];
       if (!categories.length) return { off: [], tech: null };
       const off = await c('technician_capabilities')
         .where({ technician_id: technicianId, active: false }).whereIn('service_category', categories)

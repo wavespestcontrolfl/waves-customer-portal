@@ -5,7 +5,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileDispatchList from './MobileDispatchList';
 import { etDateString } from '../../lib/timezone';
-import { forgetLastLists } from '../../lib/adminReadCache';
+import { callViaBridge } from '../admin/CallBridgeLink';
+import { callFromTechLine } from './techLineCall';
+
+vi.mock('../admin/CallBridgeLink', async (real) => ({ ...await real(), callViaBridge: vi.fn() }));
+vi.mock('./techLineCall', () => ({ callFromTechLine: vi.fn() }));
 
 const SERVICE = {
   id: 'svc-1',
@@ -27,20 +31,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('the week list reports the totals of the week it shows', async () => {
-  const onStatsChange = vi.fn();
-  fetch.mockResolvedValue({ ok: true, json: async () => ({ startDate: '2026-09-07', days: Array.from({ length: 7 }, (_, i) => ({
-    date: `2026-09-${String(7 + i).padStart(2, '0')}`,
-    services: i < 2 ? [{ ...SERVICE, id: `w-${i}`, estimatedPrice: 80, status: i ? 'confirmed' : 'completed' }] : [],
-  })) }) });
-  render(<MobileDispatchList mode="week" date="2026-09-09" onStatsChange={onStatsChange} />);
-  await waitFor(() => expect(onStatsChange).toHaveBeenLastCalledWith(expect.objectContaining({
-    startDate: '2026-09-07', dayCount: 7, totalCount: 2, completedCount: 1, remainingCount: 1, revenue: 160, totalMin: 120,
-  })));
-});
-
 describe('MobileDispatchList technician workflow', () => {
-  it('leaves out the visit the card above already shows, and keeps another at the same door, earlier hours and reminders', () => {
+  it('keeps every visit, two at the same door included, in time order with earlier hours and reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
@@ -50,9 +42,9 @@ describe('MobileDispatchList technician workflow', () => {
       const later = { ...next, id: 'svc-2', customerName: 'Lee Later', windowStart: '11:00', windowEnd: '12:00' };
       const sibling = { ...next, id: 'svc-same-door', serviceType: 'Mosquito' };
       const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
-      const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, sibling, next]} reminders={[reminder]}
-        compactDay routeFocus={{ stop: next, members: [next, sibling] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
-      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', 'svc-2']);
+      const { container } = render(<MobileDispatchList date={date} services={[later, sibling, next]} reminders={[reminder]}
+        compactDay onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
+      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', next.id, 'svc-2']);
       const earlier = screen.getByText('Restock');
       expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally {
@@ -65,7 +57,7 @@ describe('MobileDispatchList technician workflow', () => {
     const mine = { ...SERVICE, technicianId: 'tech-1', scheduledDate: date };
     const theirs = { ...mine, id: 'svc-2', technicianId: 'tech-2' };
     const note = (id, assignedToId) => ({ id, status: 'active', reminderDate: date, title: `Note ${id}`, assignedToId });
-    const { container } = render(<MobileDispatchList mode="day" date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
+    const { container } = render(<MobileDispatchList date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
       reminders={[note('a', 'tech-1'), note('b', 'tech-2')]} onOpenStopMenu={vi.fn()} />);
     expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id]);
     expect(screen.queryByText('Note b')).toBeNull();
@@ -74,13 +66,13 @@ describe('MobileDispatchList technician workflow', () => {
   it('keeps En route, rain and the technician visible today and exposes assignment for an unassigned visit', () => {
     const date = etDateString();
     const visit = { ...SERVICE, scheduledDate: date, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 65 };
-    const props = { date, mode: 'day', compactDay: true, onOpenStopMenu: vi.fn(), onEnRoute: vi.fn(),
+    const props = { date, compactDay: true, onOpenStopMenu: vi.fn(), onEnRoute: vi.fn(),
       technicians: [{ id: 'tech-1', name: 'Alex Tech' }], onProtocol: vi.fn() };
     const { rerender } = render(<MobileDispatchList {...props} services={[visit]} />);
     expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
     expect(screen.getByText('65% rain')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
     rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
     expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
@@ -92,7 +84,6 @@ describe('MobileDispatchList technician workflow', () => {
 
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -114,36 +105,11 @@ describe('MobileDispatchList technician workflow', () => {
     ));
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
-
-  it('removes the Week-view En Route action immediately after a successful update', async () => {
-    fetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        days: [{ date: '2026-07-15', services: [SERVICE] }],
-      }),
-    });
-    const onEnRoute = vi.fn().mockResolvedValue(true);
-
-    render(
-      <MobileDispatchList
-        mode="week"
-        date="2026-07-15"
-        onEnRoute={onEnRoute}
-      />,
-    );
-
-    const action = await screen.findByRole('button', { name: 'Tech En Route' });
-    expect(action).toHaveStyle({ height: '56px' });
-    fireEvent.click(action);
-
-    await waitFor(() => expect(onEnRoute).toHaveBeenCalledWith(expect.objectContaining({ id: 'svc-1' })));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tech En Route' })).not.toBeInTheDocument());
-  });
 });
 
 describe('MobileDispatchList day card tags', () => {
   const visit = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 9, prepaidAmount: 100 };
-  const renderCard = (service, props) => render(<MobileDispatchList mode="day" date="2026-07-15" compactDay services={[service]} {...props} />);
+  const renderCard = (service, props) => render(<MobileDispatchList date="2026-07-15" compactDay services={[service]} {...props} />);
 
   it('puts Prepaid on the rain line, away from the name and time', () => {
     renderCard(visit);
@@ -180,7 +146,6 @@ describe('MobileDispatchList closeout-owed badge', () => {
     const done = { ...SERVICE, id: 'svc-done', customerName: 'Done Customer', status: 'completed', technicianId: 'tech-1' };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[owed, done]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -194,7 +159,6 @@ describe('MobileDispatchList closeout-owed badge', () => {
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, status: 'completed', technicianId: 'tech-1' }]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -216,7 +180,6 @@ describe('MobileDispatchList paid-report badge', () => {
     const paidNoReport = { ...SERVICE, ...invoice, id: 'svc-no-report', customerName: 'No Report Customer', status: 'on_site', reportAfterPayHeld: false, technicianId: 'tech-1' };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[paidOnSite, unpaidOnSite, paidDone, paidNoReport]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -230,7 +193,6 @@ describe('MobileDispatchList paid-report badge', () => {
     const heldWithDraft = { ...SERVICE, checkoutInvoiceId: 'inv-2', checkoutInvoiceTotal: 45, checkoutInvoiceStatus: 'draft', reportAfterPayHeld: true, id: 'svc-held', status: 'on_site', technicianId: 'tech-1' };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[heldWithDraft]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -246,7 +208,6 @@ describe('MobileDispatchList protocol opener', () => {
     const onProtocol = vi.fn(() => { focusedAtOpen = document.activeElement; });
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE]}
         onProtocol={onProtocol}
@@ -263,7 +224,6 @@ describe('MobileDispatchList protocol opener', () => {
   it('gives a lawn stop one Protocol button and no separate Plan button (the Plan lives in the panel)', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, serviceType: 'Lawn Care' }]}
         onProtocol={vi.fn()}
@@ -290,7 +250,6 @@ describe('MobileDispatchList tie-proximity display order', () => {
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[bookedFirstButFarther, bookedSecondButNearer]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -315,7 +274,6 @@ describe('MobileDispatchList tie-proximity display order', () => {
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[techBNoon, techATenAM]}
         technicians={[{ id: 'tech-a', name: 'Tech A' }, { id: 'tech-b', name: 'Tech B' }]}
@@ -346,7 +304,6 @@ describe('MobileDispatchList tie-proximity display order', () => {
     [[t1Early, t2, t1Late], [t2, t1Late, t1Early], [t1Late, t1Early, t2]].forEach((services) => {
       const { unmount } = render(
         <MobileDispatchList
-          mode="day"
           date="2026-07-15"
           services={services}
           technicians={[{ id: 'tech-1', name: 'Tech One' }, { id: 'tech-2', name: 'Tech Two' }]}
@@ -374,7 +331,6 @@ describe('MobileDispatchList tie-proximity display order', () => {
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[aFar, bOnly, aNear]}
         technicians={[{ id: 'tech-a', name: 'Tech A' }, { id: 'tech-b', name: 'Tech B' }]}
@@ -391,7 +347,6 @@ describe('MobileDispatchList tie-proximity display order', () => {
     const second = { ...SERVICE, id: 'svc-2', customerName: 'Second Customer', technicianId: 'tech-1', windowStart: '09:00' };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[second, first]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -409,7 +364,6 @@ describe('MobileDispatchList open hours', () => {
     const onCreateSlot = vi.fn();
     const { container } = render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE, { ...SERVICE, id: 'svc-2', windowStart: '10:00', windowEnd: '11:00' }]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -446,36 +400,12 @@ describe('MobileDispatchList open hours', () => {
   });
 });
 
-describe('MobileDispatchList week open hours', () => {
-  it("judges each week day by that day's own absences", async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-07-13T10:00:00Z')); // Mon 6:00 AM ET
-    fetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        startDate: '2026-07-13',
-        days: [
-          { date: '2026-07-14', services: [], outTechIds: ['tech-1'], rainChance: 55 },
-          { date: '2026-07-15', services: [], outTechIds: [], rainChance: 20 },
-        ],
-      }),
-    });
-    render(
-      <MobileDispatchList
-        mode="week"
-        date="2026-07-14"
-        technicians={[{ id: 'tech-1', name: 'Alex Tech', outToday: false }]}
-        onCreateSlot={vi.fn()}
-      />,
-    );
-    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Book open hour/ })).toHaveLength(12));
-    // Week sections keep their day label and that day's rain chip, on every
-    // day with a forecast (owner 2026-11-02).
-    expect(screen.getByText('Tomorrow')).toBeInTheDocument();
-    expect(screen.getByText('55% rain')).toHaveClass('text-alert-fg');
-    expect(screen.getByText('20% rain')).not.toHaveClass('text-alert-fg');
-    vi.useRealTimers();
-  });
+it('offers no open hour on a day its technician is out', () => {
+  const day = { date: '2030-01-09', services: [], onCreateSlot: vi.fn() };
+  const { rerender } = render(<MobileDispatchList {...day} technicians={[{ id: 'tech-1', name: 'Alex Tech' }]} />);
+  expect(screen.getAllByRole('button', { name: /^Book open hour/ }).length).toBeGreaterThan(0);
+  rerender(<MobileDispatchList {...day} technicians={[{ id: 'tech-1', name: 'Alex Tech', outToday: true }]} />);
+  expect(screen.queryByRole('button', { name: /^Book open hour/ })).toBeNull();
 });
 
 describe('MobileDispatchList open hours with two techs', () => {
@@ -485,7 +415,6 @@ describe('MobileDispatchList open hours with two techs', () => {
     const onCreateSlot = vi.fn();
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, technicianId: 'tech-a', windowStart: '09:00', windowEnd: '10:00' }]}
         technicians={[{ id: 'tech-a', name: 'A Tech' }, { id: 'tech-b', name: 'B Tech' }]}
@@ -509,7 +438,6 @@ describe('MobileDispatchList drive legs', () => {
   it('draws each drive once, above the stop it leads to, and totals the day', () => {
     const { container } = render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, customerName: 'Sample One', firstStop: true, driveFromPrevMin: null, driveToNextMin: 14 },
@@ -538,7 +466,6 @@ describe('MobileDispatchList drive legs', () => {
   it('counts the day as done / left and shows rain at every stop: plain, bold from 40%, red from 50%', () => {
     const { container } = render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, customerName: 'Sample One', status: 'completed', rainAtStop: 20 },
@@ -581,7 +508,6 @@ describe('MobileDispatchList drive legs', () => {
   it('hides the day total when a leg could not be measured', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, customerName: 'Sample One', firstStop: true },
@@ -598,7 +524,6 @@ describe('MobileDispatchList drive legs', () => {
   it('says how far past the window a late drive lands', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-late', customerName: 'Sample Late', windowStart: '16:00', windowEnd: '17:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 23, driveLateMin: 156, driveLateWindowStart: '16:00', driveLateWindowEnd: '18:00' },
@@ -618,7 +543,6 @@ describe('MobileDispatchList drive legs', () => {
   it('keeps the plain centered line on time, and leaves the name of the card just above off a late one', () => {
     render(
       <MobileDispatchList
-        mode="day"
         compactDay
         date="2026-07-15"
         services={[
@@ -640,7 +564,6 @@ describe('MobileDispatchList drive legs', () => {
   it("names the window the server measured, not the card's own, and never guesses one", () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           // A split visit: the 13:00 member misses, the line sits on the 09:00 card.
@@ -658,7 +581,6 @@ describe('MobileDispatchList drive legs', () => {
   it('stays late on a completed first card whose stop is still at risk', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-done', status: 'completed', customerName: 'Sample Done', windowStart: '09:00', windowEnd: '10:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 45, driveLateMin: 15, driveLateServiceIds: ['svc-open'] },
@@ -673,7 +595,6 @@ describe('MobileDispatchList drive legs', () => {
   it('stays late while another at-risk visit at the stop is not on the way', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-first', status: 'en_route', customerName: 'Sample First', windowStart: '09:00', windowEnd: '10:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 45, driveLateMin: 15, driveLateServiceIds: ['svc-first', 'svc-later'] },
@@ -688,7 +609,6 @@ describe('MobileDispatchList drive legs', () => {
   it('stops reading late once the stop is en route', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-late', status: 'en_route', customerName: 'Sample Late', windowStart: '12:30', windowEnd: '13:00', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 45, driveLateMin: 15 },
@@ -701,25 +621,25 @@ describe('MobileDispatchList drive legs', () => {
   });
 });
 
-describe('MobileDispatchList late line Message', () => {
+describe('MobileDispatchList late line Text', () => {
   const today = etDateString();
   const LATE = { ...SERVICE, id: 'svc-late', customerId: 'c-late', customerName: 'Sample Late', customerPhone: '+19415550102',
     windowStart: '15:00', windowEnd: '16:00', driveInShown: true, drivePrevName: 'Pat Sample', driveFromPrevMin: 16,
     driveLateMin: 248, driveLateWindowStart: '15:00', driveLateWindowEnd: '17:00' };
   const ON_TIME = { ...SERVICE, customerId: 'c-1', customerPhone: '+19415550101' };
   const show = (services, props) => render(
-    <MobileDispatchList mode="day" compactDay date={today} services={services} technicians={[]}
+    <MobileDispatchList compactDay date={today} services={services} technicians={[]}
       onMessage={vi.fn()} onMessageLate={vi.fn()} {...props} />,
   );
-  const lateButton = () => screen.queryByRole('button', { name: 'Message customer about running late' });
+  const lateButton = () => screen.queryByRole('button', { name: 'Text customer about running late' });
 
-  it('texts the late customer below the line, whose own card drops its Message; the on-time card keeps it', () => {
+  it('texts the late customer below the line, whose own card drops its Text; the on-time card keeps it', () => {
     const onMessageLate = vi.fn();
     show([ON_TIME, LATE], { onMessageLate });
     fireEvent.click(lateButton());
     expect(onMessageLate).toHaveBeenCalledWith(LATE, LATE);
-    expect(screen.getByRole('button', { name: 'Message Pat Sample' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Message Sample Late' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Text Pat Sample' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text Sample Late' })).toBeNull();
   });
 
   it('texts the visit still at risk, not a finished one on the same card', () => {
@@ -734,11 +654,11 @@ describe('MobileDispatchList late line Message', () => {
   it.each([
     ['two customers are late at one stop', [{ ...LATE, driveLateServiceIds: ['svc-late', 'svc-1'] }, ON_TIME], {}],
     ['the day is not today', [LATE], { date: '2026-07-15' }],
-  ])('offers no late text when %s, and the card keeps its Message', (_why, services, props) => {
+  ])('offers no late text when %s, and the card keeps its Text', (_why, services, props) => {
     show(services, props);
     expect(screen.getByText('4h 8m past 5:00 PM')).toBeInTheDocument();
     expect(lateButton()).toBeNull();
-    expect(screen.getByRole('button', { name: 'Message Sample Late' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Text Sample Late' })).toBeInTheDocument();
   });
 
   it('offers no late text to a customer with no phone', () => {
@@ -753,7 +673,6 @@ describe('MobileDispatchList open hours with a windowless visit', () => {
     vi.setSystemTime(new Date('2026-07-15T10:00:00Z')); // 6:00 AM ET
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, id: 'svc-anytime', customerName: 'Anytime Customer', windowStart: null, windowEnd: null }]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -771,7 +690,6 @@ describe('MobileDispatchList card button labels', () => {
   it('puts a word under each card button', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' }]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -788,7 +706,6 @@ describe('MobileDispatchList card button labels', () => {
   it('labels the tech button Assign when no tech is set', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -802,7 +719,6 @@ describe('MobileDispatchList completed visits', () => {
   it('folds a done visit to one line and opens the full stop on tap', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' }]}
         technicians={[]}
@@ -821,7 +737,7 @@ describe('MobileDispatchList completed visits', () => {
     try {
       const onOpenStopMenu = vi.fn();
       const service = { ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' };
-      render(<MobileDispatchList mode="day" date="2026-07-15" services={[service]} technicians={[]} onOpenStopMenu={onOpenStopMenu} />);
+      render(<MobileDispatchList date="2026-07-15" services={[service]} technicians={[]} onOpenStopMenu={onOpenStopMenu} />);
       const line = screen.getByRole('button', { name: /Sample Done/, expanded: false });
       fireEvent.pointerDown(line, { clientX: 10, clientY: 10 });
       act(() => { vi.advanceTimersByTime(500); });
@@ -837,7 +753,6 @@ describe('MobileDispatchList completed visits', () => {
   it('keeps a done visit that owes its closeout at full size', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Owed', address: '2 Sample Way' }]}
         technicians={[]}
@@ -851,7 +766,6 @@ describe('MobileDispatchList completed visits', () => {
   it('drops the red at once when the last at-risk visit at the stop is completed', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-first', status: 'completed', customerName: 'Sample First', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 45, driveLateMin: 15, driveLateServiceIds: ['svc-later'] },
@@ -867,7 +781,6 @@ describe('MobileDispatchList completed visits', () => {
   it('greys a finished visit, tags it Done and hides the drive into it', () => {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[
           { ...SERVICE, id: 'svc-done', status: 'completed', customerName: 'Sample Done', driveInShown: true, drivePrevName: 'Sample One', driveFromPrevMin: 20 },
@@ -890,7 +803,7 @@ describe('MobileDispatchList gate codes', () => {
   it("shows the stop's codes in the row, and a tap on the line opens the stop", () => {
     const onEdit = vi.fn();
     const service = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)' }] };
-    render(<MobileDispatchList mode="day" date="2026-07-15" services={[service]} technicians={[]} onEdit={onEdit} />);
+    render(<MobileDispatchList date="2026-07-15" services={[service]} technicians={[]} onEdit={onEdit} />);
     const line = screen.getByTestId('schedule-access-line');
     expect(line.textContent).toContain('#4821');
     fireEvent.click(line);
@@ -927,7 +840,6 @@ describe('MobileDispatchList booked window display (no guessed planned arrival t
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[earlyBoraCare, plainDone, sharedSecond]}
         technicians={[]}
@@ -942,8 +854,8 @@ describe('MobileDispatchList booked window display (no guessed planned arrival t
   });
 });
 
-describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
-  it('shows a 56px plain-text Message button when phone and handler exist and avoids opening stop details on tap', () => {
+describe('MobileDispatchList 1-tap Text jump and anti-slop styling', () => {
+  it('shows a 56px plain-text Text button when phone and handler exist and avoids opening stop details on tap', () => {
     const onMessage = vi.fn();
     const onEdit = vi.fn();
     const svc = {
@@ -953,7 +865,6 @@ describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[svc]}
         technicians={[]}
@@ -961,7 +872,7 @@ describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
         onMessage={onMessage}
       />,
     );
-    const btn = screen.getByRole('button', { name: 'Message Pat Sample' });
+    const btn = screen.getByRole('button', { name: 'Text Pat Sample' });
     expect(btn).toHaveStyle({ height: '56px' });
     expect(btn.querySelector('svg')).toBeNull();
     expect(btn.className).not.toContain('rounded-full');
@@ -970,11 +881,10 @@ describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it('omits Message when phone is missing or a technician stop lacks customerId', () => {
+  it('omits Text when phone is missing or a technician stop lacks customerId', () => {
     const onMessage = vi.fn();
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         canAssign={false}
         services={[
@@ -985,7 +895,7 @@ describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
         onMessage={onMessage}
       />,
     );
-    expect(screen.queryByRole('button', { name: /^Message/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Text/ })).not.toBeInTheDocument();
   });
 });
 
@@ -997,7 +907,6 @@ describe('MobileDispatchList stop menu entry (owner 2026-12-03)', () => {
     const onOpenStopMenu = vi.fn();
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE]}
         onEdit={onEdit}
@@ -1017,19 +926,19 @@ describe('MobileDispatchList stop menu entry (owner 2026-12-03)', () => {
     delete window.PointerEvent;
   });
 
-  it('⋯ beside Map opens the menu for that stop without opening the visit', () => {
+  it('More, the last button in the row, opens the menu for that stop without opening the visit', () => {
     const { onEdit, onOpenStopMenu } = renderDay();
     const more = screen.getByRole('button', { name: 'More actions for Pat Sample' });
     expect(more).toHaveAttribute('aria-haspopup', 'dialog');
-    expect(more).toHaveStyle({ height: '56px', width: '44px' });
-    // Map and ⋯ wrap together, so ⋯ never sits alone on a line.
-    expect(more.parentElement).toContainElement(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }));
+    expect(more).toHaveTextContent(/^More$/);
+    expect(more.parentElement.firstElementChild).toHaveTextContent('Map');
+    expect(more.parentElement.lastElementChild).toBe(more);
     fireEvent.click(more);
     expect(onOpenStopMenu).toHaveBeenCalledWith(SERVICE);
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it('shows no ⋯ when the page offers no stop menu', () => {
+  it('shows no More when the page offers no stop menu', () => {
     renderDay({ onOpenStopMenu: undefined });
     expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument();
   });
@@ -1080,7 +989,7 @@ it.each([
   ['finished appointment', { services: [{ ...SERVICE, status: 'completed' }] }, false],
 ])('offers the move sheet only for an eligible visit (%s)', (_, overrides, visible) => {
   const move = vi.fn();
-  render(<MobileDispatchList mode="day" date="2026-07-15" services={[SERVICE]}
+  render(<MobileDispatchList date="2026-07-15" services={[SERVICE]}
     canAssign onReschedule={move} {...overrides} />);
   const button = screen.queryByRole('button', { name: 'Reschedule Pat Sample' });
   if (!visible) return expect(button).toBeNull();
@@ -1089,7 +998,7 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('renders consistent icons across compact visit buttons and uniform weight in route totals', () => {
+it('renders word buttons in the owner’s order and uniform weight in route totals', () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-07-15T14:00:00Z'));
   try {
@@ -1104,46 +1013,70 @@ it('renders consistent icons across compact visit buttons and uniform weight in 
     };
     const { container } = render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         compactDay
-        routeFocus={{ stop: { id: 'card-above' } }}
         services={[svc]}
         canAssign
         onEdit={vi.fn()}
         onReschedule={vi.fn()}
+        onBlockTime={vi.fn()}
         onEnRoute={vi.fn()}
+        onBrief={vi.fn()}
+        onProtocol={vi.fn()}
         onMessage={vi.fn()}
         onOpenStopMenu={vi.fn()}
       />,
     );
-    const header = container.querySelector('header[data-route-totals="true"]');
+    const header = container.querySelector('header.schedule-status-header');
     expect(header).not.toBeNull();
     expect(header.querySelector('strong')).toBeNull();
     expect(header.querySelector('[data-status-ticker="true"]')).not.toBeNull();
     const tickerItems = header.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item');
     expect(tickerItems.length).toBeGreaterThanOrEqual(2);
     tickerItems.forEach((item) => expect(item.querySelector('svg')).not.toBeNull());
-    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).toBeNull();
-
-    // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
+    // One sliding row of plain words; the first ones show before a slide.
     const actionsRow = container.querySelector('.phone-stop-actions');
-    expect(actionsRow).not.toBeNull();
-    expect(actionsRow.querySelector('.phone-review-tools')).toBeNull();
-    const actionLabels = Array.from(actionsRow.children).map((el) => el.getAttribute('aria-label') || el.textContent.trim());
-    expect(actionLabels.slice(0, 4)).toEqual([
-      'Open 1 Test Lane in Google Maps',
-      'Tech En Route',
-      'Message Pat Sample',
-      'Reschedule Pat Sample',
-    ]);
-    expect(actionLabels[actionLabels.length - 1]).toBe('More actions for Pat Sample');
+    expect(actionsRow.querySelector('svg')).toBeNull();
+    expect([...actionsRow.children].map((el) => el.textContent)).toEqual(['Map', 'En route', 'Move', 'Block', 'Call', 'Text', 'Brief', 'Protocol', 'More']);
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe('MobileDispatchList Call and Block', () => {
+  const stop = { ...SERVICE, customerId: 'cust-1', customerPhone: '941-555-0101' };
+  const show = (props) => render(<MobileDispatchList date="2026-07-15" services={[stop]} {...props} />);
+
+  it('the office calls through the Waves line, a technician through their own Waves number', () => {
+    show({ canAssign: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Call Pat Sample' }));
+    expect(callViaBridge).toHaveBeenCalledExactlyOnceWith('941-555-0101', 'Pat Sample', undefined, 'cust-1');
+    expect(callFromTechLine).not.toHaveBeenCalled();
+    cleanup();
+    show({ canAssign: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Call Pat Sample' }));
+    expect(callFromTechLine).toHaveBeenCalledExactlyOnceWith(stop, '941-555-0101', 'Pat Sample');
+    expect(callViaBridge).toHaveBeenCalledTimes(1);
+    // Never the phone's own dialer, which would show the technician's cell.
+    expect(screen.queryByRole('link', { name: /Call/ })).toBeNull();
+  });
+
+  it('has no Call without a phone number', () => {
+    show({ services: [SERVICE] });
+    expect(screen.queryByRole('button', { name: /^Call/ })).toBeNull();
+  });
+
+  it.each([['confirmed', true], ['on_site', true], ['completed', false], ['cancelled', false]])('offers Block on a stop that is %s: %s', (status, offered) => {
+    const onBlockTime = vi.fn();
+    const visit = { ...stop, status };
+    show({ services: [visit], onBlockTime, owesCompletion: () => true });
+    const block = screen.queryByRole('button', { name: 'Block time near Pat Sample' });
+    if (!offered) return expect(block).toBeNull();
+    fireEvent.click(block);
+    expect(onBlockTime).toHaveBeenCalledExactlyOnceWith(visit);
+    // The window it opens gives the focus back to what had it.
+    expect(document.activeElement).toBe(block);
+  });
 });
 
 it('puts Map and En route first in a single slider row on non-compact mobile stops too', () => {
@@ -1155,7 +1088,6 @@ it('puts Map and En route first in a single slider row on non-compact mobile sto
   };
   const { container } = render(
     <MobileDispatchList
-      mode="day"
       date="2026-07-15"
       services={[svc]}
       technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -1194,7 +1126,6 @@ it('clamps and flips the portaled reminder technician menu inside a 390x600 phon
     };
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[]}
         reminders={[reminder]}
@@ -1243,7 +1174,6 @@ it('clamps the stop technician picker horizontally when opened near the right ed
   try {
     render(
       <MobileDispatchList
-        mode="day"
         date="2026-07-15"
         services={[SERVICE]}
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
@@ -1275,7 +1205,6 @@ it('keeps keyboard focus on the selected technician option across parent rerende
   const technicians = [{ id: 'tech-1', name: 'Alex Tech' }, { id: 'tech-2', name: 'Bailey Tech' }];
   const { rerender } = render(
     <MobileDispatchList
-      mode="day"
       date="2026-07-15"
       services={[assigned]}
       technicians={technicians}
@@ -1294,7 +1223,6 @@ it('keeps keyboard focus on the selected technician option across parent rerende
   // Parent rerender with a new services reference must not reset focus back to Unassign.
   rerender(
     <MobileDispatchList
-      mode="day"
       date="2026-07-15"
       services={[{ ...assigned, notes: 'Readiness refreshed' }]}
       technicians={technicians}
@@ -1304,37 +1232,32 @@ it('keeps keyboard focus on the selected technician option across parent rerende
   expect(document.activeElement).toBe(bailey);
 });
 
-it('shows the last week at once with its actions locked, until that week answers', async () => {
-  vi.stubGlobal('innerWidth', 390);
-  const week = (name) => ({ ok: true, json: async () => ({ startDate: '2026-12-21', days: [{ date: '2026-12-24', services: [{ ...SERVICE, customerName: name }] }] }) });
-  fetch.mockResolvedValue(week('Old Name'));
+it('locks the last copy of a day until the server answers, the press-and-hold menu included', async () => {
   const onEdit = vi.fn();
   const onOpenStopMenu = vi.fn();
-  const show = () => render(<MobileDispatchList mode="week" date="2026-12-24" onEdit={onEdit} onOpenStopMenu={onOpenStopMenu} technicians={[]} />);
-  const longPress = async (name) => {
+  const list = (held) => <MobileDispatchList date="2026-12-24" held={held} dayReady={!held} services={[SERVICE]} onEdit={onEdit} onOpenStopMenu={onOpenStopMenu} />;
+  const press = async () => {
     vi.useFakeTimers();
-    fireEvent.pointerDown(screen.getByText(name), { button: 0, isPrimary: true, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('Pat Sample'), { button: 0, isPrimary: true, pointerType: 'touch' });
     await act(async () => vi.advanceTimersByTime(600));
     vi.useRealTimers();
   };
-  const first = show();
-  await screen.findByText('Old Name');
-  first.unmount();
-  let answer;
-  fetch.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
-  show();
-  const old = screen.getByText('Old Name');
-  expect(old.closest('fieldset')).toBeDisabled();
-  await longPress('Old Name');
-  fireEvent.click(old);
-  expect(onOpenStopMenu).not.toHaveBeenCalled();
+  const { rerender } = render(list(true));
+  expect(screen.getByText('Pat Sample').closest('fieldset')).toBeDisabled();
+  fireEvent.click(screen.getByText('Pat Sample'));
+  await press();
   expect(onEdit).not.toHaveBeenCalled();
-  await act(async () => answer(week('New Name')));
-  expect(screen.queryByText('Old Name')).toBeNull();
-  fireEvent.click(screen.getByText('New Name'));
+  expect(onOpenStopMenu).not.toHaveBeenCalled();
+  rerender(list(false));
+  fireEvent.click(screen.getByText('Pat Sample'));
   expect(onEdit).toHaveBeenCalledTimes(1);
-  await longPress('New Name');
+  await press();
   expect(onOpenStopMenu).toHaveBeenCalledTimes(1);
-  forgetLastLists();
-  vi.unstubAllGlobals();
+});
+
+it('shows a technician no weather and totals strip above the stops', () => {
+  const day = (dayPlan) => render(<MobileDispatchList date="2026-07-15" compactDay services={[]} technicians={[]} dayPlan={dayPlan} />);
+  expect(day(undefined).container.querySelector('[data-status-ticker]')).not.toBeNull();
+  cleanup();
+  expect(day({ strip: false }).container.querySelector('[data-status-ticker]')).toBeNull();
 });

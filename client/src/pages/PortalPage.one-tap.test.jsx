@@ -87,7 +87,7 @@ describe('one-tap purchase CTA gating', () => {
   it('oneTap:true + priced offer → Add-now is the ONLY CTA (owner ruling: no secondary ask, no priority chip)', async () => {
     api.getPropertyRecommendations.mockResolvedValue(recommendations());
     renderDashboard();
-    const buy = await screen.findByText('Add now — $84.00 per application');
+    const buy = await screen.findByText('Add now, $84.00 per application');
     expect(buy).toBeInTheDocument();
     // Owner ruling 08-13: yellow glass accent, same as the Waves AI Ask button.
     expect(buy.closest('button')).toHaveAttribute('data-glass-accent');
@@ -101,8 +101,8 @@ describe('one-tap purchase CTA gating', () => {
   it('oneTap:false keeps the request-only CTA — no buy button', async () => {
     api.getPropertyRecommendations.mockResolvedValue(recommendations({ oneTap: false }));
     renderDashboard();
-    expect(await screen.findByText('Get estimate')).toBeInTheDocument();
-    expect(screen.queryByText(/Add now —/)).not.toBeInTheDocument();
+    expect(await screen.findByText('Get a price')).toBeInTheDocument();
+    expect(screen.queryByText(/Add now,/)).not.toBeInTheDocument();
     expect(screen.queryByText('Ask a question instead')).not.toBeInTheDocument();
   });
 
@@ -111,14 +111,14 @@ describe('one-tap purchase CTA gating', () => {
       cards: [{ ...PRICED_OFFER_CARD, mode: 'quote_cta', option: null, ctaLabel: 'Request a quote' }],
     }));
     renderDashboard();
-    expect(await screen.findByText('Get estimate')).toBeInTheDocument();
-    expect(screen.queryByText(/Add now —/)).not.toBeInTheDocument();
+    expect(await screen.findByText('Get a price')).toBeInTheDocument();
+    expect(screen.queryByText(/Add now,/)).not.toBeInTheDocument();
   });
 
   it('the buy tap opens the purchase overlay and inits with the rendered offer identity', async () => {
     api.getPropertyRecommendations.mockResolvedValue(recommendations());
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     // Overlay opens in its loading state while /init is in flight.
     expect(await screen.findByRole('dialog', { name: /Add Lawn Care/ })).toBeInTheDocument();
     expect(api.oneTapInit).toHaveBeenCalledWith({
@@ -160,7 +160,7 @@ describe('one-tap purchase CTA gating', () => {
     });
 
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
 
     // TERMS: server text renders verbatim; agreeing advances to the picker.
     expect(await screen.findByText('Server terms text.')).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe('one-tap purchase CTA gating', () => {
     });
 
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(await screen.findByText('Server terms text.')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Agree and choose a time'));
 
@@ -257,7 +257,7 @@ describe('one-tap purchase CTA gating', () => {
     });
 
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
 
     // TERMS: list price, the discount and the price paid; then current services.
     expect(await screen.findByText('$93.33 per application')).toBeInTheDocument();
@@ -293,7 +293,7 @@ describe('one-tap purchase CTA gating', () => {
       slots: { primary: [], expander: [], nearby: false },
     });
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(await screen.findByText('Price')).toBeInTheDocument();
     expect(screen.queryByText('List price')).not.toBeInTheDocument();
     expect(screen.queryByText(/Your current services/)).not.toBeInTheDocument();
@@ -328,7 +328,7 @@ describe('one-tap purchase CTA gating', () => {
     api.oneTapInit.mockReturnValue(new Promise((resolve) => { resolveInit = resolve; }));
     api.oneTapRelease.mockResolvedValue({ released: true });
     const view = renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(api.oneTapInit).toHaveBeenCalled();
     // Overlay unmounts while /init is still in flight — cleanup sees no id.
     view.unmount();
@@ -351,7 +351,7 @@ describe('one-tap purchase CTA gating', () => {
     api.oneTapReserve.mockResolvedValue({ scheduledServiceId: 'ss-1', expiresAt: new Date(Date.now() + 900000).toISOString(), holdMinutes: 15 });
     api.oneTapConfirm.mockReturnValue(new Promise(() => {})); // never settles
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     await screen.findByText(/held for 15 minutes/);
@@ -382,7 +382,7 @@ describe('one-tap purchase CTA gating', () => {
     api.oneTapReserve.mockReturnValue(new Promise((resolve) => { resolveReserve = resolve; }));
     api.oneTapRelease.mockResolvedValue({ released: true });
     const view = renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     expect(api.oneTapReserve).toHaveBeenCalledWith('p-1', 'slot-1');
@@ -399,7 +399,7 @@ describe('one-tap purchase CTA gating', () => {
     const stale = Object.assign(new Error('offer changed'), { status: 409 });
     api.oneTapInit.mockRejectedValue(stale);
     renderDashboard();
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(await screen.findByText('This offer changed')).toBeInTheDocument();
     expect(screen.getByText('Refresh the page')).toBeInTheDocument();
   });
@@ -429,14 +429,14 @@ describe('My Plan "Add a service"', () => {
     api.oneTapOffers.mockResolvedValue({ offers: [offer(), TREE, RODENT] });
     render(<MyPlanTab customer={customer} />);
 
-    expect(await screen.findByText('Add to your plan')).toBeInTheDocument();
+    expect(await screen.findByText('You could add')).toBeInTheDocument();
     expect(screen.getByText('9 applications a year.')).toBeInTheDocument();
     expect(screen.getByText('6 visits a year.')).toBeInTheDocument();
     expect(screen.getByText('Quarterly station service.')).toBeInTheDocument();
-    expect(screen.getByText('Add now — $80.10 per application')).toBeInTheDocument();
-    expect(screen.getByText('Add now — $84.00 per application')).toBeInTheDocument();
+    expect(screen.getByText('Add now, $80.10 per application')).toBeInTheDocument();
+    expect(screen.getByText('Add now, $84.00 per application')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Add now — $96.00 per application'));
+    fireEvent.click(screen.getByText('Add now, $96.00 per application'));
     expect(await screen.findByRole('dialog', { name: /Add Tree & Shrub Care/ })).toBeInTheDocument();
     // The second card's identity, not the first's: the server prices and
     // drift-checks the family named here.
@@ -449,7 +449,7 @@ describe('My Plan "Add a service"', () => {
     api.oneTapOffers.mockResolvedValue({ offers: [] });
     render(<MyPlanTab customer={customer} />);
     await vi.waitFor(() => expect(api.oneTapOffers).toHaveBeenCalled());
-    expect(screen.queryByText('Add to your plan')).not.toBeInTheDocument();
+    expect(screen.queryByText('You could add')).not.toBeInTheDocument();
   });
 
   it('a cancelled account never asks for offers', () => {

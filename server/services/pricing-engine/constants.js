@@ -679,16 +679,13 @@ const SHADE_RULES = {
 //     instead of silently pricing zero trees.
 //   - The 6-visit Standard program is the MANDATED default (matches the
 //     "10/10 SWFL Tree & Shrub Protocol" six_x cadence in
-//     server/config/protocols.json). Light (4x, protocol four_x) was
+//     server/config/protocols.json). The office may also sell 4 visits
+//     as four_x (owner 2026-12-22). Light (the old, cheaper 4x) was
 //     RETIRED for new sales 2026-09-24 (hidden: true below) and is priced
-//     only to replay the grandfathered quarterly plan. The 9x Enhanced tier was
-//     retired in v4.5 and UN-RETIRED as an UPSELL (owner directive
-//     2026-07-23): every-6-weeks coverage for heavy-pressure/high-value
-//     landscapes, never auto-recommended — Standard stays the default and
-//     recommendation. Visits 7-9 are lighter foliar insect/disease apps, so
-//     Enhanced material runs 1.25x the Standard annual budget
-//     (enhancedFactor), not 1.5x — fert and Snapshot stay on their own
-//     calendar. The 12x Premium tier REMAINS retired; legacy `premium`
+//     only to replay the grandfathered quarterly plan. The 9x Enhanced tier
+//     is RETIRED for new sales too (owner 2026-12-24, replacing his
+//     2026-07-23 upsell order); it stays here so saved 9x data still prices.
+//     Its material runs 1.25x the Standard annual budget (enhancedFactor). The 12x Premium tier REMAINS retired; legacy `premium`
 //     requests map to `standard` with a warning. See
 //     service-pricing.js#normalizeTreeShrubTier.
 // ============================================================
@@ -717,7 +714,8 @@ const TREE_SHRUB = {
     // includeHiddenTiers anchor call is needed anywhere.
     light:     { label: 'Light', frequency: 4, monthlyFloor: r(22), hidden: true },
     standard:  { label: '6x applications/yr', frequency: 6, monthlyFloor: r(35) },
-    enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48) },
+    // Off new quotes (owner 2026-12-24); hidden the same way as light. Lawn's 9x is a separate table and stays sold.
+    enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48), hidden: true },
     // 4 visits a year, sold by the office only (owner 2026-12-22). Its own key,
     // not a revival of `light`: it carries the full product budget (no
     // lightFactor). officeOnly: staff quoting accepts it, and every public,
@@ -1093,7 +1091,7 @@ const MOSQUITO = {
   // lots grow rather than pricing big jobs out.
   priceStepSqFt: 500,
   productCosts: {
-    bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90 (owner 2026-11-18; was Atticus Talak 96 fl oz @ $41.57).
+    polyzoneOz: 377.73 / 128,       // Suspend PolyZone 1 gal (128 fl oz) @ $377.73, the barrier product on the written card (was Crosscheck).
     tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
     summitDunkTablet: 26.88 / 20,   // Summit Mosquito Dunks 20 @ $26.88 (Amazon; SiteOne is by request only).
@@ -1102,13 +1100,31 @@ const MOSQUITO = {
   // inventory catalog's best approved price when it sits inside [0.5x, 2x] of the value above (db-bridge
   // syncMosquitoProductCostsFromCatalog). 'oz' divides by the row's unit_size_oz; 'count' by its pack count.
   productCostCatalog: {
-    bifenthrinOz: { catalogProductName: 'LESCO Crosscheck Plus', per: 'oz' },
+    polyzoneOz: { catalogProductName: 'Suspend Polyzone', per: 'oz' },
     summitDunkTablet: { catalogProductName: 'Summit Mosquito Dunk Tablets', per: 'count' },
   },
+  // Reported cost only (owner 2026-12-25, "it depends on lot size", moderate landscaping as the standard): 20% of the lot is
+  // sprayed, at the written card's 1,500 sq ft a gallon. The oz figures are per mixed gallon. The tech's
+  // mixing card is separate and does not read this.
   productUsage: {
-    bifenthrinBaseOz: 3,
-    bifenthrinOzPer1000: 0.5,
+    sprayedLotShare: 0.20,
+    sprayedSqFtPerGallon: 1500,
+    polyzoneOz: 1.1,
     tekkoProOz: 1,
+  },
+  // Reported cost only: the owner's standard figures for a visit (2026-12-25, "fix numbers, based on universal figures").
+  // Minutes on site = fixed (first fill included) + field time for the sprayed area + refills of the 14 L mist blower, rounded
+  // up to the next 5. Scheduling keeps its own minutes. The vehicle dollars are on top of GLOBAL.LABOR_RATE on his word.
+  visitCost: {
+    fixedMinutes: 10,
+    fieldMinutes: 15,
+    fieldSqFt: 1600,
+    refillMinutes: 5,
+    tankGallons: 14 / 3.785411784,
+    roundToMinutes: 5,
+    driveMinutes: 10,
+    vehicle: 5,
+    callbackReserve: 3,
   },
   addOns: {
     in2CareStation: { price: r(39), cost: 13.14, label: 'Mosquito Station' },
@@ -1275,6 +1291,10 @@ const TERMITE = {
     // null = the same rate for every station; the $27 lives in Settings.
     setupFirstStations: 8,
     setupPerStationAfter: null,
+    // Our lowest yearly price when meeting another price (termite-operator-terms.js). The amounts are in Settings only:
+    // this repo is public. null = no price is met.
+    matchMinWithPest: null,
+    matchMinAlone: null,
     annualBase: r(249),
     annualStep: r(50),
     bracketStations: 5,
@@ -1293,6 +1313,8 @@ const TERMITE = {
     setupPerStation: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
     setupFirstStations: Object.freeze({ min: 1, max: 100, integer: true, label: 'a whole number of stations between 1 and 100' }),
     setupPerStationAfter: Object.freeze({ min: 1, max: 200, integer: true, label: 'a positive whole-dollar $/station setup no greater than 200' }),
+    matchMinWithPest: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar yearly price no greater than 2000' }),
+    matchMinAlone: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar yearly price no greater than 2000' }),
     annualBase: Object.freeze({ min: 1, max: 2000, integer: true, label: 'a positive whole-dollar annual fee no greater than 2000' }),
     annualStep: Object.freeze({ min: 0, max: 500, integer: true, label: 'a non-negative whole-dollar bracket step no greater than 500' }),
     bracketStations: Object.freeze({ min: 1, max: 50, integer: true, label: 'a whole number of stations between 1 and 50' }),
@@ -1462,7 +1484,7 @@ const RODENT = {
     legacyAliases: { medium: 'standard' },
   },
 
-  // ── Dead Rodent Removal & Odor Treatment (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
+  // ── Dead Rodent Removal (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
   // FIXED tier prices, ONE per access tier (owner 2026-10-29: "make easy reach 199, and attic
   // search 299" after a second market check, then "think we just have the 3 options, and can
   // discount if they have other work"). Other rodent work on the same estimate does not lower

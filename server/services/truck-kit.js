@@ -287,7 +287,7 @@ async function kitForTruck(vehicleId, conn = db) {
     .where({ assigned_vehicle_id: vehicleId })
     .whereIn('status', KIT_STATUSES)
     .orderBy([{ column: 'category' }, { column: 'name' }])
-    .select('id', 'name', 'asset_tag', 'category', 'serial_number', 'condition_rating', 'kit_key');
+    .select('id', 'name', 'make', 'asset_tag', 'category', 'serial_number', 'condition_rating', 'kit_key');
   if (!rows.length) return [];
   const open = await conn('maintenance_alerts')
     .whereIn('equipment_id', rows.map((r) => r.id))

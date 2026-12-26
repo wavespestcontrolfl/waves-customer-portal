@@ -2340,7 +2340,7 @@ describe('owner stop office bell muting and Tech #2 stretch cap (owner 2026-12-1
     const bell = stretchAlertBell({ name: 'Mike Carter' }, am);
     expect(bell.title).toBe('Schedule — Mike running late (morning)');
     expect(bell.title.length).toBeLessThanOrEqual(60);
-    expect(bell.body).toMatch(/Mike is behind schedule this morning/);
+    expect(bell.body).toBe('Mike is behind schedule this morning. Open the schedule to check overdue stops.');
     expect(bell.link).toBe('/admin/dispatch?tab=schedule&date=2027-01-05');
 
     const longName = stretchAlertBell({ name: 'BartholomewAlexandrovichTheThird' }, { ...am, label: 'afternoon' });

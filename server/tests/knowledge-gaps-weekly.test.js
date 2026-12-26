@@ -10,9 +10,29 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const { runKnowledgeGapsWeekly, withoutSavedGaps, _private } = require('../services/knowledge/knowledge-gaps-weekly');
 
-const { composeGapsAlert, reportWindow, questionKey } = _private;
+const { composeGapsAlert, withBarGaps, reportWindow, questionKey } = _private;
 const NOW = new Date('2026-10-05T13:00:00Z'); // Monday 9:00 ET, after the 8:43 tick
 const row = (query, askedBy = 'lead_agent', coverage = 'none', at = '2026-10-01T15:00:00Z') => ({ query, asked_by: askedBy, coverage, created_at: at });
+
+describe('what the Intelligence Bar could not do', () => {
+  const gap = (id, summary, seen = 1) => ({ id, summary, source: 'intelligence-bar', seen_in_window: seen });
+
+  test('is listed first in the same weekly row, with how often each came up', () => {
+    const { spec, detail } = withBarGaps(composeGapsAlert({ rows: [row('chinch bugs')] }, NOW), [gap(41, 'move a drip line', 3), gap(42, 'print a label')]);
+    expect(composeAdminAlert(spec).headline).toBe('Content — fill 1 knowledge gap from last week');
+    expect(detail).toMatch(/^2 things the Intelligence Bar could not do:\n#41 move a drip line, 3 times\n#42 print a label\n\n1 question/);
+  });
+
+  test('gets a row of its own in a week with no knowledge gap, and a quiet week still writes nothing', async () => {
+    const raiseAlert = jest.fn().mockResolvedValue({ deduped: false });
+    await runKnowledgeGapsWeekly({ now: NOW, raiseAlert, loadWeek: async () => ({ rows: [], barGaps: [gap(41, 'move a drip line')] }) });
+    const [{ spec }] = raiseAlert.mock.calls[0];
+    expect(composeAdminAlert(spec).headline).toBe('Content — look at 1 thing the Intelligence Bar could not do');
+    expect(spec.link).toBe('/admin/agents');
+    expect(await runKnowledgeGapsWeekly({ now: NOW, raiseAlert, loadWeek: async () => ({ rows: [], barGaps: [] }) })).toMatchObject({ skipped: 'nothing_found' });
+    expect(raiseAlert).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('composeGapsAlert', () => {
   test('groups repeats (case and punctuation ignored) and ranks most asked first', () => {

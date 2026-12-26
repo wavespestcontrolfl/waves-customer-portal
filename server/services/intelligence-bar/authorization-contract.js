@@ -106,7 +106,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'accept_estimate',
   // An estimate sent to the customer (text and/or email) cannot be unsent.
   'send_estimate',
-  // The Dispatch board has no Reopen for a resolved Action Queue card.
+  // A resolved dispatch alert has no Reopen.
   'resolve_dispatch_alert',
   // An email cannot be unsent.
   'compose_email',
@@ -220,6 +220,7 @@ CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 // mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
+CURATED_PREVIEW_TOOL_NAMES.add('save_shelf_counts');
 CURATED_PREVIEW_TOOL_NAMES.add('add_house_note');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
@@ -390,6 +391,7 @@ const ACTION_LABELS = {
   approve_price: 'Approve a vendor price',
   run_tax_advisor: 'Run the tax advisor',
   adjust_stock: 'Adjust inventory stock',
+  save_shelf_counts: 'Save shelf counts',
   create_restock_request: 'Create a restock request',
   update_restock_request: 'Update a restock request',
   request_instant_payout: 'Request an INSTANT payout',
@@ -458,6 +460,8 @@ const OWN_CARD_LINES = {
   post_to_social: (p) => require('./social-post-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
+  // Every product, the count before and after, the words it came from, and every count not saved yet.
+  save_shelf_counts: (p) => require('./shelf-count-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
   // Every product and amount, the report word for word, what the customer is sent, and the bill.

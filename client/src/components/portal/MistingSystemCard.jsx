@@ -6,8 +6,8 @@
 //
 // Every date and time is ET (client/src/lib/timezone), never the device zone.
 // No prices, no product names, no buttons. Looks like the "At a glance" card.
-import Icon from '../Icon';
-import { COLORS as B, CUSTOMER_SECTION_LABEL } from '../../theme-brand';
+import { COLORS as B } from '../../theme-brand';
+import { PortalHeading } from './PortalHeading';
 import { addETDays, etDateString, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 const DEFAULT_CARD = { background: '#FFFFFF', border: '1px solid #E7E2D7', borderRadius: 16, position: 'relative' };
@@ -56,7 +56,7 @@ export default function MistingSystemCard({ system, now = new Date(), cardStyle 
   ];
   return (
     <section data-glass="card" data-testid="misting-system-card" style={{ ...cardStyle, padding: 20 }}>
-      <div data-glass="chip" style={CUSTOMER_SECTION_LABEL}><Icon name="droplet" size={14} strokeWidth={2} />Your misting system</div>
+      <PortalHeading>Your misting system</PortalHeading>
       <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
         {rows.map((item) => (
           <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'baseline', borderBottom: '1px solid #E7E2D7', paddingBottom: 10 }}>

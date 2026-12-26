@@ -30,7 +30,7 @@ function cleanText(value) {
 const SERVICE_EXPECTATIONS = Object.freeze({
   rodent_trapping: Object.freeze([
     'Trapping removes the rodents already inside, so captures usually slow down from one check to the next.',
-    'Sealing the entry points works best after captures stop and fresh droppings stop turning up, so new rodents can\'t move into the space the trapped ones left.',
+    'Sealing the entry points helps keep new rodents from moving in while the traps catch the ones still inside.',
     'Scratching and other noise usually ease as captures slow; if the noise keeps up or gets worse, that\'s worth telling us.',
   ]),
   termite_bait_station: Object.freeze([

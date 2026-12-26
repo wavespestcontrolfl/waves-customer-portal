@@ -115,18 +115,7 @@ test.each(['Jamie Example', '(941) 555-0101'])('search %s shares row/count crite
     expect(rows.bindings).toContain('%Example%');
   }
 });
-describe('GET /analytics/lost counts unresponsive leads', () => {
-  test('unresponsive leads are counted too, so no_response shows as a reason', async () => {
-    lead = null;
-    expect((await request('get', '/analytics/lost', {}, { start_date: '2030-09-24', end_date: '2030-09-24' })).error).toBeUndefined();
-    expect(queries[0].sql).toContain('"status" in (?, ?)');
-    expect(queries[0].bindings).toEqual(expect.arrayContaining(['lost', 'unresponsive']));
-    // The competitor breakdown stays on lost leads.
-    expect(queries[1].bindings).toContain('lost');
-    expect(queries[1].bindings).not.toContain('unresponsive');
-  });
-});
-test.each(['/analytics/funnel', '/analytics/response', '/analytics/lost'])('%s uses complete ET days', async path => {
+test.each(['/analytics/funnel', '/analytics/response'])('%s uses complete ET days', async path => {
   lead = null;
   expect((await request('get', path, {}, { start_date: '2030-09-24', end_date: '2030-09-24' })).error).toBeUndefined();
   for (const q of queries) expect(q.bindings.filter(v => v instanceof Date).map(v => v.toISOString())).toEqual(['2030-09-24T04:00:00.000Z', '2030-09-25T03:59:59.999Z']);

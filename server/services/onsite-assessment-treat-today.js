@@ -11,6 +11,7 @@ const featureGates = require('../config/feature-gates');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 const { isAssessmentVisit, scopeToAssessmentBookings } = require('./assessment-booking');
 const { createScheduledService } = require('./booking/create-scheduled-service');
+const { isSameDayFeeLine, stampSameDayFee } = require('./same-day-fee');
 
 const OFFER_TTL_MINUTES = 30;
 const OFFER_TTL_MS = OFFER_TTL_MINUTES * 60 * 1000;
@@ -79,7 +80,7 @@ function collectOneTimeRows(result = {}) {
     ...arrOf(nested.specItems),
     ...arrOf(result.specItems),
     ...lineItemOneTime,
-  ].filter((item) => item && item.onProg !== true && item.includedOnProgram !== true);
+  ].filter((item) => item && item.onProg !== true && item.includedOnProgram !== true && !isSameDayFeeLine(item));
 }
 
 // Mirrors acceptanceServiceLists buckets (recurring, nested recurring,
@@ -701,7 +702,7 @@ async function createOnsiteVisit1FromAssessment(trx, {
   });
   let created = await createScheduledService({
     trx,
-    insertData,
+    insertData: stampSameDayFee(insertData, { estimate, serviceMode: treatAsOneTime ? 'one_time' : 'recurring', visitDate: today }),
     cols,
     source: { sourceAction: BOOKING_ATTRIBUTION, bookingSource: BOOKING_ATTRIBUTION },
     idempotencyKey,

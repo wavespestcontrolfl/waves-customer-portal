@@ -179,8 +179,8 @@ const MATCH_RULES = [
       'rodent followup',
     ],
   },
-  // An exclusion follow-up: the traps came out at the exclusion visit (owner 2026-11-25, D15a), so it is a re-inspection of the sealed
-  // entries, never a trap reset. Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
+  // An exclusion follow-up: a re-inspection of the sealed entries about a week later. Traps left in from before the sealing come out
+  // on this card once it is quiet (owner 2026-12-24). Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
   {
     programKey: 'rodent',
     visit: 7,
@@ -196,6 +196,13 @@ const MATCH_RULES = [
     reason: 'rodent_trapping_sanitation',
     serviceKeys: ['rodent_trapping_exclusion_sanitation', 'rodent_trapping_sanitation'],
     terms: ['trapping & sanitation', 'trapping and sanitation', 'exclusion & sanitation', 'exclusion and sanitation'],
+  },
+  {
+    programKey: 'rodent',
+    visit: 12,
+    reason: 'rodent_dead_animal_sanitation',
+    serviceKeys: ['rodent_dead_animal_sanitation'],
+    terms: ['dead rodent removal & sanitation', 'dead rodent removal and sanitation'],
   },
   {
     programKey: 'rodent',

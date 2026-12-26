@@ -1081,4 +1081,4 @@ async function executeEmailTool(toolName, input, actionContext = {}) {
   }
 }
 
-module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal, classifyEmailDeliveryStatus };
+module.exports = { EMAIL_TOOLS, EMAIL_SHARED_TOOLS, executeEmailTool, draftEmailReply, renderedTextForLinkCheck, sendEmailReplyProposalRefusal, replyViaSmsProposalRefusal, classifyEmailDeliveryStatus, scopeEmailCandidates };

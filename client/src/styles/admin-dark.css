@@ -16,7 +16,7 @@
   html.admin-app[data-admin-theme="dark"] :is(.bg-white, .bg-surface-card) {
     background-color: #181b1f;
   }
-  html.admin-app[data-admin-theme="dark"] :is(.bg-zinc-50, .bg-surface-page, .bg-slate-50, .bg-gray-50, .bg-stone-50, .bg-\[\#FAF7EF\], .bg-\[\#F8FCF6\], .bg-\[\#F1F9EE\], .bg-\[\#F1F7FA\]) {
+  html.admin-app[data-admin-theme="dark"] :is(.bg-zinc-50, .bg-slate-50, .bg-gray-50, .bg-stone-50, .bg-\[\#FAF7EF\], .bg-\[\#F8FCF6\], .bg-\[\#F1F9EE\], .bg-\[\#F1F7FA\]) {
     background-color: #14171a;
   }
   html.admin-app[data-admin-theme="dark"] :is(.bg-zinc-100, .bg-surface-hover, .bg-surface-sunken, .bg-slate-100, .bg-gray-100, .bg-stone-100, .bg-\[\#F5F5F5\]) {
@@ -34,9 +34,6 @@
   @media (min-width: 768px) {
     html.admin-app[data-admin-theme="dark"] .md\:bg-white {
       background-color: #181b1f;
-    }
-    html.admin-app[data-admin-theme="dark"] .md\:bg-surface-page {
-      background-color: #111315;
     }
     html.admin-app[data-admin-theme="dark"] .md\:bg-surface-page\/95 {
       background-color: rgba(17, 19, 21, 0.95);
@@ -79,13 +76,13 @@
   }
 
   /* Switch & Radio high-contrast checked states */
-  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="true"] > span {
+  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="true"] > span {
     background-color: #111315;
   }
-  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="false"] {
+  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="false"] {
     background-color: #3d4450;
   }
-  html.admin-app[data-admin-theme="dark"] [role="switch"][aria-checked="false"] > span {
+  html.admin-app[data-admin-theme="dark"] [role="switch"]:not([data-label-switch])[aria-checked="false"] > span {
     background-color: #f4f5f6;
   }
   html.admin-app[data-admin-theme="dark"] input[type="radio"]:checked {

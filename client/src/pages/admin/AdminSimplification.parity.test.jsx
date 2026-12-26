@@ -111,7 +111,6 @@ describe("preserved Settings and diagnostic capabilities", () => {
   it("keeps runtime alerts, time windows, resume refresh and polling cleanup", async () => {
     mount(<ToolHealthPage />);
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings → Integrations" })).toHaveAttribute("href", "/admin/settings?tab=integrations");
     expect(fetch.mock.calls.some(([url]) => url.includes("/integrations/health"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "1h" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("tool-health?hours=1"))).toBe(true));

@@ -532,7 +532,7 @@ function PayoutReads({ list, matches, empty }) {
       )}
       {list.error && <ActionFeedback error onRetry={list.load}>Couldn&apos;t load payouts ({list.error}).</ActionFeedback>}
       {empty && !list.error && (
-        <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+        <ActionFeedback>No payouts yet</ActionFeedback>
       )}
     </div>
   );
@@ -1380,7 +1380,7 @@ export default function BankingPage() {
               label: "Available",
               value: balanceUnavailable ? "—" : fmtM(available),
               // What the Instant payout button can send: on a phone its tooltip is never seen.
-              sub: balanceError ? "Unavailable" : balance && `Instant: ${fmtM(instantAvailable)}`,
+              sub: !balanceError && balance && `Instant: ${fmtM(instantAvailable)}`,
             },
             {
               key: "pending",
@@ -1391,15 +1391,13 @@ export default function BankingPage() {
               key: "next",
               label: "Next payout",
               value: balanceUnavailable || !balance.next_payout ? "—" : fmtM(balance.next_payout.amount),
-              sub: balanceError
-                ? "Unavailable"
-                : balance && (balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
+              sub: !balanceError && balance && (balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
             },
             {
               key: "mtd",
               label: "Deposited",
               value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-              sub: statsError ? "Unavailable" : stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
+              sub: !statsError && stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
             },
           ]}
         />

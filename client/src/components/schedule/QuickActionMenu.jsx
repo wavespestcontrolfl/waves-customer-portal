@@ -1,25 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ClipboardList, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
+import { Link2, Navigation, UserRound, XCircle } from 'lucide-react';
 import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useSwipeDownToClose from '../../hooks/useSwipeDownToClose';
-import { callViaBridge } from '../admin/CallBridgeLink';
-import { customerMessageHref, stopPhone } from './customerMessageHref';
+import { customerMessageHref } from './customerMessageHref';
 import LinkCode from '../admin/LinkCode';
 import { ReviewTextCompose, useReviewTextOn } from '../tech/ReviewTextPanel';
 import { Sheet, SheetBody } from '../ui/Sheet';
 import useLinkLibrary from '../../hooks/useLinkLibrary';
 import { codeTitle, visitLinkForCode } from '../../lib/quickLinkCodes';
 import InlineTechPicker from './InlineTechPicker';
-import { callFromTechLine } from './techLineCall';
 import { stopSubtitle } from './timeWindow';
-import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
+import { cancelPermissionsFor } from './visitActions';
 
 // A row acts only on a press that began inside the open menu after it settled, so the long-press finger or a quick
-// second tap on ⋯ never lands on a row. Keyboard presses (click detail 0) act at once.
+// second tap on More never lands on a row. Keyboard presses (click detail 0) act at once.
 export const MENU_SETTLE_MS = 350;
 
 const rowClass = 'flex items-center gap-3 w-full min-h-12 text-left px-3 py-2 text-14 font-medium text-[color:var(--waves-ocean)] border-0 no-underline rounded-[10px] hover:bg-surface-hover aria-expanded:bg-[var(--waves-ice)] u-focus-ring';
@@ -88,7 +86,8 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
   if (!actions) return null;
-  const { visit, technicians, onEnRoute, onProtocol, onRefresh, tools = [] } = actions;
+  const { visit, technicians, onEnRoute, onRefresh, tools = [] } = actions;
+  if (!tools.length && !technicians.length && !onEnRoute) return null;
   const toggle = (key) => (event) => {
     if (!settled(event)) return;
     revealedAt.current = Date.now();
@@ -102,9 +101,6 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   };
   return (
     <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1" onClickCapture={panel ? guardChoice : undefined}>
-      <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
-        <ClipboardList {...iconProps} /> Protocol
-      </button>
       {tools.map(({ label, Icon, onOpen }) => (
         <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
           <Icon {...iconProps} /> {label}
@@ -136,11 +132,12 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   );
 }
 
-// The phone stop menu is open while service is set. A technician's
+// The phone stop menu is open while service is set. Call, Text and Move are on
+// the stop's own row, so they are not here. A technician's
 // day actions carry no technician list, so the page offers them no reassignment.
 // Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
 // Pulling the menu down closes it; the bar is also the way out for a tap, a keyboard or a screen reader.
-export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
+export default function QuickActionMenu({ service, office, dayActions, onQuickLink, linkPending, linkError, linkNotice, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
@@ -153,11 +150,8 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
   if (!service) return null;
 
   const name = String(service.customerName || '').trim();
-  const phone = stopPhone(service);
   const subtitle = stopSubtitle(service);
-  const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
   const allLinksHref = customerMessageHref(service, { requireCustomerId: true });
-  const showReschedule = Boolean(office && canRescheduleVisit(service));
   const { canCancelVisit } = cancelPermissionsFor(service, office);
 
   const settledSince = (event, since) => event.detail === 0 || pressStartedAt.current - since >= MENU_SETTLE_MS;
@@ -199,23 +193,6 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
           <div className="text-18 font-semibold">{name || 'Appointment'}</div>
           {subtitle && <div className="mt-1 text-14 text-ink-secondary">{subtitle}</div>}
         </header>
-        <div className="flex gap-2 empty:hidden [&>*]:flex-1 [&>*]:!min-h-12">
-          {showMessage && (
-            <Button onClick={rowAction(() => onMessage(service))}>
-              <MessageSquare {...iconProps} /> Message
-            </Button>
-          )}
-          {phone && (office ? (
-            // The bridge still asks for confirmation before placing a call.
-            <Button onClick={rowAction(() => setTimeout(() => callViaBridge(phone, name, undefined, service.customerId), 0))}>
-              <Phone {...iconProps} /> Call
-            </Button>
-          ) : (
-            <Button onClick={rowAction(() => setTimeout(() => callFromTechLine(service, phone, name), 0))}>
-              <Phone {...iconProps} /> Call
-            </Button>
-          ))}
-        </div>
         <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
           rowAction={rowAction} settled={settled} settledSince={settledSince} />
         {allLinksHref && (
@@ -229,11 +206,6 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
             linkNotice={linkNotice}
             onAllLinks={rowAction()}
           />
-        )}
-        {showReschedule && (
-          <Button className="w-full !min-h-12" onClick={rowAction(() => onReschedule(service))}>
-            <CalendarDays {...iconProps} /> Reschedule
-          </Button>
         )}
         {canCancelVisit && (
           <Button variant="ghost" className="w-full" onClick={rowAction(() => onCancel(service))}>

@@ -42,7 +42,7 @@ describe('OpenTimesBox mowing-day tags and ordering', () => {
       { date: '2035-01-02', status: 'open', mow: 'day', hours: [slot('2035-01-02', '09:00', { detourMinutes: 1, mow: 'day' })] },
       { date: '2035-01-03', status: 'open', hours: [slot('2035-01-03', '09:00', { detourMinutes: 12 })] },
     ];
-    expect(suggestedTimes(days).map((r) => r.date)).toEqual(['2035-01-03', '2035-01-02', '2035-01-01']);
+    expect(suggestedTimes(days).map((r) => r.date)).toEqual(['2035-01-03', '2035-01-01', '2035-01-02']);
 
     const onPick = vi.fn();
     render(
@@ -54,9 +54,9 @@ describe('OpenTimesBox mowing-day tags and ordering', () => {
       />,
     );
     const rows = screen.getAllByTestId('open-time-row');
-    expect(rows[1].textContent).toContain(MOW_DAY_TAG);
-    expect(rows[2].textContent).toContain(MOW_BEFORE_TAG);
-    fireEvent.click(rows[1]);
+    expect(rows[1].textContent).toContain(MOW_BEFORE_TAG);
+    expect(rows[2].textContent).toContain(MOW_DAY_TAG);
+    fireEvent.click(rows[2]);
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ date: '2035-01-02', mow: 'day' }));
   });
 });

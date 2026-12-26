@@ -362,7 +362,7 @@ router.get('/:type/:id', async (req, res, next) => {
       // Exactly what the customer sees at the tokenized report URL (null
       // for a type with no customer report page). The photo count feeds the
       // lawn report's "Based on N photos" line, as the public reader does.
-      customer_preview: config.customerPreview(row, { photoCount: photos.length }),
+      customer_preview: await require('./public-lawn-diagnostic').cardReport(row, config.customerPreview(row, { photoCount: photos.length })),
     }));
   } catch (err) {
     next(err);

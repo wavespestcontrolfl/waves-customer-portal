@@ -3,7 +3,8 @@
  *
  * GET    /                          — neighborhoods with their gate entries
  *                                     (?q= search, ?filter=needs_confirm|missing_codes,
- *                                     ?include_retired=1, ?neighborhood=<id>, ?limit, ?offset)
+ *                                     ?include_retired=1, ?limit, ?offset); ?neighborhood=<id>
+ *                                     answers that one, an empty one too, with its homes
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
  * PUT    /properties/:propertyId/neighborhood — the office links a property to a
@@ -33,6 +34,9 @@
  *                                     (owner 2026-12-20; services/visit-home-gate-code.js)
  * POST   /visits/:visitId/entries/:entryId/wrong — from a visit: report a
  *                                     neighborhood code wrong ({ code }: the code shown)
+ * POST   /visits/:visitId/entries/:entryId/worked — the same, for a code that opened
+ *                                     the gate (owner 2026-12-24): confirms that code and
+ *                                     shows it first; the others keep their standing
  * POST   /:neighborhoodId/merge     — merge this neighborhood into another of the
  *                                     same county ({ into, dryRun? }); dryRun answers
  *                                     the same counts and writes nothing
@@ -46,7 +50,7 @@
  * every route but the two /visits ones requires full admin, and every
  * response is no-store. The /visits routes (owner ruling 2026-10-03) also admit a technician, only
  * through a visit assigned to them: an added code is live at once, a code
- * marked wrong drops to needs_confirm and the office decides. No bell, but for a code saved to an unplaced home. QR / app passes are stored as instructions only,
+ * marked wrong drops to needs_confirm and the office decides. Two bells only: a code saved to an unplaced home, and a code that failed on two visits (services/gate-code-results.js). QR / app passes are stored as instructions only,
  * never as a code.
  *
  * Never log a code or an instructions value — ids and error codes only (knex
@@ -55,6 +59,7 @@
 const express = require('express');
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { recordResult } = require('../services/gate-code-results');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const {
   isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
@@ -122,6 +127,25 @@ function serializeEntry(row, { cutoff, conflicted, staffNames }) {
     // Where the gate is (owner 2026-10-24): a visit's Directions link routes
     // through it before the house. null = not set.
     gateLocation: gateLocationOf(row),
+  };
+}
+
+// The service's conflict rule (neighborhoodHasCodeConflict): two or more
+// live codes with at least one unconfirmed. Two codes the office has
+// confirmed are two real gates, not a conflict.
+function hasCodeConflict(entries) {
+  const liveCodes = entries.filter((r) => r.code && r.status !== 'retired');
+  return liveCodes.length > 1 && liveCodes.some((r) => r.status === 'needs_confirm');
+}
+
+function serializeHome(row) {
+  return {
+    id: row.id,
+    customerId: row.customer_id,
+    customerName: [row.first_name, row.last_name].filter(Boolean).join(' ') || row.company_name || null,
+    address: [row.address_line1, row.address_line2].filter(Boolean).join(', ') || null,
+    // The customer's own words, which the office has not confirmed: this home gets no codes yet.
+    unconfirmed: row.neighborhood_source === 'caller',
   };
 }
 
@@ -258,6 +282,8 @@ function validateEntry(body, current) {
 
 // The office (or a fresh on-site code) answering a "this code is wrong" report.
 const WRONG_REPORT_CLEARED = { flagged_wrong_at: null, flagged_wrong_by: null };
+// The time now, not when the transaction began: a confirmation that waited behind a wrong report is later than it.
+const clockNow = (trx) => trx.raw('clock_timestamp()');
 
 // Every other confirmed code in the neighborhood now needs confirming: a new
 // code means one of them is stale or the community has two gates.
@@ -420,6 +446,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
       if (where.home) return saveHomeGateCode(trx, { ...where.home, code, staffId: req.technicianId });
       if (where.status) return where;
       const { neighborhoodId } = where;
+      const opened = { visitId: req.params.visitId, staffId: req.technicianId, code, worked: true };
       // The code that worked at the gate is the confirmed one (owner ruling
       // 2026-10-03): live at once, and every other confirmed code there now
       // needs confirming, the office-add rule.
@@ -433,9 +460,10 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
         // Already on file (perhaps unconfirmed or reported wrong): this is
         // fresh evidence for it. Who first filed it stays as recorded.
         await trx('neighborhood_access').where({ id: existing.id }).update({
-          status: 'active', last_confirmed_at: trx.fn.now(), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
         });
         await demoteOtherActiveCodes(trx, neighborhoodId, existing.id);
+        await recordResult(trx, { entryId: existing.id, ...opened });
         return { status: 200, body: { id: existing.id, status: 'active' } };
       }
       const [ins] = await trx('neighborhood_access').insert({
@@ -446,10 +474,11 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
         status: 'active',
         source: isTechnicianRequest(req) ? 'tech' : 'office',
         source_technician_id: req.technicianId,
-        last_confirmed_at: trx.fn.now(),
+        last_confirmed_at: clockNow(trx),
       }).returning('id');
       const newId = ins.id ?? ins;
       await demoteOtherActiveCodes(trx, neighborhoodId, newId);
+      await recordResult(trx, { entryId: newId, ...opened });
       return { status: 201, body: { id: newId, status: 'active' } };
     });
     await announceGateChange(req, result);
@@ -462,11 +491,19 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
   }
 });
 
-router.post('/visits/:visitId/entries/:entryId/wrong', requireTechOrAdmin, async (req, res) => {
+// What each answer from the gate writes. Wrong is flagged, never retired (owner ruling 2026-10-03): the schedule tags it
+// "confirm on site" and the office decides. Worked confirms this code alone: another one there can be right too.
+const GATE_ANSWERS = {
+  worked: (trx) => ({ status: 'active', last_confirmed_at: clockNow(trx), ...WRONG_REPORT_CLEARED }),
+  wrong: (trx, staffId) => ({ status: 'needs_confirm', flagged_wrong_at: trx.fn.now(), flagged_wrong_by: staffId }),
+};
+
+router.post(['/visits/:visitId/entries/:entryId/worked', '/visits/:visitId/entries/:entryId/wrong'], requireTechOrAdmin, async (req, res) => {
   const { entryId } = req.params;
+  const answer = /\/worked\/?$/i.test(req.path) ? 'worked' : 'wrong';
   if (!UUID_RE.test(entryId)) return res.status(404).json({ error: 'Gate code not found' });
   // The code the technician was shown: an entry the office edited since is a
-  // different code, never tested at the gate, and is not flagged.
+  // different code, never tested at the gate, and is not answered.
   const shown = req.body && typeof req.body.code === 'string' ? req.body.code.trim() : '';
   if (!shown) return res.status(400).json({ error: 'code is required' });
   try {
@@ -486,21 +523,16 @@ router.post('/visits/:visitId/entries/:entryId/wrong', requireTechOrAdmin, async
       if (row.code.toLowerCase() !== shown.toLowerCase()) {
         return { status: 409, body: { error: 'That code was changed. Check your route for the new one.', code: 'entry_changed' } };
       }
-      // Flagged, never retired (owner ruling 2026-10-03): the schedule tags
-      // it "confirm on site" and the office decides.
-      await trx('neighborhood_access').where({ id: entryId }).update({
-        status: 'needs_confirm',
-        flagged_wrong_at: trx.fn.now(),
-        flagged_wrong_by: req.technicianId,
-        updated_at: trx.fn.now(),
-      });
-      return { status: 200, body: { id: entryId, status: 'needs_confirm' } };
+      const change = GATE_ANSWERS[answer](trx, req.technicianId);
+      await trx('neighborhood_access').where({ id: entryId }).update({ ...change, updated_at: trx.fn.now() });
+      await recordResult(trx, { entryId, visitId: req.params.visitId, staffId: req.technicianId, code: row.code, worked: answer === 'worked' });
+      return { status: 200, body: { id: entryId, status: change.status } };
     });
     await announceGateChange(req, result);
     return res.status(result.status).json(result.body);
   } catch (err) {
-    logFailure('visit mark wrong', err);
-    return res.status(500).json({ error: 'Could not report the gate code' });
+    logFailure(`visit mark ${answer}`, err);
+    return res.status(500).json({ error: answer === 'worked' ? 'Could not save that' : 'Could not report the gate code' });
   }
 });
 
@@ -509,9 +541,9 @@ router.use(requireAdmin);
 
 function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
   const bindings = [cutoff];
-  // The picker, search and Missing codes include active neighborhoods
-  // even with zero homes and zero entries, so an empty one can be found or reused.
-  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes';
+  // The picker, search, Missing codes and one asked for by id include active neighborhoods
+  // even with zero homes and zero entries, so an empty one can be found, opened or reused.
+  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes' || Boolean(onlyId);
   let where = includeEmpty ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
   if (onlyId) {
     where += ' AND n.id = ?';
@@ -526,6 +558,12 @@ function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
   }
   return { where, bindings };
 }
+
+// A neighborhood's homes: the active ones of customers who are not archived. The count on each row is of these.
+const homesOf = (neighborhoodId) => db('customer_properties as p').join('customers as c', 'c.id', 'p.customer_id')
+  .where({ 'p.neighborhood_id': neighborhoodId, 'p.active': true }).whereNull('c.deleted_at')
+  .orderByRaw("lower(COALESCE(NULLIF(CONCAT_WS(' ', NULLIF(c.first_name, ''), NULLIF(c.last_name, '')), ''), c.company_name)), p.address_line1, p.id")
+  .select('p.id', 'p.customer_id', 'p.address_line1', 'p.address_line2', 'p.neighborhood_source', 'c.first_name', 'c.last_name', 'c.company_name');
 
 router.get('/', async (req, res) => {
   try {
@@ -544,8 +582,8 @@ router.get('/', async (req, res) => {
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
       FROM neighborhoods n
       LEFT JOIN (
-        SELECT neighborhood_id, count(*) AS cnt FROM customer_properties
-        WHERE active AND neighborhood_id IS NOT NULL GROUP BY neighborhood_id
+        SELECT hp.neighborhood_id, count(*) AS cnt FROM customer_properties hp JOIN customers hc ON hc.id = hp.customer_id
+        WHERE hp.active AND hp.neighborhood_id IS NOT NULL AND hc.deleted_at IS NULL GROUP BY hp.neighborhood_id
       ) p ON p.neighborhood_id = n.id
       LEFT JOIN (
         SELECT neighborhood_id,
@@ -576,14 +614,11 @@ router.get('/', async (req, res) => {
       ? (await db('technicians').whereIn('id', staffIds).select('id', 'name')).map((t) => [t.id, t.name])
       : []);
     const merged = await mergesInto(db, ids);
+    const homes = onlyId && ids.length ? { properties: (await homesOf(onlyId)).map(serializeHome) } : {};
 
     const neighborhoods = page.map((n) => {
       const rows = byNeighborhood.get(n.id);
-      // The service's conflict rule (neighborhoodHasCodeConflict): two or more
-      // live codes with at least one unconfirmed. Two codes the office has
-      // confirmed are two real gates, not a conflict.
-      const liveCodes = rows.filter((r) => r.code && r.status !== 'retired');
-      const conflicted = liveCodes.length > 1 && liveCodes.some((r) => r.status === 'needs_confirm');
+      const conflicted = hasCodeConflict(rows);
       return {
         id: n.id,
         name: n.name,
@@ -591,6 +626,7 @@ router.get('/', async (req, res) => {
         propertyCount: n.property_count,
         hasConflict: conflicted,
         mergedIn: merged.get(n.id) || [],
+        ...homes,
         entries: rows
           .filter((r) => includeRetired || r.status !== 'retired')
           .map((r) => serializeEntry(r, { cutoff, conflicted, staffNames })),
@@ -768,7 +804,7 @@ router.post('/:neighborhoodId/entries', async (req, res) => {
         ...entry,
         status: unconfirmed ? 'needs_confirm' : 'active',
         source: 'office',
-        last_confirmed_at: unconfirmed ? null : trx.fn.now(),
+        last_confirmed_at: unconfirmed ? null : clockNow(trx),
       }).returning('id');
       const newId = ins.id ?? ins;
       // The office's new code is the confirmed one: any other live code in
@@ -813,7 +849,7 @@ router.patch('/entries/:id', async (req, res) => {
       if (row.status === 'retired') return { status: 409, body: { error: 'This entry is retired; add a new one instead' } };
       if (action === 'confirm') {
         await trx('neighborhood_access').where({ id }).update({
-          status: 'active', last_confirmed_at: trx.fn.now(), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
         });
         return { status: 200, body: { id, status: 'active' } };
       }
@@ -840,7 +876,7 @@ router.patch('/entries/:id', async (req, res) => {
       // who filed it.
       const confirmation = valueChanged
         ? {
-          status: 'active', last_confirmed_at: trx.fn.now(), source: 'office', source_customer_id: null,
+          status: 'active', last_confirmed_at: clockNow(trx), source: 'office', source_customer_id: null,
           source_technician_id: null, ...WRONG_REPORT_CLEARED,
         }
         : {};

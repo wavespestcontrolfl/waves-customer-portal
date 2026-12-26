@@ -50,6 +50,7 @@ on exercising real customer records or payment flows with live credentials.
      - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
      - Check empty search shows only the Waves face and an accessible name at rest, and a gray "Search" once tapped. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
+     - Check the three rules at the top of the contract: no explanatory text, fewer clicks, no clutter. Look at the screen empty and with a failed load, not only full.
      - Check rows and blocks against rules 14 to 20, then take the five-second test (rule 21). Check [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish): one thing stands out, spacing groups things, edges line up, and nothing moves while loading.
    - Customer surfaces: glass per `docs/design/customer-doc-style-guide.md`,
      tone per `docs/design/waves-customer-facing-design-brief.md` — do NOT

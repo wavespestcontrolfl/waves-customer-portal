@@ -198,3 +198,13 @@ it('exposes slotless approval in website mode when multi-hour office scheduling 
   expect(screen.getByRole('heading', { name: 'Approve Your Estimate' })).toBeInTheDocument();
   expect(screen.getByText('Approve now and our office will call to schedule')).toBeInTheDocument();
 });
+
+it('free termite station setup reads "No charge", with no $0.00 beside it', () => {
+  render(<WebsiteEstimateFlow {...base} oneTimeBreakdown={{ items: [
+    { service: 'termite_bait_installation', label: 'Station Setup', kind: 'included', waived: true, amount: 0 },
+    { service: 'wasp', label: 'Wasp Nest Removal', kind: 'included', amount: 0 },
+  ] }} />);
+  expect(screen.getAllByText('No charge')).toHaveLength(1);
+  expect(screen.getAllByText('$0.00')).toHaveLength(1);
+  expect(screen.getByText('Included')).toBeInTheDocument();
+});

@@ -43,6 +43,7 @@ const featureGates = require('../config/feature-gates');
 const { isUuid, parseJson, sameHome, copyIsCurrent } = require('./estimate-walkthrough-snapshot');
 const { etDateString, formatETDateWithYear } = require('../utils/datetime-et');
 const { asIfReleased, RELEASE_DRAFT_SQL } = require('./assessment-staff-edits');
+const { withCardPhotos, recheckCards } = require('./lawn-cards/page');
 
 const TABLE = 'estimate_photo_assessment_links';
 // The estimate page has its own greeting, its own price and its own next step.
@@ -158,7 +159,7 @@ async function offeredReport(type, assessment, estimate, knex, { lock = false } 
 
 // "Lawn assessment, Dec 21, 2026: chinch bug activity": which assessment staff are about to show.
 function offerLabel(type, assessment, report) {
-  const found = type === 'lawn' ? report.primary_finding || report.overall_status : report.identified?.label;
+  const found = type === 'lawn' ? report.cards?.findings[0]?.title || report.primary_finding || report.overall_status : report.identified?.label;
   return `${TYPE_LABELS[type]}, ${formatETDateWithYear(etDateString(new Date(assessment.created_at)))}${found ? `: ${found}` : ''}`;
 }
 
@@ -285,16 +286,23 @@ function copyServable(link, estimate) {
   return String(link.address || '') === String(estimate.address || '') || sameHome(link.address, estimate.address);
 }
 
+// A copy with photo cards, for this page view: its lines pass today's checks, and its photos are signed now.
+async function cardsServedNow(report, diagnosticId, knex) {
+  const row = await knex('lawn_diagnostics').where({ id: diagnosticId }).first('report_contract');
+  return withCardPhotos(recheckCards(report, parseJson(row?.report_contract)), { diagnosticId, knex });
+}
+
 async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, regulatedSurface, knex = db } = {}) {
   if (!enabled() || isPdfRenderPass || regulatedSurface === true || !estimate?.id) return {};
   try {
     const link = await knex(TABLE).where({ estimate_id: estimate.id }).first();
     if (!link) return {};
     const type = link.assessment_type;
-    if (copyServable(link, estimate)) return { photoAssessment: { type, report: parseJson(link.snapshot) } };
+    const served = (report) => (report?.cards ? cardsServedNow(report, link.assessment_id, knex) : report);
+    if (copyServable(link, estimate)) return { photoAssessment: { type, report: await served(parseJson(link.snapshot)) } };
     if (!staffPreview) return {};
     const report = await nextSendReport(link, estimate, knex, { saved: true });
-    return report ? { photoAssessment: { type, report, preview: true } } : {};
+    return report ? { photoAssessment: { type, report: await served(report), preview: true } } : {};
   } catch (err) {
     logger.warn(`[estimate-photo-assessment] doc block skipped for estimate ${estimate.id}: ${errCode(err)}`);
     return {};

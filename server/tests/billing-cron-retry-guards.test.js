@@ -864,6 +864,8 @@ describe('retry money exceptions alert the owner', () => {
   const orphan = () => Object.assign(new Error('ledger insert failed'), {
     code: 'STRIPE_CHARGED_DB_FAILED', stripePaymentIntentId: 'pi_orphan_retry', amount: '33.00',
   });
+  // What charge() throws on a real refusal; the row is null when it could not be saved.
+  const declined = () => Object.assign(new Error('Payment processing failed'), { paymentRecord: null });
   const chargeRejects = (err) => {
     StripeService.charge.mockRejectedValue(err);
     StripeService.chargeOneTime.mockRejectedValue(err);
@@ -911,7 +913,7 @@ describe('retry money exceptions alert the owner', () => {
 
   test('the third failed attempt writes a quiet alert to get the card updated', async () => {
     mockFailedPayments = [monthlyFailedPayment({ retry_count: 2 })];
-    chargeRejects(Object.assign(new Error('Your card was declined.'), { code: 'card_declined' }));
+    chargeRejects(declined());
 
     await BillingCron.processPaymentRetries();
 
@@ -924,5 +926,45 @@ describe('retry money exceptions alert the owner', () => {
     expect(alert.summary).toMatch(/^\$33\.00 failed 3 times and /);
     expect(alert.metadata).toMatchObject({ severity: 'needs-you', customerId: 'cust-1' });
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('an error of ours is not a decline: no try spent, no notice, no pause, and the run is reported as failed', async () => {
+    mockFailedPayments = [monthlyFailedPayment({ retry_count: 2 })];
+    chargeRejects(new Error('timeout acquiring a connection'));
+
+    await expect(BillingCron.processPaymentRetries()).rejects.toThrow('not tried because of an error: 1');
+
+    expect(mockPaymentUpdates).toEqual([]);
+    expect(ownerAlert('autopay-exhausted')).toBeUndefined();
+    expect(logAutopay).not.toHaveBeenCalled();
+    expect(require('../services/billing-retry-email-obligation').sendPaymentRetryNotice).not.toHaveBeenCalled();
+  });
+
+  test('no card or bank to charge is the customer\'s to fix, so it still climbs the ladder', async () => {
+    mockFailedPayments = [monthlyFailedPayment({ retry_count: 2 })];
+    chargeRejects(Object.assign(new Error('No Stripe autopay payment method on file'), { code: 'NO_AUTOPAY_METHOD' }));
+
+    await BillingCron.processPaymentRetries();
+
+    expect(ownerAlert('autopay-exhausted')).toBeDefined();
+    expect(mockPaymentUpdates).toEqual(expect.arrayContaining([expect.objectContaining({ retry_count: 3 })]));
+  });
+
+  test('one customer that cannot be read does not stop the next one from being tried', async () => {
+    mockFailedPayments = [monthlyFailedPayment({ id: 'pay-unread' }), monthlyFailedPayment({ id: 'pay-next' })];
+    const customer = mockCustomer;
+    let reads = 0;
+    Object.defineProperty(customer, 'then', { configurable: true, value: (resolve, reject) => {
+      delete customer.then;
+      reads += 1;
+      reject(new Error('read timeout'));
+    } });
+    StripeService.charge.mockResolvedValue({ id: 'pay-new', status: 'paid', amount: '33.00', metadata: '{}' });
+
+    await expect(BillingCron.processPaymentRetries()).rejects.toThrow('not tried because of an error: 1');
+
+    expect(reads).toBe(1);
+    expect(StripeService.charge).toHaveBeenCalledTimes(1);
+    expect(mockPaymentUpdates).toEqual([expect.objectContaining({ superseded_by_payment_id: 'pay-new' })]);
   });
 });

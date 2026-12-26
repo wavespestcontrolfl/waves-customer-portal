@@ -88,21 +88,23 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(estate147k.estimatedOnSiteMinutes).toBeLessThan(260);
   });
 
-  test('mosquito scales across all treatable sq ft and never mutates laborCost or triggers margin holds', () => {
+  test('mosquito scales across all treatable sq ft, apart from the reported labor cost, and never holds on margin', () => {
     const routine = priceMosquito(baseProperty({ lotSqFt: 10000, mosquitoTreatableSqFt: 8000 }));
     // 15 + 8*1.5 = 27
     expect(routine.estimatedOnSiteMinutes).toBe(27);
+    // Reported labor uses the owner's cost minutes for the lot (30, 100 and 190 here) plus 10 of drive, at $35 an hour.
+    expect(routine.costs.laborPerVisit).toBe(23.33);
 
     const oneAcre = priceMosquito(baseProperty({ lotSqFt: 43560, mosquitoTreatableSqFt: 35000 }));
     // 15 + 35*1.5 = 67.5 -> 68
     expect(oneAcre.estimatedOnSiteMinutes).toBe(68);
-    expect(oneAcre.costs.laborPerVisit).toBe(routine.costs.laborPerVisit);
+    expect(oneAcre.costs.laborPerVisit).toBe(64.17);
     expect(oneAcre.manualReviewReasons).not.toContain('margin_below_floor');
 
     const twoAcres = priceMosquito(baseProperty({ lotSqFt: 87120, mosquitoTreatableSqFt: 87120 }));
     // 15 + 87.12*1.5 = 145.68 -> 146
     expect(twoAcres.estimatedOnSiteMinutes).toBe(146);
-    expect(twoAcres.costs.laborPerVisit).toBe(routine.costs.laborPerVisit);
+    expect(twoAcres.costs.laborPerVisit).toBe(116.67);
     expect(twoAcres.manualReviewReasons).not.toContain('margin_below_floor');
   });
 

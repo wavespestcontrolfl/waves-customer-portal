@@ -1,7 +1,8 @@
 # Controlled Staff documents
 
 Policies, procedures and forms live in **Staff → Team → Documents**. Claudeopedia
-continues to hold editable knowledge. The technician reader is `/tech/documents`.
+continues to hold editable knowledge. A technician reads and signs them on the same
+page; the old field addresses open it.
 Staff tabs, document selections and version selections survive a page reload;
 clause anchors such as `#pto-accrual` open the matching procedure step on a phone.
 
@@ -66,6 +67,10 @@ PDFs include version and full hash in the footer;
 an acknowledgment export includes the actual recorded signer and timestamp.
 Effective, acknowledgment, due and completion times print in Eastern time.
 Only procedure records include clause checklists; forms print their typed answers.
+
+The form lists citations and record fields as rows, each with its own pop-up. A
+field keeps its id when its name changes. The type **Signature** saves the required
+text field `signed-name`, which makes the form a signed one.
 
 Bindings are restricted to `{{policy.pay_frequency}}`, `{{policy.pay_schedule}}`,
 `{{policy.pto_accrual}}`, `{{policy.paid_holidays}}`,

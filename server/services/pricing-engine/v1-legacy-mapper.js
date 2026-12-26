@@ -13,6 +13,7 @@
 
 const { priceTopDressing, priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
 const { TREE_SHRUB } = require('./constants');
+const { isDeadRodentLine } = require('./dead-rodent-lines');
 const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
 const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
@@ -81,19 +82,20 @@ const effectiveOneTimePrice = (li = {}) => {
 // the retired-cadence requote gate (estimate-public.js) is what actually
 // protects accept, not this preview ladder. priceTreeShrub itself still
 // prices 'light' correctly when called explicitly (grandfathered plans).
-const TREE_SHRUB_LEGACY_TIERS = ['standard', 'enhanced'];
+// The 9x tier left it the same way (owner 2026-12-24): new quotes carry one 6x row.
+const TREE_SHRUB_LEGACY_TIERS = ['standard'];
 
 // What a saved office 4x row says about itself: its key (the retired-plan gate
 // tells it from an old quarterly row by it), its schedule and its catalog row. It
 // has no picker to stamp these at accept, so without them a bundle booked it on
-// the pest cadence. 6x and 9x rows get nothing here.
+// the pest cadence. A 6x row gets nothing here: the page always sends its choice back.
 function officeOnlyTreeShrubRowFields(tsLI) {
   if (!isOfficeOnlyTreeShrubTier(tsLI?.tier)) return {};
   return { tier: tsLI.tier, frequency: 'quarterly', serviceKey: 'tree_shrub_quarterly' };
 }
 
 // An office-only 4x quote (owner 2026-12-22) shows its own program and nothing
-// else; a 6x or 9x quote never carries a 4x row, so no customer can pick it.
+// else; a 6x quote never carries a 4x row, so no customer can pick it.
 function officeOnlyTreeShrubRows(tsLI) {
   const label = treeShrubTierLabel(tsLI.tier);
   return [{
@@ -267,6 +269,9 @@ function oneTimeLineIdentityFields(li = {}) {
   return fields;
 }
 
+// The named fields the line has a value for, as they are.
+const presentFields = (li, keys) => Object.fromEntries(keys.filter((key) => li[key]).map((key) => [key, li[key]]));
+
 function areaAddOnFields(li = {}) {
   if (li.service !== 'area_addon') return {};
   return {
@@ -357,7 +362,7 @@ const SERVICE_LABEL = {
   exclusion: 'Exclusion',
   rodent_trapping: 'Rodent Trapping',
   rodent_sanitation: 'Rodent Sanitation',
-  rodent_dead_animal_removal: 'Dead Rodent Removal & Odor Treatment',
+  rodent_dead_animal_removal: 'Dead Rodent Removal', rodent_dead_animal_sanitation: 'Dead Rodent Removal & Sanitation',
   rodent_bundle_discount: 'Rodent Bundle Discount',
   rodent_guarantee: 'Rodent Guarantee Service',
   trap_only_retainer: 'Trap-Only Monitoring Retainer',
@@ -682,6 +687,7 @@ function termiteLegacyExtras(tbLI) {
       setupFee: tbLI.setup?.price ?? null,
       setupPerStation: tbLI.setup?.perStation ?? null,
       annualFee: tbLI.annualFee ?? null,
+      ...(tbLI.termiteTermsApplied ? { termiteTermsApplied: tbLI.termiteTermsApplied } : {}),
       visitsPerYear: tbLI.visitsPerYear,
     } : {}),
   };
@@ -749,6 +755,9 @@ function waivedLineFields(row) {
   return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
 }
 
+// A free station setup still prints as a row; a rented station's $0 install does not.
+const hasTermiteInstallRow = (tbLI) => (tbLI?.installation?.price || 0) > 0 || tbLI?.setup?.waived === true;
+
 function isDisplayableSpecItem(s) {
   return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied || s.waived === true);
 }
@@ -810,6 +819,7 @@ function mapSpecItemForLegacyOneTime(s) {
     customQuoteReason: s.customQuoteReason,
     fleaExteriorZones: s.fleaExteriorZones,
     ...specItemFlags(s),
+    ...presentFields(s, ['sameDayDate']),
     ...boraCareRowFields(s),
     source: s.source,
     pricingModel: s.pricingModel,
@@ -951,7 +961,7 @@ function mapV1ToLegacyShape(v1Result) {
         minimumAfterDiscountPerVisit: t.minimumAfterDiscountApplied ? t.minimumAfterDiscountPerVisit : null,
         bermudaSuppressionPerApp: t.bermudaSuppressionPerApp ?? null,
         margin: t.costFloorDetails && Number(t.annual) > 0
-          ? Math.round((1 - (t.costFloorDetails.annualCost + (Number(t.bermudaRemovalAnnualCost) || 0)) / t.annual) * 1000) / 1000
+          ? Math.round((1 - ((t.costFloorDetails.reportedCost ?? t.costFloorDetails).annualCost + (Number(t.bermudaRemovalAnnualCost) || 0)) / t.annual) * 1000) / 1000
           : null,
       },
     }));
@@ -1062,8 +1072,7 @@ function mapV1ToLegacyShape(v1Result) {
 
   // Mosquito → R.mq, R.mqMeta
   if (mqLI) {
-    const selectedIndex = (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier);
-    let ri = selectedIndex >= 0 ? selectedIndex : 0;
+    const ri = Math.max(0, (mqLI.tiers || []).findIndex(t => t.tier === mqLI.tier));
     R.mq = (mqLI.tiers || []).map((t, i) => {
       const selected = !!(t.isSelected ?? t.selected);
       const recommended = !!(t.isRecommended ?? t.recommended);
@@ -1089,7 +1098,9 @@ function mapV1ToLegacyShape(v1Result) {
       tierWasForced: !!mqLI.tierWasForced,
       recommendationReasons: Array.isArray(mqLI.recommendationReasons) ? mqLI.recommendationReasons : [],
       addOns: mqLI.addOns || null,
-      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat']),
+      // Report-only low-margin signals, as on pest and tree & shrub: the estimator shows the office a note.
+      finalMargin: mqLI.finalMargin,
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat', 'belowMarginFloor']),
       ri,
     };
   }
@@ -1528,8 +1539,7 @@ function mapV1ToLegacyShape(v1Result) {
       const mappedDetail = termiticideDetail(li, detail);
       v1SpecItems.push({
         service: li.service, name, price, det: mappedDetail,
-        ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
-        ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
+        ...presentFields(li, ['catalogServiceKey', 'addOnKey', 'sameDayDate']),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
         ...standaloneFireAntSpecFields(li),
@@ -1602,11 +1612,11 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.retainerBilling || li.trapOnlyRetainerBilling
           ? { retainerBilling: li.retainerBilling || li.trapOnlyRetainerBilling } : {}),
         ...boraCarePushFields(li),
-        // Dead Rodent Removal & Odor Treatment: the access tier and the engine's on-site minutes
+        // Dead Rodent Removal: the access tier and the engine's on-site minutes
         // travel with the sold row so the booking sizes its slot by the tier (45 or 90 minutes),
         // not only by the catalog default.
         ...foamDrillPushFields(li),
-        ...(li.service === 'rodent_dead_animal_removal'
+        ...(isDeadRodentLine(li.service)
           ? { deadAnimalTier: li.tier || null, ...(Number(li.durationMin) > 0 ? { onSiteMinutes: Number(li.durationMin) } : {}) }
           : {}),
         fleaExteriorZones: li.fleaExteriorZones || [],
@@ -1625,7 +1635,7 @@ function mapV1ToLegacyShape(v1Result) {
 
   // Termite installation → one-time items
   let tmInstall = 0;
-  if (tbLI && (tbLI.installation?.price || 0) > 0) {
+  if (hasTermiteInstallRow(tbLI)) {
     tmInstall = tbLI.installation.price;
     const isSetup = tbLI.installation?.kind === 'setup';
     const inst = tbLI.installation || {};
@@ -1636,7 +1646,7 @@ function mapV1ToLegacyShape(v1Result) {
       name: isSetup ? 'Station Setup' : `${CAP(tbLI.system)} Installation`,
       price: tmInstall,
       detail: require('./line-price-raises').termiteInstallDetailText(tbLI, isSetup),
-      ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
+      ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}), ...waivedLineFields(tbLI.setup),
       ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
       ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),
       ...(tbLI.installMultiDay === true ? { multiDay: true } : {}),
@@ -2269,6 +2279,7 @@ const AREA_ADDONS_ONE_TIME_ONLY_CODE = 'AREA_ADDONS_ONE_TIME_ACCEPT_ONLY';
 const AREA_ADDONS_ONE_TIME_ONLY_CUSTOMER_MESSAGE = 'This estimate includes add-on treatments that our office schedules with you directly. Please contact our office to finish booking.';
 
 module.exports = {
+  presentFields,
   mapV1ToLegacyShape,
   RECURRING_SERVICES,
   estimateDataCarriesBermudaSuppression,

@@ -99,12 +99,10 @@ describe("getAdminMobileTabs", () => {
     expect(getAdminMobileTabs("technician").map(({ id }) => id)).toEqual(["schedule", "communications", "customers", "inventory", "more"]);
   });
 
-  it("Menu owns Dashboard and Today, and owns Quotes only where it is not a tab", () => {
+  it("Menu owns Dashboard, and owns Quotes only where it is not a tab", () => {
     const more = ADMIN_MOBILE_TABS.find(({ id }) => id === "more");
     expect(isAdminNavItemActive(more, "/admin/dashboard")).toBe(true);
-    expect(isAdminNavItemActive(more, "/admin/today")).toBe(true);
     expect(isAdminNavItemActive(more, "/admin/pipeline")).toBe(false);
-    expect(isAdminNavItemActive(more, "/admin/today", "", { role: "technician" })).toBe(true);
     expect(isAdminNavItemActive(more, "/admin/inventory", "", { role: "technician" })).toBe(false);
   });
 });
@@ -137,7 +135,7 @@ describe("getAdminMobileMenu", () => {
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "jobs", "equipment", "knowledge",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
@@ -145,12 +143,11 @@ describe("getAdminMobileMenu", () => {
 
   it("lists the Schedule sections for a technician, with Scoreboard only while it is on", () => {
     const field = (role, options) => getAdminMobileMenu(role, options).businessGroups.find(({ id }) => id === "fieldOps").items;
-    expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
+    expect(field("technician", { scoreboard: true }).slice(0, 4).map(({ label, path }) => [label, path])).toEqual([
       ["Truck", "/admin/dispatch?tab=truck"],
       ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
-      ["Protocols", "/admin/dispatch?tab=protocols"],
+      ["SOPs", "/admin/dispatch?tab=protocols"],
       ["Reports", "/admin/dispatch?tab=reports"],
-      ["Resources", "/admin/dispatch?tab=resources"],
     ]);
     expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
@@ -292,7 +289,6 @@ describe("isAdminNavItemActive", () => {
 
 describe("role scoping (adminOnly)", () => {
   const TECH_VISIBLE_IDS = [
-    "today",
     "schedule",
     "truck",
     "staff",
@@ -371,7 +367,7 @@ describe("shared Field item list", () => {
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(expected);
     expect(techPhoneFieldOps).toEqual([
-      "scheduleTruck", "scheduleProtocols", "scheduleReports", "scheduleResources", "jobs", "equipment", "knowledge",
+      "scheduleTruck", "scheduleProtocols", "scheduleReports", "jobs", "equipment", "knowledge",
     ]);
   });
 });

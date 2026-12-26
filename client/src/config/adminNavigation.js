@@ -6,7 +6,6 @@ import {
   Building2,
   Calculator,
   Calendar,
-  CalendarCheck,
   Camera,
   ClipboardList,
   Clock,
@@ -62,17 +61,6 @@ export const ADMIN_NAV_ITEMS = {
     // of 403s for any other role. Technicians land on Schedule.
     adminOnly: true,
   },
-  // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // No menu lists it: Schedule holds the time clock too (owner 2026-12-24). The page stays for arrival alerts, visit
-  // links, alert settings and opening with no signal.
-  today: {
-    id: "today",
-    path: "/admin/today",
-    label: "Today",
-    hiddenFromMenu: true,
-    icon: CalendarCheck,
-    keywords: ["route", "field", "visits", "my day"],
-  },
   customers: {
     id: "customers",
     path: "/admin/customers",
@@ -109,7 +97,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "staff",
     path: "/admin/timetracking",
     label: "Staff",
-    keywords: ["time tracking", "timesheets", "team", "recruiting", "hiring", "careers"],
+    keywords: ["time tracking", "timesheets", "team", "staff documents", "policies", "recruiting", "hiring", "careers"],
     icon: Clock,
   },
   services: {
@@ -385,7 +373,7 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard", "today"] },
+  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
@@ -522,9 +510,8 @@ const MOBILE_BUSINESS_GROUPS = [
 const TECH_SCHEDULE_LINKS = [
   { id: "scheduleTruck", path: "/admin/dispatch?tab=truck", label: "Truck", icon: Truck },
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
-  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "Protocols", icon: ClipboardList },
+  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
-  { id: "scheduleResources", path: "/admin/dispatch?tab=resources", label: "Resources", icon: BookOpen },
 ];
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 
@@ -625,7 +612,7 @@ function pathnameFor(path) {
 // EVERY other /admin path — current or future — as owner-only. The API's
 // role middleware stays the real enforcement.
 const TECH_ALLOWED_PATH_PREFIXES = [
-  "/admin/today", // technician field workspace
+  "/admin/today", // removed; old links go on to Schedule
   "/admin/walkup-estimate", // scoped walk-up estimator (intake-bound server-side)
   "/admin/schedule",
   "/admin/dispatch",

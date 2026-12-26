@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Quiet customer app (motion audit 2026-11-02, owner pick 3A): the lawn
-// bars draw their real values on the first render, the Service Today tile
+// bars draw their real values on the first render, the Service today tile
 // is static, and the More sheet slides only when a pointer opened it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -87,7 +87,7 @@ describe('lawn charts draw at once', () => {
   });
 });
 
-describe('Service Today tile', () => {
+describe('Service today tile', () => {
   it('is a static tile: no animation on it and no pulse keyframes on the page', async () => {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     api.getSchedule.mockResolvedValue({ upcoming: [{
@@ -95,7 +95,7 @@ describe('Service Today tile', () => {
       windowStart: null, status: 'pending', customerConfirmed: false,
     }] });
     render(<ScheduleTab customer={{ id: 'cust-1', firstName: 'Pat', lastName: 'Customer', property: {} }} />);
-    const label = await screen.findByText('Service Today');
+    const label = await screen.findByText('Service today');
     const tile = label.parentElement.parentElement.firstElementChild;
     expect(tile.style.animation).toBe('');
     expect(tile.hasAttribute('data-sched-pulse')).toBe(false);

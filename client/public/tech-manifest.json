@@ -3,7 +3,7 @@
   "short_name": "Waves Admin",
   "id": "/tech/",
   "description": "Waves Pest Control admin and field workspace \u2014 route, protocols, on-site estimating.",
-  "start_url": "/admin/today",
+  "start_url": "/admin/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#FAFAFA",
@@ -30,7 +30,7 @@
   "shortcuts": [
     {
       "name": "Today's Route",
-      "url": "/admin/today",
+      "url": "/admin/dispatch?tab=schedule",
       "description": "Today's stops"
     },
     {

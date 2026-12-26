@@ -98,6 +98,14 @@ describe('upsertEmail — owned-sender guard', () => {
     expect('customer_id' in update).toBe(false);
   });
 
+  test('a reaction saved before reactions were read is marked as one on resync', async () => {
+    results.emails.first = { id: 'e-old', gmail_id: 'g-1', auto_action: null, label_ids: ['SENT'] };
+    const reaction = { reaction_emoji: '👍', reaction_to: '<m1@x>' };
+    await upsertEmail(parsedFrom('jane@example.com', { reaction }));
+    const update = calls.find((c) => c.table === 'emails' && c.ops.some(([op]) => op === 'update')).ops.find(([op]) => op === 'update')[1][0];
+    expect(update).toMatchObject(reaction);
+  });
+
   test('a customer sender still matches case-insensitively and links', async () => {
     results.customers = { id: 'cust-jane' };
     await upsertEmail(parsedFrom('Jane@Example.com'));

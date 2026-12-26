@@ -193,7 +193,23 @@ const RETIRED_PEST_FEATURE_KEYS = [
 const TERMITE_ANNUAL_PLAN_ROW_KEYS = {
   setupPerStation: 'setup_per_station', setupFirstStations: 'setup_first_stations', setupPerStationAfter: 'setup_per_station_after',
   annualBase: 'annual_base', annualStep: 'annual_step', bracketStations: 'bracket_stations', bracketFloor: 'bracket_floor',
+  matchMinWithPest: 'match_min_with_pest', matchMinAlone: 'match_min_alone',
 };
+
+// The bands live with the engine (TERMITE.annualPlanBounds), the same ones the replay resolver accepts a stamp against, so
+// they cannot drift. The two lowest matched prices go together, and the one with pest is never the higher: a customer who
+// drops pest must not pay less for termite.
+function termiteAnnualPlanProblem(data) {
+  const bad = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS).find(([knob, key]) => {
+    const { min, max, integer } = TERMITE.annualPlanBounds[knob];
+    const value = strictPricingNumber(data[key]);
+    return Object.hasOwn(data, key) && !(Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value)));
+  });
+  if (bad) return `termite_annual_plan.${bad[1]} must be ${TERMITE.annualPlanBounds[bad[0]].label}`;
+  const { match_min_with_pest: withPest, match_min_alone: alone } = data;
+  const minimumsOk = (withPest === undefined && alone === undefined) || Number(withPest) <= Number(alone);
+  return minimumsOk ? null : 'termite_annual_plan needs both lowest matched prices, and the one with pest no higher than the other';
+}
 
 function normalizeIncomingConfigData(configKey, data) {
   if (configKey === 'pest_features' && data && typeof data === 'object' && !Array.isArray(data)) {
@@ -280,7 +296,7 @@ function validateMosquitoMistingPricing(data) {
   return missing ? { ok: false, error: `mosquito_misting_pricing: ${missing} is missing. Send the whole object.` } : { ok: true };
 }
 
-// Dead Rodent Removal & Odor Treatment prices and on-site minutes (rodent_dead_animal_removal): bounded plain JSON numbers,
+// Dead Rodent Removal prices and on-site minutes (rodent_dead_animal_removal): bounded plain JSON numbers,
 // the whole object (a partial PUT would silently reset the tier it leaves out), the same validator the sync applies.
 function validateDeadAnimalRemovalPricing(data) {
   const config = require('../services/pricing-engine/dead-animal-removal-config');
@@ -497,14 +513,8 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     if (Object.keys(TERMITE_ANNUAL_PLAN_ROW_KEYS).some((key) => Object.hasOwn(data, key))) {
       return fail('termite_annual_plan requires canonical snake_case pricing keys');
     }
-    // The bands live with the engine (TERMITE.annualPlanBounds) — the same
-    // ones the replay resolver accepts a stamp against — so they cannot drift.
-    const bounds = TERMITE.annualPlanBounds;
-    const withinBand = (b) => (v) => Number.isFinite(num(v)) && num(v) >= b.min && num(v) <= b.max
-      && (!b.integer || Number.isInteger(num(v)));
-    const badKnob = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)
-      .find(([knob, key]) => Object.hasOwn(data, key) && !withinBand(bounds[knob])(data[key]));
-    if (badKnob) return fail(`termite_annual_plan.${badKnob[1]} must be ${bounds[badKnob[0]].label}`);
+    const problem = termiteAnnualPlanProblem(data);
+    if (problem) return fail(problem);
   } else if (configKey === 'termite_bond') {
     // Warranty-bond quarterly rates by term (owner 2026-07-20). Strictly
     // positive dollars — the db-bridge sync coerces and overwrites runtime
@@ -812,7 +822,7 @@ async function ensureTable() {
       // existing production row needed that read-modify-write migration to
       // correct (ensureTable's onConflict('config_key').ignore() never
       // updates an existing row's note).
-      { config_key: 'ts_material_rates', name: 'T&S Material Model (annual)', category: 'tree_shrub', sort_order: 1, data: JSON.stringify({ fixed: 15, per_tree: 4, per_sqft: 0.055, light_factor: 0.75, note: 'v4.6 protocol-derived annual material model: fixed foliar/micros load + 8-2-12 per tree/palm + Snapshot/13-0-13/spray per bed sqft. Light 4x runs light_factor of the spend. 6-visit Standard is the mandated default. Light 4x is RETIRED for new sales (owner directive 2026-09-24) — grandfathered/legacy pricing only, never offered or auto-recommended. Enhanced 9x is a live, customer-selectable upsell (owner directive 2026-07-23), never auto-recommended. Premium 12x stays retired.' }) },
+      { config_key: 'ts_material_rates', name: 'T&S Material Model (annual)', category: 'tree_shrub', sort_order: 1, data: JSON.stringify({ fixed: 15, per_tree: 4, per_sqft: 0.055, light_factor: 0.75, note: 'v4.6 protocol-derived annual material model: fixed foliar/micros load + 8-2-12 per tree/palm + Snapshot/13-0-13/spray per bed sqft. Light 4x runs light_factor of the spend. 6-visit Standard is the mandated default. Light 4x is RETIRED for new sales (owner directive 2026-09-24) — grandfathered/legacy pricing only, never offered or auto-recommended. Enhanced 9x is RETIRED for new sales (owner directive 2026-12-24), kept only to replay saved data. Premium 12x stays retired.' }) },
       { config_key: 'ts_monthly_floors', name: 'T&S Monthly Floor Prices', category: 'tree_shrub', sort_order: 2, data: JSON.stringify({ light: 22, standard: 35, note: 'Backstops, not expected prices — the v4.6 formula prices nearly all real properties above these. Keep light <= 2/3 of standard so a floored Light never exceeds Standard per month.' }) },
 
       // Palm
@@ -843,7 +853,7 @@ async function ensureTable() {
       // rodent_trap_check_additional, not a pricing_config key.
       { config_key: 'rodent_trapping', name: 'Rodent Trapping (Standard — flat $350, setup + 1 trap check)', category: 'rodent', sort_order: 6, data: JSON.stringify({ included_followups: 1, emergency_multiplier: 1.20, emergency_minimum_surcharge: 75 }) },
       { config_key: 'rodent_sanitation', name: 'Rodent Sanitation Tiers (bleach + wipe)', category: 'rodent', sort_order: 7, data: JSON.stringify({ light: { base: 395, floor: 395, included_sqft: 300, additional_per_sqft: 0.20, included_debris_cuft: 0, additional_debris_per_cuft: 12 }, standard: { base: 695, floor: 695, included_sqft: 750, additional_per_sqft: 0.30, included_debris_cuft: 10, additional_debris_per_cuft: 12 }, heavy: { base: 995, floor: 995, included_sqft: 750, additional_per_sqft: 0.55, included_debris_cuft: 25, additional_debris_per_cuft: 12, crawlspace_multiplier: 1.15, tight_access_multiplier: 1.25 } }) },
-      { config_key: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal & Odor Treatment (fixed tier prices)', category: 'rodent', sort_order: 11, data: JSON.stringify(require('../services/pricing-engine/dead-animal-removal-config').defaultDeadAnimalRemovalData()) },
+      { config_key: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal (fixed tier prices)', category: 'rodent', sort_order: 11, data: JSON.stringify(require('../services/pricing-engine/dead-animal-removal-config').defaultDeadAnimalRemovalData()) },
       { config_key: 'rodent_bundles', name: 'Rodent Bundle Discounts', category: 'rodent', sort_order: 8, data: JSON.stringify({ trap_exclusion: { discount: 0.07, floor: 895 }, trap_sanitation: { discount: 0.05, floor: 895 }, full_remediation: { discount: 0.10, floors: { light: 1195, standard: 1495, heavy: 1995 } } }) },
       { config_key: 'rodent_guarantee', name: 'Rodent Annual Guarantee Tiers', category: 'rodent', sort_order: 9, data: JSON.stringify({ standard: 199, complex: 249, estate: 299, eligibility_requires: ['trappingCompleted','exclusionCompleted','noActivityAfterFinalTrapCheck'] }) },
       { config_key: 'rodent_waveguard', name: 'Rodent WaveGuard Rules', category: 'rodent', sort_order: 10, data: JSON.stringify({ tier_qualifier: true, exclude_from_pct_discount: false, setup_credit: 0, note: 'Owner directive 2026-08-29: rodent bait is a full WaveGuard member — counts toward the tier and receives the tier discount.' }) },
@@ -1320,10 +1330,7 @@ router.post('/margin-check', async (req, res) => {
     const SERVICE_ORDER = [
       ['pest', { frequency: 'quarterly' }],
       ['lawn', { track: 'st_augustine', tier: 'enhanced' }],
-      // Standard is the documented T&S default/recommendation — while
-      // Enhanced was retired this request silently fell back to Standard,
-      // and the margin preview must keep sampling the default now that
-      // 'enhanced' prices as the real 9x upsell (never auto-recommended).
+      // Standard (6x) is the T&S program we sell; the margin preview samples it.
       ['treeShrub', { tier: 'standard' }],
       ['mosquito', { tier: 'monthly' }],
     ];
@@ -1710,13 +1717,13 @@ async function resolvePricingQuoteInput(body) {
   const { sanitizeClientIdentityFields, applyAuthoritativeRecurringCustomer } = require('../services/estimate-client-identity-fields');
   const input = sanitizeClientIdentityFields({ ...(body || {}) });
   // These calculators mint NEW quotes: only a currently-sold T&S program is
-  // accepted (4x Light retired 2026-09-24). Absent means the engine default.
+  // accepted (4x Light retired 2026-09-24, 9x 2026-12-24). Absent means the engine default.
   const tsTier = input.services?.treeShrub?.tier;
   const tsTierAbsent = tsTier === undefined || tsTier === null || (typeof tsTier === 'string' && tsTier.trim() === '');
   if (!tsTierAbsent) {
     const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
     if (!isSellableTreeShrubTier(tsTier)) {
-      const err = new Error('Tree & Shrub program must be standard or enhanced.');
+      const err = new Error('Tree & Shrub program must be standard.');
       err.status = 400;
       err.statusCode = 400;
       err.isOperational = true;

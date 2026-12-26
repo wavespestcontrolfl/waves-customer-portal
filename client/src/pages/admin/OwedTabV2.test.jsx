@@ -323,7 +323,7 @@ describe("OwedTabV2", () => {
     await waitFor(() => expect(screen.getByText("Send the caller an estimate")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open call" })).toHaveLength(2);
-    expect(screen.getByText("Promise tracking is off. Rows already on record stay here.")).toBeInTheDocument();
+    expect(screen.getByText("Promise tracking is off")).toBeInTheDocument();
   });
 
   it("asks before a promise is dismissed", async () => {

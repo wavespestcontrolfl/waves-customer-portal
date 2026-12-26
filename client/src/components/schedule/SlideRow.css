@@ -11,15 +11,21 @@
   scrollbar-width: none;
 }
 .slide-row::-webkit-scrollbar { display: none; }
-.slide { display: flex; flex: 0 0 100%; align-items: center; gap: 16px; min-width: 0; font-size: 14px; line-height: 1.4; scroll-snap-align: start; scroll-snap-stop: always; }
+.slide { position: relative; display: flex; flex: 0 0 100%; align-items: center; gap: 16px; min-width: 0; font-size: 14px; line-height: 1.4; scroll-snap-align: start; scroll-snap-stop: always; }
 .slide-picture { display: flex; flex: 0 0 112px; align-items: center; justify-content: center; height: 112px; background: #fff; border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
 /* The tile stays white in dark mode, for the product photos, so its icon keeps the light mode's blue. */
 .slide-picture > svg { color: #065a8c; }
+.slide-picture > .slide-photo { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 13px; object-fit: cover; }
 .slide-words { display: grid; flex: 1; gap: 6px; min-width: 0; }
 .slide-name { font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; }
 .slide-link { position: relative; display: inline-block; color: var(--waves-ocean); text-decoration: none; }
 .slide-link::after { content: ''; position: absolute; inset: -12px 0; }
+.slide-open { position: static; padding: 0; border: 0; font: inherit; color: inherit; text-align: left; background: none; cursor: pointer; }
+.slide-open::after { inset: 0; }
+/* Above a slide that opens as a whole, so its own links still work. */
+.slide-action { position: relative; }
 .slide-action > * { width: 100%; }
+.slide-action > * + * { margin-top: 8px; }
 .slide-action > div { justify-content: space-between; }
 @media (min-width: 1024px) {
   .slide-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); overflow: visible; }

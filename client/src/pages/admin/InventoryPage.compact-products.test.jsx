@@ -127,6 +127,19 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
   });
 
+  it.each([
+    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Best Price', 'Unit Cost', 'Vendor', 'Status', '']],
+    ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
+  ])('shows category and size once, under the name, and opens a row across every column (%s)', async (role, heads) => {
+    mount('tab=products', role);
+    const name = await screen.findByRole('button', { name: 'Zero stock bait' });
+    expect(name).toHaveTextContent('Zero stock baitRodent \u00b7 4 lb');
+    expect(screen.getAllByText(/Rodent|4 lb/)).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(heads);
+    fireEvent.click(name);
+    expect(name.closest('tr').nextElementSibling.firstElementChild.colSpan).toBe(heads.length);
+  });
+
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => String(url).includes('/inventory/stats')
@@ -260,39 +273,24 @@ describe('Inventory compact layout and products controls', () => {
     );
   });
 
-  it('renders an accessible horizontally scrollable section strip on phone and desktop, keeps selected tab in view, and respects technician role', async () => {
+  it('uses the shared page header, shows Add Product on Products only, and respects technician role', async () => {
     const origWidth = window.innerWidth;
-    const origScrollIntoView = Element.prototype.scrollIntoView;
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
     try {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
       const nav = screen.getByRole('navigation', { name: 'Inventory section' });
-      expect(screen.getByRole('heading', { name: 'Inventory' })).toHaveClass('sr-only', 'md:not-sr-only');
-      expect(nav).toHaveClass('inv-section-strip', 'u-scroll-strip');
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
       const productsBtn = screen.getByRole('button', { name: 'Products' });
       const vendorsBtn = within(nav).getByRole('button', { name: /^Vendors/ });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
-      expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
       expect(addProductBtn).toBeInTheDocument();
-      expect(addProductBtn).toHaveClass('ui-command-action', 'ui-btn-primary', 'inv-add-btn');
-      expect(addProductBtn.querySelector('svg')).toBeInTheDocument();
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-      // ArrowRight moves focus across the horizontal section strip. The Order list sits right after Products, so a
-      // phone shows it without a swipe (owner 2026-12-21).
-      productsBtn.focus();
-      fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
-      expect(within(nav).getByRole('button', { name: /^Order/ })).toHaveFocus();
-
       // Selecting Vendors moves aria-current and hides Add Product on non-Products tabs.
-      scrollSpy.mockClear();
       fireEvent.click(vendorsBtn);
       await waitFor(() => expect(vendorsBtn).toHaveAttribute('aria-current', 'page'));
-      expect(scrollSpy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' });
       expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
 
       // Technician sees only permitted sections, no Add Product, and no owner-only counts.
@@ -305,7 +303,6 @@ describe('Inventory compact layout and products controls', () => {
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /1 Order/ })).toBeInTheDocument();
     } finally {
-      Element.prototype.scrollIntoView = origScrollIntoView;
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
     }
   });

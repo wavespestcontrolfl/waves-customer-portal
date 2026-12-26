@@ -59,20 +59,16 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
     });
     render(<PPCDashboardPage />);
     expect(await screen.findByRole("button", { name: "Show days for (no campaign) · Google LSA" })).toBeInTheDocument();
-    // No campaigns: the card keeps its title and count, and there is no "none yet" card.
-    expect(screen.getByRole("heading", { name: "Campaigns" })).toBeInTheDocument();
-    expect(screen.getByText("0 active")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Campaigns" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open call matching" })).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/admin/ads/health", expect.anything());
   });
 
-  it("shows no alert when every load succeeds and links to Integrations for ad sync status", async () => {
+  it("shows no alert when every load succeeds", async () => {
     stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [RESULTS_URL]: NO_RESULTS });
     render(<PPCDashboardPage />);
     await screen.findByText("Google Search Ads");
     expect(await screen.findByText("No ad spend or leads in this period.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    const link = screen.getByRole("link", { name: "Open Integrations" });
-    expect(link).toHaveAttribute("href", "/admin/settings?tab=integrations&category=ads");
   });
 });

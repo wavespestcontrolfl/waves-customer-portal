@@ -27,7 +27,6 @@ describe('adminRoutePreload', () => {
     expect(routePreloadKeyForPath('/admin/estimates')).toBe('quotes');
     expect(routePreloadKeyForPath('/admin/customers')).toBe('customers');
     expect(routePreloadKeyForPath('/admin/more')).toBe('menu');
-    expect(routePreloadKeyForPath('/admin/today')).toBe('today');
     expect(routePreloadKeyForPath('/admin', { isMobile: true })).toBe('schedule');
     expect(routePreloadKeyForPath('/admin', { isMobile: false })).toBe('dashboard');
     expect(routePreloadKeyForPath('/admin/login')).toBeNull();

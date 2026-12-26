@@ -194,6 +194,11 @@ function applicationIssueSummary(fact) {
     : `Completed job has no application record for ${owed}.`;
 }
 
+// The bill, the report and the messages of a finished job that waits for the customer's other linked jobs are no gap yet
+// (linked-day-alerts.js speaks for them). What the field work itself left open is.
+const FIELD_WORK_TYPES = [CLOSEOUT_ALERT_TYPES.application, CLOSEOUT_ALERT_TYPES.photos, CLOSEOUT_ALERT_TYPES.signature, CLOSEOUT_ALERT_TYPES.contradiction];
+const dueNow = (issue, completionReason) => completionReason !== 'waiting_linked_jobs' || FIELD_WORK_TYPES.includes(issue.type);
+
 /**
  * Pure: closeout status → alert issues for one visit. Each issue:
  *   { type, fact, reason, summary, requiredPhotoCount?, actualPhotoCount? }
@@ -300,7 +305,7 @@ function closeoutIssuesForVisit(status) {
         || `Closeout records contradict each other (${String(c.code).replace(/_/g, ' ')}).`,
     });
   }
-  return issues;
+  return issues.filter((issue) => dueNow(issue, completionReason));
 }
 
 // Money + comms issues. Only what an

@@ -569,7 +569,8 @@ describe('customer portal reads', () => {
     expect(refresh).toHaveFocus();
     expect(refresh).not.toBeDisabled();
     expect(refresh).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByText('You’re offline. Showing saved information.')).toBeVisible();
+    expect(screen.getByText('No signal. This page may be out of date. You can change things once you’re back online.')).toBeVisible();
+    expect(refresh).toHaveClass('sr-only');
   });
 
   it('keeps the rollout off without adding refresh controls or resume reads', async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// "Others at this address": two spouses at one house used to be two
+// "People at this home": two spouses at one house used to be two
 // unconnected profiles. The 360 payload now carries `addressNeighbors` (other
 // live customers at the same street address, unit-aware, same account
 // excluded) and the overview cross-references them with a one-click open.
@@ -74,7 +74,7 @@ function stubFetch(detail) {
   }));
 }
 
-describe('Customer360ProfileV2 — Others at this address', () => {
+describe('Customer360ProfileV2 — People at this home', () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'test-token');
@@ -90,8 +90,8 @@ describe('Customer360ProfileV2 — Others at this address', () => {
     const onSelectCustomer = vi.fn();
     render(<Customer360ProfileV2 customerId="wife" onClose={vi.fn()} onSelectCustomer={onSelectCustomer} />);
 
-    const block = await screen.findByTestId('address-neighbors');
-    expect(block).toHaveTextContent('Others at this address');
+    const block = await screen.findByTestId('home-people');
+    expect(block).toHaveTextContent('People at this home');
     expect(block).toHaveTextContent('John Doe');
     expect(block).toHaveTextContent('(941) 555-0102');
     expect(block).toHaveTextContent('Pat Renter');
@@ -114,6 +114,6 @@ describe('Customer360ProfileV2 — Others at this address', () => {
     render(<Customer360ProfileV2 customerId="wife" onClose={vi.fn()} />);
 
     expect(await screen.findAllByText('Jane Doe')).not.toHaveLength(0);
-    expect(screen.queryByTestId('address-neighbors')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('home-people')).not.toBeInTheDocument();
   });
 });

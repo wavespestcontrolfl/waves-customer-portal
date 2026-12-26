@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { etDateString } from '../../lib/timezone';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -13,14 +13,16 @@ const order = { photoUrl: null, orderSize: { key: 'k', label: '10 oz bottle', un
 const stock = [{ productId: 'p1', name: 'Product A', status: 'hold', share: 0, note: 'Out of stock', order }];
 const products = [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }];
 const visit = (id, technicianId, technicianName) => ({ id, technicianId, technicianName, status: 'confirmed', serviceType: 'Lawn care', windowStart: '08:00:00', city: 'Venice', customerId: `c${id}`, customerName: 'Sample Customer', customerPhone: '+12025550100' });
+const kit = { truck: { id: 'v1', name: 'Sample truck' }, kit: [{ id: 'e1', name: 'Moisture meter', asset_tag: null, open_issue: null }] };
 const truck = (technicianId, name) => ({ id: name, name, technicianId, technicianName: null, toolsListed: true, missingTools: [] });
 
 let answers;
 const hubHeader = (own) => <AdminCommandHeader title="Schedule" {...own} />;
+const Where = () => <output data-testid="address">{useLocation().search}</output>;
 function mount(role, path = '/admin/dispatch?tab=truck') {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes><Route element={<Outlet context={{ user: { id: 'u', role } }} />}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} />} /></Route></Routes>
+      <Routes><Route element={<><Outlet context={{ user: { id: 'u', role } }} /><Where /></>}><Route path="/admin/dispatch" element={<TruckPage renderHubHeader={hubHeader} />} /></Route></Routes>
     </MemoryRouter>,
   );
 }
@@ -36,7 +38,7 @@ describe('TruckPage', () => {
       '/admin/inventory/tech-cart': { readAt: 'a', lines: [] },
     };
     adminFetch.mockImplementation(async (path) => { if (answers[path]) return answers[path]; throw new Error(`Unexpected ${path}`); });
-    vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => ({
+    vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => (url.includes('/tech/truck-check') ? kit : {
       enabled: true,
       visits: new URL(url, 'http://x').searchParams.get('serviceIds').split(',').map((id) => ({ serviceId: id, checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: id === '1' ? stock : [] })),
     }) })));
@@ -83,6 +85,16 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
+  it('each sprayer says the water its visits take, and how many lawns are not in it', async () => {
+    const gear = ['lawn_spray_gun', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], gear }] }) }));
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_spray_gun: 90 } } };
+    mount('technician');
+    const bring = within(await screen.findByRole('list', { name: 'Bring' }));
+    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_spray_gun (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+  });
+
   it('one truck out is open already; a low product is said once, and another day has its own things', async () => {
     const [date, other] = ['2099-01-02', '2099-01-03'];
     answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] },
@@ -114,6 +126,31 @@ describe('TruckPage', () => {
     expect(screen.getByRole('option', { name: 'Friday, January 2, 2099' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it.each(['admin', 'technician'])('Check opens the truck check (%s); once saved it says so and reads the day again', async (role) => {
+    answers['/tech/truck-check'] = { check: { id: 'k' } };
+    mount(role);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+    const check = within(await screen.findByRole('dialog', { name: 'Truck check' }));
+    fireEvent.click(await check.findByRole('button', { name: 'Damaged' }));
+    fireEvent.click(check.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Truck check saved.')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [, { body }] = adminFetch.mock.calls.find(([path]) => path === '/tech/truck-check');
+    expect(JSON.parse(body).results).toEqual([{ equipmentId: 'e1', state: 'damaged', note: '' }]);
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path === '/tech/truck-day')).toHaveLength(2));
+    // The next one starts clean.
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+    expect(screen.queryByText('Truck check saved.')).toBeNull();
+  });
+
+  it('a link opens the truck check, and Close leaves the page as it was', async () => {
+    mount('admin', '/admin/dispatch?tab=truck&tech=t1&check=1');
+    const check = within(await screen.findByRole('dialog', { name: 'Truck check' }));
+    fireEvent.click(check.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('address').textContent).toBe('?tab=truck&tech=t1');
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');
@@ -123,5 +160,51 @@ describe('TruckPage', () => {
     delete answers['/tech/truck-day'];
     mount('technician');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
+  });
+
+  it('Count saves what is on that truck, then Load asks only for the rest', async () => {
+    const day = answers['/tech/truck-day'];
+    day.stock = {};
+    answers['/tech/truck-day/count'] = { id: 'm1' };
+    mount('admin', '/admin/dispatch?tab=truck&tech=t2');
+    fireEvent.click(await screen.findByRole('button', { name: 'Count Product A' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Product A' }));
+    expect(dialog.getByRole('button', { name: 'Save' }).disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText('On the truck, oz'), { target: { value: '0.5' } });
+    answers['/tech/truck-day'] = { ...day, stock: { t2: [{ productId: 'p1', name: 'Product A', amount: 0.5, unit: 'oz' }] } };
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Product A (0.1 oz)')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Stock' })).getByText('Product A (0.5 oz)')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const [, options] = adminFetch.mock.calls.find(([path]) => path === '/tech/truck-day/count');
+    expect(JSON.parse(options.body)).toEqual({ technicianId: 't2', truckId: 'Truck B', productId: 'p1', quantity: 0.5, unit: 'oz' });
+  });
+
+  it('something low is counted from Low the first time, and from Stock after that', async () => {
+    answers['/tech/truck-day'].stock = {};
+    answers['/tech/truck-day/count'] = { id: 'm1' };
+    mount('admin', '/admin/dispatch?tab=truck&tech=t1');
+    const low = within(await screen.findByRole('list', { name: 'Low' }));
+    fireEvent.click(low.getByRole('button', { name: 'Count Product A' }));
+    fireEvent.change(screen.getByLabelText('On the truck, oz'), { target: { value: '2' } });
+    answers['/tech/truck-day'] = { ...answers['/tech/truck-day'], stock: { t1: [{ productId: 'p1', name: 'Product A', amount: 2, unit: 'oz' }] } };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const stockList = within(await screen.findByRole('list', { name: 'Stock' }));
+    expect(stockList.getByRole('button', { name: 'Count Product A' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Count Product A' })).toHaveLength(1);
+  });
+
+  it('a count that did not save says why and keeps what was typed', async () => {
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].trucks.pop();
+    // Product A is short on this stop, so what there is to count is what is on the truck.
+    answers['/tech/truck-day'].stock = { t1: [{ productId: 'p1', name: 'Product A', amount: 2, unit: 'oz' }] };
+    mount('technician');
+    fireEvent.click(await screen.findByRole('button', { name: 'Count Product A' }));
+    const field = screen.getByLabelText('On the truck, oz');
+    fireEvent.change(field, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Unexpected/)).toBeTruthy();
+    expect(field.value).toBe('3');
   });
 });

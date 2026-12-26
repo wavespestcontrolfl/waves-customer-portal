@@ -266,8 +266,8 @@ function stretchAlertBell(recipientTech, stretch) {
     ])}`
     : `Schedule — tech running late (${period})`;
   const body = firstName
-    ? `${firstName} is behind schedule this ${period}. Open the dispatch board to check overdue stops.`
-    : `A technician is behind schedule this ${period}. Open the dispatch board to check overdue stops.`;
+    ? `${firstName} is behind schedule this ${period}. Open the schedule to check overdue stops.`
+    : `A technician is behind schedule this ${period}. Open the schedule to check overdue stops.`;
   const link = stretch?.dateStr
     ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(stretch.dateStr)}`
     : '/admin/dispatch';

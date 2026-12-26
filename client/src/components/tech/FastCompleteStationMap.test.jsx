@@ -4,7 +4,7 @@
 // and after it saves.
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // The map tool itself is covered by StationMarkingStep.test.jsx.
 vi.mock('../../pages/admin/SchedulePage', () => ({
@@ -22,7 +22,7 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
   ),
 }));
 
-import { StationMapCard, useStationChecks } from './FastCompleteStations';
+import { StationMapCard, StationPlanCard, useStationChecks } from './FastCompleteStations';
 
 afterEach(cleanup);
 
@@ -37,7 +37,7 @@ const SERVICE = { id: 'svc-1', typedType: 'rodent_bait_station' };
 function Harness({ request, onChecks }) {
   const checks = useStationChecks({ service: SERVICE, request, enabled: true, note: '' });
   onChecks(checks);
-  return <StationMapCard checks={checks} />;
+  return checks.planned ? <StationPlanCard checks={checks} /> : <StationMapCard checks={checks} />;
 }
 
 async function mount(maps, save = async () => ({ ok: true })) {
@@ -104,6 +104,16 @@ describe('the station map on the sheet', () => {
     expect(view.saved[0].body.stations).toEqual([expect.objectContaining({ id: 'st-4' })]);
     // The same stations: nothing read from the note is thrown away.
     expect(view.checks.rosterEpoch).toBe(0);
+  });
+
+  test('the only station on a map can be retired', async () => {
+    const view = await mount([mapOf([row(1)]), mapOf([row(1)])]);
+    await openMap();
+    tap('remove 1');
+    tap('Retire');
+    tap('Save map');
+    await waitFor(() => expect(view.saved).toHaveLength(1));
+    expect(view.saved[0].body.stations).toEqual([{ id: 'st-1', retire: true }]);
   });
 
   test('retiring asks first: Keep it changes nothing, Retire sends only the retire even after a move', async () => {
@@ -173,5 +183,62 @@ describe('the station map on the sheet', () => {
     tap('Retry');
     await screen.findByText('1 station on the map');
     expect(view.checks.gate.generate).toBe('');
+  });
+});
+
+describe('an install visit whose stations AI planned', () => {
+  const ref = { lat: 27.4, lng: -82.5, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb' };
+  const spots = (...xs) => xs.map((cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref }));
+  const planOf = (shapes) => mapOf([], {
+    nextStationNumberByProgram: { rodent: 1 }, stationPlan: { program: 'rodent', shapes }, stationPhoto: { photo: 'manatee_2026_rgb', url: 'county.jpg' },
+  });
+
+  test('the map is open, nothing holds the visit, and finishing it sends every planned station as new', async () => {
+    const view = await mount([planOf(spots(0.3, 0.6))]);
+    await screen.findByTestId('map');
+    expect(screen.getByRole('status').textContent).toBe('2 planned. Finishing the visit records them as installed.');
+    expect(screen.queryByRole('button', { name: 'Save map' })).toBeNull();
+    expect(view.checks.gate).toMatchObject({ generate: '', complete: '' });
+    expect(view.checks.map.image.url).toBe('county.jpg');
+    const entries = view.checks.entries();
+    expect(entries.map((entry) => [entry.id, entry.status, entry.shape.cx, entry.shape.ref.photo])).toEqual([[undefined, 'ok', 0.3, 'manatee_2026_rgb'], [undefined, 'ok', 0.6, 'manatee_2026_rgb']]);
+    expect(view.checks.counts).toMatchObject({ stations_checked: '2' });
+  });
+
+  test('a moved, added and removed pin is saved to the plan with no "retire" question, and holds the visit until saved', async () => {
+    const view = await mount([planOf(spots(0.3, 0.6)), planOf(spots(0.7, 0.2))]);
+    await screen.findByTestId('map');
+    tap('move 1'); tap('tap ground'); tap('remove 2');
+    expect(screen.queryByText(/Retire/)).toBeNull();
+    expect(view.checks.gate.generate).toMatch(/Save or cancel/);
+    tap('Save map');
+    await waitFor(() => expect(view.loads()).toBe(2));
+    expect(view.saved[0].path).toBe('/admin/dispatch/svc-1/station-plan');
+    expect(view.saved[0].body.stations.map((entry) => [entry.id, entry.shape.cx])).toEqual([[undefined, 0.7], [undefined, 0.2]]);
+  });
+
+  test('after a planned pin is removed the rest show the numbers the visit will save', async () => {
+    await mount([planOf(spots(0.3, 0.6, 0.9))]);
+    await screen.findByTestId('map');
+    tap('remove 1');
+    expect(screen.getAllByRole('button', { name: /^remove / }).map((el) => el.textContent)).toEqual(['remove 1', 'remove 2']);
+  });
+
+  test('inspection only or declined: nothing is sent or counted, and nothing says it was installed', async () => {
+    const view = await mount([planOf(spots(0.3, 0.6))]);
+    for (const outcome of ['inspection_only', 'customer_declined']) {
+      act(() => view.checks.setOutcome(outcome));
+      expect(view.checks.entries()).toEqual([]);
+      expect(view.checks.currentChecks()).toBeNull();
+      expect(view.checks.counts.stations_checked).toBe('0');
+      expect(view.checks.gate.complete).toBe('');
+      expect(screen.getByRole('status').textContent).toBe('No station is recorded as installed.');
+    }
+  });
+
+  test('a home that has stations ignores a plan', async () => {
+    const view = await mount([{ ...planOf(spots(0.3)), stations: [row(1)] }]);
+    expect(view.checks.planned).toBe(false);
+    expect(view.checks.entries()).toEqual([]);
   });
 });

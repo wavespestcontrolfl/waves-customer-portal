@@ -1,5 +1,9 @@
 # Tool inventory tracker (truck kit): scope
 
+> **Update 2026-12-24:** the truck check is a pop-up behind Check on Schedule's
+> Truck tab (`client/src/pages/admin/truck/TruckCheck.jsx`). Its own page in the
+> field workspace, described under PR 1, is gone.
+
 > **Update 2026-11-06:** `GATE_TRUCK_KIT` is removed. The truck check, kit keys
 > and receipt link below have been live since 2026-10-23; the text that says
 > "dark" or "behind the gate" is the original plan.
@@ -284,9 +288,9 @@ polish.
 
 ## 7. Non-goals and guardrails
 
-- No per-truck consumable counts. Company stock stays one pool; a truck check
-  covers durable tools only. Per-truck chemical stock is a different and much
-  larger change (about 96 server files touch `products_catalog`).
+- A truck check covers durable tools only. Company stock stays one pool. What
+  each truck has of it is worked out from the stock ledger
+  (`server/services/truck-stock.js`, 2026-12-25) and changes no company total.
 - No scanning, QR labels or custody ledger in v1 (option B).
 - No new `vehicles` table and no third-party inventory app.
 - No customer communication from any of this (rule 12). A missing tool reaches

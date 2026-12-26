@@ -22,6 +22,7 @@ vi.mock('../utils/api', () => {
 });
 
 import api from '../utils/api';
+import { calendarState } from '../components/portal/PlanParts';
 import { ScheduleTab, ServiceTracker, DashboardTab, MyPlanTab, ReferTab } from './PortalPage';
 
 const customer = {
@@ -76,15 +77,30 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
     // paper over with a fabricated 4-visit cadence (any newly sold 6x
     // Standard or 9x Enhanced customer would see the same wrong 4/4).
     render(<MyPlanTab customer={{ ...customer, tier: 'Platinum' }} />);
-    // "Tree & Shrub" renders twice (the service row + the summary sentence)
-    // — wait on the summary line, then assert on the unambiguous applications count.
-    expect(await screen.findByText(/4 services bundled under WaveGuard Platinum/)).toBeInTheDocument();
-    expect(screen.getAllByText('Tree & Shrub').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Tree & Shrub')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('0/0 applications')).toHaveLength(2);
     expect(screen.queryByText('4/4 applications')).not.toBeInTheDocument();
     // pest_control keeps its quarterly 4-month fallback; lawn_care and tree_shrub
     // show only real scheduled/completed months.
     expect(screen.getAllByText('0/4 applications')).toHaveLength(1);
+  });
+});
+
+describe('My Plan calendar', () => {
+  it('calls a month with no appointment expected, never booked or overdue', async () => {
+    render(<MyPlanTab customer={{ ...customer, tier: 'Bronze' }} />);
+    const months = await screen.findAllByRole('button', { name: /Pest Control.* on .*Scheduling soon/ });
+    expect(months.length).toBeGreaterThan(0);
+    months.forEach((month) => {
+      fireEvent.focus(month);
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Status: Expected');
+    });
+  });
+
+  it('calls a real appointment overdue only when its month is past', () => {
+    const month = { isCompleted: false, hasActualEvent: true, isScheduled: true };
+    expect(calendarState({ ...month, isPast: false })).toBe('booked');
+    expect(calendarState({ ...month, isPast: true })).toBe('overdue');
   });
 });
 
@@ -98,7 +114,7 @@ describe('My Plan termite card is true for a yearly and a quarterly plan', () =>
     api.getSchedule.mockResolvedValue({ upcoming: [visit] });
     api.getNextService.mockResolvedValue({ next: visit });
     const { container } = render(<MyPlanTab customer={customer} />);
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
     expect(await screen.findByText('Station checks on your plan’s schedule')).toBeInTheDocument();
     expect(screen.getByText('0/1 applications')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/Basic \(annual|Premier|quarterly monitoring/i);
@@ -137,7 +153,7 @@ describe('My Plan pest card names the plan\'s own cadence', () => {
     api.getSchedule.mockResolvedValue({ upcoming });
     api.getNextService.mockResolvedValue({ next: upcoming[0] });
     render(<MyPlanTab customer={customer} />);
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
   };
 
   it.each([
@@ -203,16 +219,16 @@ describe('dashboard billing honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).not.toBeInTheDocument();
+    expect(await screen.findByText('Billed after each application')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).not.toBeInTheDocument();
   });
 
-  it('keeps the monthly-rate row for monthly customers', async () => {
+  it('keeps the monthly rate for monthly customers', async () => {
     api.getAutopay.mockResolvedValue({ state: 'disabled', billing_mode: 'monthly' });
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Monthly rate')).toBeInTheDocument();
+    expect(await screen.findByText(/ a month$/)).toBeInTheDocument();
   });
 
   it('labels explicit per-visit customers by billing mode, not monthly rate (Codex r6)', async () => {
@@ -220,13 +236,13 @@ describe('dashboard billing honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Per visit')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).not.toBeInTheDocument();
+    expect(await screen.findByText('Billed after each visit')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).not.toBeInTheDocument();
   });
 });
 
 describe('plan tab cancel flow', () => {
-  it('opens the C1 review screen from the Account Options card with server facts only', async () => {
+  it('opens the C1 review screen from the Cancel plan link with server facts only', async () => {
     api.getSchedule.mockResolvedValue({ upcoming: [], hasCancellableWork: true });
     api.getStationMap.mockResolvedValue({ available: false });
     api.cancelResolutionPreview.mockResolvedValue({
@@ -242,7 +258,7 @@ describe('plan tab cancel flow', () => {
 
     render(<MyPlanTab customer={{ ...customer, tier: 'Bronze' }} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel plan' }));
     expect(await screen.findByRole('heading', { name: 'Review cancelling my plan' })).toBeInTheDocument();
     expect(screen.getByText('$49.00 → $0.00')).toBeInTheDocument();
     expect(screen.queryByText(/pause/i)).not.toBeInTheDocument();
@@ -260,19 +276,8 @@ describe('referral reward honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('View details')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Refer a friend' })).toBeInTheDocument();
     expect(screen.queryByText(/\$25 credit/)).not.toBeInTheDocument();
-  });
-
-  it('shows the server-confirmed reward when one exists', async () => {
-    api.getReferrals.mockResolvedValue({
-      stats: { totalReferrals: 0, converted: 0 },
-      rewardPerReferral: 40,
-    });
-
-    render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-
-    expect(await screen.findByText('$40 credit')).toBeInTheDocument();
   });
 
   it('promises no credit to a member at the yearly limit (Step 2)', async () => {
@@ -285,7 +290,7 @@ describe('referral reward honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('View details')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Refer a friend' })).toBeInTheDocument();
     expect(screen.queryByText(/\$25 credit/)).not.toBeInTheDocument();
   });
 
@@ -337,7 +342,6 @@ describe('Refer tab Step 2 words', () => {
 
     expect(await screen.findByRole('heading', { name: 'Friends & Neighbors' })).toBeInTheDocument();
     expect(screen.getByText('Share your link. They get a $50 credit after their first plan service. You earn a $25 credit after their first plan service. Up to 10 credits a year.')).toBeInTheDocument();
-    expect(screen.getByText('Your $25 credit is applied after their first plan service.')).toBeInTheDocument();
     expect(screen.queryByText(/Refer and Earn/)).not.toBeInTheDocument();
     expect(await tapText()).toBe('sms:?body=I use Waves and thought you might want their info. You get a $50 credit after your first plan service with my link: https://portal.wavespestcontrol.com/r/PAT123');
   });
@@ -397,7 +401,6 @@ describe('Refer tab Step 2 words', () => {
 
     expect(await screen.findByRole('heading', { name: 'Refer and Earn' })).toBeInTheDocument();
     expect(screen.getByText('Share your Waves link with neighbors. You earn $25 account credit when a referral starts service.')).toBeInTheDocument();
-    expect(screen.getByText('$25 credit is applied after their qualifying first service.')).toBeInTheDocument();
     expect(await tapText()).toBe('sms:?body=I use Waves and thought you might want their info. Here is my referral link: https://portal.wavespestcontrol.com/r/PAT123');
   });
 });

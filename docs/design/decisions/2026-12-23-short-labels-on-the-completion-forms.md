@@ -10,7 +10,7 @@
 - Anything that sends, charges or credits: Send and finish, Send now, Send anyway, Take payment now, the inspection credit, Keep review ask anyway, Text the link, Add 2nd follow-up text.
 - Anything that goes on the record: All stations checked, Stations checked by hand, Not done — tell office, Use this decision in the plan, Record scout-only decision, Apply this month's mix, Book the follow-up.
 - Anything that throws work away: Discard saved retry, Discard & close, Remove the trace.
-- "Write again" on the report card: once the visit changes, the main button below it reads "Rewrite", and two buttons would read the same.
+- "Write again" on the report card, until 2026-12-26: it is "Rewrite" now (2026-12-26-pest-complete-sheet-short-notes.md).
 - Names a message tells the technician to tap: Show the code, Write with AI, Other product, Full form, Check stock, Check the trace again.
 - "Generate AI report" is the main step of the form. "Next stop" can sit under "Next: [customer]".
 - Set outline, Play spray, Close loop and Reopen loop on the trace screen, where Close and Play alone could mean the window or a video.

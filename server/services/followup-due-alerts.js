@@ -55,6 +55,9 @@ const CATEGORY = 'schedule';
 const AREA = 'Schedule';
 const OWN_PREFIX = 'followup-due:';
 const CATCHUP_KEY = 'followup-due-older';
+// The two kinds of dispatch alert that wait for another visit. Only the first one has a due date and a bell of its own here.
+const FOLLOW_UP = 'follow_up_needed';
+const UNFINISHED = 'visit_incomplete';
 const ET = 'America/New_York';
 const DEFAULT_DUE_DAYS = 14;
 // A card whose due date is at most this many days back still gets its own alert.
@@ -192,6 +195,16 @@ function coverageOf(card, visits) {
   return (visits || []).some((visit) => visitCovers(card, visit, due)) ? 'booked' : null;
 }
 
+// Is this the new visit for one that could not be finished? That one is still owed to the customer, so no date is proof: the visit was made
+// after the alert, from it or as a one-time visit of the same program at the same property. The plan's own next visit comes anyway.
+function finishes(alert, visit) {
+  if (new Date(visit.created_at) <= new Date(alert.created_at)) return false;
+  if ([visit.followup_source_service_id, visit.parent_service_id].some((id) => id && String(id) === String(alert.job_id))) return true;
+  const elsewhere = alert.property_id && visit.property_id && String(alert.property_id) !== String(visit.property_id);
+  return String(visit.customer_id) === String(alert.customer_id) && !elsewhere
+    && !visit.is_recurring && !visit.recurring_parent_id && visitPrograms(visit).has(cardProgram(alert));
+}
+
 // Sort the cards: which are covered (and why), which get their own alert today,
 // which belong on the catch-up list. A card due in the future is none of them.
 function classify(cards, visits, today) {
@@ -290,8 +303,8 @@ function composeCatchUp(items, today) {
     who: 'person',
     subject: { type: 'check', id: CATCHUP_KEY },
     doneWhen: 'count_zero',
-    // One card: open its customer. Several: the Dispatch board, where the cards live.
-    link: count === 1 ? customerLink(oldest.card) : '/admin/dispatch',
+    // One card: open its customer. Several: the list with a Book button on each.
+    link: count === 1 ? customerLink(oldest.card) : '/admin/dispatch?tab=schedule&view=follow-ups',
     promise: true,
   };
   // The FULL membership: ringOnNewCard compares it with the stored list, so a cap here would miss a joining card or
@@ -310,19 +323,19 @@ function ringOnNewCard(itemKeys) {
 
 // ------------------------------------------------------------------- reads
 
-async function loadCards(database, alsoIds = []) {
+async function loadCards(database, alsoIds = [], types = [FOLLOW_UP]) {
   const query = database('dispatch_alerts as a')
     .leftJoin('scheduled_services as s', 's.id', 'a.job_id')
     .leftJoin('services as sv', 'sv.id', 's.service_id')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .where('a.type', 'follow_up_needed')
+    .whereIn('a.type', types)
     .where(function openOrWatched() {
       this.whereNull('a.resolved_at');
       if (alsoIds.length) this.orWhereIn('a.id', alsoIds);
     })
     .select(
-      'a.id', 'a.job_id', 'a.created_at', 'a.resolved_at', 'a.payload',
-      's.customer_id', 's.service_type AS source_service_type',
+      'a.id', 'a.type', 'a.job_id', 'a.created_at', 'a.resolved_at', 'a.payload',
+      's.customer_id', 's.property_id', 's.service_type AS source_service_type',
       's.service_key_snapshot AS source_service_key_snapshot',
       'sv.service_key AS source_catalog_service_key',
       'c.first_name', 'c.last_name', 'c.active', 'c.pipeline_stage', 'c.deleted_at',
@@ -353,6 +366,7 @@ async function loadVisits(database, cards) {
     })
     .select(
       'v.id', 'v.customer_id', 'v.followup_source_service_id', 'v.created_at',
+      'v.parent_service_id', 'v.property_id', 'v.is_recurring', 'v.recurring_parent_id',
       'v.service_type', 'v.service_key_snapshot', 'sv.service_key AS catalog_service_key',
       database.raw("to_char(v.scheduled_date, 'YYYY-MM-DD') AS day"),
     );
@@ -519,8 +533,35 @@ async function runFollowupDueAlerts({ now = new Date(), database = db } = {}) {
   return result;
 }
 
+const stateOf = (card, visits) => (card.type === UNFINISHED
+  ? { followup_settled: visits.some((visit) => finishes(card, visit)) ? 'booked' : null }
+  : { followup_due: dueDay(card), followup_settled: coverageOf(card, visits) });
+
+/**
+ * The office's list of open alerts, with `followup_settled` on the two kinds that wait for another visit: why one needs no booking any
+ * more ('booked', and for a flagged follow-up also 'inactive' and 'internal', else null). A flagged follow-up also says when it is due,
+ * `followup_due` (YYYY-MM-DD), by the bell's rules. Any other alert, and every alert when the read fails, comes back as it is.
+ */
+async function withFollowupState(alerts, { database = db } = {}) {
+  const types = [FOLLOW_UP, UNFINISHED];
+  if (!alerts.some((alert) => types.includes(alert.type) && !alert.resolved_at)) return alerts;
+  try {
+    const cards = await loadCards(database, [], types);
+    const visits = await loadVisits(database, cards);
+    const byId = new Map(cards.map((card) => [String(card.id), card]));
+    return alerts.map((alert) => {
+      const card = byId.get(String(alert.id));
+      return card ? { ...alert, ...stateOf(card, visits) } : alert;
+    });
+  } catch (err) {
+    logger.warn(`[followup-due-alerts] booked visits not read for the alerts list: ${err.message}`);
+    return alerts;
+  }
+}
+
 module.exports = {
   runFollowupDueAlerts,
+  withFollowupState,
   CATCHUP_KEY,
   OWN_PREFIX,
   _private: {

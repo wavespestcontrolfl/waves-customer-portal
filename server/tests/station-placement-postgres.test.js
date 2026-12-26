@@ -36,8 +36,10 @@ jest.mock('../services/llm-cost', () => {
 
 const sharp = require('sharp');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const StationPlan = require('../services/station-plan');
 const { runStationPlacement } = require('../services/station-placement');
 
+const SHEET_GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL'];
 const NOON = parseETDateTime(`${etDateString(new Date())}T12:00`);
 const day = (n) => etDateString(addETDays(NOON, n));
 const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
@@ -58,7 +60,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     const roof = await sharp({ create: { width: 260, height: 173, channels: 3, background: '#c8b8a8' } }).png().toBuffer();
     photo = await sharp({ create: { width: 866, height: 866, channels: 3, background: '#3c6e3c' } }).composite([{ input: roof, gravity: 'centre' }]).jpeg().toBuffer();
   });
-  afterAll(async () => { global.fetch = realFetch; if (database) await database.destroy(); });
+  afterAll(async () => { SHEET_GATES.forEach((gate) => { delete process.env[gate]; }); global.fetch = realFetch; if (database) await database.destroy(); });
 
   beforeEach(async () => {
     trx = await database.transaction();
@@ -68,8 +70,11 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockLedger.mockClear();
     mockSaved.mockReset().mockResolvedValue();
     process.env.GEMINI_API_KEY = 'test-key';
+    SHEET_GATES.forEach((gate) => { process.env[gate] = 'true'; });
     // Only this suite's own visits may be picked up.
     await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
+    const [tech] = await trx('technicians').insert({ name: 'Station Test' }).returning('id');
+    await trx('user_feature_flags').insert({ user_id: tech.id, flag_key: 'station-map-v1', enabled: true });
     Object.assign(google, { posts: [], reply: null, postStatus: 200, readStatus: 200, photoStatus: 200 });
     mockPrice = { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] };
     global.fetch = jest.fn(async (url, opts = {}) => {
@@ -83,7 +88,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
       return { ok: google.photoStatus < 400, status: google.photoStatus, arrayBuffer: async () => photo };
     });
   });
-  afterEach(async () => { await trx.rollback(); });
+  afterEach(async () => { delete process.env.GATE_STATION_AI_PLACEMENT; await trx.rollback(); });
 
   const home = async (over = {}) => (await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100', zip: '34203', latitude: 27.44, longitude: -82.46, ...over }).returning('id'))[0].id;
   const visit = async (customerId, over = {}, key = 'rodent_bait_quarterly') => (await trx('scheduled_services').insert({
@@ -414,6 +419,118 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts).toHaveLength(1);
     expect(mockAlerts[0].headline).toBe('Schedule — Sample: more stations than quoted');
     expect(mockAlerts[0].why).toMatch(/^\d+ stations planned, 3 quoted, same price; \d+ ft on the south side has no soil and may need drilling\.$/);
+  });
+
+  test('a visit whose service can\'t be read waits for the next run: its plan stands and nothing is sent', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    await visit(await home({ latitude: 27.5 }));
+    const down = () => { throw new Error('catalog down'); };
+    mockConnection = new Proxy(trx, { get: (target, key) => (['schema', 'transaction', 'savepoint'].includes(key) ? down() : target[key]) });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'planned' }]);
+    expect(google.posts).toHaveLength(1);
+    mockConnection = trx;
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(2);
+  });
+
+  test('pins the technician arranged stay when the quoted number changes', async () => {
+    const id = await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    const [plan] = await plans();
+    const kept = [plan.spots[0]];
+    process.env.GATE_STATION_AI_PLACEMENT = 'true';
+    expect(await StationPlan.savePlan(trx, { visitId: id, entries: kept.map((shape) => ({ shape })), seen: plan.spots })).toBe(true);
+    await trx('station_placement_plans').where({ id: plan.id }).update({ quoted_count: 99 });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'planned', quoted_count: 99, spots: [{ cx: kept[0].cx, cy: kept[0].cy }] }]);
+  });
+
+  test('a visit found in the last half hour before it starts is not paid for, and the office hears', async () => {
+    const id = await visit(await home(), { scheduled_date: day(0), window_start: '12:30' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(0);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_time', cost_cents: '0.000' }]);
+    expect(mockAlerts).toHaveLength(1);
+    // Moved to a later day, there is time again: it is asked about, once.
+    await trx('scheduled_services').where({ id }).update({ scheduled_date: day(3) });
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect((await plans()).filter((row) => row.status !== 'unused')).toMatchObject([{ scheduled_service_id: id, status: 'submitted' }]);
+  });
+
+  test('a rebooked visit about to start while the home\'s answer is still out is blank, and the office hears', async () => {
+    const customer = await home();
+    const first = await visit(customer);
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: first }).update({ status: 'cancelled' });
+    const second = await visit(customer, { scheduled_date: day(0), window_start: '12:20' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect(await trx('station_placement_plans').where({ scheduled_service_id: second })).toMatchObject([{ status: 'blank', reason: 'no_time', cost_cents: '0.000' }]);
+    expect(mockAlerts).toHaveLength(1);
+  });
+
+  test('a visit of a series with no estimate of its own is planned at the number on its first visit\'s', async () => {
+    const customer = await home();
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_name: 'Sample', estimate_data: JSON.stringify({ result: { results: { rodBait: { stations: 5 } } } }) }).returning('id');
+    const parent = await visit(customer, { status: 'cancelled', source_estimate_id: estimate });
+    const child = await visit(customer, { recurring_parent_id: parent });
+    // Another customer's series says nothing about this one.
+    const stray = await visit(await home({ latitude: 27.5 }), { recurring_parent_id: parent });
+    await runStationPlacement(NOON);
+    const quotedOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id }).first()).quoted_count;
+    expect([await quotedOf(child), await quotedOf(stray)]).toEqual([5, null]);
+  });
+
+  test('nothing is paid for while nobody on staff has the station map on', async () => {
+    await visit(await home());
+    await trx('user_feature_flags').where({ flag_key: 'station-map-v1' }).update({ enabled: false });
+    await runStationPlacement(NOON);
+    expect([google.posts.length, (await plans()).length]).toEqual([0, 0]);
+  });
+
+  test('a technician on the way: a finished plan stands, and an answer still out is set aside', async () => {
+    const [first, second] = [await visit(await home()), await visit(await home({ latitude: 27.5 }))];
+    await runStationPlacement(NOON);
+    answered(answer());
+    await trx('scheduled_services').where({ id: second }).update({ status: 'en_route' });
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: first }).update({ status: 'en_route' });
+    await runStationPlacement(NOON);
+    const statusOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id }).first()).status;
+    expect([await statusOf(first), await statusOf(second)]).toEqual(['planned', 'unused']);
+  });
+
+  test('nothing is paid for while the sheet that shows the plan is off', async () => {
+    await visit(await home());
+    delete process.env.GATE_STATION_FAST_COMPLETE;
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+  });
+
+  test('an install the customer declined put nothing in: the next visit is the install', async () => {
+    const customerId = await home();
+    const declined = await visit(customerId, { status: 'completed', scheduled_date: day(-7) });
+    const record = (await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: declined, service_date: day(-7), service_type: 'x', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) }).returning('id'))[0].id;
+    await visit(customerId);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    // Inspection only put nothing in either.
+    await trx('service_records').where({ id: record }).update({ structured_notes: JSON.stringify({ visitOutcome: 'inspection_only' }) });
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.status)).toEqual(['submitted']);
+    // Done, it was the install.
+    await trx('station_placement_plans').del();
+    await trx('service_records').where({ id: record }).update({ structured_notes: JSON.stringify({ visitOutcome: 'completed' }) });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
   });
 
   test('a wide paved stretch with no soil is flagged to the office', async () => {

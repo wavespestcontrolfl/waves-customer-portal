@@ -27,6 +27,20 @@ describe("remapRestoredActionLabels", () => {
     expect(remapRestoredActionLabels([OLD_DRY, "Perimeter spray"], ["Vacuum seats"])).toEqual({ labels: ["Perimeter spray"], renames: {}, dropped: [OLD_DRY] });
   });
 
+  it("drops an old 'removed every trap' tick on the sealing card, where the traps now stay in (owner 2026-12-24)", () => {
+    const old = "Final trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map";
+    const sealing = protocols.rodent.visits.find((visit) => visit.visit === 3);
+    const offered = [sealing.primary, sealing.secondary].flatMap((text) => text.split("\n"));
+    expect(remapRestoredActionLabels([old], offered)).toEqual({ labels: [], renames: {}, dropped: [old] });
+  });
+
+  it("drops an old rebait tick on the trap check, so the tech confirms the peanut allergy question (owner 2026-12-24)", () => {
+    const old = "Re-bait and reset each sprung trap";
+    const check = protocols.rodent.visits.find((visit) => visit.visit === 4);
+    const offered = [check.primary, check.secondary].flatMap((text) => text.split("\n"));
+    expect(remapRestoredActionLabels([old], offered)).toEqual({ labels: [], renames: {}, dropped: [old] });
+  });
+
   it("names a current card line for every former line", () => {
     const stale = Object.entries(FORMER).filter(([, to]) => ![...cardLines].some((line) => line === to || line.startsWith(`${to} (`)));
     expect(stale).toEqual([]);

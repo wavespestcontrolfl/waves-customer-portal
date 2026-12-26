@@ -44,8 +44,8 @@ const CADENCE_LABELS = {
 //   pest.frequency  quarterly | bimonthly | monthly     (no semiannual)
 //   lawn.tier       standard | enhanced | premium      (no 4-app basic)
 //   mosquito.tier   seasonal9 | monthly12
-//   treeShrub.tier  light | standard | enhanced (light hidden 2026-09-24 —
-//                   never instant; instantForRow gates it below)
+//   treeShrub.tier  light | standard | enhanced (light hidden 2026-09-24,
+//                   enhanced 2026-12-24: never instant; instantForRow gates them below)
 //   sanitation.tier light | standard | heavy
 // Everything absent here is quote-on-request (a keyed lead the office
 // estimates). This is a pricing-engine capability, kept in code, and MUST
@@ -302,7 +302,8 @@ async function loadPublicServicesMenu(conn = db) {
 // serviceKey and serviceInterest are independently attacker-controlled).
 // Keys the menu advertised until migration 20260903000020 (and, for
 // lawn_care_recurring, 20260924000010 — 6x lawn retired; and, for
-// tree_shrub_quarterly, 20260924020000 — 4x/quarterly T&S retired) hid them. A visitor
+// tree_shrub_quarterly, 20260924020000 — 4x/quarterly T&S retired; and, for
+// tree_shrub_6week, 20261224220000 — 9x T&S retired) hid them. A visitor
 // on a cached quote page, or on the astro fallback snapshot until it is
 // refreshed, can still post one; it must keep resolving (AGENTS.md: astro
 // form posts are an external contract, breaking them is P0) — as a
@@ -317,7 +318,7 @@ const FORMERLY_PUBLIC_KEYS = new Set([
   'rodent_exclusion_only', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation',
   'rodent_trapping_exclusion_sanitation', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_general_one_time',
   'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
-  'lawn_care_recurring', 'tree_shrub_quarterly', 'wildlife_trapping',
+  'lawn_care_recurring', 'tree_shrub_quarterly', 'tree_shrub_6week', 'wildlife_trapping',
 ]);
 
 async function publicSelectableService(serviceKey, conn = db) {

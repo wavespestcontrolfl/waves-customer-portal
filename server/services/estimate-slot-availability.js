@@ -30,6 +30,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('./technician-eligibility');
 const logger = require('./logger');
+const { DEAD_RODENT_LINE_KEYS, isDeadRodentLine, SAME_DAY_FEE_KEY } = require('./pricing-engine/dead-rodent-lines');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const {
   isOutdoorHoldGateLive, loadActiveOutdoorHolds, isOutdoorSelfBookingResolved,
@@ -572,11 +573,11 @@ function areaAddOnProfileFields(service, item, amount) {
   };
 }
 
-// Dead Rodent Removal & Odor Treatment: the engine's on-site minutes for the chosen access tier
+// Dead Rodent Removal: the engine's on-site minutes for the chosen access tier
 // (45 easy reach, 90 attic) are a duration floor for the booking, like an area add-on's minutes.
 // A row without them (an older save) keeps the catalog default.
 function deadAnimalProfileFields(service, item) {
-  if (service !== 'rodent_dead_animal_removal') return {};
+  if (!isDeadRodentLine(service)) return {};
   const minutes = Math.ceil(Number(item.onSiteMinutes));
   return minutes > 0 ? { durationMinutes: minutes } : {};
 }
@@ -704,7 +705,7 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
   // lane (codex #3485 r21 P1). It stays on the invoice/billing side; the
   // rodent_guarantee_combo bundle is NOT excluded — it carries real field
   // work.
-  const NON_SERVICE = ['waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee'];
+  const NON_SERVICE = ['waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee', SAME_DAY_FEE_KEY];
   // The area add-ons the estimate sells NOW, by its row's pricing authority (estimate-result-container storedAreaAddOnRows:
   // a SERVER reprice can leave an empty `result` beside a stale `engineResult` that still lists an add-on). The gate and
   // the limit recheck read this set; the booking profile must not carry an add-on they do not see.
@@ -883,7 +884,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // change. The result is not capped at MAX_ESTIMATE_SLOT_DURATION_MINUTES: a floor
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
-const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
+const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', ...DEAD_RODENT_LINE_KEYS]);
 function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null, pricingAuthority = null, showOneTimeOption = false) {
   if (serviceMode !== 'one_time') return base;
   let duration = base;
@@ -2749,9 +2750,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
 
   const estimate = await db('estimates').where({ id: estimateId }).first();
   if (!estimate) {
-    const err = new Error('estimate not found');
-    err.code = 'ESTIMATE_NOT_FOUND';
-    throw err;
+    throw Object.assign(new Error('estimate not found'), { code: 'ESTIMATE_NOT_FOUND' });
   }
   if (BLOCKED_STATES_FOR_SLOTS.has(estimate.status)) {
     const err = new Error(`cannot load slots for estimate in state '${estimate.status}'`);
@@ -2763,7 +2762,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     err.code = 'ESTIMATE_EXPIRED';
     throw err;
   }
-
+  Object.assign(opts, require('./same-day-fee').sameDayFeeDates(estimate, userOpts.serviceMode, opts));
   const serviceProfile = await resolveCatalogSlotProfile(estimate, userOpts);
   // LIVE line map: null with the gate off or shadow (no query), or no technician set for the held visit's line(s).
   const lineRanking = await lineOfferRankingFor(serviceProfile, estimate);

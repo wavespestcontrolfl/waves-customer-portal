@@ -36,7 +36,7 @@ it.each([
   ['Platinum', 'Platinum', 'other'],
 ])('labels a %s to %s request as %s', async (current, requested, category) => {
   render(<MyPlanTab customer={{ id: 'fixture-account', firstName: 'Fixture', tier: current, property: {} }} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Explore WaveGuard tiers' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Compare WaveGuard plans' }));
   const dialog = screen.getByRole('dialog', { name: 'Explore WaveGuard tiers' });
   fireEvent.click(within(dialog).getByRole('button', { name: new RegExp(`^WaveGuard ${requested}\\b`) }));
   if (category === 'upgrade') {

@@ -574,8 +574,16 @@ describe('rodent trapping sectioned checklist (schema v2)', () => {
     trap_actions: 'Traps reset, Bait/lure refreshed, Exterior inspection completed',
     trap_activity_locations: 'Attic near A/C plenum',
     sanitation_recommendations: 'Remove pet food overnight, Reduce garage clutter',
-    exclusion_recommendation: 'Recommended after activity stops',
+    exclusion_recommendation: 'Recommended — seal first and trap the same day',
   };
+
+  test('a phone still on the old screen may send the retired exclusion choice', () => {
+    const check = (choice) => validateTypedFindings({
+      type: 'rodent_trapping', values: { ...V2_VALUES, exclusion_recommendation: choice }, expectedType: 'rodent_trapping', enforceRequired: true,
+    });
+    expect(check('Recommended after activity stops').ok).toBe(true);
+    expect(check('Seal it whenever').ok).toBe(false);
+  });
 
   test('chips fields validate each element against options', () => {
     const ok = validateTypedFindings({
@@ -640,7 +648,7 @@ describe('rodent trapping sectioned checklist (schema v2)', () => {
     expect(snapshot.todaysResult.nextStep).toBeNull();
 
     const exclusion = snapshot.findings.find((f) => f.fieldKey === 'exclusion_recommendation');
-    expect(exclusion.customerValueLabel).toBe('Exclusion repairs are recommended to reduce rodent access once trapping activity stops.');
+    expect(exclusion.customerValueLabel).toBe('Exclusion repairs are recommended to reduce rodent access, with traps in place for any rodents still inside.');
     expect(exclusion.customerValueLabel).not.toMatch(/rodent[\s-]?proof/i);
 
     const evidence = snapshot.findings.find((f) => f.fieldKey === 'evidence_observed');

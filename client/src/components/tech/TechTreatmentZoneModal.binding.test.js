@@ -19,9 +19,8 @@ describe('trace saves bound to the loaded property', () => {
   test('the schedule forms and the Zone action pass the property their visit row was loaded at', () => {
     const binding = (row) => `expectedPropertyId={'propertyId' in ${row} ? (${row}.propertyId ?? null) : undefined}`;
     expect(read('../../pages/admin/SchedulePage.jsx').split(binding('service')).length - 1).toBe(2);
-    // Today and Schedule's More menu both open Zone with the shared props.
+    // Schedule's More menu opens Zone with the shared props.
     expect(read('./zoneModalProps.js')).toContain("expectedPropertyId: 'propertyId' in service ? (service.propertyId ?? null) : undefined,");
-    expect(read('../../pages/tech/TechHomePage.jsx')).toContain('{...zoneModalProps(zoneTarget)}');
     expect(read('../schedule/StopMenu.jsx')).toContain('{...zoneModalProps(');
   });
 });

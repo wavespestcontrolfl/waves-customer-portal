@@ -17,6 +17,7 @@ import { useGlassSurface } from './glass/glass-engine';
 import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
+import { TECHNICIAN_HOME, todayLinkTarget } from './lib/fieldView';
 
 const TODAY_ESTIMATE_PREFILL_KEYS = [
   'customerId', 'customerName', 'customerPhone', 'customerEmail',
@@ -26,8 +27,8 @@ const TODAY_ESTIMATE_PREFILL_KEYS = [
 function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
   const location = useLocation();
-  const isAdmin = outlet.techRole === 'admin';
-  if (!isAdmin) return <Navigate to="/admin/today" replace />;
+  const isAdmin = outlet.user?.role === 'admin';
+  if (!isAdmin) return <Navigate to={TECHNICIAN_HOME} replace />;
   const incoming = new URLSearchParams(location.search);
   const forwarded = new URLSearchParams();
   forwarded.set('tab', incoming.get('estimateId') && !incoming.get('editEstimateId') ? 'estimates' : 'new');
@@ -36,6 +37,11 @@ function TodayEstimateRedirect() {
     if (val) forwarded.set(key, val);
   }
   return <Navigate to={`/admin/pipeline?${forwarded.toString()}`} replace />;
+}
+
+// The Today page is gone (owner 2026-12-25). Home-screen icons, alerts and bookmarks still open it.
+function TodayRedirect() {
+  return <Navigate to={todayLinkTarget(useLocation().search)} replace />;
 }
 
 function CustomerFailureScreen({ title, message, onRetry }) {
@@ -211,10 +217,10 @@ export class PageErrorBoundary extends Component {
   }
 }
 
-// The Alerts page was retired 2026-12-24: its work is in Notifications, and the board's cards stay on the Schedule board.
+// The Alerts page was retired 2026-12-24: its work is in Notifications, and what its Dispatch tab held is on Schedule's Follow-ups.
 function AlertsRedirect() {
-  const board = new URLSearchParams(useLocation().search).get('tab') === 'dispatch';
-  return <Navigate to={board ? '/admin/dispatch?tab=board' : '/admin/dashboard?bell=open'} replace />;
+  const dispatch = new URLSearchParams(useLocation().search).get('tab') === 'dispatch';
+  return <Navigate to={dispatch ? '/admin/dispatch?tab=schedule&view=follow-ups' : '/admin/dashboard?bell=open'} replace />;
 }
 
 function ScheduleRedirect() {
@@ -281,8 +287,7 @@ function RecapLinkRedirect() {
 function AdminSafariShell() {
   const { pathname } = useLocation();
   const active = isAdminPath(pathname);
-  // /admin/today keeps the field PWA identity (install hint → field app).
-  useAdminBookmarkMeta(active, isFieldPath(pathname));
+  useAdminBookmarkMeta(active);
   useAdminViewport(active);
   useEffect(() => {
     if (!active) return undefined;
@@ -340,7 +345,7 @@ import BiometricGate from './components/BiometricGate';
 import PublicFunnelTracking from './components/analytics/PublicFunnelTracking';
 import useAdminBookmarkMeta from './hooks/useAdminBookmarkMeta';
 import useAdminViewport from './hooks/useAdminViewport';
-import { isAdminPath, isAdminShellPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
+import { isAdminPath, isAdminShellPath, routerPath } from './lib/adminBookmarkMeta';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
 import AdminFieldViewEntry from './components/AdminFieldViewEntry';
@@ -503,7 +508,6 @@ const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotP
 const AdminResetPasswordPage = lazyWithRetry(() => import('./pages/AdminResetPasswordPage'));
 const InstallPrompt = lazyWithRetry(() => import('./components/InstallPrompt'));
 const WavesShell = lazyWithRetry(() => import('./components/brand/WavesShell'));
-const StaffDocumentLibrary = lazyWithRetry(() => import('./components/staffDocuments/Library'));
 const PortalPage = lazyWithRetry(() => import('./pages/PortalPage'));
 const ReportViewPage = lazyWithRetry(() => import('./pages/ReportViewPage'));
 const InspectorReportPage = lazyWithRetry(() => import('./pages/InspectorReportPage'));
@@ -520,14 +524,9 @@ const AdminDashboardPage = lazyWithRetry(() => import('./pages/admin/DashboardPa
 const AdminPipelinePage = lazyWithRetry(() => import('./pages/admin/EstimatesPageV2'));
 const AdminAgentEstimatePage = lazyWithRetry(() => import('./pages/admin/AgentEstimatePage'));
 const AdminCommercialProposalPage = lazyWithRetry(() => import('./pages/admin/CommercialProposalPage'));
-const TechHomePage = lazyWithRetry(() => import('./pages/tech/TechHomePage'));
-const TechProtocolsPage = lazyWithRetry(() => import('./pages/tech/TechProtocolsPage'));
 const LawnReportViewPage = lazyWithRetry(() => import('./pages/LawnReportViewPage'));
 const PestReportViewPage = lazyWithRetry(() => import('./pages/PestReportViewPage'));
 const AdminAssessmentsHubPage = lazyWithRetry(() => import('./pages/admin/AssessmentsHubPage'));
-const TechLawnDiagnosticPage = lazyWithRetry(() => import('./pages/tech/TechLawnDiagnosticPage'));
-const TechSocialPostPage = lazyWithRetry(() => import('./pages/tech/TechSocialPostPage'));
-const TechTruckCheckPage = lazyWithRetry(() => import('./pages/tech/TechTruckCheckPage'));
 const TechWalkupEstimatePage = lazyWithRetry(() => import('./pages/tech/TechWalkupEstimatePage'));
 const AdminAdsPage = lazyWithRetry(() => import('./pages/admin/AdsPage'));
 const AdminSEOPage = lazyWithRetry(() => import('./pages/admin/SEOPage'));
@@ -577,8 +576,6 @@ const PricingHubPage = lazyWithRetry(() => import('./pages/admin/PricingHubPage'
 const DesignSystemPage = lazyWithRetry(() => import('./pages/admin/_DesignSystemPage'));
 const DesignSystemFlagsPage = lazyWithRetry(() => import('./pages/admin/_DesignSystemFlagsPage'));
 const AdminBankingPage = lazyWithRetry(() => import('./pages/admin/BankingPage'));
-const AdminTodayShell = lazyWithRetry(() => import('./pages/admin/TodayShell'));
-const TechFieldReferencePage = lazyWithRetry(() => import('./pages/tech/TechFieldReferencePage'));
 const PublicBookingPage = lazyWithRetry(() => import('./pages/PublicBookingPage'));
 const ServiceOutlinePage = lazyWithRetry(() => import('./pages/ServiceOutlinePage'));
 const NewsletterArchivePage = lazyWithRetry(() => import('./pages/NewsletterArchivePage'));
@@ -851,9 +848,9 @@ export default function App() {
           <Route path="/admin/two-step" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminTwoStepPage /></Suspense>} />
           <Route path="/admin/forgot-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminForgotPasswordPage /></Suspense>} />
           <Route path="/admin/reset-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminResetPasswordPage /></Suspense>} />
-          {/* The standalone tech portal is retired: the field workspace lives at
-              /admin/today. Installed PWAs, push notifications and bookmarks still
-              open /tech/*, so every such URL redirects there permanently. */}
+          {/* The standalone tech portal is retired: installed PWAs,
+              push notifications and bookmarks still open /tech/*, so every such
+              URL goes on to /admin (TechPortalRedirect). */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />
@@ -968,18 +965,14 @@ export default function App() {
             {/* Unknown staff URLs stay in the admin shell instead of falling through to the customer login. */}
             <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="walkup-estimate/:intakeId" element={<Suspense fallback={<RouteFallback label="Loading estimate…" />}><TechWalkupEstimatePage /></Suspense>} />
-            <Route path="today" element={<Suspense fallback={<RouteFallback label="Loading today…" />}><AdminTodayShell /></Suspense>}>
-              <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechHomePage /></Suspense>} />
-              <Route path="tools" element={<Suspense fallback={<RouteFallback label="Loading tools…" />}><TechHomePage section="tools" /></Suspense>} />
-              <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading…" />}><TechHomePage section="more" /></Suspense>} />
-              <Route path="estimate" element={<TodayEstimateRedirect />} />
-              <Route path="protocols" element={<Suspense fallback={<RouteFallback label="Loading protocols..." />}><TechProtocolsPage /></Suspense>} />
-              <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />
-              <Route path="documents" element={<Suspense fallback={<RouteFallback label="Loading documents..." />}><StaffDocumentLibrary /></Suspense>} />
-              <Route path="lawn-diagnostic" element={<Suspense fallback={<RouteFallback label="Loading lawn diagnostic..." />}><TechLawnDiagnosticPage /></Suspense>} />
-              <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
-              <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
-            </Route>
+            <Route path="today/truck-check" element={<Navigate to="/admin/dispatch?tab=truck&check=1" replace />} />
+            <Route path="today/lawn-diagnostic" element={<Navigate to="/admin/dispatch?tab=protocols&view=lawn&tool=Diagnose" replace />} />
+            <Route path="today/protocols" element={<Navigate to="/admin/dispatch?tab=protocols" replace />} />
+            <Route path="today/reference" element={<AdminTabRedirect to="/admin/dispatch" tab="protocols" />} />
+            <Route path="today/documents" element={<AdminTabRedirect to="/admin/timetracking" tab="documents" />} />
+            <Route path="today/estimate" element={<TodayEstimateRedirect />} />
+            <Route path="today/more" element={<Navigate to="/admin/more" replace />} />
+            <Route path="today/*" element={<TodayRedirect />} />
           </Route>
           <Route path="/*" element={<ProtectedRoute><Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><PortalPage /></Suspense></ProtectedRoute>} />
         </Routes>

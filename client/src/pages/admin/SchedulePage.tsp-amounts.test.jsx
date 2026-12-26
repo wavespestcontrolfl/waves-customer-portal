@@ -170,7 +170,7 @@ describe('tsp on the pest house seed', () => {
 
     // A bare oz may be a dry weight, so 4 oz does not become 24 tsp: the
     // seed is withdrawn for the tech to enter, never kept as "4 tsp".
-    expect(row('Taurus SC').total.value).toBe('0.292');
+    expect(row('Taurus SC').total.value).toBe('0.3');
     set(row('Taurus SC').amountUnit, 'tsp');
     expect(row('Taurus SC').total.value).toBe('');
     set(row('Taurus SC').amountUnit, 'oz');
@@ -192,7 +192,7 @@ describe('the pest house seed after the Job tab', () => {
     try {
       await mount(PEST_VISIT, HOUSE_MIX);
       await waitFor(() => expect(document.querySelectorAll('input[placeholder="Total"]')).toHaveLength(3));
-      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['0.5', '2.15', '0.208']);
+      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['0.5', '2.187', '0.218']);
     } finally { shownFeetByStop.clear(); }
   });
 });

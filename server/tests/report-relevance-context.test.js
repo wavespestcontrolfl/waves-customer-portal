@@ -370,6 +370,13 @@ describe('report-relevance-context — past-visit continuity', () => {
       'Today: 6 exterior stations checked, no exterior bait consumption.',
     ]);
 
+    // The visit before put the stations in: it checked none.
+    expect(buildVisitContinuity({
+      serviceLine: 'rodent',
+      priorVisit: { serviceDate: '2026-11-20', typedSnapshot: { installed: true, values: { stations_checked: 6, bait_consumption: 'None' } } },
+      currentTypedSnapshot: { type: 'rodent_bait_station', values: { stations_checked: 6, bait_consumption: 'Light' } },
+    }).lines).toEqual(['Last visit (Nov 20): 6 exterior stations installed.', 'Today: 6 exterior stations checked, light exterior bait consumption.']);
+
     const trapRes = buildVisitContinuity({
       serviceLine: 'rodent',
       priorVisit: {

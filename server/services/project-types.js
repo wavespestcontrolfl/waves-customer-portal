@@ -428,7 +428,7 @@ const PROJECT_TYPES = {
         'HEPA vacuum / controlled cleanup', 'Disinfected / sanitized affected areas',
         'Deodorized affected areas', 'Bagged / disposed contaminated debris',
         'Insulation removal recommended', 'Limited cleanup due to access',
-        // Dead Rodent Removal & Odor Treatment uses this form (owner 2026-10-30: when the rodent cannot be found,
+        // Dead Rodent Removal uses this form (owner 2026-10-30: when the rodent cannot be found,
         // the customer pays the full price, the odor is treated, and one free recheck is offered within 14 days).
         'Rodent not found after search', 'Odor treated where strongest',
       ] },
@@ -475,9 +475,9 @@ const PROJECT_TYPES = {
       // photo attachments on the completion. The findings + recommendation
       // fields carry the diagnostic story.
       { key: 'recommended_service', label: 'Recommended service', type: 'select', section: 'Recommendation', options: [
-        'Rodent trapping program', 'Trapping with exclusion to follow', 'Exclusion repairs',
+        'Rodent trapping program', 'Exclusion repairs with trapping the same day', 'Exclusion repairs',
         'Sanitation cleanup', 'Bait station monitoring', 'No service needed at this time',
-      ] },
+      ], retiredOptions: ['Trapping with exclusion to follow'] },
       { key: 'urgency', label: 'Urgency', type: 'select', section: 'Recommendation', options: ['Routine', 'Soon', 'High'] },
     ],
   },
@@ -535,9 +535,9 @@ const PROJECT_TYPES = {
         'Trim vegetation off roofline', 'Seal or secure food sources', 'Keep trash bins closed',
       ] },
       { key: 'exclusion_recommendation', detail: true, label: 'Exclusion', type: 'select', section: 'Recommendations', options: [
-        'Not needed at this time', 'Recommended after activity stops',
+        'Not needed at this time', 'Recommended — seal first and trap the same day',
         'Quote provided — awaiting approval', 'Approved — scheduling', 'Completed previously',
-      ] },
+      ], retiredOptions: ['Recommended after activity stops'] },
       // Combo-key modules (owner spec §3): the rodent_trapping_* combo keys
       // share this base checklist plus these OPTIONAL sections — fill them
       // when the visit included exclusion or sanitation work, skip them on a

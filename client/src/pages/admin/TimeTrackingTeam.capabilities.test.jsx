@@ -14,7 +14,9 @@ const CAPABILITIES = {
     { service_category: 'general', label: 'General pest', state: 'qualified', notes: 'Ride-along done', source: 'admin',
       verified_at: '2026-12-01T15:00:00.000Z', verified_by_name: 'Sample Owner', updated_at: GENERAL_STAMP },
     { service_category: 'mosquito', label: 'Mosquito', state: 'unset', notes: null, source: null, verified_at: null, verified_by_name: null, updated_at: null },
-    { service_category: 'termite', label: 'Termite / WDO', state: 'off', notes: null, source: 'system_default',
+    { service_category: 'termite', label: 'Termite', state: 'off', notes: null, source: 'system_default',
+      verified_at: null, verified_by_name: null, updated_at: '2026-11-20T12:00:00.000Z' },
+    { service_category: 'wdo', clearance: true, label: 'WDO inspection', state: 'off', notes: null, source: 'system_default',
       verified_at: null, verified_by_name: null, updated_at: '2026-11-20T12:00:00.000Z' },
   ],
 };
@@ -69,7 +71,7 @@ describe('Roster capabilities', () => {
     expect(within(general).getByRole('radio', { name: 'Qualified' })).toBeChecked();
     expect(within(general).getByRole('textbox', { name: 'General pest note' })).toHaveValue('Ride-along done');
     expect(within(within(dialog).getByRole('group', { name: 'Mosquito' })).getByRole('radio', { name: 'Needs review' })).toBeChecked();
-    const termite = within(dialog).getByRole('group', { name: 'Termite / WDO' });
+    const termite = within(dialog).getByRole('group', { name: 'Termite' });
     expect(termite).toHaveTextContent('Default, not verified yet');
     expect(within(termite).getByRole('radio', { name: 'Off' })).toBeChecked();
 
@@ -84,6 +86,21 @@ describe('Roster capabilities', () => {
       ],
     });
     expect(showToast).toHaveBeenCalledWith('Skills saved — 2 upcoming visits in a category now off; reassign on the Schedule');
+  });
+
+  it('a clearance is Cleared or Off, and clearing it saves as qualified', async () => {
+    let sent = null;
+    stubFetch({ put: (body) => { sent = body; return respond({ futureAssignedVisits: [] }); } });
+    render(<TeamTab showToast={vi.fn()} />);
+
+    const wdo = within(await openCapabilities()).getByRole('group', { name: 'WDO inspection' });
+    expect(within(wdo).getAllByRole('radio')).toHaveLength(2);
+    expect(within(wdo).getByRole('radio', { name: 'Off' })).toBeChecked();
+    fireEvent.click(within(wdo).getByRole('radio', { name: 'Cleared' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent.capabilities).toContainEqual({ service_category: 'wdo', state: 'qualified', notes: null, expected_updated_at: '2026-11-20T12:00:00.000Z' });
   });
 
   it('reads again after a save someone else beat, and stays open', async () => {

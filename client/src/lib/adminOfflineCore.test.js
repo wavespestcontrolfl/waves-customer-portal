@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ADMIN_OFFLINE_QUOTE_NOTES_PREFIX,
   ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
@@ -16,6 +16,7 @@ import {
   allowedOfflineScheduleDates,
   listOfflineQuoteNotes,
   loadOfflineScheduleSnapshot,
+  formatOfflineSnapshotTime,
   offlineBlockMessage,
   removeOfflineQuoteNote,
   saveOfflineQuoteNote,
@@ -214,10 +215,20 @@ describe('adminOfflineCore schedule cache, quote notes, hard blocks, and logout 
   });
 
   it('provides explicit offline block messages for SMS, En Route, quote send, invoice send, and card charges', () => {
-    expect(offlineBlockMessage('sms')).toMatch(/Offline.*text/i);
-    expect(offlineBlockMessage('en_route')).toMatch(/Offline.*On my way/i);
+    expect(offlineBlockMessage('sms')).toBe('No signal. The text was not sent.');
+    expect(offlineBlockMessage('en_route')).toBe('En route was not sent.');
     expect(offlineBlockMessage('quote_send')).toMatch(/Offline.*quote/i);
     expect(offlineBlockMessage('charge')).toMatch(/Offline.*card|Tap to Pay/i);
     expect(offlineBlockMessage('invoice_send')).toMatch(/Offline.*invoice/i);
   });
+});
+
+it('says when a copy was saved, and names the day when it was not today', () => {
+  vi.useFakeTimers({ now: new Date('2026-12-25T15:00:00Z') });
+  try {
+    expect(formatOfflineSnapshotTime(new Date('2026-12-25T13:05:00Z').getTime())).toBe('8:05 AM');
+    // Friday in UTC, Thursday evening here.
+    expect(formatOfflineSnapshotTime(new Date('2026-12-25T01:12:00Z').getTime())).toBe('Thu 8:12 PM');
+    expect(formatOfflineSnapshotTime(null)).toBe('');
+  } finally { vi.useRealTimers(); }
 });

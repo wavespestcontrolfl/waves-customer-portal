@@ -17,6 +17,7 @@ const { realName } = require('./admin-alert-names');
 const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
 const { loadActionableUnsentDrafts } = require('./estimate-stuck-alert');
+const { waitingSql } = require('./linked-day-jobs');
 const {
   declinedCardSql,
   checkDeclinedCards,
@@ -29,6 +30,7 @@ const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
 const { runAlertAuditChecks } = require('./morning-ops-alert-audit');
+const { runAgentAuditChecks } = require('./morning-ops-agent-audit');
 const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
 const MATT_WATCH_START = '2027-01-04';
@@ -354,13 +356,13 @@ async function checkYesterdayCloseout(conn, nowDate) {
     FROM scheduled_services ss JOIN customers c ON c.id = ss.customer_id
     WHERE ss.status = 'completed' AND ss.scheduled_date >= ?::date - INTERVAL '60 days'
       AND COALESCE(ss.estimated_price, 0) > 0 AND COALESCE(ss.is_callback, false) = false
-      AND COALESCE(ss.followup_included, false) = false AND ss.prepaid_at IS NULL
+      AND COALESCE(ss.followup_included, false) = false AND ss.prepaid_at IS NULL AND NOT ${waitingSql('ss')}
       AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.prepaid_amount, 0) <= 0
       AND NOT (${MONTHLY_LANE_SQL} AND (ss.recurring_parent_id IS NOT NULL OR COALESCE(ss.is_recurring, false) = true))
       AND NOT (COALESCE(ss.service_type, '') ~* ?)
       AND NOT EXISTS (SELECT 1 FROM visit_billing_dispositions vbd
         WHERE vbd.scheduled_service_id = ss.id
-          AND (vbd.disposition NOT IN ('billed', 'invoiced')
+          AND ((vbd.disposition NOT IN ('billed', 'invoiced') AND NOT (vbd.disposition = 'billed_elsewhere' AND vbd.invoice_id IS NOT NULL))
             OR EXISTS (SELECT 1 FROM invoices vi WHERE vi.id = vbd.invoice_id
               AND vi.archived_at IS NULL AND COALESCE(vi.status, '') NOT IN ('void', 'cancelled', 'canceled'))))
       AND NOT EXISTS (SELECT 1 FROM invoices i LEFT JOIN service_records sr ON sr.id = i.service_record_id LEFT JOIN visit_completion_packet_items vcpi ON vcpi.invoice_id = i.id
@@ -915,6 +917,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
     ...await runAlertAuditChecks(conn, nowDate, runCheck),
+    ...await runAgentAuditChecks(conn, nowDate, runCheck),
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {

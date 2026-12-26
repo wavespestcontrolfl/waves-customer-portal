@@ -23,12 +23,13 @@ const NON_RESIDENTIAL_SAFETY = {
   bullets: ['Read the signal word on any product card below: DANGER (highest acute-hazard category), WARNING (moderate), or CAUTION (lowest). Consult the full label for complete precautions.', 'Treatments target only where pests contact or harbor — bare wood, soil trenches, foundation joints, wall voids, or commercial harborages — away from food surfaces and pet bowls.', 'Re-entry follows the label condition (such as complete drying), not a fixed clock time. Keep people and pets off treated surfaces until dry — your technician confirms timing on site.', 'Waves Pest Control, LLC operates under Florida pest-control business license JB351547 and records every applied product on your digital service report.'],
   closing: 'EPA registration does not mean risk-free exposure. We follow the label as law and document every applied product and site precaution in writing.',
 };
+const { deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const SERVICE_GUIDE_KEY_MAP = new Map([
   ['bora_care', 'bora_care'], ['boracare', 'bora_care'], ['termite_trenching', 'termite_trenching'], ['trenching', 'termite_trenching'],
   ['pre_slab_termiticide', 'pre_slab_termiticide'], ['pre_slab_termidor', 'pre_slab_termiticide'], ['termite_slab_pretreat', 'pre_slab_termiticide'],
   ['termite_foam', 'termite_foam'], ['foam_drill', 'termite_foam'], ['rodent', 'rodent'], ['rodent_exclusion', 'rodent'],
   ['exclusion', 'rodent'], ['exclusion_v2', 'rodent'], ['rodent_trapping', 'rodent'], ['trap_only', 'rodent'], ['trap_only_retainer', 'rodent'],
-  ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'],
+  ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'], ['rodent_dead_animal_sanitation', 'rodent'],
   ['rodent_bait_setup', 'rodent'], ['rodent_bait', 'rodent'], ['rodent_monitoring', 'rodent'], ['rodent_guarantee', 'rodent'], ['rodent_guarantee_combo', 'rodent'], ['rodent_plugging', 'rodent'], ['rodent_wire_mesh', 'rodent'], ['rodent_bird_box', 'rodent'],
   ...CLEANOUT_SERVICE_KEY_MAP,
 ]);
@@ -162,11 +163,12 @@ function extractRodentSubScopes(estimate = {}, pricedRows = null) {
   const rodentRows = sourceRows.filter((r) => specialtyGuideKeyForRow(r) === 'rodent');
   if (!rodentRows.length) return { hasAny: false, retainer: false, trapping: false, exclusion: false, sanitation: false, deadAnimal: false, inspection: false, bait: false, reentryGuarantee: false, trappingBullets: [] };
   const has = (re) => rodentRows.some((r) => re.test(rowText(r)));
+  const isCombined = (r) => deadRodentKeyForText(rowText(r)) === 'rodent_dead_animal_sanitation';
   const trapping = rodentRows.some((r) => !/\btrap_only\b|\btrap_only_retainer\b/i.test(rowText(r)) && /\brodent_trapping\b|\btrapping\b/i.test(rowText(r)));
   return {
     hasAny: true, retainer: has(/\btrap_only\b|\btrap_only_retainer\b/), trapping, trappingBullets: trapping ? trappingScopeBullets(rodentRows) : [],
-    exclusion: has(/rodent_exclusion|\bexclusion\b|wire_mesh|bird_box|rodent_plugging/), sanitation: has(/rodent_sanitation|\bsanitation\b/),
-    deadAnimal: has(/rodent_dead_animal_removal|dead_animal|dead\s+rodent/), inspection: has(/rodent_inspection/), bait: has(/rodent_bait/),
+    exclusion: has(/rodent_exclusion|\bexclusion\b|wire_mesh|bird_box|rodent_plugging/), sanitation: rodentRows.some((r) => !isCombined(r) && /rodent_sanitation|\bsanitation\b/.test(rowText(r))),
+    lightSanitation: rodentRows.some(isCombined), deadAnimal: has(/rodent_dead_animal_removal|dead_animal|dead\s+rodent/), inspection: has(/rodent_inspection/), bait: has(/rodent_bait/),
     reentryGuarantee: rodentRows.some((r) => hasIncludedReentryGuarantee(r)),
   };
 }
@@ -177,6 +179,8 @@ const RODENT_SCOPE_SPECS = [
   ['exclusion', ['Entry-point sealing across scoped rooflines, soffits, vents, and utility penetrations using galvanized steel mesh, sheet metal, mortar, or hardware cloth (never spray foam alone)', 'Photo documentation of every sealed opening recorded in your service report'], ['Seal accessible exterior entry points with material matched to each opening and photograph each closure']],
   ['sanitation', ['PPE-protected removal of accessible droppings and nesting debris, followed by EPA-registered antimicrobial surface treatment'], ['Clear accessible nesting debris in scoped areas and apply antimicrobial treatment']],
   ['deadAnimal', ['Targeted search and removal of accessible dead rodents with localized odor treatment at the source (14-day single-return callback if flies or odor pinpoint an unfound carcass)'], ['Search suspected harborages, remove accessible remains, and treat the affected zone for odor']],
+  // Sold with the dead rodent removal: light scope, and the job card disinfects without a registered product.
+  ['lightSanitation', ['PPE-protected removal of droppings and nesting material, up to 300 square feet, and the cleaned surfaces are disinfected'], ['Clean up the droppings and nesting and disinfect the cleaned surfaces']],
   ['bait', ['Tamper-resistant exterior rodent bait stations placed and serviced on the quoted schedule'], ['Place and anchor exterior bait stations along perimeter travel routes with activity logged at each visit']],
 ];
 function applyRodentDynamicScope(content, estimate, pricedRows = null) {

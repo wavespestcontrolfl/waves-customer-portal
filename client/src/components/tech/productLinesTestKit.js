@@ -40,7 +40,19 @@ export const amountBox = (name) => boxIn(openLine(name, { mix: true }), 'Amount'
 export const unitBox = (name) => boxIn(openLine(name, { mix: true }), `Unit for ${name}`);
 export const rateBox = (name) => boxIn(openLine(name, { mix: true }), 'Rate');
 
-/** Takes a product off the visit from its line. */
+/** Takes a product off the visit: from its line, or on a pest visit with one tap on the product. */
 export function dropProduct(name) {
-  fireEvent.click(within(openLine(name)).getByRole('button', { name: /^(Didn’t use|Remove)$/ }));
+  const line = openLine(name);
+  fireEvent.click(within(line).queryByRole('button', { name: /^(Didn’t use|Remove)$/ }) || within(line).getAllByRole('button')[0]);
+}
+
+/** One tap on a spray's gallons (PestProductLines). */
+export const tapGallons = (name, gallons) => fireEvent.click(within(within(productLine(name)).getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: gallons }));
+
+/** A re-service opens blank: taps the gallons a typical home's two tanks take. Does nothing on a sheet that opened with its plan. */
+export function sprayBothTanks() {
+  for (const [name, gallons] of [['Taurus SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {
+    const line = screen.queryByRole('group', { name });
+    if (line && within(line).queryByText('How much?')) tapGallons(name, gallons);
+  }
 }

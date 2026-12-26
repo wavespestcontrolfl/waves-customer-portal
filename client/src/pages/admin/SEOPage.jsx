@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -140,30 +139,17 @@ function KpiCard({ label, value, sub, color }) {
   );
 }
 // ── Stub tabs that fetch from existing endpoints ──
-function SyncHealthCard() {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
-      <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
-      <AdminLink
-        href="/admin/settings?tab=integrations&category=data"
-        className="font-medium text-[var(--waves-ocean)] underline"
-      >
-        Open Integrations
-      </AdminLink>
-    </div>
-  );
-}
 function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
   const lastRunDate = lastRun && formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" });
   return (
     <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="text-ui-body text-ink-secondary">
-        {lastRunDate && <div className="text-ink-primary">Last run {lastRunDate}.</div>}
-        <div>Runs only when you press the button.</div>
+        <div className="font-medium text-ink-primary">AI advisor</div>
+        {lastRunDate && <div>Last run {lastRunDate}</div>}
       </div>
       {onRun && (
         <Button onClick={onRun} disabled={generating}>
-          {generating ? "Regenerating..." : "Regenerate"}
+          {generating ? "Getting advice..." : "Get advice"}
         </Button>
       )}
     </UiCard>
@@ -244,7 +230,6 @@ function AdvisorTab() {
     return (
       <div className="flex flex-col [gap:20px]">
         {" "}
-        <SyncHealthCard />{" "}
         {generateFeedback}
         {runBar}
       </div>
@@ -263,7 +248,6 @@ function AdvisorTab() {
   return (
     <div className="flex flex-col [gap:20px]">
       {" "}
-      <SyncHealthCard />{" "}
       {generateFeedback}
       {runBar}
       <UiCard className="p-6">
@@ -508,14 +492,14 @@ function GeoGridTab() {
     <div>
       <NamedSearchesTable data={named} />
       <div className="flex [gap:12px] items-center flex-wrap [margin-bottom:16px]">
-        <Select className="!w-auto" value={office} onChange={(e) => setOffice(e.target.value)}>
+        <Select className="!w-auto" aria-label="Office" value={office} onChange={(e) => setOffice(e.target.value)}>
           {cfg.offices.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}
             </option>
           ))}
         </Select>
-        <Select className="!w-auto" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
+        <Select className="!w-auto" aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
           {cfg.keywords.map((k) => (
             <option key={k} value={k}>
               {k}
@@ -805,9 +789,9 @@ function MonitorTable({ title, rows, count, accent }) {
                     className="text-right u-nums font-medium"
                   >
                     {p.movement === "lost"
-                      ? "GONE"
+                      ? "Gone"
                       : p.change == null
-                        ? "NEW"
+                        ? "New"
                         : p.change > 0
                           ? `+${p.change}`
                           : p.change}
@@ -1078,7 +1062,7 @@ export function BacklinkTrend({ snapshots }) {
   const tallest = Math.max(1, ...weeks.map((w) => w.total));
   return (
     <UiCard className="p-6">
-      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink Trend</div>
+      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink trend</div>
       <div className="flex items-end gap-1 sm:gap-2">
         {weeks.map((w, i) => (
           <div key={i} className="min-w-0 flex-1 text-center" title={`${w.day}: ${w.total.toLocaleString()} links`}>
@@ -1101,7 +1085,13 @@ export function BacklinkTrend({ snapshots }) {
   );
 }
 
-function BacklinkOverviewPanel({ data, sevColor }) {
+const SEV_COLOR = {
+  critical: "var(--waves-ring-alert)",
+  warning: "var(--waves-ring-gold)",
+  watch: "var(--text-secondary)",
+  clean: "var(--waves-ring-quality)",
+};
+function BacklinkOverviewPanel({ data }) {
   return (
     <>
       {data.anchorDistribution && (
@@ -1151,7 +1141,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
             <div
               key={i}
               style={{
-                borderLeft: `3px solid ${sevColor[l.severity]}`,
+                borderLeft: `3px solid ${SEV_COLOR[l.severity]}`,
               }}
               className="[padding:8px_12px] bg-zinc-100 rounded-sm [margin-bottom:4px]"
             >
@@ -1277,6 +1267,12 @@ function BacklinkGapsPanel({ data }) {
   );
 }
 
+// The day of the newest answer on the page. While scans are off, the numbers stop there.
+const lastMeasured = (grid) => {
+  const newest = (grid || []).map((row) => String(row.check_date)).sort().pop();
+  const day = formatETDateOnly(newest, { month: "short", day: "numeric", year: "numeric" });
+  return day ? ` · last measured ${day}` : "";
+};
 function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmScan, canRunSeoActions, onRetry }) {
   return (
     <UiCard className="p-6">
@@ -1287,7 +1283,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmSca
           </h3>
           <p className="text-ui-body text-ink-secondary [margin:0px]">
             {llmDash
-              ? `${llmDash.summary.queriesTracked} active queries observed across ${llmDash.summary.platforms.length} engines`
+              ? `${llmDash.summary.queriesTracked} active queries observed across ${llmDash.summary.platforms.length} engines${lastMeasured(llmDash.grid)}`
               : llmError
                 ? "Observations could not be loaded."
                 : "Loading observations…"}
@@ -1947,12 +1943,6 @@ function BacklinksTab({ subTab }) {
         {`Backlinks unavailable: ${loadError || "nothing came back."}`}
       </ActionFeedback>
     );
-  const sevColor = {
-    critical: "var(--waves-ring-alert)",
-    warning: "var(--waves-ring-gold)",
-    watch: "var(--text-secondary)",
-    clean: "var(--waves-ring-quality)",
-  };
   return (
     <div className="flex flex-col [gap:16px]">
       {subTab === "overview" && canRunSeoActions && (
@@ -1961,10 +1951,15 @@ function BacklinksTab({ subTab }) {
         </Button>
       )}
       {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
-      {subTab === "overview" && <BacklinkStatsRow data={data} />}
-      {subTab === "overview" && (
-        <BacklinkOverviewPanel data={data} sevColor={sevColor} />
-      )}
+      {/* A scan that found nothing still leaves a snapshot. */}
+      {subTab === "overview" && ([data.total, data.snapshots].flat().some(Boolean) ? (
+        <>
+          <BacklinkStatsRow data={data} />
+          <BacklinkOverviewPanel data={data} />
+        </>
+      ) : (
+        <UiCard className="p-8 text-center text-ink-secondary">No links scanned yet</UiCard>
+      ))}
       {subTab === "citations" && (
         <CitationsPanel
           data={data}
@@ -2195,7 +2190,8 @@ function LinkBuildingBoard({ canRun }) {
     const statuses = PROSPECT_VIEWS.find((v) => v.key === view)?.statuses || [""];
     const stages = view === "approvals" ? [] : statuses.map((status) => status && `?status=${status}`);
     const [stats, ...answers] = await Promise.all([
-      adminFetch("/admin/backlink-agent/prospects/stats").catch(() => null),
+      // Counts of nothing are not worth a row of zeros.
+      adminFetch("/admin/backlink-agent/prospects/stats").then((s) => s.total > 0 && s).catch(() => null),
       ...stages.map((qs) => adminFetch(`/admin/backlink-agent/prospects${qs}`)),
     ]);
     const seen = new Set();
@@ -2281,7 +2277,7 @@ function LinkBuildingBoard({ canRun }) {
       {view !== "approvals" && adding && canRun && (
         <MobileInlineFormReveal><UiCard className="bg-white rounded-md [padding:14px] flex flex-wrap [gap:8px] items-center border-hairline border-zinc-200">
           <Input
-            placeholder="Prospect site/page URL (planned)"
+            placeholder="Prospect site/page URL (planned)" aria-label="Prospect URL"
             value={form.target_url}
             onChange={(e) =>
               setForm({
@@ -2292,7 +2288,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Live URL — if link is already placed"
+            placeholder="Live URL — if link is already placed" aria-label="Live URL"
             value={form.live_url}
             onChange={(e) =>
               setForm({
@@ -2303,7 +2299,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Our target page (money page URL)"
+            placeholder="Our target page (money page URL)" aria-label="Target page"
             value={form.target_page}
             onChange={(e) =>
               setForm({
@@ -2314,7 +2310,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Planned anchor"
+            placeholder="Planned anchor" aria-label="Planned anchor"
             value={form.anchor_planned}
             onChange={(e) =>
               setForm({
@@ -2325,7 +2321,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_160px]"
           />
           <Select
-            className="!w-auto"
+            className="!w-auto" aria-label="Link type"
             value={form.link_type}
             onChange={(e) =>
               setForm({
@@ -2349,7 +2345,7 @@ function LinkBuildingBoard({ canRun }) {
             ))}
           </Select>
           <Select
-            className="!w-auto"
+            className="!w-auto" aria-label="Priority"
             value={form.priority}
             onChange={(e) =>
               setForm({
@@ -2376,7 +2372,7 @@ function LinkBuildingBoard({ canRun }) {
           <SeoReadState read={board} what="Link prospects" />
         ) : all.length === 0 ? (
           <UiCard className="[padding:30px] text-center">
-            <div className="text-ink-secondary">No prospects in this view.</div>
+            <div className="text-ink-secondary">No prospects here</div>
           </UiCard>
         ) : (
           <>
@@ -3192,10 +3188,6 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
           </Button>
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-        Investigation spends up to two model calls per domain. It never contacts
-        or pays anyone.
-      </div>
       {runResult && (
         <div
           style={{
@@ -3227,8 +3219,17 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         </div>
       )}
       <div className="flex [gap:8px] [margin-bottom:10px] flex-wrap">
+        <SearchInput aria-label="Search domain"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && load(stateFilter, search, 1)}
+          className="[flex:1] [min-width:160px]"
+        />
+        <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
+          {loading ? "Loading…" : "Search"}
+        </Button>
         <Select
-          className="!w-auto"
+          className="!w-auto" aria-label="State"
           value={stateFilter}
           onChange={(e) => {
             setStateFilter(e.target.value);
@@ -3242,15 +3243,6 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             </option>
           ))}
         </Select>
-        <SearchInput aria-label="Search domain"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && load(stateFilter, search, 1)}
-          className="[flex:1] [min-width:160px]"
-        />
-        <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
-          {loading ? "Loading…" : "Search"}
-        </Button>
       </div>
       {error && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
@@ -3830,18 +3822,10 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
             {data
               ? data.gateOn
                 ? "Automatic link work is on"
-                : "Automatic link work is off — nothing parks until it is on"
+                : "Automatic link work is off"
               : "…"}
           </div>
         </div>
-      </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:12px]">
-        Placements the nightly bridge parked for your decision. Approve freezes
-        exactly the terms shown here; a changed price, agreement or policy
-        invalidates it and the card comes back. Reject and Watch apply to the
-        whole domain. Send the pitch mails the draft shown on the card from
-        contact@ — that click is its approval. Nothing else here signs or pays —
-        the runner does that later, against the approval.
       </div>
       {actionError && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
@@ -4280,7 +4264,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
 }
 const POLICY_GROUPS = [
   {
-    title: "Floors (any action, auto or owner-routed)",
+    title: "Minimums for every link",
     fields: ["min_score", "min_path_confidence", "max_spam_score"],
   },
   {
@@ -4472,20 +4456,15 @@ function LinkPolicyPanel() {
     <UiCard className="p-6 [margin-bottom:20px]">
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
-          Acquisition authority policy
+          Link approval rules
         </div>
         <div className="text-ui-body text-ink-secondary">
           {data
             ? data.gateOn
               ? "Automatic link work is on"
-              : "Automatic link work is off — every row routes to you"
+              : "Automatic link work is off"
             : "…"}
         </div>
-      </div>
-      <div className="text-ui-body text-ink-secondary [margin-bottom:14px]">
-        The only place thresholds change. Shipped defaults grant nothing
-        automatically; every save is logged. Environment limits can only tighten
-        a value.
       </div>
       {error && (
         <div className="[margin-bottom:8px] text-ui-body text-alert-fg">
@@ -4719,32 +4698,32 @@ function BacklinkAgentPanel() {
   return (
     <div className="flex flex-col [gap:16px]">
       {/* Stats */}
-      <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
+      {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
         {" "}
-        <KpiCard label="Total Queued" value={stats?.total || 0} />{" "}
+        <KpiCard label="Total queued" value={stats.total} />{" "}
         <KpiCard
           label="Pending"
-          value={stats?.pending || 0}
+          value={stats.pending}
           color={"var(--text-secondary)"}
         />{" "}
         <KpiCard
           label="Completed"
-          value={stats?.completed || 0}
+          value={stats.completed}
           color={"var(--waves-ring-gold)"}
         />{" "}
         <KpiCard
           label="Verified"
-          value={stats?.verified || 0}
+          value={stats.verified}
           color={"var(--waves-ring-quality)"}
         />{" "}
         <KpiCard
-          label="Success Rate"
-          value={`${stats?.successRate || 0}%`}
-          color={stats?.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
+          label="Success rate"
+          value={`${stats.successRate}%`}
+          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
         />{" "}
-      </div>
+      </div>}
       {/* Controls */}
-      <div className="flex [gap:8px]">
+      <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
         {" "}
         <Button
           onClick={handleProcess}
@@ -4752,13 +4731,13 @@ function BacklinkAgentPanel() {
         >
           {processing
             ? "Processing..."
-            : `Process Queue (${stats?.pending || 0})`}
+            : `Process queue (${stats?.pending || 0})`}
         </Button>{" "}
         <Button onClick={handlePoll}>
-          Poll X Targets
+          Check X targets
         </Button>{" "}
         <Button onClick={handleVerifyEmails}>
-          Verify Emails
+          Verify emails
         </Button>{" "}
       </div>{" "}
       <div className="flex flex-col [gap:16px]">
@@ -4768,21 +4747,21 @@ function BacklinkAgentPanel() {
             <Button onClick={loadData}>Retry</Button>
           </div>
         )}
-        {/* X Targets */}
+        {/* X targets */}
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            X Targets
+            X targets
           </div>{" "}
           <div className="flex [gap:8px] [margin-bottom:12px]">
             {" "}
             <Input
               value={newTarget}
               onChange={(e) => setNewTarget(e.target.value)}
-              placeholder="@username"
+              placeholder="@username" aria-label="X username"
               className="[flex:1]"
             />{" "}
-            <Button onClick={handleAddTarget}>Add Target</Button>{" "}
+            <Button onClick={handleAddTarget}>Add target</Button>{" "}
           </div>
           {targets.length > 0 && (
             <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] [gap:8px]">
@@ -4803,10 +4782,7 @@ function BacklinkAgentPanel() {
                       }}
                       className="text-ui-body"
                     >
-                      {target.is_active ? "active" : "inactive"}
-                      {target.last_polled_at
-                        ? ` · ${String(target.last_polled_at).slice(0, 10)}`
-                        : ""}
+                      {[!target.is_active && "Off", target.last_polled_at && String(target.last_polled_at).slice(0, 10)].filter(Boolean).join(", ")}
                     </div>{" "}
                   </div>{" "}
                   <Button
@@ -4827,16 +4803,13 @@ function BacklinkAgentPanel() {
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
             Add opportunities to the registry
           </div>{" "}
-          <div className="text-ui-body text-ink-secondary [margin-bottom:10px]">
-            Nothing is contacted or paid.
-          </div>{" "}
           <Textarea
             value={intakeText}
             onChange={(e) => setIntakeText(e.target.value)}
             placeholder={
               "academia.edu\nhttps://producthunt.com/…\nWebsite,Primary Action\n…"
             }
-            rows={5}
+            aria-label="Opportunities" rows={5}
             className="[width:100%] resize-y box-border [margin-bottom:8px]"
           />{" "}
           <div className="flex justify-between items-center [gap:8px] flex-wrap">
@@ -4846,7 +4819,7 @@ function BacklinkAgentPanel() {
                 checked={intakeSeed}
                 onChange={(e) => setIntakeSeed(e.target.checked)}
               />
-              Owner seed (investigate first)
+              Investigate first
             </label>{" "}
             <div className="flex [gap:8px]">
               {" "}
@@ -4898,7 +4871,7 @@ function BacklinkAgentPanel() {
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="Paste URLs here, one per line..."
-            rows={4}
+            aria-label="URLs" rows={4}
             className="[width:100%] resize-y box-border [margin-bottom:8px]"
           />{" "}
           <div className="flex justify-between items-center">
@@ -4907,7 +4880,7 @@ function BacklinkAgentPanel() {
               {urlInput.split("\n").filter((u) => u.trim()).length} URLs
               detected
             </span>{" "}
-            <Button onClick={handleAddUrls}>Add to Queue</Button>{" "}
+            <Button onClick={handleAddUrls}>Add to queue</Button>{" "}
           </div>
           {addResult && (
             <div className="[margin-top:8px] text-ui-body text-zinc-900">
@@ -5015,7 +4988,7 @@ function BacklinkAgentPanel() {
           <UiCard className="p-6">
             {" "}
             <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-              Completed Profiles ({profiles.length})
+              Completed profiles ({profiles.length})
             </div>{" "}
             <div className="[max-height:300px] overflow-y-auto">
               {profiles.map((p) => (
@@ -5036,7 +5009,7 @@ function BacklinkAgentPanel() {
                         rel="noopener noreferrer"
                         className="text-ui-body text-zinc-900 [text-decoration:none]"
                       >
-                        View Profile
+                        View profile
                       </a>
                     )}
                   </div>{" "}
@@ -5052,8 +5025,8 @@ function BacklinkAgentPanel() {
                     className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                   >
                     {p.queue_status === "verified"
-                      ? "VERIFIED"
-                      : "PENDING VERIFY"}
+                      ? "Verified"
+                      : "Unverified"}
                   </span>{" "}
                 </div>
               ))}
@@ -5171,7 +5144,7 @@ function RefreshAuditTab() {
       {qa.error && <ActionFeedback error>{qa.error}</ActionFeedback>}
       <SeoRefreshFailed read={read} what="Refresh audit" />
 
-      <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
+      {s.totalPublished > 0 ? <><div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
         <KpiCard label="Published" value={fmt(s.totalPublished)} />
         <KpiCard
           label="High priority"
@@ -5184,12 +5157,12 @@ function RefreshAuditTab() {
           color={s.stale ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
-          label="Traffic decay"
+          label="Falling traffic"
           value={fmt(s.withDecay)}
           color={s.withDecay ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
-          label="Not QA-scored"
+          label="Not scored"
           value={fmt(s.unscored)}
           color={s.unscored ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
@@ -5282,7 +5255,7 @@ function RefreshAuditTab() {
           </div>
         )}
         <SeoLoad pages={search.pages} className="[margin-top:12px]" />
-      </UiCard>
+      </UiCard></> : <UiCard className="p-8 text-center text-ink-secondary">No published pages yet</UiCard>}
     </div>
   );
 }
@@ -5337,7 +5310,7 @@ function BySiteTab() {
       }}
       className="text-ui-body [padding:1px_5px] rounded-xs text-zinc-900 [margin-left:6px]"
     >
-      HUB
+      Hub
     </span>
   );
   return (
@@ -5369,20 +5342,8 @@ function BySiteTab() {
             color: "var(--waves-ring-quality)",
           }}
         />
-        <KpiCard
-          label="Site calls"
-          value={num(t.siteCalls)}
-          sub={{
-            text: "attributed to a fleet domain",
-          }}
-        />
-        <KpiCard
-          label="Site leads"
-          value={num(t.siteLeads)}
-          sub={{
-            text: "attributed to a fleet domain",
-          }}
-        />
+        <KpiCard label="Calls from sites" value={num(t.siteCalls)} />
+        <KpiCard label="Leads from sites" value={num(t.siteLeads)} />
       </div>
       <UiCard className="p-6">
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
@@ -5393,7 +5354,7 @@ function BySiteTab() {
             <THead>
               <TR>
                 <TH>Site</TH>
-                <TH>Lane</TH>
+                <TH>Service</TH>
                 <TH className="text-right u-nums">Calls</TH>
                 <TH className="text-right u-nums">Missed</TH>
                 <TH className="text-right u-nums">Form leads</TH>
@@ -5409,7 +5370,7 @@ function BySiteTab() {
                     {s.domain}
                     {s.kind === "hub" && hubChip}
                   </TD>
-                  <TD data-label="Lane" className="text-ink-secondary">{s.lane}</TD>
+                  <TD data-label="Service" className="text-ink-secondary">{s.lane}</TD>
                   <TD data-label="Calls" className="text-right u-nums">{cell(s.calls)}</TD>
                   <TD data-label="Missed"
                     style={{
@@ -5441,7 +5402,7 @@ function BySiteTab() {
           {nonSite.length > 0 && (
             <UiCard className="p-6">
               <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Non-Site Lines
+                Other lines
               </div>
               <div className="overflow-x-auto">
                 <Table className="[width:100%] [border-collapse:collapse]">
@@ -5475,7 +5436,7 @@ function BySiteTab() {
           {(other.length > 0 || un.leads > 0) && (
             <UiCard className="p-6">
               <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Non-Site Lead Sources
+                Other lead sources
               </div>
               <div className="overflow-x-auto">
                 <Table className="[width:100%] [border-collapse:collapse]">
@@ -5675,7 +5636,7 @@ function AnalyticsTab() {
   const dmStatus = (config) => {
     if (config?.configured)
       return dm.liveUploadsAllowed ? "Live-ready" : "Validate-only";
-    if (config?.missing?.length) return "Needs config";
+    if (config?.missing?.length) return "Needs setup";
     return "Checking";
   };
   const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");
@@ -5943,7 +5904,7 @@ function AnalyticsTab() {
             Traffic sources
           </div>{" "}
           <div className="flex flex-col [gap:6px]">
-            {sources.map((s, i) => {
+            <SeoPaged rows={sources}>{(shown) => shown.map((s, i) => {
               const totalSessions = sources.reduce(
                 (sum, x) => sum + (parseInt(x.sessions) || 0),
                 0,
@@ -5988,7 +5949,7 @@ function AnalyticsTab() {
                   </div>{" "}
                 </div>
               );
-            })}
+            })}</SeoPaged>
           </div>{" "}
         </UiCard>
       )}
@@ -6006,33 +5967,29 @@ function AnalyticsTab() {
               <div className="[flex:1]">Page</div>{" "}
               <div className="[width:70px] text-right">Sessions</div>{" "}
               <div className="[width:70px] text-right">Bounce</div>{" "}
-              <div className="[width:70px] text-right">Avg Time</div>{" "}
             </div>
             {topPages.slice(0, 20).map((p, i) => (
               <div
                 key={i}
-                className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
+                className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-x-4 max-sm:gap-y-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
                 style={{
                   background: i % 2 === 0 ? "var(--surface-hover)" : "transparent",
                 }}
               >
                 {" "}
-                <div className="[flex:1] text-ui-body text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap break-all">
+                <div className="[flex:1] text-ui-body text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap max-sm:whitespace-normal break-all">
                   {p.landingPage || p.page || p.pagePath}
                 </div>{" "}
-                <div className="[width:70px] text-right text-ui-body font-medium text-zinc-900 shrink-0">
-                  {fmt(p.sessions || p.pageviews)}
+                <div className="sm:[width:70px] sm:text-right text-ui-body font-medium text-zinc-900 shrink-0">
+                  {fmt(p.sessions || p.pageviews)}<span className="sm:hidden font-normal text-ink-secondary"> sessions</span>
                 </div>{" "}
                 <div
                   style={{
                     color: p.bounceRate > 0.6 ? "var(--waves-ring-alert)" : "var(--text-secondary)",
                   }}
-                  className="[width:70px] text-right text-ui-body shrink-0"
+                  className="sm:[width:70px] sm:text-right text-ui-body shrink-0"
                 >
-                  {pct(p.bounceRate)}
-                </div>{" "}
-                <div className="[width:70px] text-right text-ui-body text-ink-secondary shrink-0">
-                  {dur(p.avgSessionDuration)}
+                  {pct(p.bounceRate)}<span className="sm:hidden text-ink-secondary"> bounce</span>
                 </div>{" "}
               </div>
             ))}

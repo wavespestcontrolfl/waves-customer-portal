@@ -98,6 +98,8 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
   in its name and description, so put the words staff say in the description.
 - *Likely tools.* `likely-tools.js` picks up to 4 tools from the question's words before the first turn and sends
   them as a tool addition, so `tools` never changes. Add a line to `INTENTS` when a new tool answers a common question.
+- *One lookup for the past.* `get_customer_history` returns one customer's calls, texts, emails, visits and bills
+  together. A new kind of customer record goes in as a source in `customer-history.js`, not as another tool.
 - *Current stop.* `current-stop-hint.js` adds the one customer whose visit is on site now to the page text, only
   when nobody is named and no record is open. It is a hint: never put it in the task context or `page_context`, or it
   would count as the owner naming that customer (`owner-direct.js`).
@@ -202,8 +204,7 @@ max_tokens for field speed.
   page-level embed. The former admin embeds were retired. The dedicated
   `AgentEstimatePage` uses `useIntelligenceBar` with `buildPageData` and
   imports `AttachIcon` from `IntelligenceBarShell` — retain that hook and
-  shared module. `TechIntelligenceBar` and `WdoIntelligenceBar` remain
-  separate, active surfaces.
+  shared module. `WdoIntelligenceBar` remains a separate, active surface.
 - **Some tools spawn their own Claude calls.** `run_price_lookup`,
   `draft_sms_reply` — they call Claude internally for content generation.
   Flag such tools `sonnetBacked` so contract-test smoke skips them.

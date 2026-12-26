@@ -114,7 +114,7 @@ describe('fix 4: requests show their real status and sit near the top of Home', 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
     const requests = await screen.findByRole('region', { name: 'My Requests' });
     const blog = await screen.findByText('From the Waves Blog');
-    const shortcuts = screen.getByRole('button', { name: /Billing/ });
+    const shortcuts = screen.getByRole('button', { name: 'Refer a friend' });
     expect(shortcuts.compareDocumentPosition(requests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(requests.compareDocumentPosition(blog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -127,16 +127,16 @@ describe('fix 4: requests show their real status and sit near the top of Home', 
 });
 
 describe('fix 5: money and schedule dead ends on Home retry', () => {
-  it('turns "Billing unavailable / Call us" into "Tap to retry" that re-reads the balance', async () => {
+  it('a balance that failed to load says so and its row reads it again', async () => {
     api.getBalance.mockRejectedValueOnce(new Error('balance down')).mockResolvedValue({ currentBalance: 0 });
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    const tile = (await screen.findAllByText('Tap to retry'))[0].closest('button');
+    const tile = (await screen.findByText('We could not load your balance.')).closest('button');
     expect(screen.queryByText('Call us')).not.toBeInTheDocument();
-    expect(within(tile).getByText('Billing unavailable')).toBeInTheDocument();
+    expect(within(tile).getByText('Try again')).toBeInTheDocument();
     fireEvent.click(tile);
     await waitFor(() => expect(api.getBalance).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('Account current')).toBeInTheDocument();
-    expect(screen.queryByText('Tap to retry')).not.toBeInTheDocument();
+    expect(await screen.findByText('$0.00')).toBeInTheDocument();
+    expect(screen.queryByText('We could not load your balance.')).not.toBeInTheDocument();
   });
 
   it('still opens Billing from the balance tile when the balance loaded', async () => {
@@ -146,18 +146,6 @@ describe('fix 5: money and schedule dead ends on Home retry', () => {
     fireEvent.click((await screen.findByText('Balance due')).closest('button'));
     expect(onSwitchTab).toHaveBeenCalledWith('billing');
     expect(api.getBalance).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the Billing shortcut opening Billing when the balance read failed (only the tile retries)', async () => {
-    const onSwitchTab = vi.fn();
-    api.getBalance.mockRejectedValue(new Error('balance down'));
-    render(<DashboardTab customer={customer} onSwitchTab={onSwitchTab} onOpenPlanService={() => {}} />);
-    await screen.findByText('Billing unavailable');
-    fireEvent.click(screen.getAllByRole('button', { name: /^Billing/ }).find((b) => !/unavailable/.test(b.textContent)));
-    expect(onSwitchTab).toHaveBeenCalledWith('billing');
-    expect(api.getBalance).toHaveBeenCalledTimes(1);
-    // Retry wording sits on the one control that retries, the tile.
-    expect(screen.getAllByText('Tap to retry')).toHaveLength(1);
   });
 
   it('gives the failed schedule card a Try again button that reads the next visit again', async () => {
@@ -243,7 +231,7 @@ describe('fix 8: a failed save with no signal says so', () => {
     api.getNextService.mockResolvedValue({ next: { id: 'visit-a', date: futureDate, serviceType: 'Fixture visit', customerConfirmed: false } });
     api.confirmAppointment.mockRejectedValue(new Error('Failed to fetch'));
     render(<><CustomerDialogHost /><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Visit', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm', exact: true }));
   };
 
   it('offline: names the missing signal instead of "Please try again"', async () => {
@@ -272,7 +260,6 @@ describe('fix 9: visits', () => {
     await screen.findByText('Quarterly Pest Control');
     expect(screen.queryByText('N/A')).not.toBeInTheDocument();
     expect(screen.queryByText('Avg visit')).not.toBeInTheDocument();
-    expect(screen.getByText('Technicians')).toBeInTheDocument();
   });
 
   it('on the web a completed visit opens the full report under "View report" and still offers the PDF', async () => {

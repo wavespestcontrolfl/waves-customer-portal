@@ -474,6 +474,7 @@ describe('P1-13 & P2: pickTechnicianForVisit and resolveOfficeAutoTechnician enf
       }));
       jest.doMock('../services/technician-capabilities', () => ({
         stateOf: jest.fn(() => 'qualified'),
+        capabilitiesForServices: jest.fn(async () => [['general']]),
         inactiveCapabilitiesForServices,
       }));
       jest.doMock('../services/scheduling/line-technician', () => ({
@@ -663,16 +664,16 @@ describe('P1-14: find-time records tech_absent in rejections_by_date', () => {
     });
   });
 
-  test('categoriesForServices normalizes camelCase add-on shapes & summarizeHintDays treats mixed tech_absent + route_unverified as unverified', async () => {
+  test('capabilitiesForServices normalizes camelCase add-on shapes & summarizeHintDays treats mixed tech_absent + route_unverified as unverified', async () => {
     await jest.isolateModulesAsync(async () => {
       jest.dontMock('../services/technician-capabilities');
-      const { categoriesForServices } = require('../services/technician-capabilities');
+      const { capabilitiesForServices } = require('../services/technician-capabilities');
       const { summarizeHintDays } = require('../services/scheduling/find-time-hints');
-      const cats = await categoriesForServices(jest.fn(), [
+      const cats = await capabilitiesForServices(jest.fn(), [
         { serviceId: 'not-a-uuid', serviceName: 'Lawn Fertilization' },
         { serviceType: 'Mosquito Barrier' },
       ]);
-      expect(cats).toEqual(['lawn', 'mosquito']);
+      expect(cats).toEqual([['lawn'], ['mosquito']]);
       expect(summarizeHintDays([], {
         from: '2026-12-03',
         to: '2026-12-03',

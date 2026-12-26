@@ -8,6 +8,7 @@ const { sharedAddressResolverLive } = require('../config/feature-gates');
 const { parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, normalizeStreetLine, normalizeState, normalizeUnitLine, unitLineValueKey, unitAnywhereOnLine, STREET_SUFFIX_ALIASES } = require('../utils/address-normalizer');
 const { isAuthorizedRodentInspectionArrangerBooking } = require('./call-realtor-buyer');
 const { detectAiCallerRelay } = require('./call-ai-caller');
+const { renterAgreedTimeWithStaff, renterApprovalOpen } = require('./call-renter-booking');
 
 // Owner ruling 2026-09-30: DeSoto County (Arcadia) is NOT served; owner ruling
 // 2026-10-22: the city of Punta Gorda (inside Charlotte County) is NOT served, and
@@ -2761,6 +2762,8 @@ function resolveCommercialDictatedDemotion(extraction, opts, {
 function canAutoRoute(extraction, opts = {}) {
   const out = {};
   const result = canAutoRouteDecision(extraction, opts, out);
+  // On a held verdict too: its advisory card must say why approval is not what holds the call.
+  if (out.renterBooking) result.renterBooking = true;
   if (out.onFileAddressSatisfiedFlags?.length) result.onFileAddressSatisfiedFlags = out.onFileAddressSatisfiedFlags;
   return result;
 }
@@ -2781,6 +2784,21 @@ function isLiveHumanBookedAfterHours(extraction, startOnTheHour, opts) {
   if (!ok || !hasAgentCommittedEvidence(extraction, o.transcript, o.callStartedAt)) return false;
   const { groundNewBookingAgreement } = require('./call-reschedule-agreement');
   return groundNewBookingAgreement({ v2: extraction, transcript: o.transcript, callStartedAt: o.callStartedAt, acceptedSlot: true }).ok;
+}
+
+// The renter ruling: takes caller_not_authorized out of the blocking flags and files it as an
+// advisory card (turning an earlier pass's blocking card advisory) through the lists every gated
+// demotion uses. A flag the agent-commitment path already demoted gets the same.
+function clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }, out) {
+  const held = appointmentBlockingFlags.includes('caller_not_authorized');
+  if (!held && !failedOpenFlags.includes('caller_not_authorized')) return appointmentBlockingFlags;
+  // A renter the agent-commitment path above already let through gets the note and the card too.
+  const committed = !held && extraction.caller?.relationship_to_property === 'tenant';
+  if (!committed && (!renterAgreedTimeWithStaff(extraction, opts) || isAiCallerRelayOpts(extraction, opts))) return appointmentBlockingFlags;
+  if (held) failedOpenFlags.push('caller_not_authorized');
+  gateDemotedFlags.push('caller_not_authorized');
+  out.renterBooking = true;
+  return appointmentBlockingFlags.filter((f) => f !== 'caller_not_authorized');
 }
 
 function canAutoRouteDecision(extraction, opts = {}, out = {}) {
@@ -2969,11 +2987,15 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // commercial_requires_quote. The flag rides in failedOpenFlags so the
     // office still gets the advisory card. Live miss (2026-09-23 audit): a
     // confirmed $100 commercial booking fell to the lead-response flow.
-    appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if ((f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts)) || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
-      return true;
-    });
+    const committedClears = appointmentBlockingFlags.filter((f) => f === 'commercial_requires_quote' || (f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts) && !renterApprovalOpen(extraction, opts.transcript)));
+    failedOpenFlags.push(...committedClears);
+    appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => !committedClears.includes(f));
   }
+
+  // Renter who agreed the time with staff (owner ruling 2026-12-24, call-renter-booking.js):
+  // caller_not_authorized turns advisory and the visit carries the call-the-property-manager
+  // note. Every other hold still applies.
+  appointmentBlockingFlags = clearRenterHold(extraction, opts, { appointmentBlockingFlags, failedOpenFlags, gateDemotedFlags }, out);
 
   // Commercial dictated booking (opts.commercialDictatedBooking ←
   // GATE_CALL_COMMERCIAL_DICTATED_BOOKING, owner ruling 2026-09-30): a SECOND

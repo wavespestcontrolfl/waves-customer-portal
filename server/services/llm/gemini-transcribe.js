@@ -22,6 +22,14 @@ function extractItemWords(item) {
   return [...(Array.isArray(item.words) ? item.words : []), ...(Array.isArray(item.content) ? extractPartsWords(item.content) : [])];
 }
 
+// Word times, asked for with `wordTimes`: each word is an annotation whose offsets read "1.240s".
+const wordTime = (offset) => (typeof offset === 'string' && /^\d+(\.\d+)?s$/.test(offset) ? Number.parseFloat(offset) : NaN);
+const timedWords = (steps) => steps
+  .flatMap((step) => (Array.isArray(step?.content) ? step.content : []))
+  .flatMap((part) => (Array.isArray(part?.annotations) ? part.annotations : []))
+  .filter((note) => note?.type === 'word_info')
+  .map((note) => ({ text: String(note.text || '').trim(), start: wordTime(note.start_offset), end: wordTime(note.end_offset) }));
+
 function parseGeminiTranscript(data) {
   const payload = data || {};
   const steps = Array.isArray(payload.steps) ? payload.steps : [];
@@ -39,7 +47,7 @@ function buildTimeoutSignal(timeoutMs) {
   return { signal: AbortSignal.timeout(timeoutMs) };
 }
 
-async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch }) {
+async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, wordTimes = false, fetchImpl = fetch }) {
   if (!apiKey) throw new Error('Missing Gemini API key');
   const vocab = customVocabulary.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 1000);
   const body = {
@@ -47,7 +55,13 @@ async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, m
     // The Interactions API keeps every request (the audio included) for 55 days unless told not to.
     store: false,
     input: [{ type: 'audio', data: buffer.toString('base64'), mime_type: mimeType }],
-    generation_config: { transcription_config: { language_codes: ['en-US'], ...(vocab.length ? { custom_vocabulary: vocab } : {}) } },
+    generation_config: {
+      transcription_config: {
+        language_codes: ['en-US'],
+        ...(vocab.length ? { custom_vocabulary: vocab } : {}),
+        ...(wordTimes ? { mode: { type: 'verbatim', timestamp_granularities: ['word'] } } : {}),
+      },
+    },
   };
   const resp = await fetchImpl(GEMINI_TRANSCRIBE_API, {
     method: 'POST',
@@ -56,7 +70,9 @@ async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, m
     ...buildTimeoutSignal(timeoutMs),
   });
   if (!resp.ok) throw new Error(`Gemini transcribe HTTP ${resp.status}`);
-  return parseGeminiTranscript(await resp.json());
+  const data = await resp.json();
+  const heard = parseGeminiTranscript(data);
+  return wordTimes ? { ...heard, timedWords: timedWords(data?.steps || []) } : heard;
 }
 
 module.exports = { GEMINI_TRANSCRIBE_API, GEMINI_TRANSCRIBE_MODEL, transcribeGeminiClip };

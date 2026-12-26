@@ -26,7 +26,7 @@ function Screen({ form: start = {}, over = {} }) {
   const [savedId, setSavedId] = useState(null);
   const change = (values) => { setForm((f) => ({ ...f, ...(typeof values === 'function' ? values(f) : values) })); setSavedId(null); };
   const tool = {
-    form, estimate, savedId, lookupStatus: { type: 'ok' }, hasProfile: true, discounts: [SENIOR], discountsReady: true, canPreview: false, flags: {}, lawnSqFt: 4000,
+    form, estimate, savedId, lookupStatus: { type: 'ok' }, hasProfile: true, discounts: [SENIOR], discountsReady: true, flags: {}, lawnSqFt: 4000,
     set: (k, v) => { change({ [k]: v }); if (k !== 'notes' && k !== 'clientNoteShown') setEstimate(null); },
     toggle: (k) => { change((f) => ({ [k]: !f[k] })); setEstimate(null); },
     applyDiscount: (k) => { change({ manualDiscountPreset: k, manualDiscountType: k ? 'PERCENT' : 'NONE' }); setEstimate(null); },
@@ -50,6 +50,34 @@ describe('EstimateTalkPanel', () => {
     await waitFor(() => expect(calls.send).toHaveBeenCalledTimes(1));
     expect(calls.save.mock.calls[0][0]).toMatchObject({ svcPest: true, manualDiscountPreset: 'senior' });
     expect(calls.generate).toHaveBeenCalledTimes(1);
+  });
+
+  // From a blank page an iPhone hands the estimate link to the customer app, which cannot show a draft.
+  it('Preview waits on a page of our own site, never a blank one, then shows the saved estimate', async () => {
+    const page = { closed: false, close: vi.fn(), location: { host: '', replace: vi.fn() } };
+    const open = vi.spyOn(window, 'open').mockReturnValue(page);
+    const viewUrl = `${window.location.origin}/estimate/tok-1`;
+    render(<Screen over={{ save: async () => ({ id: 'est-1', viewUrl }) }} />);
+    say('Pest control.');
+    await screen.findByText('$100.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(open).toHaveBeenCalledWith('/waves-logo-ui.png', '_blank');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 120); }); });
+    expect(page.location.replace).not.toHaveBeenCalled();
+    page.location.host = window.location.host;
+    await waitFor(() => expect(page.location.replace).toHaveBeenCalledWith(`${viewUrl}?adminPreview=1`));
+    open.mockRestore();
+  });
+
+  it('Preview of a saved estimate opens it directly', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    render(<Screen over={{ savedId: 'est-1', savedViewUrl: 'https://portal.example/estimate/tok-1' }} />);
+    say('Pest control.');
+    await screen.findByText('$100.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('https://portal.example/estimate/tok-1?adminPreview=1', '_blank', 'noopener,noreferrer'));
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
   });
 
   it('lists every service as soon as it opens, and picking one adds it', async () => {
@@ -77,6 +105,19 @@ describe('EstimateTalkPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '9' }));
     expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
     expect(calls.generate.mock.calls[0][0].mosquitoProgram).toBe('seasonal9');
+  });
+
+  it.each([
+    ['pest control', 'svcPest', {}, false],
+    ['lawn care', 'svcLawn', {}, false],
+    ['tree and shrub care', 'svcTs', {}, false],
+    ['pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
+  ])('an opened %s row asks how many a year only when the customer does not pick it (%s, %o)', async (words, key, props, asks) => {
+    render(<Screen {...props} form={{ ...props.form, [key]: true }} />);
+    const row = (await screen.findAllByRole('button', { expanded: false })).find((button) => button.textContent.toLowerCase().startsWith(words));
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryAllByText('How many a year?')).toHaveLength(asks ? 1 : 0);
   });
 
   it('asks about words it did not understand instead of dropping them', () => {

@@ -14,6 +14,7 @@ const { lawnProtocols } = require('./lawn-program');
 const { technicianText } = require('./knowledge/technician-categories');
 const { fieldChecksForSpecies } = require('./species-field-checks');
 const { normalizeUploadedPhoto } = require('./estimate-walkthrough-photos');
+const { etParts } = require('../utils/datetime-et');
 
 const VIEW_SECONDS = 60 * 60;
 const MAX_CAPTION = 200;
@@ -31,8 +32,7 @@ const approvedEntry = (slug) => {
   return entry && isApproved(entry) ? entry : null;
 };
 
-// The programs the Field Reference shows, the live lawn program included. The link searches that page, so a name must be spelled the
-// same way here.
+// What the SOPs show of our programs, the live lawn program included.
 const shownParts = ({ name, notes, safety_rules, visits }) => ({ name, notes, safety_rules, visits });
 const programs = (node) => (Array.isArray(node?.visits) ? [shownParts(node)] : Object.values(node && typeof node === 'object' ? node : {}).flatMap(programs));
 // Only the programs of the entry's own service: iron on a lawn is not the shrub treatment.
@@ -40,17 +40,32 @@ const LINE_PROGRAMS = {
   lawn: ['lawn'], tree_shrub: ['tree_shrub', 'palm_injection'], mosquito: ['mosquito', 'mosquito_misting'], rodent: ['rodent'], termite: ['termite'],
   pest: ['pest', 'assessment', 'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'area_addon', 'field_nonchemical'],
 };
-function protocolText() {
-  const all = { ...protocols, lawn: lawnProtocols() };
-  return Object.fromEntries(Object.entries(LINE_PROGRAMS).map(([line, keys]) => [line, JSON.stringify(keys.flatMap((key) => programs(all[key]))).toLowerCase()]));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// The steps of one program, each with the link that opens its SOP. Where a step is a month, this month comes first, and the program's own
+// notes count for it: its SOP shows them. In the other programs a note counts only when no step says it.
+function placesIn(key, { visits, ...notes }) {
+  const place = (link, text) => ({ protocol: { program: key, ...link }, text: JSON.stringify(text).replace(/\\n/g, ' ').toLowerCase() });
+  const ahead = ({ month }) => (MONTHS.indexOf(month) + 13 - etParts().month) % 12;
+  if (!visits.every(({ month }) => MONTHS.includes(month))) return { steps: visits.map((step) => place({ visit: step.visit }, step)), notes: place({}, notes) };
+  return { steps: [...visits].sort((a, b) => ahead(a) - ahead(b)).map((step) => place({ month: step.month }, [step, notes])) };
 }
-// The longest of the entry's names that our protocols use, or null when they do not cover it.
-function protocolTerm(entry, texts) {
+function protocolPlaces() {
+  const all = { ...protocols, lawn: lawnProtocols() };
+  return Object.fromEntries(Object.entries(LINE_PROGRAMS)
+    .map(([line, keys]) => [line, keys.flatMap((key) => programs(all[key]).map((program) => placesIn(key, program)))]));
+}
+// Where our protocols say the longest of the entry's names they use. Null when they do not cover it.
+function protocolOf(entry, places) {
   // An entry of no service (palm diseases, wildlife) is looked up in every program.
-  const text = texts[entry.service?.line] ?? Object.values(texts).join(' ');
-  const inProtocols = (name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text);
+  const own = places[entry.service?.line] ?? Object.values(places).flat();
+  const texts = [...own.flatMap(({ steps }) => steps), ...own.flatMap(({ notes }) => notes || [])];
   const names = [entry.common_name, ...(entry.aliases || [])].map((name) => name.toLowerCase()).filter((name) => name.length > 4);
-  return names.sort((a, b) => b.length - a.length).find(inProtocols) || null;
+  for (const name of names.sort((a, b) => b.length - a.length)) {
+    const word = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+    const place = texts.find(({ text }) => word.test(text));
+    if (place) return place.protocol;
+  }
+  return null;
 }
 
 // One picture that cannot be read costs that picture, never the page around it.
@@ -59,7 +74,7 @@ const viewUrl = (row) => PhotoService.getViewUrl(row.photo_key, VIEW_SECONDS).ca
   return null;
 });
 
-async function shape(row, text = protocolText()) {
+async function shape(row, places = protocolPlaces()) {
   const entry = approvedEntry(row.subject);
   if (!entry) return null;
   const checks = fieldChecksForSpecies(row.subject).join(' ');
@@ -67,10 +82,10 @@ async function shape(row, text = protocolText()) {
   return {
     id: row.id, subject: row.subject, name: entry.common_name, line: entry.service?.line || null, caption: row.description, approved: Boolean(row.approved_at),
     looksLike: entry.traits || [], confusedWith: catalog.lookAlikes(row.subject).filter((other) => other.node).map((other) => ({ subject: other.slug, name: other.node.common_name || other.node.label, difference: other.difference })),
-    handCheck: checks || notes, fieldNotes: checks ? notes : null, protocolTerm: protocolTerm(entry, text), photoUrl: await viewUrl(row),
+    handCheck: checks || notes, fieldNotes: checks ? notes : null, protocol: protocolOf(entry, places), photoUrl: await viewUrl(row),
   };
 }
-const shapeAll = async (rows, text = protocolText()) => (await Promise.all(rows.map((row) => shape(row, text)))).filter(Boolean);
+const shapeAll = async (rows, places = protocolPlaces()) => (await Promise.all(rows.map((row) => shape(row, places)))).filter(Boolean);
 
 const approvedCards = async () => (await shapeAll(await pictures().whereNotNull('approved_at').orderBy('name'))).filter((card) => card.photoUrl);
 const isGuide = (card) => card.subject.startsWith('guide:');

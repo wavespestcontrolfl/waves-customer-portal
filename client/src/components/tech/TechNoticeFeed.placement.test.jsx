@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Owner 2026-10-05 (phone screenshots): notices must never cover the page.
-// On the Today overview every card sits in the page flow; away from Today no
-// card shows, and one line points to Today.
+// Every card sits in the page flow.
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -32,10 +31,9 @@ function stubFeed(notifications) {
 }
 
 function mount(props) {
-  return render(<MemoryRouter initialEntries={['/admin/today/tools']}><Routes>
-    <Route path="/admin/today" element={<div>Today page</div>} />
+  return render(<MemoryRouter initialEntries={['/admin/schedule']}><Routes>
     <Route path="/admin/dispatch" element={<div>Scoreboard page</div>} />
-    <Route path="/admin/today/tools" element={<TechNoticeFeed {...props} />} />
+    <Route path="/admin/schedule" element={<TechNoticeFeed {...props} />} />
   </Routes></MemoryRouter>);
 }
 
@@ -48,7 +46,7 @@ describe('TechNoticeFeed placement', () => {
 
   it.each(['offline', 'failed', 'stalled'])('hides only stale wins if the next poll is %s', async (reason) => {
     stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted' }), FEED[3]]);
-    mount({ placement: 'page' });
+    mount();
     await screen.findByRole('article', { name: 'Estimate accepted' });
     if (reason === 'offline') fireEvent(window, new Event('offline'));
     else {
@@ -62,7 +60,7 @@ describe('TechNoticeFeed placement', () => {
 
   it('keeps a private milestone dismissible while the scoreboard is off', async () => {
     const calls = stubFeed([n('w', 'tech_win', { headline: 'Google review credited', scoreboard: false })]);
-    mount({ placement: 'page' });
+    mount();
     const card = await screen.findByRole('article', { name: 'Google review credited' });
     expect(within(card).queryByRole('link')).toBeNull();
     fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
@@ -72,7 +70,7 @@ describe('TechNoticeFeed placement', () => {
 
   it('shows one milestone at a time, including when several arrive together', async () => {
     stubFeed([n('a', 'tech_win', { headline: 'Review credited' }), n('b', 'scoreboard_win', { headline: 'Tier reached' })]);
-    mount({ placement: 'page' });
+    mount();
     await screen.findByTestId('notice-stack');
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('1 more notice');
@@ -85,29 +83,17 @@ describe('TechNoticeFeed placement', () => {
     const earlier = { ...n('w', 'tech_win', { headline: 'Estimate accepted' }), created_at: '2027-01-08T10:00:00Z' };
     const other = { ...n('r', 'tech_win', { headline: 'Review credited' }), created_at: '2027-01-08T11:00:00Z' };
     stubFeed([other, earlier]);
-    mount({ placement: 'page' });
+    mount();
     await screen.findByText('Review credited');
     stubFeed([{ ...earlier, type: 'scoreboard_win', created_at: '2027-01-08T12:00:00Z' }, other]);
     await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
     expect(screen.getByText('Estimate accepted')).toBeInTheDocument();
   });
 
-  it('defers milestones while Today shows inline schedule changes and keeps customer messages', async () => {
-    const win = n('w', 'tech_win', { headline: 'Estimate accepted' });
-    stubFeed([win, FEED[0], FEED[3]]);
-    const page = mount({ inlineScheduleChanges: true });
-    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
-    expect(screen.queryByText('Estimate accepted')).toBeNull();
-    page.unmount();
-    stubFeed([win]);
-    mount({ inlineScheduleChanges: true });
-    expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
-  });
-
   it('protects the unsent text when a milestone arrives', async () => {
     const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' }, visits: [{ id: 'svc-1', date: '2026-09-08', status: 'confirmed', customerName: 'Maria Ruiz' }] };
     stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted', scoreboard: true }), text]);
-    mount({ placement: 'page', techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
+    mount({ techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
     await screen.findByRole('button', { name: 'Scoreboard' });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
@@ -119,14 +105,14 @@ describe('TechNoticeFeed placement', () => {
 
   it('holds scoreboard navigation while a customer reply is sending', async () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
-    mount({ placement: 'page', navigationBusy: true });
+    mount({ navigationBusy: true });
     expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Scoreboard' })).toBeDisabled();
   });
 
   it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true }), FEED[3], FEED[0]]);
-    mount({ placement: 'page' });
+    mount();
     await screen.findByTestId('tech-line-text');
     expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
     expect(screen.queryByText('Estimate accepted')).toBeNull();
@@ -135,9 +121,9 @@ describe('TechNoticeFeed placement', () => {
     expect(await screen.findByText('Scoreboard page')).toBeInTheDocument();
   });
 
-  it('Today overview: every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
+  it('every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
     stubFeed(FEED);
-    mount({ placement: 'page' });
+    mount();
     const stack = await screen.findByTestId('notice-stack');
     expect(stack).toHaveAttribute('data-placement', 'page');
     expect(stack.style.position).toBe('');
@@ -148,42 +134,7 @@ describe('TechNoticeFeed placement', () => {
     expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(5);
     expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('3 more notices');
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
-    expect(screen.queryByTestId('notices-on-today')).not.toBeInTheDocument();
     // No card wrapper floats or carries a pointer-events overlay.
     for (const card of stack.children) expect(card.style.pointerEvents).toBe('');
-  });
-
-  it('Tools, More and an open visit: only a visit with no departure or arrival shows; the rest are one "N notices on Today" line', async () => {
-    const calls = stubFeed(FEED);
-    mount({ placement: 'elsewhere' });
-    const line = await screen.findByTestId('notices-on-today');
-    expect(screen.getByTestId('tracking-notice')).toBeInTheDocument();
-    for (const id of ['visit-notice', 'photo-notice', 'tech-line-text', 'tech-open-visits', 'visit-notice-more']) {
-      expect(screen.queryByTestId(id)).not.toBeInTheDocument();
-    }
-    expect(screen.queryByText(/Storm watch/)).not.toBeInTheDocument();
-    expect(line).toHaveTextContent('7 notices on Today');
-    expect(line).toHaveAttribute('href', '/admin/today');
-    // Waiting notices stay unread: the 5-minute auto-dismiss never touches them.
-    await act(async () => { vi.advanceTimersByTime(6 * 60 * 1000); });
-    expect(calls.filter((c) => c.method === 'POST' && /n-(storm|v1|photo)/.test(c.url))).toEqual([]);
-    fireEvent.click(line);
-    expect(await screen.findByText('Today page')).toBeInTheDocument();
-  });
-
-  it('the line is singular for one notice, absent for none, and held while a visit action is in flight', async () => {
-    stubFeed([FEED[2]]);
-    const mounted = mount({ placement: 'elsewhere', navigationBusy: true });
-    const line = await screen.findByTestId('notices-on-today');
-    expect(line).toHaveTextContent(/^1 notice on Today$/);
-    expect(line).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(line);
-    expect(screen.queryByText('Today page')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('notice-stack')).not.toBeInTheDocument();
-    mounted.unmount();
-    stubFeed([]);
-    mount({ placement: 'elsewhere' });
-    await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByTestId('notices-on-today')).not.toBeInTheDocument();
   });
 });

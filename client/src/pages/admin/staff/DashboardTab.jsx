@@ -213,17 +213,21 @@ export function DashboardTab({ showToast }) {
   // Only techs with activity: clocked in now, or time today or this week.
   const liveTechs = allTechs.filter((t) => shiftOf(t.id) || summaryOf(t.id) || weekDailies.some((d) => d.technician_id === t.id));
 
+  if (liveTechs.length === 0) {
+    return (
+      <UiSurface density="comfortable">
+        <Card className="p-8 text-center text-ui-body text-ink-secondary">No one has clocked in this week.</Card>
+      </UiSurface>
+    );
+  }
+
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      {liveTechs.length === 0 ? (
-        <p className="m-0 text-ui-body text-ink-secondary">No one has clocked in this week.</p>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
-          {liveTechs.map((tech) => (
-            <TechCard key={tech.id} tech={tech} shift={shiftOf(tech.id)} summary={summaryOf(tech.id) || {}} restricted={restricted} nowMs={nowMs} />
-          ))}
-        </div>
-      )}
+      <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+        {liveTechs.map((tech) => (
+          <TechCard key={tech.id} tech={tech} shift={shiftOf(tech.id)} summary={summaryOf(tech.id) || {}} restricted={restricted} nowMs={nowMs} />
+        ))}
+      </div>
       <TodayCard data={data} restricted={restricted} nowMs={nowMs} />
       <WeekCard data={data} restricted={restricted} />
     </UiSurface>

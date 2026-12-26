@@ -123,7 +123,7 @@ describe('allowlist', () => {
   test('the exported allowlist is exactly the agreed forms and steps', () => {
     expect(Object.keys(FORM_STEPS).sort()).toEqual(['lawn_quiz', 'pest_quiz', 'quote']);
     expect(FORM_STEPS.quote).toEqual([
-      'view', 'start', 'interest', 'frequency', 'family', 'product', 'cadence',
+      'view', 'start', 'interest', 'frequency', 'lawn_need', 'family', 'product', 'cadence',
       'name', 'email', 'phone', 'address', 'lead',
     ]);
     const quiz = [

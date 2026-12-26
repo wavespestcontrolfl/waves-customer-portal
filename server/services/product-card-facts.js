@@ -82,10 +82,10 @@ async function readYearUse(cards, { products, serviceId, structured, dbh }) {
   return found;
 }
 
-/** Adds `labelFacts` to every card, and `yearUse` to a lawn plan's products a technician picks ("Only if you see it"). */
+/** Adds `labelFacts` to every card, and `yearUse` to a lawn plan's products a technician picks ("Only if you see it"), and to a one-time weed visit's own mix. */
 async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serviceId, structured, dbh }) {
   const products = new Map(catalog.map((product) => [product.id, product]));
-  const spots = cards.filter((card) => card.lawnDose && (card.conditional || card.planOption));
+  const spots = cards.filter((card) => card.lawnDose && (card.conditional || card.planOption || card.visitMix));
   const yearUse = spots.length ? await readYearUse(spots, { products, serviceId, structured, dbh }).catch((err) => {
     logger.warn(`[job-card] yearly use not read for ${serviceId}: ${err.message}`);
     return new Map(spots.map((card) => [card, yearUseOf({ blocks: [{}] })]));

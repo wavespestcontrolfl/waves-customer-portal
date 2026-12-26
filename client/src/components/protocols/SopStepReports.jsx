@@ -27,7 +27,7 @@ export default function SopStepReports() {
   return <Card className="mb-4">
     <CardHeader><CardTitle>Steps marked wrong</CardTitle></CardHeader>
     <CardBody className="space-y-4">
-      {error && <ActionFeedback error action={<Button onClick={load}>Retry</Button>}>{error}</ActionFeedback>}
+      {error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
       {reports.map((report) => <section key={report.id} aria-label={`${report.service_name} step report`} className="space-y-2 border-b border-zinc-200 pb-4 text-ui-body last:border-0 last:pb-0">
         <h3 className="m-0 text-16 font-medium text-zinc-900">{report.service_name}</h3>
         <p className="m-0"><span className="text-ink-secondary">Step: </span>{report.step}</p>

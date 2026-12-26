@@ -284,7 +284,7 @@ describe("ReportsTab", () => {
       ["70.0% of revenue", "61.9% of revenue"].forEach((margin) => expect(screen.getByText(margin)).toBeInTheDocument());
       expect(screen.getByText("Depreciation (incomplete)")).toBeVisible();
       expect(screen.getByText("From 1 pay check: wages $180.00, employer taxes $20.00")).toBeVisible();
-      expect(screen.getByText("Refunds are not in yet.")).toBeVisible();
+      expect(screen.getByText("Refunds and card fees are missing. Sync them in Banking.")).toBeVisible();
       expect(screen.getByText("One asset is left out.")).toBeVisible();
       expect(screen.getByText(/Standard mileage for the period would be \$45.50/)).toBeVisible();
       expect(screen.getByText(/totals can differ from Accrual and Cash/)).toBeVisible();

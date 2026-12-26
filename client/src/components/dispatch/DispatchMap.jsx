@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 /**
- * <DispatchMap> — center pane. Google Maps via @react-google-maps/api
+ * <DispatchMap> — Board's map, which fills its parent. Google Maps via @react-google-maps/api
  * (pinned 2.20.8 in client/package.json — DON'T let the version float;
  * minor version bumps on map libs have a history of quietly breaking
  * marker rendering).
@@ -11,18 +11,17 @@
  *   - <Marker> per job with valid lat/lng → "job" pin colored by the
  *     assigned technician_id (matches the tech van color so unassigned
  *     jobs render in a neutral gray). Click → onSelectJob(job.id) opens
- *     the JobDrawer; drag onto a tech roster card → reassign.
+ *     the JobDrawer; drag onto a technician's roster row → reassign.
  *
- * Selected tech receives a thicker stroke + halo to match the highlight
- * on the corresponding <TechCard>.
+ * Selected tech receives a thicker stroke + halo.
  *
  * Drag-to-reassign:
  *   Job markers are draggable. On dragend we hit-test the drop point
- *   against React DOM tech cards via document.elementFromPoint, walk
+ *   against the roster's rows via document.elementFromPoint, walk
  *   up to find a [data-tech-card-id] ancestor, and (if found) call
  *   onJobDropOnTech(jobId, techId). That handler in DispatchBoardPage
  *   PUTs /api/admin/dispatch/jobs/:id/assign — the existing assignment
- *   endpoint from PR #320. Drop outside any card is a no-op; React
+ *   endpoint from PR #320. Drop outside any row is a no-op; React
  *   re-renders the marker at its original position because we never
  *   mutate job.lat/lng here.
  *
@@ -44,8 +43,7 @@
  * the Google Cloud Console — that's the security boundary, not the
  * absence of the key from the bundle.
  *
- * Tier 1 V2 styling for chrome (loading / error states); the GoogleMap
- * itself is a flex container with no V2 chrome.
+ * Tier 1 V2 styling for chrome (loading / error states).
  */
 import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { GoogleMap, useJsApiLoader, Marker } from '@react-google-maps/api';
@@ -160,10 +158,10 @@ export default function DispatchMap({
     [onSelectJob]
   );
 
-  // Hit-test the drop point against React DOM tech cards. Walks up
+  // Hit-test the drop point against the roster's rows. Walks up
   // from the topmost element under (clientX, clientY) looking for an
   // ancestor with [data-tech-card-id]. Returns the tech id, or null
-  // if the drop landed outside any card.
+  // if the drop landed outside any row.
   //
   // Uses native MouseEvent coords (e.domEvent.clientX/clientY) because
   // Google Maps' internal MapMouseEvent wraps the native event but
@@ -205,21 +203,21 @@ export default function DispatchMap({
 
   if (loadError) {
     return (
-      <div className="flex-1 flex items-center justify-center p-4 text-center text-14 text-alert-fg bg-surface-page">
-        Map unavailable. You can still use the roster and alerts.
+      <div role="alert" className="absolute inset-0 flex items-center justify-center p-4 text-center text-14 text-alert-fg">
+        The map did not load.
       </div>
     );
   }
   if (!isLoaded) {
     return (
-      <div className="flex-1 flex items-center justify-center text-14 text-ink-tertiary bg-surface-page">
-        Loading map…
+      <div className="absolute inset-0 flex items-center justify-center text-14 text-ink-secondary">
+        Loading
       </div>
     );
   }
 
   return (
-    <div className="flex-1 relative min-w-0">
+    <div className="absolute inset-0" data-own-swipe>
       <GoogleMap
         mapContainerStyle={{ width: '100%', height: '100%' }}
         center={mapCenter}

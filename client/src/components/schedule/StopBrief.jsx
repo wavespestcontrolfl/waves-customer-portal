@@ -1,28 +1,30 @@
 // admin-ui-standard: v1
-// The visit's brief on the phone's current stop: what to be careful of, why we are here, what we promised, how to get in, the
-// home's notes, what to collect, the customer's photos and requests, and past visits. Closed, it is Show more
-// and nothing else, warnings included (owner 2026-12-24). It is the whole brief: one button, Details (owner 2026-12-24).
+// The stop's brief, opened from any open row of the phone's Schedule (owner 2026-12-24): what to be careful of,
+// why we are here, what we promised, how to get in, the home's notes, what to collect, the customer's photos and requests, and past visits. One button, Details.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button } from '../ui';
+import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { formatETDateOnly } from '../../lib/timezone';
 import CustomerAskedSection from '../../pages/tech/CustomerAskedSection';
+import DoOnSiteSection, { noteWithoutOnSite } from '../../pages/tech/DoOnSiteSection';
 import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
 import { lineTag } from './ScheduleAccess';
-import { homeNoteFor } from '../../pages/tech/HomeNoteSection';
+import HomeNoteSection from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
+import { NOT_OCCUPYING } from './openHours';
+import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import StopBriefPhotos from './StopBriefPhotos';
 import { carefulRows } from './stopBriefWarnings';
 import './StopBrief.css';
 
-const EMPTY = { key: '', byService: {}, failed: false };
+const EMPTY = { key: '', byService: {}, failed: false, loaded: false };
 
-// `peek` reads the brief without marking the customer's photos as seen: the card opens by itself.
+// `peek` reads the brief without marking the customer's photos as seen: StopBriefPhotos does that once they show.
 function useStopBriefs(services) {
   // A visit moved to another of the customer's homes is asked about again.
   const key = JSON.stringify(services.map((s) => [s.id, s.customerId, s.propertyId, s.address]));
@@ -38,7 +40,7 @@ function useStopBriefs(services) {
         // A later read that fails leaves what is already shown.
         const byService = prev.key === key ? { ...prev.byService } : {};
         results.forEach((r, i) => { if (r.status === 'fulfilled' && r.value) byService[ids[i]] = { brief: r.value }; });
-        return { key, byService, failed: results.some((r, i) => r.status === 'rejected' && !byService[ids[i]]) };
+        return { key, byService, loaded: true, failed: results.some((r, i) => r.status === 'rejected' && !byService[ids[i]]) };
       });
     });
   };
@@ -49,7 +51,7 @@ function useStopBriefs(services) {
   // A request the customer sends on the drive over shows on the way back from Maps, and within a minute at the door.
   useVisiblePageRefresh(load, { intervalMs: 60_000 });
   // Another stop's answer never shows on this one.
-  return state.key === key ? state : EMPTY;
+  return { ...(state.key === key ? state : EMPTY), reload: load };
 }
 
 function accessRow(service) {
@@ -76,8 +78,8 @@ function serviceRows(memberBits, rowsOf) {
     types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
 }
 
-// Why we are here, what we promised, what the customer still waits for and what they emailed lately. Each service has its own
-// reason (the call that booked it); promises and requests are the customer's, so each shows once. Where and when it was said is
+// Why we are here, what the customer still waits for and what they emailed lately. Each service has its own
+// reason (the call that booked it); requests and emails are the customer's, so each shows once. Where and when it was said is
 // left out (owner 2026-12-24); that it may be about another home is not.
 function contextRows(memberBits) {
   const from = (context) => (context.account_wide ? 'May be about another home' : '');
@@ -88,7 +90,7 @@ function contextRows(memberBits) {
     return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context) }];
   });
   const open = new Map();
-  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
+  for (const [label, list] of [['Waiting', 'waiting'], ['Emailed', 'emails']]) {
     for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
       for (const { text } of context[list] || []) {
         open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context) });
@@ -98,17 +100,19 @@ function contextRows(memberBits) {
   return [...why, ...open.values()];
 }
 
-// "About this home", kept off the card when the visit has moved to another customer since the answer.
-function homeNoteRow(services, byService) {
-  const carried = homeNoteFor(services, byService);
-  const service = carried && services.find((s) => s.id === carried.id);
-  if (!carried?.note?.body || carried.customerId !== (service.customerId || service.customer_id)) return null;
-  return { key: 'home', label: 'Home', text: carried.note.body, clamp: true };
-}
-
 function awayRows(services, byService) {
   const lines = services.map((s) => byService[s.id]?.brief?.awayWatch?.lines).find((l) => l?.length) || [];
   return lines.map((text) => ({ key: `away: ${text}`, label: 'Away', text }));
+}
+
+// The AI's notes ahead of a WDO inspection: a list per question, one line each.
+function wdoRows(wdo) {
+  if (!wdo) return [];
+  const risk = [wdo.risk_score, wdo.risk_reason].filter(Boolean).join('. ');
+  return [
+    ['Risk', [risk]], ['Look at', wdo.top_3_priorities], ['Weak spots', wdo.vulnerabilities],
+    ['Find out', wdo.top_3_unknowns], ['Ask', wdo.homeowner_questions],
+  ].map(([label, lines]) => ({ key: `wdo: ${label}`, label, text: (lines || []).filter(Boolean).join('\n') })).filter((row) => row.text);
 }
 
 // What the call booking writes ahead of the customer's own words: how it was booked, the call's code, who was assigned.
@@ -128,9 +132,9 @@ function noteWithoutAsked(note, asked) {
 
 function visitRows(memberBits) {
   const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text).filter(Boolean);
-  return serviceRows(memberBits, ({ service }) => (service.propertyAlerts || [])
+  return serviceRows(memberBits, (member) => (member.service.propertyAlerts || [])
     .filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
-    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(text, asked) } : { label: 'Mowing', text }))
+    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(noteWithoutOnSite(text, member), asked) } : { label: 'Mowing', text }))
     .filter((row) => row.text)
     .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row })));
 }
@@ -156,6 +160,18 @@ function moneyRow(services) {
   return text ? { key: 'money', label: 'Collect', text } : null;
 }
 
+// A plan to offer that this home does not have. Flag, under More, sends it to the office.
+function addonRow(memberBits) {
+  const prompt = memberBits.map((m) => m.facts?.addon_prompt).find(Boolean);
+  return prompt ? { key: 'addon', label: 'Offer', text: prompt.headline } : null;
+}
+
+function prepaidYearRow(services) {
+  const ending = services.find((s) => s.prepaidYearEnds);
+  if (!ending) return null;
+  return { key: 'year', label: 'Prepaid', text: `${ending.prepaidYearPlan} ends ${shortDay(ending.prepaidYearEnds)}. Ask about next year.` };
+}
+
 function briefRows(services, memberBits, byService) {
   const primary = services[0];
   const notes = visitNoteRows(primary);
@@ -163,13 +179,15 @@ function briefRows(services, memberBits, byService) {
     ...notes.filter((row) => row.warn),
     ...carefulRows(memberBits),
     ...contextRows(memberBits),
+    ...memberBits.flatMap((m) => wdoRows(m.wdo)),
     accessRow(primary),
-    homeNoteRow(services, byService),
     ...awayRows(services, byService),
     ...notes.filter((row) => !row.warn),
     ...visitRows(memberBits),
     lastVisitRow(primary, memberBits),
     moneyRow(services),
+    prepaidYearRow(services),
+    addonRow(memberBits),
   ].filter(Boolean);
 }
 
@@ -198,10 +216,12 @@ function LongText({ text }) {
   );
 }
 
-function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
+function MoreBrief({ services, memberBits, byService, loaded, failed, onSaved, onDraft, onOpenDetails }) {
   return (
     <div className="stop-brief-more">
+      {!loaded && <p role="status" className="stop-brief-status">Loading the rest…</p>}
       {failed && <p role="status" className="stop-brief-status">Some of this visit could not load.</p>}
+      <HomeNoteSection request={adminFetch} stopKey={services.map((s) => s.id).join()} services={services} byService={byService} onSaved={onSaved} onDraft={onDraft} />
       <CustomerAskedSection memberBits={memberBits} />
       <StopBriefPhotos memberBits={memberBits} />
       {services.map((s) => <VisitTextsSection key={s.id} service={s} byService={byService} request={adminFetch} />)}
@@ -211,13 +231,16 @@ function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
   );
 }
 
-export default function StopBrief({ services, fullBriefHref, onOpenDetails, children }) {
-  const [open, setOpen] = useState(false);
-  const { byService, failed } = useStopBriefs(services);
-  const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
-  const rows = open ? briefRows(services, memberBits, byService) : [];
+export function StopBrief({ services, onDraft, onOpenDetails }) {
+  const { byService, loaded, failed, reload } = useStopBriefs(services);
+  const memberBits = services.map((service) => {
+    const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
+    return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
+  });
+  const rows = briefRows(services, memberBits, byService);
   return (
     <div className="stop-brief" data-testid="stop-brief">
+      <DoOnSiteSection memberBits={memberBits} style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border-default)' }} />
       {rows.length > 0 && <dl>
         {rows.map(({ key, label, text, source, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
@@ -230,14 +253,36 @@ export default function StopBrief({ services, fullBriefHref, onOpenDetails, chil
           </div>
         ))}
       </dl>}
-      {open && (
-        <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed} onOpenDetails={onOpenDetails} />
-      )}
-      {open && children}
-      <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Show less' : 'Show more'}
-        <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
-      </button>
+      <MoreBrief services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onSaved={reload} onDraft={onDraft} onOpenDetails={onOpenDetails} />
     </div>
+  );
+}
+
+// The visits at the same door that are still open, the tapped one first.
+function membersOf(visit, dayServices) {
+  const stop = dayServices.find((s) => s.id === visit.id) || visit;
+  const group = groupServicesIntoStops(dayServices).find((g) => g.services.includes(stop));
+  return [stop, ...(group?.services || []).filter((s) => s !== stop && !NOT_OCCUPYING.has(s.status))];
+}
+
+export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onClose }) {
+  const [drafting, setDrafting] = useState(false);
+  if (!visit) return null;
+  const services = membersOf(visit, dayServices);
+  return (
+    <Sheet open onClose={onClose} swipeToClose={!drafting} ariaLabel={`Brief for ${visit.customerName || 'visit'}`}>
+      <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
+        <SheetHeader>
+          <div className="min-w-0">
+            <h2 className="m-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{visit.customerName || 'Visit'}</h2>
+            <div className="text-14 text-ink-secondary">Brief</div>
+          </div>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </SheetHeader>
+        <SheetBody className="bg-[var(--surface-page)]">
+          <StopBrief services={services} onDraft={setDrafting} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />
+        </SheetBody>
+      </UiSurface>
+    </Sheet>
   );
 }

@@ -1,6 +1,6 @@
 /**
  * "You're booked — here's what happens next" email, fired post-commit
- * from the public estimate /accept handler (estimate.accepted_onboarding
+ * from the public estimate /accept handler (estimate.accepted_signup
  * template). Closes the gap between acceptance and the appointment
  * confirmation — the highest-anxiety window in the funnel.
  *
@@ -36,7 +36,7 @@ const { portalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { withAccountPrimaryContact, getServiceContactSlots, SERVICE_CONTACT_COLUMNS } = require('./customer-contact');
 const {
-  BASE_TEMPLATE_KEY, SIGNUP_TEMPLATE_KEY, SHORT_TEMPLATE_KEY, SIGNUP_FULL_CATEGORY, SIGNUP_SHORT_CATEGORY,
+  SIGNUP_TEMPLATE_KEY, SHORT_TEMPLATE_KEY, SIGNUP_FULL_CATEGORY, SIGNUP_SHORT_CATEGORY,
   QUERY_STATUSES, RETRY_COLUMNS, acceptedForSending, signupGateLive, membershipCoveredBy,
 } = require('./signup-single-email');
 const { propertyStreetAddress, propertyStreetLine } = require('../utils/property-display');
@@ -249,11 +249,10 @@ async function acceptanceNoteFor(estimateId, acceptanceId = null) {
   const when = at && !Number.isNaN(at.getTime())
     ? ` on ${formatETDay(at)}, ${at.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: TZ })} at ${formatETTime(at)} ET`
     : '';
-  // One paragraph (the template renderer does not keep line breaks): the
-  // line, then each drawer line separated by a middle dot.
+  // The line, then each drawer line on its own line (the renderer keeps line breaks).
   const lines = String(row.terms_text || '').split('\n').map((l) => l.trim()).filter(Boolean);
   const [line, ...terms] = lines;
-  return `You accepted electronically${when} (terms ${row.terms_version}). What you accepted: \u201c${line || ''}\u201d${terms.length ? ` ${terms.join(' \u00b7 ')}` : ''}`;
+  return `You accepted electronically${when} (terms ${row.terms_version}).\n\u201c${line || ''}\u201d${terms.map((term) => `\n\u2022 ${term}`).join('')}`;
 }
 
 // `acceptanceId` scopes the copy to ONE acceptance event: an estimate can be
@@ -382,7 +381,7 @@ async function resolveLiveAppointmentForEmail(appointment) {
 async function sendOnboardingTemplateCore(ctx, variant) {
   const liveAppointment = ctx.appointment?.id ? await resolveLiveAppointmentForEmail(ctx.appointment) : ctx.appointment;
   const send = (v) => EmailTemplateLibrary.sendTemplate({
-    templateKey: v ? v.templateKey : BASE_TEMPLATE_KEY,
+    templateKey: v ? v.templateKey : SIGNUP_TEMPLATE_KEY,
     to: ctx.recipient.email,
     payload: {
       first_name: ctx.recipient.firstName,
@@ -398,6 +397,8 @@ async function sendOnboardingTemplateCore(ctx, variant) {
     idempotencyKey: ctx.idempotencyKey || ctx.ownKey,
     triggerEventId: ctx.ownKey,
     categories: v ? ['estimate_accepted_onboarding', v.category] : ['estimate_accepted_onboarding'],
+    // Without a plan section this is not a required record, so an opt-out of service emails still holds.
+    suppressionGroupKey: v ? undefined : 'service_operational',
     suppressProviderErrorLog: true,
     ...(ctx.recipient.handoffCheck ? {
       onQueued: async () => {
@@ -440,7 +441,7 @@ async function sendOnboardingTemplate(ctx, variant) {
 async function stampAcceptanceCopy({ acceptanceNote, acceptanceId, estimateId, result }) {
   if (!acceptanceNote || !result?.sent) return false;
   if (!renderedCarriesAcceptanceCopy(result)) {
-    logger.error(`[estimate-accepted-email] onboarding email for estimate ${estimateId} rendered WITHOUT the acceptance copy — the active estimate.accepted_onboarding version lacks {{acceptance_note}}`);
+    logger.error(`[estimate-accepted-email] onboarding email for estimate ${estimateId} rendered WITHOUT the acceptance copy — the active estimate.accepted_signup version lacks {{acceptance_note}}`);
     return true;
   }
   await db('estimate_acceptances')

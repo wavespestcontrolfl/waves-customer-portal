@@ -9,6 +9,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { bridgeCall, captureDialogSession, showAdminDialog } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const DEFAULT_FROM = "+19412975749";
@@ -48,6 +49,7 @@ export function LogCallApproval({ phone, name, line, message, expanded, canCall 
 
 export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog, relatedCallId, ownCell) {
   if (!phone || bridgeCall.current) return;
+  if (isBrowserOffline()) { await showAdminDialog(offlineBlockMessage("call"), { confirmLabel: "OK", cancelLabel: null }); return; }
   const href = window.location.href;
   const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";

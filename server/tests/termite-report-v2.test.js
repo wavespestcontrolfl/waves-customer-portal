@@ -602,6 +602,9 @@ describe('attachTermiteReportV2 — the one composer shared by the route and the
     // as pest while its snapshot is termite_bait_station
     expect(attachTermiteReportV2({ ...payload(), serviceLine: 'pest' }, service).termiteReportV2.status.label).toBe('No termite activity observed');
     expect(attachTermiteReportV2({ ...payload(), typedReport: { type: 'termite_liquid' } }, service).termiteReportV2).toBeUndefined();
+    // The visit that installed the stations inspected none, whether or not its map can be drawn.
+    const installed = { service_data: JSON.stringify({ typedReportSnapshot: { type: 'termite_bait_station', values: CLEAN_VALUES, installed: true } }) };
+    expect(attachTermiteReportV2(payload(), installed).termiteReportV2).toBeUndefined();
     expect(attachTermiteReportV2(null, service)).toBeNull();
   });
 

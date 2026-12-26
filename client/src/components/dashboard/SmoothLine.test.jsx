@@ -17,6 +17,37 @@ describe("SmoothLine", () => {
     expect(named(Array.from({ length: 30 }, (_, i) => (i === 27 ? 9 : 1 + (i % 2))))).toEqual([29]);
   });
 
+  it("names the highest before an unfinished last point", () => {
+    expect(named([1, 2, 3, 4, 5, 6, 7, 9, 4], { unfinished: true })).toEqual([7, 0]);
+    expect(named([5, 1, 9], { crowded: true })).toEqual([2]);
+  });
+
+  it("dashes only the way to an unfinished last point", () => {
+    const points = [7, 2, 5].map((value, i) => day(i + 1, value));
+    const open = (node) => node.querySelectorAll(".waves-line-open").length;
+    const { container, rerender } = render(<SmoothLine points={points} />);
+    expect(open(container)).toBe(0);
+    rerender(<SmoothLine points={points} unfinished />);
+    expect(open(container)).toBe(1);
+    rerender(<SmoothLine points={points.slice(0, 1)} unfinished />);
+    expect(open(container)).toBe(0);
+  });
+
+  it("marks a value below zero in red, over a line at zero", () => {
+    const { container } = render(<SmoothLine points={[4, -2, 5].map((value, i) => day(i + 1, value))} />);
+    expect(screen.getByText("-2")).toHaveClass("text-alert-fg");
+    expect(container.querySelector(".waves-line-below")).not.toBeNull();
+    expect(container.querySelector(".waves-line-zero")).not.toBeNull();
+  });
+
+  it("puts a tapped number above its point when a second line is just below", () => {
+    const line = (bad) => [day(1, 18, { bad: 12 }), day(2, 17, { bad }), day(3, 24, { bad: 10 })];
+    const { rerender } = render(<SmoothLine points={line(14)} picked={2} onPick={() => {}} />);
+    expect(screen.getByText("17")).toHaveClass("-translate-y-full");
+    rerender(<SmoothLine points={line(2)} picked={2} onPick={() => {}} />);
+    expect(screen.getByText("17")).not.toHaveClass("-translate-y-full");
+  });
+
   it("never swings past a high or a low", () => {
     const heights = [...curve([{ x: 0, y: 50 }, { x: 10, y: 10 }, { x: 20, y: 90 }]).matchAll(/,(-?[\d.]+)/g)].map((m) => Number(m[1]));
     expect(Math.min(...heights)).toBe(10);

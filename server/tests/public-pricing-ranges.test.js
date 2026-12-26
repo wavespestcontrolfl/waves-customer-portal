@@ -74,10 +74,31 @@ describe('public pricing ranges', () => {
     const row = (key) => computePublicPricingRanges({ refresh: true }).services.find((svc) => svc.key === key);
     const [setup, yearly] = [row('termite_bait_install'), row('termite_bait_monitoring')];
     expect([yearly.low, yearly.high]).toEqual([249, 349]);
-    expect([setup.low, setup.high]).toEqual([270, 450]);
+    expect([setup.low, setup.high]).toEqual([270, 480]);
+    expect(yearly.unit).toBe('per year');
     // The website reads the plan off this note: "once a year" in it means yearly words, and "quarterly" would mean the old plan.
     expect(yearly.notes).toMatch(/\b(once|check|inspection) (a|each|every) year\b/i);
     for (const { notes } of [setup, yearly]) expect(notes).not.toMatch(/quarterly/i);
+  });
+
+  test('the termite setup range covers the same homes as the yearly fee: the top setup is the station count of the top fee', () => {
+    const { TERMITE } = require('../services/pricing-engine/constants');
+    const original = { ...TERMITE.annualPlan };
+    try {
+      // The live settings of 2026-12-24: $249 at 8 stations, $10 for each one more; then the sliding setup.
+      Object.assign(TERMITE.annualPlan, { annualStep: 10, bracketFloor: 8, bracketStations: 1 });
+      const read = () => ['termite_bait_install', 'termite_bait_monitoring']
+        .map((key) => computePublicPricingRanges({ refresh: true }).services.find((svc) => svc.key === key));
+      let [setup, yearly] = read();
+      expect([yearly.low, yearly.high]).toEqual([259, 329]);
+      expect([setup.low, setup.high]).toEqual([270, 480]);
+      TERMITE.annualPlan.setupPerStationAfter = 27;
+      [setup, yearly] = read();
+      expect([setup.low, setup.high]).toEqual([267, 456]);
+    } finally {
+      Object.assign(TERMITE.annualPlan, original);
+      computePublicPricingRanges({ refresh: true });
+    }
   });
 
   test('rodent bait note tracks the live setup fee to the cent and disappears when the fee is disabled (codex #3591 r10 P2)', () => {
@@ -142,8 +163,8 @@ describe('public pricing ranges', () => {
       }
       // No per-year/annual-total units in any spelling: even the termite
       // bond rides quarterly applications (owner copy rule: no combined
-      // annual plan totals customer-facing).
-      expect(s.unit).not.toMatch(/per year|annual|12[- ]month/i);
+      // annual plan totals customer-facing). Termite bait is no total: it is billed once a year.
+      if (s.key !== 'termite_bait_monitoring') expect(s.unit).not.toMatch(/per year|annual|12[- ]month/i);
       expect(text).toBeTruthy();
     }
     const pest = payload.services.find((s) => s.key === 'general_pest_quarterly');
@@ -159,10 +180,10 @@ describe('public pricing ranges', () => {
     expect(lawn.notes).not.toMatch(/applications per year by tier/i);
   });
 
-  test('tree & shrub notes name only the sold cadences (4x/quarterly retired 2026-09-24)', () => {
+  test('tree & shrub notes name only the sold cadence (4x retired 2026-09-24, 9x 2026-12-24)', () => {
     const ts = payload.services.find((s) => s.key === 'tree_shrub_care');
-    expect(ts.notes).toMatch(/6 or 9 applications per year depending on the schedule you choose/);
-    expect(ts.notes).not.toMatch(/\b4,?\s*6,?\s*or\s*9\b/);
+    expect(ts.notes).toMatch(/6 applications per year/);
+    expect(ts.notes).not.toMatch(/\b9\b|schedule you choose/);
     expect(ts.notes).not.toMatch(/applications per year by tier/i);
   });
 
@@ -187,9 +208,9 @@ describe('public pricing ranges', () => {
     const ts = payload.services.find((s) => s.key === 'tree_shrub_care');
     const sp = require('../services/pricing-engine/service-pricing');
     expect(ts.unit).toBe('per application');
-    // Recompute the row's own sweep (standard + enhanced only; light stays retired).
+    // Recompute the row's own sweep (standard only; light and enhanced are retired).
     const results = [5400, 7000, 8900, 12700, 22500].flatMap((lotSqFt) =>
-      ['standard', 'enhanced'].flatMap((tier) => [
+      ['standard'].flatMap((tier) => [
         sp.priceTreeShrub({ footprint: 1865, lotSqFt }, { tier }),
         sp.priceTreeShrub({ footprint: 1865, lotSqFt, bedArea: 4000 }, { tier, treeCount: 6, access: 'moderate' }),
       ]));
@@ -199,7 +220,7 @@ describe('public pricing ranges', () => {
     expect(ts.high).toBe(Math.ceil(Math.max(...perApp)));
     const avg = `$${Math.floor(Math.min(...monthly))}-$${Math.ceil(Math.max(...monthly))} a month, averaged over the year`;
     expect(ts.notes).toContain(avg);
-    expect(ts.notes).toMatch(/^Billed after each application; 6 or 9 applications per year depending on the schedule you choose/);
+    expect(ts.notes).toMatch(/^Billed after each application; 6 applications per year/);
     expect(ts.notes).not.toMatch(/Monthly-billed/i);
     expect(ts.notes).not.toMatch(/\/\s*mo\b/i);
     // The per-application price is the price: it sits above the monthly average.

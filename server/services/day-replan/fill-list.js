@@ -249,7 +249,7 @@ async function openLeads(conn, now) {
  *   mosquito visit from November to January).
  * The gap tool checks the capability of the visit's first service only, so the technician also needs it for each family
  * of a combined catalog row, the visit's own or an add-on's (pest + termite bait: each family classified by name,
- * technician-capabilities.js categoriesForServices), and for each add-on service (`addOns`: scheduled_service_addons
+ * technician-capabilities.js capabilitiesForServices), and for each add-on service (`addOns`: scheduled_service_addons
  * rows, as the rain pass reads them). The add-ons' plan holds and the mowing-day rule apply too, as for every service an
  * estimate's visit performs. A failed read throws.
  */

@@ -94,4 +94,12 @@ describe('protocol card mix rates', () => {
     expect(palmRows.every((r) => !r.perGallon && /assessment-only reference/i.test(r.dose))).toBe(true);
     expect(row('palm_injection', 2, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toMatch(/non-food palms only/i);
   });
+
+  // Owner 2026-12-26: the label (EPA 100-1483) starts cockroaches at 2.3 lb on the Mole Cricket Bait version and 1.15 lb on the
+  // Insect Granular Bait one, so 2.3 is a label rate on either bag.
+  test('the palmetto bug bait is a labeled cockroach rate and names the yearly limit', () => {
+    const bait = protocols.cockroach.visits.find((v) => v.visit === 2).mixRates.find((r) => r.product === 'Advion Insect Granule');
+    expect(bait).toMatchObject({ dose: '2.3 lb per 1,000 sq ft', epa: '100-1483' });
+    expect(bait.limit).toMatch(/^4\.6 lb per 1,000 sq ft per calendar year/);
+  });
 });

@@ -4,7 +4,7 @@
  * decide at send time by owner ruling 2026-09-30).
  *
  * At a standard recurring signup two emails used to go out separately:
- * "You're booked" (estimate.accepted_onboarding) and "Your Waves membership is
+ * "You're booked" (estimate.accepted_signup) and "Your Waves membership is
  * active" (membership.started). With the gate on, the first one is the combined
  * signup email (estimate.accepted_signup, on the same transactional_required
  * stream as membership.started; see estimate-accepted-email.js) and it also
@@ -32,9 +32,8 @@
 
 const featureGates = require('../config/feature-gates');
 
-const BASE_TEMPLATE_KEY = 'estimate.accepted_onboarding';
-// The gate-on templates: same content family as the plain email, but on the
-// transactional_required stream (migration 20260929220000).
+// One template for the plain and the combined email (owner 2026-12-26): the
+// plan section prints only when it is given.
 const SIGNUP_TEMPLATE_KEY = 'estimate.accepted_signup';
 const SHORT_TEMPLATE_KEY = 'estimate.accepted_additional_property';
 const SIGNUP_FULL_CATEGORY = 'signup_full';
@@ -130,7 +129,6 @@ function acceptedForSending(row) {
 }
 
 module.exports = {
-  BASE_TEMPLATE_KEY,
   SIGNUP_TEMPLATE_KEY,
   SHORT_TEMPLATE_KEY,
   SIGNUP_FULL_CATEGORY,

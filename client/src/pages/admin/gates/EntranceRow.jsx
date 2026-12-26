@@ -1,0 +1,41 @@
+// admin-ui-standard: v1
+// One entrance as a row: its code, and while it waits for the office, why, with Confirm.
+import { useState } from 'react';
+import { OpenRow } from '../../../components/protocols/SheetRows';
+import { ActionFeedback, Button } from '../../../components/ui';
+import { adminFetch } from '../../../utils/admin-fetch';
+import { KINDS, NOT_CONFIRMED, reason, whyConfirm } from './gateWords';
+
+const confirmEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'confirm' }) });
+
+// What stands at the end of a row: the code, or a few words. More of them, or words beside a button, read better under the name.
+const endOf = ({ code, instructions }, why) => code || (!why && instructions?.length <= 40 ? instructions : null);
+
+/** In a list of several neighborhoods the row leads with its own, `hood`, and `to` opens that one. */
+export default function EntranceRow({ entry, hood, to, onChanged }) {
+  const [state, setState] = useState({}); // { busy, failed }
+  const { id, gateLabel, accessType, instructions, markedWrongAt } = entry;
+  const why = whyConfirm(entry);
+  const end = endOf(entry, why);
+  const confirmIt = async () => {
+    setState({ busy: true });
+    try {
+      await confirmEntrance(id);
+      await onChanged();
+      setState({});
+    } catch (error) {
+      setState({ failed: `Not confirmed. ${reason(error)}` });
+    }
+  };
+  return (
+    <OpenRow name={hood ? hood.name : gateLabel} to={to} value={end} expanded={Boolean(state.failed)}
+      note={<>
+        {hood ? gateLabel : KINDS[accessType]}
+        {instructions && instructions !== end && <span className="block whitespace-pre-line">{instructions}</span>}
+        {why && !(hood && why === NOT_CONFIRMED) && <span className={markedWrongAt ? 'block text-alert-fg' : 'block'}>{why}</span>}
+      </>}
+      action={why && <Button aria-label={`Confirm ${hood ? `${hood.name}, ` : ''}${gateLabel}`} loading={Boolean(state.busy)} onClick={confirmIt}>Confirm</Button>}>
+      <ActionFeedback error className="px-4 pb-3">{state.failed}</ActionFeedback>
+    </OpenRow>
+  );
+}

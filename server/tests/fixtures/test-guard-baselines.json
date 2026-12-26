@@ -806,7 +806,6 @@
     "server/tests/deep-policy-token-floor.test.js": 3,
     "server/tests/deploy-kill-retry.test.js": 3,
     "server/tests/direct-invoice-sender-hold-callers.test.js": 4,
-    "server/tests/dispatch-alerts-resolve-all.test.js": 6,
     "server/tests/dispatch-assignment-auto-resolve-stamp.test.js": 3,
     "server/tests/document-template-issue-version-switch-postgres.test.js": 6,
     "server/tests/document-template-library.test.js": 2,

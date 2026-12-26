@@ -9,7 +9,6 @@ import { addETDays, etDateString, isETToday } from '../../lib/timezone';
 import { dayWeatherOf, finishTimeOf } from './dayFacts';
 import { mergeScheduleFeedReminders } from './inlineReminders';
 import { plannedMinutes, rangeTotals } from './rangeTotals';
-import { selectRouteFocus } from './RouteFocus';
 import { stopScopeOf } from './StopScope';
 
 const SETTLE_MS = 180;
@@ -27,10 +26,8 @@ function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
   const range = rangeTotals({ services: scoped.services, minutesOf: plannedMinutes });
   return cloneElement(list, {
     date, services, outlet: null, place: null, held: false, dayReady: true, compactDay: true, offlineSnapshotAt: null,
-    routeFocus: selectRouteFocus({ viewMode: 'day', activeTab: 'board', date, dataDate: day.date, loading: false,
-      verifiedRole, isMobile: true, services: scoped.services }),
     onlyTechId: scoped.onlyTechId, technicians: day.technicians || [], bookingHours: day.bookingHours || null,
-    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), showRevenue: isAdminRole },
+    dayPlan: { range, finishTime: isETToday(date) && finishTimeOf(range.remainingMin), strip: isAdminRole },
     dayWeather: dayWeatherOf(day), scheduleBlocks: day.scheduleBlocks || [], dayDriveMinutes: day.dayDriveMinutes ?? null,
     reminders: mergeScheduleFeedReminders([], day.calendarReminders),
   });
@@ -45,7 +42,7 @@ function landingTop(box) {
   return Math.max(top, bar + top - strip);
 }
 
-// The parts above the list differ by day (the current visit's card is only on today). Keep the list where the finger
+// The parts above the list can differ by day. Keep the list where the finger
 // left it. Outside the component: a fast second swipe draws the page anew while the first day is still loading.
 let landing = null;
 
@@ -113,7 +110,7 @@ export default function DaySwipe({ date, fresh, onSelect, warmDay, stopScope, ve
   const besideDate = beside && dayBeside(date, beside.step);
   const day = beside && readLastList(`day:${besideDate}`);
   return (
-    <div ref={boxRef} className="phone-day-swipe">
+    <div ref={boxRef} className="phone-day-swipe" data-own-swipe>
       <div ref={trackRef} className="relative">
         {children}
         {beside && (

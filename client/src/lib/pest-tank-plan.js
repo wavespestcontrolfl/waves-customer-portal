@@ -1,7 +1,7 @@
 import { houseMixKey } from "./fast-complete-dosage";
 import { taurusLeftOutLine } from "./taurus-yearly-limit";
-import { formatMeasuredRange } from "./mix-amount";
-import { amountInTank, pestHomeSize, pestTanks, tankFills } from "./pest-tanks";
+import { formatFlOzRange } from "./mix-amount";
+import { flOzIn, pestHomeSize, pestTanks, tankFills } from "./pest-tanks";
 
 // The outside spray for a general pest stop, in order, at the visit's own published per-gallon rates; `picked` feet replace the
 // home's own. Null unless the card is the house mix: the ant, tick and fire ant cards use these products at other rates.
@@ -31,4 +31,4 @@ export function pestTankPlan(card, picked = null) {
   };
 }
 
-export const fillAmounts = ({ perGallon }, gallons) => tankFills(gallons).map((fill) => formatMeasuredRange(amountInTank(perGallon.amount, fill), null, perGallon.unit));
+export const fillAmounts = ({ perGallon }, gallons) => tankFills(gallons).map((fill) => formatFlOzRange(flOzIn(perGallon.amount, fill), null, perGallon.unit));

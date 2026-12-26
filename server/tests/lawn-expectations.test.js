@@ -1009,6 +1009,8 @@ describe('buildLawnExpectations', () => {
       walk(root);
       expect(hits.sort()).toEqual([
         'scripts/audit-lawn-expectation-products.js',
+        // Lawn photo cards: product NAMES only (PRODUCT_CLASS keys), so customer text that says one is refused. No row or timing is read.
+        'services/lawn-cards/checks.js',
         // P16: the prospect diagnostic prompt generates RESULT TIMING from the sourced rows; the prospect report's weed expectation reads the weed row.
         'services/lawn-diagnostic-prompt.js',
         'services/lawn-diagnostic-report.js',

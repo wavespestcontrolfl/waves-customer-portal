@@ -1,5 +1,5 @@
 // Pure helpers for placing Calendar Reminders & Drive-Bys inline on the
-// schedule (TimeGridDay, RouteListDay, MobileDispatchList, TechFieldHome).
+// schedule (TimeGridDay, RouteListDay, MobileDispatchList).
 //
 // Reminders stay separate from `scheduled_services` (no customer SMS/emails,
 // invoices, or close-out), while timed items occupy 30-min default blocks and
@@ -24,7 +24,7 @@ export function reminderDurationMinutes(item) {
   return Number.isFinite(raw) && raw >= 15 && raw <= 480 ? Math.round(raw) : DEFAULT_REMINDER_DURATION_MIN;
 }
 
-function minsToHHMM(totalMin) {
+export function minsToHHMM(totalMin) {
   const clamped = Math.max(0, Math.min(24 * 60, Math.round(totalMin)));
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
@@ -150,24 +150,6 @@ export function computeDispatchInlineIds({ active, date, isMobile, dayLayout, te
     visibleTechIds: !isMobile ? visibleTechIds : null,
     maxMinutes: requireTime ? 20 * 60 : null,
   }).inlineIds;
-}
-
-export function techStopMinutes(stop, win = null) {
-  const planned = win?.plannedArrivalMin ?? stop?.primary?.plannedArrivalMin;
-  if (Number.isFinite(planned)) return planned;
-  const raw = win?.windowStart || stop?.primary?.windowStart || stop?.primary?.window_start;
-  return parseReminderMinutes(typeof raw === 'string' ? raw.slice(0, 5) : null);
-}
-
-export function computeTechInlineReminders({ active, date, stops, staff, loading = false, error = null }) {
-  if (loading || error) return { inline: [], inlineIds: new Set() };
-  return selectInlineReminders(active, {
-    date,
-    items: stops,
-    assignedToId: staff?.id || null,
-    getItemMinutes: (stop) => techStopMinutes(stop),
-    getItemAddress: (stop) => stop?.primary?.address || '',
-  });
 }
 
 export function interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTime }) {

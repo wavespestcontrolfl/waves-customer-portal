@@ -78,7 +78,7 @@ const QUIZ_STEPS = Object.freeze([
 // form -> the steps it may report. A step from another form's list is dropped.
 const FORM_STEPS = Object.freeze({
   quote: Object.freeze([
-    'view', 'start', 'interest', 'frequency', 'family', 'product', 'cadence',
+    'view', 'start', 'interest', 'frequency', 'lawn_need', 'family', 'product', 'cadence',
     'name', 'email', 'phone', 'address', 'lead',
   ]),
   pest_quiz: QUIZ_STEPS,

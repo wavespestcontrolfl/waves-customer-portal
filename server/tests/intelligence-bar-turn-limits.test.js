@@ -27,6 +27,23 @@ test('time: the next turn after 48 s is the last and has tools off; past 60 s no
     .toBe('I stopped at the 60 second limit, before I had an answer. 1 change was saved. 2 cards wait for your Confirm.');
 });
 
+test('what ended a question with no answer is named for the gap list; an answered one has none', () => {
+  const { limits } = limitsAt(2);
+  limits.mayStart(0); limits.turn(); limits.noteReply('');
+  limits.mayStart(1); limits.turn(); limits.noteReply('');
+  expect(limits.ending()).toBe('tool_loop_exhausted');
+  expect(limits.ending(['Friday', 'Monday'])).toBeNull(); // buttons are on screen: a question, not a failure
+  expect(limits.ending(['Friday', 'Monday'], 1)).toBe('tool_loop_exhausted'); // a card took their place
+  const slow = limitsAt();
+  slow.limits.mayStart(0); slow.limits.turn();
+  slow.clock.ms = TIME_LIMIT_MS;
+  slow.limits.mayStart(1);
+  expect(slow.limits.ending()).toBe('answer_time_limit');
+  const fine = limitsAt();
+  fine.limits.mayStart(0); fine.limits.turn(); fine.limits.noteReply('Friday.');
+  expect(fine.limits.ending()).toBeNull();
+});
+
 test('a slow first turn is never refused: a question always gets one', () => {
   const { clock, limits } = limitsAt();
   clock.ms = TIME_LIMIT_MS * 2;

@@ -119,10 +119,8 @@ async function verifySelfServeReschedule(page, ctx, session, openDate) {
 async function verifySelfServeCancelFlow(page, ctx) {
   const { baseUrl, db, fixture, artifactDir, waitForFonts } = ctx;
   await page.goto(`${baseUrl}/?tab=plan`);
-  await page.getByText('Account Options', { exact: true }).waitFor();
-
   const previewPromise = page.waitForResponse((res) => res.url().endsWith('/api/requests/cancel-resolution'));
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel plan', exact: true }).click();
   assert.equal((await previewPromise).status(), 200);
 
   await page.getByRole('heading', { name: /Review cancelling/ }).waitFor();

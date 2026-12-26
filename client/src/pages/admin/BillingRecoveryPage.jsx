@@ -271,7 +271,7 @@ function WindowButton({ what, days, onDays }) {
   );
 }
 
-const visitsMeta = (visits) => [
+const visitsMeta = (visits) => visits.length > 0 && [
   countLabel(visits.length, "visit"),
   countLabel(new Set(visits.map((visit) => visit.customer_id)).size, "customer"),
   formatMoney(sumOf(visits, "price")),

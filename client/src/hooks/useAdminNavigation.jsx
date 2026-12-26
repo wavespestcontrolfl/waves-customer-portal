@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { isAdminShellPath } from '../lib/adminBookmarkMeta';
 import { warmFieldViewLanding } from '../lib/fieldView';
+import { getAdminUser } from '../lib/adminAuth';
 import { adminNavigationPreferenceKey as preferenceKey } from '../lib/fieldViewRole';
 import { ADMIN_WORKSPACE_DESTINATIONS, ADMIN_WORKSPACE_GROUP_IDS, getAdminWorkspaceGroups, getAdminWorkspaceSelection } from '../config/adminNavigation';
 
@@ -166,14 +167,14 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
   const darkMode = preferences.darkMode === true;
   const setDarkMode = (on) => updatePreferences((current) => ({ ...current, darkMode: on === true }));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const root = document.documentElement;
-    if (!enabled) {
-      if (!isAdminShellPath(window.location.pathname)) delete root.dataset.adminTheme;
-    } else if (darkMode) {
+    // While the sign-in is checked, the last login on this device keeps its dark screen.
+    const inShell = isAdminShellPath(window.location.pathname);
+    if (enabled ? darkMode : inShell && readPreferences(getAdminUser()?.id).darkMode) {
       root.dataset.adminTheme = 'dark';
-    } else {
+    } else if (enabled || !inShell) {
       delete root.dataset.adminTheme;
     }
     return () => {
@@ -181,12 +182,11 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     };
   }, [enabled, darkMode]);
 
-  // A verified session whose offline landing is Today (a technician, or an
-  // admin in Field view) warms Today's code so a reopen with no signal lands
-  // on Today even after a deploy.
-  const warmsToday = user?.role === 'technician';
+  // A technician, or an admin in Field view, keeps Schedule's code on the phone,
+  // so a reopen with no signal lands there even after a deploy.
+  const warmsLanding = user?.role === 'technician';
   useEffect(() => {
-    if (!enabled || !warmsToday) return undefined;
+    if (!enabled || !warmsLanding) return undefined;
     const warm = () => { void warmFieldViewLanding(); };
     const warmAgain = () => { void warmFieldViewLanding({ again: true }); };
     const worker = typeof navigator === 'undefined' ? null : navigator.serviceWorker;
@@ -198,7 +198,7 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
       worker?.removeEventListener?.('controllerchange', warmAgain);
     };
     // Every page asks again, so a try that failed runs again on a later page.
-  }, [enabled, warmsToday, location.pathname]);
+  }, [enabled, warmsLanding, location.pathname]);
 
   return <AdminNavigationContext.Provider value={enabled ? { accountId: user?.id, role: user?.role, groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
     {children}

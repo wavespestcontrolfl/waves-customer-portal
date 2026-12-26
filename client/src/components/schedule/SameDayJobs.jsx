@@ -2,8 +2,10 @@
 // "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones share one invoice, and the
 // office's Link or Unlink. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
+// Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Badge, Button } from '../ui';
 import { formatTimeWindow } from './timeWindow';
 
@@ -12,11 +14,25 @@ const startLabel = (start) => formatTimeWindow(start).replace(':00', '');
 const LIGHT_BLUE = '!rounded-[10px] !border !border-solid !bg-[var(--waves-ice)] !border-[var(--waves-ice-border)] !text-[var(--waves-ocean)]';
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-async function request(visitId, options) {
-  const res = await adminFetch(`/admin/schedule/${visitId}/same-day-jobs`, options);
+async function request(visitId, options, path = '') {
+  const res = await adminFetch(`/admin/schedule/${visitId}/same-day-jobs${path}`, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'That did not save. Try again.');
   return data.box || null;
+}
+
+// What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
+function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
+  const amount = total == null ? '' : ` (${usd(total)})`;
+  const sent = invoices - drafts;
+  const bill = `${sent === 1 ? ' and one invoice' : ` and ${sent} invoices`}${drafts ? '' : amount}`;
+  return [
+    `${to || 'The customer'} gets the reports${sent ? bill : ''} now for:\n${jobs.join('\n')}`,
+    drafts > 0 && sent > 0 && `${drafts} more ${drafts === 1 ? 'invoice stays a draft' : 'invoices stay drafts'} for you to send: no text was asked for.${total == null ? '' : ` All ${invoices} invoices: ${usd(total)}.`}`,
+    drafts > 0 && !sent && `No text goes out, so ${invoices === 1 ? `the invoice${amount} stays a draft` : `the ${invoices} invoices${amount} stay drafts`} for you to send.`,
+    autopay && 'Auto Pay may charge the card on file.',
+    left.length > 0 && `Not finished, billed later:\n${left.join('\n')}`,
+  ].filter(Boolean).join('\n\n');
 }
 
 function JobRow({ job, busy, onChange }) {
@@ -47,7 +63,7 @@ function JobRow({ job, busy, onChange }) {
   );
 }
 
-function Box({ visitId, onChanged }) {
+function Box({ visitId, onChanged, onLinkedJobs }) {
   const [box, setBox] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,11 +73,15 @@ function Box({ visitId, onChanged }) {
     request(visitId).then((found) => { if (live) setBox(found); }).catch(() => {});
     return () => { live = false; };
   }, [visitId]);
-  const change = async (job) => {
+  // How many jobs share this visit's invoice: 0 when it bills on its own.
+  const linkedJobs = box?.jobs.some((job) => job.linked && job.id === visitId) ? box.count : 0;
+  useEffect(() => { onLinkedJobs?.(linkedJobs); }, [linkedJobs, onLinkedJobs]);
+  const { ask, dialog } = useAdminDialogs(box);
+  const save = async (body, path) => {
     setBusy(true);
     setError('');
     try {
-      setBox(await request(visitId, { method: 'POST', body: { jobId: job.id, linked: !job.linked, stamp: box.stamp } }));
+      setBox(await request(visitId, { method: 'POST', body: { ...body, stamp: box.stamp } }, path));
       onChanged?.();
     } catch (err) {
       setError(err.message);
@@ -69,6 +89,11 @@ function Box({ visitId, onChanged }) {
     } finally {
       setBusy(false);
     }
+  };
+  const change = (job) => save({ jobId: job.id, linked: !job.linked });
+  const send = async () => {
+    const { jobs } = box.send;
+    if (await ask(sendQuestion(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
   if (!box) return null;
   return (
@@ -83,11 +108,13 @@ function Box({ visitId, onChanged }) {
           {box.total != null && <span className="u-nums">{usd(box.total)}</span>}
         </div>
       )}
+      {box.send && <Button density="comfortable" className="w-full mt-3 !min-h-11" disabled={busy} onClick={send}>Send</Button>}
+      {dialog}
       {error && <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div>}
     </section>
   );
 }
 
-export default function SameDayJobs({ visitId, onChanged }) {
-  return visitId ? <Box key={visitId} visitId={visitId} onChanged={onChanged} /> : null;
+export default function SameDayJobs({ visitId, ...rest }) {
+  return visitId ? <Box key={visitId} visitId={visitId} {...rest} /> : null;
 }

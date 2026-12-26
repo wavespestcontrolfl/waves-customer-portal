@@ -92,6 +92,10 @@ const STATION_OK_LEGEND = {
   trapping: 'Checked — no capture',
 };
 
+// The visit that put the traps out, or the bait stations in (mirrors StationMapCard).
+const SETUP_DONE = { termite: 'installed', rodent: 'installed', trapping: 'set' };
+const isSetupMap = (stationMap) => [stationMap.initialSetup, stationMap.summary?.installed].includes(true);
+
 function stationStatusMeta(status, program, initialSetup = false) {
   const base = STATION_STATUS_META[status] || STATION_ON_FILE_META;
   if (status === 'activity') return { ...base, label: STATION_ACTIVITY_LEGEND[program] || base.label };
@@ -99,9 +103,8 @@ function stationStatusMeta(status, program, initialSetup = false) {
   // capture" claims an inspection that never happened and contradicts the
   // same report's trap-setup finding (codex P2 #3176 r25; mirrors
   // StationMapCard's rule, which shipped for the identical bug on #3159).
-  if (status === 'ok' && program === 'trapping' && initialSetup) {
-    return { ...base, label: 'Set this visit' };
-  }
+  // Bait stations put in on this visit were not checked on it either.
+  if (status === 'ok' && initialSetup) return { ...base, label: program === 'trapping' ? 'Set this visit' : 'Installed this visit' };
   if (status === 'ok' && STATION_OK_LEGEND[program]) return { ...base, label: STATION_OK_LEGEND[program] };
   return base;
 }
@@ -189,6 +192,7 @@ const INTERACTION_LABELS = {
   customer_home_spoke_with_them: 'Spoke with someone at the home',
   customer_home_no_answer: 'Home — no answer at the door',
   spoke: 'Spoke with someone at the home',
+  customer_home: 'Someone was home during the visit',
   customer_not_home: 'No one was home during the visit',
   no_customer_contact: 'No customer interaction recorded',
   gate_access_used: 'Used the recorded access instructions',
@@ -398,11 +402,10 @@ function ReportFooterInteractiveLink({ reportUrl }) {
   }
   return (
     <>
-      Full interactive report:{' '}
       {/* a real <a> so the PDF carries a link annotation — viewer URL
           autodetection is optional, and this is the only route to the
           analysis this record intentionally omits */}
-      <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>{reportUrl}</a>
+      <a href={reportUrl} style={{ color: NAVY, textDecoration: 'underline' }}>Open the full report</a>
     </>
   );
 }
@@ -1136,8 +1139,7 @@ export default function ServiceReportDocument({ data, token }) {
       `}</style>
       <div className="doc-keep doc-letterhead" data-testid="doc-letterhead"><FieldMasthead /></div>
       <FieldTitle
-        eyebrow="Visit documentation"
-        title="SERVICE REPORT"
+        title="Service report"
         subtitle={data.serviceDisplayName || data.serviceType || null}
         reference={(
           <>
@@ -1148,7 +1150,7 @@ export default function ServiceReportDocument({ data, token }) {
       />
 
         {/* Info grid */}
-        <div className="doc-keep doc-info-grid field-info-grid" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.1fr 0.9fr' }}>
+        <div className="doc-keep doc-info-grid field-info-grid">
           {/* minWidth:0 on each column: grid otherwise honours a long unbroken
               email's min-content width and squeezes the other two columns. */}
           <div style={{ minWidth: 0 }}>
@@ -1172,20 +1174,16 @@ export default function ServiceReportDocument({ data, token }) {
             <InfoRow label="Time out">{fmtTime(data.visitTiming?.exitedAt)}</InfoRow>
             <InfoRow label="Contact">{interaction}</InfoRow>
           </div>
-          <div>
-            <SectionHeader>Conditions</SectionHeader>
-            {conditions ? (
-              <>
-                <InfoRow label="Temp">{conditions.temp_f != null ? `${conditions.temp_f} °F` : null}</InfoRow>
-                <InfoRow label="Humidity">{conditions.humidity_pct != null ? `${conditions.humidity_pct}%` : null}</InfoRow>
-                <InfoRow label="Wind">{conditions.wind_mph != null ? `${conditions.wind_mph} mph` : null}</InfoRow>
-                <InfoRow label={rainLabel}>{rainValue != null ? `${rainValue} in` : null}</InfoRow>
-                <InfoRow label="Sky">{conditions.sky}</InfoRow>
-              </>
-            ) : (
-              <div style={{ fontSize: 11, color: MUTED, padding: '2px 0' }}>Not recorded for this visit.</div>
-            )}
-          </div>
+          {conditions ? (
+            <div>
+              <SectionHeader>Conditions</SectionHeader>
+              <InfoRow label="Temp">{conditions.temp_f != null ? `${conditions.temp_f} °F` : null}</InfoRow>
+              <InfoRow label="Humidity">{conditions.humidity_pct != null ? `${conditions.humidity_pct}%` : null}</InfoRow>
+              <InfoRow label="Wind">{conditions.wind_mph != null ? `${conditions.wind_mph} mph` : null}</InfoRow>
+              <InfoRow label={rainLabel}>{rainValue != null ? `${rainValue} in` : null}</InfoRow>
+              <InfoRow label="Sky">{conditions.sky}</InfoRow>
+            </div>
+          ) : null}
         </div>
 
         {/* Summary */}
@@ -1637,14 +1635,14 @@ export default function ServiceReportDocument({ data, token }) {
               {stationMap.stations.map((station) => (
                 <span
                   key={station.id || station.number}
-                  className={`doc-station-pin ${stationStatusMeta(station.status, stationMap.program, stationMap.initialSetup === true).cls}`.trim()}
+                  className={`doc-station-pin ${stationStatusMeta(station.status, stationMap.program, isSetupMap(stationMap)).cls}`.trim()}
                   style={{ left: `${(station.cx * 100).toFixed(2)}%`, top: `${(station.cy * 100).toFixed(2)}%` }}
                 >{station.number}</span>
               ))}
             </div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 6, fontSize: 9.5, color: MUTED }}>
               {['ok', 'serviced', 'activity', 'inaccessible', 'on_file']
-                .map((status) => (status === 'on_file' ? STATION_ON_FILE_META : stationStatusMeta(status, stationMap.program, stationMap.initialSetup === true)))
+                .map((status) => (status === 'on_file' ? STATION_ON_FILE_META : stationStatusMeta(status, stationMap.program, isSetupMap(stationMap))))
                 .map(({ cls, label }) => (
                 <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <span className={`doc-station-pin ${cls}`} style={{ position: 'static', transform: 'none', width: 11, height: 11, fontSize: 0 }} aria-hidden="true" />
@@ -1662,8 +1660,8 @@ export default function ServiceReportDocument({ data, token }) {
                   // disagrees with the typed finding is the contradiction
                   // being avoided (mirrors stationSummaryLine).
                   stationMap.summary.checked != null
-                    ? (stationMap.initialSetup === true
-                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} set this visit`)
+                    ? (isSetupMap(stationMap)
+                      ? (stationMap.setupCountVerified === false ? null : `${stationMap.summary.checked} ${SETUP_DONE[stationMap.program]} this visit`)
                       : `${stationMap.summary.checked} checked`)
                     : null,
                   stationMap.summary.serviced ? `${stationMap.summary.serviced} serviced this visit` : null,
@@ -1898,8 +1896,8 @@ export default function ServiceReportDocument({ data, token }) {
         <RodentInspectionScopeFooter typed={typed} />
 
         {/* Record footer */}
-        <div className="doc-keep" style={{ borderTop: `1px solid ${LINE}`, marginTop: 18, paddingTop: 8, textAlign: 'center' }}>
-          <div style={{ fontSize: 10, color: MUTED, lineHeight: 1.6 }}>
+        <div className="doc-keep" style={{ borderTop: `1px solid ${LINE}`, marginTop: 8, paddingTop: 4, textAlign: 'center' }}>
+          <div style={{ fontSize: 10, color: MUTED, lineHeight: 1.45 }}>
             {/* No next-service line: stripLiveOnlyScheduleFields deletes
                 nextAppointment (and reportV2.snapshot.nextVisit) from EVERY
                 non-live render, precisely so a reschedule can't fossilize a

@@ -423,15 +423,21 @@ function shouldIncludeExtraServiceRow(paymentMethod, channel) {
   return channel === 'unknown' && String(paymentMethod || '').toLowerCase() === 'ach';
 }
 
-// rows: { expense_id, date, amount, payment_method, vendor_name, description, bank_text, bank_original, line, category }
+// Only what the business paid counts: a shared bill's personal share is not a business payment.
+function businessAmount(r) {
+  const pct = sharedBills.bookedSharePct(r.notes);
+  return pct === null ? round2(r.amount) : sharedBills.shareOf(r.amount, pct);
+}
+
+// rows: { expense_id, date, amount, notes, payment_method, vendor_name, description, bank_text, bank_original, line, category }
 function build1099List(year, rows, trackingRows = []) {
   const threshold = necThreshold(year);
   const necPayees = new Map();
   const miscPayees = new Map();
   const leftOut = { count: 0, total: 0, by_channel: {} };
-  for (const r of rows) {
+  for (const r of rows.filter((row) => businessAmount(row) !== 0)) {
     const line = String(r.line || '').trim().toLowerCase();
-    const amount = round2(r.amount);
+    const amount = businessAmount(r);
     const text = r.bank_text || r.vendor_name || r.description || '';
     const channel = paymentChannel(r.payment_method, text);
     if (SCHEDULE_C_1099_EXTRA_SERVICE_LINES.includes(line)) {
@@ -540,7 +546,7 @@ async function form1099List(year) {
       .whereBetween('e.expense_date', [start, end])
       .orderBy([{ column: 'e.expense_date' }, { column: 'e.id' }])
       .select(
-        'e.id as expense_id', 'e.expense_date', 'e.amount', 'e.payment_method', 'e.vendor_name', 'e.description',
+        'e.id as expense_id', 'e.expense_date', 'e.amount', 'e.notes', 'e.payment_method', 'e.vendor_name', 'e.description',
         db.raw('trim(c.irs_line) as line'), 'c.name as category',
         db.raw('(select b.description from bank_transactions b where b.matched_expense_id = e.id order by b.txn_date, b.id limit 1) as bank_text'),
         db.raw('(select b.original_description from bank_transactions b where b.matched_expense_id = e.id order by b.txn_date, b.id limit 1) as bank_original'),

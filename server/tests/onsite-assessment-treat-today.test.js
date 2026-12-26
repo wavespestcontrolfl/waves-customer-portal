@@ -849,3 +849,23 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
     })).rejects.toMatchObject({ status: 409, code: 'ONSITE_ASSESSMENT_UNAVAILABLE' });
   });
 });
+
+test('a dead rodent job started on site keeps its same-day fee, and only on the fee\'s day', async () => {
+  const items = [{ service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal', price: 199 }];
+  const estimate = (sameDayDate) => makeSinglePestEstimate({
+    id: 'est-dead-rodent', estimate_data: { result: { oneTime: { items: [...items, { service: 'dead_rodent_same_day_fee', name: 'Same-Day Service Fee', price: 75, sameDayDate }] } } },
+  });
+  const start = async (est) => {
+    const db = makeFakeDb({
+      visits: [], estimates: [est], services: [{ id: 'svc-dr', service_key: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal', category: 'rodent', is_active: true, default_duration_minutes: 45 }],
+    });
+    createScheduledService.mockClear();
+    await svc.createOnsiteVisit1FromAssessment(db, {
+      assessment: makeAssessmentRow(), estimate: est, estData: est.estimate_data, customerId: 'cust-jordan', selectedFrequency: null,
+      treatAsOneTime: true, paymentMethodPreference: 'pay_at_visit', visitEstimatedPrice: 274, now: NOW,
+    });
+    return createScheduledService.mock.calls[0][0].insertData;
+  };
+  expect(await start(estimate(TODAY))).toMatchObject({ service_type: 'Dead Rodent Removal', estimated_price: 274, same_day_fee: 75 });
+  await expect(start(estimate('2026-12-14'))).rejects.toMatchObject({ status: 409, code: 'SAME_DAY_FEE_OTHER_DAY' });
+});

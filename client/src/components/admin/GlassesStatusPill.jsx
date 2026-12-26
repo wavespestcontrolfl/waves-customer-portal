@@ -53,7 +53,7 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
 
   const persistCapture = useCallback(async (payload, successText) => {
     if (typeof onCaptureReady !== 'function') {
-      setNotice({ severity: 'warn', text: 'Open a stop on Today before saving glasses captures.' });
+      setNotice({ severity: 'warn', text: 'Open Schedule at your stop before saving glasses captures.' });
       return;
     }
     try {

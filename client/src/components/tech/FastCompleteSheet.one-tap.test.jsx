@@ -18,6 +18,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -74,9 +75,16 @@ const SERVICE = {
   reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
+// With voice fill on, a one-tap visit opens with no products (talk-first): the usual mix goes on with its button.
+async function usualMixOn() {
+  await screen.findByRole('button', { name: /^(Usual mix|Taurus SC.*)$/ });
+  const usual = screen.queryByRole('button', { name: 'Usual mix' });
+  if (usual) fireEvent.click(usual);
+  await screen.findByText('¾ gal · 0.3 fl oz');
+}
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await usualMixOn();
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
@@ -88,8 +96,8 @@ async function openReport() {
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
 
-describe('one-tap: Generate writes the report without product voice fill or activity rating blockers', () => {
-  test('one-tap skips product voice fill and requires no activity rating before generating', async () => {
+describe('one-tap: Generate writes the report without product confirm or activity rating blockers', () => {
+  test('one-tap reads the note for products once and requires no activity rating before generating', async () => {
     const request = makeRequest();
     await openSheet(request);
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
@@ -98,7 +106,7 @@ describe('one-tap: Generate writes the report without product voice fill or acti
     await openReport();
     expect(reportCalls(request)).toHaveLength(1);
     expect(request.bodies('/voice-facts')).toEqual([{ note: NOTE }]);
-    expect(request.bodies('/voice-fill/products')).toEqual([]);
+    expect(request.bodies('/voice-fill/products')).toEqual([{ note: NOTE }]);
     expect(screen.queryByText('Confirm the products I filled.')).toBeNull();
     expect(screen.queryByText("Check what I couldn't fill.")).toBeNull();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -153,7 +161,7 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
   const openWithFullForm = async (request) => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} voiceFillEnabled />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await usualMixOn();
     return onFullForm;
   };
   const sentBody = async (request) => {
@@ -236,7 +244,7 @@ describe('one-tap: the trace is optional', () => {
     expect(feet.getAttribute('inputmode')).toBe('numeric');
     fireEvent.change(feet, { target: { value: '180' } });
     // typed feet are not what the writer reads: the report is still current
-    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
+    expect(screen.queryByText(/^You changed the visit after/)).toBeNull();
     expect(reportCalls(request)).toHaveLength(1);
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
@@ -312,7 +320,7 @@ describe('one-tap: the trace is optional', () => {
   test('a visit that cannot be traced still takes typed feet, with no Full form hold and no hold at all', async () => {
     const request = makeRequest({ facts: PERIMETER });
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await usualMixOn();
     writeNote();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -362,6 +370,7 @@ describe('one-tap: a re-service', () => {
   const openReservice = async (request) => {
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Control Re-Service' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByText(/Taurus SC/);
+    sprayBothTanks();
   };
 
   test('gets the one-tap sheet: the note is not read for products, an untraced spray holds nothing and typed feet are optional', async () => {

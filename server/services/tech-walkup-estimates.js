@@ -682,7 +682,7 @@ function formatWalkupSaveResponse(estimate, persistence, opts = {}) {
   return {
     ...(opts.dryRun ? { dryRun: true } : {}),
     id: raw.id,
-    token: isAdmin ? (raw.token || null) : null,
+    token: raw.token || null, // for Preview
     status: raw.status,
     editVersion,
     monthlyTotal: numericColumnOrCamel(raw, 'monthly_total', 'monthlyTotal'),
@@ -693,7 +693,7 @@ function formatWalkupSaveResponse(estimate, persistence, opts = {}) {
     memberLinkageWarning: isAdmin ? (opts.memberLinkageWarning || null) : null,
     addressUnverified: parseStoredEstimateJson(estimate.estimate_data).addressUnverified === true,
     address: raw.address,
-    viewUrl: isAdmin && raw.token ? `/estimate/${raw.token}` : null,
+    viewUrl: raw.token ? `/estimate/${raw.token}` : null,
     reused: opts.reused === true,
   };
 }
@@ -886,7 +886,7 @@ function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVe
     : false;
   return {
     id: estimate.id,
-    token: isAdmin ? (estimate.token || null) : null,
+    token: estimate.token || null, // for Preview
     status: estimate.status,
     editable: !block,
     editVersion,

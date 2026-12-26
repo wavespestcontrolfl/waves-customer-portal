@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { registerReloadHold } from '../../lib/reloadHolds';
 
@@ -42,10 +43,11 @@ const subscribeLocks = (listener) => { lockListeners.add(listener); return () =>
 export const useSendLocks = () => useSyncExternalStore(subscribeLocks, () => lockVersion);
 
 // GET /api/tech/estimates/setup, once for the field workspace. The server answers { enabled: false } (a plain 200, so
-// the browser logs no failed request) while the gate or this technician's switch is off; then (and on any failure) the
-// answer is null and nothing of the tool shows. A setup with no service he may quote also reads as off.
+// the browser logs no failed request) while the gate or this technician's switch is off; then (and after a
+// failure, until it is read again) the answer is null and nothing of the tool shows. A setup with no service he may quote also reads as off.
 export default function useTechEstimateSetup() {
   const [setup, setSetup] = useState(null);
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     let live = true;
     techEstimateRequest('/setup')
@@ -59,8 +61,8 @@ export default function useTechEstimateSetup() {
           });
         }
       })
-      .catch(() => {});
+      .catch((err) => { if (live) failed(err); });
     return () => { live = false; };
-  }, []);
+  }, [round, failed]);
   return setup;
 }

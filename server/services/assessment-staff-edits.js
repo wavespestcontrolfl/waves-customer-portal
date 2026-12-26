@@ -20,6 +20,7 @@
  *
  *   lawn edits  { hidden_findings: [stored finding name], summary: text }
  *   pest edits  { species_slug: a PEST_LIBRARY slug }
+ *   card edits  a lawn report made of photo cards (report_contract.cards): lawn-cards/edits.js
  *
  * The summary is the one free-text edit. It goes through the customer-copy
  * screen (customerCopyViolations, the screen every report free-text path
@@ -33,6 +34,7 @@ const { groupByReading, labeledFindings, publicConfidence } = require('./lawn-pu
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
+const { cardEdits, contractWithCardEdits, planCardDraft, describeCardEdits } = require('./lawn-cards/edits');
 
 const SUMMARY_MAX = 1000;
 const WORDING_REFUSED = 'That wording cannot go to a customer. Reword the summary.';
@@ -66,7 +68,7 @@ function asIfReleased(row) {
 // One comparable form for a draft and a released copy, either type.
 function canonical(edits) {
   const source = edits && typeof edits === 'object' ? edits : {};
-  return JSON.stringify([[...(source.hidden_findings || [])].sort(), source.summary || '', source.species_slug || '']);
+  return JSON.stringify([[...(source.hidden_findings || [])].sort(), source.summary || '', source.species_slug || '', cardEdits(source)]);
 }
 
 function storedFindings(contract) {
@@ -120,6 +122,7 @@ function lawnContractWith(contract, edits) {
  */
 function lawnReportInForce(diagnostic = {}) {
   const stored = parseObject(diagnostic.report_contract);
+  if (stored.cards) return { contract: contractWithCardEdits(stored, staffEdits(diagnostic).released), overallScore: diagnostic.overall_score };
   const edits = lawnEdits(staffEdits(diagnostic).released);
   if (!edits) return { contract: stored, overallScore: diagnostic.overall_score };
   const contract = lawnContractWith(stored, edits);
@@ -134,6 +137,8 @@ function lawnReportInForce(diagnostic = {}) {
 }
 
 function planLawnDraft(row, body) {
+  const stored = parseObject(row.report_contract);
+  if (stored.cards) return planCardDraft(stored, body);
   const hidden = body.hidden_findings === undefined ? [] : body.hidden_findings;
   if (!Array.isArray(hidden) || hidden.some((name) => typeof name !== 'string')) {
     return { error: 'hidden_findings must be a list of finding names.' };
@@ -186,8 +191,8 @@ const EDITORS = {
   lawn: {
     plan: planLawnDraft,
     // Judged on the page the edit would produce: a finding must be left on it.
-    refusal: (draft, preview) => (draft && draft.hidden_findings && !preview.findings.length ? NOTHING_LEFT : null),
-    describe: (row, draft) => ({
+    refusal: (draft, preview) => (draft && (draft.hidden_findings || draft.hidden_cards) && !(preview.cards || preview).findings.length ? NOTHING_LEFT : null),
+    describe: (row, draft) => (parseObject(row.report_contract).cards ? describeCardEdits(parseObject(row.report_contract), draft) : {
       hidden_findings: draft.hidden_findings || [],
       summary: draft.summary || '',
       summary_max: SUMMARY_MAX,

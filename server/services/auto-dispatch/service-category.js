@@ -73,6 +73,28 @@ const LAWN_FAMILY = new Set(['lawn']);
 // derive from this list; a new category is a migration, not just a regex.
 const CAPABILITY_CATEGORIES = ['general', 'mosquito', 'lawn', 'rodent', 'exclusion', 'termite'];
 
+// Work that needs a clearance of its own on top of its category (owner 2026-12-25): a WDO inspection
+// needs the WDO license category, an Arborjet (palm / tree injection) visit its training. Each is a
+// technician_capabilities row like a category, but not a service line: the visit keeps its line
+// (termite, lawn), and a technician set to Off for the clearance is not offered it.
+const CLEARANCES = Object.freeze({
+  wdo: { key: /^wdo/i, name: /\bwdo\b|wood[- ]?destroy/i },
+  arborjet: { key: /^palm_injection/i, name: /arborjet|\b(?:palm|tree|trunk)\b.*\binject/i },
+});
+const CLEARANCE_CATEGORIES = Object.freeze(Object.keys(CLEARANCES));
+
+/**
+ * 'wdo' | 'arborjet' | null: the clearance a service needs, by its catalog row, its key or its name.
+ * A caller with no visit name passes the key as the name, so the key test reads the name too.
+ */
+function clearanceFor({ catalog, serviceKey, serviceType } = {}) {
+  if (catalog && catalog.category === 'wdo') return 'wdo';
+  const name = String(serviceType || '').trim();
+  const keys = [catalog && catalog.service_key, serviceKey, name].filter(Boolean);
+  const hit = Object.entries(CLEARANCES).find(([, rule]) => keys.some((k) => rule.key.test(k)) || rule.name.test(name));
+  return hit ? hit[0] : null;
+}
+
 // services.category (the service library) -> capability category / service line.
 // inspection / specialty / other / anything unknown names no category of its own:
 // the caller falls through to the visit NAME (classifyServiceCategory). One table,
@@ -116,6 +138,7 @@ const CATALOG_KEY_LINES = Object.freeze({
   rodent_general_one_time: 'exclusion',
   // Dead-rodent removal and odor treatment: cleanup, reported with the sanitation services.
   rodent_dead_animal_removal: 'exclusion',
+  rodent_dead_animal_sanitation: 'exclusion',
   // Trapping and bait stations: the rodent line.
   rodent_trapping: 'rodent',
   rodent_trapping_followup: 'rodent',
@@ -288,6 +311,8 @@ function timeWindowForPreferenceKey(key) {
 module.exports = {
   TIME_WINDOWS,
   CAPABILITY_CATEGORIES,
+  CLEARANCE_CATEGORIES,
+  clearanceFor,
   CATALOG_CATEGORY_LINES,
   CATALOG_KEY_LINES,
   categoryForCatalogCategory,

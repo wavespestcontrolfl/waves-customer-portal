@@ -111,7 +111,6 @@ function EfficiencyTable({ rows }) {
   return (
     <Section
       title="Efficiency"
-      note="Planned stop minutes ÷ the whole shift. 70–90% is normal; under 50% means half the day is drive, load or waiting."
       empty={rows.length ? null : "No efficiency data yet."}
     >
       <Table aria-label="Efficiency" layout="records">

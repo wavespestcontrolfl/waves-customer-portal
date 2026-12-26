@@ -1,5 +1,5 @@
 const { recurringDispatchDuePatch } = require('../services/scheduling/recurring-dispatch-due');
-const { autoDispatchBoxPatch } = require('../services/auto-dispatch/staff-edit-lock');
+const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/auto-dispatch/staff-edit-lock');
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
@@ -82,6 +82,7 @@ const {
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
+const { counterpartServiceName } = require('../config/service-name-aliases');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
 const {
   PRICE_SERVICE_SERVICE_KEYS, PRICE_SERVICE_PRICE_KEYS, PRICE_SERVICE_OVERRIDE_KEYS,
@@ -847,8 +848,6 @@ function visitPremiseFields(s) {
     // The customer's email bounced (email-bounce-notice markBouncedEmails):
     // the visit card asks for a new one. Present only when true.
     ...(s.email_bounced === true ? { emailBounced: true } : {}),
-    // First stop at this home, and the technician's Wrong house (first-visit-check.js). Day feed only.
-    ...(s.first_visit || s.wrong_house ? { firstVisit: true, wrongHouse: s.wrong_house === true } : {}),
   };
 }
 
@@ -1866,6 +1865,7 @@ async function attachOfficeToldFields(req, rows) {
       if (saveGuardEnabled) row.saveTimePromiseGuard = true;
       if (!found) continue;
       if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
+      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
       if (found.told) row.told = found.told;
       if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
     }
@@ -6226,6 +6226,8 @@ async function propagatePriceServiceToFollowingSiblings(conn, {
   return updatedIds;
 }
 
+const { oneTimeLawnNamer } = require('../services/one-time-lawn-visit');
+
 function formatServiceDisplay(primaryType, addons = []) {
   const names = [primaryType, ...addons.map((a) => a.serviceName || a.service_name)].filter(Boolean);
   if (names.length <= 1) return names[0] || primaryType || 'Service';
@@ -7458,7 +7460,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/first-visit-check').markFirstVisits(await require('../services/email-bounce-notice').markBouncedEmails(services))).map((s) => s.id));
+    const [addonsByServiceId, lawnNameOf] = [await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id)), await oneTimeLawnNamer(services)];
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -7636,7 +7638,7 @@ router.get('/', async (req, res, next) => {
       const normalizedType = normalizeServiceType(s.service_type);
       const category = detectServiceCategory(normalizedType);
       const serviceAddons = addonsByServiceId.get(s.id) || [];
-      const serviceTypeDisplay = formatServiceDisplay(normalizedType, serviceAddons);
+      const serviceTypeDisplay = formatServiceDisplay(lawnNameOf(s.id, normalizedType), serviceAddons);
       const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
 
       const rawNotes = String(s.notes ?? ''); const cleanedNotes = rawNotes.trim();
@@ -8306,7 +8308,7 @@ router.get('/week', async (req, res, next) => {
     const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
     const traceGateOn = weekTraceGateOn();
 
-    const weekNow = new Date();
+    const [weekNow, lawnNameOf] = [new Date(), await oneTimeLawnNamer(allServices)];
     const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
     const {
       addonsByServiceId,
@@ -8319,22 +8321,18 @@ router.get('/week', async (req, res, next) => {
       weekKeyByCatalogId,
       weekPointerByKey,
       weekPointerLookupFailed,
-      absentTechs,
       monthlyDuesPromise,
       paymentMethodsLoaderForGap,
     } = await loadWeekViewBatches({
       db,
       services: allServices,
       traceGateOn,
-      dateFrom: weekDates[0],
-      dateTo: weekDates[weekDates.length - 1],
       weekDates,
       now: weekNow,
       loadAddonsByServiceId,
       loadProjectCompletionContextByServiceId,
       loadBatchCheckoutInvoices,
       deferredPrepayHoldCustomerIds: AnnualPrepayRenewals.deferredPrepayHoldCustomerIds,
-      absentTechDays,
     });
 
     for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
@@ -8345,7 +8343,7 @@ router.get('/week', async (req, res, next) => {
       const servicePayloads = await runBoundedPool(effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY), services.map((s) => async () => {
         const svcType = normalizeServiceType(s.service_type);
         const serviceAddons = addonsByServiceId.get(s.id) || [];
-        const serviceTypeDisplay = formatServiceDisplay(svcType, serviceAddons);
+        const serviceTypeDisplay = formatServiceDisplay(lawnNameOf(s.id, svcType), serviceAddons);
         const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
         const checkoutInvoice = checkoutInvoicesResult.ok
           ? (checkoutInvoicesResult.value.get(String(s.id)) || null)
@@ -8621,15 +8619,6 @@ router.get('/week', async (req, res, next) => {
       for (const day of days) day.rainChance = null;
     }
 
-    // Techs marked out per day, so the mobile week list offers no open hour
-    // the booking check would refuse. Unreadable = nothing hidden.
-    if (absentTechs) {
-      for (const day of days) {
-        const suffix = `:${day.date}`;
-        day.outTechIds = [...absentTechs].filter((k) => k.endsWith(suffix)).map((k) => k.slice(0, -suffix.length));
-      }
-    }
-
     // The neighborhood's pinned gate per visit, as the day feed carries it
     // (owner 2026-10-24, #6653): the mobile dispatch list and appointment
     // sheet route Directions through it before the house. One lookup for the
@@ -8640,12 +8629,9 @@ router.get('/week', async (req, res, next) => {
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     sanitizeTechScheduleRows(req, days.flatMap((day) => day.services));
-    // Coworker absences are the office's view; the caller's own stays.
-    if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
-    await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
     await recheckTechWeekNotesAndAlerts(db, req, days, weekTechAlertCandidates);
-    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
+    res.json({ startDate, days, visitCloseout: visitCloseoutEnabled });
   } catch (err) { next(err); }
 });
 
@@ -8728,7 +8714,7 @@ router.get('/month', async (req, res, next) => {
       .orderBy('scheduled_services.scheduled_date')
       .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
 
-    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id));
+    const [addonsByServiceId, lawnNameOf] = await Promise.all([loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services)]);
 
     // Group by date
     const byDate = {};
@@ -8745,7 +8731,7 @@ router.get('/month', async (req, res, next) => {
         customerId: s.customer_id,
         customerName: `${s.first_name || ''} ${s.last_name || ''}`.trim(),
         serviceType: svcType,
-        serviceTypeDisplay: formatServiceDisplay(svcType, serviceAddons),
+        serviceTypeDisplay: formatServiceDisplay(lawnNameOf(s.id, svcType), serviceAddons),
         serviceAddons,
         extraServiceTypes: serviceAddons.map((a) => a.serviceName).filter(Boolean),
         // Raw name for the same reason as the day/week payloads — the combined
@@ -9214,10 +9200,12 @@ function requestedServiceLines(serviceType, serviceId, serviceAddons) {
     : [])];
   const norm = (n) => String(n || '').trim().toLowerCase();
   const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+  // A renamed service is the same line under either name.
+  const bothNames = (l) => [norm(l.name), norm(counterpartServiceName(l.name))];
   return {
     ids: uniq(lines.map((l) => (l.id ? String(l.id) : null))),
-    names: uniq(lines.map((l) => norm(l.name))),
-    idlessNames: uniq(lines.filter((l) => !l.id).map((l) => norm(l.name))),
+    names: uniq(lines.flatMap(bothNames)),
+    idlessNames: uniq(lines.filter((l) => !l.id).flatMap(bothNames)),
   };
 }
 
@@ -9804,23 +9792,23 @@ async function scheduleCreateHandler(req, res, next) {
         });
         if (limitRefusal) return res.status(409).json(limitRefusal.body);
       }
-      // A not-yet-accepted quote on the retired 4x/quarterly T&S cadence
-      // (retired 2026-09-24) must not be booked-and-accepted here: the
+      // A not-yet-accepted quote on a retired T&S cadence (old 4x,
+      // 2026-09-24; 9x, 2026-12-24) must not be booked-and-accepted here: the
       // appointment commits BEFORE the best-effort acceptance, which would
       // then refuse it (codex P1 r9). Already-accepted plans still book.
       if (linkedEstimate.status !== 'accepted') {
-        const { recurringTreeShrubRowAtRetiredCadence } = require('./estimate-public');
+        const { retiredTreeShrubPlanSold } = require('./estimate-public');
         let data = linkedEstimate.estimate_data || {};
         if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
-        if (recurringTreeShrubRowAtRetiredCadence(data)) {
+        if (retiredTreeShrubPlanSold(data)) {
           return res.status(409).json({
-            error: 'This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 9x program before booking from it.',
+            error: 'This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 4x program before booking from it.',
             code: 'RETIRED_TREE_SHRUB_CADENCE',
           });
         }
       }
     }
-    // Retired-for-sale catalog rows (quarterly T&S, retired 2026-09-24) book
+    // Retired-for-sale catalog rows (quarterly and 9x T&S) book
     // only for a customer already on that plan — the same exception the
     // new-appointment picker applies (service-library getServices sellable).
     // Runs AFTER the linked estimate is loaded (codex r18 P1): an ACCEPTED
@@ -10852,7 +10840,7 @@ async function scheduleCreateHandler(req, res, next) {
       multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
         stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
       });
-      const adminCreateInsert = await completeScheduledServiceInsert(insertData, { trx, cols, source: { sourceAction: 'admin_manual' } });
+      const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
       approvalRows.push(svc);
       if (separateProgram) {
@@ -15455,13 +15443,12 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       throw Object.assign(httpError(422, DISCOUNT_PRICE_REQUIRED_MESSAGE), { code: 'DISCOUNT_PRICE_REQUIRED' });
     }
     const propertyId = req.body.propertyId;
-    if (propertyId !== undefined) {
-      if (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId)) {
-        throw httpError(422, 'Choose a saved customer address.');
-      }
+    if (propertyId !== undefined
+      && (typeof propertyId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(propertyId))) {
+      throw httpError(422, 'Choose a saved customer address.');
     }
-    // Before the series planner: a shared stop moved 'together' leaves no
-    // date on the body for it to plan.
+    await require('../services/same-day-fee').refuseSameDayFeeEdit(db, req.params.id, req.body);
+    // Before the series planner: a shared stop moved 'together' leaves it no date on the body to plan.
     const comboMovePlan = await planComboEditMove(req);
     if (comboMovePlan?.separated) discloseComboSeparation(res);
     const seriesMovePlan = await planCollectiveEditDateMove(req);
@@ -15567,8 +15554,8 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         }
       }
     }
-    // A flipped "Keep auto-dispatch off this visit" box is a change in itself.
-    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }) };
+    // A flipped "Lock from auto-dispatch" switch is a change in itself.
+    const updates = { ...autoDispatchBoxPatch({ now: autoDispatchLocked, was: autoDispatchLockedWas }), ...releaseAskedTimePatch(req.body.releaseAskedTime) };
     // A catalog preset (the modal's Discount select) posts its id so the row
     // keeps the discount's identity — name on the invoice line, service
     // filters, and the catalog's own type/amount as the authority. Without
@@ -21164,7 +21151,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
+    const invoiceExtraLines = require('../services/same-day-fee').refuseCheckoutDiscount(svc, await buildValidatedCheckoutExtraLines(extras, amount));
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {
@@ -29737,7 +29724,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
           // treatment categories the final typed snapshot records (codex r6).
           // PRIMARY path only: a shared products list can't be attributed
           // per line on combined visits. Best-effort, never blocks.
-          let effectiveTypedValues = typedValuesRaw;
+          let effectiveTypedValues = require('../services/visit-station-facts').writerValues(stationLines, typedValuesRaw);
           if (confirmedPrimaryType === 'tree_shrub' && Array.isArray(products) && products.length) {
             try {
               const { deriveTreeShrubTreatments } = require('../services/tree-shrub-closeout');
@@ -29756,7 +29743,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               values: effectiveTypedValues,
               companionFindings: companionEntries,
               allowedCompanionTypes,
-              activityScore: typedActivityScoreNum,
+              activityScore: require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum),
               withholdProductRecord: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
               activityGauge: writerRulesGate && writerRulesInScope(groundingServiceType, reportPromptContext),
             });
@@ -29773,7 +29760,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
               typedFallbackObservations.push(...sections.observations.slice(0, 8));
               typedFallbackNextSteps.push(...sections.advice.slice(0, 6));
               typedProductNameGuards.push(...sections.productValues);
-              const scoreLine = typedActivityLine(confirmedPrimaryType, typedActivityScoreNum, { words: true });
+              const scoreLine = typedActivityLine(confirmedPrimaryType, require('../services/visit-station-facts').writerScore(stationLines, typedActivityScoreNum), { words: true });
               if (scoreLine) typedFallbackObservations.push(scoreLine);
               // Selected chips deliberately stay OUT of the fallback's
               // recommendations sentence — the typed renderer appends each
@@ -30357,7 +30344,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           // One-Time
           S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
-          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'),
+          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'), S('Dead Rodent Removal & Sanitation', 165, 'rodent_dead_animal_sanitation'),
           S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
           S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
           S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
@@ -30390,7 +30377,6 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Lawn Aeration Service'),
         ]},
         { category: 'tree_shrub', items: [
-          S('Every 6 Weeks Tree & Shrub Care Service', 60, 'tree_shrub_6week'),
           S('Bi-Monthly Tree & Shrub Care Service', 60, 'tree_shrub_program'),
         ]},
         { category: 'specialty', items: [
@@ -31667,6 +31653,7 @@ function blackoutDateString(value) {
 }
 
 router._test = {
+  requestedServiceLines,
   makeRecurringWelcomeCandidate, sendMakeRecurringWelcome,
   assertLockedEstimateAddOns, LINKED_ESTIMATE_COLUMNS, postedAreaAddOnLines, assertAreaAddOnEdit, requestedAreaAddOnServiceKeys,
   areaAddOnVisitIdsForFeed, AREA_ADDON_LOOKUP_FAILED, postedAreaAddOnTotals,

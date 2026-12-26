@@ -556,6 +556,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   );
 }
 
+// The email's link (emailHref) carries its id; an id on its own works too.
+function emailIdFrom(text) {
+  return /[?&]id=([^&#\s]+)/.exec(text)?.[1] || text.trim();
+}
+
 function MarkEmail({ onMarked }) {
   const [emailId, setEmailId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -565,13 +570,13 @@ function MarkEmail({ onMarked }) {
     setBusy(true);
     setMessage({ text: "", error: false });
     try {
-      const data = await api("/from-email", { method: "POST", body: { email_id: emailId.trim() } });
+      const data = await api("/from-email", { method: "POST", body: { email_id: emailIdFrom(emailId) } });
       setMessage({ text: data.created ? "Marked as a bid" : "That email was already on a bid", error: false });
       setEmailId("");
       onMarked(data.bid_id);
     } catch (err) {
-      const text = err.status === 404 ? "No email has that id"
-        : err.status === 400 ? "Enter the id from the email's address bar link (the id= part)"
+      const text = err.status === 404 ? "No email has that link"
+        : err.status === 400 ? "Paste the link of an email in Communications"
           : `Could not mark it: ${err.message}. Try again.`;
       setMessage({ text, error: true });
     } finally {
@@ -581,11 +586,11 @@ function MarkEmail({ onMarked }) {
   return (
     <form className="mb-3 flex flex-wrap items-end gap-3" onSubmit={submit}>
       <div className="min-w-0 basis-full md:basis-96">
-        <Field id="bid-mark-email" label="Mark an email as a bid" help="Open the email in Communications and copy the id= value from the address bar.">
-          <Input value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Email id" autoComplete="off" />
+        <Field id="bid-mark-email" label="Email link">
+          <Input value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Paste the email link" autoComplete="off" />
         </Field>
       </div>
-      <Button type="submit" disabled={busy || !emailId.trim()}>Mark as bid</Button>
+      <Button type="submit" disabled={busy || !emailId.trim()}>Add</Button>
       {message.text && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
     </form>
   );
@@ -674,7 +679,6 @@ function BidDeskControls({
           {savedViewsControl}
         </TableToolbar>
       )}
-      <p className="text-ui-caption text-ink-secondary">Search, filters, sorting, and page counts apply to the loaded bids.</p>
       {loadedCount >= 500 && (
         <p className="text-ui-body text-ink-secondary">Only the first 500 bids are loaded. Search and filters apply to this set.</p>
       )}
@@ -702,7 +706,7 @@ function BidDeskResults({
           adaptiveColumns={enhanced}
         />
       )}
-      {enhanced && !loading && !error.text && (
+      {enhanced && !loading && !error.text && shown.length > 0 && (
         <TablePagination
           label="Bid Desk"
           page={page}
@@ -826,11 +830,6 @@ export default function BidDeskPage({ embedded = false }) {
       {dialog}
       {!embedded && <AdminCommandHeader variant="workspace" title="Bid Desk" icon={Gavel} />}
 
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        Bid invites that reached the shared inbox (BuildingConnected, Procore, city and HOA requests). A due date is read from the invite
-        and shows as Unconfirmed until you confirm or type it. Reminders go to the bell 14, 7 and 2 days before a confirmed date, and 2 days before the questions date and the site visit. Nothing here
-        is sent to a buyer or a contractor.
-      </div>
 
       {error.off ? (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Bid Desk is not turned on yet.</div>
