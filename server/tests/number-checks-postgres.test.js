@@ -8,6 +8,7 @@ jest.mock('../models/db', () => {
   Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
   return db;
 });
+process.env.SPEED_TO_LEAD_FRESH_START = '2003-06-10';
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const mockLeaks = jest.fn(async () => ({ leaks: [] }));
 jest.mock('../routes/admin-billing-recovery', () => ({ listUninvoicedLeaks: (...args) => mockLeaks(...args) }));
@@ -54,7 +55,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
   const visit = (customer_id, scheduled_date, status, fields = {}) => add('scheduled_services', { customer_id, scheduled_date, status, service_type: 'Fixture Service', ...fields });
   const bill = (customer_id, fields = {}) => add('invoices', { customer_id, token: randomUUID(), invoice_number: `T-${serial++}`, total: 90, subtotal: 90, status: 'sent', created_at: '2003-06-01T12:00:00Z', ...fields });
   const pay = (customer_id, payment_date, amount, fields = {}) => add('payments', { customer_id, payment_date, amount, status: 'paid', processor: 'stripe', description: 'Synthetic', ...fields });
-  const bank = (txn_date, amount) => add('bank_transactions', { account_label: 'fixture', account_type: 'bank', source: 'plaid', direction: 'credit', description: 'Synthetic', row_hash: randomUUID(), status: 'unmatched', txn_date, amount });
+  const bank = (txn_date, amount, fields = {}) => add('bank_transactions', { account_label: 'fixture', account_type: 'bank', source: 'plaid', direction: 'credit', description: 'Synthetic', row_hash: randomUUID(), status: 'unmatched', txn_date, amount, ...fields });
   const stripe = (created_at_stripe, amount, fields = {}) => add('stripe_payout_transactions', { stripe_txn_id: `txn_${randomUUID()}`, type: 'payment', amount, fee: 0, net: amount, created_at_stripe, ...fields });
   // The rows of the database under test are not this test's: only the made-up feed counts.
   const ownFeed = () => trx('bank_transactions').del();
@@ -84,6 +85,48 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await ownFeed();
     await bank('2003-06-20', 500);
     await expect(check('number_money_in')).rejects.toMatchObject({ code: 'bank feed ends 2003-06-20' });
+  });
+
+  test('money in: one charge for two bills agrees; one Stripe line vouches for one payment, and for its own amount only', async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const pat = await customer('Pat');
+    const charge = { stripe_payment_intent_id: `pi_${randomUUID()}` };
+    const anchor = await pay(pat, '2003-06-12', 60, charge);
+    await pay(pat, '2003-06-12', 40, charge);
+    await stripe('2003-06-12T15:00:00Z', 100, { payment_id: anchor });
+    expect((await check('number_money_in')).off).toBe(false);
+    for (const day of ['2003-06-14', '2003-06-15']) await pay(pat, day, 70);
+    await stripe('2003-06-14T15:00:00Z', 70);
+    await stripe('2003-06-16T15:00:00Z', 80, { payment_id: await pay(pat, '2003-06-16', 81) });
+    expect((await check('number_money_in')).line).toMatch(/30 days: \$321\. 1 payment in the portal is not on Stripe's list; 1 payment has another amount at Stripe\./);
+  });
+
+  test('money in: a check for two bills is one deposit; a deposit already used or taken back proves nothing', async () => {
+    await ownFeed();
+    await bank('2003-06-28', 1);
+    const [pat, sam, lee] = [await customer('Pat'), await customer('Sam'), await customer('Lee')];
+    const deposit = await bank('2003-06-16', 150);
+    const check_deposit_id = await add('check_deposits', { customer_id: pat, amount_cents: 15000, received_date: '2003-06-12', status: 'deposited', bank_transaction_id: deposit });
+    for (const amount of [100, 50]) await pay(pat, '2003-06-12', amount, { processor: null, metadata: JSON.stringify({ check_deposit_id }) });
+    expect((await check('number_money_in')).off).toBe(false);
+    await pay(sam, '2003-06-12', 150, { processor: null });
+    await bank('2003-06-14', 65, { suggestion: JSON.stringify({ plaidRemoved: { at: '2003-06-15' } }) });
+    await pay(lee, '2003-06-12', 65, { processor: null });
+    expect((await check('number_money_in')).line).toMatch(/2 check, Zelle or cash payments with no deposit of that amount \((Sam Fixture, Lee Fixture|Lee Fixture, Sam Fixture)\)/);
+  });
+
+  test('money owed: a part payment is already taken off; an evening payment counts, also beside an old bill of the same amount', async () => {
+    if (!await trx('gl_accounts').where({ code: require('../services/accounting/coa-seed').SYSTEM_CODES.ACCOUNTS_RECEIVABLE }).first()) return;
+    const [pat, sam] = [await customer('Pat'), await customer('Sam')];
+    const half = await bill(pat, { total: 100, amount_paid: 50, status: 'partially_paid' });
+    await pay(pat, '2003-06-10', 50, { metadata: JSON.stringify({ invoice_id: half, partial_payment: true }) });
+    await bill(sam, { total: 77.33, status: 'paid', paid_at: '2003-03-01T15:00:00Z', created_at: '2003-02-20T12:00:00Z' });
+    await bill(sam, { total: 77.33, created_at: '2003-06-11T01:00:00Z' }); // 9 PM on June 10 in Florida
+    await pay(sam, '2003-06-10', 77.33);
+    const { line } = await check('number_money_owed');
+    expect(line).not.toMatch(/Pat Fixture/);
+    expect(line).toMatch(/Sam Fixture T-/);
   });
 
   test('money owed: an open bill with a payment of its amount and no other bill to go to', async () => {
@@ -126,6 +169,27 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect(line).toMatch(/1 of the 2 we visited; not billed: 1 \(Pat Fixture\)/);
   });
 
+  test('plan customers billed: a paid year counts for the visits inside it, an unpaid or later one does not', async () => {
+    const [pat, sam, lee] = [await customer('Pat'), await customer('Sam'), await customer('Lee')];
+    for (const id of [pat, sam, lee]) await visit(id, '2003-06-01', 'completed');
+    const term = (customer_id, status, term_start, term_end) => add('annual_prepay_terms', { customer_id, status, term_start, term_end });
+    await term(pat, 'active', '2003-01-01', '2003-12-31');
+    await term(sam, 'payment_pending', '2003-01-01', '2003-12-31');
+    await term(lee, 'active', '2003-07-01', '2004-06-30');
+    const { line } = await check('number_plans');
+    expect(line).toMatch(/1 of the 3 we visited; not billed: 2/);
+    expect(line).not.toMatch(/Pat Fixture/);
+  });
+
+  test('leads answered: only an answer on record counts; someone who only booked is told apart', async () => {
+    const lead = (first_name, fields = {}) => add('leads', { first_name, last_name: 'Fixture', phone: `+1202555${1000 + serial++}`, status: 'new', lead_type: 'form_submission', first_contact_at: '2003-06-20T15:00:00Z', ...fields });
+    expect((await check('number_leads_answered')).line).toBe('Leads answered, since 2003-06-10: 0 of 0. Nobody is without an answer.');
+    await lead('Waits');
+    await lead('Marked', { status: 'contacted' });
+    await lead('Booked', { status: 'won' });
+    expect((await check('number_leads_answered')).line).toBe('Leads answered, since 2003-06-10: 0 of 3 (1 booked with no answer on record). 1 of the 2 not answered was marked contacted or closed.');
+  });
+
   test('leads in: a stranger who talked a minute; not voicemail, not the test line, not a customer', async () => {
     const pat = await customer('Pat');
     const { phone } = await trx('customers').where({ id: pat }).first('phone');
@@ -136,6 +200,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await call('+12025559003', { duration_seconds: 20 });
     expect((await check('number_leads_in')).off).toBe(false);
     await call('+12025559004');
+    await add('leads', { first_name: 'Synthetic', phone: '+12025559004', status: 'new', deleted_at: '2003-06-29T15:00:00Z' });
     expect((await check('number_leads_in')).line).toMatch(/1 caller talked a minute or more and is not on file \(\+12025559004\)/);
   });
 
@@ -145,9 +210,17 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await visit(sam, '2003-05-10', 'completed');
     await pay(sam, '2003-05-11', 40);
     await visit(pat, '2003-07-10', 'cancelled');
-    expect((await check('number_won')).line).toBe('Won 1 to 3 months ago: 2. 1 never had a visit (Pat Fixture).');
+    expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 had no visit since (Pat Fixture).');
     const lost = await check('number_lost');
     expect(lost.line).toMatch(/1 more on a plan had no visit in 4 months and none booked \(Pat Fixture\)/);
+  });
+
+  test('leads won: one with no customer stays in the count, and a visit or payment from before they asked proves nothing', async () => {
+    const pat = await customer('Pat');
+    await visit(pat, '2003-01-10', 'completed');
+    await pay(pat, '2003-01-11', 40);
+    for (const fields of [{ customer_id: pat }, { last_name: 'Nobody' }]) await add('leads', { first_name: 'Synthetic', status: 'won', first_contact_at: '2003-05-01T15:00:00Z', converted_at: '2003-05-02T15:00:00Z', ...fields });
+    expect((await check('number_won')).line).toBe('Leads won 1 to 3 months ago: 2. 1 not tied to a customer (Synthetic Nobody); 1 had no visit since (Pat Fixture).');
   });
 
   test('price billed: the setup fee is not a difference, another amount is', async () => {
@@ -168,7 +241,11 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await product('Agrees Fixture', 10, 'oz');
     await product('Unit Fixture', 280, 'lb');
     expect(await check('number_stock')).toEqual({ off: false, line: 'Stock: 1 of 2 products equal purchases less logged use; 1 changed unit and cannot be compared. Not proven by a shelf count.' });
+    await add('products_catalog', { name: 'Below Fixture', category: 'Fixture', inventory_on_hand: -2, inventory_unit: 'oz' });
+    await product('Below Unit Fixture', -3, 'lb');
+    expect((await check('number_stock')).line).toMatch(/of 4 products, 2 below zero \(Below (Unit )?Fixture, Below (Unit )?Fixture\); 1 changed unit/);
+    await trx('products_catalog').where('name', 'like', 'Below%').del();
     await product('Differs Fixture', 4, 'oz');
-    expect(await check('number_stock')).toMatchObject({ off: true, line: expect.stringMatching(/1 of 3 products below zero or not equal to purchases less logged use \(Differs Fixture\)/) });
+    expect(await check('number_stock')).toMatchObject({ off: true, line: expect.stringMatching(/of 3 products, 1 not equal to purchases less logged use \(Differs Fixture\)/) });
   });
 });

@@ -1,13 +1,15 @@
 'use strict';
 
 /**
- * Ten numbers the owner runs the business on, each held against a second record that something else wrote (owner 2026-12-26).
+ * Eleven numbers the owner runs the business on, each held against a second record that something else wrote (owner 2026-12-26).
  * Plain code inside the 5:30 AM Morning Ops email; read-only, no email, alert or screen of its own.
  * A check answers { off, line }: `off` when the two records differ, `line` says both. One that cannot run throws, and the email
  * lists it under CHECK BROKE. Two reads of one field prove nothing, so each check names its other record in its comment.
  */
 const { addETDays, etDateString } = require('../utils/datetime-et');
+const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
 const { whereRecurringPlanCustomer } = require('./mrr-breakdown');
+const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
@@ -21,45 +23,96 @@ const usd = (value) => `$${Math.round(Number(value) || 0).toLocaleString('en-US'
 const rowsOf = async (conn, sql, bindings) => (await conn.raw(sql, bindings)).rows;
 const daysBefore = (now, days) => etDateString(addETDays(now, -days));
 
+const ET_DAY = (column) => `(${column} AT TIME ZONE 'America/New_York')::date`;
+const cents = (value) => Math.round(Number(value || 0) * 100);
+const dayAfter = (day, days) => etDateString(addETDays(new Date(`${day}T17:00:00Z`), days));
+const within = (day, from, before, after) => day >= dayAfter(from, -before) && day <= dayAfter(from, after);
+
+/** Takes the first row that fits out of `pool`, so that no record can vouch for two others. */
+function take(pool, fits) {
+  const at = pool.findIndex(fits);
+  return at < 0 ? null : pool.splice(at, 1)[0];
+}
+
+// One charge can pay several bills, a payment row each: the charge is what Stripe lists.
+function chargesOf(payments) {
+  const charges = new Map();
+  for (const p of payments) {
+    const charge = charges.get(p.charge) || { ids: [], cents: 0, day: p.day, status: p.status };
+    charge.ids.push(p.id);
+    charge.cents += cents(p.amount);
+    charges.set(p.charge, charge);
+  }
+  return [...charges.values()];
+}
+
+// By the link first, then by amount and date. A payment from a bank account is dated when it clears, up to 12 days after Stripe took it.
+function againstStripe(payments, listed) {
+  const pool = [...listed];
+  const charges = chargesOf(payments);
+  let differ = 0;
+  const unlinked = charges.filter((charge) => {
+    const line = take(pool, (t) => charge.ids.includes(t.payment_id));
+    if (line && cents(line.amount) !== charge.cents) differ += 1;
+    return !line;
+  });
+  const missing = unlinked.filter((charge) => !take(pool, (t) => !t.payment_id && cents(t.amount) === charge.cents && within(t.day, charge.day, 12, 1)));
+  return { differ, missing: missing.filter((charge) => charge.status !== 'processing'), extra: pool };
+}
+
+// Stripe's payouts, then the checks staff recorded, then other payments typed in: each takes its own deposit out of the bank feed.
+function againstBank(payouts, checks, typed, deposits) {
+  const pool = [...deposits];
+  const linked = (row, link) => take(pool, (d) => (link ? d.id === link : d.payout_id === row.id));
+  const alike = (row, before, after) => take(pool, (d) => !d.payout_id && cents(d.amount) === cents(row.amount) && within(d.day, row.day, before, after));
+  const noPayout = payouts.filter((row) => !linked(row)).filter((row) => !alike(row, 3, 4));
+  const noCheck = checks.filter((row) => !(row.bank_transaction_id && linked(row, row.bank_transaction_id))).filter((row) => !alike(row, 5, 21));
+  return { noPayout, noDeposit: [...noCheck, ...typed.filter((row) => !alike(row, 5, 21))] };
+}
+
 // Payments in the portal, one by one, against Stripe's own list; Stripe's payouts, and the checks and Zelles staff typed in,
-// against the deposits in the bank feed. A payment from a bank account is dated when it clears, up to 12 days after Stripe took it. A check waits up to 10 days to be deposited, so younger ones are not judged.
+// against the deposits in the bank feed. A check waits up to 10 days to be deposited, so younger ones are not judged.
 async function moneyIn(conn, now) {
   const [from, to] = [daysBefore(now, 31), daysBefore(now, 1)];
   const [feed] = await rowsOf(conn, "SELECT MAX(txn_date)::text AS last FROM bank_transactions WHERE source = 'plaid' AND account_type = 'bank'");
   if (!feed?.last || feed.last < daysBefore(now, FEED_MAX_DAYS)) throw Object.assign(new Error('bank feed is old'), { code: `bank feed ends ${feed?.last || 'nowhere'}` });
-  const deposit = (amount, day, before, after) => `EXISTS (SELECT 1 FROM bank_transactions b WHERE b.account_type = 'bank' AND b.direction = 'credit'
-    AND ABS(b.amount) = ${amount} AND b.txn_date BETWEEN ${day} - ${before} AND ${day} + ${after})`;
-  const [[stripe], [payouts], typed] = await Promise.all([
-    rowsOf(conn, `SELECT (SELECT SUM(p.amount) FROM payments p WHERE p.status = 'paid' AND p.payment_date BETWEEN ? AND ?) AS total,
-      (SELECT COUNT(*)::int FROM payments p WHERE p.processor = 'stripe' AND p.status IN ('paid', 'refunded') AND p.payment_date BETWEEN ? AND ?
-        AND NOT EXISTS (SELECT 1 FROM stripe_payout_transactions t WHERE t.type IN ('charge', 'payment') AND (t.payment_id = p.id
-          OR (t.payment_id IS NULL AND t.amount = p.amount AND (t.created_at_stripe AT TIME ZONE 'America/New_York')::date BETWEEN p.payment_date - 12 AND p.payment_date + 1)))) AS not_at_stripe,
-      (SELECT COUNT(*)::int FROM stripe_payout_transactions t WHERE t.type IN ('charge', 'payment') AND (t.created_at_stripe AT TIME ZONE 'America/New_York')::date BETWEEN ? AND ?
-        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = t.payment_id
-          OR (t.payment_id IS NULL AND p.processor = 'stripe' AND p.amount = t.amount AND p.status IN ('paid', 'refunded', 'processing') AND p.payment_date BETWEEN (t.created_at_stripe AT TIME ZONE 'America/New_York')::date - 1 AND (t.created_at_stripe AT TIME ZONE 'America/New_York')::date + 12))) AS not_in_portal`, [from, to, from, to, from, to]),
-    rowsOf(conn, `SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE NOT ${deposit('p.amount', 'p.arrival_date::date', 3, 4)})::int AS missing
-      FROM stripe_payouts p WHERE p.status = 'paid' AND p.arrival_date::date BETWEEN ?::date AND ?::date - 2`, [from, feed.last]),
-    rowsOf(conn, `SELECT ${NAME} AS name, ${deposit('p.amount', 'p.payment_date', 5, 21)} AS found FROM payments p LEFT JOIN customers c ON c.id = p.customer_id
-      WHERE COALESCE(p.processor, '') <> 'stripe' AND p.status = 'paid' AND p.amount > 0 AND p.payment_date BETWEEN ? AND ? ORDER BY p.payment_date`, [from, daysBefore(now, 10)]),
+  const [[{ total }], payments, listed, payouts, checks, typed, deposits] = await Promise.all([
+    rowsOf(conn, "SELECT SUM(amount) AS total FROM payments WHERE status = 'paid' AND payment_date BETWEEN ? AND ?", [from, to]),
+    rowsOf(conn, `SELECT id, amount, status, payment_date::text AS day, COALESCE(stripe_payment_intent_id, stripe_charge_id, id::text) AS charge FROM payments
+      WHERE processor = 'stripe' AND status IN ('paid', 'refunded', 'processing') AND payment_date BETWEEN ? AND ? ORDER BY payment_date, id`, [daysBefore(now, 44), etDateString(now)]),
+    rowsOf(conn, `SELECT payment_id, amount, ${ET_DAY('created_at_stripe')}::text AS day FROM stripe_payout_transactions
+      WHERE type IN ('charge', 'payment') AND ${ET_DAY('created_at_stripe')} BETWEEN ? AND ? ORDER BY created_at_stripe, id`, [daysBefore(now, 57), to]),
+    rowsOf(conn, "SELECT id, amount, arrival_date::date::text AS day FROM stripe_payouts WHERE status = 'paid' AND arrival_date::date BETWEEN ?::date AND ?::date - 2 ORDER BY arrival_date, id", [from, feed.last]),
+    rowsOf(conn, `SELECT d.bank_transaction_id, d.amount_cents / 100.0 AS amount, d.received_date::text AS day, ${NAME} AS name FROM check_deposits d LEFT JOIN customers c ON c.id = d.customer_id
+      WHERE d.received_date BETWEEN ? AND ? AND EXISTS (SELECT 1 FROM payments p WHERE p.status = 'paid' AND p.metadata::jsonb ->> 'check_deposit_id' = d.id::text) ORDER BY d.received_date, d.id`, [from, daysBefore(now, 10)]),
+    rowsOf(conn, `SELECT p.amount, p.payment_date::text AS day, ${NAME} AS name FROM payments p LEFT JOIN customers c ON c.id = p.customer_id
+      WHERE COALESCE(p.processor, '') <> 'stripe' AND p.status = 'paid' AND p.amount > 0 AND p.metadata::jsonb ->> 'check_deposit_id' IS NULL AND p.payment_date BETWEEN ? AND ? ORDER BY p.payment_date, p.id`, [from, daysBefore(now, 10)]),
+    rowsOf(conn, `SELECT id, ABS(amount) AS amount, txn_date::text AS day, matched_payout_id AS payout_id FROM bank_transactions
+      WHERE account_type = 'bank' AND direction = 'credit' AND txn_date >= ? AND suggestion -> 'plaidRemoved' IS NULL ORDER BY txn_date, id`, [daysBefore(now, 40)]),
   ]);
-  const lost = typed.filter((row) => !row.found).map((row) => row.name);
+  const judged = ({ day }) => day >= from && day <= to;
+  const stripe = againstStripe(payments, listed);
+  const [missing, extra] = [stripe.missing.filter(judged), stripe.extra.filter(judged)];
+  const { noPayout, noDeposit } = againstBank(payouts, checks, typed, deposits);
   const wrong = [
-    stripe.not_at_stripe && `${many(stripe.not_at_stripe, 'payment')} in the portal ${stripe.not_at_stripe === 1 ? 'is' : 'are'} not on Stripe's list`,
-    stripe.not_in_portal && `${many(stripe.not_in_portal, 'Stripe payment')} ${stripe.not_in_portal === 1 ? 'is' : 'are'} not in the portal`,
-    payouts.missing && `${payouts.missing} of ${many(payouts.n, 'Stripe payout')} not found in the bank`,
-    lost.length && `${many(lost.length, 'check, Zelle or cash payment', 'check, Zelle or cash payments')} with no deposit of that amount${some(lost)}`,
+    missing.length && `${many(missing.length, 'payment')} in the portal ${missing.length === 1 ? 'is' : 'are'} not on Stripe's list`,
+    extra.length && `${many(extra.length, 'Stripe payment')} ${extra.length === 1 ? 'is' : 'are'} not in the portal`,
+    stripe.differ && `${many(stripe.differ, 'payment')} ${stripe.differ === 1 ? 'has' : 'have'} another amount at Stripe`,
+    noPayout.length && `${noPayout.length} of ${many(payouts.length, 'Stripe payout')} not found in the bank`,
+    noDeposit.length && `${many(noDeposit.length, 'check, Zelle or cash payment', 'check, Zelle or cash payments')} with no deposit of that amount${some(noDeposit.map((row) => row.name))}`,
   ].filter(Boolean);
-  return { off: wrong.length > 0, line: `Money in, 30 days: ${usd(stripe.total)}. ${wrong.length ? wrong.join('; ') : `Every payment is on Stripe's list or in the bank, and all ${many(payouts.n, 'payout')} arrived`}.` };
+  return { off: wrong.length > 0, line: `Money in, 30 days: ${usd(total)}. ${wrong.length ? wrong.join('; ') : `Every payment is on Stripe's list or in the bank, and all ${many(payouts.length, 'payout')} arrived`}.` };
 }
 
-// Bills the portal says are owed, against money received from the same customer: a payment of the same amount after the bill,
-// tied to no other bill. And the books: bills credited for more than they were for (accounting/ar-integrity.js).
+// Bills the portal says are owed, against money received from the same customer: a payment of the amount owed since the bill,
+// which names this bill (a part payment is already taken off) or names none and fits no other bill paid around that day. And the books: bills credited for more than they were for (accounting/ar-integrity.js).
 async function moneyOwed(conn, now) {
   const [open, books] = await Promise.all([
     rowsOf(conn, `SELECT i.invoice_number AS number, i.total - COALESCE(i.amount_paid, 0) - COALESCE(i.credit_applied, 0) AS owed, ${NAME} AS name, EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = i.customer_id AND p.status = 'paid'
-        AND p.amount = i.total - COALESCE(i.amount_paid, 0) - COALESCE(i.credit_applied, 0) AND p.payment_date >= i.created_at::date
-        AND NOT EXISTS (SELECT 1 FROM invoices o WHERE o.id <> i.id AND o.customer_id = i.customer_id AND o.status IN ('paid', 'prepaid')
-          AND (o.total = p.amount OR POSITION(o.invoice_number IN COALESCE(p.description, '')) > 0 OR o.stripe_payment_intent_id = p.stripe_payment_intent_id))) AS paid
+        AND p.amount = i.total - COALESCE(i.amount_paid, 0) - COALESCE(i.credit_applied, 0) AND p.payment_date >= ${ET_DAY('i.created_at')}
+        AND p.metadata::jsonb ->> 'partial_payment' IS DISTINCT FROM 'true' AND COALESCE(p.metadata::jsonb ->> 'invoice_id', i.id::text) = i.id::text
+        AND (p.metadata::jsonb ->> 'invoice_id' IS NOT NULL OR NOT EXISTS (SELECT 1 FROM invoices o WHERE o.id <> i.id AND o.customer_id = i.customer_id AND o.status IN ('paid', 'prepaid')
+          AND ((o.total = p.amount AND (o.paid_at IS NULL OR ${ET_DAY('o.paid_at')} BETWEEN p.payment_date - 3 AND p.payment_date + 3)) OR POSITION(o.invoice_number IN COALESCE(p.description, '')) > 0 OR o.stripe_payment_intent_id = p.stripe_payment_intent_id)))) AS paid
       FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
       WHERE i.archived_at IS NULL AND i.status IN ('sent', 'viewed', 'overdue', 'partially_paid') AND i.total > 0`),
     require('./accounting/ar-integrity').getArIntegritySummary({ asOf: etDateString(now), conn }),
@@ -94,14 +147,15 @@ async function doneNotBilled(conn, now, { leaks = (days) => require('../routes/a
 // The dashboard's own count of customers on a plan.
 const onPlan = (conn) => whereRecurringPlanCustomer(conn('customers as c'), conn, 'c');
 
-// Customers on a plan whom we visited, against money: a bill, a payment or a prepaid year.
+// Customers on a plan whom we visited, against money: a bill, a payment or a paid year that covers a visit.
 async function planNotBilled(conn, now) {
   const since = daysBefore(now, 120);
-  const rows = await onPlan(conn)
-    .whereExists(conn('scheduled_services as s').whereRaw('s.customer_id = c.id').where('s.status', 'completed').whereRaw('COALESCE(s.is_callback, false) = false AND COALESCE(s.followup_included, false) = false').whereBetween('s.scheduled_date', [since, daysBefore(now, 14)]))
+  const visits = () => conn('scheduled_services as s').whereRaw('s.customer_id = c.id').where('s.status', 'completed')
+    .whereRaw('COALESCE(s.is_callback, false) = false AND COALESCE(s.followup_included, false) = false').whereBetween('s.scheduled_date', [since, daysBefore(now, 14)]);
+  const paidYear = coveredTermsAsOf(conn).whereRaw('t.customer_id = c.id').whereExists(visits().whereRaw('s.scheduled_date BETWEEN t.term_start AND t.term_end')).select('t.id');
+  const rows = await onPlan(conn).whereExists(visits())
     .select(conn.raw(`${NAME} AS name`), conn.raw(`(EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.id AND i.status <> 'draft' AND i.status <> ALL(?) AND i.created_at >= ?)
-      OR EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = c.id AND p.status = 'paid' AND p.payment_date >= ?)
-      OR EXISTS (SELECT 1 FROM annual_prepay_terms a WHERE a.customer_id = c.id AND a.term_end >= ? AND a.status NOT IN ('cancelled', 'void'))) AS billed`, [DEAD_BILL, since, since, since]));
+      OR EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = c.id AND p.status = 'paid' AND p.payment_date >= ?) OR EXISTS (?)) AS billed`, [DEAD_BILL, since, since, paidYear]));
   const not = rows.filter((row) => !row.billed).map((row) => row.name);
   return { off: not.length > 0, line: `Plan customers billed, 4 months: ${rows.length - not.length} of the ${rows.length} we visited${not.length ? `; not billed: ${not.length}${some(not)}` : ''}.` };
 }
@@ -113,8 +167,8 @@ async function leadsIn(conn, now) {
     conn('leads').whereNull('deleted_at').where('first_contact_at', '>=', from).count('* as n'),
     whereNotSandboxCall(conn('call_log as cl'), 'cl.source').where('cl.direction', 'inbound').where('cl.created_at', '>=', from).where('cl.duration_seconds', '>=', 60).where('cl.answered_by', 'human')
       .whereRaw(`LENGTH(${TEN('cl.from_phone')}) = 10`)
-      .whereRaw(`NOT EXISTS (SELECT 1 FROM customers c WHERE ${TEN('c.phone')} = ${TEN('cl.from_phone')})`)
-      .whereRaw(`NOT EXISTS (SELECT 1 FROM leads l WHERE ${TEN('l.phone')} = ${TEN('cl.from_phone')})`)
+      .whereRaw(`NOT EXISTS (SELECT 1 FROM customers c WHERE c.deleted_at IS NULL AND ${TEN('c.phone')} = ${TEN('cl.from_phone')})`)
+      .whereRaw(`NOT EXISTS (SELECT 1 FROM leads l WHERE l.deleted_at IS NULL AND ${TEN('l.phone')} = ${TEN('cl.from_phone')})`)
       .distinct('cl.from_phone'),
   ]);
   const n = Number(leads.n);
@@ -124,21 +178,29 @@ async function leadsIn(conn, now) {
 // Leads staff marked as reached, against the texts, calls and emails themselves (speed-to-lead.js).
 async function leadsAnswered(conn, now) {
   const { answersBetween } = require('./speed-to-lead');
-  const people = await answersBetween(addETDays(now, -30), addETDays(now, -1), { conn });
-  const none = people.filter((p) => p.at == null && !p.live && !p.booked && !p.unclear);
+  const from = addETDays(now, -30);
+  const people = await answersBetween(from, addETDays(now, -1), { conn });
+  // The count may have been started again since.
+  const period = SPEED_TO_LEAD_FRESH_START > from ? `since ${etDateString(SPEED_TO_LEAD_FRESH_START)}` : '30 days';
+  const none = people.filter((p) => p.at == null && !p.booked && !p.unclear);
   const marked = none.filter((p) => p.leads.some((lead) => lead.status !== 'new')).length;
-  return { off: marked > 0, line: `Leads answered, 30 days: ${people.length - none.length} of ${people.length}. ${marked ? `${marked} of the other ${none.length} ${marked === 1 ? 'was' : 'were'} marked contacted or closed with no answer on record` : `The other ${none.length} are still marked new`}.` };
+  const other = [[people.filter((p) => p.booked).length, 'booked with no answer on record'], [people.filter((p) => p.unclear && !p.booked).length, 'not clear']].filter(([n]) => n).map(([n, words]) => `${n} ${words}`);
+  return { off: marked > 0, line: `Leads answered, ${period}: ${people.filter((p) => p.at != null).length} of ${people.length}${other.length ? ` (${other.join(', ')})` : ''}. ${marked ? `${marked} of the ${none.length} not answered ${marked === 1 ? 'was' : 'were'} marked contacted or closed` : none.length ? `The ${none.length} not answered ${none.length === 1 ? 'is' : 'are'} still marked new` : 'Nobody is without an answer'}.` };
 }
 
-// Leads marked won, against a finished visit and a payment.
+// Leads marked won, each against a finished visit and a payment since that person asked.
 async function wonNotPaid(conn, now) {
-  const rows = await rowsOf(conn, `SELECT ${NAME} AS name, EXISTS (SELECT 1 FROM scheduled_services s WHERE s.customer_id = c.id AND s.status = 'completed') AS visited,
-      EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = c.id AND p.status = 'paid') AS paid
-    FROM (SELECT DISTINCT customer_id FROM leads WHERE status = 'won' AND deleted_at IS NULL AND converted_at BETWEEN ? AND ?) l JOIN customers c ON c.id = l.customer_id`,
+  const rows = await rowsOf(conn, `SELECT l.customer_id, COALESCE(NULLIF(${NAME}, ''), NULLIF(TRIM(CONCAT(l.first_name, ' ', l.last_name)), ''), 'no name') AS name,
+      EXISTS (SELECT 1 FROM scheduled_services s WHERE s.customer_id = l.customer_id AND s.status = 'completed' AND s.scheduled_date >= ${ET_DAY('l.first_contact_at')}) AS visited,
+      EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = l.customer_id AND p.status = 'paid' AND p.payment_date >= ${ET_DAY('l.first_contact_at')}) AS paid
+    FROM leads l LEFT JOIN customers c ON c.id = l.customer_id WHERE l.status = 'won' AND l.deleted_at IS NULL AND l.converted_at BETWEEN ? AND ? ORDER BY l.converted_at`,
   [addETDays(now, -90), addETDays(now, -30)]);
-  const [unseen, unpaid] = [rows.filter((row) => !row.visited), rows.filter((row) => row.visited && !row.paid)];
-  const wrong = [unseen.length && `${unseen.length} never had a visit${some(unseen.map((row) => row.name))}`, unpaid.length && `${unpaid.length} had a visit and never paid${some(unpaid.map((row) => row.name))}`].filter(Boolean);
-  return { off: wrong.length > 0, line: `Won 1 to 3 months ago: ${rows.length}. ${wrong.length ? wrong.join('; ') : 'All had a visit and paid'}.` };
+  const kinds = [
+    ['not tied to a customer', rows.filter((row) => !row.customer_id)],
+    ['had no visit since', rows.filter((row) => row.customer_id && !row.visited)],
+    ['had a visit and no payment since', rows.filter((row) => row.visited && !row.paid)],
+  ].filter(([, found]) => found.length);
+  return { off: kinds.length > 0, line: `Leads won 1 to 3 months ago: ${rows.length}. ${kinds.length ? kinds.map(([words, found]) => `${found.length} ${words}${some(found.map((row) => row.name))}`).join('; ') : 'All had a visit and paid'}.` };
 }
 
 // Customers marked lost, against the schedule: on a plan, no visit in 4 months and none booked.
@@ -163,7 +225,6 @@ async function priceBilled(conn, now) {
       FROM invoices i JOIN scheduled_services s ON s.id = i.scheduled_service_id JOIN customers c ON c.id = i.customer_id
       WHERE i.status <> ALL(?) AND s.status = 'completed' AND s.scheduled_date >= ? AND s.estimated_price > 0`, [DEAD_BILL, daysBefore(now, 30)]),
   ]);
-  const cents = (value) => Math.round(Number(value || 0) * 100);
   const setupFee = (row) => (typeof row.line_items === 'string' ? JSON.parse(row.line_items) : row.line_items || [])
     .filter((item) => /setup fee/i.test(item.description || '')).reduce((sum, item) => sum + cents(item.amount), 0);
   const wrong = rows.filter((row) => {
@@ -181,13 +242,14 @@ async function priceBilled(conn, now) {
 // Nobody counted a shelf, so it is never called proven.
 async function stock(conn) {
   const rows = await rowsOf(conn, `SELECT p.name, p.inventory_on_hand AS on_hand, m.start + m.net AS should, m.units > 1 OR m.unit IS DISTINCT FROM p.inventory_unit AS new_unit
-    FROM products_catalog p JOIN (SELECT product_id, COALESCE((ARRAY_AGG(stock_before ORDER BY created_at, id))[1], 0) AS start,
+    FROM products_catalog p LEFT JOIN (SELECT product_id, COALESCE((ARRAY_AGG(stock_before ORDER BY created_at, id))[1], 0) AS start,
         SUM(COALESCE(stock_after, 0) - COALESCE(stock_before, 0)) AS net, COUNT(DISTINCT unit) AS units, MAX(unit) AS unit
-      FROM product_inventory_movements GROUP BY product_id) m ON m.product_id = p.id WHERE p.inventory_on_hand IS NOT NULL`);
-  const apart = rows.filter((row) => Math.abs(Number(row.on_hand) - Number(row.should)) >= 0.05);
-  const wrong = [...apart.filter((row) => !row.new_unit), ...rows.filter((row) => Number(row.on_hand) < 0 && !apart.includes(row))].map((row) => row.name);
-  const skipped = apart.filter((row) => row.new_unit).length;
-  const line = wrong.length ? `${wrong.length} of ${many(rows.length, 'product')} below zero or not equal to purchases less logged use${some(wrong)}` : `${rows.length - skipped} of ${many(rows.length, 'product')} equal purchases less logged use`;
+      FROM product_inventory_movements GROUP BY product_id) m ON m.product_id = p.id WHERE p.inventory_on_hand < 0 OR (p.inventory_on_hand IS NOT NULL AND m.product_id IS NOT NULL)`);
+  const below = rows.filter((row) => Number(row.on_hand) < 0);
+  const apart = rows.filter((row) => !below.includes(row) && Math.abs(Number(row.on_hand) - Number(row.should)) >= 0.05);
+  const [skipped, differ] = [apart.filter((row) => row.new_unit).length, apart.filter((row) => !row.new_unit)];
+  const wrong = [below.length && `${below.length} below zero${some(below.map((row) => row.name))}`, differ.length && `${differ.length} not equal to purchases less logged use${some(differ.map((row) => row.name))}`].filter(Boolean);
+  const line = wrong.length ? `of ${many(rows.length, 'product')}, ${wrong.join('; ')}` : `${rows.length - skipped} of ${many(rows.length, 'product')} equal purchases less logged use`;
   return { off: wrong.length > 0, line: `Stock: ${line}${skipped ? `; ${skipped} changed unit and cannot be compared` : ''}. Not proven by a shelf count.` };
 }
 
