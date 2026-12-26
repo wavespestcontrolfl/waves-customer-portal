@@ -66,7 +66,7 @@ const withoutTimes = (said, before = '') => (PRICE_TALK_RE.test(said) ? said
   : said.replace(CLOCK_RE, (time) => (/:\d|\d ?[ap]\.?m\b/i.test(time) || ARRIVAL_RE.test(said) || (asks(before) && TIME_QUESTION_RE.test(before)) ? '' : time)));
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much"). Any other "if" is a condition.
-const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
 
 // Every sentence of the call in order, with who said it.
 function sentencesOf(transcript) {
@@ -108,20 +108,25 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
 const isName = (text, asked) => /\bname\b/i.test(asked) && /^[A-Z][a-z'-]+(?: [A-Z][a-z'-]+){1,2}\.?$/.test(text);
 const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
 
+const NO_WORDS = new Set(['no', 'nope', ...AGREED_WORDS]);
+// The customer answering what staff just asked: an address, name or number, or "no" to "any questions?" ("anything else?" is taken out above).
+const answers = (text, asked) => (isVisitQuestion(asked) ? inSmallWords(ANSWER_WORDS, text) || isName(text, asked)
+  : /^(?:any questions)?\?$/i.test(asked) && madeOf(NO_WORDS, text, []));
+
 // Staff saying again that the total holds the fee.
 const saysItAgain = (text, amounts) => !asks(text) && madeOf(PLAIN_WORDS, text, amounts)
   && (saysTotalHoldsFee([{ text }], amounts) || (saysIncluded(text) && !amountsIn(text.replace(INCLUDES_FEE_RE, '')).length));
 
 // Does this sentence, said after the total was given, leave the fee in it? Everything said from there on is on a closed list, by
 // staff and customer alike: agreeing, the arrival time and goodbyes in everyday words, staff saying again that the total holds the
-// fee, staff asking for an address, name or number and the customer's answer, and the customer asking what time. Anything more
+// fee, staff asking for an address, name or number or whether there are questions and the customer's answer, and the customer asking what time. Anything more
 // may be about not paying the fee, however it is put.
 function leavesItIn({ text, staff }, before, amounts) {
   const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
   if (staff) return agrees || saysItAgain(text, amounts) || isVisitQuestion(text);
   if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
   const last = before[before.length - 1];
-  return agrees || (!talksPrice(text) && last?.staff && isVisitQuestion(last.text) && (inSmallWords(ANSWER_WORDS, text) || isName(text, last.text)));
+  return agrees || (!talksPrice(text) && last?.staff && answers(text, last.text));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
@@ -137,9 +142,9 @@ function feeInPrice(price, serviceKey, sentences) {
   const run = staff.flatMap((_, end) => [0, 1, 2].map((more) => staff.slice(Math.max(0, end - more), end + 1)))
     .find((some) => some.every(states) && saysTotalHoldsFee(some, amounts));
   if (!run) return false;
-  // From the first time staff named the fee: what they gave up before the quote, they may still have given up.
+  // From the first time anyone named the fee: what staff gave up before the quote, they may still have given up.
   const quoted = sentences.indexOf(run[0]);
-  const named = sentences.findIndex((one) => one.staff && namesFee(one.text));
+  const named = sentences.findIndex((one) => namesFee(one.text));
   // Said in halves ("plus $75" / "for same day"), no one sentence names it.
   const from = named < 0 ? quoted : Math.min(quoted, named);
   return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && one.staff && states(one)) || leavesItIn(one, rest.slice(0, i), amounts));
