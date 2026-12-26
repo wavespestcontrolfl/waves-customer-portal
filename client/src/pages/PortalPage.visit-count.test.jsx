@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Visit history counts VISITS — one completed service day — not
-// service_records rows: a quarterly pest visit that left a sibling record and
-// an unfinished row next to it is still the customer's 2nd visit, not 4th.
+// Visit history lists each record under its day and claims no visit count:
+// a quarterly visit can leave a sibling record next to it, so a number built
+// from rows would be wrong (counts removed, owner 2026-12-26).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -43,15 +43,11 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('Visit history counts visit days, not records', () => {
-  it('shows 2 visits this year and numbers the latest #2 of 2', async () => {
+describe('Visit history makes no visit count', () => {
+  it('lists the visits with no "#2 of 4" and no yearly total', async () => {
     render(<VisitsTab customer={customer} properties={[{ id: 'cust-1' }]} activePropertyId="cust-1" subTab="completed" onSubTabChange={() => {}} />);
-    // Wait for the loaded history: the tile renders (as 0) before it arrives.
-    expect(await screen.findByText('#1 of 2')).toBeInTheDocument();
-    const label = screen.getByText(`${year} visits`);
-    expect(label.previousSibling).toHaveTextContent(/^2$/);
-    expect(screen.getAllByText('#2 of 2')).toHaveLength(2);
-    expect(screen.getByText('#1 of 2')).toBeInTheDocument();
-    expect(screen.queryByText(/of [34]$/)).not.toBeInTheDocument();
+    expect((await screen.findAllByText('Quarterly Pest Control')).length).toBeGreaterThan(1);
+    expect(screen.queryByText(/#\d/)).not.toBeInTheDocument();
+    expect(screen.queryByText(`${year} visits`)).not.toBeInTheDocument();
   });
 });

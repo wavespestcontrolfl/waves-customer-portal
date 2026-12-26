@@ -68,7 +68,7 @@ afterEach(() => {
 
 describe('reminder settings rows', () => {
   it('keeps accessible switches for legacy appointment alerts after the overflow restructure', async () => {
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
     const switchNames = [
       'Appointment updates',
@@ -87,7 +87,7 @@ describe('reminder settings rows', () => {
   });
 
   it('keeps labelled channel selects on the alerts that offer delivery choice', async () => {
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
     await screen.findByRole('switch', { name: 'Appointment updates' });
 
     const channelNames = [
@@ -106,7 +106,7 @@ describe('reminder settings rows', () => {
   it('uses a single accessible Service reports select at compact widths', async () => {
     window.innerWidth = 360;
     api.getNotificationPrefs.mockResolvedValue({ appPreferencesAvailable: true });
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
     const channel = await screen.findByRole('combobox', { name: 'Delivery method for Service reports' });
     expect(screen.queryByRole('switch', { name: 'Service reports' })).not.toBeInTheDocument();

@@ -213,7 +213,7 @@ describe('schedule survives notification-preference failures', () => {
       id: customer.id, label: 'Home', preferences: {},
       serviceContacts: [{ firstName: 'Fixture', lastName: '', phone: '', email: '' }],
     }] });
-    render(<PortalReadProvider enabled><PortalRefreshArea><ScheduleTab customer={customer} properties={[]} /></PortalRefreshArea></PortalReadProvider>);
+    render(<PortalReadProvider enabled><PortalRefreshArea><ScheduleTab settingsView="contacts" customer={customer} properties={[]} /></PortalRefreshArea></PortalReadProvider>);
     const input = await screen.findByLabelText('First name');
     fireEvent.change(input, { target: { value: 'Unsaved edit' } });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
@@ -232,8 +232,22 @@ describe('schedule survives notification-preference failures', () => {
 
     expect(await screen.findByText('Pest Control')).toBeInTheDocument();
     expect(screen.queryByText(/could not load your schedule/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/notification preferences couldn.t be loaded/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Visit reminders.*could not be loaded.*Try again/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['reminders', 'Visit reminders', 'getNotificationPrefs'],
+    ['contacts', 'Who else gets updates', 'getPropertyNotificationPrefs'],
+  ])('the %s screen says its settings failed, tries again, and goes back', async (view, title, read) => {
+    api[read].mockRejectedValue(new Error('unavailable'));
+    const onSettingsView = vi.fn();
+    render(<ScheduleTab settingsView={view} onSettingsView={onSettingsView} customer={customer} properties={[]} onRequestVisit={() => {}} />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /could not be loaded.*Try again/ }));
+    await waitFor(() => expect(api[read]).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Visits' }));
+    expect(onSettingsView).toHaveBeenCalledWith('upcoming');
   });
 });
 

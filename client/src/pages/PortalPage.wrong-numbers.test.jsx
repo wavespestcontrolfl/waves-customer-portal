@@ -133,8 +133,7 @@ describe('expanded visit hydration and pagination', () => {
     // No reportUrl on this fixture → the local fallback summary, never an
     // iframe pointed at "/null".
     expect(document.querySelector('iframe')).toBeNull();
-    // Row header + fallback summary title.
-    expect(screen.getAllByText('Lawn Fertilization Round 2')).toHaveLength(2);
+    expect(screen.getAllByText('Lawn Fertilization Round 2')).toHaveLength(1);
   });
 
   it('offers Load More when the server reports more visits than one page', async () => {

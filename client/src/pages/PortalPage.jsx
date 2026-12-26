@@ -77,10 +77,12 @@ import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
+import { PortalHeading } from '../components/portal/PortalHeading';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
 import { scrollBehavior } from '../lib/scrollMotion';
+import { VisitSettingsRows, VisitSettingsScreen, VisitSettingsWaiting, visitSettingsState } from '../components/portal/VisitSettings';
 
 // Bank rows arrive under BOTH aliases — the server guards handle 'ach'
 // and 'us_bank_account' equally (Codex #2706 r6), and the portal UI must
@@ -646,7 +648,7 @@ function openCompletedVisitReport(s, { reportTitle, fileName, openPagePreview, o
   savePdf();
 }
 
-function CompletedVisitReportPanel({ s, reportPanelId, compact, subtle, detailCard, sectionTitle, muted, openPagePreview, openPdfPreview }) {
+function CompletedVisitReportPanel({ s, reportPanelId, compact, subtle, detailCard, openPagePreview, openPdfPreview }) {
   const reportTitle = `Visit Report — ${s.type}`;
   const fileName = `Service_Report_${s.date}.pdf`;
   const canDownload = s.isProjectCompletion ? Boolean(s.reportUrl) : s.reportAvailable !== false;
@@ -665,27 +667,23 @@ function CompletedVisitReportPanel({ s, reportPanelId, compact, subtle, detailCa
     <div id={reportPanelId} style={{ borderTop: '1px solid #E7E2D7', padding: compact ? 14 : 18, background: subtle }}>
       <div style={{ ...detailCard, padding: 0, overflow: 'hidden' }}>
         <div style={{ padding: 16 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="document" size={14} strokeWidth={2} />Service Report</div>
-          <div style={{ marginTop: 6, fontSize: 18, fontWeight: 700, color: B.glassNavy }}>{s.type}</div>
-          <div style={{ marginTop: 4, fontSize: 14, color: muted }}>
-            {parseDate(s.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-          </div>
-          {s.notes && <div style={{ marginTop: 10, fontSize: 15, color: B.glassNavy, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{s.notes}</div>}
+          <PortalHeading as="h3" style={{ fontSize: 18 }}>Service report</PortalHeading>
+          {s.notes && <div style={{ marginTop: 6, fontSize: 16, color: B.glassNavy, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{s.notes}</div>}
         </div>
         {btnCount > 0 && (
           <div style={{ padding: 14, borderTop: '1px solid #E7E2D7', display: 'grid', gridTemplateColumns: `repeat(${btnCount}, minmax(0, 1fr))`, gap: 10 }}>
             {canShare && (
-              <button type="button" data-glass-accent="" onClick={() => shareLink(s.reportUrl, reportTitle)} style={actionStyle}>
+              <button type="button" onClick={() => shareLink(s.reportUrl, reportTitle)} style={actionStyle}>
                 <Icon name="share" size={16} strokeWidth={2} /> Share
               </button>
             )}
             {canDownload && (
-              <button type="button" data-glass-accent="" onClick={viewReport} style={actionStyle}>
+              <button type="button" onClick={viewReport} style={actionStyle}>
                 <Icon name="document" size={16} strokeWidth={2} /> {opensReport ? 'View report' : 'Download'}
               </button>
             )}
             {showPdfButton && (
-              <button type="button" data-glass-accent="" onClick={savePdf} style={actionStyle}>
+              <button type="button" onClick={savePdf} style={actionStyle}>
                 <Icon name="download" size={16} strokeWidth={2} /> Download
               </button>
             )}
@@ -4017,7 +4015,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
 
   // The stable key keeps an open iframe alive when the list enters saved mode.
   const previewOverlay = historyRead.data && preview && <DocumentPreviewOverlay key="report-preview"
@@ -4037,7 +4034,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
     return (
       <PortalStatePanel
         icon="calendar"
-        eyebrow="Completed Visits"
         title="Loading service history"
         message="Pulling visit notes, product details, photos, and reports."
       />
@@ -4049,7 +4045,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
       <PortalStatePanel
         icon="warning"
         tone="danger"
-        eyebrow="Completed Visits"
         title="Could not load service history"
         message={loadError}
         actionLabel="Try Again"
@@ -4105,24 +4100,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
     return true;
   });
 
-  // --- Aggregate stats ---
-  const currentYear = new Date().getFullYear();
-  const thisYearServices = services.filter(s => parseDate(s.date).getFullYear() === currentYear);
-  const totalProducts = thisYearServices.reduce((sum, s) => sum + (s.products?.length || 0), 0);
-  const uniqueTechs = new Set(thisYearServices.map(s => s.technician).filter(Boolean)).size;
-  // A visit is a day with a completed service, not a record: one stop can
-  // carry several appointments, sibling records, or a record that never
-  // completed (scheduled / in_progress / incomplete / cancelled).
-  // Keyed off parseDate, the same ET day the year buckets and sort use.
-  const visitDay = (s) => {
-    const dt = parseDate(s.date);
-    return Number.isNaN(dt.getTime()) ? '' : `${dt.getFullYear()}-${dt.getMonth() + 1}-${dt.getDate()}`;
-  };
-  const isCompletedVisit = (s) => s.status === 'completed' && visitDay(s);
-  const thisYearVisits = new Set(thisYearServices.filter(isCompletedVisit).map(visitDay)).size;
-  // No average-visit-time tile: the portal does not tally visit duration, and a tile
-  // that always read "N/A" looked broken.
-
   // --- Monthly grouping ---
   const grouped = {};
   filtered.forEach(s => {
@@ -4133,23 +4110,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   });
   const sortedMonths = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
 
-  // --- Visit numbering --- per service line and year, one number per
-  // completed visit day (same-day records share it); a record that did not
-  // complete gets no number.
-  const visitDays = {};
-  const sortedAll = [...services].sort((a, b) => parseDate(a.date) - parseDate(b.date));
-  sortedAll.forEach((s) => {
-    s._visitNum = null;
-    s._visitTotal = null;
-    if (!isCompletedVisit(s)) return;
-    const k = `${classifyType(s.type)}-${parseDate(s.date).getFullYear()}`;
-    const days = visitDays[k] || (visitDays[k] = []);
-    if (days[days.length - 1] !== visitDay(s)) days.push(visitDay(s));
-    s._visitKey = k;
-    s._visitNum = days.length;
-  });
-  sortedAll.forEach((s) => { if (s._visitNum) s._visitTotal = visitDays[s._visitKey].length; });
-
   // --- Available years ---
   const years = [...new Set(services.map(s => parseDate(s.date).getFullYear()))].sort((a, b) => b - a);
 
@@ -4157,7 +4117,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   // bordered strips.
   const detailCard = { padding: 14, borderRadius: 8, background: '#fff', border: '1px solid #E7E2D7', boxShadow: '0 4px 14px rgba(4, 57, 94, 0.08)' };
 
-  const filterLabel = { fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, marginBottom: 6 };
+  const filterLabel = { fontSize: 14, fontWeight: 700, color: muted, marginBottom: 6 };
   const filterControl = {
     width: '100%', minHeight: 44, padding: '10px 12px', borderRadius: 8,
     border: '1px solid #D8D0C0', background: '#fff', color: B.glassNavy,
@@ -4168,35 +4128,8 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section data-glass="card" style={{ ...card, padding: compact ? 20 : 24 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="checkCircle" size={14} strokeWidth={2} />Completed Visits</div>
-        <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
-          Visit history
-        </div>
-        <div style={{ marginTop: 4, fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-          Service reports and photos from completed visits.
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(3, 1fr)', gap: 10, marginTop: 18 }}>
-          {[
-            { val: thisYearVisits, label: `${currentYear} visits` },
-            { val: totalProducts, label: 'Products applied' },
-            { val: uniqueTechs, label: 'Technicians' },
-          ].map((stat, i) => (
-            <div key={stat.label} style={{ padding: 12, borderRadius: 8, background: subtle, border: '1px solid #E7E2D7', minHeight: compact ? 0 : 70, ...(compact && i === 2 ? { gridColumn: '1 / -1' } : {}) }}>
-              <div style={{ fontSize: 18, fontWeight: 700, color: B.glassNavy, lineHeight: 1.1 }}>{stat.val}</div>
-              <div style={{ marginTop: 5, fontSize: 14, color: muted, fontWeight: 700 }}>{stat.label}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Filters — two labelled selects + search on one grid. The old
-          two rows of loose chips (five types, then years, then the search
-          box) read as clutter on a phone (owner 08-28). */}
       <section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="search" size={14} strokeWidth={2} />Filter Visits</div>
-        <div style={{ marginTop: 4, fontSize: 16, color: muted, lineHeight: 1.45 }}>Narrow by service type, year, or a note.</div>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr 1fr 2fr', gap: 10, marginTop: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr 1fr 2fr', gap: 10 }}>
           <label style={{ display: 'block', minWidth: 0 }}>
             <div style={filterLabel}>Type</div>
             <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="waves-focus-ring" style={filterControl}>
@@ -4230,7 +4163,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
       {filtered.length === 0 && (
         <PortalStatePanel
           icon={services.length === 0 ? 'calendar' : 'search'}
-          eyebrow="Completed Visits"
           title={services.length === 0 ? 'No completed visits yet' : 'No visits match those filters'}
           message={services.length === 0
             ? (historyProperty && historyProperty !== 'all' ? 'No completed visits are linked to this property. Choose “All properties on this profile” to see older visits.' : 'Your completed service reports will appear here after your first appointment.')
@@ -4249,7 +4181,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
         return (
           <div key={monthKey} style={{ marginBottom: 6 }}>
             {/* Month header */}
-            <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, padding: '6px 0 10px' }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: muted, padding: '6px 0 10px' }}>
               {monthLabel}
             </div>
 
@@ -4261,7 +4193,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
                   <div key={s.id} style={{
                     ...card,
                     overflow: 'hidden',
-                    border: `1px solid ${expanded === s.id ? B.yellow : '#E7E2D7'}`,
+                    border: '1px solid #E7E2D7',
                     // Slight lift on service / invoice / document cards (owner 08-28).
                     boxShadow: '0 4px 14px rgba(4, 57, 94, 0.08)',
                   }}>
@@ -4280,14 +4212,13 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
                           <div style={{ fontSize: 18, fontWeight: 700, color: B.glassNavy, lineHeight: 1 }}>
                             {parseDate(s.date).getDate()}
                           </div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', marginTop: 2 }}>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginTop: 2 }}>
                             {parseDate(s.date).toLocaleDateString('en-US', { month: 'short' })}
                           </div>
                         </div>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 15, fontWeight: 700, color: B.glassNavy, lineHeight: 1.25 }}>
                             {s.type}
-                            {s._visitNum && <span style={{ fontSize: 14, fontWeight: 700, color: PORTAL_SHELL.muted, marginLeft: 8, whiteSpace: 'nowrap' }}>#{s._visitNum}{s._visitTotal ? ` of ${s._visitTotal}` : ''}</span>}
                           </div>
                           <div style={{ fontSize: 14, color: muted, marginTop: 3 }}>
                             {parseDate(s.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
@@ -4317,8 +4248,6 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
                         compact={compact}
                         subtle={subtle}
                         detailCard={detailCard}
-                        sectionTitle={sectionTitle}
-                        muted={muted}
                         openPagePreview={openPagePreview}
                         openPdfPreview={openPdfPreview}
                       />
@@ -4333,7 +4262,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
 
       {hasMoreServices && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '4px 0 8px' }}>
-          <button data-glass-accent=""
+          <button
             type="button"
             onClick={loadMoreServices}
             disabled={loadingMore}
@@ -4364,7 +4293,7 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
               style={{ maxWidth: '95vw', maxHeight: '85vh', objectFit: 'contain', borderRadius: 10, background: '#000' }} />
             {(lightbox.caption || lightbox.type) && (
               <div style={{ color: B.white, fontSize: 14, textAlign: 'center', maxWidth: 600 }}>
-                {lightbox.type && <span style={{ textTransform: 'uppercase', fontWeight: 700, marginRight: 8, opacity: 0.8 }}>{lightbox.type}</span>}
+                {lightbox.type && <span style={{ textTransform: 'capitalize', fontWeight: 700, marginRight: 8, opacity: 0.8 }}>{lightbox.type}</span>}
                 {lightbox.caption}
               </div>
             )}
@@ -4459,7 +4388,6 @@ const CHANNEL_OPTIONS = [
 const PROPERTY_OWNED_PREF_KEYS = ['appointmentConfirmation', 'serviceReminder72h', 'serviceReminder24h', 'techEnRoute', 'techArrived'];
 const APP_CHANNEL_KEYS = ['appointmentConfirmationChannel', 'serviceReminder72hChannel', 'serviceReminder24hChannel', 'enRouteChannel', 'techArrivedChannel', 'serviceCompleteChannel', 'paymentConfirmationChannel', 'invoiceChannel', 'paymentIssueChannel', 'requestChannel'];
 const APP_OPTION = { value: 'push', label: 'App' };
-const REMINDER_CHANNEL_LABELS = { sms: 'text', email: 'email', both: 'text + email', push: 'app' };
 
 // Gold on/off switch — the ONE toggle idiom for customer notification rows
 // (owner 2026-08-28: keep the gold on/off look; 2026-09-06: switches, never
@@ -4564,7 +4492,7 @@ function EmailResubscribeNotice({ resubscribe }) {
       {waiting && <div style={{ marginTop: 6 }}>{EMAIL_RESUBSCRIBE_COPY.wait(formatETTime(nextAt))}</div>}
       {failed && <div role="alert" style={{ marginTop: 6 }}>{EMAIL_RESUBSCRIBE_COPY.failed}</div>}
       {!sent && (
-        <button data-glass-accent="" type="button" disabled={busy || waiting} onClick={ask} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>
+        <button type="button" disabled={busy || waiting} onClick={ask} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>
           {EMAIL_RESUBSCRIBE_COPY.button}
         </button>
       )}
@@ -4617,16 +4545,16 @@ function AppNotificationSettings({ prefs, app, saving, onSave }) {
         )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {prefs.pushEnabled === false && (
-            <button type="button" data-glass-accent="" disabled={saving} onClick={() => onSave({ pushEnabled: true })} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
+            <button type="button" disabled={saving} onClick={() => onSave({ pushEnabled: true })} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
               Turn on app notifications
             </button>
           )}
           {isNativeApp() && app.deviceState !== 'granted' && (
-            <button type="button" data-glass-accent="" disabled={app.busy} onClick={app.enable} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
+            <button type="button" disabled={app.busy} onClick={app.enable} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
               {app.busy ? 'Connecting…' : 'Connect this device'}
             </button>
           )}
-          <button type="button" data-glass-accent="" disabled={saving || !app.ready} onClick={() => onSave(Object.fromEntries(VISIT_APP_CHANNEL_KEYS.map((key) => [key, 'push'])))} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44, opacity: app.ready ? 1 : 0.5 }}>
+          <button type="button" disabled={saving || !app.ready} onClick={() => onSave(Object.fromEntries(VISIT_APP_CHANNEL_KEYS.map((key) => [key, 'push'])))} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44, opacity: app.ready ? 1 : 0.5 }}>
             Use app for visit updates
           </button>
         </div>
@@ -4645,7 +4573,7 @@ function AppNotificationSettings({ prefs, app, saving, onSave }) {
             Request confirmations continue by email. Manage invoices and payment notifications in Billing. Messages with attachments, review requests, conversations, security codes and marketing keep their current delivery methods.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" data-glass-accent="" onClick={app.refresh} disabled={app.busy} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>Check connection</button>
+            <button type="button" onClick={app.refresh} disabled={app.busy} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>Check connection</button>
             {prefs.pushEnabled !== false && (
               <button type="button" data-glass="chip" disabled={saving} onClick={() => onSave({ pushEnabled: false })} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
                 Turn off app notifications on all devices
@@ -5085,7 +5013,7 @@ function NextVisitAtEachProperty({ properties, activePropertyId, nextById, accou
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <span data-gt="eyebrow" style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '0.11em' }}>Next visit at each property</span>
+        <span style={{ fontSize: 14, fontWeight: 700, color: muted}}>Next visit at each property</span>
         {accountNextFailed && (
           <span role="alert" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontSize: 14, color: muted }}>
             Next visits couldn&rsquo;t be loaded.
@@ -5144,7 +5072,7 @@ function ContactDeviceEnrollment({ app, muted }) {
         {denied ? 'App notifications are turned off for Waves in your phone’s settings.' : 'Allow app notifications on this phone to get these updates as alerts.'}
       </span>
       {!denied && (
-        <button type="button" data-glass-accent="" disabled={app.busy} onClick={app.enable} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
+        <button type="button" disabled={app.busy} onClick={app.enable} style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44 }}>
           {app.busy ? 'Connecting…' : 'Connect this device'}
         </button>
       )}
@@ -5152,7 +5080,7 @@ function ContactDeviceEnrollment({ app, muted }) {
   );
 }
 
-export function ContactNotificationCard({ customer, card, sectionTitle, muted, subtle }) {
+export function ContactNotificationCard({ customer, card, muted, subtle }) {
   const { data, failed, busy, consentChecked, attested, load, save, attest } = useContactNotificationPrefs();
   // The contact's own device enrollment (codex #6364 r1 P2): a contact
   // session mounts neither the bell nor the holder's app-notification rows,
@@ -5163,10 +5091,10 @@ export function ContactNotificationCard({ customer, card, sectionTitle, muted, s
   if (failed && !data) {
     return (
       <section data-glass="card" style={{ ...card, padding: 20 }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Your notifications</div>
+        <PortalHeading>Your notifications</PortalHeading>
         <div role="alert" style={{ marginTop: 10, fontSize: 14, color: B.glassNavy, background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 12px' }}>
           Your notification choices couldn&apos;t be loaded.
-          <button data-glass-accent="" type="button" onClick={load} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>Try again</button>
+          <button type="button" onClick={load} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>Try again</button>
         </div>
       </section>
     );
@@ -5183,8 +5111,7 @@ export function ContactNotificationCard({ customer, card, sectionTitle, muted, s
   return (
     <section data-glass="card" style={{ ...card, overflow: 'hidden' }} data-testid="contact-notification-card">
       <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
-        <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Your notifications</div>
-        <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Updates for this property</div>
+        <PortalHeading>Your notifications</PortalHeading>
         <p style={{ margin: '4px 0 0', fontSize: 16, lineHeight: 1.5, color: muted }}>
           Choose which updates reach you{phone ? ` at ${phone}` : ''}. The account holder decides what this property sends; you can turn yours off or pick how they reach you.
         </p>
@@ -5359,7 +5286,7 @@ function ReminderContactsSection({ property, enabled, savedContactsKey, editorLo
   );
 }
 
-function ScheduleTab({ customer, properties = [], activePropertyId: activePropertyIdProp, selectedProperty = null, onRequestVisit, onSelectProperty, onSavedScopeUnavailable, switchingPropertyId }) {
+function ScheduleTab({ customer, properties = [], activePropertyId: activePropertyIdProp, selectedProperty = null, onRequestVisit, onSelectProperty, onSavedScopeUnavailable, switchingPropertyId, settingsView = null, onSettingsView }) {
   // The entry this session is scoped to (saved-property key, else the profile
   // id). Falls back to the profile for callers that do not pass one.
   const activePropertyId = activePropertyIdProp || customer?.id;
@@ -5721,7 +5648,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const primaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: B.glassNavy,
@@ -5755,7 +5681,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     return (
       <PortalStatePanel
         icon="calendar"
-        eyebrow="Upcoming Visits"
         title="Loading schedule"
         message="Checking upcoming appointments, reminders, and confirmation status."
       />
@@ -5767,7 +5692,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
       <PortalStatePanel
         icon="warning"
         tone="danger"
-        eyebrow="Upcoming Visits"
         title="Could not load your schedule"
         message={loadError}
         actionLabel="Try Again"
@@ -5789,9 +5713,8 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     const isSoon = isTomorrow;
     const isFuture = dayDiff != null && dayDiff > 1;
     const daysUntil = dayDiff == null ? 0 : Math.max(0, dayDiff);
-    const visitNum = s.visitNumber || (idx + 1);
-    const description = getScheduleVisitDescription(s.serviceType, visitNum);
-    return { ...s, svcDate, diffHrs, isToday, isTomorrow, isSoon, isFuture, daysUntil, visitNum, description };
+    const description = getScheduleVisitDescription(s.serviceType, s.visitNumber || (idx + 1));
+    return { ...s, svcDate, diffHrs, isToday, isTomorrow, isSoon, isFuture, daysUntil, description };
   });
 
   // Split completed visits from upcoming
@@ -5822,7 +5745,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           <CustomerPickDeadlineNote pickBy={s.customerPickBy} canPickNow={canPickNow} />
           {canPickNow && (
             <div style={{ marginTop: 8 }}>
-              <PortalSpaLink href={s.rescheduleUrl} data-glass-accent="" style={{
+              <PortalSpaLink href={s.rescheduleUrl} style={{
                 ...secondaryButton, padding: '9px 14px', textDecoration: 'none', fontSize: 14, display: 'inline-flex', alignItems: 'center',
               }}>Pick a time</PortalSpaLink>
             </div>
@@ -5903,8 +5826,8 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
               <Icon name={isGreen ? 'truck' : isOrange ? 'clock' : 'calendar'} size={18} strokeWidth={1.9} />
             </span>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0, color: toneColor }}>
-                {isGreen ? 'Service Today' : isOrange ? 'Service Tomorrow' : 'Next Up'}
+              <div style={{ fontSize: 14, fontWeight: 700, color: toneColor }}>
+                {isGreen ? 'Service today' : isOrange ? 'Service tomorrow' : 'Next visit'}
               </div>
               <div style={{ marginTop: 3, fontSize: 18, fontWeight: 700, color: B.glassNavy }}>
                 {s.customerPickBy ? PICK_DAY_LABEL : s.svcDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
@@ -5914,7 +5837,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           {!isGreen && !s.customerPickBy && (
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 24, fontWeight: 700, fontFamily: FONTS.ui, color: B.glassNavy }}>{s.daysUntil}</div>
-              <div style={{ fontSize: 14, color: muted, textTransform: 'uppercase', letterSpacing: 0, fontWeight: 700 }}>{s.daysUntil === 1 ? 'day' : 'days'}</div>
+              <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{s.daysUntil === 1 ? 'day' : 'days'}</div>
             </div>
           )}
         </div>
@@ -5925,56 +5848,9 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             {s.windowStart ? `${formatTime(s.windowStart)} - ${formatTime(arrivalWindowEnd(s.windowStart))}` : (s.customerPickBy ? 'Pick a time' : (s.day_only && s.arrival_note ? s.arrival_note : 'Time TBD'))}
           </div>
 
-          {/* Service description */}
-          <div style={{
-            fontSize: 14, color: B.glassNavy, marginTop: 10,
-            padding: '10px 12px', borderRadius: 8,
-            background: subtle, border: '1px solid #E7E2D7',
-          }}>
-            Visit #{s.visitNum} — {s.description}
-          </div>
-          <VisitPrepGuidance visit={s} subtle={subtle} />
+          <div style={{ fontSize: 16, color: B.grayDark, marginTop: 8, lineHeight: 1.45 }}>{s.description}</div>
+          <VisitPrepGuidance visit={s} />
           {renderTimeTBD(s)}
-
-          {/* Communication Timeline — the holder's promises, built from the
-              holder's prefs. A read-only session has none loaded (a contact's
-              own choices live on their notification card, and a withheld
-              report never comes), so it promises nothing (codex #6363 r6). */}
-          {!readOnlyVisits && (
-          <div style={{
-            marginTop: 14, padding: 12, borderRadius: 10,
-            background: subtle, border: '1px solid #E7E2D7',
-          }}>
-            <div data-glass="chip" style={{ ...sectionTitle, marginBottom: 8 }}>
-              <Icon name="bell" size={14} strokeWidth={2} />
-              You'll hear from us
-            </div>
-            {[
-              { enabled: prefs?.serviceReminder72h !== false, icon: 'clock', label: `72-hour ${REMINDER_CHANNEL_LABELS[prefs?.serviceReminder72hChannel] || 'text'} reminder`, time: '3 days before your visit', done: s.diffHrs <= 72 },
-              { enabled: prefs?.serviceReminder24h !== false, icon: 'bell', label: `24-hour ${REMINDER_CHANNEL_LABELS[prefs?.serviceReminder24hChannel] || 'text'} reminder`, time: 'Day before your visit', done: s.diffHrs <= 24 },
-              { icon: 'truck', label: 'Tech en route', time: '~1 hour before arrival - live GPS', done: false, active: s.isToday },
-              { icon: 'document', label: 'Service complete report', time: 'Products used + tech notes delivered using your saved contact preferences', done: false },
-            ].filter((step) => step.enabled !== false).map((step, i, steps) => (
-              // One icon per step, the shared square tile, 16/14 text — the
-              // same row idiom as the notification lists (owner 2026-09-06).
-              <div key={step.label} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: i < steps.length - 1 ? 10 : 0 }}>
-                <GlassTile
-                  name={step.icon}
-                  size={32}
-                  color={step.done ? B.green : step.active ? B.orange : B.glassNavy}
-                  background={step.active ? '#FFF7ED' : GLASS_SUBTLE}
-                  border={step.active ? '#FED7AA' : '#E7E2D7'}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: step.done ? B.green : step.active ? B.orange : B.glassNavy }}>
-                    {step.label}
-                  </div>
-                  <div style={{ fontSize: 14, color: muted, marginTop: 1 }}>{step.time}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          )}
 
           {/* Confirm + Reschedule — C4: both are appointment mutations, so a
               cancelled (read-only) session renders neither control; the
@@ -5983,7 +5859,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
             {renderConfirmBtn(s, false)}
             {!readOnlyVisits && (
-              <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
+              <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} style={{
                 ...secondaryButton, padding: '10px 14px', flex: 1, textDecoration: 'none',
                 fontSize: 14, position: 'relative',
               }}>Reschedule</PortalSpaLink>
@@ -5993,6 +5869,24 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
       </div>
     );
   };
+
+  const settings = visitSettingsState({ view: settingsView, hidden: hideHolderPrefs, prefs, prefsError, propertyPrefs, propertyPrefsError });
+  const visitSettings = (
+    <VisitSettingsRows
+      state={settings}
+      cardStyle={card}
+      onOpen={onSettingsView}
+      onRetry={loadSchedulePreferences}
+      eachProperty={perPropertyTexts}
+      maxContacts={MAX_PROPERTY_CONTACTS}
+      notices={(
+        <>
+          <EmailBounceBanner emailBounce={prefs?.emailBounce} canEditEmail={customer} />
+          <EmailResubscribeNotice resubscribe={prefs?.emailResubscribe} />
+        </>
+      )}
+    />
+  );
 
   // Compact card for future (3+ days) services
   const renderCompactCard = (s) => (
@@ -6014,7 +5908,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             <div style={{ fontSize: 18, fontWeight: 700, color: B.glassNavy, fontFamily: FONTS.ui, lineHeight: 1 }}>
               {s.svcDate.getDate()}
             </div>
-            <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', marginTop: 2 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginTop: 2 }}>
               {s.svcDate.toLocaleDateString('en-US', { month: 'short' })}
             </div>
           </>
@@ -6026,8 +5920,8 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
         <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>
           {s.windowStart ? `${formatTime(s.windowStart)} - ${formatTime(arrivalWindowEnd(s.windowStart))}` : (s.customerPickBy ? 'Pick a time' : (s.day_only && s.arrival_note ? s.arrival_note : 'Time TBD'))}
         </div>
-        <div style={{ fontSize: 14, color: B.grayDark, marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          Visit #{s.visitNum} — {s.description}
+        <div style={{ fontSize: 14, color: B.grayDark, marginTop: 4, lineHeight: 1.45 }}>
+          {s.description}
         </div>
         {renderTimeTBD(s)}
         {/* Actions only — the "In N days" countdown is gone (owner 2026-09-06:
@@ -6036,7 +5930,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           {renderConfirmBtn(s, true)}
           {/* C4: no Reschedule mutation control for a cancelled or contact session. */}
           {!readOnlyVisits && (
-            <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} data-glass-accent="" style={{
+            <PortalSpaLink href={s.rescheduleUrl || `sms:+19412975749?body=Hi Waves, I'd like to reschedule my ${s.serviceType} on ${s.svcDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}. What's available?`} style={{
               ...secondaryButton, padding: '9px 14px', textDecoration: 'none',
               fontSize: 14, position: 'relative',
             }}>Reschedule</PortalSpaLink>
@@ -6050,6 +5944,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <style>{scheduleGlassCss}</style>
 
+      {!settings.view && <>
       {(multiProperty || scopeStale) && (
         <section data-glass="card" style={{ ...card, padding: compact ? 16 : 20 }}>
           {scopeStale && (
@@ -6060,7 +5955,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           {multiProperty && (
             <div style={{ display: 'grid', gap: 14 }}>
               <div style={{ display: 'grid', gap: 6 }}>
-                <span data-gt="eyebrow" style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '0.11em' }}>You're viewing</span>
+                <span style={{ fontSize: 14, fontWeight: 700, color: muted}}>You're viewing</span>
                 <PropertyScopeSelect
                   id="visits-property-scope"
                   properties={properties}
@@ -6103,7 +5998,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
         // must not instruct an impossible action (codex GH r14 P2).
         <PortalStatePanel
           icon="leaf"
-          eyebrow="Upcoming Visits"
           title={readOnlyVisits ? 'No visits scheduled' : 'No upcoming services scheduled'}
           message={cancelledAccount
             ? 'Your plan is cancelled, so no visits are scheduled. Your past service records remain available.'
@@ -6146,7 +6040,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                 re-service and we'll send a tech back out, no charge.
               </div>
             </div>
-            <PortalSpaLink href={reservice.url} data-glass-accent="" style={{ ...secondaryButton, padding: '10px 14px', textDecoration: 'none', fontSize: 14, flexShrink: 0, textAlign: 'center' }}>
+            <PortalSpaLink href={reservice.url} style={{ ...secondaryButton, padding: '10px 14px', textDecoration: 'none', fontSize: 14, flexShrink: 0, textAlign: 'center' }}>
               Book a free re-service
             </PortalSpaLink>
           </div>
@@ -6156,7 +6050,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
       {/* Recent Completed Visits */}
       {recentCompleted.length > 0 && (
         <section data-glass="card" style={{ ...card, padding: 20, marginTop: 4 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="clock" size={14} strokeWidth={2} />Recent Visits</div>
+          <PortalHeading>Recent visits</PortalHeading>
           {recentCompleted.map(s => {
             const sDate = parseDate(s.date);
             return (
@@ -6184,32 +6078,22 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
         </section>
       )}
 
-      {/* Notification Preferences — when the prefs request failed, say so
-          with a retry instead of silently omitting the section (the schedule
-          above stays fully usable). */}
-      {contactSession && <ContactNotificationCard customer={customer} card={card} sectionTitle={sectionTitle} muted={muted} subtle={subtle} />}
+      {contactSession && <ContactNotificationCard customer={customer} card={card} muted={muted} subtle={subtle} />}
 
-      {prefsError && !prefs && !hideHolderPrefs && (
-        <section data-glass="card" style={{ ...card, padding: 20 }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Reminder Settings</div>
-          <div role="alert" style={{ marginTop: 10, fontSize: 14, color: B.glassNavy, background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 12px' }}>
-            Your schedule is up to date, but notification preferences couldn&apos;t be loaded.
-            <button data-glass-accent="" type="button" onClick={loadSchedulePreferences} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>Try again</button>
-          </div>
-        </section>
-      )}
-      {prefs && !hideHolderPrefs && (
+      {visitSettings}
+      </>}
+
+      <VisitSettingsWaiting state={settings} cardStyle={card} onBack={() => onSettingsView('upcoming')} onRetry={loadSchedulePreferences} />
+
+      {settings.showing === 'reminders' && (
+        <VisitSettingsScreen view="reminders" onBack={() => onSettingsView('upcoming')}>
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
-          <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
-            <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Reminder Settings</div>
-            <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Service notifications</div>
-            <p id="appointment-delivery-note" style={{ margin: '4px 0 0', fontSize: 16, lineHeight: 1.5, color: muted }}>
-              {perPropertyTexts
-                ? 'Delivery methods apply across your account. Turn appointment alerts on or off under Property notifications below.'
-                : 'Choose how you receive each update.'}
-            </p>
-            <EmailBounceBanner emailBounce={prefs.emailBounce} canEditEmail={customer} />
-            <EmailResubscribeNotice resubscribe={prefs.emailResubscribe} />
+          <div style={{ padding: '0 18px' }}>
+            {perPropertyTexts && (
+              <p id="appointment-delivery-note" style={{ margin: '16px 0 0', fontSize: 16, lineHeight: 1.5, color: muted }}>
+                Delivery methods apply across your account. Turn alerts on or off for each property under Who else gets updates.
+              </p>
+            )}
             <AppNotificationSettings prefs={prefs} app={app} saving={Object.values(prefsLocked).some(Boolean)} onSave={saveAppPreferences} />
           </div>
           <div style={{ padding: '4px 18px 12px' }}>
@@ -6331,7 +6215,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, flexShrink: 0 }}>
                       <GoldSwitch on={isOn} onChange={() => handleToggle(p.key)} label={p.label} locked={p.locked} />
                       {p.locked && (
-                        <span style={{ fontSize: 14, color: muted, textTransform: 'uppercase', letterSpacing: 0 }}>Locked</span>
+                        <span style={{ fontSize: 14, color: muted}}>Locked</span>
                       )}
                     </div>
                   )}
@@ -6355,24 +6239,16 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             )}
           </div>
         </section>
+        </VisitSettingsScreen>
       )}
 
-      {propertyPrefsError && (
-        <section role="alert" data-glass="card" style={{ ...card, padding: 20 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Property contacts couldn&rsquo;t be loaded</div>
-          <div style={{ fontSize: 14, color: muted, marginTop: 4 }}>Your schedule is still available. Try again to manage notification recipients for each property.</div>
-          <button data-glass-accent="" type="button" onClick={loadSchedulePreferences} style={{ ...secondaryButton, marginTop: 10 }}>Try again</button>
-        </section>
-      )}
-
-      {propertyPrefs.length > 0 && !hideHolderPrefs && (
+      {settings.showing === 'contacts' && (
+        <VisitSettingsScreen view="contacts" onBack={() => onSettingsView('upcoming')}>
         <section data-glass="card" style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '16px 18px', borderBottom: '1px solid #E7E2D7' }}>
             {(propertyPrefs.length > 1 || perPropertyTexts) ? (
               <>
-                <div data-glass="chip" style={sectionTitle}><Icon name="bell" size={14} strokeWidth={2} />Property Notifications</div>
-                <div style={{ marginTop: 6, fontSize: 22, fontWeight: 700, color: B.glassNavy }}>Appointment notifications</div>
-                <div style={{ fontSize: 14, color: muted, marginTop: 4 }}>Delivered by app, text, or email, as you chose under Service notifications.</div>
+                <PortalHeading>Appointment alerts</PortalHeading>
                 <div style={{ marginTop: 12 }}>
                   {/* Under the saved-property scope the server lists one entry
                       per SAVED property (id = the entry key, so this picker
@@ -6413,15 +6289,13 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
               </>
             ) : (
               <>
-                <div data-glass="chip" style={sectionTitle}><Icon name="smartphone" size={14} strokeWidth={2} />Contacts</div>
-                <div style={{ marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>On-location contacts</div>
-                <div style={{ fontSize: 14, color: muted, marginTop: 4 }}>
+                <div style={{ fontSize: 16, color: muted, lineHeight: 1.5 }}>
                   {savedScope && properties.length > 1
                     // One profile, several saved houses: contacts and texts are
                     // stored per PROFILE, so a tenant added here hears about
                     // every house — say so (codex #4207 r1c).
-                    ? `Add up to ${MAX_PROPERTY_CONTACTS} people — a spouse, tenant, or property manager — to get appointment texts. They apply to every property on this profile.`
-                    : `Add up to ${MAX_PROPERTY_CONTACTS} people — a spouse, tenant, or property manager — to get appointment texts for this property.`}
+                    ? `Add up to ${MAX_PROPERTY_CONTACTS} people, such as a spouse, tenant or property manager, to get appointment texts. They apply to every property on this profile.`
+                    : `Add up to ${MAX_PROPERTY_CONTACTS} people, such as a spouse, tenant or property manager, to get appointment texts for this property.`}
                 </div>
               </>
             )}
@@ -6501,7 +6375,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                       <div key={idx} style={{ marginBottom: 10 }}>
                         {contacts.length > 1 && (
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase' }}>Contact {idx + 1}</div>
+                            <div style={{ fontSize: 14, fontWeight: 700, color: muted }}>Contact {idx + 1}</div>
                             <button
                               type="button"
                               onClick={() => handlePropertyContactRemove(property.id, idx)}
@@ -6563,7 +6437,6 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
                         onClick={() => handlePropertyContactAdd(property.id)}
                         disabled={!!prefsLocked[contactLockKey]}
                         className="waves-focus-ring"
-                        data-glass-accent=""
                         style={{ ...secondaryButton, marginBottom: 10, position: 'relative', fontSize: 14 }}
                       >
                         + Add another contact
@@ -6632,6 +6505,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
             })}
           </div>
         </section>
+        </VisitSettingsScreen>
       )}
     </div>
   );
@@ -14271,7 +14145,7 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
         <div style={{
           display: 'inline-block',
           fontSize: 14, fontWeight: 700,
-          letterSpacing: 0, textTransform: 'uppercase',
+          letterSpacing: 0,
           color: status.color, background: `${status.color}1A`,
           padding: '6px 12px', borderRadius: 8,
           border: `1px solid ${status.color}33`,
@@ -14578,7 +14452,7 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
         <div data-glass="soft" style={subCardBase}>
           <div style={{
             fontSize: 14, fontWeight: 700, letterSpacing: 0,
-            textTransform: 'uppercase', color: B.wavesBlue, marginBottom: 8,
+            color: B.glassNavy, marginBottom: 8,
           }}>Live updates</div>
           {notes.map((n, i) => (
             <div key={i} style={{ display: 'flex', gap: 10, marginBottom: i < notes.length - 1 ? 8 : 0 }}>
@@ -17994,38 +17868,32 @@ function VisitsTab({ customer, properties = [], activePropertyId, selectedProper
   const pill = (id, label) => {
     const isActive = active === id;
     return (
-      <button data-glass-accent={isActive ? '' : undefined} type="button" key={id} onClick={() => onSubTabChange(id)} style={{
-        flex: 1, padding: '9px 14px', borderRadius: 8, border: `1px solid ${isActive ? B.yellow : 'transparent'}`,
-        cursor: 'pointer', fontSize: 14, fontWeight: 700, background: isActive ? '#F8FCFE' : 'transparent', color: isActive ? B.glassNavy : muted, minHeight: 44,
+      <button type="button" key={id} aria-pressed={isActive} onClick={() => onSubTabChange(id)} style={{
+        flex: 1, padding: '9px 14px', borderRadius: 8, border: '1px solid transparent', boxShadow: isActive ? '0 1px 3px rgba(4,57,94,0.18)' : 'none',
+        cursor: 'pointer', fontSize: 14, fontWeight: 700, background: isActive ? '#fff' : 'transparent', color: isActive ? B.glassNavy : muted, minHeight: 44,
       }}>{label}</button>
     );
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section data-glass="card" style={{ ...card, padding: compact ? 16 : 24 }}>
+      {['upcoming', 'completed'].includes(subTab) && <section data-glass="card" style={{ ...card, padding: compact ? 16 : 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0 }}>
-            <div data-gt="eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              <Icon name="calendar" size={14} strokeWidth={2} />
-              Service Schedule
-            </div>
-            <h1 style={{ margin: '8px 0 4px', color: B.glassNavy, fontSize: compact ? 26 : 32, lineHeight: 1.1, letterSpacing: 0 }}>Visits</h1>
-          </div>
+          <h1 style={{ margin: 0, color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>Visits</h1>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', width: compact ? '100%' : 'auto' }}>
             <div style={{ display: 'flex', gap: 4, background: GLASS_SUBTLE, borderRadius: 8, padding: 4, border: '1px solid rgba(255,255,255,0.65)', flex: compact ? '1 1 100%' : '0 0 240px' }}>
               {pill('upcoming', 'Upcoming')}
               {pill('completed', 'Completed')}
             </div>
             {onRequestVisit && (
-              <button type="button" onClick={onRequestVisit} data-glass-accent="" data-glass-size="primary"
-                style={{ ...PORTAL_PRIMARY_ACTION, minHeight: 44, padding: '9px 16px', flexShrink: 0, ...(compact ? { width: '100%' } : {}) }}>
-                Request Visit
+              <button type="button" onClick={onRequestVisit}
+                style={{ ...PORTAL_SECONDARY_ACTION, minHeight: 44, padding: '9px 16px', flex: '1 1 auto' }}>
+                Request a visit
               </button>
             )}
           </div>
         </div>
-      </section>
-      {active === 'upcoming' ? <ScheduleTab customer={customer} properties={properties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onRequestVisit={onRequestVisit} onSelectProperty={onSelectProperty} onSavedScopeUnavailable={onSavedScopeUnavailable} switchingPropertyId={switchingPropertyId} /> : (
+      </section>}
+      {active === 'upcoming' ? <ScheduleTab settingsView={subTab} onSettingsView={onSubTabChange} customer={customer} properties={properties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onRequestVisit={onRequestVisit} onSelectProperty={onSelectProperty} onSavedScopeUnavailable={onSavedScopeUnavailable} switchingPropertyId={switchingPropertyId} /> : (
         <>
           {(canFilterHistory || closedHolderHistory) && (
             <label style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 4, color: B.glassNavy, fontSize: 14, fontWeight: 700 }}>
@@ -18975,7 +18843,7 @@ export default function PortalPage() {
           claim — when the gate returns, the next refresh must re-read the
           list or reads would honor a house the UI no longer names. */}
       <PropertySelectionRevalidator active refresh={refreshProperties} />
-    <div className="portal-root" style={{
+    <div className="portal-root" style={{ '--gt-h2-size': '20px', // one heading size for every portal card
       minHeight: '100vh',
       // Under glass the fixed scene on <html> provides the backdrop; an
       // opaque page wash here would occlude it.
