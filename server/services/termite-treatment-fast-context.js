@@ -119,24 +119,37 @@ async function loadMosquito(profile, svc, knex) {
   return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, ...area, ...await mosquitoMixFor(knex, svc, profile) };
 }
 
-// The treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision
-// left behind), or null (none linked, none quoted, or two that differ).
-async function loadQuotedDepth(svc, knex) {
-  if (!svc.source_estimate_id) return null;
+// The feet a trenching line was priced at. An estimate built on the phone keeps them only in its words: "120 LF dirt + 40 LF concrete".
+function quotedLineFeet(line) {
+  const parts = [line.dirtLF, line.concreteLF].map(Number).filter((feet) => feet > 0);
+  if (parts.length) return parts[0] + (parts[1] || 0);
+  if (Number(line.perimeter) > 0) return Number(line.perimeter);
+  const said = /(\d+(?:\.\d+)?) LF dirt \+ (\d+(?:\.\d+)?) LF concrete/.exec(String(line.detail || ''));
+  return said ? Number(said[1]) + Number(said[2]) : 0;
+}
+
+const onlyOne = (values) => {
+  const known = [...new Set(values.filter((value) => value > 0))];
+  return known.length === 1 ? known[0] : null;
+};
+
+// The feet and treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision
+// left behind). Each is null when none is linked or quoted, or two differ.
+async function loadQuotedTrench(svc, knex) {
+  if (!svc.source_estimate_id) return { quotedFeet: null, quotedDepthFt: null };
   const row = await knex('estimates').where({ id: svc.source_estimate_id, customer_id: svc.customer_id }).first('estimate_data', 'pricing_authority').catch(() => null);
   const lines = storedTrenchingRows(row?.estimate_data, { pricingAuthority: row?.pricing_authority });
-  const depths = [...new Set(lines.map((line) => Number(line.trenchDepthFt)).filter((depth) => depth > 0))];
-  return depths.length === 1 ? depths[0] : null;
+  return { quotedFeet: onlyOne(lines.map((line) => Math.round(quotedLineFeet(line)))), quotedDepthFt: onlyOne(lines.map((line) => Number(line.trenchDepthFt))) };
 }
 
 async function loadTreatment(serviceId, profile, svc, knex) {
   // With no catalog the sheet has nothing to pick from (a failed read: the tech can try again).
   const products = await loadRecapCatalogProducts(knex).catch(() => []);
   if (!products.length) return { unavailable: 'catalog_unavailable' };
-  const [tracedFeet, hints, quotedDepthFt] = await Promise.all([
-    loadTracedFeet(serviceId, knex), loadCloseoutDosageHints(knex, svc, { profile, catalog: products }), loadQuotedDepth(svc, knex),
+  const [tracedFeet, hints, quoted] = await Promise.all([
+    loadTracedFeet(serviceId, knex), loadCloseoutDosageHints(knex, svc, { profile, catalog: products }), loadQuotedTrench(svc, knex),
   ]);
-  return { products, bookedWork: BOOKED_WORK[profile.serviceKey], tracedFeet, homeFeet: hints?.linearFtPerimeter || null, quotedDepthFt };
+  return { products, bookedWork: BOOKED_WORK[profile.serviceKey], tracedFeet, homeFeet: hints?.linearFtPerimeter || null, ...quoted };
 }
 
 module.exports = { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext, buildMosquitoFastContext, isTermiteShortFormProfile };
