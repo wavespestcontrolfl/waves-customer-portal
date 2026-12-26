@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { useSwipeHold } from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
@@ -73,6 +74,7 @@ function EmailWarnings({ editor, connected, pane, mailbox }) {
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {
+  useSwipeHold(active && Boolean(mailbox.selectedEmail));
   const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
   const sendFeedback = { ...editor.sendFeedback, reply };
   return <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />;

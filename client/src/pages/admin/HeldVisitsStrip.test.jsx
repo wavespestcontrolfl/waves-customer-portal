@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { etDateString } from '../../lib/timezone';
 import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText, dismissQuestion } from './HeldVisitsStrip';
@@ -22,12 +22,11 @@ const dayOnly = {
 };
 
 describe('HeldVisitsStrip', () => {
-  it('renders each held visit with its promised time, caller, address and service', () => {
+  it('renders each caller with the promised time and service', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByText('From calls, not on the calendar')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
     expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
     expect(screen.getByText('Pat Sample')).toBeInTheDocument();
-    expect(screen.getByText('12 Test Lane, Bradenton')).toBeInTheDocument();
     expect(screen.getByText('General Pest Control')).toBeInTheDocument();
   });
 
@@ -37,15 +36,10 @@ describe('HeldVisitsStrip', () => {
     expect(container).not.toHaveTextContent(/not booked|not confirmed|\+1941|\+1500/i);
   });
 
-  it('shows the part of the day the caller asked for and the scheduling note from the call', () => {
+  it('shows the part of the day the caller asked for; the long note stays with the call (owner 2026-12-26)', () => {
     render(<HeldVisitsStrip heldVisits={[{ ...dayOnly, daypart: 'morning', notes: 'Caller can meet after 10:30.' }]} onBook={() => {}} />);
     expect(screen.getByText('No time set, asked for the morning')).toBeInTheDocument();
-    expect(screen.getByText('Caller can meet after 10:30.')).toBeInTheDocument();
-  });
-
-  it('shows the unit the caller stated', () => {
-    render(<HeldVisitsStrip heldVisits={[{ ...timed, address: { line1: '40 Sample Rd', line2: 'Unit 4', city: 'Bradenton', zip: '34205' } }]} onBook={() => {}} />);
-    expect(screen.getByText('40 Sample Rd, Unit 4, Bradenton')).toBeInTheDocument();
+    expect(screen.queryByText(/Caller can meet/)).not.toBeInTheDocument();
   });
 
   it('never calls a day-only row a promise', () => {
@@ -72,14 +66,19 @@ describe('HeldVisitsStrip', () => {
     expect(form.internalNotes).toContain('The caller expected Wed, Oct 14, 11:00 AM, and it was not booked.');
   });
 
-  it('says an off-hour time cannot be booked as is', () => {
-    render(<HeldVisitsStrip heldVisits={[{ ...timed, minutes: 870, time_label: '2:30 PM' }]} onBook={() => {}} />);
-    expect(screen.getByText('Visits start on the hour. Agree a whole-hour time with the caller; the form does not take 2:30 PM and opens with no time selected.')).toBeInTheDocument();
+  // Owner 2026-12-26: nothing sits behind a menu or a second tap.
+  it('shows Book, Call, Text and Dismiss for every caller at once', () => {
+    render(<HeldVisitsStrip heldVisits={[timed, dayOnly]} onBook={() => {}} onDismiss={() => {}} />);
+    [timed, dayOnly].forEach((row) => {
+      const actions = within(screen.getByRole('group', { name: `Actions for ${row.caller_name}` }));
+      ['Book', 'Call', 'Dismiss'].forEach((name) => expect(actions.getByRole('button', { name })).toBeEnabled());
+      expect(actions.getByRole('link', { name: 'Text' })).toBeInTheDocument();
+    });
   });
 
-  it('the call time opens the call, with its recording and transcript, in Communications', () => {
+  it('the caller\'s name opens the call, with its recording and transcript, in Communications', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Call from Mon, Oct 12, 10:30 AM' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
+    expect(screen.getByRole('link', { name: 'Pat Sample' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
   });
 
   it('renders nothing for an empty or missing list', () => {
@@ -150,12 +149,12 @@ describe('Call, Text and Dismiss (owner 2026-11-01)', () => {
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 
-  it('Yes, dismiss hands the row to the page', async () => {
+  it('a second Dismiss hands the row to the page', async () => {
     const onDismiss = vi.fn(async () => {});
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.getByText('Not booking it?')).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, dismiss' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); });
     expect(onDismiss).toHaveBeenCalledWith(dayOnly);
   });
 
@@ -163,9 +162,9 @@ describe('Call, Text and Dismiss (owner 2026-11-01)', () => {
     const onDismiss = vi.fn(async () => { throw new Error('Could not dismiss. Try again.'); });
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, dismiss' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); });
     expect(screen.getByRole('alert')).toHaveTextContent('Could not dismiss. Try again.');
-    expect(screen.getByRole('button', { name: 'Yes, dismiss' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
   });
 
   it('no Dismiss when the page offers none', () => {
@@ -225,15 +224,15 @@ describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
 
 // GATE_CALL_PREPAY_CHOICE: the server adds billing_choice to a held row only with the gate on.
 describe('the plan the caller chose on the call', () => {
-  it('says "Caller chose annual prepay" on the row, and the pay-per-application choice in its own words', () => {
+  it('says the choice beside the service', () => {
     render(<HeldVisitsStrip heldVisits={[{ ...timed, billing_choice: 'annual_prepay' }, { ...dayOnly, billing_choice: 'per_application' }]} onBook={() => {}} />);
-    expect(screen.getByText('Caller chose annual prepay')).toBeInTheDocument();
-    expect(screen.getByText('Caller chose to pay per application')).toBeInTheDocument();
+    expect(screen.getByText('General Pest Control, annual prepay')).toBeInTheDocument();
+    expect(screen.getByText('General Pest Control, pays per application')).toBeInTheDocument();
   });
 
   it('shows nothing for a row with no choice (gate off, or the call named no plan)', () => {
     render(<HeldVisitsStrip heldVisits={[timed, { ...dayOnly, billing_choice: 'weekly' }]} onBook={() => {}} />);
-    expect(screen.queryByText(/Caller chose/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('General Pest Control')).toHaveLength(2);
     expect(billingChoiceText(timed)).toBeNull();
   });
 

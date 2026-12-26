@@ -13,6 +13,7 @@ const mockRunEdits = jest.fn();
 jest.mock('../services/social-videos/edit', () => ({ runEdits: mockRunEdits }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockStaff); next(); },
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('@aws-sdk/client-s3', () => {
@@ -101,6 +102,24 @@ postgres('social clips on a visit', () => {
     expect(clip).toEqual({ id: expect.any(String), url: `https://storage.test/get/${key}`, removable: true });
     expect(await db('social_videos').where({ id: clip.id }).first('technician_id', 'status', 'bytes'))
       .toEqual({ technician_id: mine, status: 'queued', bytes: '6' });
+  });
+
+  it('gives the list and its buttons to the office only', async () => {
+    await add();
+    const [key] = mockStored.keys();
+    const { clip: { id } } = await read();
+    await db('social_videos').where({ id }).update({ status: 'held' });
+    const press = (path, body) => call('POST', `/${id}/${path}`, { type: 'application/json', body });
+    expect((await call('GET', '/')).status).toBe(403);
+    for (const path of ['post', 'blur', 'retry', 'reject']) expect((await press(path)).status).toBe(403);
+
+    mockStaff.techRole = 'admin';
+    const { body } = await call('GET', '/');
+    expect(body.videos.find((video) => video.id === id)).toMatchObject({ status: 'held', technician: 'Test Tech', problems: [], posts: [] });
+    expect(JSON.stringify(body)).not.toContain(key);
+    expect((await press('post', '{"platforms":["facebook"],"caption":"Hi"}')).body).toEqual({ error: 'Pick where to post.' });
+    expect((await press('reject')).body).toEqual({ ok: true });
+    expect(await read()).toEqual({ clip: null });
   });
 
   it('refuses a file that is not a video, an empty one and one that is too large', async () => {

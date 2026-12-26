@@ -18,7 +18,7 @@ import { etDateString } from "../../lib/timezone";
 import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
-import { API, ErrorState, StatusBadge, fmtDay, headers, plainWords, useFetch, useRecordSender } from "./compliance/complianceShared";
+import { API, ErrorState, StatusBadge, downloadFile, fmtDay, headers, plainWords, useFetch, useRecordSender } from "./compliance/complianceShared";
 import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
 
@@ -92,17 +92,7 @@ function ApplicationLogTab({ token }) {
     try {
       const { fileName, ...range } = exportDates(dates);
       const params = new URLSearchParams(range).toString();
-      const response = await fetch(`${API}/report/export?${params}`, {
-        headers: headers(token),
-      });
-      if (!response.ok) throw new Error(`Export failed (HTTP ${response.status}). Please try again.`);
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = fileName;
-      // The file is read after the click returns (the iPhone app hands it to the share sheet), so it is let go of later.
-      try { anchor.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 40000); }
+      await downloadFile(`${API}/report/export?${params}`, token, fileName, "Export failed");
     } catch (requestError) {
       setExportError(requestError.message || "Export failed. Please try again.");
     } finally {
@@ -352,7 +342,20 @@ function PersonFacts({ title, children }) {
   return <section className="min-w-0 space-y-1.5 text-ui-body"><h3 className="m-0 text-ui-body font-medium text-ink-secondary">{title}</h3>{children}</section>;
 }
 
-function PersonCard({ technician, onEdit, onOpen }) {
+function PersonCard({ token, technician, onEdit, onOpen }) {
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState("");
+  const downloadApplication = async () => {
+    setApplying(true);
+    setApplyError("");
+    try {
+      await downloadFile(`${API}/licenses/${technician.id}/id-card-application`, token, `FDACS-13606 ${technician.name}.pdf`, "Couldn't fill in the ID card application");
+    } catch (error) {
+      setApplyError(error.message);
+    } finally {
+      setApplying(false);
+    }
+  };
   return <Card><CardBody className="space-y-4">
     <h2 className="m-0 text-16 font-medium text-zinc-900">{technician.name}</h2>
     <div className="grid gap-x-8 gap-y-4 lg:grid-cols-3">
@@ -366,11 +369,13 @@ function PersonCard({ technician, onEdit, onOpen }) {
     </div>
     <ActionSlider label={`Actions for ${technician.name}`} actions={[
       { key: "edit", label: "Edit license", onClick: (event) => onEdit(event, technician) },
+      { key: "application", label: "ID application", loading: applying, onClick: downloadApplication },
       { key: "certificates", label: "Certificates", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
       { key: "courses", label: "Course hours", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
       technician.idCard && { key: "log", label: "Training log", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
       technician.idCard && { key: "record", label: "Print record", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
     ]} />
+    {applyError && <ActionFeedback error>{applyError}</ActionFeedback>}
   </CardBody></Card>;
 }
 
@@ -432,7 +437,7 @@ function LicensesTab({ token }) {
   const editingTechnician = data?.technicians?.find((technician) => technician.id === editing);
   const dateField = (label, field) => <Field label={label}><Input type="date" value={form[field] || ""} onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))} /></Field>;
   return <>
-    <div className="space-y-4">{data?.technicians?.map((technician) => <PersonCard key={technician.id} technician={technician} onEdit={startEdit} onOpen={openRecord} />)}</div>
+    <div className="space-y-4">{data?.technicians?.map((technician) => <PersonCard key={technician.id} token={token} technician={technician} onEdit={startEdit} onOpen={openRecord} />)}</div>
     <Dialog open={editing !== null} onClose={closeEditor}>
       <DialogHeader><DialogTitle>Edit license</DialogTitle></DialogHeader>
       <form onSubmit={save} className="flex min-h-0 flex-col">

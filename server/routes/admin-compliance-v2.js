@@ -21,6 +21,7 @@ const { etDateString, etCalendarDaysUntil } = require('../utils/datetime-et');
 const training = require('../services/technician-training-dates');
 const certificates = require('../services/technician-certificates');
 const soloClearance = require('../services/technician-solo-clearance');
+const { buildIdCardApplicationPdf } = require('../services/pdf/id-card-application-pdf');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 
 // Four more dates a license update may carry (F.S. 482.091).
@@ -427,6 +428,21 @@ router.get('/licenses/:techId/training-record', requireAdmin, async (req, res, n
       signatures: [{ role: 'Certified operator in charge', lines: ['Printed name', 'License number', 'Signature', 'Date'] }],
       generatedOn: etDateString(),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/compliance-v2/licenses/:techId/id-card-application: FDACS-13606 filled from the staff record. It holds a
+// home address and birth date, so no cache keeps it.
+router.get('/licenses/:techId/id-card-application', requireAdmin, async (req, res, next) => {
+  try {
+    const techId = techIdParam(req, res);
+    if (!techId) return;
+    const tech = await db('technicians').where({ id: techId })
+      .first('id', 'name', 'applicator_printed_name', 'role', 'email', 'google_email', 'phone', 'address', dateText('dob'));
+    if (!tech) return res.status(404).json({ error: 'Technician not found' });
+    const pdf = await buildIdCardApplicationPdf(tech);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="FDACS-13606.pdf"', 'Cache-Control': 'private, no-store' });
+    res.send(pdf);
   } catch (err) { next(err); }
 });
 

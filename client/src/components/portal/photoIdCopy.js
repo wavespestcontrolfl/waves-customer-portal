@@ -59,10 +59,10 @@ export const CHIP_QUESTIONS = {
     {
       key: 'watering_days', type: 'number', label: 'Watering, days per week', notSureValue: null,
       options: [
-        { value: '0', label: '0 days' },
-        { value: '1', label: '1 day' },
-        { value: '2', label: '2 days' },
-        { value: '3', label: '3+ days' },
+        { value: '0', label: '0' },
+        { value: '1', label: '1' },
+        { value: '2', label: '2' },
+        { value: '3', label: '3+' },
       ],
     },
     {

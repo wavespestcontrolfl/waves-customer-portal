@@ -715,6 +715,11 @@ function retryNoticeSkipReason(payment) {
   return isParkedNoRetryMetadata(payment.metadata) ? 'parked_no_retry' : null;
 }
 
+// The sentence above the button in the one payment-failed email.
+const nextPaymentStep = (retryDate) => (retryDate
+  ? `We will try again on ${retryDate}. You can also pay now or change your payment method.`
+  : 'You can pay now or change your payment method.');
+
 async function sendPaymentRetryNotice({
   customerId,
   paymentId,
@@ -741,13 +746,14 @@ async function sendPaymentRetryNotice({
     amount_due: money(payment.amount || invoice?.total),
     failed_payment_date: displayDate(payment.payment_date || payment.created_at),
     retry_date: displayDate(effectiveRetryDate),
-    pay_url: payUrl,
+    next_step_summary: nextPaymentStep(displayDate(effectiveRetryDate)),
+    payment_url: payUrl,
   };
   assignMethodPayload(payload, method || paymentTenderSnapshot(payment));
   const effectiveCustomerId = customerId || payment.customer_id;
   return sendLifecycleTemplate({
     customerId: effectiveCustomerId,
-    templateKey: 'payment.retry_notice',
+    templateKey: 'payment.failed',
     eventType: 'payment.retry_notice',
     payload,
     invoiceId: invoice?.id || invoiceId || null,
@@ -991,7 +997,7 @@ async function sendPaymentFailed({
     customerId: effectiveCustomerId,
     templateKey: 'payment.failed',
     eventType: 'payment.failed',
-    payload,
+    payload: { ...payload, next_step_summary: nextPaymentStep(payload.retry_date) },
     invoiceId: invoice?.id || invoiceId || null,
     paymentId: payment?.id || paymentId || null,
     paymentMethodId: payment?.payment_method_id || null,

@@ -128,6 +128,11 @@ Primary action = `BrandButton` (48px, r10, weight 600, sentence case — owner
 Gold accent actions (`data-glass-accent`) are 44px minimum; choice chips
 (`data-glass="chip"`) are also 44px minimum with a 999 radius when they are
 pills (the 2026-09-11 C3 ruling supersedes the former 40px chip minimum).
+Short answer choices never scroll sideways (owner 2026-12-26). They fill the
+row (`flex: 1 1 auto`, centered, 6px gap) and wrap when they must, so every
+answer, "None" and "Not sure" included, is in view. Leave a word out of the
+buttons when the question already says it: "days per week" takes 0, 1, 2, 3+.
+Dates, photos and cards may still swipe.
 Inputs are 48px, r10, 16px text (no iOS zoom), placeholder 14px `#64748B`.
 Every control shows the shared `:focus-visible` ring (2px accent, 2px
 offset). Under `prefers-reduced-transparency` and `forced-colors` cards

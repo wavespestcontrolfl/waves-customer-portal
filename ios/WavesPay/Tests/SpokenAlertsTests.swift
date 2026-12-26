@@ -26,6 +26,7 @@ final class SpokenAlertsTests: XCTestCase {
         let alerts = SpokenAlerts(bridge: bridge, motion: motion, store: store)
         alerts.isOnCall = { false }
         alerts.motionWithin = 0.3
+        alerts.pressWithin = 0.6
         alerts.speakWithin = 8 // The simulator's first sound of a run can take seconds.
         alerts.signIn()
         return Rig(alerts: alerts, bridge: bridge, voice: voice, motion: motion, store: store)
@@ -292,6 +293,34 @@ final class SpokenAlertsTests: XCTestCase {
         await rig.alerts.received(push(), appStarted: false)
         XCTAssertEqual(rig.voice.said, [])
         XCTAssertEqual(outcomes(rig), [.no_motion])
+    }
+
+    // Seen on the owner's iPhone, 2026-12-25: the sensor's first word is "unsure", also with the phone flat on a table.
+    func testUnsureAtFirstWaitsForStill() async {
+        let rig = rig(motion: .unsure)
+        rig.alerts.motionWithin = 3
+        rig.alerts.pressWithin = 3
+        func stillSoon() { Task { @MainActor in try? await Task.sleep(nanoseconds: 300_000_000); rig.motion.answer = .still } }
+        stillSoon()
+        await rig.alerts.received(push(), appStarted: true)
+        XCTAssertEqual(outcomes(rig), [.spoken])
+        rig.voice.said = []
+        rig.motion.answer = .unsure
+        stillSoon()
+        await rig.alerts.readLast()
+        XCTAssertEqual(rig.voice.said, ["Jane wrote: The gate is open."])
+    }
+
+    func testAPressThatStaysUnsureOrTurnsToDrivingIsSilent() async {
+        for end in [ParkedCheck.Motion.unsure, .driving] {
+            let rig = rig(motion: .still)
+            await rig.alerts.received(push(), appStarted: false)
+            rig.voice.said = []
+            rig.motion.answer = .unsure
+            Task { @MainActor in try? await Task.sleep(nanoseconds: 200_000_000); rig.motion.answer = end }
+            await rig.alerts.readLast()
+            XCTAssertEqual(rig.voice.said, [])
+        }
     }
 
     func testDrivingOffBetweenTheAlertAndThePressStaysSilent() async {
