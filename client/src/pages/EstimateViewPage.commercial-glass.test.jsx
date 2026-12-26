@@ -238,7 +238,7 @@ describe('commercial first visit on the proposal page', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)));
     render(<EstimateViewPage />);
     expect(await screen.findByText('Tuesday, November 3 at 9 AM')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('your plan is booked');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('You’re booked');
   });
 });
 
