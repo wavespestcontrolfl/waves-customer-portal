@@ -13,6 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+import { keepVisitRates } from '../../lib/visit-rates';
 
 // Each test mounts the whole sheet and taps through it: slow on a busy runner.
 vi.setConfig({ testTimeout: 30000 });
@@ -20,6 +21,7 @@ vi.setConfig({ testTimeout: 30000 });
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -376,6 +378,13 @@ describe('rate (mirrors the pest sheet)', () => {
     { id: 'empty', name: 'Empty Jug Surfactant', category: 'adjuvant', default_unit: 'fl_oz', default_rate_per_1000: '0.5' },
   ];
   const withLast = (products, extra = {}) => ({ ...CONTEXT, products: RATED, ...extra, lastVisit: { ...CONTEXT.lastVisit, products } });
+
+  test('the rate a product was mixed at on this visit comes before last time\'s and the label\'s', async () => {
+    keepVisitRates(VISIT.id, { ['celsius']: { label: 'Low', amount: 2, unit: 'g', per: '1000', carrier: 2 } }, true);
+    await openSheet();
+    fireEvent.click(tile('Celsius WG'));
+    expect(within(editorFor('Celsius WG')).getByText('0.0705 oz')).toBeTruthy();
+  });
 
   test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
     const request = makeRequest({ context: withLast([

@@ -107,7 +107,6 @@ function productRow(product, { last = null, added = false, ctx }) {
   return withAreaSeed(inUsageUnit({
     product,
     productId: product.id,
-    visitId: ctx.visit?.id,
     name: product.name,
     added,
     active: false,
@@ -156,12 +155,8 @@ const needsSqft = (ctx, row) => methodChoice(ctx, row.method)?.requiresSqft === 
 // /complete would refuse (or one in mL) leaves the row without a rate. An
 // added product has a rate only in its label's own unit and only what the tech
 // types. A rate is never required: it is sent when it is above zero with a unit.
-// First of all, the rate it was mixed at on this visit.
-const mixedRate = (row, resolved, mixed) => ({ rate: row.rateInput ?? String(mixed), rateUnit: resolved.rateUnit, max: prefillRateCeiling(resolved, row.product), from: '' });
 function rowRate(row) {
   const resolved = resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
-  const mixed = visitRateIn(row.visitId, row.productId, resolved.rateUnit);
-  if (mixed) return mixedRate(row, resolved, mixed);
   const labelUnit = String(row.product?.default_unit || row.product?.rate_unit || '').trim();
   const labelRate = !(row.added && !labelUnit);
   const last = row.lastRate && row.lastRate.method === row.method && isSendableRateUnit(row.lastRate.rateUnit) ? row.lastRate : null;
@@ -174,8 +169,15 @@ function rowRate(row) {
   return { rate: row.rateInput ?? prefill, rateUnit, max, from: row.rateInput == null ? from : '' };
 }
 
+// The rate the product was mixed at on this visit, which comes before last time's and the label's, or null.
+function mixedRate(row, visit) {
+  const resolved = resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
+  const mixed = visitRateIn(visit?.id, row.productId, resolved.rateUnit);
+  return mixed ? { rate: row.rateInput ?? String(mixed), rateUnit: resolved.rateUnit, max: prefillRateCeiling(resolved, row.product), from: '' } : null;
+}
+
 // Gallons say nothing about the area covered, so a weed mix records no rate per 1,000 sq ft.
-const rateOf = (row) => (isMixRow(row) ? { rate: '', rateUnit: '', max: null, from: '' } : rowRate(row));
+const rateOf = (row, visit) => (isMixRow(row) ? { rate: '', rateUnit: '', max: null, from: '' } : mixedRate(row, visit) || rowRate(row));
 
 // A row whose method needs square feet and has none yet starts from a fact:
 // what the product recorded last time, else the property's lawn size. Nothing
@@ -411,7 +413,7 @@ function completionBody({ form, rows, ctx, customerText }) {
     ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
     products: rows.filter((row) => row.active).map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
-      const { rate, rateUnit } = rateOf(row);
+      const { rate, rateUnit } = rateOf(row, ctx.visit);
       return {
         productId: row.productId,
         applicationMethod: row.method,
@@ -637,7 +639,7 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={row.active ? lawnAmountText(row) : 'Tap if applied'} locked={locked}
       onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))}
     >
-      {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
+      {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row, ctx.visit)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
       {row.active && warningsOf(row).map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
     </LawnProductLine>
   );
