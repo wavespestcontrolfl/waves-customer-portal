@@ -6,6 +6,7 @@ import { measureUnit } from './fast-complete-products';
 import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
+import { visitGallonRate } from './visit-rates';
 import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
@@ -33,11 +34,23 @@ export function mixRateFor(product, ctx) {
 }
 
 /** The strength this visit mixes a product it adds at, and the tested sprayer its label's most per gallon is worked out for. */
-export const mixFor = (product, ctx) => ({ mixRate: mixRateFor(product, ctx), sprayBand: ctx?.dosageHints?.pestBand || null });
+export const mixFor = (product, ctx) => ({ mixRate: mixRateFor(product, ctx), sprayBand: ctx?.dosageHints?.pestBand || null, mixedAt: visitGallonRate(ctx?.visit?.id, product.id) });
+
+/** Rows at the strength this visit's mix sheet was slid to (`mixedAt`), a rate that was already filled in and its amount included. */
+export const atMixedRate = (rows, visitId) => rows.map((row) => {
+  const mixedAt = visitGallonRate(visitId, row.productId);
+  if (!mixedAt) return row;
+  const own = Number(row.mixRate ?? row.rateInput);
+  const total = Number(row.totalAmount) > 0 && own > 0 && !houseMixKey(row.name) ? String(Math.round((row.totalAmount * mixedAt.amount / own) * 1000) / 1000) : row.totalAmount;
+  return { ...row, mixedAt, totalAmount: total, ...(row.rateInput != null && { rateInput: String(mixedAt.amount), rateMethod: null, rateUnitOverride: `${mixedAt.unit}/gal`, rateAutoSized: true }) };
+});
 
 // What a product this visit adds opens at around the home; null for any other way of spraying it, and on a lawn.
 const aroundHome = (row, method) => (method === 'perimeter_spray' && !row.lane
   ? resolveRatePrefill(row.product, { serviceLine: 'pest', applicationMethod: method }) : null);
+
+// A rate the technician typed for this way of spraying is the strength that went out.
+const isTyped = (row, method) => !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
 
 /** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon or its strength is not known. */
 export function perGallonOf(row, method) {
@@ -45,8 +58,8 @@ export function perGallonOf(row, method) {
   // Around the home a spray outside the house mix is mixed at its label's own rule, or has no strength to offer.
   const around = aroundHome(row, method);
   const catalog = around && !around.usePestSprayDefault ? around : resolveRatePrefill(row.product, { serviceLine: 'pest' });
-  // A rate the technician typed for this way of spraying is the strength that went out.
-  const typed = !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
+  const typed = isTyped(row, method);
+  if (!typed && row.mixedAt) return row.mixedAt;
   const amount = Number(typed ? row.rateInput : row.mixRate ?? catalog.rate);
   const perGallon = isPerGallonUnit(catalog.rateUnit) && measureUnit(catalog.rateUnit, row.dimension);
   // The house mix's rates are fluid ounces whatever the catalog keeps them in.
@@ -59,9 +72,10 @@ export const needsLabel = (row, method) => !(Number(row.rateInput ?? row.mixRate
 
 /**
  * The sprayers a product this visit adds goes out of, smallest first: the visit card's own for it, else every sprayer on the card,
- * else the backpack.
+ * else the backpack. Gentrol is for the B&G only (owner 2026-12-26).
  */
 export function sprayersFor(product, { cardDefaults }) {
+  if (/^gentrol\b/i.test(product.name || '')) return SPRAYERS.filter((sprayer) => sprayer.key === 'bg_1_gal');
   const card = cardDefaults?.cardSprayers || [];
   const own = card.filter((row) => String(row.id) === String(product.id));
   const keys = (own.length ? own : card).flatMap((row) => row.sprayers);

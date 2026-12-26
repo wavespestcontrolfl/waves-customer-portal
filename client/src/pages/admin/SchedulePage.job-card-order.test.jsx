@@ -19,7 +19,7 @@ function renderButton() {
 }
 
 describe("job card order button", () => {
-  // Owner 2026-10-03: the order button (a restock REQUEST, now "Add to order list") stays on the technician's
+  // Owner 2026-10-03: the order button (a restock REQUEST, now "Order") stays on the technician's
   // job card; the route is on the technician allow-list.
   it.each(["admin", "technician"])("is offered to a %s", (role) => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
@@ -42,6 +42,6 @@ describe("job card order button", () => {
     expect(String(url)).toContain("/admin/inventory/waveguard-forecast/p1/restock-request");
     expect(JSON.parse(options.body)).toMatchObject({ scheduledServiceId: "visit-123", requestedQuantity: 2 });
     // The tap orders nothing, so the button never says "Ordered".
-    expect(await screen.findByRole("button", { name: "On the order list" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "On the list" })).toBeDisabled();
   });
 });

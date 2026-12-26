@@ -105,12 +105,12 @@ describe("two cards of one product (a host and a sold add-on)", () => {
 });
 
 // Owner 2026-10-29 ("i just want to warn techs", step 2): rain very likely is a Warning that keeps the
-// dose and says what to do. The chip is dark, never the red Hold.
+// dose and says what to do. Red words, no tag (No clutter, owner 2026-12-26).
 describe("a weather warning on the job card", () => {
   const theme = { ...D, card: "#fff", border: "#ddd", input: "#fff", inputBorder: "#ccc", white: "#fff" };
   const product = {
     id: "cel", rowId: "cel", name: "Celsius WG", role: "base", conditional: false, verdict: "caution", verdictLevel: "warning",
-    verdictReason: "rain 85% inside 3 h", verdictAction: "Skip it today and note why, or plan a re-treat.",
+    verdictReason: "85% chance of rain at 3 PM. Needs 3 hours to dry.", verdictAction: "Skip it today and note why, or plan a re-treat.",
     planned: { amount: 0.5, unit: "oz" }, short: false, onHand: null, lowStock: false, line: "Celsius WG + NIS broadleaf", governed: undefined,
   };
   const card = {
@@ -119,14 +119,13 @@ describe("a weather warning on the job card", () => {
     products: [product], addons: [],
   };
 
-  it("shows the Warning chip, the reason and the action, and no Hold", () => {
+  it("says the reason and what to do once, in the box, with no tag, and not again on the product", () => {
     render(<JobCardTab card={card} D={theme} />);
-    // The spray check header, its product row and the product card's own chip.
-    expect(screen.getAllByText("Warning")).toHaveLength(3);
-    expect(screen.queryByText("Hold")).toBeNull();
-    expect(screen.getByText("rain 85% inside 3 h")).toBeInTheDocument();
+    for (const tag of ["Warning", "Caution", "Hold"]) expect(screen.queryByText(tag)).toBeNull();
+    expect(screen.queryByText(/^Next 4 h/)).toBeNull();
+    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(1);
     fireEvent.click(document.getElementById("job-card-product-cel"));
-    expect(screen.getByText("Spray check: rain 85% inside 3 h")).toBeInTheDocument();
+    expect(screen.getAllByText("85% chance of rain at 3 PM. Needs 3 hours to dry.")).toHaveLength(1);
     expect(screen.getByText("Skip it today and note why, or plan a re-treat.")).toBeInTheDocument();
   });
 });
@@ -153,9 +152,21 @@ describe("the spray check box", () => {
     expect(screen.getByText("wind 14 mph")).toBeInTheDocument();
   });
 
+  it("says one problem once, after every product it is about", () => {
+    const windy = { verdict: "caution", verdictReason: "12 mph wind at 2 PM. No spraying above 10 mph." };
+    show("today", product("Celsius WG", windy), product("Certainty", windy));
+    expect(screen.getByText("Celsius WG, Certainty")).toBeInTheDocument();
+    expect(screen.getAllByText("12 mph wind at 2 PM. No spraying above 10 mph.")).toHaveLength(1);
+  });
+
+  it("says a missing forecast once for the whole visit", () => {
+    show("today", product("Celsius WG", gap), product("Dismiss NXT", gap));
+    expect(screen.getAllByText(/forecast/i)).toHaveLength(1);
+  });
+
   it("shows on the visit day when the check could not be made, and before it for a label that could not be read", () => {
     show("today", product("Dismiss NXT", gap));
-    expect(screen.getByText("No forecast")).toBeInTheDocument();
+    expect(screen.getByText("No forecast right now.")).toBeInTheDocument();
     cleanup();
     show("not_today", product("Dismiss NXT", { verdict: "unknown", verdictReason: "Label limits not verified" }));
     expect(screen.getByText("Label limits not verified")).toBeInTheDocument();
@@ -172,7 +183,7 @@ describe("the heat safety line on the job card", () => {
   });
 
   it("shows the server's text as its own line and adds no chip", () => {
-    const text = "Heat index 106°F at 2 pm. Drink water every 15 minutes. Rest in the shade.";
+    const text = "Heat index 106°F at 2 PM. Drink water every 15 minutes. Rest in the shade.";
     render(<JobCardTab card={cardWith({ heatIndexF: 106, at: "2 pm", level: "high", text })} D={theme} />);
     expect(screen.getByTestId("job-card-heat-safety")).toHaveTextContent(text);
     expect(screen.queryByText("Spray check")).toBeNull();

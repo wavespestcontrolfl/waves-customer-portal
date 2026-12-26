@@ -67,11 +67,11 @@ function PutDownRow({ product, dose, plan }) {
 }
 
 // "Small shrubs: 2 oz each. Beds: up to 2 oz per 100 sq ft." reads as one line for each place.
-const doseLines = (text) => text.split(/(?<=\.)\s+(?=[A-Z])/).map((part) => {
+export const doseLines = (text) => text.split(/(?<=\.)\s+(?=[A-Z])/).map((part) => {
   const [, label, value] = part.match(/^([^:(]{1,60}): (.+?)\.?$/) || [null, "", part.replace(/\.$/, "")];
   return { label, value };
 });
-const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\b(never|not for)\b/i.test(part));
+export const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\b(never|not for)\b/i.test(part));
 
 export function IfSeenRow({ product, dose, protocol, gallons }) {
   const rates = visitProductRates(protocol, product, gallons);

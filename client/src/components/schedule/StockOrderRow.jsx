@@ -3,6 +3,7 @@
 // most urgent first. More than one swipes. The weather and plan checks keep their strip above; with no low product it is
 // the only thing here. Stock is never red.
 import { useRef } from 'react';
+import { fieldName } from '../../lib/field-names';
 import { Button, cn } from '../ui';
 import ProductPhoto from '../ProductPhoto';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
@@ -16,8 +17,8 @@ export function OrderControl({ item, state, stockOrders }) {
   if (order?.request) return <CountButtons item={item} order={order} busy={busy} setCount={setCount} />;
   if (!order || order.onList) return null;
   if (!order.orderSize) return <span className="text-ink-secondary">{isAdmin ? 'No stock unit' : 'Tell the office'}</span>;
-  // Add: the cart orders, this only puts it there.
-  const verb = isAdmin || order.cart ? 'Add' : 'Ask';
+  // The cart buys; this only puts it there.
+  const verb = isAdmin || order.cart ? 'Order' : 'Ask';
   return <Button variant="primary" className="min-h-11" disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
 }
 
@@ -33,7 +34,7 @@ function StockSlide({ item, stockOrders, onOpen }) {
     <div className="phone-stock-slide" data-testid={`stock-tile-${item.productId}`}>
       <ProductPhoto url={item.order?.photoUrl} size={44} />
       <button type="button" onClick={onOpen} className="phone-stock-info u-focus-ring">
-        <span className="phone-gauge-title block break-words">{item.name}</span>
+        <span className="phone-gauge-title block break-words">{fieldName(item.name)}</span>
         <SegmentBar filled={segmentsLeft(item.share)} />
         <span className={cn('block', state.error ? 'text-alert-fg' : 'text-ink-secondary')} role={state.error ? 'alert' : undefined}>{line}</span>
         <span className="sr-only">Open Job Card</span>

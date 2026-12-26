@@ -26,7 +26,7 @@ describe('low-stock row', () => {
   it('orders one container, counts it up and down, and takes it off, on every stop that needs it', async () => {
     render(page([readiness([taurus()]), readiness([taurus()])]));
     adminFetch.mockResolvedValueOnce({ success: true, restockRequest: row(1) });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add Taurus SC' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Order Taurus SC' })[0]);
     await waitFor(() => expect(screen.getAllByText('In the cart, 78 fl oz')).toHaveLength(2));
     adminFetch.mockResolvedValueOnce({ request: row(2) });
     fireEvent.click(within(screen.getByTestId('stop-1')).getByRole('button', { name: 'One more Taurus SC' }));
@@ -36,7 +36,7 @@ describe('low-stock row', () => {
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
     adminFetch.mockResolvedValueOnce({ request: row(1, { status: 'cancelled' }) });
     fireEvent.click(screen.getAllByRole('button', { name: 'Take Taurus SC off the order list' })[0]);
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Add Taurus SC' })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Order Taurus SC' })).toHaveLength(2));
     expect(sent()).toEqual([
       ['/admin/inventory/restock-requests', { productId: 'taurus', count: 1, sizeKey: orderSize.key }],
       ['/admin/inventory/restock-requests/req-1/count', { count: 2, sizeKey: orderSize.key, expectedQuantity: 78 }],
@@ -61,14 +61,14 @@ describe('low-stock row', () => {
     expect([photo.src, rest.length]).toEqual(['https://signed.example/taurus', 0]);
     fireEvent.error(photo);
     expect(document.querySelector('img')).toBeNull();
-    expect(screen.getByText('Taurus SC')).toBeTruthy();
+    expect(screen.getByText('Taurus')).toBeTruthy();
   });
 
   it('two quick taps send one order', async () => {
     let finish;
     adminFetch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     render(page([readiness([taurus()]), readiness([taurus()])]));
-    const [first, second] = screen.getAllByRole('button', { name: 'Add Taurus SC' });
+    const [first, second] = screen.getAllByRole('button', { name: 'Order Taurus SC' });
     fireEvent.click(first);
     fireEvent.click(second);
     finish({ restockRequest: row(1) });
@@ -79,7 +79,7 @@ describe('low-stock row', () => {
   it('a technician asks once and gets no minus or plus', async () => {
     adminFetch.mockResolvedValue({ success: true, alreadyOnList: false, restockRequest: { id: 'req-1', createdAt: '2026-12-22T10:00:05.000Z' } });
     render(page([readiness([taurus()])], false));
-    expect(screen.queryByRole('button', { name: 'Add Taurus SC' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Order Taurus SC' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ask Taurus SC' }));
     expect(await screen.findByText('Asked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^(One more|Ask) / })).toBeNull();
@@ -115,10 +115,10 @@ describe('low-stock row', () => {
   it('keeps the slides while the checks are read again, and drops them when the new answer has none', () => {
     const { rerender } = render(page([readiness([taurus()])]));
     rerender(page([{ pending: true, issues: [{ kind: 'readiness', status: 'unknown', label: 'Checking readiness…' }] }]));
-    expect(screen.getByRole('button', { name: 'Add Taurus SC' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Order Taurus SC' })).toBeTruthy();
     expect(screen.queryByText('Checking readiness…')).toBeNull();
     rerender(page([readiness([], [])]));
-    expect(screen.queryByRole('button', { name: 'Add Taurus SC' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Order Taurus SC' })).toBeNull();
   });
 
   it('shows the plain strip with no low product, and no button when the order list could not be read', () => {

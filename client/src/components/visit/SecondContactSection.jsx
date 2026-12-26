@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
 import { useConfirmDialog } from '../ui';
 import ContactRequestReview from './ContactRequestReview';
-import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
+import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel, SectionButton } from './visitCardParts';
 
 const EMPTY = { name: '', phone: '', email: '', relationship: '' };
 const contactLine = (c) => [relationshipLabel(c.relationship), formatPhone(c.phone), c.email].filter(Boolean).join(' · ') || 'On file';
@@ -104,11 +104,8 @@ export default function SecondContactSection({ request, serviceId, customerId, o
     if (sure) await send('/withdraw', { requestId: ask.id }, 'Taken back. Nothing was saved.');
   }
   return (
-    <section aria-label="Second contact" style={{ marginTop: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 48 }}>
-        <div style={headingStyle}>Second contact</div>
-        {data.canAsk && !formOpen && <button type="button" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }} style={primaryBtn}>Add</button>}
-      </div>
+    <section aria-label="Second contact" style={{ marginTop: 20 }}>
+      <div style={headingStyle}>Second contact</div>
       {data.failed && <p style={{ ...mutedStyle, color: C.amber }}>Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button></p>}
       {!data.failed && <ContactList contacts={contacts} />}
       {state.notice && <p role="status" style={mutedStyle}>{state.notice}</p>}
@@ -118,6 +115,7 @@ export default function SecondContactSection({ request, serviceId, customerId, o
         : <PendingAsk ask={ask} busy={state.busy} onWithdraw={takeBack} />)}
       {confirmDialog}
       {formOpen && <AskForm busy={state.busy} error={state.error} onCancel={() => setAsking(false)} onSend={(draft) => send('', { ...draft, customerId: data.customerId }, 'Sent. The office will check it.')} />}
+      {data.canAsk && !formOpen && <SectionButton aria-label="Add second contact" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }}>Add</SectionButton>}
     </section>
   );
 }
