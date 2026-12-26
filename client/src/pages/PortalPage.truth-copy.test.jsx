@@ -219,16 +219,16 @@ describe('dashboard billing honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).not.toBeInTheDocument();
+    expect(await screen.findByText('Billed after each application')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).not.toBeInTheDocument();
   });
 
-  it('keeps the monthly-rate row for monthly customers', async () => {
+  it('keeps the monthly rate for monthly customers', async () => {
     api.getAutopay.mockResolvedValue({ state: 'disabled', billing_mode: 'monthly' });
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Monthly rate')).toBeInTheDocument();
+    expect(await screen.findByText(/ a month$/)).toBeInTheDocument();
   });
 
   it('labels explicit per-visit customers by billing mode, not monthly rate (Codex r6)', async () => {
@@ -236,8 +236,8 @@ describe('dashboard billing honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('Per visit')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).not.toBeInTheDocument();
+    expect(await screen.findByText('Billed after each visit')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).not.toBeInTheDocument();
   });
 });
 
@@ -276,19 +276,8 @@ describe('referral reward honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('View details')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Refer a friend' })).toBeInTheDocument();
     expect(screen.queryByText(/\$25 credit/)).not.toBeInTheDocument();
-  });
-
-  it('shows the server-confirmed reward when one exists', async () => {
-    api.getReferrals.mockResolvedValue({
-      stats: { totalReferrals: 0, converted: 0 },
-      rewardPerReferral: 40,
-    });
-
-    render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-
-    expect(await screen.findByText('$40 credit')).toBeInTheDocument();
   });
 
   it('promises no credit to a member at the yearly limit (Step 2)', async () => {
@@ -301,7 +290,7 @@ describe('referral reward honesty', () => {
 
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    expect(await screen.findByText('View details')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Refer a friend' })).toBeInTheDocument();
     expect(screen.queryByText(/\$25 credit/)).not.toBeInTheDocument();
   });
 

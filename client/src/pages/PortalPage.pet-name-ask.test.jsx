@@ -66,13 +66,13 @@ describe('Home pet-name ask', () => {
     api.getPetNameAsk.mockResolvedValue({ ask: false });
     renderHome();
     await waitFor(() => expect(api.getPetNameAsk).toHaveBeenCalled());
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByTestId('pet-name-ask-card')).not.toBeInTheDocument();
     cleanup();
     api.getPetNameAsk.mockRejectedValue(new Error('boom'));
     renderHome();
     await waitFor(() => expect(api.getPetNameAsk).toHaveBeenCalledTimes(2));
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByTestId('pet-name-ask-card')).not.toBeInTheDocument();
     expect(screen.queryByText('boom')).not.toBeInTheDocument();
   });
@@ -85,7 +85,7 @@ describe('Home pet-name ask', () => {
     cleanup();
     renderHome();
     await waitFor(() => expect(api.getPetNameAsk).toHaveBeenCalledTimes(2));
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByTestId('pet-name-ask-card')).not.toBeInTheDocument();
   });
 
@@ -93,7 +93,7 @@ describe('Home pet-name ask', () => {
     api.getPetNameAsk.mockResolvedValue({ ask: true });
     renderHome({ activePropertyId: 'cust-1:pb' });
     await waitFor(() => expect(api.getPetNameAsk).toHaveBeenCalled());
-    await screen.findByText('At a glance');
+    await screen.findByRole('button', { name: 'Refer a friend' });
     expect(screen.queryByTestId('pet-name-ask-card')).not.toBeInTheDocument();
   });
 });

@@ -377,14 +377,13 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     }
   });
 
-  it('shows Plan billing / Per application fallback when billing_mode is null and monthlyRate <= 0', async () => {
+  it('shows the after-each-application line when billing_mode is null and monthlyRate <= 0', async () => {
     const perAppCustomer = { ...baseCustomer, monthlyRate: 0 };
     api.getAutopay.mockResolvedValue({ state: 'disabled', billing_mode: null, non_monthly_billing: false });
 
     const dash = render(<DashboardTab customer={perAppCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    expect(await screen.findByText('Plan billing')).toBeInTheDocument();
-    expect(screen.getByText('Per application')).toBeInTheDocument();
-    expect(screen.queryByText('Monthly rate')).toBeNull();
+    expect(await screen.findByText('Billed after each application')).toBeInTheDocument();
+    expect(screen.queryByText(/ a month$/)).toBeNull();
     dash.unmount();
 
     render(<BillingTab customer={perAppCustomer} />);
