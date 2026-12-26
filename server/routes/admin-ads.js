@@ -8,6 +8,7 @@ const { buildChannelAttribution, splitFacebookByPaid } = require('../services/ch
 const { sendCharts } = require('../services/chart-window');
 const { rankCapitalAllocation } = require('../services/capital-allocation');
 const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
+const { whereAdLead } = require('../services/ads/ad-results');
 
 // Lazy-load heavy Google Ads modules (~87MB) — only loaded on first request
 let _BudgetManager, _CampaignAdvisor, _googleAds;
@@ -943,6 +944,26 @@ router.post('/call-bridge/apply', requireAdmin, async (req, res, next) => {
 // SERVICE-LINE ANALYTICS
 // =========================================================================
 
+// Leads the ads paid for since a day (ad-results' own rule), without deleted leads and test records. Leads from Google
+// search, a friend or the website cost no ad money and say nothing about what the ads bring in.
+const paidLeadsSince = (since) => db('ad_service_attribution as asa').where('asa.lead_date', '>=', since)
+  .modify(whereAdLead).modify(applyAttributionExclusions, LSA_SUMMARY_EXCLUDE)
+  .orderBy('asa.lead_date', 'desc').select('asa.*');
+
+// What to make of a kind of job. A kind without the number it is judged by gets no words.
+const BUCKET_VERDICTS = {
+  recurring: { by: 'ltvToCAC', good: (ratio) => ratio > 10, yes: 'Strong: high LTV justifies higher acquisition cost', no: 'Monitor: LTV:CAC could improve' },
+  one_time_entry: { by: 'roas', good: (roas) => roas >= 3, yes: 'Good: fast close, decent margin. Push WaveGuard conversion.', no: 'Marginal: review CPA and close rate' },
+  high_ticket_specialty: { by: 'roas', good: (roas) => roas >= 4, yes: 'High value: fewer leads but massive ticket. Worth the higher CPA.', no: 'Low volume: expand keyword coverage' },
+  lawn_seasonal: { by: 'roas', good: (roas) => roas >= 2, yes: 'Seasonal opportunity: time-limited upside', no: 'Marginal: better as upsell to existing customers than standalone ad target.' },
+};
+function verdictOf(bucket, ratios) {
+  const rule = BUCKET_VERDICTS[bucket];
+  const ratio = rule && ratios[rule.by];
+  if (ratio == null) return '';
+  return rule.good(ratio) ? rule.yes : rule.no;
+}
+
 // GET /api/admin/ads/service-lines?period=30d
 router.get('/service-lines', async (req, res, next) => {
   try {
@@ -951,7 +972,7 @@ router.get('/service-lines', async (req, res, next) => {
     // before it (`>= today-7` was 8 dates).
     const since = etDateString(addETDays(new Date(), -(periodDays - 1)));
 
-    const attributions = await db('ad_service_attribution').where('lead_date', '>=', since);
+    const attributions = await paidLeadsSince(since);
 
     // By bucket
     const buckets = {};
@@ -975,35 +996,29 @@ router.get('/service-lines', async (req, res, next) => {
 
       // Per-service aggregation
       if (!byService[svc]) {
-        byService[svc] = { service: formatServiceName(svc), leads: 0, booked: 0, completed: 0, adSpend: 0, completedRevenue: 0, ltvTotal: 0, recurringCount: 0, marginTotal: 0, marginCount: 0 };
+        byService[svc] = { service: formatServiceName(svc), leads: 0, booked: 0, completed: 0, adSpend: 0, completedRevenue: 0, ltvTotal: 0, recurringCount: 0, grossProfit: 0 };
       }
       const s = byService[svc];
       s.leads++;
       if (['booked', 'completed'].includes(a.funnel_stage)) s.booked++;
-      if (a.funnel_stage === 'completed') { s.completed++; s.completedRevenue += parseFloat(a.completed_revenue || 0); }
+      if (a.funnel_stage === 'completed') { s.completed++; s.completedRevenue += parseFloat(a.completed_revenue || 0); s.grossProfit += parseFloat(a.gross_profit || 0); }
       s.adSpend += parseFloat(a.ad_cost || 0);
       if (a.is_recurring && a.projected_ltv_12mo) { s.ltvTotal += parseFloat(a.projected_ltv_12mo); s.recurringCount++; }
-      if (a.gross_margin_pct) { s.marginTotal += parseFloat(a.gross_margin_pct); s.marginCount++; }
     }
 
     // Format bucket output
     const byBucket = Object.values(buckets).map(b => {
       const leadToBookRate = b.leads > 0 ? round(b.booked / b.leads * 100, 1) : 0;
       const bookToCompleteRate = b.booked > 0 ? round(b.completed / b.booked * 100, 1) : 0;
-      const costPerLead = b.leads > 0 ? round(b.adSpend / b.leads, 2) : 0;
-      const costPerBookedJob = b.booked > 0 ? round(b.adSpend / b.booked, 2) : 0;
-      const roas = b.adSpend > 0 ? round(b.completedRevenue / b.adSpend, 1) : 0;
+      const costPerLead = b.adSpend > 0 ? round(b.adSpend / b.leads, 2) : null;
+      const costPerBookedJob = b.adSpend > 0 && b.booked > 0 ? round(b.adSpend / b.booked, 2) : null;
+      const roas = b.adSpend > 0 ? round(b.completedRevenue / b.adSpend, 1) : null;
       const avgTicket = b.completed > 0 ? round(b.completedRevenue / b.completed, 0) : 0;
       const grossMargin = b.completedRevenue > 0 ? round(b.grossProfit / b.completedRevenue * 100, 1) : 0;
       const projectedLTV12mo = b.ltvTotal;
       const ltvToCAC = b.recurringCount > 0 && costPerBookedJob > 0 ? round((b.ltvTotal / b.recurringCount) / costPerBookedJob, 1) : null;
 
-      let verdict;
-      if (b.bucket === 'recurring') verdict = ltvToCAC > 10 ? 'Strong: high LTV justifies higher acquisition cost' : 'Monitor: LTV:CAC could improve';
-      else if (b.bucket === 'one_time_entry') verdict = roas >= 3 ? 'Good: fast close, decent margin. Push WaveGuard conversion.' : 'Marginal: review CPA and close rate';
-      else if (b.bucket === 'high_ticket_specialty') verdict = roas >= 4 ? 'High value: fewer leads but massive ticket. Worth the higher CPA.' : 'Low volume: expand keyword coverage';
-      else if (b.bucket === 'lawn_seasonal') verdict = roas >= 2 ? 'Seasonal opportunity: time-limited upside' : 'Marginal: better as upsell to existing customers than standalone ad target.';
-      else verdict = '';
+      const verdict = verdictOf(b.bucket, { roas, ltvToCAC });
 
       return {
         bucket: b.bucket, services: Array.from(b.services), leads: b.leads, booked: b.booked, completed: b.completed,
@@ -1017,9 +1032,9 @@ router.get('/service-lines', async (req, res, next) => {
     const bySpecificService = Object.values(byService).map(s => {
       const closeRate = s.leads > 0 ? round(s.booked / s.leads * 100, 1) : 0;
       const avgTicket = s.completed > 0 ? round(s.completedRevenue / s.completed, 0) : 0;
-      const cpa = s.booked > 0 ? round(s.adSpend / s.booked, 2) : 0;
-      const roas = s.adSpend > 0 ? round(s.completedRevenue / s.adSpend, 1) : 0;
-      const margin = s.marginCount > 0 ? round(s.marginTotal / s.marginCount, 0) : null;
+      const cpa = s.adSpend > 0 && s.booked > 0 ? round(s.adSpend / s.booked, 2) : null;
+      const roas = s.adSpend > 0 ? round(s.completedRevenue / s.adSpend, 1) : null;
+      const margin = s.completedRevenue > 0 ? round(s.grossProfit / s.completedRevenue * 100, 0) : null;
       const ltv12mo = s.recurringCount > 0 ? round(s.ltvTotal / s.recurringCount, 0) : null;
       const ltvROAS = ltv12mo && s.adSpend > 0 ? round(s.ltvTotal / s.adSpend, 1) : null;
 
@@ -1033,25 +1048,24 @@ router.get('/service-lines', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/ads/funnel?service=rodent_exclusion
+// GET /api/admin/ads/funnel?period=30d
 router.get('/funnel', async (req, res, next) => {
   try {
-    const { service, bucket, period } = req.query;
-    const periodDays = parseInt((period || '90d').replace('d', ''));
-    const since = etDateString(addETDays(new Date(), -periodDays));
+    const periodDays = parseInt((req.query.period || '90d').replace('d', ''));
+    const since = etDateString(addETDays(new Date(), -(periodDays - 1)));
 
-    let query = db('ad_service_attribution').where('lead_date', '>=', since);
-    if (service) query = query.where('specific_service', service);
-    if (bucket) query = query.where('service_bucket', bucket);
-
-    const records = await query.orderBy('lead_date', 'desc');
+    // What the ad platforms charged: a lead's own ad_cost is a share of its month, and a month without a lead has none.
+    const [records, spend] = await Promise.all([
+      paidLeadsSince(since),
+      db('ad_performance_daily').where('date', '>=', since).sum('cost as total').first(),
+    ]);
 
     const stages = { lead: 0, contacted: 0, estimate_sent: 0, estimate_viewed: 0, booked: 0, completed: 0, lost: 0 };
-    let totalSpend = 0, totalRevenue = 0, totalProfit = 0;
+    const totalSpend = parseFloat(spend?.total || 0);
+    let totalRevenue = 0, totalProfit = 0;
 
     for (const r of records) {
       stages[r.funnel_stage] = (stages[r.funnel_stage] || 0) + 1;
-      totalSpend += parseFloat(r.ad_cost || 0);
       totalRevenue += parseFloat(r.completed_revenue || 0);
       totalProfit += parseFloat(r.gross_profit || 0);
     }
@@ -1062,8 +1076,7 @@ router.get('/funnel', async (req, res, next) => {
       totalSpend: round(totalSpend, 2),
       totalRevenue: round(totalRevenue, 2),
       totalProfit: round(totalProfit, 2),
-      roas: totalSpend > 0 ? round(totalRevenue / totalSpend, 1) : 0,
-      records: records.slice(0, 50),
+      roas: totalSpend > 0 ? round(totalRevenue / totalSpend, 1) : null,
     });
   } catch (err) { next(err); }
 });

@@ -9,6 +9,7 @@ const logger = require('./logger');
 // produced invalid E.164 strings on bad input.
 const { normalizePhone } = require('../utils/phone');
 const { startOfETMonth, etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { bridgeLeadFunnelStage } = require('./lead-funnel-bridge');
 
 // ---------------------------------------------------------------------------
@@ -238,6 +239,42 @@ function applyNameExclusion(qb, names) {
   return qb;
 }
 
+// How much of each month ('YYYY-MM') lies in the Eastern days from..to, both included: 1 for a whole month.
+function monthShares(from, to) {
+  const shares = new Map();
+  for (let ym = from.slice(0, 7); ym <= to.slice(0, 7);) {
+    const [year, month] = ym.split('-').map(Number);
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const first = ym === from.slice(0, 7) ? Number(from.slice(8)) : 1;
+    const last = ym === to.slice(0, 7) ? Number(to.slice(8)) : days;
+    shares.set(ym, (last - first + 1) / days);
+    ym = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
+  }
+  return shares;
+}
+
+// What a source cost from..to (Eastern days). A cost is logged for a whole month (`month` is a DATE, its first day) while
+// leads and revenue are counted by the day, so each month is charged for the part of it that is in the window.
+// `channelSpend` is the SHARED channel budget in it, for allocatePooledChannelCost: 'ad_spend' plus 'monthly_fee' (the Log
+// Cost default, how Google spend is normally recorded). One-off classes (setup, domain_renewal, content, other) stay with
+// their row. A month with no shared budget logged is charged the source's own monthly_cost, even beside a one-off cost.
+const SHARED_BUDGET_CATEGORIES = new Set(['ad_spend', 'monthly_fee']);
+async function sourceCosts(source, from, to) {
+  const logged = await db('lead_source_costs').where('lead_source_id', source.id)
+    .where('month', '>=', `${from.slice(0, 7)}-01`).where('month', '<=', to);
+  let totalCost = 0;
+  let channelSpend = 0;
+  for (const [month, share] of monthShares(from, to)) {
+    const costs = logged.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month);
+    const sum = (rows) => rows.reduce((all, row) => all + parseFloat(row.cost_amount || 0), 0);
+    const shared = sum(costs.filter((cost) => SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
+    const standIn = shared > 0 ? 0 : parseFloat(source.monthly_cost || 0);
+    totalCost += (sum(costs) + standIn) * share;
+    channelSpend += (shared + standIn) * share;
+  }
+  return { totalCost, channelSpend };
+}
+
 async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [] } = {}) {
   const source = await db('lead_sources').where('id', leadSourceId).first();
   if (!source) return null;
@@ -268,38 +305,7 @@ async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSou
   const conversions = wonLeads.length;
   const conversionRate = totalLeads > 0 ? (conversions / totalLeads * 100) : 0;
 
-  // Costs from lead_source_costs. `month` is a DATE (first of the month), so bound
-  // it by ET calendar dates — comparing it to the startOfETMonth() TIMESTAMP
-  // (midnight ET = 04:00 UTC) would drop the current month's row, which sits at
-  // midnight UTC, and report $0 cost / inflated ROI. Leads/revenue keep timestamp bounds.
-  const costs = await db('lead_source_costs')
-    .where('lead_source_id', leadSourceId)
-    .where('month', '>=', etDateString(start))
-    .where('month', '<=', etDateString(end));
-
-  let totalCost = costs.reduce((sum, c) => sum + parseFloat(c.cost_amount || 0), 0);
-  // The SHARED channel budget portion of this row's cost, for
-  // allocatePooledChannelCost: 'ad_spend' plus 'monthly_fee' — the Log Cost
-  // UI's DEFAULT category (LeadsTabs.jsx / admin-leads.js), i.e. how Google
-  // spend is normally recorded — plus the monthly_cost fallback when that is
-  // what supplied totalCost. One-off / row-specific classes (setup,
-  // domain_renewal, content, other) stay with their row.
-  const SHARED_BUDGET_CATEGORIES = new Set(['ad_spend', 'monthly_fee']);
-  let channelSpend = costs
-    .filter((c) => SHARED_BUDGET_CATEGORIES.has(c.cost_category))
-    .reduce((sum, c) => sum + parseFloat(c.cost_amount || 0), 0);
-
-  // If no explicit costs logged, estimate from source monthly_cost
-  // The source's configured monthly_cost stands in for the recurring budget
-  // whenever NO shared-budget category was logged for the window — even if
-  // one-off row-specific costs (setup, domain_renewal, …) were. Gating it on
-  // totalCost === 0 let a single setup line suppress the whole recurring
-  // budget (channelSpend 0 → the pooled rows report $0 spend).
-  if (channelSpend === 0 && source.monthly_cost > 0) {
-    const months = Math.max(1, Math.ceil((new Date(end) - new Date(start)) / (30 * 86400000)));
-    channelSpend = parseFloat(source.monthly_cost) * months;
-    totalCost += channelSpend;
-  }
+  const { totalCost, channelSpend } = await sourceCosts(source, etDateString(start), etDateString(end));
 
   // Revenue attributable to THIS source's conversions — per won-lead, strictly
   // bounded, and de-duplicated:

@@ -37,12 +37,15 @@ const mockCompare = {
   '=': (a, b) => a === b,
 };
 const mockDb = jest.fn((table) => {
-  let rows = (mockTables[table] || []).slice();
+  let rows = (mockTables[table.split(' as ')[0]] || []).slice();
   const builder = {
     where: jest.fn((col, op, val) => {
-      if (typeof col === 'string' && val !== undefined) rows = rows.filter((r) => mockCompare[op](r[col], val));
+      if (typeof col === 'string' && val !== undefined) rows = rows.filter((r) => mockCompare[op](r[col.replace('asa.', '')], val));
       return builder;
     }),
+    // Which leads are paid is ads-paid-leads-postgres.test.js's job.
+    modify: jest.fn(() => builder),
+    select: jest.fn(() => builder),
     orderBy: jest.fn(() => builder),
     limit: jest.fn(() => builder),
     distinct: jest.fn(() => builder),
