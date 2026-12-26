@@ -53,7 +53,7 @@ function mainEstimate(estimates, found) {
 
 /**
  * @param {object[]} leads      the leads the list shows
- * @param {object[]} openLeads  every open lead read so far, so an estimate that was searched for finds its lead
+ * @param {object[]} openLeads  every open lead, so an estimate that was searched for finds its lead
  * @param {object[]} found      the estimates the list shows
  * @param {object[]} estimates  every estimate read, so a person's others are inside the row
  */

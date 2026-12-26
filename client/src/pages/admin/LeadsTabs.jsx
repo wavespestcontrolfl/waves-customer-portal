@@ -23,6 +23,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
 import PersonRow from "./quotes/PersonRow";
+import { leadSearchWords } from "./quotes/estimateSearch";
 import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
 import {
   ActionFeedback,
@@ -576,7 +577,8 @@ const BUILDER_WARRANTY_FILTER_LABELS = {
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
   if (["open", ...STATUSES].includes(status)) return status;
-  if (["lead", "leadId", "search", "leadSearch", "estimateId", "selectedQuote"].some((key) => params.get(key))) return "";
+  if (["lead", "leadId", "estimateId", "selectedQuote"].some((key) => params.get(key))) return "";
+  if (leadSearchWords(params.get("leadSearch") || params.get("search") || "")) return "";
   return drill?.status ?? "open";
 }
 
@@ -597,7 +599,7 @@ function leadFiltersFromParams(params) {
 
 function leadListPath(filters, id, search) {
   const params = new URLSearchParams();
-  const narrow = { ...filters, id, search: search.trim() };
+  const narrow = { ...filters, id, search: leadSearchWords(search) };
   ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
     if (narrow[key]) params.set(key, narrow[key]);
   });
@@ -605,6 +607,7 @@ function leadListPath(filters, id, search) {
 }
 
 // Every page of the leads asked for, newest first, so a person is on the list wherever their estimate puts them.
+const OPEN_LEADS = leadListPath({ status: "open" }, "", "");
 const LEADS_PER_READ = 200;
 const MOST_READS = 5;
 async function readLeads(path) {
@@ -799,7 +802,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const [apptSaving, setApptSaving] = useState(false);
   const [services, setServices] = useState([]);
   const [leads, setLeads] = useState([]);
-  // Every open lead read so far: an estimate that a search finds still knows whose it is.
+  // Every open lead, also during a search: an estimate that a search finds still knows whose it is.
   const [openLeads, setOpenLeads] = useState([]);
   const [openEstimates, setOpenEstimates] = useState(null); // the open row of someone with no lead
   const [sources, setSources] = useState([]);
@@ -865,6 +868,8 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const linkedLeadId = searchParams.get("lead") || legacyLinkedLeadId;
   const awaitingEstimate = Boolean(selectedEstimateId) && !desk.loaded;
   const { selectedLeadId } = desk;
+  const leadsOnly = Boolean(linkedLeadId || filters.source_name || filters.start_date || filters.end_date || filters.builder_warranty)
+    || !["", "open"].includes(filters.status);
   const setFilters = useCallback(
     (updater, { clearStage = false } = {}) => {
       setSearchParams(
@@ -987,7 +992,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
       const path = leadListPath(filters, linkedLeadId || selectedLeadId, debouncedSearch);
       const showList = (list) => {
         setLeads(list.leads || []);
-        if (filters.status === "open" && !filters.search) setOpenLeads(list.leads || []);
+        if (path === OPEN_LEADS) setOpenLeads(list.leads || []);
         setConsultationGate(list.consultationLinksEnabled === true);
       };
       try {
@@ -997,9 +1002,11 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           setPipelineLoadError(null);
           setPipelineLoadState(last ? "held" : "loading");
         }
-        const data = await readLeads(path);
+        const searching = path !== OPEN_LEADS && !leadsOnly;
+        const [open, data] = await Promise.all([searching && readLeads(OPEN_LEADS).catch(() => null), readLeads(path)]);
         if (requestId !== leadsRequestRef.current) return; // superseded
         showList(data);
+        if (open) setOpenLeads(open.leads);
         keepLastList(path, data);
         // A list reload follows every lead edit on this page — drop cached
         // availability so the expanded row re-probes against the edited lead
@@ -1025,6 +1032,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
       selectedEstimateId,
       selectedLeadId,
       awaitingEstimate,
+      leadsOnly,
       filters.status,
       filters.source_name,
       filters.start_date,
@@ -1274,7 +1282,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     ))) return;
     try {
       await adminFetch(`/admin/leads/${lead.id}`, { method: "DELETE" });
-      setLeads((rows) => rows.filter((row) => row.id !== lead.id));
+      [setLeads, setOpenLeads].forEach((set) => set((rows) => rows.filter((row) => row.id !== lead.id)));
       if (expandedLead === lead.id) {
         setActiveLead(null);
         setLeadActivities([]);
@@ -1341,8 +1349,6 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   // ═════════════════════════════════════════════════════════════════════════
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
-  const leadsOnly = Boolean(linkedLeadId || filters.source_name || filters.start_date || filters.end_date || filters.builder_warranty)
-    || !["", "open"].includes(filters.status);
   const people = useMemo(
     () => orderPeople(groupPeople({ leads, openLeads, found: leadsOnly ? NONE : desk.found, estimates: desk.estimates }), desk.typed),
     [leads, openLeads, leadsOnly, desk.found, desk.estimates, desk.typed],
@@ -1384,14 +1390,15 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     estimate: { label: "Estimate", onClick: () => startEstimate(lead) },
     book: { label: "Book", onClick: () => setApptForm(leadAppointmentDraft(lead, services)) },
   });
-  // What applies to the estimate comes before what applies to its lead. The lead's own call and text keep its history.
+  // What applies to the estimate comes before what applies to its lead. The lead's own call and text keep its history;
+  // a lead with no phone uses its estimate's.
   const buttonsFor = ({ lead, estimate }) => {
     const theirs = estimate ? desk.buttons(estimate) : {};
     if (!lead) return theirs;
     const own = leadButtons(lead);
     const held = draftHold(lead, estimate) && { send: null, edit: null, review: { label: "Review", onClick: () => desk.on.edit(estimate) } };
     const call = desk.typed.list === "call_today" ? theirs.call : null;
-    return { ...theirs, ...own, book: theirs.book || own.book, call: call || own.call, ...held };
+    return { ...theirs, ...own, book: theirs.book || own.book, call: call || own.call || theirs.call, text: own.text || theirs.text, ...held };
   };
 
   const consultationFor = (lead) => {

@@ -381,8 +381,9 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
     },
     [held],
   );
+  // `lead` goes with this save alone: another row can be saving at the same time.
   const save = useCallback(
-    async (estimate, outcome) => {
+    async (estimate, outcome, lead = null) => {
       setSaving((prev) => new Set(prev).add(estimate.id));
       try {
         const r = await adminFetch(`/admin/estimates/${estimate.id}/call-outcome`, {
@@ -394,7 +395,7 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
           prev.map((e) => (e.id === estimate.id ? { ...e, lastCallOutcome: r.callOutcome } : e)),
         );
         refresh({ silent: true });
-        if (outcome === "not_interested") onNotInterested(estimate);
+        if (outcome === "not_interested") onNotInterested(estimate, lead);
       } catch (err) {
         notify({ error: true, text: "Could not save the call outcome: " + err.message });
       } finally {
@@ -1916,7 +1917,6 @@ function useEstimateDesk({ search, selectedId }) {
   const navigate = useNavigate();
   const sendEstimate = useEstimateSend();
   const openMessages = useCustomerSms();
-  const outcomeLead = useRef(null); // whose lead goes with a "Not interested"
   const [popup, show] = usePopups();
   const [notice, setNotice] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -1926,7 +1926,7 @@ function useEstimateDesk({ search, selectedId }) {
   const callOutcomes = useCallOutcomes({
     setEstimates,
     refresh: refreshEstimates,
-    onNotInterested: (estimate) => show("lost")({ estimate, lead: outcomeLead.current }),
+    onNotInterested: (estimate, lead) => show("lost")({ estimate, lead }),
     notify: setNotice,
   });
   const toggles = useEstimateToggles({ adminFetch, applyToRows: setEstimates, refreshEstimates, confirm, notify: setNotice });
@@ -1977,7 +1977,7 @@ function useEstimateDesk({ search, selectedId }) {
     openHistory: show("customer"),
     renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
     outcomes: (e, lead) => filter === "call_today" && e && (
-      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => { outcomeLead.current = lead; callOutcomes.save(row, outcome); }} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
+      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, lead)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
     ),
     above: (
       <>

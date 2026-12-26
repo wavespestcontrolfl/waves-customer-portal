@@ -333,3 +333,76 @@ it("keeps the lead open when the person has another estimate out", async () => {
   expect(requests[0].path).toBe("/api/admin/estimates/two-1");
   expect(container.querySelectorAll("[data-person]")).toHaveLength(1);
 });
+
+// The leads as the server answers: a search for a list's words finds none of them.
+function serveLeads(leads) {
+  const serve = globalThis.fetch.getMockImplementation();
+  const reads = [];
+  globalThis.fetch.mockImplementation(async (url, init = {}) => {
+    if (!String(url).includes("/admin/leads?")) return serve(url, init);
+    const search = new URL(String(url), "http://fixture.invalid").searchParams.get("search");
+    reads.push(search);
+    const found = leads().filter((lead) => !search || lead.first_name.toLowerCase().includes(search.toLowerCase()));
+    return response({ leads: found, total: found.length });
+  });
+  return reads;
+}
+const leadFor = (id, name, extra = {}) => ({ id: `lead-${id}`, first_name: name, last_name: "Customer", status: "estimate_sent", updated_at: `at-${id}`, customer_id: `customer-${id}`, first_contact_at: ago(5 * DAY), ...extra });
+const toCall = (id, name) => quote(id, `${name} Customer`, { viewedAt: ago(26 * 3600000), status: "viewed", customerPhone: `+1941555010${id}`, lastCallOutcome: null });
+
+it("closes each person's own lead when two call results are saved at once, also from a link", async () => {
+  listRows = [toCall("1", "Ann"), toCall("2", "Bea")];
+  serveLeads(() => [leadFor("1", "Ann"), leadFor("2", "Bea")]);
+  const serve = globalThis.fetch.getMockImplementation();
+  let finishAnn;
+  globalThis.fetch.mockImplementation(async (url, init = {}) => {
+    if (!String(url).endsWith("/call-outcome")) return serve(url, init);
+    if (String(url).includes("/1/")) await new Promise((done) => { finishAnn = done; });
+    return response({ callOutcome: { outcome: "not_interested", at: ago(0) } });
+  });
+  const { container } = renderPage(1440, "?view=call_today");
+  const row = (id) => container.querySelector(`[data-person="lead:lead-${id}"]`);
+  await waitFor(() => { expect(row("1")).not.toBeNull(); expect(row("2")).not.toBeNull(); });
+  fireEvent.click(within(row("1")).getByRole("button", { name: "Not interested" }));
+  await waitFor(() => expect(finishAnn).toBeTruthy());
+  fireEvent.click(within(row("2")).getByRole("button", { name: "No answer" }));
+  finishAnn();
+  fireEvent.click(await screen.findByLabelText("Too expensive"));
+  fireEvent.click(screen.getByRole("button", { name: "Lost" }));
+  await waitFor(() => expect(requests.map((r) => r.path)).toEqual(["/api/admin/estimates/1", "/api/admin/leads/lead-1/lost"]));
+});
+
+it("orders every open lead when an order is typed, and looks only for the other words", async () => {
+  const reads = serveLeads(() => [leadFor("1", "Ann", { first_contact_at: ago(DAY) }), leadFor("2", "Bea", { first_contact_at: ago(9 * DAY) })]);
+  const { container } = renderPage(1440);
+  const shown = () => [...container.querySelectorAll("[data-person]")].map((row) => row.dataset.person);
+  await waitFor(() => expect(shown()).toEqual(["lead:lead-1", "lead:lead-2"]));
+  type("oldest");
+  await waitFor(() => expect(shown()).toEqual(["lead:lead-2", "lead:lead-1"]));
+  type("Oldest ann");
+  await waitFor(() => expect(shown()).toEqual(["lead:lead-1"]));
+  expect(new Set(reads)).toEqual(new Set([null, "ann"]));
+});
+
+it("a deleted lead leaves its estimate on a row of its own", async () => {
+  let leads = [leadFor("1", "Ann")];
+  listRows = [toCall("1", "Ann")];
+  serveLeads(() => leads);
+  const { container } = renderPage(1440, "?view=call_today");
+  await waitFor(() => expect(container.querySelector('[data-person="lead:lead-1"]')).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete lead" }));
+  leads = [];
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete lead" }));
+  await rowShown(container, "1");
+  expect(container.querySelector('[data-person="lead:lead-1"]')).toBeNull();
+});
+
+it("a lead with no phone is called and texted at its estimate's", async () => {
+  listRows = [quote("1", "Ann Customer")];
+  serveLeads(() => [leadFor("1", "Ann", { phone: null, email: "ann@example.invalid" })]);
+  renderPage(1440);
+  await screen.findByRole("combobox", { name: "Stage for Ann Customer" });
+  expect(await screen.findByRole("button", { name: "Call" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Text" })).toBeEnabled();
+});

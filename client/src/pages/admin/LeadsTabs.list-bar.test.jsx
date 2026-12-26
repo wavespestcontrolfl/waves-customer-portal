@@ -49,8 +49,8 @@ describe('Leads search', () => {
     type('estimate sent');
     await waitFor(() => expect(lastRequest().get('search')).toBe('estimate sent'));
     expect(lastRequest().get('status')).toBeNull();
-    // One request for the plain list and one for the word: the stage does not ask by itself first.
-    expect(queueCalls()).toHaveLength(2);
+    // The plain list, then the word with the open leads beside it: the stage does not ask by itself first.
+    expect(queueCalls()).toHaveLength(3);
     type('');
     await waitFor(() => expect(lastRequest().get('search')).toBeNull());
     expect(lastRequest().get('status')).toBe('open');

@@ -52,6 +52,11 @@ const SORTS = [
   ["amount-asc", /\b(lowest|smallest|cheapest)( first| amount)?\b/],
 ];
 
+// What is left to look for in the leads: an order ("oldest") puts every open lead in order, it does not name one.
+export const leadSearchWords = (text) => (
+  SORTS.reduce((words, [, re]) => words.replace(new RegExp(re.source, "gi"), " "), text).trim().replace(/\s+/g, " ")
+);
+
 export const estimateListWords = (list) => LISTS.find(([key]) => key === list)?.[1] || "";
 
 // `list` is "all" and `period` and `sort` are null when nothing typed asks for one.
