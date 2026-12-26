@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadsSection } from './LeadsTabs';
+import { LeadsSection } from './quotes/leads-test-kit';
 import { etDateString } from '../../lib/timezone';
 vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
   useCustomerSms: () => vi.fn(),

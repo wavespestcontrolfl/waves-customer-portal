@@ -14,6 +14,7 @@ const { toE164 } = require('../utils/phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { excludeAssessmentBookings } = require('./assessment-booking');
 const { TERMINAL_UNBOOKED_STATUSES, findBookedSinceSentIds, parseEstimateDataSafe } = require('./accepted-unscheduled-estimates');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { CALL_OUTCOMES } = require('../../shared/estimate-call-today.cjs');
 
 // Only a call the customer ANSWERED counts. call_log.status and bridged_at describe the STAFF
@@ -118,6 +119,29 @@ async function handledByEstimateId(database, estimates) {
     for (const id of [visit.source_estimate_id, estimateByVisitId.get(visit.id)]) {
       if (out.has(id)) out.get(id).visitBooked = true;
     }
+  }
+  return out;
+}
+
+/**
+ * The lead each estimate belongs to, so Quotes shows the person once (owner 2026-12-25). A lead still being worked
+ * comes before a closed one, then the newest.
+ *
+ * @param {Function} database  knex-like handle
+ * @param {string[]} ids  estimate ids
+ * @returns {Promise<Map<string, {leadId: string, leadStatus: string}>>} by estimate id; absent when it has no lead
+ */
+async function leadByEstimateId(database, ids) {
+  if (!ids.length) return new Map();
+  const rows = await database('leads')
+    .whereIn('estimate_id', ids)
+    .whereNull('deleted_at')
+    .select('id', 'estimate_id', 'status')
+    .orderBy('first_contact_at', 'desc');
+  const open = (row) => OPEN_LEAD_STATUSES.includes(row.status);
+  const out = new Map();
+  for (const row of [...rows.filter(open), ...rows.filter((r) => !open(r))]) {
+    if (!out.has(row.estimate_id)) out.set(row.estimate_id, { leadId: row.id, leadStatus: row.status });
   }
   return out;
 }
@@ -305,6 +329,7 @@ function staffReasonOnExpiredAllowed(estimate, body = {}) {
 
 module.exports = {
   handledByEstimateId,
+  leadByEstimateId,
   ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId, lastCalledAtByEstimateId,
   CALL_OUTCOME_ACTION, staffFirstName, lastCallOutcomeByEstimateId, stillDecidingByEstimateId, callTodayFields, callLogPhoneFor, staffReasonOnExpiredAllowed,
   CUSTOMER_ANSWERED_SQL,
