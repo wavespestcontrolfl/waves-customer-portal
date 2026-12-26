@@ -8,7 +8,7 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, getServiceLabel, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -720,7 +720,7 @@ describe('mixed-estimate approval microcopy', () => {
 
     render(<WavesShell><EstimateViewPage /></WavesShell>);
 
-    await screen.findByText('1 Recurring Service Way');
+    await screen.findByText(/1 Recurring Service Way/);
     expect(await screen.findByText(/Backed by the Waves Guarantee/i)).toBeInTheDocument();
     expect(screen.queryByText(/Written estimate scope and terms apply/i)).not.toBeInTheDocument();
   });
@@ -774,7 +774,7 @@ describe('mixed-estimate approval microcopy', () => {
 
     render(<WavesShell><EstimateViewPage /></WavesShell>);
 
-    await screen.findByText('1 Rodent Plan Way');
+    await screen.findByText(/1 Rodent Plan Way/);
     const footer = within(screen.getByRole('contentinfo'));
     expect(await footer.findByText(/Written estimate scope and terms apply/i)).toBeInTheDocument();
     expect(footer.queryByText(/Backed by the Waves Guarantee/i)).not.toBeInTheDocument();
@@ -881,7 +881,6 @@ describe('mixed-estimate approval microcopy', () => {
 
     expect(await screen.findByRole('heading', { name: /German roach cleanout quote is ready/i })).toBeInTheDocument();
     expect(screen.queryByText(/100% guaranteed/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/actual property/i)).toBeInTheDocument();
     expect(screen.getByText('$350.00')).toBeInTheDocument();
     expect(screen.getByText(/Two targeted visits that clear the roaches/i)).toBeInTheDocument();
 
@@ -1772,80 +1771,6 @@ describe('TerminalStateCard', () => {
     expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
     expect(screen.getByText(/quick site visit/i)).toBeInTheDocument();
     expect(screen.queryByText('Commercial low confidence site confirmation')).not.toBeInTheDocument();
-  });
-});
-
-describe('getServiceLabel', () => {
-  it('uses tree and shrub cadence labels instead of pest control copy', () => {
-    expect(getServiceLabel(
-      { key: 'standard', label: 'Bi-monthly', serviceCategory: 'tree_shrub' },
-      {},
-      { services: [{ key: 'tree_shrub', label: 'Tree & Shrub', isRecurring: true }] },
-    )).toBe('Bi-monthly Tree & Shrub');
-  });
-
-  it('keeps pest control cadence copy for pest estimates', () => {
-    expect(getServiceLabel(
-      { key: 'quarterly', label: 'Quarterly' },
-      {},
-      { services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }] },
-    )).toBe('Quarterly Pest Control');
-  });
-
-  it('uses the estimate service in one-time choice labels', () => {
-    expect(getServiceLabel(
-      { key: 'seasonal9', label: 'Seasonal', serviceCategory: 'mosquito' },
-      { showOneTimeOption: true },
-      {
-        anchorOneTimePrice: 275,
-        services: [{ key: 'mosquito', label: 'Mosquito Control', isRecurring: true }],
-      },
-    )).toBe('Seasonal Mosquito Control or One-Time Mosquito Control');
-  });
-
-  it('pins the label to an accepted one-time booking on a mixed estimate', () => {
-    expect(getServiceLabel(
-      { key: 'quarterly', label: 'Quarterly' },
-      { showOneTimeOption: true },
-      {
-        anchorOneTimePrice: 202,
-        services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }],
-      },
-      'one_time',
-    )).toBe('One-Time Pest Control');
-  });
-
-  it('drops the one-time choice suffix once a recurring plan is accepted', () => {
-    expect(getServiceLabel(
-      { key: 'quarterly', label: 'Quarterly' },
-      { showOneTimeOption: true },
-      {
-        anchorOneTimePrice: 202,
-        services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }],
-      },
-      'recurring',
-    )).toBe('Quarterly Pest Control');
-  });
-
-  it('excludes fee/review rows from the one-time eyebrow', () => {
-    expect(getServiceLabel(null, { isOneTimeOnly: true }, {
-      oneTimeBreakdown: {
-        items: [
-          { label: 'German Roach Cleanout', amount: 350 },
-          { label: 'WDO Inspection', amount: 150 },
-          { label: 'WaveGuard Setup', amount: 99 },
-          { label: 'Prepay credit', amount: 0 },
-        ],
-      },
-    })).toBe('German Roach Cleanout');
-  });
-
-  it('falls back to non-billable row labels when nothing billable remains', () => {
-    expect(getServiceLabel(null, { isOneTimeOnly: true }, {
-      oneTimeBreakdown: {
-        items: [{ label: 'WDO Inspection', amount: 150 }],
-      },
-    })).toBe('WDO Inspection');
   });
 });
 

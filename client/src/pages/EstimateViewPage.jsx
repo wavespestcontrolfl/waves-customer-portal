@@ -256,22 +256,18 @@ const estimateCallCtaStyle = {
   textDecoration: 'none', fontSize: 14, fontWeight: 700,
 };
 
-// Universal hero headline (owner directive 2026-07-03). The eyebrow line
-// ("Your estimate · <quoted services>") carries the service specifics, so
-// the headline itself never has to guess at per-service phrasing — and can
-// never invite a "choose your option" on an estimate with nothing to choose.
-const UNIVERSAL_HEADLINE = 'Hello {first}, your estimate is ready!';
+const UNIVERSAL_HEADLINE = '{first}, your estimate is ready';
 
-// Hero follows the CTA state (estimate audit 2026-07-07, finding #5): a
-// terminal page must not promise "your plan is ready!" above a call-us /
-// booked / declined card. Status statements only — no service claims, so
-// they're category-safe without per-pack copy. A null eyebrow falls back
-// to the standard "Your estimate · {service}" kicker.
+// The title follows the CTA state (estimate audit 2026-07-07, finding #5): a
+// terminal page must not say "your plan is ready" above a call-us / booked /
+// declined card.
 const TERMINAL_HERO = {
-  accepted: { h1: 'Hello {first}, your plan is booked!', eyebrow: 'Your Waves plan' },
-  quote_required: { h1: 'Hello {first}, your custom quote is in the works.', eyebrow: 'Your custom quote' },
-  declined: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
-  expired: { h1: 'This estimate has expired', eyebrow: null },
+  accepted: 'You\u2019re booked, {first}',
+  quote_required: '{first}, your quote needs a quick inspection',
+  // Held for something other than an inspection (a manager's review, a retired plan).
+  quote_held: '{first}, we\u2019re finishing your quote',
+  declined: '{first}, here\u2019s your Waves estimate',
+  expired: 'This estimate has expired',
 };
 
 const BOOKING_SECTION_ID = 'estimate-booking-section';
@@ -454,27 +450,6 @@ function selectedServiceCadenceCombo(pricing = {}, services = [], selected = {})
     const sel = c.selection || {};
     return Object.keys(sel).length === axisKeys.length && axisKeys.every((k) => sel[k] === current[k]);
   }) || null;
-}
-
-function serviceLabelForKey(key) {
-  switch (key) {
-    case 'tree_shrub': return 'Tree & Shrub';
-    case 'lawn_care': return 'Lawn Care';
-    case 'mosquito': return 'Mosquito Control';
-    case 'mosquito_misting': return 'Mosquito Misting Service Plan';
-    case 'termite_bait': return 'Termite Bait';
-    case 'palm_injection': return 'Palm Injection';
-    case 'rodent_bait': return 'Rodent Bait Stations';
-    case 'pest_control': return 'Pest Control';
-    default: return 'Service';
-  }
-}
-
-// Customer-facing service label — normalizes the server's short section
-// labels (owner directive: "Mosquito" always reads "Mosquito Control").
-function displayServiceLabel(label) {
-  const clean = String(label || '').trim();
-  return /^mosquito$/i.test(clean) ? 'Mosquito Control' : clean;
 }
 
 function serviceKeysForEstimateSection(section = {}) {
@@ -679,23 +654,6 @@ export function estimateAddServiceOffer(services = [], serviceMode = 'recurring'
   return null;
 }
 
-function recurringServiceForEstimate(pricing = {}) {
-  const services = Array.isArray(pricing?.services) ? pricing.services : [];
-  return services.find((service) => service?.isRecurring) || services[0] || null;
-}
-
-function frequencyServiceCategory(frequency = {}, pricing = {}) {
-  if (frequency?.serviceCategory) return frequency.serviceCategory;
-  const service = recurringServiceForEstimate(pricing);
-  return service?.key || pricing?.serviceCategory || 'pest_control';
-}
-
-function labelAlreadyIncludesService(frequencyLabel, serviceLabel) {
-  const left = String(frequencyLabel || '').toLowerCase();
-  const right = String(serviceLabel || '').toLowerCase();
-  return !!left && !!right && (left.includes(right) || right.includes(left));
-}
-
 // Liquid-glass theme — now unconditional on every estimate (the old page was
 // retired at 100% rollout). Only the marketing COPY stays category-scoped via
 // glassCopyActive(); the visual theme mounts for all estimates.
@@ -726,22 +684,12 @@ function SkeletonBlock({ minHeight = null }) {
   );
 }
 
-// Loading-state stand-in for the hero's data-dependent tail (subline, four
-// contact lines, estimate#/dates) — without it the loaded hero grows ~200px
-// when /data lands and everything below jumps (CLS 0.259, estimate audit
-// 2026-07-07). Bar sizes approximate the real line boxes; the goal is that
-// the swap moves content by pixels, not viewports.
+// Loading-state stand-in for the line under the title, so the page does not
+// jump when /data lands (CLS 0.259, estimate audit 2026-07-07).
 function HeaderTailSkeleton() {
   return (
     <div aria-hidden="true" style={{ padding: '0 0 24px' }}>
       <div style={{ height: 16, width: '90%', maxWidth: 480, background: ESTIMATE_CHROME, borderRadius: 6 }} />
-      <div style={{ height: 16, width: '72%', maxWidth: 400, background: ESTIMATE_CHROME, borderRadius: 6, marginTop: 8 }} />
-      <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
-        {[120, 180, 140, 220].map((w) => (
-          <div key={w} style={{ height: 14, width: w, background: ESTIMATE_CHROME, borderRadius: 6 }} />
-        ))}
-      </div>
-      <div style={{ height: 15, width: 260, maxWidth: '85%', background: ESTIMATE_CHROME, borderRadius: 6, marginTop: 12 }} />
     </div>
   );
 }
@@ -904,96 +852,41 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
   );
 }
 
-// Mirrors the server-rendered hero's phone display: 10-digit US numbers get
-// the (xxx) xxx-xxxx treatment, anything else renders as stored.
-function formatCustomerPhone(phone) {
-  const raw = String(phone || '').replace(/\D/g, '');
-  const digits = raw.length === 11 && raw.startsWith('1') ? raw.slice(1) : raw;
-  if (digits.length === 10) return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-  return String(phone || '').trim();
+// "10225 Kalamazoo Pl, Parrish, FL 34219" reads as "10225 Kalamazoo Pl, Parrish" under the title.
+function shortAddress(address) {
+  return String(address || '').trim().replace(/,\s*(?:FL|Florida)(?:\s+\d{5}(?:-\d{4})?)?(?:,?\s*USA)?$/i, '');
 }
 
-// Eyebrow type treatment — shared by the "Your estimate · …" kicker and the
-// customer-contact lines under the headline (matches the SSR .hero-contact).
-const HEADER_EYEBROW_STYLE = {
-  fontSize: 14,
-  color: ESTIMATE_MUTED,
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase',
-  fontWeight: 700,
-};
-
-function headerLayoutStyles(phone) {
-  return phone
-    ? { wrap: '0 0 10px', eyebrowMb: 4, h1Size: 'clamp(26px, 7vw, 34px)', subMargin: '8px 0 0', contactMt: 8, contactGap: 1, contactSize: 14, metaMt: 6, metaLh: 1.35 }
-    : { wrap: '8px 0 20px', eyebrowMb: 8, h1Size: 'clamp(34px, 5vw, 48px)', subMargin: '14px 0 0', contactMt: 12, contactGap: 2, contactSize: 16, metaMt: 10, metaLh: 1.5 };
+function priceGoodThrough(expiresAt) {
+  const d = expiresAt ? new Date(expiresAt) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  return `Price good through ${formatETDate(d, { month: 'long', day: 'numeric', year: 'numeric' })}.`;
 }
 
-function headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone }) {
-  const clean = (v) => String(v || '').trim();
-  if (!phone) return [nameLine, clean(customerEmail), clean(phoneDisplay), clean(address)].filter(Boolean);
-  const contactPair = [clean(phoneDisplay), clean(customerEmail)].filter(Boolean).join(' · ');
-  return [nameLine, clean(address), contactPair].filter(Boolean);
+function estimateTitle(headline, firstName) {
+  if (firstName) return headline.replace('{first}', firstName);
+  const plain = headline.replace(/^\{first\}, /, '').replace(/,? ?\{first\}/, '');
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
-function Header({ customerFirstName, customerName, customerEmail, customerPhone, address, serviceLabel, headline, eyebrowOverride = null, subline = null, createdAt = null, expiresAt = null, slug = null }) {
-  const firstName = customerFirstName || 'there';
-  const headlineText = String(headline || UNIVERSAL_HEADLINE).replace('{first}', firstName);
-  const phoneDisplay = formatCustomerPhone(customerPhone);
-  const nameLine = String(customerName || '').trim();
-  const fmtDate = (value) => {
-    if (!value) return null;
-    const d = new Date(value);
-    return Number.isNaN(d.getTime())
-      ? null
-      : formatETDate(d, { month: 'long', day: 'numeric', year: 'numeric' });
-  };
-  const issuedDisplay = fmtDate(createdAt);
-  const expiresDisplay = fmtDate(expiresAt);
+function Header({ customerFirstName, address = null, expiresAt = null, headline = null }) {
   const phone = useIsMobile(560);
-  const s = headerLayoutStyles(phone);
-  const displayedContactLines = headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone });
+  const place = shortAddress(address);
+  const line = [place ? `${place}.` : '', priceGoodThrough(expiresAt)].filter(Boolean).join(' ');
   return (
-    <div style={{ padding: s.wrap }}>
-      <div style={{ ...HEADER_EYEBROW_STYLE, marginBottom: s.eyebrowMb }}>
-        {/* The glass eyebrow carries the plan framing itself, so it drops the
-            "· {service}" suffix instead of stacking both. */}
-        {eyebrowOverride || `Your estimate${serviceLabel ? ` · ${serviceLabel}` : ''}`}
-      </div>
+    <div style={{ padding: phone ? '0 0 10px' : '8px 0 20px' }}>
       <h1 style={{
-        fontSize: s.h1Size,
+        fontSize: phone ? 'clamp(26px, 7vw, 34px)' : 'clamp(34px, 5vw, 48px)',
         fontWeight: 500,
         letterSpacing: '-0.01em',
         lineHeight: 1.1,
         color: ESTIMATE_TEXT,
         margin: 0,
       }}>
-        {headlineText}
+        {estimateTitle(headline || UNIVERSAL_HEADLINE, customerFirstName)}
       </h1>
-      {subline ? (
-        <p style={{ margin: s.subMargin, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.45, maxWidth: '62ch' }}>
-          {subline}
-        </p>
-      ) : null}
-      {displayedContactLines.length ? (
-        <div style={{ marginTop: s.contactMt, display: 'grid', gap: s.contactGap }}>
-          {displayedContactLines.map((line) => (
-            <div key={line} data-gt="" style={{ fontSize: s.contactSize, fontWeight: 600, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>{line}</div>
-          ))}
-        </div>
-      ) : null}
-      {(slug || issuedDisplay || expiresDisplay) ? (
-        <div style={{ marginTop: s.metaMt, fontSize: 14, lineHeight: s.metaLh }}>
-          {slug ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate #: {slug}</strong>
-          ) : null}
-          {issuedDisplay ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate issued: {issuedDisplay}</strong>
-          ) : null}
-          {expiresDisplay ? (
-            <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate expiration: {expiresDisplay}</strong>
-          ) : null}
-        </div>
+      {line ? (
+        <p style={{ margin: '8px 0 0', fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>{line}</p>
       ) : null}
     </div>
   );
@@ -1318,52 +1211,6 @@ export function EstimateAskBar({
       ) : null}
     </section>
   );
-}
-
-// `acceptedMode` pins the label to the mode the customer actually accepted
-// ('one_time' | 'recurring'): a terminal/success header must not re-offer the
-// "X or One-Time X" choice, and an accepted one-time booking on a mixed
-// estimate reads "One-Time X", not the default recurring cadence.
-export function getServiceLabel(frequency, estimate, pricing, acceptedMode = null) {
-  if (estimate?.isOneTimeOnly) {
-    // Every billable line belongs in the eyebrow, not just the first —
-    // mirrors the SSR page's quotedOneTimeNames.join(' + '). Fee/review rows
-    // (inspections, $0 credits, WaveGuard setup) aren't quoted services, but
-    // if nothing billable remains they're better than "One-time service".
-    const rows = (pricing?.oneTimeBreakdown?.items || [])
-      .filter((item) => item && item.kind !== 'discount');
-    const billable = rows.filter((item) => !isNonBillableBreakdownRow(item));
-    const names = (billable.length ? billable : rows)
-      .map((item) => String(item.label || '').trim())
-      .filter(Boolean);
-    const unique = [...new Set(names)];
-    return unique.length ? unique.join(' + ') : 'One-time service';
-  }
-  // A multi-service plan names every quoted service (SSR parity:
-  // quotedServiceNames.join(' + ')) — the per-section cards below carry
-  // each service's own cadence, so the eyebrow stays cadence-free here.
-  const recurringSections = pricingServices(pricing).filter((section) => section?.isRecurring);
-  if (recurringSections.length > 1) {
-    return recurringSections.map((section) => displayServiceLabel(section.label) || serviceLabelForKey(section.key)).join(' + ');
-  }
-  const category = frequencyServiceCategory(frequency, pricing);
-  const service = recurringServiceForEstimate(pricing);
-  const serviceLabel = displayServiceLabel(service?.label) || serviceLabelForKey(category);
-  if (acceptedMode === 'one_time') {
-    return `One-Time ${serviceLabel}`;
-  }
-  if (!acceptedMode && estimate?.showOneTimeOption && (pricing?.anchorOneTimePrice || 0) > 0) {
-    const recurringLabel = frequency?.label
-      ? (labelAlreadyIncludesService(frequency.label, serviceLabel) ? frequency.label : `${frequency.label} ${serviceLabel}`)
-      : serviceLabel;
-    return `${recurringLabel} or One-Time ${serviceLabel}`;
-  }
-  if (frequency?.label) {
-    return labelAlreadyIncludesService(frequency.label, serviceLabel)
-      ? frequency.label
-      : `${frequency.label} ${serviceLabel}`;
-  }
-  return 'Custom quote';
 }
 
 function isPreSlabBreakdownItem(item = {}) {
@@ -6474,8 +6321,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     const frame = window.requestAnimationFrame(() => scrollToPaymentSection());
     return () => window.cancelAnimationFrame(frame);
   }, [websitePickTick]);
-  // First open slot ymd, reported up by SlotPicker for the hero {date} token.
-  const [firstSlotDate, setFirstSlotDate] = useState(null);
   // Slot metadata for the glass slot-aware CTAs/tech chip ("Approve — Tue
   // 9:00 AM") — SlotPicker reports it alongside the id; cleared with it.
   const [selectedSlotMeta, setSelectedSlotMeta] = useState(null);
@@ -9669,11 +9514,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // bundle pack), and every use below still falls back to the standard copy
   // when glass is off. `glassContent` alone gates the service-agnostic swaps.
   const glassContent = glassCopyActive();
-  // One-time-only estimates overlay a terms-neutral hero on the category
-  // pack — the packs' recurring promises (unlimited callbacks, money-back
-  // guarantee) don't apply to a one-visit quote (owner 2026-07-23).
-  // Review-gated quotes get the confirm-with-you variant instead of
-  // "approve online and pick a day" (codex P2 r3).
+  // One-time-only estimates take a one-job title in place of the pack's plan title,
+  // unless the pack is for the one-time service itself.
   const serviceSpecificOneTimeHero = new Set([
     'termite_trenching', 'pre_slab_termiticide', 'bora_care',
     'wdo_inspection', 'termite_foam', 'trap_only',
@@ -9682,14 +9524,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // 'none' (noGuaranteeClaims — termite work, or a service it can't
   // classify, anywhere on the estimate), 'satisfaction'
   // (noEstimateWideGuarantee — a rodent or commercial service) or 'all'.
-  // Every copy surface reads it; under 'none' the one-time hero drops
-  // "satisfaction guaranteed" too.
+  // Every copy surface reads it.
   const pageGuaranteeScope = guaranteeScope(estimate || {});
   const categoryGlassPack = estimate.isOneTimeOnly === true
     ? glassOneTimeHeroOverlay(glassEstimateCopyFor(serviceCategory), {
-      reviewBeforeBooking,
       preserveServiceHero: serviceSpecificOneTimeHero,
-      noGuarantee: pageGuaranteeScope === 'none',
     })
     : glassEstimateCopyFor(serviceCategory);
   // One-time-only service copy (server contract pricing.oneTimeServiceCopy —
@@ -9702,56 +9541,20 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     : null;
   // Applied with or without the category glass pack — the server-rendered
   // page applies the service hero unconditionally (codex #3823 deferred P2).
-  const heroGlassPack = glassPackWithOneTimeHero(categoryGlassPack, oneTimeServiceCopy, { reviewBeforeBooking });
+  const heroGlassPack = glassPackWithOneTimeHero(categoryGlassPack, oneTimeServiceCopy);
   // Apply the estimate-wide rule last: an authored proposal can add termite
   // work while stale engine pricing still supplies a guaranteed one-time
   // service hero, and that overlay must not restore the removed claim.
   const glassPack = glassPackWithoutGuarantee(heroGlassPack, pageGuaranteeScope);
-  // Personalization tokens (owner 2026-07-06): {city} from the service
-  // address, {date} from the first open slot (SlotPicker reports it up via
-  // onFirstSlotDate; 'tomorrow' until it loads). {first} stays Header's job.
-  const estimateCity = (() => {
-    const m = /,\s*([^,]+),\s*FL\b/i.exec(String(estimate.address || ''));
-    return m ? m[1].trim() : null;
-  })();
-  const soonestSlotLabel = firstSlotDate
-    ? new Date(`${firstSlotDate}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
-    : null;
-  // Until a REAL first slot is known (still loading, request failed, or no
-  // openings), the "as soon as {date}" clause is dropped rather than guessed
-  // — a "tomorrow" placeholder can contradict the slot picker below (codex
-  // P2, PR #2439). The residual-token replace guards any future pack string
-  // that uses {date} outside that phrase. {city} gets the same treatment:
-  // when the address doesn't parse, strip the clause position-safely — a
-  // literal 'your city' substitution rendered "your pest-free your city
-  // plan is ready!".
-  const fillGlassTokens = (str) => {
-    if (!str) return str;
-    const withCity = estimateCity
-      ? String(str).replace(/\{city\}/g, estimateCity)
-      : String(str)
-        .replace(/\s+in \{city\}/gi, '')
-        .replace(/\{city\}\s+home/gi, 'home')
-        .replace(/\s*\{city\}\s*/g, ' ')
-        .replace(/ {2,}/g, ' ');
-    return soonestSlotLabel
-      ? withCity.replace(/\{date\}/g, soonestSlotLabel)
-      : withCity.replace(/\s*as soon as \{date\}/gi, '').replace(/\{date\}/g, 'soon');
-  };
-  const headline = fillGlassTokens(glassPack?.heroH1) || UNIVERSAL_HEADLINE;
+  const headline = glassPack?.heroH1 || UNIVERSAL_HEADLINE;
   const intelligenceDisplay = isRegulatedCertificateSurface ? null : estimate.intelligence;
   const askChips = oneTimeServiceCopy?.askChips?.length
     ? oneTimeServiceCopy.askChips
     : (glassPack?.askChips || pricing.askChips);
   const headerContactProps = {
     customerFirstName: estimate.customerFirstName,
-    customerName: estimate.customerName,
-    customerEmail: estimate.customerEmail,
-    customerPhone: estimate.customerPhone,
     address: estimate.address,
-    createdAt: estimate.createdAt,
     expiresAt: estimate.expiresAt,
-    slug: estimate.slug,
   };
   const renderFlags = pricing?.renderFlags || {};
   // A refused plan quote (staleQuoteNote) books nothing: the picker, the pick-a-time prompts, the sticky
@@ -10457,11 +10260,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // than a wrong recap. (New accepts always persist it.) Declined/expired
     // keep just the terminal card too.
     // A commercial proposal is quote_required by design but its terminal card
-    // says "Your formal proposal is ready." — the generic "in the works" hero
-    // would contradict it, so proposals get their own status statement.
+    // carries the proposal itself, so the inspection title would contradict it.
     const stateHero = cta.terminalState === 'quote_required' && isCommercialProposal
-      ? { h1: 'Hello {first}, your formal proposal is ready.', eyebrow: 'Your commercial proposal' }
-      : TERMINAL_HERO[cta.terminalState] || null;
+      ? '{first}, your proposal is ready'
+      : TERMINAL_HERO[cta.terminalState === 'quote_required' && quoteRequiredReason && !/inspection/i.test(quoteRequiredReason)
+        ? 'quote_held'
+        : cta.terminalState] || null;
     if (cta.terminalState === 'accepted' && estimate.annualPlanOfferClosed) {
       // Slice 3b: accepted, but the termite annual offer closed unsigned —
       // nothing was booked or billed, so never the booked page (Codex #4922
@@ -10474,9 +10278,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {estimateActionBar}
           <Header
             customerFirstName={estimate.customerFirstName}
-            serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, estimate.acceptedServiceMode || null)}
-            headline="This plan offer has closed."
-            eyebrowOverride={null}
+            headline="This plan offer has closed"
           />
           <AnnualOfferClosedCard />
         </Page>
@@ -10496,9 +10298,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {estimateActionBar}
           <Header
             customerFirstName={estimate.customerFirstName}
-            serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, estimate.acceptedServiceMode || null)}
-            headline={stateHero?.h1 || headline}
-            eyebrowOverride={stateHero ? stateHero.eyebrow : null}
+            headline={stateHero || headline}
           />
           {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
           <TerminalStateCard
@@ -10532,10 +10332,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
         {estimateActionBar}
         <Header
-          {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
-          headline={stateHero?.h1 || headline}
-          eyebrowOverride={stateHero ? stateHero.eyebrow : (glassPack?.eyebrow || null)}
+          customerFirstName={estimate.customerFirstName}
+          // The contact card right below carries the address, and only an open price has a date.
+          {...(isCommercialProposal ? headerContactProps : null)}
+          headline={stateHero || headline}
         />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* The server projects changes for any accept-active row, which includes
@@ -10647,10 +10447,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {estimateActionBar}
         <Header
           {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing, serviceMode)}
           // Just accepted — the booked hero, not the sales pitch.
-          headline={TERMINAL_HERO.accepted.h1}
-          eyebrowOverride={TERMINAL_HERO.accepted.eyebrow}
+          headline={TERMINAL_HERO.accepted}
         />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {successCard}
@@ -10714,10 +10512,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {estimateActionBar}
         <Header
           {...headerContactProps}
-          serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
           headline={headline}
-          eyebrowOverride={glassPack?.eyebrow || null}
-          subline={fillGlassTokens(glassPack?.heroSub) || null}
         />
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
@@ -11153,8 +10948,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                     setSelectedSlotMeta(null);
                   }}
                   onMultiHourStatus={setSlotMultiHourOverride}
-                  onFirstSlotDate={setFirstSlotDate}
-                  cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
                   onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)}
@@ -11279,12 +11072,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {estimateActionBar}
       <Header
         {...headerContactProps}
-        serviceLabel={getServiceLabel(currentFrequency, estimate, pricing)}
         headline={headline}
-        eyebrowOverride={glassPack?.eyebrow || null}
-        // The booking-forward subline only belongs where booking is still on
-        // the table — terminal and success states keep the plain hero.
-        subline={fillGlassTokens(glassPack?.heroSub) || null}
       />
 
       {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}

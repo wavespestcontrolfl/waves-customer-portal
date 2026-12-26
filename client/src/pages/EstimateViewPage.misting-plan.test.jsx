@@ -91,13 +91,9 @@ afterEach(() => {
 describe('estimate page: mosquito misting system plan', () => {
   it('leads with the misting hero and the plan name, never the barrier mosquito copy', async () => {
     await renderPage(payload());
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello Dana, your misting system estimate is ready!');
-    expect(text()).toContain('Your misting system plan');
-    expect(text()).toContain('We install your misting system, then service it every month.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dana, your misting system estimate is ready');
     expect(screen.getByRole('heading', { level: 2, name: 'Mosquito Misting Service Plan' })).toBeInTheDocument();
-    expect(text()).not.toContain('Mosquito Defense by Waves');
-    expect(text()).not.toContain('mosquito-free backyard');
-    expect(text()).not.toContain('Priced from your actual lot');
+    expect(text()).not.toContain('Mosquito control');
   });
 
   it('has exactly one monthly cadence at $59 per application: no ladder buttons, nothing recommended, no WaveGuard tier', async () => {
@@ -161,7 +157,7 @@ describe('estimate page: barrier mosquito program is unchanged', () => {
       },
     });
     await renderPage(barrier);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello Dana, your mosquito-free backyard plan is ready!');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dana, your mosquito control plan is ready');
     expect(screen.getByRole('heading', { level: 2, name: 'Mosquito control' })).toBeInTheDocument();
     expect(document.querySelector('[data-testid="misting-refill-line"]')).toBeNull();
     expect(text()).not.toContain('Mosquito Misting Service Plan');

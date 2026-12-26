@@ -1193,7 +1193,7 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
     expect(screen.getByRole('button', { name: /Friday, June 5, 1:00 PM–3:00 PM/i })).toBeInTheDocument();
   });
 
-  it('reconciles onFirstSlotDate and triggers 90-day look-ahead when excludedSlotKeys removes the sole 14-day opening', async () => {
+  it('triggers 90-day look-ahead when excludedSlotKeys removes the sole 14-day opening', async () => {
     const fetchMock = vi.fn((url) => {
       if (String(url).includes('windowDays=90')) {
         return Promise.resolve(jsonResponse({
@@ -1208,14 +1208,12 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
       }));
     });
     vi.stubGlobal('fetch', fetchMock);
-    const onFirstSlotDate = vi.fn();
 
     render(
       <SlotPicker
         token="estimate-token"
         selectedSlotId={null}
         onSelect={vi.fn()}
-        onFirstSlotDate={onFirstSlotDate}
         refreshSignal={0}
         excludedSlotKeys={['2099-06-01_13-00_tech-1']}
         serviceMode="recurring"
@@ -1223,7 +1221,6 @@ describe('SlotPicker Phase 1 — full calendarSlots, AI search race/reset, and l
       />,
     );
 
-    await waitFor(() => expect(onFirstSlotDate).toHaveBeenLastCalledWith(null));
     expect(await screen.findByText(/The next 2 weeks are full/i)).toBeInTheDocument();
   });
 });

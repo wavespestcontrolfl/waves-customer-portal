@@ -344,8 +344,6 @@ export default function SlotPicker({
   firstVisitService,
   onFirstVisitServiceChange,
   onMultiHourStatus,
-  onFirstSlotDate = null,
-  cityLabel = null,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
   onContactReview = null,
@@ -399,20 +397,6 @@ export default function SlotPicker({
   }, [glass]);
 
   const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
-
-  // Report the first open slot's date up to the page (hero {date} token).
-  // A loaded response with NO slots reports null so the page drops a stale
-  // date instead of keeping an earlier claim (codex P2, PR #2439); before
-  // load it stays silent so the page's neutral copy holds.
-  useEffect(() => {
-    if (!onFirstSlotDate || !activeData) return;
-    // Apply the same staleness filter the pills use — otherwise the hero
-    // promises a day whose slots render disabled. freshnessTick keeps the
-    // claim honest while the page sits open.
-    const slots = [...(activeData?.primary || []), ...(activeData?.expander || [])];
-    const firstOpen = glass ? slots.find((s) => !glassSlotIsStale(s)) : slots[0];
-    onFirstSlotDate(firstOpen?.date || null);
-  }, [activeData, onFirstSlotDate, glass, freshnessTick]);
 
   // Past-14-days look-ahead: reads the 90-day horizon once when the 14-day list
   // is a bookable answer with no slots (the dead end). See slotLookahead.js.
