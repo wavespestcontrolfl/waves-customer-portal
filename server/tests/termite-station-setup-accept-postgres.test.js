@@ -272,6 +272,35 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(booked.pricing.bookedFirstService).toBe('pest_control');
   });
 
+  test.each([['booked', 'invoice sent'], ['billed', 'invoice sent'], ['booked', 'standard']])('a setup the office already %s before the customer accepted (%s): not shown and not billed again', async (how, mode) => {
+    const data = quote(mode === 'standard' ? { ...YEARLY, ...PEST } : YEARLY);
+    const { estimateId, token, phone } = await estimateFixture(mockTransaction, {
+      estimateData: data, monthly: data.result.recurring.monthlyTotal, annual: data.result.recurring.monthlyTotal * 12, onetime: data.result.oneTime.total,
+    });
+    const customerId = randomUUID();
+    await mockTransaction('customers').insert({ id: customerId, first_name: 'Fixture', phone, property_type: 'residential' });
+    await mockTransaction('estimates').where({ id: estimateId }).update({ customer_id: customerId, bill_by_invoice: mode !== 'standard' });
+    const catalog = async (key) => mockTransaction('services').where({ service_key: key }).first('id', 'name');
+    const service = await catalog(how === 'booked' ? 'termite_installation_setup' : 'termite_bait');
+    const visitId = randomUUID();
+    await mockTransaction('scheduled_services').insert({
+      id: visitId, customer_id: customerId, source_estimate_id: estimateId, scheduled_date: etDateString(addETDays(new Date(), 9)),
+      service_id: service.id, service_type: service.name, status: 'completed', estimated_price: how === 'booked' ? setupRowOf(data).price : 0, is_recurring: false,
+    });
+    if (how === 'billed') {
+      await require('../services/invoice').create({
+        database: mockTransaction, customerId, scheduledServiceId: visitId, title: 'Setup', lineItems: [{ description: 'Station Setup', quantity: 1, unit_price: setupRowOf(data).price }],
+      });
+    }
+    const page = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+    expect(page.pricing.termiteStationSetupFee).toBeUndefined();
+    const res = await putAccept(token, {});
+    expect(res.status).toBe(200);
+    const invoices = await mockTransaction('invoices').where({ customer_id: customerId });
+    expect(invoices).toHaveLength(how === 'billed' ? 2 : 1);
+    expect(setupLines(invoices)).toHaveLength(0);
+  });
+
   test('an invoice-mode draft adds the setup to its lines and its amount, and stays as is without one', () => {
     const { addSetupToDraft } = require('../services/termite-station-setup');
     const draft = { amount: 299, title: 'Termite Bait — first year', lineItems: [{ description: 'Termite Bait', amount: 299 }] };

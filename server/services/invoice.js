@@ -6567,6 +6567,13 @@ async function setupClaimOfInvoice(conn, invoiceId) {
   return require("./termite-station-setup").termiteSetupClaim(conn, claim);
 }
 
+// The other setup claims of the series, to settle on a restore. None for a termite setup: one that bills it already refused
+// the restore, and a voided invoice keeps its claim, or restoring that one later could not see this one.
+async function siblingSetupClaims(conn, anchorId, invoiceId, claimRecord) {
+  if (claimRecord?.termite) return [];
+  return conn("setup_fee_claims").where({ scheduled_service_id: anchorId }).whereNot({ invoice_id: invoiceId }).select("id", "invoice_id");
+}
+
 async function isRodentRoot(conn, root) {
   const { authoritativeServiceKey, isRodentBaitProgramKey } = require("./secure-appointment-plans");
   return isRodentBaitProgramKey(await authoritativeServiceKey(conn, root));
@@ -13656,10 +13663,7 @@ const InvoiceService = {
       // and retire the stamp while the paid sibling stays silently
       // collectible alongside the reinstated invoice. Same per-sibling
       // disposition as the prepay-revival loop above.
-      const siblingClaims = await conn("setup_fee_claims")
-        .where({ scheduled_service_id: anchorId })
-        .whereNot({ invoice_id: invoiceRow.id })
-        .select("id", "invoice_id");
+      const siblingClaims = await siblingSetupClaims(conn, anchorId, invoiceRow.id, claimRecord);
       for (const siblingClaim of siblingClaims || []) {
         // An UNPAID sibling is retired automatically (codex #3591 r49
         // local P0) — the reinstated invoice becomes THE setup carrier;

@@ -206,6 +206,13 @@ function setupLineCents(lineItems, setupLineRe = /one-time setup fee/i) {
     }, 0);
 }
 
+// The visits whose invoices may already bill a setup: the series', or the ones the caller found (a replaced series too).
+function setupBillVisitIds(trx, parentId, billedVisitIds) {
+  return billedVisitIds || trx('scheduled_services').select('id').where(function series() {
+    this.where({ id: parentId }).orWhere({ recurring_parent_id: parentId });
+  });
+}
+
 // The series an estimate's setup fee can live on: its own roots, plus the
 // series PARENT of any appointment the accept adopted (source_estimate_id
 // stays on that CHILD while the fee is stamped on its parent, which may belong
@@ -334,7 +341,7 @@ async function deferredSetupFeeCovers(conn, estimate, { completingVisitId = null
 // is left alone and null is returned); a negative stamp is a completion
 // mid-mint that bills the fee itself and is never touched here. Failures
 // propagate so the stamp clear and the alert commit or roll back together.
-async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe } = {}) {
+async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe, billedVisitIds } = {}) {
   if (!parentId || !customerId || !(Number(rawAmount) > 0)) return null;
   // An annual prepay covering the PERFORMED visit waives this fee: it waits,
   // it is not the office's.
@@ -354,9 +361,7 @@ async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId
   const feeCents = Math.round(amount * 100);
   // Linked to a series visit directly OR through its service record (the
   // same direct-or-service-record linkage completion honors).
-  const seriesVisitIds = trx('scheduled_services').select('id').where(function series() {
-    this.where({ id: parentId }).orWhere({ recurring_parent_id: parentId });
-  });
+  const seriesVisitIds = setupBillVisitIds(trx, parentId, billedVisitIds);
   const candidates = await trx('invoices')
     .where((qb) => {
       qb.whereIn('scheduled_service_id', seriesVisitIds)

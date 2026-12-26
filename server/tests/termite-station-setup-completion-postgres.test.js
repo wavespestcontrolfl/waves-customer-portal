@@ -441,7 +441,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
   });
 
-  test.each([['Termite Station Setup', SETUP, []], ['Termite Bait Station Setup', SETUP, []], ['Termite Bait Station Setup', 40, [SETUP - 40]]])('the office typed its own "%s" line for $%s: only what is left goes to the office', async (description, billed, owed) => {
+  test.each([['Station Setup', SETUP, []], ['Termite Station Setup', SETUP, []], ['Termite Bait Station Setup', SETUP, []], ['Termite Bait Station Setup', 40, [SETUP - 40]]])('the office typed its own "%s" line for $%s: only what is left goes to the office', async (description, billed, owed) => {
     const f = await make();
     await handBill(f, description, billed);
     await complete(f, f.rootId);
@@ -557,6 +557,48 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP - 40]);
   });
 
+  // The first series, cancelled with its setup bill still standing, and the one booked in its place.
+  async function replacedSeries(paid) {
+    const f = await make();
+    const bill = await handBill(f, 'Station Setup', paid);
+    await mockPg('scheduled_services').whereIn('id', [f.rootId, f.childId]).update({ status: 'cancelled' });
+    f.setupVisitId = randomUUID();
+    const row = await mockPg('scheduled_services').where({ id: f.rootId })
+      .first('customer_id', 'service_id', 'service_type', 'scheduled_date', 'estimated_price', 'is_recurring', 'recurring_pattern', 'source_estimate_id');
+    await mockPg('scheduled_services').insert({ ...row, id: f.setupVisitId, status: 'confirmed' });
+    return { f, bill };
+  }
+
+  test('a setup billed on a visit since cancelled is not billed again by the visit booked in its place', async () => {
+    const { f, bill } = await replacedSeries(SETUP);
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.setupVisitId))).toBeNull();
+    await mockPg('invoices').where({ id: bill.id }).update({ status: 'void' });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.setupVisitId))).toMatchObject({ amount: SETUP });
+    // A setup line booked on the cancelled visit will never bill, so it settles nothing.
+    await bookSetup(f.childId);
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.setupVisitId))).toMatchObject({ amount: SETUP });
+  });
+
+  test('part of the setup billed on a replaced series: the office is handed only the rest', async () => {
+    const { f } = await replacedSeries(40);
+    await require('../services/termite-station-setup').queueSetupForVisit(mockPg, await visitRow(f.setupVisitId));
+    const alerts = await mockPg('dispatch_alerts').where({ type: 'setup_fee_office_billing', job_id: f.setupVisitId });
+    await mockPg('dispatch_alerts').where({ job_id: f.setupVisitId }).del();
+    expect(alerts.map((a) => Number(a.payload.amount))).toEqual([SETUP - 40]);
+  });
+
+  test('an edit cannot add the setup line once it is billed; a line the visit already has stays', async () => {
+    const { assertEditAddsNoTakenSetup } = require('../services/termite-station-setup');
+    const f = await make();
+    const lines = [{ serviceKey: 'termite_installation_setup', recurringPattern: null, price: SETUP }];
+    const edit = () => mockPg.transaction((trx) => assertEditAddsNoTakenSetup(trx, f.childId, lines));
+    await edit();
+    await handBill(f, 'Station Setup', SETUP);
+    await expect(edit()).rejects.toMatchObject({ status: 409, code: 'TERMITE_SETUP_ALREADY_BILLED' });
+    await bookSetup(f.childId);
+    await edit();
+  });
+
   test('voided while the gate is off: no visit bills it, the office gets it', async () => {
     const f = await make();
     const invoice = await require('../services/invoice').create({ customerId: f.customerId, title: 'Termite Bait', lineItems: setupInvoiceLine(SETUP) });
@@ -643,6 +685,17 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       await mockPg('invoices').where({ id: live[0].id }).update({ status: 'sent', paid_at: null, payment_recorded_at: null, stripe_payment_intent_id: null });
       await InvoiceService.retireRodentSetupObligationForReinstatedInvoice(mockPg, invoice.id);
       expect((await mockPg('invoices').where({ id: live[0].id }).first()).status).toBe('sent');
+    });
+
+    test('two voided bills of one setup: once either is restored, the other is refused', async () => {
+      const { f, invoice } = await acceptedEarly();
+      await setStatus(invoice.id, 'void');
+      const second = await InvoiceService.create({ customerId: f.customerId, title: 'Termite Bait', lineItems: setupInvoiceLine(SETUP) });
+      await recordSetupOnAcceptInvoice(mockPg, second, { estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+      await setStatus(second.id, 'void');
+      const restore = async (id) => { await setStatus(id, 'draft'); return InvoiceService.retireRodentSetupObligationForReinstatedInvoice(mockPg, id, { strict: true }); };
+      await restore(invoice.id);
+      await expect(restore(second.id)).rejects.toThrow(/booked or billed elsewhere/);
     });
 
     test('restored after the office booked the setup itself: refused, so it is never billed twice', async () => {

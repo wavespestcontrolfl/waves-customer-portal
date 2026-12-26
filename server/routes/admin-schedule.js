@@ -17683,6 +17683,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // What an area add-on row was sold for lives only on the stored row: read it before the
         // delete and put it back on the row of the same service (area-addon-visit-rows.js).
         const carriedAreaScopes = await areaAddOnRows.readAreaAddOnScopesToCarry(trx, req.params.id);
+        await require('../services/termite-station-setup').assertEditAddsNoTakenSetup(trx, req.params.id, replaceAddons);
         await trx('scheduled_service_addons').where({ scheduled_service_id: req.params.id }).del();
         await insertScheduledServiceAddons(trx, req.params.id, replaceAddons, addonCols, canonicalRestackedAddonDollars);
         await areaAddOnRows.restoreCarriedAreaAddOnScopes(trx, req.params.id, carriedAreaScopes);
