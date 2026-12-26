@@ -591,7 +591,7 @@ describe('GET /replies', () => {
     const r = await call('get', '/replies', { query: { scheduledServiceIds: VISIT } });
     expect(r.statusCode).toBe(200);
     expect(r.body).toEqual(found);
-    expect(setTextReply).toHaveBeenCalledWith(db, { customerId: 'c1', customerPhone: '+19415550100', lineNumber: LINE.number, visitIds: [VISIT] });
+    expect(setTextReply).toHaveBeenCalledWith(db, { customerId: 'c1', customerPhone: '+19415550100', lineNumber: LINE.number, visitIds: [VISIT], role: 'technician' });
   });
 
   test('a grouped stop sends all its visit ids; every one must be in scope and the same customer\'s', async () => {

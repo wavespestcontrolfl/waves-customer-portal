@@ -137,6 +137,34 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await waiting('')).every((m) => m.waitingSince === undefined)).toBe(true);
   });
 
+  test('a search answers the same whether or not a hidden text contains the words', async () => {
+    const log = async (as, query) => {
+      const { body } = await hit(as, 'GET', `/comms/log?${new URLSearchParams(query)}`);
+      return { ids: body.messages.map((m) => m.id), page: body.page, hasMore: body.hasMore, nextPage: body.nextPage, replyNextId: body.replyNextId };
+    };
+    const [card, wasps, bill] = at.billThread.rows.map((row) => row.id);
+    // The same two texts on their own route, for a login without the office-messages switch.
+    const own = await thread(at.mine.id, at.mine.phone, [['inbound', 'My card is 4242 4242 4242 4242'], ['inbound', 'Also wasps by the door']], '+19413187612');
+    const cases = [['on', at.bill.id], ['off', at.mine.id]];
+    for (const [as, customerId] of cases) {
+      for (const needsResponse of ['true', 'false']) {
+        for (const extra of [{}, { limit: '1' }]) {
+          const ask = (search) => log(as, { customerId, needsResponse, search, ...extra });
+          for (const [there, absent] of [['4242 4242 4242 4242', '4242 4242 4242 4243'], ['42424242', '42424243'], ['my card', 'my bard'], ['card is', 'bard is']]) {
+            expect(await ask(there)).toEqual({ ...await ask(absent), ids: [] });
+          }
+        }
+      }
+    }
+    // What they may read is still found, and paged over the texts they may read.
+    expect((await log('on', { customerId: at.bill.id, needsResponse: 'true', search: 'wasps' })).ids).toEqual(expect.arrayContaining([wasps, bill]));
+    expect((await log('off', { customerId: at.mine.id, search: 'wasps' })).ids).toEqual([own.rows[1].id]);
+    expect(await log('on', { customerId: at.bill.id, search: RUN, limit: '1' })).toMatchObject({ ids: [bill], hasMore: true, nextPage: 2 });
+    expect(await log('on', { customerId: at.bill.id, search: RUN, limit: '1', page: '2' })).toMatchObject({ ids: [wasps], hasMore: false, nextPage: null });
+    // The office's own search still finds the hidden text.
+    expect((await log('admin', { customerId: at.bill.id, search: '4242 4242 4242 4242' })).ids).toEqual([card]);
+  });
+
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
     const names = async (as, q) => (await hit(as, 'GET', `/customers?${q}`)).body.customers.map((c) => c.id);
     expect(await names('off', `search=${RUN}&limit=8&suggest=1`)).toEqual([at.mine.id]);

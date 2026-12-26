@@ -169,6 +169,62 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(await bells()).toHaveLength(1);
   });
 
+  test('an invoice billed to a third party is the office\'s to void', async () => {
+    const [payer] = await trx('payers').insert({ display_name: 'Fixture Property Group' }).returning('*');
+    const [statement] = await trx('payer_statements').insert({ payer_id: payer.id, period_start: '2026-12-01', period_end: '2026-12-31', total: 120, terms_snapshot: 'net_30', token: randomUUID() }).returning('*');
+    const refused = { status: 409, body: { error: 'Cannot void an invoice billed to a third party. Ask the office.' } };
+    const voidIt = (id) => request('POST', `/invoices/${id}/void`);
+    const rowsOf = (id) => trx('invoices').where({ id }).first('status', 'updated_at');
+
+    const billed = await invoiceFor(mockTech.id, { payer_id: payer.id, payer_statement_id: statement.id });
+    // The payer now set for the customer owns their open invoice too.
+    const byCustomer = await invoiceFor(mockTech.id);
+    await trx('customers').where({ id: byCustomer.customer_id }).update({ payer_id: payer.id });
+    // The visit its service record names has its own payer.
+    const byRecord = await invoiceFor(mockTech.id);
+    const visit = await trx('scheduled_services').where({ customer_id: byRecord.customer_id }).first();
+    await trx('scheduled_services').where({ id: visit.id }).update({ payer_id: payer.id });
+    const [record] = await trx('service_records').insert({ customer_id: byRecord.customer_id, technician_id: mockTech.id, scheduled_service_id: visit.id, service_date: etDateString(), service_type: 'Quarterly Pest Control' }).returning('*');
+    await trx('invoices').where({ id: byRecord.id }).update({ service_record_id: record.id });
+    const withdrawn = await invoiceFor(mockTech.id, { scheduled_send_error: `payer_billed:${payer.id}` });
+    // Visits billed together: a payer on any one of them owns the invoice.
+    const together = await invoiceFor(mockTech.id);
+    const member = await trx('scheduled_services').where({ customer_id: together.customer_id }).first();
+    await trx('scheduled_services').where({ id: member.id }).update({ payer_id: payer.id });
+    const [stop] = await trx('service_visits').insert({ customer_id: together.customer_id, scheduled_date: etDateString(), stop_base_key: randomUUID(), created_by: 'test' }).returning('*');
+    const [packet] = await trx('visit_completion_packets').insert({ visit_id: stop.id, idempotency_key: randomUUID(), request_hash: randomUUID(), payload: '{}' }).returning('*');
+    await trx('visit_completion_packet_items').insert({ packet_id: packet.id, scheduled_service_id: member.id, derived_idempotency_key: randomUUID() });
+    await trx('invoices').where({ id: together.id }).update({ visit_completion_packet_id: packet.id });
+    for (const { id } of [billed, byCustomer, byRecord, withdrawn, together]) {
+      const before = await rowsOf(id);
+      expect(await voidIt(id)).toEqual(refused);
+      expect(await rowsOf(id)).toEqual(before);
+    }
+    expect((await trx('payer_statements').where({ id: statement.id }).first()).total).toBe(statement.total);
+
+    // Assigned after the first check: nothing is voided, and the customer's open payment session is left alone.
+    const stripe = require('../services/stripe');
+    const session = [
+      jest.spyOn(stripe, 'retrievePaymentIntent').mockResolvedValue({ status: 'requires_payment_method' }),
+      jest.spyOn(stripe, 'cancelPaymentIntent').mockResolvedValue({}),
+    ];
+    const raced = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
+    const hold = jest.spyOn(require('../services/annual-prepay-renewals'), 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('invoices').where({ id: raced.id }).update({ payer_id: payer.id }); });
+    try { expect(await voidIt(raced.id)).toEqual(refused); } finally { hold.mockRestore(); }
+    expect(await statusOf(raced.id)).toBe('sent');
+    expect(session[1]).not.toHaveBeenCalled();
+    expect(await bells()).toEqual([]);
+
+    // The customer's own invoice still voids, and its open payment session is closed.
+    const own = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
+    expect((await voidIt(own.id)).status).toBe(200);
+    expect(session[1]).toHaveBeenCalledTimes(1);
+    session.forEach((spy) => spy.mockRestore());
+
+    // The office's own void is unchanged.
+    expect((await require('../services/invoice').voidInvoice(billed.id)).status).toBe('void');
+  });
+
   test('a tapped annual prepay rings with who took it; an ordinary visit tap and an admin\'s tap do not', async () => {
     const { alertTappedPrepay, alertTechPrepay } = require('../services/tech-billing');
     const tap = (techId) => ({ amount: 48000, amount_received: 48000, metadata: { source: 'tap_to_pay', tech_user_id: techId } });

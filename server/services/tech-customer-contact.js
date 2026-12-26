@@ -6,10 +6,12 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isLikelyE164, toE164 } = require('../utils/phone');
+const { tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 
 const FIELDS = ['phone', 'email'];
 const OTHER_CUSTOMER = 'contact_exists_on_another_account';
+const MANY_HOMES = 'This customer has more than one home. Ask the office to change the phone.';
 
 // The phone and email in the request, or why they cannot be saved.
 function contactIn(body, isEmailLike) {
@@ -55,6 +57,22 @@ async function tellAdmins(req, { before, after }) {
   }
 }
 
+// More than one home: another active profile on the account, or two active homes on this one.
+async function hasMoreThanOneHome(trx, { id, account_id: accountId }) {
+  if (accountId && await trx('customers').where({ account_id: accountId, active: true }).whereNull('deleted_at').whereNot({ id }).first('id')) return true;
+  return (await trx('customer_properties').where({ customer_id: id, active: true }).limit(2).select('id')).length > 1;
+}
+
+// The phone signs in to every home on the account, so with more than one home only the office changes it. The office save runs
+// this in its own transaction, on the customer row it holds, before it writes. A second home being added by phone match holds the
+// comms lock, so it is either seen here or sees the new phone; that lock comes before the row, so here it is only tried.
+async function refusePhoneOfManyHomes(trx, customerId, phone) {
+  if (!(await tryLockCustomerComms(trx, customerId))) throw refusal('This customer is being updated. Try again in a moment.');
+  const customer = await trx('customers').where({ id: customerId }).first('id', 'account_id', 'phone');
+  if (toE164(customer.phone) !== toE164(phone) && await hasMoreThanOneHome(trx, customer)) throw refusal(MANY_HOMES);
+}
+const refusal = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
+
 /** PUT /admin/customers/:id/contact. `save` and `isEmailLike` are the office's own. */
 async function saveContact(req, res, next, { save, isEmailLike }) {
   if (!(await technicianServicesCustomer(req, req.params.id))) return res.status(403).json({ error: 'That customer is not on your route.' });
@@ -63,6 +81,7 @@ async function saveContact(req, res, next, { save, isEmailLike }) {
   const { sent, problem } = contactIn(req.body, isEmailLike);
   if (problem) return res.status(400).json({ error: problem });
   req.body = sent;
+  if (sent.phone && isTechnicianRequest(req)) req.ibVerifyPlan = (trx) => refusePhoneOfManyHomes(trx, customer.id, sent.phone);
   const answer = res.json.bind(res);
   res.json = (body) => {
     // The office is told whose number it is; a technician may not see that customer.

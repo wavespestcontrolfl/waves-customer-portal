@@ -425,10 +425,16 @@ async function requireProjectAccess(req, res, project) {
 }
 
 // Sending the report. Releasing one that is held until its invoice is paid is a billing choice, so it stays with the office.
+// Reading and editing last; a technician sends only while the customer is on their route (a visit finished this week counts).
 async function requireProjectSendAccess(req, res, project) {
   if (!(await requireProjectAccess(req, res, project))) return false;
-  if (isAdmin(req) || !isReportHeld(project)) return true;
-  res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
+  if (isAdmin(req)) return true;
+  if (isReportHeld(project)) {
+    res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
+    return false;
+  }
+  if (await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return true;
+  res.status(403).json({ error: 'This customer is not on your route now. Ask the office to send the report.', code: 'not_on_route' });
   return false;
 }
 

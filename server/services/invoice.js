@@ -841,14 +841,38 @@ function assertVoidPiStatus(pi, expected) {
   if (!expected || pi.status === "canceled" || pi.status === expected.paymentIntentStatus) return;
   throw new Error("Invoice status changed while voiding — re-check and retry");
 }
-// Bar only (`expected`), inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to commit, so no
-// other writer can change it), assert the card's version on the locked row, then run the PaymentIntent triage. The
-// Stripe cancel and the void's UPDATE therefore see the same invoice the card showed.
-async function voidLockAndTriage(trx, { id, piId, expected }) {
-  if (!expected) return;
+// Before anything is read further or canceled: the bar's card still matches, and a technician's void is not a payer's bill.
+async function assertVoidCallerMay(current, { expected, billingTech }) {
+  assertVoidExpected(current, expected);
+  await require("./tech-billing").refusePayerInvoice(db, billingTech, current);
+}
+// A technician's void: hold everything that says who pays (customer, visits, payers, the order every Bill-To writer takes)
+// before the invoice row, and refuse a payer's bill. Returns the invoice as judged; null for anyone else's void.
+async function holdTechVoidOwner(trx, billingTech, id) {
+  if (!billingTech) return null;
+  await lockUnvoidOwnershipRows(trx, id);
+  const judged = await trx("invoices").where({ id }).first();
+  await require("./tech-billing").refusePayerInvoice(trx, billingTech, judged);
+  return judged;
+}
+// The locked row must still be the one judged above, with the payment session the void is about to cancel.
+const TECH_VOID_PINNED = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id", "payer_id", "payer_statement_id", "scheduled_send_error"];
+function assertTechVoidUnmoved(locked, judged, piId) {
+  if (!judged) return;
+  if (TECH_VOID_PINNED.some((key) => String(locked[key] ?? "") !== String(judged[key] ?? "")) || String(locked.stripe_payment_intent_id ?? "") !== String(piId ?? "")) {
+    throw new Error("Invoice changed while voiding — re-check and retry");
+  }
+}
+// The bar (`expected`) and a technician, inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to
+// commit, so no other writer can change it), assert the card's version or the judged owner on the locked row, then run the
+// PaymentIntent triage. The Stripe cancel and the void's UPDATE therefore see the same invoice.
+async function voidLockAndTriage(trx, { id, piId, expected, billingTech }) {
+  const judged = await holdTechVoidOwner(trx, billingTech, id);
+  if (!expected && !judged) return;
   const locked = await trx("invoices").where({ id }).forNoKeyUpdate().first();
   if (!locked) throw new Error("Invoice not found");
   assertVoidExpected(locked, expected);
+  assertTechVoidUnmoved(locked, judged, piId);
   // The durable saved-card charge fence and the payment-plan fence, now that this transaction holds the row and BEFORE
   // the one effect that cannot roll back (the Stripe cancel): a claim or plan that started after the card refuses the
   // void with the session untouched.
@@ -12078,7 +12102,7 @@ const InvoiceService = {
     if (!current) throw new Error("Invoice not found");
     // The bar's pinned version (see voidExpectedMismatch): a changed invoice stops here, before any
     // Stripe call. Absent for every other caller, so nothing below differs for them.
-    assertVoidExpected(current, expected);
+    await assertVoidCallerMay(current, { expected, billingTech });
     assertInvoiceVoidable(current.status);
     // Phase 2: an accrued invoice on a FINALIZED/sent statement is a billed line —
     // refuse to void it (which would change the document under the frozen total);
@@ -12130,9 +12154,9 @@ const InvoiceService = {
     // flight; cancel a still-cancelable intent. Pre-lock Stripe triage (mirrors the
     // apply-credit route); the transaction re-checks the PI id under the row lock.
     const triagedVoidPiId = current.stripe_payment_intent_id || null;
-    // The page triages here, before the transaction. The bar (`expected`) triages inside it, under the invoice row
-    // lock (voidLockAndTriage below), so the version it checked cannot change before the Stripe cancel.
-    if (!expected) await triageVoidPaymentIntent({ id, piId: triagedVoidPiId, expected, conn: db });
+    // The page triages here, before the transaction. The bar (`expected`) and a technician triage inside it, under the
+    // invoice row lock (voidLockAndTriage below), so what they checked cannot change before the Stripe cancel.
+    if (![expected, billingTech].some(Boolean)) await triageVoidPaymentIntent({ id, piId: triagedVoidPiId, expected, conn: db });
     // Void + deposit-ledger restore commit TOGETHER: a committed void beside
     // a still-consumed deposit strands the customer's money — the credit can
     // no longer roll forward or refund (a restore failure rolls the void
@@ -12185,7 +12209,7 @@ const InvoiceService = {
       if (requireUnsettled) {
         await assertInvoiceGenuinelyUnsettledLocked(trx, id);
       }
-      await voidLockAndTriage(trx, { id, piId: triagedVoidPiId, expected });
+      await voidLockAndTriage(trx, { id, piId: triagedVoidPiId, expected, billingTech });
       const [updated] = await applyVoidExpected(trx("invoices").where({ id, status: current.status }), expected)
         .update({ status: "void", send_claim_token: null, updated_at: new Date() })
         .returning("*");
