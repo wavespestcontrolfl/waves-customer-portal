@@ -116,8 +116,10 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
+import PalmInjectionLines from './PalmInjectionLines';
 import PestProductLines from './PestProductLines';
 import { blankRows, inOneUnit, insideSprayRows, pestTankOf } from '../../lib/pest-sheet-rows';
+import { palmInjectionRows } from '../../lib/palm-injection';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -596,6 +598,7 @@ function initialSheetRows({
   if (isNoChemicalTypedVisit(typedType)) return [];
   const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
   if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home });
+  if (typedType === 'palm_injection') return palmInjectionRows(products, dosageHints?.palm, (product) => productRow(product, { serviceType, lane: typedProductLane(typedType) }));
   const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
   // A cockroach follow-up's card plans no product, but the sheet still offers what it may use.
   if (!seeds && !isRoachCard(cardDefaults)) return [];
@@ -3050,7 +3053,9 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : (dosageCtx?.houseMix || isRoachCard(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
+      </div> : (dosageCtx?.houseMix || isRoachCard(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : rows.some((row) => row.palms) ? (
+        <PalmInjectionLines rows={rows} soldPalms={dosageCtx?.dosageHints?.palm?.palmCount} locked={locked} onRow={(id, patch) => updateRow(id, patch, method)} editorFor={(row) => addedEditorFor(row)} />
+      ) : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}
