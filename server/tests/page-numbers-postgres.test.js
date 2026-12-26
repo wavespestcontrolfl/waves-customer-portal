@@ -1,7 +1,8 @@
 // Real migrated PostgreSQL, synthetic rows, rolled back after every test. Runs in the existing DB-gated CI step.
 // Figures the pages work out from totals, on the days they belong to.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
