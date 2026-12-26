@@ -496,7 +496,7 @@ async function recheckApprovedBeforePut(momentId, knex) {
   }
 }
 
-async function executeResumableUpload({ momentId, knex, metadata, buffer, mimeType, env, fetchFn }) {
+async function executeResumableUpload({ beforePut, metadata, buffer, mimeType, env, fetchFn }) {
   let accessToken = '';
   let uploadStarted = false;
   try {
@@ -509,8 +509,7 @@ async function executeResumableUpload({ momentId, knex, metadata, buffer, mimeTy
       fetchFn,
       env,
     });
-    // Recheck technician approval & deletion immediately before sending bytes.
-    await recheckApprovedBeforePut(momentId, knex);
+    await beforePut?.();
     uploadStarted = true;
     return await uploadVideoBytes({
       uploadUrl,
@@ -594,8 +593,8 @@ async function uploadShortClip({
   let videoId;
   try {
     videoId = await executeResumableUpload({
-      momentId,
-      knex,
+      // Recheck technician approval & deletion immediately before sending bytes.
+      beforePut: () => recheckApprovedBeforePut(momentId, knex),
       metadata,
       buffer,
       mimeType: cleanMimeType,
@@ -618,6 +617,21 @@ async function uploadShortClip({
     url: `https://www.youtube.com/watch?v=${videoId}`,
     metadata,
   };
+}
+
+/**
+ * Upload a finished social video (social-videos/review.js) as a public Short. The caller has claimed it.
+ * A thrown error carries `uploadStarted`: false = YouTube has nothing, true = it may have the video.
+ */
+async function uploadSocialVideo({ title, description, buffer, env = process.env, fetchFn = globalThis.fetch }) {
+  let clip;
+  try {
+    if (!isYouTubeAutoPostLive() || !isYouTubeConfigured(env)) throw createValidationError('YouTube is off', 'YOUTUBE_OFF', 409);
+    clip = validateClipMetadata({ title, description, privacyStatus: 'public' });
+  } catch (err) {
+    throw Object.assign(err, { uploadStarted: false });
+  }
+  return executeResumableUpload({ ...clip, buffer, env, fetchFn });
 }
 
 /**
@@ -859,6 +873,7 @@ async function fetchYouTubeChannelStats({
 
 module.exports = {
   uploadShortClip,
+  uploadSocialVideo,
   listUploadTimes,
   listEligibleFieldClips,
   fetchYouTubeChannelStats,

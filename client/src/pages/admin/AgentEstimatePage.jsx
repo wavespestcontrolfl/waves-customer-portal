@@ -20,6 +20,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import AskBarTools from "../../components/admin/AskBarTools";
+import { WavesFace } from "../../components/WavesIcons";
 import DictationButton from "../../components/tech/DictationButton";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -974,17 +975,25 @@ export default function AgentEstimatePage() {
                     </div>
                   )}
 
-                  <Textarea
-                    aria-label="Ask AI"
-                    data-own-mic="true"
-                    value={intelligence.prompt}
-                    onChange={(event) => intelligence.setPrompt(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !askDisabled) intelligence.submit();
-                    }}
-                    placeholder="Ask a property question, change scope, or tell AI what to double-check…"
-                    className="w-full leading-6 min-h-28"
-                  />
+                  <div className="ask-bar !mb-0">
+                    <div className="ask-bar__line">
+                      <WavesFace className="ask-bar__face" />
+                      <textarea aria-label="Ask AI" data-own-mic="true" rows={4}
+                        value={intelligence.prompt}
+                        onChange={(event) => intelligence.setPrompt(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !askDisabled) intelligence.submit();
+                        }}
+                        placeholder="Ask a property question, change scope, or tell AI what to double-check…"
+                        className="ask-bar__input"
+                      />
+                      <AskBarTools shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
+                        addAttachments={intelligence.addAttachments}>
+                        <DictationButton onAppend={intelligence.appendTranscript} onDone={sendSpoken} disabled={askDisabled}
+                          title="Tap to talk" size={38} />
+                      </AskBarTools>
+                    </div>
+                  </div>
 
                   {intelligence.attachments.length > 0 && (
                     <div className="flex flex-wrap gap-2">
@@ -999,21 +1008,13 @@ export default function AgentEstimatePage() {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <AskBarTools shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
-                      addAttachments={intelligence.addAttachments}>
-                      <DictationButton onAppend={intelligence.appendTranscript} onDone={sendSpoken} disabled={askDisabled}
-                        title="Tap to talk" size={38} />
-                    </AskBarTools>
-                    <Button variant="primary"
-                      type="button"
-                      disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}
-                      onClick={() => intelligence.submit()}
-                      className="flex flex-1 items-center justify-center gap-2"
-                    >
-                      <Bot size={18} aria-hidden="true" /> Ask AI
-                    </Button>
-                  </div>
+                  <Button variant="primary" type="button"
+                    disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}
+                    onClick={() => intelligence.submit()}
+                    className="flex w-full items-center justify-center gap-2"
+                  >
+                    <Bot size={18} aria-hidden="true" /> Ask AI
+                  </Button>
 
                   {intelligence.loading && (
                     <div className="space-y-2 py-2" role="status">

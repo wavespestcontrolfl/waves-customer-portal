@@ -1,5 +1,6 @@
 /**
- * A rodent bait station visit finished with the pest visit of the same stop (GATE_FINISH_PEST_AND_BAIT), through the
+ * A rodent or termite bait station visit finished with the pest visit of the same stop (GATE_FINISH_PEST_AND_BAIT,
+ * GATE_FINISH_PEST_AND_TERMITE), through the
  * real completeScheduledService and buildReportV1Data against a migrated, private Postgres: one text, one report with
  * both sections, two completed visits. The SMS send is mocked; nothing real is sent.
  *
@@ -84,8 +85,8 @@ async function catalogId(key, name) {
   return row.id;
 }
 
-async function seedStop({ baitTech = null, baitDate = today, baitAddress = false, price = 0 } = {}) {
-  const f = { customerId: randomUUID(), techId: randomUUID(), pestId: randomUUID(), baitId: randomUUID() };
+async function seedStop({ baitTech = null, baitDate = today, baitAddress = false, price = 0, termite = false, termitePrice = 0 } = {}) {
+  const f = { customerId: randomUUID(), techId: randomUUID(), pestId: randomUUID(), baitId: randomUUID(), termiteId: randomUUID() };
   f.techIds = [f.techId, ...(baitTech ? [baitTech] : [])];
   await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Together', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
@@ -100,12 +101,16 @@ async function seedStop({ baitTech = null, baitDate = today, baitAddress = false
   await visit(f.pestId, 'pest_general_quarterly', 'Quarterly Pest Control Service', {});
   await visit(f.baitId, 'rodent_bait_quarterly', 'Quarterly Rodent Bait Station Service', { property_id: baitHome, scheduled_date: baitDate,
     technician_id: baitTech || f.techId, estimated_price: price, create_invoice_on_complete: price > 0 });
+  if (termite) {
+    await visit(f.termiteId, 'termite_active_bait_quarterly', 'Quarterly Termite Bait Station Service', {
+      estimated_price: termitePrice, create_invoice_on_complete: termitePrice > 0 });
+  }
   return f;
 }
 
 async function cleanup(f) {
   const mine = { customer_id: f.customerId };
-  const visits = [f.pestId, f.baitId];
+  const visits = [f.pestId, f.baitId, f.termiteId];
   const records = await mockPg('service_records').where(mine).pluck('id');
   const drop = (query) => query.del().catch(() => {});
   await drop(mockPg('service_report_deliveries').whereIn('service_record_id', records));
@@ -128,6 +133,9 @@ const finishPest = (f, body = {}) => complete(f.pestId, f.techId, { technicianNo
 const finishBait = (f, body = {}) => complete(f.baitId, f.techIds[f.techIds.length - 1], {
   technicianNotes: 'Checked all five stations.', finishedWith: f.pestId, noPesticideApplied: true,
   structuredFindings: { type: 'rodent_bait_station', values: { stations_checked: '5', bait_consumption: 'Light' } }, ...body });
+const finishTermite = (f, body = {}) => complete(f.termiteId, f.techId, {
+  technicianNotes: 'Checked all eight termite stations.', finishedWith: f.pestId,
+  structuredFindings: { type: 'termite_bait_station', values: { stations_checked: '8', termite_activity: 'None observed', bait_consumption: 'None — bait intact' } }, ...body });
 const recordOf = (visitId) => mockPg('service_records').where({ scheduled_service_id: visitId }).first();
 const texts = () => sendCustomerMessage.mock.calls.filter(([m]) => m.purpose === 'service_completion').map(([m]) => m.appointmentId);
 async function reportOf(visitId) {
@@ -332,6 +340,92 @@ postgres('a bait station visit finished with the pest visit', () => {
       await mockPg('termite_stations').where({ customer_id: f.customerId }).del();
     }
   }));
+
+  describe('a termite bait station visit', () => {
+    beforeEach(() => { process.env.GATE_FINISH_PEST_AND_TERMITE = 'true'; });
+    afterEach(() => { delete process.env.GATE_FINISH_PEST_AND_TERMITE; });
+    const ok = async (sent) => {
+      const out = await sent;
+      expect({ status: out.status, error: out.status === 200 ? undefined : out.body }).toEqual({ status: 200, error: undefined });
+    };
+    const types = async (visitId) => (await reportOf(visitId)).companionReports.map((companion) => companion.type);
+
+    test('one text and one report with the pest visit', () => withStop({ termite: true }, async (f) => {
+      await ok(finishPest(f));
+      await ok(finishTermite(f));
+      expect(texts()).toEqual([f.pestId]);
+      const report = await reportOf(f.pestId);
+      expect(report.serviceDisplayName).toBe('Quarterly Pest Control Service and Quarterly Termite Bait Station Service');
+      expect(report.companionReports).toEqual([expect.objectContaining({ type: 'termite_bait_station', internalOnly: false })]);
+      expect((await recordOf(f.termiteId)).structured_notes.reportedOnServiceRecordId).toBe((await recordOf(f.pestId)).id);
+    }));
+
+    test('pest, rodent and termite: one text, one report with all three, three completed visits', () => withStop({ termite: true }, async (f) => {
+      await ok(finishPest(f));
+      await ok(finishBait(f));
+      await ok(finishTermite(f));
+      expect(texts()).toEqual([f.pestId]);
+      const report = await reportOf(f.pestId);
+      expect(report.serviceDisplayName).toBe('Quarterly Pest Control Service, Quarterly Termite Bait Station Service and Quarterly Rodent Bait Station Service');
+      expect(report.companionReports.map((companion) => companion.type)).toEqual(['termite_bait_station', 'rodent_bait_station']);
+      // Each section's score history is its own visit's.
+      const records = { termite_bait_station: (await recordOf(f.termiteId)).id, rodent_bait_station: (await recordOf(f.baitId)).id };
+      for (const companion of report.companionReports.filter((one) => one.activity)) {
+        expect(companion.activity.history.map((point) => point.serviceRecordId)).toEqual([records[companion.type]]);
+      }
+      expect(await mockPg('scheduled_services').whereIn('id', [f.pestId, f.baitId, f.termiteId]).pluck('status')).toEqual(['completed', 'completed', 'completed']);
+      const { joinedReportPdfSignature } = require('../services/service-report/pdf-storage');
+      expect(joinedReportPdfSignature(await recordOf(f.pestId))).toBe(`-jr${records.termite_bait_station.slice(0, 8)}-jr${records.rodent_bait_station.slice(0, 8)}`);
+    }));
+
+    test('only the visit that owes money sends its own text', () => withStop({ termite: true, termitePrice: 99 }, async (f) => {
+      await ok(finishPest(f));
+      await ok(finishBait(f));
+      await ok(finishTermite(f));
+      expect(texts()).toEqual([f.pestId, f.termiteId]);
+      expect(await types(f.pestId)).toEqual(['termite_bait_station', 'rodent_bait_station']);
+    }));
+
+    test('its own gate off: it finishes on its own, and the rodent visit still joins', () => withStop({ termite: true }, async (f) => {
+      delete process.env.GATE_FINISH_PEST_AND_TERMITE;
+      await ok(finishPest(f));
+      await ok(finishTermite(f));
+      await ok(finishBait(f));
+      expect(texts()).toEqual([f.pestId, f.termiteId]);
+      expect(await types(f.pestId)).toEqual(['rodent_bait_station']);
+    }));
+
+    test('each program has its own map, and stations put in today are said only of their own', () => withStop({ termite: true }, async (f) => {
+      process.env.SERVICE_REPORT_STATION_MAP_ENABLED = 'true';
+      try {
+        const pin = (program, n) => ({ customer_id: f.customerId, station_number: n, program, is_active: true, geometry_image: JSON.stringify({ type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 }) });
+        const [termite, rodent] = await mockPg('termite_stations').insert([pin('termite', 1), pin('rodent', 1)]).returning('id');
+        await ok(finishPest(f));
+        await ok(finishBait(f));
+        await ok(finishTermite(f));
+        await mockPg('termite_station_checks').where({ station_id: termite.id }).del();
+        await mockPg('termite_station_checks').where({ station_id: rodent.id }).del();
+        await mockPg('termite_station_checks').insert([
+          { station_id: termite.id, service_record_id: (await recordOf(f.termiteId)).id, status: 'serviced' },
+          { station_id: rodent.id, service_record_id: (await recordOf(f.baitId)).id, status: 'activity' },
+        ]);
+        const bait = await recordOf(f.baitId);
+        const data = bait.service_data;
+        await mockPg('service_records').where({ id: bait.id }).update({ service_data: JSON.stringify({ ...data, typedReportSnapshot: { ...data.typedReportSnapshot, installed: true } }) });
+        const report = await reportOf(f.pestId);
+        const facts = (map) => [map.program, (map.summary || map.checkSummary).activity, (map.summary || map.checkSummary).serviced, (map.summary || map.checkSummary).installed === true];
+        expect([report.stationMap, ...report.extraStationMaps].map(facts)).toEqual([['termite', 0, 1, false], ['rodent', 1, 0, true]]);
+        // One visit's checks never saved: its stations still show, as not checked.
+        await mockPg('termite_station_checks').where({ station_id: termite.id }).del();
+        const unsaved = await reportOf(f.pestId);
+        expect([unsaved.stationMap, ...unsaved.extraStationMaps].map(({ reason }) => reason)).not.toContain('no_stations');
+        expect((unsaved.extraStationMaps[0].summary || unsaved.extraStationMaps[0].checkSummary).activity).toBe(1);
+      } finally {
+        delete process.env.SERVICE_REPORT_STATION_MAP_ENABLED;
+        await mockPg('termite_stations').where({ customer_id: f.customerId }).del();
+      }
+    }));
+  });
 
   test('the whole completion leaves no second report email behind', () => withStop({}, async (f) => {
     await finishPest(f);

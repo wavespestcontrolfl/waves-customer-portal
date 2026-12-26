@@ -231,6 +231,7 @@ const { createDefaultCustomerRows } = require('../services/customer-default-rows
 const { applyContactNormalization } = require('../utils/intake-normalize');
 const { loadLeadReachStats } = require('../services/lead-reach-stats');
 const { answersBetween, usualWait } = require('../services/speed-to-lead');
+const { sendCharts } = require('../services/chart-window');
 
 router.use(adminAuthenticate);
 
@@ -416,14 +417,7 @@ router.get('/analytics/overview', async (req, res, next) => {
 });
 
 // GET /api/admin/leads/analytics/quotes?period=6m: the Dashboard tab in Quotes
-router.get('/analytics/quotes', async (req, res, next) => {
-  try {
-    const { PERIODS, quoteCharts } = require('../services/quote-charts');
-    const { period = '6m' } = req.query;
-    if (!PERIODS.includes(period)) return res.status(400).json({ error: `period must be one of ${PERIODS.join(', ')}` });
-    res.json(await quoteCharts(period));
-  } catch (err) { next(err); }
-});
+router.get('/analytics/quotes', sendCharts('6m', (period) => require('../services/quote-charts').quoteCharts(period)));
 
 // GET /api/admin/leads/analytics/by-source — ROI per source
 router.get('/analytics/by-source', async (req, res, next) => {

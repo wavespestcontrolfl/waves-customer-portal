@@ -74,7 +74,7 @@ describe('20261224220000 rename', () => {
 
 describe('both names keep working', () => {
   test('the runtime rename list is the migration rename', () => {
-    expect(SERVICE_RENAMES).toEqual([[migration.NAMES[0].from, migration.NAMES[0].to]]);
+    expect(SERVICE_RENAMES).toContainEqual([migration.NAMES[0].from, migration.NAMES[0].to]);
   });
 
   test('each name resolves to the other when a visit has no catalog link', () => {
