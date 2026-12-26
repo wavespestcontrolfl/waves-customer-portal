@@ -18,7 +18,7 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
       { name: 'Sedgehammer Plus Halosulfuron-Methyl 5%', category: 'herbicide' },
       { name: 'Surf-AC 910 Nonionic Surfactant', category: 'adjuvant' },
     ]);
-    expect(sedgePlusNis.warnings).toEqual([expect.objectContaining({ code: 'sedgehammer_plus_extra_surfactant', severity: 'warning' })]);
+    expect(sedgePlusNis.warnings).toEqual([expect.objectContaining({ code: 'surfactant', severity: 'warning', message: expect.stringMatching(/already contains surfactant/) })]);
 
     const cleanPest = checkSprayerCompatibility('flowzone_4_gal', [
       { name: 'Taurus SC', category: 'insecticide' },
@@ -169,9 +169,13 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
     const recognition = { name: 'Recognition Post Emergent Herbicide', category: 'herbicide', active_ingredient: 'Trifloxysulfuron-sodium' };
     const codes = (products) => require('../services/tech-mix-plan').checkSprayerCompatibility(rigId, products).warnings.map((w) => w.code);
     expect(codes([vendra])).toEqual(['vendra_beds_only']);
-    expect(codes([vendra, recognition])).toEqual(['vendra_beds_only']);
+    // Recognition's own label asks for a surfactant, so the tank says so until one is in it.
+    const nis = { name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' };
+    expect(codes([vendra, recognition])).toEqual(['vendra_beds_only', 'surfactant']);
+    expect(codes([vendra, recognition, nis])).toEqual(['vendra_beds_only']);
     const fusilade = { ...vendra, name: 'Fusilade II Post Emergent Liquid Herbicide' };
     expect(codes([fusilade])).toEqual(['fusilade_without_recognition']);
-    expect(codes([fusilade, recognition])).toEqual([]);
+    expect(codes([fusilade, recognition])).toEqual(['surfactant']);
+    expect(codes([fusilade, recognition, nis])).toEqual([]);
   });
 });

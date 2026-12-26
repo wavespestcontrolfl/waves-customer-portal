@@ -6,7 +6,7 @@ const logger = require('./logger');
 const PhotoService = require('./photos');
 const sendgrid = require('./sendgrid-mail');
 const featureGates = require('../config/feature-gates');
-const { wrapEmail, plainText } = require('./email-template');
+const { renderCodeEmail } = require('./email-template-library');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { etDateString } = require('../utils/datetime-et');
 const { validDateOnly, dateOnlyAtNoonUtc } = require('../utils/date-only');
@@ -37,7 +37,6 @@ const EXTENSIONS_BY_MIME = Object.freeze({
 });
 
 const docError = (message, status = 400) => Object.assign(new Error(message), { status, statusCode: status, isOperational: true });
-const escapeHtml = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const toIso = (v) => (v instanceof Date ? v.toISOString() : (v || null));
 const orNull = (v) => v || null;
 const stripLineBreaks = (v) => String(v || '').replace(/[\r\n]+/g, ' ').trim();
@@ -216,19 +215,16 @@ function buildCustomerDocumentEmail(doc, customer, fileBuffer, mimeType) {
   const ext = EXTENSIONS_BY_MIME[mimeType]?.[0] || 'pdf';
   const fileName = safeDocumentFileName(doc.document_type, doc.file_name, ext);
 
-  const html = wrapEmail({
-    preheader: `${escapeHtml(title)} from Waves Pest Control`, heading: 'Your document is ready',
-    intro: `Hi ${escapeHtml(firstName)}, your copy of <strong>${escapeHtml(title)}</strong> is attached to this email and saved in your Waves Customer Portal.`,
-    lines: [['Document', escapeHtml(title)], ['Category', escapeHtml(typeLabel)]],
-    ctaHref: portalUrl, ctaLabel: 'Open Customer Portal',
-    footerNote: `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
+  const { html, text } = renderCodeEmail({
+    preheader: `${title} from Waves Pest Control`,
+    blocks: [
+      { type: 'heading', content: 'Your document is ready' },
+      { type: 'paragraph', content: 'Hi {{first_name}}, your {{document_title}} is attached. You can also find it in your customer portal.' },
+      { type: 'cta', label: 'Open customer portal', url_variable: 'portal_url' },
+      { type: 'small_note', content: `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.` },
+    ],
+    payload: { first_name: firstName, document_title: title, portal_url: portalUrl },
   });
-  const text = plainText([
-    `Hi ${firstName},`, '',
-    `Your copy of ${title} is attached to this email and saved in your Waves Customer Portal.`, '',
-    `Document: ${title}`, `Category: ${typeLabel}`, `Portal: ${portalUrl}`, '',
-    `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
-  ]);
   return {
     subject: `Your Waves document: ${title}`, html, text,
     attachments: [{ filename: fileName, content: fileBuffer.toString('base64'), type: mimeType, disposition: 'attachment' }],
