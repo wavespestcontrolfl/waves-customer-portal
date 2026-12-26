@@ -26,13 +26,14 @@ async function openVisitToday(req) {
 /** POST /admin/schedule/:id/no-show-report */
 async function reportNoShow(req) {
   const visit = await openVisitToday(req);
+  const day = dateOnlyString(visit.scheduled_date);
   const { fitAction, lookupCustomerName } = require('./admin-alert-names');
   const receipt = await require('./admin-alert-compose').raiseAdminAlert('schedule', {
     area: 'Schedule',
     action: fitAction('Schedule', await lookupCustomerName(db, visit.customer_id), [(who) => `decide ${who}'s no-show`]),
     why: `${req.technician?.name || 'A technician'} went today and nobody was home.`,
     severity: 'needs-you',
-    link: `/admin/schedule?appointment=${visit.id}`,
+    link: `/admin/schedule?date=${day}&appointment=${visit.id}`,
     subject: { type: 'visit', id: String(visit.id) },
     doneWhen: 'admin_reviewed',
     who: 'person',
@@ -40,7 +41,7 @@ async function reportNoShow(req) {
     bell: true,
     detail: `${visit.service_type || 'Visit'}. The visit is still open and the customer was not told.`,
     // One open notice per visit, however many taps.
-    dedupeKey: `tech-no-show:${visit.id}:${dateOnlyString(visit.scheduled_date)}`,
+    dedupeKey: `tech-no-show:${visit.id}:${day}`,
     dedupeOpenOnly: true,
     metadata: { technicianId: req.technicianId, customerId: visit.customer_id },
   });

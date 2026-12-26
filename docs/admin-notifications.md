@@ -1050,7 +1050,7 @@ owed. A failed read or an alert that could not be written throws, so `job_health
 
 **A technician reported a no-show** (owner 2026-12-26; `server/services/tech-no-show.js`). One open row per visit and day, however
 many taps: category `schedule` with `bell: true`, area Schedule, headline "Schedule — decide <name>'s no-show", why "<Tech> went today
-and nobody was home.", link the visit, subject the visit, done-when `admin_reviewed`, who `person`, dedupeKey
+and nobody was home.", link the visit on its day, subject the visit, done-when `admin_reviewed`, who `person`, dedupeKey
 `tech-no-show:<visit id>:<date>` with `dedupeOpenOnly` (a report after Done rings again). It changes nothing on the visit, charges
 nothing and sends the customer nothing. If the bell cannot be written, the technician is told to call the office.
 

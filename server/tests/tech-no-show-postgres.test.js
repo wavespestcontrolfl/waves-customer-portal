@@ -58,6 +58,7 @@ postgres('a technician tells the office about a no-show against migrated Postgre
     const [bell, ...more] = await bells(before.id);
     expect(more).toEqual([]);
     expect(bell).toMatchObject({ title: "Schedule — decide Synthetic Away's no-show", body: 'Synthetic Tech went today and nobody was home.' });
+    expect(bell.link).toBe(`/admin/schedule?date=${etDateString()}&appointment=${before.id}`);
     expect(await trx('scheduled_services').where({ id: before.id }).first()).toEqual(before);
     expect(await trx('invoices').where({ customer_id: customerId })).toEqual([]);
     expect(await trx('payments').where({ customer_id: customerId })).toEqual([]);
