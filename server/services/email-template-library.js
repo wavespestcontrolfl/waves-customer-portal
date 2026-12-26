@@ -1394,7 +1394,7 @@ const LEDGER_REQUIRED_CODE = 'EMAIL_DIVISION_LEDGER_REQUIRED';
 // the send classifies as marketing by the library's own isMarketingSend —
 // set by the automation executor, which is not the ledger.
 function prepareTemplateSend({
-  template, version, payload, suppressionGroupKey, unsubscribeUrl = null, test = false, marketingRequiresLedger = false, bodyAppend = null,
+  template, version, payload, suppressionGroupKey, unsubscribeUrl = null, test = false, marketingRequiresLedger = false, bodyAppend = null, content,
 } = {}) {
   const effectiveSuppressionGroupKey = effectiveSuppressionGroupKeyFor(template, suppressionGroupKey);
   if (marketingRequiresLedger && isMarketingSend(template, effectiveSuppressionGroupKey)) {
@@ -1438,6 +1438,7 @@ function prepareTemplateSend({
       ? 'service'
       : (isMarketingSend(template, effectiveSuppressionGroupKey) ? 'marketing' : null),
   });
+  Object.assign(rendered, content);
   const renderedAudit = { templateKey: template.template_key, versionId: version.id };
   if (rendered.missingPayload.length) {
     const err = new Error(`Missing required variables: ${rendered.missingPayload.join(', ')}`);
@@ -1553,8 +1554,9 @@ async function sendTemplate({
   // throw is logged and the send proceeds.
   onQueued = null,
   // One closing line ({ html, text }) rendered after the template body, before
-  // the Waves footer. Null = the email is unchanged.
-  bodyAppend = null,
+  // the Waves footer. Null = the email is unchanged. `content` is an already
+  // rendered { subject, html, text } sent in place of the template's own.
+  bodyAppend = null, content,
   // The email twin of the SMS sender's locked handoff: called with a
   // `dispatch` that performs the actual provider request. The caller holds
   // whatever authority rows it needs and awaits `dispatch()` while they are
@@ -1648,7 +1650,7 @@ async function sendTemplate({
   let prepared;
   try {
     prepared = prepareTemplateSend({
-      template, version, payload, suppressionGroupKey, unsubscribeUrl, test, marketingRequiresLedger, bodyAppend,
+      template, version, payload, suppressionGroupKey, unsubscribeUrl, test, marketingRequiresLedger, bodyAppend, content,
     });
   } catch (err) {
     await auditRefusal(err);
