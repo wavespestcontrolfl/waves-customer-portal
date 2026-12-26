@@ -141,7 +141,7 @@ async function socialClip({ method, body }) {
 if (ROACH_VISIT) {
   Object.assign(EXACT_PREVIEW_ROUTES, {
     [`/admin/dispatch/${PEST_ID}/default-products`]: ROACH_VISIT.defaults,
-    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_VISIT.catalog || ROACH_CATALOG, contact: {} },
   });
 }
 if (BORA) {

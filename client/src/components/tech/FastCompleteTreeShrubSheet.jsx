@@ -55,20 +55,21 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
+  hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
 import { recordedDimension } from '../../lib/fast-complete-products';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
-  SheetHeader, TimeOnSite, VisitBody, VisitNote, fittingChoices, methodLabel, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker,
+  CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
+  SheetHeader, TimeOnSite, VisitBody, VisitNote, fittingChoices, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker,
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
-import ProductList, { useOpenProduct } from './ProductList';
+import SlideRow from './SlideRow';
+import TreeShrubProductLines from './TreeShrubProductLines';
 import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
@@ -79,9 +80,9 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
-import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
+import { isGranularPalmFertilizer } from '../../lib/fast-complete-dosage';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
-import { Button, Input, ActionFeedback, cn } from '../ui';
+import { Button, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 
 const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
@@ -638,6 +639,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
+    sizes: { bedSqft: ctx.bedSqft, palmSizes: ctx.palmSizes },
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
@@ -869,54 +871,30 @@ function FindingTile({ finding, rejected, locked, onToggle }) {
 }
 
 // This month's protocol products as suggestions, then anything the tech adds.
-function mixRowSummary(row) {
-  return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
-}
-
 function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
-  const { rows, updateRow, removeRow } = products;
-  const [openId, setOpenId] = useOpenProduct(rows);
-  const phase1 = ctx.fastCompletePhase1 === true;
+  const { rows, updateRow } = products;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
-  const eligibleMonthRows = phase1 ? rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason) : [];
-  const applyMonthMix = () => {
-    eligibleMonthRows.forEach((row) => updateRow(row.productId, { active: true }));
-  };
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={inlineSearch} />
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
-      {eligibleMonthRows.length > 0 && (
-        <Button
-          type="button"
-          variant="secondary"
-          className="tech-visit-action tech-visit-wide"
-          disabled={locked}
-          onClick={applyMonthMix}
-        >
-          {`Apply this month’s mix: ${eligibleMonthRows.map(mixRowSummary).join(', ')}`}
-        </Button>
-      )}
-      <ProductList
-        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
-        onActive={(row, active) => updateRow(row.productId, { active })}
+      <TreeShrubProductLines
+        rows={rows} sizes={form.sizes} bedEstimated={ctx.bedSqftEstimated && String(form.sizes.bedSqft) === String(ctx.bedSqft)} locked={locked} onRow={updateRow}
+        onSizes={(patch) => setField('sizes', { ...form.sizes, ...patch })}
         notice={(row) => (
           <ProductNotices
             row={row} neonicLine={neonicLines[row.productId]} heldLine={heldLine(row, ctx.monthProductHolds)}
             warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
           />
         )}
-        editor={(row) => (
-          <ProductEditor
-            row={row}
-            suggestedDose={suggestedTreeShrubDose(row, {
-              bedSqft: ctx.bedSqft, palmCount: form?.palmCount, palmLarge: form?.palmLarge, lastPalms: ctx.lastPalms, palmSizes: ctx.palmSizes,
-            })}
-            form={form} setField={setField} locked={locked} quickAmounts={phase1}
-            onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)}
-          />
+        how={(row) => (
+          <SlideRow role="group" aria-label="How">
+            {fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]).map((choice) => (
+              <Chip disabled={locked} key={choice.value} label={choice.label} pressed={row.method === choice.value} onClick={() => updateRow(row.productId, { method: choice.value })} />
+            ))}
+          </SlideRow>
         )}
       />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
@@ -924,19 +902,11 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   );
 }
 
-// A product tile names what goes on the record. A suggestion starts off; a
-// product in the N/P summer blackout displays its warning and can still be
-// selected so the technician is never blocked from recording what was applied.
-function tileDetail(row) {
-  if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  if (row.npBlackout) return NP_BLACKOUT_TEXT;
-  return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
-}
-
 // The label, county and held lines for a product on the visit: in sight whether or not its line is open.
 function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
   return (
     <>
+      {bedFeedLine(row) && <p className="tech-visit-warning" role="status">{bedFeedLine(row)}</p>}
       {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
       {held && <p className="tech-visit-muted" role="status">{held}</p>}
       {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
@@ -944,95 +914,5 @@ function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
     </>
-  );
-}
-
-function PalmDoseHelper({ row, form, setField, locked }) {
-  const countId = useId();
-  const largeId = useId();
-  if (!setField || !isGranularPalmFertilizer(row)) return null;
-  const digits = (v) => v.replace(/\D/g, '').slice(0, 4);
-  return (
-    <div className="tech-product-editor-actions">
-      <div>
-        <label htmlFor={countId} className="tech-product-editor-label">Palms</label>
-        <Input
-          id={countId}
-          className="tech-visit-control"
-          type="text"
-          inputMode="numeric"
-          placeholder="Total"
-          aria-label="Palm dose total count"
-          disabled={locked}
-          value={form?.palmCount || ''}
-          onChange={(e) => setField('palmCount', digits(e.target.value))}
-        />
-      </div>
-      <div>
-        <label htmlFor={largeId} className="tech-product-editor-label">Large</label>
-        <Input
-          id={largeId}
-          className="tech-visit-control"
-          type="text"
-          inputMode="numeric"
-          placeholder="Large"
-          aria-label="Palm dose large count"
-          disabled={locked}
-          value={form?.palmLarge || ''}
-          onChange={(e) => setField('palmLarge', digits(e.target.value))}
-        />
-      </div>
-    </div>
-  );
-}
-
-// An applied product: how much (blank until the tech enters it, or last
-// time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, suggestedDose = null, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
-  const amountId = useId();
-  const areaId = useId();
-  const methodId = useId();
-  const choices = fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]);
-  return (
-    <div className="tech-product-editor">
-      <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
-      {row.needsArea && (
-        <div>
-          <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>
-          <input
-            id={areaId}
-            className="ui-control tech-visit-control"
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="1"
-            value={row.areaValue}
-            disabled={locked}
-            placeholder="Enter bed square feet"
-            onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
-          />
-          <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
-          {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
-        </div>
-      )}
-      {row.added ? (
-        <div>
-          <span id={methodId} className="tech-product-editor-label">How</span>
-          <div role="group" aria-labelledby={methodId} className="tech-visit-tile-grid">
-            {choices.map((choice) => (
-              <Chip disabled={locked} key={choice.value} label={choice.label} pressed={row.method === choice.value} onClick={() => onChange({ method: choice.value })} />
-            ))}
-          </div>
-        </div>
-      ) : (
-        <p className="tech-visit-muted">{[row.fromLast && 'Same as last time', methodLabel(row.method)].filter(Boolean).join(' · ')}</p>
-      )}
-      {row.added && (
-        <div className="tech-product-editor-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
-        </div>
-      )}
-    </div>
   );
 }
