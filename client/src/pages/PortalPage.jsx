@@ -18726,8 +18726,7 @@ export default function PortalPage() {
     // Cleanup runs the moment the screen stops being quiet, so a claim still
     // in flight then never reaches the store.
     let current = true;
-    const stillQuiet = () => current;
-    const timer = setTimeout(() => { void maybeAskForAppRating({ stillQuiet }); }, APP_RATING_ASK_DELAY_MS);
+    const timer = setTimeout(() => { void maybeAskForAppRating({ stillQuiet: () => current }); }, APP_RATING_ASK_DELAY_MS);
     return () => { current = false; clearTimeout(timer); };
   }, [appRatingQuiet]);
   const photoIdAvailable = photoIdGate.status === 'available' && !cancelledAccount && !viewOnlyContact;

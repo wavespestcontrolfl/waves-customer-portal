@@ -416,6 +416,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const allowOnThisPhone = async () => {
     if (await handleEnablePush()) window.dispatchEvent(new Event(APP_ALERTS_ALLOWED_EVENT));
   };
+  // The phone sheet and the wide panel show the same strip.
+  const customerPushStrip = showPushStrip && (
+    <PushEnableStrip enabling={pushEnabling} error={pushError} denied={pushDenied} onClick={allowOnThisPhone} />
+  );
 
   // This bell mounts inside the authenticated customer portal. After Face ID
   // unlock it only reconnects a device that already allowed notifications (a
@@ -861,15 +865,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               </div>
             </div>
 
-            {showPushStrip && (
-              <PushEnableStrip
-                customer
-                enabling={pushEnabling}
-                error={pushError}
-                denied={pushDenied}
-                onClick={allowOnThisPhone}
-              />
-            )}
+            {customerPushStrip}
 
             {/* Notification list — overscroll containment keeps the sheet's
                 scroll from chaining to the page behind it on iOS. */}
@@ -995,15 +991,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               </div>
             </div>
 
-            {showPushStrip && (
-              <PushEnableStrip
-                customer
-                enabling={pushEnabling}
-                error={pushError}
-                denied={pushDenied}
-                onClick={allowOnThisPhone}
-              />
-            )}
+            {customerPushStrip}
 
             {/* Notification List */}
             <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
