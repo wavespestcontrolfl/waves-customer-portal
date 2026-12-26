@@ -441,6 +441,21 @@ async function loadCustomerEmails(conn, customerId, after, now) {
   return merged;
 }
 
+// A reply the lead agent sent by itself (loadAutoSentGmailIds reads the same stamp) is no person's.
+const NOT_AUTO_SENT_SQL = `NOT EXISTS (SELECT 1 FROM emails auto WHERE auto.gmail_thread_id = er.gmail_thread_id
+  AND auto.draft_gmail_id = 'auto_sent:' || er.gmail_id)`;
+
+// The extra call fields for a promise a call in can keep (callInCounts); none for any other.
+function callInSelects(conn, commitment) {
+  if (!callInCounts(commitment)) return [];
+  return ['direction', 'answered_by',
+    // A callback-card attempt (call-commitments.js cardLegSql) gets its
+    // customer leg's result from a later webhook (personCallBackFor).
+    conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
+      OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`),
+    ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql()}) IS TRUE as answered_talk`)] : [])];
+}
+
 async function loadCustomerEvidence(conn, commitment, message, now) {
   const after = new Date(message.created_at);
   const customerId = message.customer_id;
@@ -504,11 +519,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         .where('created_at', '>', after).where('created_at', '<=', now).orderBy('created_at', 'desc').limit(LIMIT + 1)
         // Who placed the call and whether it reached the customer (personCallBack).
         .select('id', 'status', 'duration_seconds', 'transcription', 'created_at', ...callContactSelects(conn), ...connectedCallSelects(conn),
-          // A callback-card attempt (call-commitments.js cardLegSql) gets its
-          // customer leg's result from a later webhook (personCallBackFor).
-          ...(callIn ? ['direction', 'answered_by', conn.raw(`(COALESCE(call_log.metadata->>'callback_policy', '') = 'card'
-            OR call_log.metadata->>'relatedCommitmentId' IS NOT NULL) as card_attempt`)] : []),
-          ...(textedCallbackPromise(commitment) ? [conn.raw(`(${answeredTalkSql('call_log')}) IS TRUE as answered_talk`)] : []))
+          ...callInSelects(conn, commitment))
         // Last in the chain, after every call_log reference: the sandbox
         // census (voice-relay-sandbox-dry-run.test.js) reads each one forward.
         .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b));
@@ -552,15 +563,13 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
           `LOWER(CONCAT_WS(',', er.to_address, er.cc_address, er.bcc_address)) LIKE '%' || (SELECT LOWER(TRIM(email)) FROM customers WHERE id = ? AND deleted_at IS NULL AND email IS NOT NULL) || '%'`,
           [customerId],
         ))
+        .modify((q) => { if (textedCallbackPromise(commitment)) q.whereRaw(NOT_AUTO_SENT_SQL); })
         // A wider raw window than LIMIT: rows the resolver rejects below
         // (internal forwards, mixed-recipient sends) must not crowd out an
         // older valid reply, and raw overflow is reported as truncation.
         .orderBy('er.received_at', 'desc').limit(EMAIL_REPLY_RAW_LIMIT + 1)
-        .select('er.id', ...(textedCallbackPromise(commitment) ? ['er.gmail_id'] : []), 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.body_text', 'er.body_html', 'er.subject', 'er.received_at');
-      // A reply the lead agent sent by itself is no person's: it never closes a texted callback promise.
-      const autoSent = textedCallbackPromise(commitment)
-        ? await require('./admin-alert-contact-witnesses').loadAutoSentGmailIds(conn, candidates.map((row) => row.gmail_thread_id).filter(Boolean)) : new Set();
-      const resolved = await runQueries(conn, candidates.filter((row) => !autoSent.has(String(row.gmail_id))).map((row) => async () => ({
+        .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.body_text', 'er.body_html', 'er.subject', 'er.received_at');
+      const resolved = await runQueries(conn, candidates.map((row) => async () => ({
         row, linkedCustomerId: (await emailCustomerLink(conn, row)).customerId,
       })));
       // The same quote/signature strip intake uses: a reply's own words are

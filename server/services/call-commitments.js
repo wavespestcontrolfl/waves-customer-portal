@@ -3100,14 +3100,14 @@ async function resolveCallback(ctx) {
   const outbound = phone ? await returnedOutboundCall(conn, { ...evidence, until: null }) : null;
   if (outbound) return { kind: "outbound_call", record_type: "call_log", record_id: outbound.id, matched_at: outbound.at, strength: "direct", basis: "callback_returned_connected_outbound_call" };
   const cardAttempt = await conn('call_log').whereRaw(policyLink, policyBindings).first('id');
-  if (cardAttempt) return null;
-  const text = phone ? await humanTextTo(conn, { ...evidence, until: null }) : null;
+  const text = phone && !cardAttempt ? await humanTextTo(conn, { ...evidence, until: null }) : null;
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
-  // They called in and talked with a person, or a person emailed them (owner 2026-12-26).
+  // They called in and talked with a person, or a person emailed them (owner
+  // 2026-12-26). A card attempt that did not reach them takes neither away.
   const contact = await contactKeepingCallback(conn, evidence, phoneWhere);
-  if (contact) return contact;
+  if (contact || cardAttempt) return contact;
   // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
   // call in that no person answered.
   return associationProof(ctx, []);

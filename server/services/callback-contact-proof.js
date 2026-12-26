@@ -13,7 +13,7 @@ const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
  * SQL: call_log row `t` is a call in on which a person at Waves talked with the caller, and its processing has settled
  * as not spam. A call held and sent to voicemail does not count: how long a person talked is not on the row.
  */
-const answeredTalkSql = (t) => `(${t}.direction = 'inbound' AND ${t}.status = 'completed' AND ${t}.answered_by = 'human'
+const answeredTalkSql = (t = 'call_log') => `(${t}.direction = 'inbound' AND ${t}.status = 'completed' AND ${t}.answered_by = 'human'
   AND ${t}.duration_seconds >= ${MIN_TALK_SECONDS}
   AND COALESCE(${t}.ai_extraction_enriched->'meta'->>'is_voicemail', 'false') <> 'true'
   AND ${t}.metadata #>> '{conference_path,hold,voicemail_at}' IS NULL
@@ -26,7 +26,7 @@ async function answeredCallIn(conn, { after, phone, customerId }, phoneWhere) {
   if (!customerId && await require('./call-promise-phone-evidence').sharedPhoneReason(conn, { direction: 'inbound', from_phone: phone })) return null;
   const started = require('./sms-pending-conversations').callStartedAtSql();
   const row = await require('./voice-agent/relay-protocol').whereNotSandboxCall(conn('call_log'))
-    .whereRaw(answeredTalkSql('call_log'))
+    .whereRaw(answeredTalkSql())
     .where('created_at', '>', after).whereRaw(`${started} > ?`, [after])
     .modify((b) => { phoneWhere(b, 'from_phone', phone); if (customerId) b.where('customer_id', customerId); })
     .orderBy('created_at', 'asc').first('id', conn.raw(`${started} as started_at`));

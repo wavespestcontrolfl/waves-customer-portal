@@ -545,6 +545,15 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 1 });
       expect((await row(w.commitment.id)).status).toBe('open');
     });
+    test('a callback-card attempt that never reached them does not stop their own call in from keeping it', async () => {
+      const w = await world({ kind: 'callback' });
+      await outboundCall(w, { metadata: JSON.stringify({ relatedCommitmentId: w.commitment.id, callback_policy: 'card', customer_leg: { status: 'no-answer' } }) });
+      await cc.refreshFulfillment(db, w.call.id);
+      expect((await row(w.commitment.id)).status).toBe('open');
+      const back = await inbound(w, { answered_by: 'human', created_at: later(60) });
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+      expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'inbound_call', record_id: back.id });
+    });
     test('a call that began before the promise is not later contact, though its row was written after it', async () => {
       const w = await world({ kind: 'callback' });
       await inbound(w, { answered_by: 'human', duration_seconds: 3 * 60 * 60, created_at: later(30), metadata: JSON.stringify({ source: 'twilio_recording_status_recovered' }) });
