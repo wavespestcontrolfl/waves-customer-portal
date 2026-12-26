@@ -231,12 +231,15 @@ function renderFullBody({ subject, nightLines, adamAll, officeAll, stillOpen, ol
   return { text: textParts.join('\n'), html: htmlParts.join('\n') };
 }
 
+const metaOf = (checks, key) => checks.find((c) => c.key === key)?.meta || {};
+
 function extractMetaLines(checks, isFriday, nowDate) {
-  const oldestHoldLine = formatHoldLine(checks.find((c) => c.key === 'holds_promises_comms')?.meta?.oldestHold, nowDate);
-  const lsaSimulation = checks.find((c) => c.key === 'ads_and_leads')?.meta?.lsaSimulation || [];
-  const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
-  const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
-  return { oldestHoldLine, agentAudit: agentAuditLines(checks), alertAudit: alertAuditLines(checks), lsaSimulation, lsaHeading: lsaTitle(nowDate), fridaySupplies, fridayHygiene };
+  const oldestHoldLine = formatHoldLine(metaOf(checks, 'holds_promises_comms').oldestHold, nowDate);
+  const lsaSimulation = metaOf(checks, 'ads_and_leads').lsaSimulation || [];
+  const fridaySupplies = isFriday ? (metaOf(checks, 'friday_supplies_audit').lines || []) : [];
+  const fridayHygiene = isFriday ? (metaOf(checks, 'friday_bell_ads_hygiene').lines || []) : [];
+  const missedAgents = metaOf(checks, 'agents_missed').missed || 0;
+  return { oldestHoldLine, missedAgents, agentAudit: agentAuditLines(checks), alertAudit: alertAuditLines(checks), lsaSimulation, lsaHeading: lsaTitle(nowDate), fridaySupplies, fridayHygiene };
 }
 
 const SEEN_LIST_BROKE = { key: 'seen_items', label: 'What you have already seen', ok: false, error: 'not readable, so everything open is listed', items: [], meta: {} };
@@ -251,9 +254,8 @@ function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDi
   const adamAll = surfaced.filter((i) => i.bucket === 'adam');
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
-  const missedAgents = checks.find((c) => c.key === 'agents_missed')?.meta?.missed || 0;
+  const { oldestHoldLine, fridaySupplies, fridayHygiene, missedAgents, ...sections } = extractMetaLines(checks, isFriday, nowDate);
   const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, missedAgents, nowDate });
-  const { oldestHoldLine, fridaySupplies, fridayHygiene, ...sections } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
   const isQuiet = !nightLines.length && !missedAgents && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
