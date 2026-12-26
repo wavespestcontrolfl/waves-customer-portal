@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -492,14 +493,14 @@ function GeoGridTab() {
     <div>
       <NamedSearchesTable data={named} />
       <div className="flex [gap:12px] items-center flex-wrap [margin-bottom:16px]">
-        <Select className="!w-auto" aria-label="Office" value={office} onChange={(e) => setOffice(e.target.value)}>
+        <Select data-swipe-free className="!w-auto" aria-label="Office" value={office} onChange={(e) => setOffice(e.target.value)}>
           {cfg.offices.map((o) => (
             <option key={o.id} value={o.id}>
               {o.name}
             </option>
           ))}
         </Select>
-        <Select className="!w-auto" aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
+        <Select data-swipe-free className="!w-auto" aria-label="Keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)}>
           {cfg.keywords.map((k) => (
             <option key={k} value={k}>
               {k}
@@ -511,7 +512,7 @@ function GeoGridTab() {
           <Button onClick={openKwEditor} title="Edit the tracked keywords">
             Keywords
           </Button>
-          <Select
+          <Select data-swipe-free
             className="!w-auto"
             value={scanGridSize}
             onChange={(e) => setScanGridSize(Number(e.target.value))}
@@ -3228,7 +3229,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         <Button onClick={() => load(stateFilter, search, 1)} disabled={loading}>
           {loading ? "Loading…" : "Search"}
         </Button>
-        <Select
+        <Select data-swipe-free
           className="!w-auto" aria-label="State"
           value={stateFilter}
           onChange={(e) => {
@@ -4476,7 +4477,7 @@ function LinkPolicyPanel() {
       )}
       {data && (
         <>
-          <div className="grid [grid-template-columns:repeat(auto-fill,_minmax(240px,_1fr))] [gap:16px]">
+          <div data-swipe-free {...swipeHold(dirty.length > 0)} className="grid [grid-template-columns:repeat(auto-fill,_minmax(240px,_1fr))] [gap:16px]">
             {POLICY_GROUPS.map((g) => (
               <div key={g.title} className="flex flex-col [gap:10px]">
                 <div className="text-ui-body font-medium text-zinc-900">
@@ -6500,6 +6501,7 @@ export default function SEOPage() {
       <MobileActionScope>
       <AdminCommandHeader
         title="SEO"
+        swipe
         icon={Search}
         sections={SEO_SECTIONS}
         activeKey={view}

@@ -41,6 +41,7 @@ it("has nothing to post with no site on or no caption", async () => {
   await press("Instagram");
   await press("Facebook");
   expect(await button("Post")).toBeDisabled();
+  expect(document.querySelector("[data-swipe-hold]")).toBeNull();
   await press("Facebook");
   expect(await button("Post")).toBeEnabled();
   fireEvent.change(screen.getByRole("textbox", { name: "Caption" }), { target: { value: " " } });
@@ -53,6 +54,7 @@ it("says why a post was refused and keeps the caption", async () => {
   fireEvent.change(await screen.findByRole("textbox", { name: "Caption" }), { target: { value: "Totally safe" } });
   await press("Post");
   expect(await screen.findByRole("alert")).toHaveTextContent("Contains safety overclaim");
+  expect(document.querySelector("[data-swipe-hold]")).not.toBeNull(); // a swipe to another section would drop it
   expect(screen.getByRole("textbox", { name: "Caption" })).toHaveValue("Totally safe");
 });
 

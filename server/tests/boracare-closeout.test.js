@@ -47,6 +47,7 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
       estimatedConcentrateGal: 6.8,
       estimatedFinishedGal: 13.6,
       estimatedPurchaseGallons: 7,
+      mixGalPerAtticSqFt: 13.6 / 1554,
       dilutionLabel: '1:1 mix',
       treatmentType: 'curative',
       linkedEstimateId: 'est-1',
@@ -164,6 +165,20 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     expect(derived.boraCare.finishedSolutionGal).toBe(12);
   });
 
+  test('keeps the gallons of mix that were tapped; ones the concentrate does not come to are worked out instead', () => {
+    const catalogById = new Map([['bc-1', { id: 'bc-1', name: 'Bora-Care', epa_reg_number: '64405-1' }]]);
+    const at = (finishedSolutionGal) => sanitizeBoraCareSubmission(
+      { concentrateAppliedGal: 1.33, finishedSolutionGal, dilutionLabel: '5:1 mix' },
+      { products: [{ productId: 'bc-1', totalAmount: 1.333, amountUnit: 'gal' }], catalogById },
+    ).boraCare.finishedSolutionGal;
+    expect([at(8), at(20), at(undefined), at('x')]).toEqual([8, 7.98, 7.98, 7.98]);
+  });
+
+  test('with no accepted estimate the gallons per attic foot are the pricing engine\'s wood at the label\'s coverage', () => {
+    const hints = buildBoraCareDosageHints({ profile: { serviceKey: 'bora_care' }, svc: {}, scopedEstimateRows: [], lookupDims: { estimatedAtticSqFt: 1800 } });
+    expect(hints).toMatchObject({ atticFloorSqFt: 1800, atticSource: 'property_lookup', mixGalPerAtticSqFt: 3.5 / 400 });
+  });
+
   test('never adopts direct raw-wood estimate sq ft as attic floor area while keeping the concentrate hint', () => {
     const hints = buildBoraCareDosageHints({
       profile: { serviceKey: 'bora_care' },
@@ -198,6 +213,9 @@ describe('boracare-closeout pure hints & completion guards (owner 2026-12-19)', 
     expect(hints.atticSource).toBe('property_lookup');
     // Still preserves the accepted estimate's calculated concentrate hint (8 / 2 = 4 gal)
     expect(hints.estimatedConcentrateGal).toBe(4);
+    // Those gallons are the job's: the attic size on file never works out others.
+    expect(hints.estimatedFinishedGal).toBe(8);
+    expect(hints.mixGalPerAtticSqFt).toBeNull();
   });
 
   test('screens free-text treatment fields through customer-copy and access-code guards while allowing clean text and chips', () => {

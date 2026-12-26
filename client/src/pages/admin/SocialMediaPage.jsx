@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Share2 } from "lucide-react";
@@ -235,7 +236,7 @@ export default function SocialMediaPage() {
   return (
     <UiSurface density="comfortable" className="max-w-[1300px] mx-auto text-ui-body text-ink-primary">
       <AdminCommandHeader
-        title="Social media"
+        title="Social media" swipe
         icon={Share2}
         sections={SOCIAL_TAB_GROUPS.map((g) => ({
           key: g.key,
@@ -1061,6 +1062,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const work = JSON.stringify([{ ...form, channels: [...form.channels].sort() }, drafts, loading, saving]);
+  const [kept, setKept] = useState([work]); // untouched or saved: a swipe would drop anything else
   const previewGen = useRef(0);
   // Every form field feeds the preview request, so any edit invalidates the
   // preview and its edited captions (including one still being generated).
@@ -1069,10 +1072,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
     setLoading(false);
     setPreview(null);
     setDrafts({});
-    setForm((prev) => ({
-      ...prev,
-      [key]: value,
-    }));
+    setForm((prev) => ({ ...prev, [key]: value }));
   };
   const generate = async () => {
     if (!form.topic.trim()) {
@@ -1111,6 +1111,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       // A source edit while the save was in flight already dropped this
       // preview; the saved copy must not come back as the current one.
       if (result.preview && gen === previewGen.current) setPreview(result.preview);
+      setKept((all) => [...all, work]);
       showToast("Campaign saved as social draft");
       onSaved();
     } catch (e) {
@@ -1122,7 +1123,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   return (
     <>
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
-      <div
+      <div data-swipe-free {...swipeHold(!kept.includes(work))}
         style={{
           gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}
@@ -1860,6 +1861,8 @@ function ComposeTab({ showToast, onPublished }) {
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [customContent, setCustomContent] = useState({});
+  const work = JSON.stringify([title, description, link, customContent]);
+  const [kept, setKept] = useState([work]); // empty or published: a swipe would drop anything else
   const previewGen = useRef(0);
   // The preview is generated from title, description and link, so editing any
   // of them drops the preview (and a request still in flight); Publish All
@@ -1905,6 +1908,7 @@ function ComposeTab({ showToast, onPublished }) {
       showToast(
         `Published: ${successes} success, ${skipped} skipped, ${failed} failed`,
       );
+      if (successes && !failed) setKept((all) => [...all, work]);
       onPublished();
     } catch (e) {
       showToast(`Publish failed: ${e.message}`);
@@ -1913,7 +1917,7 @@ function ComposeTab({ showToast, onPublished }) {
     }
   };
   return (
-    <div
+    <div data-swipe-free {...swipeHold(!kept.includes(work) || generating || publishing)}
       style={{
         gridTemplateColumns: isMobile || !preview ? "1fr" : "1fr 1fr",
       }}
@@ -2000,10 +2004,7 @@ function ComposeTab({ showToast, onPublished }) {
                 <Textarea
                   value={customContent[platform] || ""}
                   onChange={(e) =>
-                    setCustomContent((prev) => ({
-                      ...prev,
-                      [platform]: e.target.value,
-                    }))
+                    setCustomContent((prev) => ({ ...prev, [platform]: e.target.value }))
                   }
                   rows={3}
                   className="resize-y text-ui-body"
