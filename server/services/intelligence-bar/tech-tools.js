@@ -24,6 +24,7 @@ const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-rec
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const { searchApprovedSpecies } = require('../species-staff-search');
 const { productRateCard, closeProductNames } = require('./product-rate-card');
+const { isEnabled } = require('../../config/feature-gates');
 
 const TECH_TOOLS = [
   {
@@ -768,6 +769,7 @@ function withoutMlLabelRate(content) {
 // Long enough to carry every non-lawn program page whole (the longest,
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
+const ARTICLE_SNIPPET_CHARS = 1500;
 
 const PROTOCOL_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'what', 'how', 'when', 'can', 'are', 'our',
@@ -933,6 +935,20 @@ function formatLiveProductSnippet(product, { forTech, technician }) {
   return Array.from(forTech ? withoutMlLabelRate(cleaned) : cleaned).slice(0, 300).join('');
 }
 
+const PRODUCT_COLUMNS = [
+  'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+  'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+  'pollinator_precautions', 'label_verified_at', 'tech_selectable',
+];
+
+function productResult(row, { forTech, technician }) {
+  return {
+    title: technician ? technicianText(row.name) : row.name,
+    category: row.category || 'chemicals',
+    snippet: formatLiveProductSnippet(row, { forTech, technician }),
+  };
+}
+
 async function searchLiveProducts(query, { forTech, technician }) {
   const needle = String(query || '').trim();
   if (needle.length < 3) return [];
@@ -944,23 +960,15 @@ async function searchLiveProducts(query, { forTech, technician }) {
       .whereILike('name', `%${needle}%`)
       .orderBy('name')
       .limit(3)
-      .select(
-        'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
-        'default_rate', 'default_unit', 'signal_word', 'rei_hours',
-        'pollinator_precautions', 'label_verified_at',
-      );
-    const clean = (text) => (technician ? technicianText(text) : text);
-    return (rows || []).map((row) => ({
-      title: clean(row.name),
-      category: row.category || 'chemicals',
-      snippet: formatLiveProductSnippet(row, { forTech, technician }),
-    }));
+      .select(...PRODUCT_COLUMNS);
+    return (rows || []).map((row) => productResult(row, { forTech, technician }));
   } catch {
     return [];
   }
 }
 
-function searchLiveProtocols(query, { forTech, technician }) {
+// `foundKey`: the one protocol the meaning search found, read by its key and not by its name.
+function searchLiveProtocols(query, { forTech, technician }, foundKey = null) {
   const needle = String(query || '').trim().toLowerCase();
   if (needle.length < 3) return [];
   try {
@@ -975,7 +983,7 @@ function searchLiveProtocols(query, { forTech, technician }) {
         const fullKey = keyPath ? `${keyPath}.${key}` : key;
         if (!Array.isArray(value.visits)) { walk(value, fullKey); continue; }
         const label = String(value.name || fullKey);
-        if (!label.toLowerCase().includes(needle) && !fullKey.toLowerCase().includes(needle)) continue;
+        if (foundKey ? fullKey !== foundKey : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
         hits.push({
           title: technician ? technicianText(label) : label,
@@ -991,48 +999,85 @@ function searchLiveProtocols(query, { forTech, technician }) {
   }
 }
 
-async function searchKnowledgeBase(query, { forTech = false, technician = false } = {}) {
-  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+// What an article says about the question, for this reader. Null for a technician when it is not marked for them.
+function articleResult(row, query, { forTech, technician }) {
+  if (technician && !technicianKnowledgeRow(row)) return null;
   const clean = (text) => (technician ? technicianText(text) : text);
+  const content = row.content == null ? null : clean(forTech ? withoutMlLabelRate(row.content) : row.content);
+  const room = row.category === 'protocols' ? PROTOCOL_SNIPPET_CHARS : ARTICLE_SNIPPET_CHARS;
+  return { title: clean(row.title), category: row.category, snippet: content && extractProtocolSnippet(content, query, room) };
+}
+
+const MEANING_SOURCES = ['kb', 'protocol', 'product_label'];
+
+// The office's meaning search, over only what this tool already reads. It finds the record; the words always come from
+// the live row or protocol, so who may see it, mL and price rules hold whatever the index stored overnight.
+async function searchByMeaning(query, reader) {
+  if (!isEnabled('hybridKnowledge')) return [];
+  try {
+    const found = await require('../knowledge-index/hybrid-search').hybridKnowledgeSearch(query, { limit: 8, sources: MEANING_SOURCES });
+    const hits = found?.results || [];
+    const ids = (source) => hits.filter((hit) => hit.source === source).map((hit) => hit.sourceId);
+    const [articles, products] = await Promise.all([
+      db('knowledge_base').whereIn('slug', ids('kb')).where({ status: 'active' }).whereRaw('active IS NOT FALSE')
+        .select('slug', 'title', 'category', 'path', 'content', 'visible_to_techs', 'status', 'active'),
+      db('products_catalog').whereIn('id', ids('product_label')).where({ active: true }).select(...PRODUCT_COLUMNS),
+    ]);
+    const read = {
+      kb: (id) => articles.filter((row) => row.slug === id).map((row) => articleResult(row, query, reader)),
+      product_label: (id) => products.filter((row) => String(row.id) === id && !(reader.forTech && row.tech_selectable === false)).map((row) => productResult(row, reader)),
+      protocol: (id) => searchLiveProtocols(query, reader, id),
+    };
+    return hits.flatMap(({ source, sourceId }) => read[source](sourceId)).filter(Boolean);
+  } catch (err) {
+    logger.warn(`[intelligence-bar:tech] meaning search unavailable: ${err.message}`);
+    return [];
+  }
+}
+
+const RESULTS_BY_WORD = 5;
+const RESULTS_WITH_MEANING = 8;
+
+function firstOfEachTitle(rows) {
+  const seen = new Set();
+  return rows.filter(({ title }) => {
+    const key = String(title || '').toLowerCase();
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
+async function searchArticles(query, reader) {
+  const KnowledgeBridge = require('../knowledge-bridge');
+  // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
+  const { claudeopedia = [] } = await KnowledgeBridge.unifiedSearch(query, {
+    limit: 5, trustedOnly: true,
+    ...(reader.technician ? { visibleToTechsOnly: true } : {}),
+  });
+  const ids = claudeopedia.map((r) => r.id).filter(Boolean);
+  const rows = ids.length
+    ? await db('knowledge_base').whereIn('id', ids).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    : [];
+  return claudeopedia.map((r) => {
+    const row = rows.find(({ id }) => id === r.id);
+    if (!row && reader.technician) return null;
+    return articleResult({ ...row, title: r.title, category: r.category }, query, reader);
+  }).filter(Boolean);
+}
+
+async function searchKnowledgeBase(query, reader = {}) {
+  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+  const clean = (text) => (reader.technician ? technicianText(text) : text);
   const species = searchApprovedSpecies(query).map((r) => ({ ...r, title: clean(r.title), snippet: clean(r.snippet) }));
   try {
-    const KnowledgeBridge = require('../knowledge-bridge');
-    // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
-    const { claudeopedia } = await KnowledgeBridge.unifiedSearch(query, {
-      limit: 5, trustedOnly: true,
-      ...(technician ? { visibleToTechsOnly: true } : {}),
-    });
-    const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
-    const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
-    const kbRows = kbIds.length
-      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    const [byWord, byMeaning] = await Promise.all([searchArticles(query, reader), searchByMeaning(query, reader)]);
+    const named = byWord.length < RESULTS_BY_WORD || byMeaning.length
+      ? [...(await searchLiveProducts(query, reader)), ...searchLiveProtocols(query, reader)]
       : [];
-    const allowedKbIds = technician
-      ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
-      : null;
-    const kbSnippetById = Object.fromEntries(kbRows.map((r) => {
-      if (r.content == null) return [r.id, null];
-      const cleaned = clean(forTech ? withoutMlLabelRate(r.content) : r.content);
-      const snippet = kbCategoryById[r.id] === 'protocols'
-        ? extractProtocolSnippet(cleaned, query, PROTOCOL_SNIPPET_CHARS)
-        : Array.from(cleaned).slice(0, 300).join('');
-      return [r.id, snippet];
-    }));
-
-    const kbResults = (claudeopedia || [])
-      .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
-      .map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
-
-    const seenTitles = new Set(kbResults.map((r) => String(r.title || '').toLowerCase()));
-    const liveExtras = kbResults.length < 5
-      ? [
-        ...(await searchLiveProducts(query, { forTech, technician })),
-        ...searchLiveProtocols(query, { forTech, technician }),
-      ].filter((r) => !seenTitles.has(String(r.title || '').toLowerCase()))
-      : [];
-
-    const results = [...species, ...[...kbResults, ...liveExtras].slice(0, 5)];
-    return { results };
+    // A product or protocol the question names outright leads; then the best by meaning, then by word.
+    const found = byMeaning.length
+      ? firstOfEachTitle([...named, ...byMeaning, ...byWord]).slice(0, RESULTS_WITH_MEANING)
+      : firstOfEachTitle([...byWord, ...named]).slice(0, RESULTS_BY_WORD);
+    return { results: [...species, ...found] };
   } catch {
     return { results: species, note: 'Knowledge base search unavailable' };
   }
