@@ -5214,12 +5214,15 @@ const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property rec
 
 // Each program's price per visit. Quotes made before the 2026-12-25 prices keep the treatable-area curve; a caller that names no rule
 // (public ranges) follows the live gate.
+const legacyMosquitoPlanRule = (options) => options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
 function mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor }) {
-  const legacy = options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
-  if (legacy) return (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
-  const oneTimePrice = priceOneTimeMosquito(property).price;
-  return (idx) => require('./mosquito-plan-prices')
-    .planVisitPrice({ program: MOSQUITO.programs[idx], lotSqFt: lotSqFtUsed, yardFactor, oneTimePrice });
+  if (legacyMosquitoPlanRule(options)) return (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+  return (idx) => require('./mosquito-plan-prices').planVisitPrice({ program: MOSQUITO.programs[idx], lotSqFt: lotSqFtUsed, yardFactor });
+}
+
+// At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home.
+function mosquitoVisitLimit(property, options) {
+  return legacyMosquitoPlanRule(options) ? Infinity : priceOneTimeMosquito(property).price;
 }
 
 function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
@@ -5350,7 +5353,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let resolveTierPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: waterRes.pressure });
+  let listedPerVisit = mosquitoVisitPricer({ property, options, lotSqFtUsed, pricingSqFt, pressure, yardFactor: waterRes.pressure });
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5363,13 +5366,15 @@ function priceMosquito(property, options = {}) {
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
     const seasonalName = MOSQUITO.programs[seasonalIndex];
     const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    resolveTierPerVisit = (programIndex) => {
+    listedPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
       if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
       return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
     };
   }
 
+  const visitLimit = mosquitoVisitLimit(property, options);
+  const resolveTierPerVisit = (idx) => Math.min(listedPerVisit(idx), visitLimit);
   const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');

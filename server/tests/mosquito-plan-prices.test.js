@@ -42,7 +42,7 @@ describe('a new quote', () => {
   });
 
   test('never under the old price and never over the one-time price', () => {
-    for (let lotSqFt = 1500; lotSqFt <= 87120; lotSqFt += 1070) {
+    for (let lotSqFt = 1500; lotSqFt < 199000; lotSqFt += 1070) { // on past two acres, where $85 an acre starts slower than the one-time price's steps
       for (const features of [{}, { trees: 'heavy', complexity: 'complex', pool: true, nearWater: 'ON_PROPERTY', waterDistance: 'ON_PROPERTY' }]) {
         const property = { lotSqFt, homeSqFt: 2000, features };
         const fresh = visits(priceMosquito(property, { tier: 'monthly12' }));
@@ -57,6 +57,7 @@ describe('a new quote', () => {
   });
 
   test('past two acres it is the two-acre price plus $85 an acre', () => {
+    expect(visits(quote(90000))).toEqual({ seasonal9: 413, monthly12: 413 }); // 419, held to the one-time price
     expect(visits(quote(87120 + 43560))).toEqual({ seasonal9: 413 + 85, monthly12: 413 + 85 });
   });
 

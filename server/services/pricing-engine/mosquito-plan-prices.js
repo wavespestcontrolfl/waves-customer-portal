@@ -23,11 +23,10 @@ function tablePrice(program, lotSqFt) {
   return from[column] + ((lotSqFt - from[0]) / (to[0] - from[0])) * (to[column] - from[column]);
 }
 
-// `yardFactor` is trees, layout, pool and water; lot size is already in the table. A plan visit never costs more than one
-// one-time visit to the same lot.
-function planVisitPrice({ program, lotSqFt, yardFactor, oneTimePrice }) {
+// `yardFactor` is trees, layout, pool and water; lot size is already in the table. priceMosquito holds the result to the one-time price.
+function planVisitPrice({ program, lotSqFt, yardFactor }) {
   const cents = Math.round(tablePrice(program, lotSqFt) * Math.round(yardFactor * 100));
-  return Math.min(Math.round(cents / 100), oneTimePrice);
+  return Math.round(cents / 100);
 }
 
 module.exports = { TABLE, planVisitPrice };
