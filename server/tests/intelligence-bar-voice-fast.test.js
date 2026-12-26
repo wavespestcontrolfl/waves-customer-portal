@@ -7,7 +7,7 @@ const VoiceFast = require('../services/intelligence-bar/voice-fast');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, screen = '') => VoiceFast.ground({ ...empty, ...fields }, { words, screen: World.screenOf(screen), now: World.NOW, find: World.find });
+const check = (words, fields, screen = '') => VoiceFast.ground({ ...empty, ...fields }, { words, screen: World.screenOf(screen), now: World.NOW, find: World.find, technicianId: World.TECHNICIAN });
 const move = (over = {}) => ({ action: 'move_visit', person: 'Jane Doe', day: '2026-12-24', time: '15:00', ...over });
 
 describe('a card needs the words and the model to agree', () => {
@@ -68,7 +68,7 @@ describe('a visit with no time on file', () => {
   const visit = (id, date, time) => ({ id, customer_id: 'jane', date, time, service_type: 'Quarterly Pest Control Service', property_id: null });
   const said = 'Move Jane Doe\'s three o\'clock visit to Thursday at four';
   const fields = move({ current_time: '15:00', time: '16:00' });
-  const withVisits = (...visits) => VoiceFast.ground({ ...empty, ...fields }, { words: said, screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => visits } });
+  const withVisits = (...visits) => VoiceFast.ground({ ...empty, ...fields }, { words: said, screen: {}, now: World.NOW, find: { ...World.find, comingVisits: async () => visits } });
   test('is not the three o\'clock one', async () => {
     const result = await withVisits(visit('no-time', '2026-12-22', ''), visit('at-three', '2026-12-23', '15:00'));
     expect(result.toolUse.input.appointment_id).toBe('at-three');
@@ -106,6 +106,9 @@ describe('which visit, which person, which price', () => {
     const saved = { customer_id: 'jane', property_gate_code: '4829' };
     expect((await check(words, { ...code, access_note: 'Driveway gate code' })).toolUse.input).toEqual(saved);
     expect((await check(words, { ...code, access_note: 'driveway gate code is four eight two nine' })).toolUse.input).toEqual(saved);
+    const gate = { action: 'save_access', person: 'Alice Brandt', community_gate_code: '0625' };
+    expect((await check("to get into Alice Brandt's neighborhood the gate code is zero six two five", { ...gate, access_note: "to get into Alice Brandt's neighborhood" })).toolUse.input).toEqual({ customer_id: 'alice', neighborhood_gate_code: '0625' });
+    expect((await check("the HOA changed Alice Brandt's neighborhood gate code to 0625", { ...gate, access_note: 'The HOA changed the neighborhood gate code.' })).toolUse.input).toEqual({ customer_id: 'alice', neighborhood_gate_code: '0625' });
     expect((await check(`${words} beware of the goose`, { ...code, access_note: 'four eight two nine beware of the goose' })).kind).toBe('full_bar');
   });
   test('a visit like it is already booked: ask, unless the words clearly book one more', async () => {
@@ -144,11 +147,11 @@ test('the read-back is made from the card', () => {
 });
 
 test.each([
-  ['Jane Doe\'s nine o\'clock tomorrow, make it ten fifteen', 'action'],
-  ['Jane Doe\'s nine o\'clock tomorrow should be at ten fifteen', 'action'],
-  ['Jane Doe at ten fifteen tomorrow instead of nine o\'clock', 'ask'],
+  ['Jane Doe\'s nine o\'clock tomorrow, make it two PM', 'action'],
+  ['Jane Doe\'s nine o\'clock tomorrow should be at two PM', 'action'],
+  ['Jane Doe at two PM tomorrow instead of nine o\'clock', 'ask'],
 ])('the new time is the one after "make it" or "should be": %s', async (words, kind) => {
-  expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '10:15' }))).toMatchObject({ kind });
+  expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '14:00' }))).toMatchObject({ kind });
 });
 
 describe('"this visit" is the open one, also when its customer is named', () => {
@@ -181,7 +184,7 @@ describe('"this visit" is the open one, also when its customer is named', () => 
 test('a day that can mean two days, with a visit on each, is a question', async () => {
   const visits = ['2026-12-24', '2026-12-31'].map((date) => ({ id: date, customer_id: 'jane', date, time: '09:00', service_type: 'Quarterly Pest Control Service', property_id: null }));
   const fields = { ...empty, ...move({ current_day: '2026-12-31', day: '2026-12-25', time: '' }) };
-  const heard = (openVisits) => VoiceFast.ground(fields, { words: "Move Jane Doe's next Thursday visit to Friday", screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => openVisits } });
+  const heard = (openVisits) => VoiceFast.ground(fields, { words: "Move Jane Doe's next Thursday visit to Friday", screen: {}, now: World.NOW, find: { ...World.find, comingVisits: async () => openVisits } });
   expect(await heard(visits)).toMatchObject({ kind: 'ask', reason: 'two_visits', choices: [expect.stringContaining('December 24'), expect.stringContaining('December 31')] });
   expect((await heard(visits.slice(1))).toolUse.input.appointment_id).toBe('2026-12-31');
 });
@@ -215,7 +218,8 @@ test.each([
 });
 
 // The model's own answers to every test command, recorded by ops/agents/ib-voice-eval.js and replayed here: a change to
-// the checks can never bring back a wrong card. "unseen" is the set the model and the code passed without having seen it.
+// the checks can never bring back a wrong card. "unseen" is the set the model and the code passed
+// without having seen it. "commands" is what the three newer sets hold of this part; their questions, texts and house notes come with those parts.
 describe('recorded commands', () => {
   const { score } = require('./fixtures/ib-voice/score');
   const recorded = require('./fixtures/ib-voice/recorded.json');
@@ -223,7 +227,7 @@ describe('recorded commands', () => {
     const wrong = [];
     let right = 0;
     for (const { case: [words, open, want, input], fields } of recorded[set]) {
-      const verdict = score(await check(words, fields, open), input ? { tool: want, input } : { kind: want });
+      const verdict = score(await check(words, fields, open), want === 'answer' ? { kind: want, says: input } : input ? { tool: want, input } : { kind: want });
       if (verdict === 'right') right += 1;
       if (verdict === 'wrong') wrong.push(words);
     }

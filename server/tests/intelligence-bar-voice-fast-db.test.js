@@ -52,7 +52,8 @@ suite('spoken commands, short path (scripted model)', () => {
     const ciDatabase = process.env.CI === 'true' && parsed.hostname === 'localhost' && parsed.pathname === '/waves_test';
     if (!ciDatabase && !/^\/waves_ib_platform_[a-z0-9_]+$/.test(parsed.pathname)) throw new Error('An isolated IB development database is required');
     Object.assign(process.env, { DATABASE_URL: databaseUrl, NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), ANTHROPIC_API_KEY: 'scripted-model-only',
-      GATE_IB_PLATFORM: 'true', GATE_IB_THREADS: 'true', GATE_IB_WRITES_DISABLED: 'false', GATE_IB_OWNER_DIRECT: 'true', GATE_IB_REPRICE_VISITS: 'true' });
+      GATE_IB_PLATFORM: 'true', GATE_IB_THREADS: 'true', GATE_IB_WRITES_DISABLED: 'false', GATE_IB_OWNER_DIRECT: 'true', GATE_IB_REPRICE_VISITS: 'true',
+      GATE_IB_CANCEL_APPOINTMENT: 'true', GATE_IB_CANCEL_WITH_EFFECTS: 'true' }); // both on in production since October
     db = require('../models/db');
     MODELS = require('../config/models');
     Spend = require('../services/intelligence-bar/voice-spend');
@@ -187,6 +188,27 @@ suite('spoken commands, short path (scripted model)', () => {
     expect(body.pendingActions.map((card) => card.tool)).toEqual(['update_property_access']);
     expect(body.response).toContain(`Save for Gus ${name}: gate code 4 5 1 2, pets, in place of any earlier pet note: "two big dogs". The way in: already holds this, left as is.`);
   }, 30000);
+
+  describe('a cancellation', () => {
+    const only = (tool, body) => { expect(modelsAsked()).toEqual([MODELS.VOICE_COMMAND]); expect(body.pendingActions.map((card) => card.tool)).toEqual(tool ? [tool] : []); };
+    test('a cancellation is a card for that one visit; the visit stands until he taps', async () => {
+      const id = await customer('Ida', name);
+      const visitId = await visit(id, addDays(4));
+      mockModel.mockResolvedValueOnce(heard({ action: 'cancel_visit', person: `Ida ${name}` }));
+      const { body } = await say(`Cancel Ida ${name}'s visit`);
+      only('cancel_appointment', body);
+      expect(body.response).toContain(`Cancel Ida ${name}, Quarterly Pest Control Service,`);
+      expect(body.response).not.toMatch(/undefined|null/);
+      expect((await db('scheduled_services').where({ id: visitId }).first('status')).status).toBe('confirmed');
+    }, 30000);
+    test.each([{ status: 'en_route' }, { track_state: 'en_route' }])('a visit he is driving to is not the next one to cancel: %j', async (now) => {
+      const id = await customer('Una', name);
+      const visitId = await visit(id, addDays(0));
+      await db('scheduled_services').where({ id: visitId }).update(now);
+      const [open] = await require('../services/intelligence-bar/voice-fast').LOOKUPS.comingVisits(id);
+      expect(open).toMatchObject({ id: visitId, here: true });
+    }, 30000);
+  });
 
   test('the same command sent twice is one paid call and one card', async () => {
     const id = await customer('Bea', name);
