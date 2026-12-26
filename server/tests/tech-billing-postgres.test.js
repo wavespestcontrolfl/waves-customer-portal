@@ -215,6 +215,20 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(session[1]).not.toHaveBeenCalled();
     expect(await bells()).toEqual([]);
 
+    // Moved to another technician, or a card charge not yet settled: refused before the payment session is touched.
+    const paySession = () => ({ stripe_payment_intent_id: `pi_${randomUUID()}` });
+    const moved = await invoiceFor(mockTech.id, paySession());
+    const colleague = await technician(true);
+    const move = jest.spyOn(require('../services/annual-prepay-renewals'), 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('scheduled_services').where({ customer_id: moved.customer_id }).update({ technician_id: colleague.id }); });
+    try { expect(await voidIt(moved.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } }); } finally { move.mockRestore(); }
+    const charging = await invoiceFor(mockTech.id, paySession());
+    await trx('stripe_invoice_charge_attempts').insert({ invoice_id: charging.id, stripe_payment_method_id: 'pm_fixture', idempotency_key: randomUUID(), status: 'ambiguous' });
+    const unsettled = await voidIt(charging.id);
+    expect([unsettled.status, unsettled.body.error]).toEqual([409, expect.stringMatching(/saved-card charge is in progress or unresolved/)]);
+    expect([await statusOf(moved.id), await statusOf(charging.id)]).toEqual(['sent', 'sent']);
+    expect(session[1]).not.toHaveBeenCalled();
+    expect(await bells()).toEqual([]);
+
     // The customer's own invoice still voids, and its open payment session is closed.
     const own = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
     expect((await voidIt(own.id)).status).toBe(200);

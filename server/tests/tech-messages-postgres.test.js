@@ -165,6 +165,29 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await log('admin', { customerId: at.bill.id, search: '4242 4242 4242 4242' })).ids).toEqual([card]);
   });
 
+  test('a search reads on past a full batch of hidden texts, none skipped or repeated at one moment', async () => {
+    const customer = await add('customers', { first_name: 'Many', last_name: 'Texts', phone: phone() });
+    const { rows: [first] } = await thread(customer.id, customer.phone, [['inbound', 'Moles by the fence 0']]);
+    const { conversation_id, channel, direction, message_type, author_type } = first;
+    const at_ = (body, created_at, i) => ({ conversation_id, channel, direction, message_type, author_type, body, created_at, twilio_sid: `SM-${RUN}-many-${i}` });
+    const early = new Date(Date.now() - 86400000);
+    await db('messages').where({ id: first.id }).update({ created_at: early });
+    try {
+      // 300 readable and 600 hidden texts, all at one moment.
+      const moment = new Date(Date.now() - 3600000);
+      await db('messages').insert(Array.from({ length: 900 }, (_x, i) => at_(i % 3 ? `Moles, card 4242 4242 4242 4242 (${i})` : `Moles again ${i}`, moment, i)));
+      const seen = [];
+      for (let page = 1; page; ) {
+        const { body } = await hit('on', 'GET', `/comms/log?customerId=${customer.id}&search=moles&limit=200&page=${page}`);
+        seen.push(...body.messages.map((m) => m.id));
+        page = body.hasMore ? body.nextPage : 0;
+      }
+      expect(seen).toHaveLength(301);
+      expect(new Set(seen).size).toBe(301);
+      expect(seen.at(-1)).toBe(first.id);
+    } finally { await db('messages').where({ conversation_id }).whereNot({ id: first.id }).del(); }
+  });
+
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
     const names = async (as, q) => (await hit(as, 'GET', `/customers?${q}`)).body.customers.map((c) => c.id);
     expect(await names('off', `search=${RUN}&limit=8&suggest=1`)).toEqual([at.mine.id]);

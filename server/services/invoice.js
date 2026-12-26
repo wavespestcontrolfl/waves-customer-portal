@@ -786,8 +786,8 @@ function assertVoidExpected(row, expected) {
 }
 // The bar's void only: a saved-card charge attempt or orphan charge that exists by the time the void holds the invoice's
 // row lock refuses the void (the same durable fence the charge paths use), read-only, inside the void transaction.
-async function assertVoidChargeFence(trx, id, expected) {
-  if (!expected) return;
+async function assertVoidChargeFence(trx, id, caller) {
+  if (!caller) return;
   try {
     await require("./stripe").assertNoInvoiceChargeReconciliationPending(id, trx, { readOnly: true });
   } catch (err) {
@@ -847,38 +847,45 @@ async function assertVoidCallerMay(current, { expected, billingTech }) {
   await require("./tech-billing").refusePayerInvoice(db, billingTech, current);
 }
 // A technician's void: hold everything that says who pays (customer, visits, payers, the order every Bill-To writer takes)
-// before the invoice row, and refuse a payer's bill. Returns the invoice as judged; null for anyone else's void.
+// and the technician's own visit before the invoice row; refuse a payer's bill or a customer who left the route. Returns the
+// invoice as judged; null for anyone else's void.
 async function holdTechVoidOwner(trx, billingTech, id) {
   if (!billingTech) return null;
   await lockUnvoidOwnershipRows(trx, id);
   const judged = await trx("invoices").where({ id }).first();
-  await require("./tech-billing").refusePayerInvoice(trx, billingTech, judged);
+  const { refusePayerInvoice, fenceTechRoute } = require("./tech-billing");
+  await refusePayerInvoice(trx, billingTech, judged);
+  await fenceTechRoute(trx, billingTech, judged.customer_id);
   return judged;
 }
-// The locked row must still be the one judged above, with the payment session the void is about to cancel.
-const TECH_VOID_PINNED = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id", "payer_id", "payer_statement_id", "scheduled_send_error"];
-function assertTechVoidUnmoved(locked, judged, piId) {
+// The locked row must still be the one judged above and the one the void read first (`current`): nothing later in the void may
+// refuse for a change that was already there when the payment session is canceled.
+const TECH_VOID_OWNER_KEYS = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id", "payer_id", "payer_statement_id", "scheduled_send_error"];
+const TECH_VOID_MONEY_KEYS = ["status", "stripe_payment_intent_id", "payment_recorded_at"];
+function assertTechVoidUnmoved(locked, judged, current) {
   if (!judged) return;
-  if (TECH_VOID_PINNED.some((key) => String(locked[key] ?? "") !== String(judged[key] ?? "")) || String(locked.stripe_payment_intent_id ?? "") !== String(piId ?? "")) {
+  const moved = (from) => (key) => String(locked[key] ?? "") !== String(from[key] ?? "");
+  if (TECH_VOID_OWNER_KEYS.some(moved(judged)) || TECH_VOID_MONEY_KEYS.some(moved(current))) {
     throw new Error("Invoice changed while voiding — re-check and retry");
   }
 }
 // The bar (`expected`) and a technician, inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to
 // commit, so no other writer can change it), assert the card's version or the judged owner on the locked row, then run the
 // PaymentIntent triage. The Stripe cancel and the void's UPDATE therefore see the same invoice.
-async function voidLockAndTriage(trx, { id, piId, expected, billingTech }) {
+async function voidLockAndTriage(trx, { current, expected, billingTech }) {
+  const { id, stripe_payment_intent_id: piId } = current;
   const judged = await holdTechVoidOwner(trx, billingTech, id);
   if (!expected && !judged) return;
   const locked = await trx("invoices").where({ id }).forNoKeyUpdate().first();
   if (!locked) throw new Error("Invoice not found");
   assertVoidExpected(locked, expected);
-  assertTechVoidUnmoved(locked, judged, piId);
+  assertTechVoidUnmoved(locked, judged, current);
   // The durable saved-card charge fence and the payment-plan fence, now that this transaction holds the row and BEFORE
   // the one effect that cannot roll back (the Stripe cancel): a claim or plan that started after the card refuses the
   // void with the session untouched.
-  await assertVoidChargeFence(trx, id, expected);
+  await assertVoidChargeFence(trx, id, expected || billingTech);
   await assertVoidNoPaymentPlan(trx, id, expected);
-  await triageVoidPaymentIntent({ id, piId, expected, conn: trx });
+  await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx });
 }
 function applyVoidExpected(q, expected) {
   if (!expected) return q;
@@ -12209,7 +12216,7 @@ const InvoiceService = {
       if (requireUnsettled) {
         await assertInvoiceGenuinelyUnsettledLocked(trx, id);
       }
-      await voidLockAndTriage(trx, { id, piId: triagedVoidPiId, expected, billingTech });
+      await voidLockAndTriage(trx, { current, expected, billingTech });
       const [updated] = await applyVoidExpected(trx("invoices").where({ id, status: current.status }), expected)
         .update({ status: "void", send_claim_token: null, updated_at: new Date() })
         .returning("*");

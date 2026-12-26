@@ -104,32 +104,40 @@ async function messagesForTechnician(conn, rows) {
   return shown.filter((_row, i) => !pieces[i]);
 }
 
-// A technician's search is answered from the texts they may read, so a hidden one neither matches nor counts. `matches` is
-// read in batches until `enough` readable rows are found (all of them without it).
+// A technician's search is answered from the texts they may read, so a hidden one neither matches nor counts. Newest first, a
+// batch at a time, each starting after the last row read (compared in the database, which keeps finer times than a JS date).
 const SEARCH_BATCH = 500;
-async function readableMatches(matches, enough = Infinity) {
-  const ordered = matches.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
-  const rows = [];
-  for (let offset = 0; ; offset += SEARCH_BATCH) {
-    const batch = await ordered.clone().limit(SEARCH_BATCH).offset(offset);
-    rows.push(...await messagesForTechnician(db, batch));
-    if (batch.length < SEARCH_BATCH || rows.length >= enough) return rows;
+async function* readableMatches(matches) {
+  const next = matches.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(SEARCH_BATCH);
+  let batch = await next.clone();
+  while (batch.length) {
+    yield await messagesForTechnician(db, batch);
+    if (batch.length < SEARCH_BATCH) return;
+    batch = await next.clone().whereRaw('(messages.created_at, messages.id) < (SELECT created_at, id FROM messages WHERE id = ?)', [batch.at(-1).id]);
   }
 }
 
 // The contacts whose texts match a search, for a whereIn: a subquery, or a technician's list.
 async function matchedPeers(req, matches, { peerSql, contactPhoneSql }) {
   if (!isTechnicianRequest(req)) return { peers: matches.select(db.raw(peerSql)) };
-  const rows = await readableMatches(matches.select(
-    'messages.body', 'messages.message_type', 'messages.metadata', 'messages.direction', 'messages.created_at', 'messages.twilio_sid',
+  const peers = new Set();
+  for await (const rows of readableMatches(matches.select(
+    'messages.id', 'messages.body', 'messages.message_type', 'messages.metadata', 'messages.direction', 'messages.created_at', 'messages.twilio_sid',
     'conversations.contact_phone', db.raw(`${contactPhoneSql} as effective_contact_phone`), db.raw(`${peerSql} as peer`),
-  ));
-  return { peers: [...new Set(rows.map((row) => row.peer).filter(Boolean))] };
+  ))) for (const { peer } of rows) if (peer) peers.add(peer);
+  return { peers: [...peers] };
 }
 
-function logPageRows(req, query, { searchTerm, limit, offset }) {
+async function logPageRows(req, query, { searchTerm, limit, offset }) {
   if (!searchTerm || !isTechnicianRequest(req)) return query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(limit).offset(offset);
-  return readableMatches(query, offset + limit).then((rows) => rows.slice(offset, offset + limit));
+  const page = [];
+  let skip = offset;
+  for await (const rows of readableMatches(query)) {
+    page.push(...rows.slice(skip, skip + limit - page.length));
+    skip = Math.max(0, skip - rows.length);
+    if (page.length >= limit) break;
+  }
+  return page;
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);

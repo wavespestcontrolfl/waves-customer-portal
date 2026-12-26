@@ -126,6 +126,8 @@ postgres('a technician corrects a phone or email against migrated PostgreSQL', (
     await onRoute(mine);
     const refusal = { status: 409, body: { error: 'This customer has more than one home. Ask the office to change the phone.' } };
     expect(await put(`/${mine.id}/contact`, { phone: number() })).toEqual(refusal);
+    // Digits in front of the number they have are not the same number.
+    expect(await put(`/${mine.id}/contact`, { phone: `44${mine.phone.slice(2)}` })).toEqual(refusal);
     // Nothing of a refused save is kept, the email in it included.
     expect(await put(`/${mine.id}/contact`, { phone: number(), email: `both-${mine.id}@example.invalid` })).toEqual(refusal);
     expect(await stored(mine.id)).toMatchObject({ phone: mine.phone, email: mine.email });

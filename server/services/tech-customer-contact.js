@@ -5,7 +5,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { isLikelyE164, toE164 } = require('../utils/phone');
+const { isLikelyE164, nanpNationalDigits, toE164 } = require('../utils/phone');
 const { tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 
@@ -69,8 +69,10 @@ async function hasMoreThanOneHome(trx, { id, account_id: accountId }) {
 async function refusePhoneOfManyHomes(trx, customerId, phone) {
   if (!(await tryLockCustomerComms(trx, customerId))) throw refusal('This customer is being updated. Try again in a moment.');
   const customer = await trx('customers').where({ id: customerId }).first('id', 'account_id', 'phone');
-  if (toE164(customer.phone) !== toE164(phone) && await hasMoreThanOneHome(trx, customer)) throw refusal(MANY_HOMES);
+  if (!sameNumber(customer.phone, phone) && await hasMoreThanOneHome(trx, customer)) throw refusal(MANY_HOMES);
 }
+// The save keeps a number that is not a full US one exactly as typed, so only the same US number, or the same text, is no change.
+const sameNumber = (a, b) => a === b || (nanpNationalDigits(a) !== null && nanpNationalDigits(a) === nanpNationalDigits(b));
 const refusal = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 
 /** PUT /admin/customers/:id/contact. `save` and `isEmailLike` are the office's own. */
