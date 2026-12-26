@@ -10,6 +10,7 @@ const { addStaffWorkDays } = require('../../utils/staff-time-work-date');
 const { chartWindow } = require('../chart-window');
 const { SERVICE_LINE_LABELS } = require('../estimate-service-lines');
 const { adResults } = require('./ad-results');
+const { rebuildWindow } = require('./google-lsa');
 
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const add = (rows, of) => rows.reduce((all, row) => all + (Number(row[of]) || 0), 0);
@@ -29,9 +30,11 @@ function wholeDays(period, now) {
 /**
  * A campaign's daily budget on a past day, worked out from the changes logged for it (oldest first): the highest one in
  * force that day. null when it cannot be known: the amount before one change is not what the change before it left, so
- * someone changed it in Google Ads in between. With no change logged, it is today's budget.
+ * someone changed it in Google Ads in between. With no change logged, it is today's budget. Nor on either side of a
+ * change made while the campaign stayed throttled or frozen: that can log the full budget, not the one Google ran.
  */
-function budgetOn(changes, current) {
+function budgetOn(log, current) {
+  const changes = log.map((l) => (l.new_mode === l.previous_mode && ['stop', 'spent'].includes(l.new_mode) ? { ...l, previous_budget: null, new_budget: null } : l));
   const spans = [{ from: '', amount: dollars(changes.length ? changes[0].previous_budget : current) }];
   changes.forEach((change, i) => {
     const next = dollars(changes[i + 1] ? changes[i + 1].previous_budget : current);
@@ -49,7 +52,7 @@ async function budgetDays(campaigns, start, end) {
   const [shown, log] = await Promise.all([
     db('ad_performance_daily').whereBetween('date', [start, end]).where((q) => q.where('cost', '>', 0).orWhere('impressions', '>', 0)).select('campaign_id', 'date'),
     // A change that never reached Google was not in force. Older changes do not say.
-    db('ad_budget_log').whereRaw('google_ads_updated IS DISTINCT FROM false').orderBy('created_at').orderBy('id').select('campaign_id', 'previous_budget', 'new_budget', 'created_at'),
+    db('ad_budget_log').whereRaw('google_ads_updated IS DISTINCT FROM false').orderBy('created_at').orderBy('id').select('campaign_id', 'previous_mode', 'new_mode', 'previous_budget', 'new_budget', 'created_at'),
   ]);
   const budgets = new Map(campaigns.map((c) => [c.id, budgetOn(log.filter((l) => l.campaign_id === c.id), c.daily_budget_current)]));
   return shown.map((row) => ({ day: dateOnlyString(row.date), budget: budgets.get(row.campaign_id)(dateOnlyString(row.date)) }));
@@ -68,7 +71,9 @@ function spendByBucket(buckets, rows, budgets) {
 
 // Spend and leads by campaign. Local Services is one campaign, so all of its leads are that campaign's. Any other lead
 // with no campaign keeps its own line: the lead is real, but which campaign paid for it is not known.
-function byCampaign(rows, campaigns) {
+// Google mixes Performance Max calls into the Local Services leads, so their cost per lead cannot be told apart. The
+// sync marks that for the days it reads again each night only: `localKnown` is whether the period is inside them.
+function byCampaign(rows, campaigns, localKnown) {
   const local = campaigns.filter((c) => c.platform === 'google_lsa');
   const keyOf = ({ campaign_id: id, platform }) => id || (platform === 'google_lsa' && local.length === 1 ? local[0].id : platform);
   const groups = new Map();
@@ -81,8 +86,7 @@ function byCampaign(rows, campaigns) {
     const campaign = campaigns.find((c) => c.id === key);
     return {
       key, name: campaign?.campaign_name || null, platform: campaign?.platform || key, spend: cents(add(list, 'spend')), leads: add(list, 'leads'),
-      // Google mixes Performance Max calls into these leads, so its cost per lead cannot be told apart.
-      costKnown: Boolean(campaign) && campaign.metadata?.performance_max_present !== true,
+      costKnown: Boolean(campaign) && (campaign.platform !== 'google_lsa' || (localKnown && campaign.metadata?.performance_max_present !== true)),
     };
   }).filter(({ spend, leads }) => spend > 0 || leads > 0);
 }
@@ -94,13 +98,13 @@ async function ppcCharts(period, now = new Date()) {
   const feed = { period, unit, unfinished };
   if (!buckets.length) return { ...feed, buckets, campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [] };
   const [since, until] = [buckets[0].start, buckets.at(-1).end];
-  const [{ rows, totals, services }, campaigns] = await Promise.all([
+  const [{ rows, totals, services, leads_booked: booked }, campaigns] = await Promise.all([
     adResults({ since, until }), db('ad_campaigns').select('id', 'campaign_name', 'platform', 'daily_budget_current', 'metadata'),
   ]);
   return {
     ...feed, buckets: spendByBucket(buckets, rows, await budgetDays(campaigns, since, until)),
-    campaigns: byCampaign(rows, campaigns),
-    steps: { leads: totals.leads, booked: totals.booked, paid: totals.paid_customers },
+    campaigns: byCampaign(rows, campaigns, since >= rebuildWindow(now).since),
+    steps: { leads: totals.leads, booked, paid: totals.paid_customers },
     services: services.map(({ line, leads }) => ({ name: serviceName(line), leads })).sort((a, b) => b.leads - a.leads),
   };
 }

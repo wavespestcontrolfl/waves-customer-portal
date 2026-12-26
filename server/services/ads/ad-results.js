@@ -223,7 +223,8 @@ async function creditPaid(conn, rows, firstLead, customers) {
 
 /**
  * The report. `since` and `until` are ET dates (YYYY-MM-DD), both inclusive. Returns
- * { since, until, rows, totals, services }; each row is described in rowFor, and services counts the same leads by service line.
+ * { since, until, rows, totals, services, leads_booked }; each row is described in rowFor, services counts the same leads by
+ * service line, and leads_booked is how many of them booked (totals.booked also has the repeat bookings, which are no lead).
  */
 async function adResults({ since, until, conn = db } = {}) {
   const rows = new Map();
@@ -292,7 +293,8 @@ async function adResults({ since, until, conn = db } = {}) {
   out.sort((a, b) => a.campaign.localeCompare(b.campaign) || b.date.localeCompare(a.date));
 
   const services = [...groupBy(countedLeads, (l) => l.service_line || '')].map(([line, list]) => ({ line, leads: list.length }));
-  return { since, until, rows: out, totals, services };
+  const leadsBooked = countedLeads.filter((l) => BOOKED_STAGES.includes(l.funnel_stage)).length;
+  return { since, until, rows: out, totals, services, leads_booked: leadsBooked };
 }
 
 module.exports = { adResults, whereAdLead, NO_CAMPAIGN, PAID90_DAYS, LIST_MAX };

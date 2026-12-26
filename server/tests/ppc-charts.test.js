@@ -22,6 +22,14 @@ describe('budgetOn', () => {
     expect(on(changes, 60, ['2026-12-04', '2026-12-05', '2026-12-08', '2026-12-10', '2026-12-11'])).toEqual([20, null, null, null, 60]);
     expect(on(changes, 75, ['2026-12-11'])).toEqual([null]);
   });
+
+  test('is not known around a change made while throttled, which logs the full budget and not the one that ran', () => {
+    const same = (day, from, to, mode) => ({ ...change(day, from, to), previous_mode: mode, new_mode: mode });
+    const stopped = { ...change('2026-12-02', 100, 1), previous_mode: 'base', new_mode: 'stop' };
+    const throttled = [stopped, same('2026-12-05', 100, 200, 'stop'), same('2026-12-10', 200, 300, 'stop')];
+    expect(on(throttled, 3, ['2026-12-01', '2026-12-04', '2026-12-07', '2026-12-11'])).toEqual([100, null, null, null]);
+    expect(on([same('2026-12-05', 100, 200, 'base')], 200, ['2026-12-04', '2026-12-06'])).toEqual([100, 200]);
+  });
 });
 
 test('GET /charts takes a period, 90 days when none is asked for, and refuses anything else', async () => {
