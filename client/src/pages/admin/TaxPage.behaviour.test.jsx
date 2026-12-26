@@ -69,7 +69,7 @@ it('opens the tab named in the address and keeps the address in step as tabs are
   expect(await screen.findByText('FL DR-15 Q1')).toBeInTheDocument();
 
   fireEvent.click(nav('Tax sub-section').getByRole('button', { name: 'Income' }));
-  expect(await screen.findByRole('button', { name: 'Download P&L' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
   expect(window.location.search).toBe('?tab=pnl');
 
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Exports' }));
@@ -91,17 +91,15 @@ it('a reload on any tab comes back to that tab, and a tab name the page does not
   expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
 });
 
-// The shortcut is a second door to Exports. On every other tab it
-// sat above the tab's own action (Add equipment, Add expense) or did nothing.
-it('the Export tax package shortcut shows on the Overview only, and opens Exports', async () => {
+it('Exports opens from its own tab, with no second button on the Overview', async () => {
   open('/admin/tax');
-  fireEvent.click(await screen.findByRole('button', { name: 'Export tax package' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Exports' }));
   expect(window.location.search).toBe('?tab=exports');
   expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Export tax package' })).not.toBeInTheDocument();
 
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
-  expect(await screen.findByRole('button', { name: 'Export tax package' })).toBeInTheDocument();
+  expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Export tax package' })).not.toBeInTheDocument();
 });
 
 it('Custom P&L opens on this year so far and never asks the server while a date is empty', async () => {
@@ -141,7 +139,7 @@ it('keeps its own income statement when the Ledger is off or cannot be asked', a
   for (const status of [{ ok: true, json: async () => ({ enabled: false }) }, { ok: false, status: 500, json: async () => ({ error: 'down' }) }]) {
     fetch.mockImplementation(async (url, options) => (String(url).endsWith('/admin/accounting/status') ? status : answered(url, options)));
     const page = open('/admin/tax?tab=pnl');
-    expect(await screen.findByRole('button', { name: 'Download P&L' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
     expect(screen.getByTestId('address')).not.toHaveTextContent('accounting');
     page.unmount();
   }

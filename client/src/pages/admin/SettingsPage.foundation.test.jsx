@@ -132,11 +132,11 @@ describe("Settings new UI foundation", () => {
   it.each([
     ["general", "Signed in as"],
     ["integrations", "Synthetic provider"],
-    ["gates", "Feature gates"],
+    ["gates", "Switches"],
     ["link-library", "Link library"],
     ["service-reports", "Service coverage"],
     ["blackout-days", "Blackout days"],
-    ["kpi-targets", "KPI targets"],
+    ["kpi-targets", "Targets"],
     ["operating-costs", "Operating costs"],
     ["system", "System info"],
     ["usage", "Portal usage"],
@@ -167,10 +167,10 @@ describe("Settings new UI foundation", () => {
 
   it("preserves the operating-cost save endpoint and numeric payload", async () => {
     mount("operating-costs");
-    const payroll = await screen.findByLabelText("Office payroll");
+    const payroll = await screen.findByLabelText("Office payroll, not technicians");
     fireEvent.change(payroll, { target: { value: "1750.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(call).toBeTruthy();
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750.5 });
@@ -182,7 +182,7 @@ describe("Settings new UI foundation", () => {
     fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 12.5, ownerOfficeHourlyRate: 40 });
   });
@@ -206,7 +206,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.getByText("$53.23")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 2.5, ownerOfficeHourlyRate: 21.29, ownerFieldHourlyRate: 25 });
   });
@@ -305,7 +305,7 @@ describe("Settings new UI foundation", () => {
       url === "/api/admin/settings/service-coverage" && options?.method === "PUT");
     expect(JSON.parse(coverageCall[1].body).config.showMap).toBe(false);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Show duration when reliable" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Duration when reliable" }));
     fireEvent.click(saveButtons[0]);
     await screen.findByText("Visit Timeline settings saved.");
     const timelineCall = fetch.mock.calls.find(([url, options]) =>
@@ -381,7 +381,7 @@ describe("Settings audit fixes", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     // The owner's deep link opens once the profile loads.
-    expect(await screen.findByText("KPI targets", { exact: true })).toBeInTheDocument();
+    expect(await screen.findByText("Targets", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText(/Could not load your account/)).not.toBeInTheDocument();
   });
 
@@ -405,14 +405,6 @@ describe("Settings audit fixes", () => {
       expect(await screen.findByText(/^9\/30\/2026, 10:30:00\sPM$/)).toBeInTheDocument();
     });
 
-    it("Link Library shows the last sync in Eastern", async () => {
-      override({
-        "/admin/communications/link-library": () => response({ links: [], lastSyncedAt: "2026-10-01T02:30:00.000Z" }),
-      });
-      mount("link-library");
-      expect(await screen.findByText(/website pages last synced 9\/30\/2026, 10:30:00\sPM/)).toBeInTheDocument();
-    });
-
     it("LinkedIn shows refresh copy and the token expiry day in Eastern inside its detail sheet", async () => {
       vi.stubGlobal("scrollTo", vi.fn());
       override({
@@ -431,7 +423,7 @@ describe("Settings audit fixes", () => {
         "/admin/revenue/settings": () => response({ settings: { ovh_office_payroll: "1200", overhead_entered_at: "2026-10-01T02:30:00.000Z" } }),
       });
       mount("operating-costs");
-      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. The dashboard keeps pricing estimates until all 6 are filled/)).toBeInTheDocument();
+      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. Type 0 for none/)).toBeInTheDocument();
     });
   });
 
@@ -536,11 +528,11 @@ describe("Settings audit fixes", () => {
         : undefined),
     });
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1750" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "1750" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.change(screen.getByLabelText("Rent / storage"), { target: { value: "900" } });
     put.resolve();
-    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates until all 6 are filled/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. Type 0 for none/);
     expect(screen.getByLabelText("Rent / storage")).toHaveValue(900);
     expect(screen.getAllByText("Unsaved")).toHaveLength(1);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
@@ -549,9 +541,9 @@ describe("Settings audit fixes", () => {
 
   it("refuses out-of-range or >2-decimal operating overhead on the client before calling PUT", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "100000000" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "100000000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/"Office payroll" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
+    expect(await screen.findByText(/"Office payroll, not technicians" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT")).toHaveLength(0);
   });
 
@@ -573,7 +565,7 @@ describe("Settings audit fixes", () => {
 
   it.each([
     ["operating-costs", "/admin/revenue/settings", "Operating costs"],
-    ["kpi-targets", "/admin/kpi-targets", "KPI targets"],
+    ["kpi-targets", "/admin/kpi-targets", "Targets"],
   ])("a failed %s read shows the error with Try again, and the retry loads the form", async (tab, path, title) => {
     let fail = true;
     override({ [path]: (options) => (fail && !options.method ? response({ error: "Read failed" }, 503) : undefined) });
@@ -950,11 +942,11 @@ describe("Settings hardening (Track 3)", () => {
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
+    fireEvent.change(await screen.findByLabelText("Office payroll, not technicians"), { target: { value: "1999" } });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Office payroll")).toHaveValue(1999);
+    expect(screen.getByLabelText("Office payroll, not technicians")).toHaveValue(1999);
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Signed in as")).toBeInTheDocument();

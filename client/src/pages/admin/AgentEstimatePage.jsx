@@ -817,7 +817,7 @@ export default function AgentEstimatePage() {
   if (!enabled) {
     return (
       <UiSurface density="comfortable" className="mx-auto max-w-xl"><Card className="p-6 text-ui-body text-zinc-700">
-        Agent Estimate is off for this account. Enable the <span className="font-medium">agent_estimate</span> user flag when you are ready to test it.
+        Turned off for your login.
       </Card></UiSurface>
     );
   }

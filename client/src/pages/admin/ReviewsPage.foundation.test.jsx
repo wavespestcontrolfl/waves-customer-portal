@@ -864,7 +864,7 @@ describe("Reviews workspace foundation", () => {
     expect(waiting()).toHaveTextContent(/^2$/);
     // Every review total shows when the tab opens: nothing sits behind a closed section.
     expect(screen.getByText("New This Month")).toBeVisible();
-    expect(screen.getByText("0 of 2 replied")).toBeVisible();
+    expect(screen.getByText("0 replied")).toBeVisible();
     expect(document.querySelector("details")).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss Review" }));
@@ -967,7 +967,7 @@ describe("Reviews workspace foundation", () => {
 
       // Submitting reply updates stats: unresponded 1 -> 0, responded 0 -> 1.
       fireEvent.click(screen.getByRole("button", { name: "Reply" }));
-      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeVisible());
+      await waitFor(() => expect(screen.getByText("1 replied")).toBeVisible());
     } finally {
       window.history.replaceState({}, "", "/");
     }
