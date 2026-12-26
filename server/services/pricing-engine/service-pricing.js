@@ -5242,7 +5242,7 @@ function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, add
   const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
   return {
     laborPerVisitCost,
-    annualCost: Math.round(annualCostRaw),
+    annualCost: roundMoney(annualCostRaw),
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
   };

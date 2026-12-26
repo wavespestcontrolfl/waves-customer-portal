@@ -39,6 +39,16 @@ describe('mosquito', () => {
     expect(mapV1ToLegacyShape(estimate).results.mqMeta).toMatchObject({ belowMarginFloor: true, finalMargin: line.finalMargin });
   });
 
+  test('a margin a few cents under the floor still gets the office note', () => {
+    productCosts.polyzoneOz = 387 / 128;
+    const line = generateEstimate({
+      homeSqFt: 2000, lotSqFt: 17000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
+    }).lineItems.find((item) => item.service === 'mosquito');
+    expect(line.annual).toBe(900);
+    expect(line.costs.annualCost).toBeCloseTo(585.12, 2); // 34.99%; whole dollars read 35%
+    expect(line.belowMarginFloor).toBe(true);
+  });
+
   test('a margin under the floor is reported and never holds the quote or moves the price', () => {
     const before = mosquito(12000, 'monthly12');
     productCosts.polyzoneOz = POLYZONE * 10;
