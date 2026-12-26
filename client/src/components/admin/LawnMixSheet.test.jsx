@@ -36,6 +36,24 @@ describe("the lawn mix sheet", () => {
     expect(screen.queryByText(/In a full/)).toBeNull();
   });
 
+  it("a one-time weed visit leads with its mix once, the lawn beside it, and no whole-lawn line", () => {
+    const celsius = { ...ARENA, id: "c", name: "Celsius WG", conditional: false, planOption: false, visitMix: true, lawnDose: dose({ sqft: null, waterGal: null, reason: "Weed spots", rate: { ratePer1000: 0.085, unit: "oz", galPer1000: 2 } }) };
+    const sold = { treatmentSheet: { title: "Weed mix", note: "Fixture heat note." }, lawnGrass: { grassType: "st_augustine", grassLabel: "St. Augustine", lawnSqft: 4800 } };
+    show([celsius, ARENA], sold);
+    const mix = section("Weed mix");
+    expect(mix.getByText("St. Augustine · 4,800 sq ft")).toBeInTheDocument();
+    expect(mix.getByText("Fixture heat note.")).toBeInTheDocument();
+    expect(mix.getByRole("button", { name: "1 gal" })).toBeInTheDocument();
+    expect(screen.getAllByText("Celsius WG")).toHaveLength(1);
+    expect(section("Only if you see it").getByText("Arena 50 WDG")).toBeInTheDocument();
+    expect(screen.queryByText("Whole lawn")).toBeNull();
+    // Any other visit keeps the sheet it had.
+    cleanup();
+    show([{ ...celsius, visitMix: undefined }, ARENA], { ...sold, treatmentSheet: null });
+    expect(screen.queryByText("Weed mix")).toBeNull();
+    expect(screen.getByText("Whole lawn")).toBeInTheDocument();
+  });
+
   it("keeps the part of a gallon a small lawn takes", () => {
     show([{ ...MICROS, planned: { amount: 1.2, unit: "fl oz" }, lawnDose: dose({ sqft: 200, waterGal: 0.4 }) }]);
     expect(screen.getByText("This lawn takes 0.4 gal of water.")).toBeInTheDocument();
