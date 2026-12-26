@@ -296,7 +296,7 @@ function HubContent({ loading, loadError, retryHealth, visibleItems, activeCateg
 function HubToolbar({ summaryText, query, onQueryChange, mobileActionTarget, checking, onCheckAll }) {
   const checkLabel = checking ? "Checking..." : "Check all";
   return (
-    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
       <div className="order-2 text-ui-body text-ink-secondary u-nums md:order-1">
         {summaryText}
       </div>

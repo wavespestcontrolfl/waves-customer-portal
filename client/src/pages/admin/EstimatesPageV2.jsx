@@ -2091,15 +2091,7 @@ function EstimatePipelineViewV2({
   const toggles = useEstimateToggles({ adminFetch, applyToRows, refreshEstimates, confirm, notify: setNotice });
   const markEstimateAccepted = useCallback(
     async (e) => {
-      // A commercial proposal win auto-creates the customer when none is linked.
-      // It makes no invoice: each visit bills when it is completed.
-      const proposalInvoiceMode = !!e.isCommercialProposal && !!e.billByInvoice;
-      const confirmMsg = proposalInvoiceMode
-        ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
-        : e.isCommercialProposal
-          ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`
-          : `Mark ${e.customerName || "this customer"} as accepted from a verbal yes?\n\nThis stamps the estimate as won for the funnel and activates the customer. The customer is NOT texted, NOT auto-scheduled, and NO setup or annual prepay invoice is created — use the customer link for annual prepay, or schedule the visit on the calendar and draft any invoice manually.`;
-      if (!(await confirm(confirmMsg, { confirmLabel: "Mark won" }))) return;
+      if (!(await confirm(markWonQuestion(e), { confirmLabel: "Mark won" }))) return;
       if (!actionLocks.enter(`mark-accepted:${e.id}`)) return;
       try {
         const result = await adminFetch(`/admin/estimates/${e.id}/mark-accepted`, {
@@ -3449,7 +3441,7 @@ export function MobileEstimateRow({
               },
             canMarkEstimateWon(estimate) && {
               key: "mark-won",
-              label: "Mark won (verbal yes)",
+              label: "Mark won",
               icon: <Check size={16} strokeWidth={1.75} />,
               onClick: () => onMarkAccepted?.(estimate),
             },
@@ -3669,15 +3661,7 @@ function EstimatesMobileListView({
   const actionLocks = useActionLocks();
   const markEstimateAccepted = useCallback(
     async (e) => {
-      // A commercial proposal win auto-creates the customer when none is linked.
-      // It makes no invoice: each visit bills when it is completed.
-      const proposalInvoiceMode = !!e.isCommercialProposal && !!e.billByInvoice;
-      const confirmMsg = proposalInvoiceMode
-        ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
-        : e.isCommercialProposal
-          ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`
-          : `Mark ${e.customerName || "this customer"} as accepted from a verbal yes?\n\nThis stamps the estimate as won for the funnel and activates the customer. The customer is NOT texted, NOT auto-scheduled, and NO setup or annual prepay invoice is created — use the customer link for annual prepay, or schedule the visit on the calendar and draft any invoice manually.`;
-      if (!(await confirm(confirmMsg, { confirmLabel: "Mark won" }))) return;
+      if (!(await confirm(markWonQuestion(e), { confirmLabel: "Mark won" }))) return;
       if (!actionLocks.enter(`mark-accepted:${e.id}`)) return;
       try {
         const result = await adminFetch(`/admin/estimates/${e.id}/mark-accepted`, {
@@ -3996,6 +3980,12 @@ function useActionLocks() {
   }, []);
   const isBusy = useCallback((key) => keys.has(key), [keys]);
   return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
+}
+
+// What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
+function markWonQuestion(e) {
+  const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
+  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. No text, visit or invoice is made.${billed}`;
 }
 
 function useUnarchiveEstimate(actionLocks, refreshEstimates, notify) {

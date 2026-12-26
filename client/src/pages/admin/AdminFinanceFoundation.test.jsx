@@ -947,7 +947,7 @@ describe("Taxes overview", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Filings" }));
     expect(await screen.findByText("Synthetic filing")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Export tax package" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Exports" }));
     expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
   });
 });

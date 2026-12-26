@@ -302,7 +302,7 @@ function Runs({ feed, loading, ask, rowProps, focusTarget }) {
   if (feed.available === false) {
     return (
       <Card className="p-5 text-14 text-ink-secondary">
-        The Activity feed is not enabled on this deployment. Set <code>GATE_AGENT_ACTIVITY=true</code> to turn it on.
+        Turned off
       </Card>
     );
   }

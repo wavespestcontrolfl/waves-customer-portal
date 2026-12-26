@@ -158,14 +158,13 @@ function BreakdownBar({ star, count, max }) {
 
 // --- Location Card ---
 function LocationCard({ loc, breakdown, onRequestReview }) {
-  const maxCount = breakdown ? Math.max(...Object.values(breakdown), 1) : 1;
   return (
-    <Card className="w-full p-5 sm:max-w-[300px]">
+    <Card className="p-3.5 sm:p-5">
       {" "}
       <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
         {loc.name}
       </div>{" "}
-      <div className="flex items-center gap-[8px] mb-[12px]">
+      <div className="flex flex-wrap items-center gap-[8px] mb-[12px]">
         {" "}
         <span className="text-[20px] font-medium text-zinc-900">
           {loc.avgRating}
@@ -175,17 +174,17 @@ function LocationCard({ loc, breakdown, onRequestReview }) {
           ({loc.count})
         </span>{" "}
       </div>{" "}
-      <div className="mb-[16px]">
+      {breakdown && <div className="mb-[16px]">
         {[5, 4, 3, 2, 1].map((s) => (
           <BreakdownBar
             key={s}
             star={s}
-            count={breakdown?.[String(s)] || 0}
-            max={maxCount}
+            count={breakdown[String(s)] || 0}
+            max={Math.max(...Object.values(breakdown), 1)}
           />
         ))}
-      </div>{" "}
-      <div className="flex gap-[8px]">
+      </div>}
+      <div className="flex flex-wrap gap-[8px]">
         {" "}
         <Button
           onClick={() => onRequestReview(loc)}
@@ -2191,13 +2190,6 @@ export default function ReviewsPage() {
     perLocation = [],
   } = stats;
 
-  // Response rate must use locally synced review rows only. Google's
-  // user_ratings_total includes older reviews that Places does not return in
-  // the review list, so mixing that total with local reply rows overstates
-  // replies.
-  const ratedTotal = responded + unresponded;
-  const respondedCount = responded;
-
   // --- Filtering ---
   const trimmedSearch = search.trim().toLowerCase();
   const filtered = reviews.filter((r) =>
@@ -2350,9 +2342,8 @@ export default function ReviewsPage() {
               )}
               {offlineLocations.length > 0 && (
                 <div className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] p-[12px] text-ui-body">
-                  Review tracking is offline for{" "}
-                  {offlineLocations.map((l) => l.name).join(", ")}: new reviews
-                  and removals are not being detected.
+                  Tracking is off for {offlineLocations.map((l) => l.name).join(", ")}.
+                  New and removed reviews are not being found.
                 </div>
               )}
               {/* Page header + Sync Reviews button removed: the page tab
@@ -2361,13 +2352,13 @@ export default function ReviewsPage() {
                   google_reviews fresh without anyone clicking sync. */}
 
               {/* Stats bar */}
-              <div className="mb-6">
+              {totalReviews > 0 && <div className="mb-6">
                 <CompactStatSummary items={[
                   { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
-                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: ratedTotal > 0 ? `${respondedCount} of ${ratedTotal} replied` : undefined },
+                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: `${responded} replied` },
                   { label: "New This Month", value: newThisMonth },
                 ]} />
-              </div>
+              </div>}
               {/* Filter bar */}
               <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
                 {" "}
@@ -2412,24 +2403,14 @@ export default function ReviewsPage() {
                 </div>
               )}
               {/* Per-location cards, after the list they are not part of */}
-              <div className="flex gap-[12px] mt-[24px] flex-wrap">
+              <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
                 {Object.values(locLookup).map((loc) => (
                   <LocationCard
                     key={loc.id}
                     loc={loc}
-                    // A location with no synced reviews (e.g. a brand-new GBP)
-                    // has no locationBreakdown entry — show zero bars, never
-                    // the all-locations breakdown, which painted 178 5-star
-                    // rows under a "0.0 (0)" Venice card.
-                    breakdown={
-                      locationBreakdown[loc.id] || {
-                        5: 0,
-                        4: 0,
-                        3: 0,
-                        2: 0,
-                        1: 0,
-                      }
-                    }
+                    // No synced reviews (a brand-new office) means no bars, never
+                    // the all-office breakdown.
+                    breakdown={locationBreakdown[loc.id]}
                     onRequestReview={handleRequestReview}
                   />
                 ))}

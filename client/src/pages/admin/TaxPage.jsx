@@ -26,7 +26,6 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
   ChevronRight,
-  Download,
   Receipt,
 } from "lucide-react";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
@@ -365,7 +364,7 @@ export function TaxRatesTab() {
           display: "grid",
           gridTemplateColumns: isMobile
             ? "1fr"
-            : "repeat(auto-fill, minmax(280px, 1fr))",
+            : "repeat(auto-fill, minmax(260px, 1fr))",
           gap: 10,
         }}
       >
@@ -414,8 +413,7 @@ export function TaxRatesTab() {
                   marginBottom: 4,
                 }}
               >
-                State: {fmtPct(r.stateRate)} + County surtax:{" "}
-                {fmtPct(r.countySurtax)}
+                State {fmtPct(r.stateRate)}, county {fmtPct(r.countySurtax)}
               </div>{" "}
               <div
                 style={{
@@ -423,7 +421,7 @@ export function TaxRatesTab() {
                   color: "var(--text-secondary)",
                 }}
               >
-                Zone: {r.serviceZone}
+                {r.serviceZone}
               </div>{" "}
               <div
                 style={{
@@ -432,9 +430,9 @@ export function TaxRatesTab() {
                   marginTop: 4,
                 }}
               >
-                Effective: {fmtD(r.effectiveDate)}
+                Since {fmtD(r.effectiveDate)}
               </div>
-              {r.notes && (
+              {r.notes && !/^FL state/.test(r.notes) && (
                 <div
                   style={{
                     fontSize: 14,
@@ -621,7 +619,7 @@ function ServiceTaxabilityTab() {
             opacity: toggling === s.id ? 0.5 : 1,
           }}
           aria-pressed={!!s.isTaxable}
-          className="!flex flex-wrap !h-auto w-full !justify-start text-left whitespace-normal"
+          className="ui-tags-plain !bg-[var(--surface-primary)] !flex flex-wrap !h-auto w-full !justify-start text-left whitespace-normal"
           type="button"
           disabled={!!pendingAction}
         >
@@ -3328,7 +3326,7 @@ function QuarterlyEstimateCard() {
         ))}
       </div>
       {quarterly.dueDate && <div className="mt-3">Due: {fmtD(quarterly.dueDate)}</div>}
-      {quarterly.note && <div className="mt-2">{quarterly.note}</div>}
+      <div className="mt-2">Rough estimate. Check it with your CPA before you pay.</div>
     </Card>
   );
 }
@@ -5677,12 +5675,6 @@ export default function TaxPage() {
       <MoneyHeader
         title="Taxes"
         icon={Receipt}
-        right={activeTab === "overview" && (
-          <Button onClick={() => setActiveTab("exports")}>
-            <Download size={16} strokeWidth={1.9} aria-hidden="true" />
-            Export tax package
-          </Button>
-        )}
       />
       <MoneySectionNav
         label="Taxes section"
