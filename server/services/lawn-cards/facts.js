@@ -89,17 +89,18 @@ function feedingAllowed(visits, ordinances, today) {
  */
 const ACTIONS = Object.freeze({
   check_roots: { check: 'whether the sod has rooted' },
+  check_root_health: { check: 'the roots for rot' },
   check_moisture: { check: 'how damp the soil is' },
   check_sprinklers: { check: 'whether the sprinklers reach those spots' },
-  check_insects: { check: 'whether insects are at the soil line' },
-  check_blades: { check: 'fresh blades up close' },
+  check_insects: { check: 'whether insects are feeding at the base of the grass' },
+  check_blades: { check: 'the blades up close for disease and torn tips' },
   identify_weeds: { check: 'which weeds are there' },
-  identify_grass: { say: 'We look at it up close to confirm what it is and mark how far it has spread. Then we tell you what can and cannot be done about it.' },
-  treat_weeds: { say: 'We spot treat the weeds.' },
+  identify_grass: { say: 'We look at it up close to see what it is. If it is another grass, we mark how far it has spread and tell you what can and cannot be done about it.' },
+  treat_weeds: { say: 'We spot treat the weeds once we know what they are.' },
   treat_disease: { say: 'We treat for disease only if we find it.' },
   treat_insects: { say: 'We treat for insects only if we find them.' },
   treat_dry_spots: { say: 'We treat dry spots so water soaks in better.' },
-  feed: { say: 'We feed the lawn.' },
+  feed: { say: 'We feed the lawn if it needs it.' },
 });
 
 const TIPS = Object.freeze({
@@ -116,7 +117,8 @@ function heldBySod(holds) {
   return [
     holds.weedKiller.held && 'treat_weeds',
     (holds.tetrino.held || holds.dylox.held) && 'treat_insects',
-    (holds.fertilizer.held || holds.fertilizerKeepOff.on) && 'feed',
+    // Until a technician has seen it rooted, no visit line promises to feed new sod.
+    (holds.weedKiller.held || holds.fertilizer.held || holds.fertilizerKeepOff.on) && 'feed',
     // The program has no rule for a soil wetting product on sod that is still rooting.
     holds.weedKiller.held && 'treat_dry_spots',
   ].filter(Boolean);
@@ -138,6 +140,7 @@ function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
   const sprinklers = staff.sprinklers !== 'none';
   const offered = {
     check_roots: Boolean(holds),
+    check_root_health: !holds,
     check_moisture: true,
     check_sprinklers: sprinklers,
     check_insects: true,

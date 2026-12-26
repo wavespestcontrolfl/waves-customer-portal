@@ -9,31 +9,12 @@
  *   edits  { headline, intro, hidden_cards: [id], cards: { id: { title, see, could_be } } }
  */
 
-const { LIMITS, lineViolations } = require('./checks');
+const { LIMITS, REASONS, lineViolations } = require('./checks');
 const { visitLines } = require('./page');
 
 const PAGE_LINES = ['headline', 'intro'];
 const CARD_LINES = ['title', 'see', 'could_be'];
 const LINE_NAMES = { headline: 'the headline', intro: 'the opening lines', title: 'the title', see: '“What we see”', could_be: '“What it could be”' };
-
-// Why a line is refused, in the words staff read. A code not listed reads as the general one.
-const REASONS = {
-  too_long: 'it is too long',
-  not_hedged: 'say it as a possibility, with “could be” or “may”',
-  named_cause: 'move the cause to “What it could be”',
-  named_plant: 'move the plant name to “What it could be”',
-  service_promise: 'leave out what we will do; “On your first visit” already says it',
-  treatment: 'leave out treatments and products',
-  watering_advice: 'leave out watering advice',
-  promise: 'leave out what will happen or be treated; the visit line says it',
-  advice: 'leave out advice; “What you can do now” gives it',
-  treatment_words: 'leave out treatments and products',
-  result_timing: 'leave out when it will get better',
-  sod_not_on_file: 'it mentions sod, and this assessment has no sod date',
-  dollar_amount: 'leave out prices',
-  product_name: 'leave out product and company names',
-  empty: 'it is blank',
-};
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');

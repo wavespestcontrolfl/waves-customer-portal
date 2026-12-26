@@ -24,9 +24,9 @@ const RULES = Object.freeze([
   // Said in any voice: "the weeds will be treated" promises as much as "we will treat them".
   ['promise', /\bwill\b|\bgoing to\b|\btreat(?:s|ed|ing)?\b/i],
   // Advice about watering can conflict with new sod or a county rule, so water and sprinklers are only ever named as something seen or a cause.
-  ['watering_advice', /\bsoak\w*|\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\bsprinklers?\b(?!\s+(?:coverage|heads?|gaps?|may|can|could|might)\b)/i],
+  ['watering_advice', /\bsoak\w*|(?<!\buneven\s)\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling|for)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\bsprinklers?\b(?!\s+(?:coverage|reach|heads?|gaps?|may|can|could|might)\b)/i],
   // Advice comes from the tip list, never from a sentence.
-  ['advice', /\byou\s+(?:can|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|give|let|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
+  ['advice', /\byou\s+(?:can(?!\s+see\b)|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run(?!\s+(?:side|along|down|across)\b)|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|give|let|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
   ['treatment_words', /\bweed[- ]?killers?\b|\bspray(?:s|ed|ing)?\b/i],
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
@@ -57,7 +57,30 @@ const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
 // A new thought inside a sentence: ", which can spread" does not hedge what came before it.
 const CLAUSE_BREAK = /(?<=[.!?;:])\s+|\s+[-–—]+\s*|—|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
 
+const CODE_WORDS = /\d|\b(?:gate|door|garage|code|lock\w*|key\w*|combo|combination|pin|password|alarm)\b|\b(?:(?:one|two|three|four|five|six|seven|eight|nine|zero|oh)[\s,-]+){2}/i;
+// "A large patch by the walk", "the brown patch": a spot that is seen. "Large patch" and "brown patch" bare are the disease.
+const SEEN_PATCH = /\b(a|an|the|one|another)\s+(?:large|brown)\s+patch(?:es)?\b(?!\s+(?:disease|fung\w+))/gi;
+
 const plantKey = (name) => String(name).toLowerCase().replace(/[^a-z]/g, '').replace(/grass$/, '');
+
+// Why a line is refused, in the words staff read and the writer is asked again with. A code not listed reads as the general one.
+const REASONS = Object.freeze({
+  too_long: 'it is too long',
+  not_hedged: 'say it as a possibility, with “could be” or “may”',
+  named_cause: 'move the cause to “What it could be”',
+  named_plant: 'move the plant name to “What it could be”',
+  service_promise: 'leave out what we will do; “On your first visit” already says it',
+  treatment: 'leave out treatments and products',
+  watering_advice: 'leave out watering advice',
+  promise: 'leave out what will happen or be treated; the visit line says it',
+  advice: 'leave out advice; “What you can do now” gives it',
+  treatment_words: 'leave out treatments and products',
+  result_timing: 'leave out when it will get better',
+  sod_not_on_file: 'it mentions sod, and this assessment has no sod date',
+  dollar_amount: 'leave out prices',
+  product_name: 'leave out product and company names',
+  empty: 'it is blank',
+});
 
 /** Why a line may not go to a customer, as rule codes. `ctx`: { grass, hasSod }. */
 function lineViolations(field, value, ctx = {}) {
@@ -66,7 +89,8 @@ function lineViolations(field, value, ctx = {}) {
   const found = [];
   if (line.length > LIMITS[field]) found.push('too_long');
   const screened = findDisallowedWalkthroughReason(line, { serviceKey: 'lawn_care', estimateScope: 'none' });
-  if (!screened.ok) found.push(screened.code);
+  // The shared screen reads "side yard" beside a loose word as a gate code. A line with no number and no word for one holds none.
+  if (!screened.ok && !(screened.code === 'access_code' && !CODE_WORDS.test(line))) found.push(screened.code);
   // The scrubber rewrites product names, contact details, addresses and "confirmed" claims: a line it would change fails.
   if (scrubCustomerText(line) !== line.replace(/\s{2,}/g, ' ')) found.push('scrubbed');
   RULES.forEach(([code, rule]) => { if (rule.test(line)) found.push(code); });
@@ -85,8 +109,12 @@ function statesIt(clause, names) {
   const before = clause.slice(0, hedge.index);
   const rest = clause.slice(hedge.index + hedge[0].length);
   const after = rest.replace(/^\s+\w+/, '');
-  return (names(before) && (!CAUSE_VERB.test(rest) || [STATES, POINTS, PLACED, JOINS_HEDGE].some((rule) => rule.test(before)))) || (names(after) && (STATES.test(after) || POINTS.test(after)))
-    || after.split(/\band\b/i).slice(1).some(names);
+  // "It could be dry soil and heat, chinch bugs or a dull blade" is one list: a cause right after "and" is not part of it.
+  // Each item of that list answers for itself: "sod drying out before it roots, large patch or chinch bugs" states nothing about the last two.
+  const items = (text) => (/^it\s+$/i.test(before) ? text.split(/,|\bor\b/i) : [text]);
+  const joined = after.split(/\band\b/i).slice(1).map((part) => items(part)[0]);
+  return (names(before) && (!CAUSE_VERB.test(rest) || [STATES, POINTS, PLACED, JOINS_HEDGE].some((rule) => rule.test(before)))) || items(after).some((item) => names(item) && (STATES.test(item) || POINTS.test(item)))
+    || joined.some(names);
 }
 
 // Every cause on a card is a possibility, however sure the read was, so none needs the confidence gate that naming a finding does.
@@ -95,11 +123,14 @@ function statesIt(clause, names) {
 function causeViolations(field, line, { grass }) {
   const plants = (text) => (text.match(NAMED_PLANTS) || []).some((name) => plantKey(name) !== grass);
   const names = (text) => namesCause(text) || plants(text);
+  const spots = line.replace(SEEN_PATCH, '$1 spot');
   if (field === 'could_be') {
-    const flat = line.split(CLAUSE_BREAK).some((clause) => names(clause) && statesIt(clause, names));
+    const flat = spots.replace(/\bSt\.(?=\s)/g, 'St').split(CLAUSE_BREAK).some((clause) => names(clause) && statesIt(clause, names));
     return HEDGE.test(line) && !flat ? [] : ['not_hedged'];
   }
-  return [...(namesCause(line) ? ['named_cause'] : []), ...(plants(line) ? ['named_plant'] : [])];
+  // Bare "brown patches" says what is seen too, only here: as an answer to what it could be, it is the disease.
+  const seen = spots.replace(/\bbrown\s+patch(?:es)?\b(?!\s+(?:disease|fung\w+))/gi, 'spot');
+  return [...(namesCause(seen) ? ['named_cause'] : []), ...(plants(line) ? ['named_plant'] : [])];
 }
 
 /** { field: [codes] } for a finding's three lines; {} when it is clean. */
@@ -109,4 +140,4 @@ function findingViolations(finding, ctx) {
     .filter(([, codes]) => codes.length));
 }
 
-module.exports = { LIMITS, lineViolations, findingViolations };
+module.exports = { LIMITS, REASONS, lineViolations, findingViolations };
