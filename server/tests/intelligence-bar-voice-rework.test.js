@@ -149,6 +149,8 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
+    ["Move Jane Doe's pest appointment in Sarasota to Thursday December 31", { action: 'move_visit', person: 'Jane Doe', service: 'pest', day: '2026-12-31' }],
+    ['when is Jane Doe due for a chinch bug follow up', { action: 'next_visit', person: 'Jane Doe', service: 'chinch bug follow up' }],
     ["I really should have pushed Jane Doe's visit to Thursday", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
     ['once the truck pulls in add 4 gallons of Talstar P', { action: 'stock_add', product: 'Talstar P', amount: 4, unit: 'gal' }],
     ['we burned through 32 ounces of Termidor SC, take it off', { action: 'stock_lost', product: 'Termidor SC', amount: 32, unit: 'oz' }],

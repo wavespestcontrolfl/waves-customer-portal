@@ -431,7 +431,8 @@ const BUILD = {
     // "No turf visit booked" is said only of a kind code knows, when nothing booked is near it: a termite inspection, when he asks for "termite", is.
     const kinds = norm(fields.service).match(KIND) || [];
     const asked = kindOf(fields.service);
-    if (!next && fields.service && (asked === 'general' || visits.some((v) => kindOf(v.service_type) === asked || kinds.some((kind) => norm(v.service_type).includes(kind))))) return bar('another_question');
+    const known = norm(fields.service).split(' ').every((word) => ANY_SERVICE.has(word) || KIND_SAID.has(word));
+    if (!next && fields.service && (!known || visits.some((v) => kindOf(v.service_type) === asked || kinds.some((kind) => norm(v.service_type).includes(kind))))) return bar('another_question');
     return reply(nextVisit(customer, visits, fields.service, next));
   },
   async move_visit(fields, { said, visit, words }) {
@@ -542,6 +543,14 @@ function anotherAddress(fields, words, { address, city }) {
   const parts = [beside, ...[...said.matchAll(AN_ADDRESS)].flatMap(([, number, name]) => [number, ...name.split(' ')])];
   return parts.some((part) => part && !saysWhere(part, { address, city }));
 }
+
+/** "Robert Fielding's appointment in Osprey", and he lives in Venice. */
+function anotherCity(words, { city, address, name }, everyone) {
+  const said = ` ${norm(words)} `;
+  return [...new Set(everyone.map((c) => norm(c.city)))].some((other) => other && other !== city && !` ${address} ${norm(name)} `.includes(` ${other} `) && said.includes(` ${other} `));
+}
+
+const anotherPlace = (fields, words, customer, everyone) => anotherAddress(fields, words, customer) || anotherCity(words, customer, everyone);
 
 // The numbers of a street address are not a time, a price or a code, and neither is "the Venice one".
 const withoutStreet = (fields, words, { city } = {}) => [streetKey(fields.street), city && `the ${city} one`].filter(Boolean)
@@ -683,7 +692,9 @@ function withHowOften(fields, words) {
 }
 
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
-async function ground(heard, { words, screen, now, find = LOOKUPS, technicianId }) {
+async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, technicianId }) {
+  let everyone;
+  const find = { ...lookups, allCustomers: () => { everyone ||= lookups.allCustomers(); return everyone; } }; // read once
   const fields = withHowOften(cleaned(heard), words);
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
@@ -694,7 +705,7 @@ async function ground(heard, { words, screen, now, find = LOOKUPS, technicianId 
   const person = await findCustomer(fields, words, screen, find);
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
-  if (anotherAddress(fields, words, person.customer)) return bar('street_not_matched');
+  if (anotherPlace(fields, words, person.customer, await find.allCustomers())) return bar('street_not_matched');
   const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
   if (WITH_A_DAY.has(fields.action)) {
     ctx.said = readSaid(fields, ctx.words, now);
