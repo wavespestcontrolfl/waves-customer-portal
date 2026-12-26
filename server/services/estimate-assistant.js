@@ -852,7 +852,7 @@ function rowGuaranteeLanes(row = {}) {
     || (row.isCommercial === true ? guaranteeLanesForRow(row) : serviceKeysFromText(row.service, row.label));
 }
 
-const RECURRING_PLAN_TERMS = 'Money-back guarantee on recurring WaveGuard service: free re-treats between visits, and a refund of the most recent service payment if a covered problem can’t be solved.';
+const RECURRING_PLAN_TERMS = '90-day money-back guarantee on recurring WaveGuard service: free re-treats between visits, and a refund of the most recent service payment if a covered problem can’t be solved.';
 const ONE_TIME_CALLBACK_TERMS = 'This one-time service may include a 30-day callback period when shown on the estimate.';
 
 // Whether one row carries the plan terms itself (owner ruling 2026-09-27:
@@ -2064,7 +2064,7 @@ function answerEstimateQuestionFallback(question, context = {}) {
         : noGuaranteeAnswer;
     }
     if (neutralRecurringTerms) return noGuaranteeAnswer;
-    return `${tier} is the WaveGuard membership level shown on this estimate. Recurring WaveGuard service includes the money-back guarantee shown here, member pricing, and ongoing service support from Waves.`;
+    return `${tier} is the WaveGuard membership level shown on this estimate. Recurring WaveGuard service includes the 90-day money-back guarantee shown here, member pricing, and ongoing service support from Waves.`;
   }
 
   if (/\b(who|waves|company|local|license|insured|contact|phone|text|email)\b/.test(q)) {
