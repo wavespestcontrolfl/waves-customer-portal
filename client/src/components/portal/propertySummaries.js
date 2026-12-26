@@ -24,7 +24,7 @@ export function petsSummary(petCount, plan) {
   return [plural(petCount, 'pet'), cap(text(plan))].filter(Boolean).join('. ');
 }
 
-const TIME_LABELS = { early_morning: '7 to 9', morning: '9 to 11', midday: '11 to 1', afternoon: '1 to 4' };
+const TIME_LABELS = { early_morning: 'mornings', morning: 'mornings', midday: 'afternoons', afternoon: 'afternoons' };
 export function scheduleSummary({ preferredDay, preferredTime }) {
   const day = text(preferredDay) && preferredDay !== 'no_preference' ? cap(text(preferredDay)) : 'Any day';
   return `${day}, ${TIME_LABELS[preferredTime] || 'any time'}`;

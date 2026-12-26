@@ -53,7 +53,7 @@ export function AlertCards({ onVisitMoved }) {
   if (!open) return null;
   return (
     <div ref={top} className="tech-field tf-page tf-landing-notices pb-3 empty:pb-0">
-      <TechNoticeFeed techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={Boolean(lock?.navigationBusy)} onVisitMoved={onVisitMoved} />
+      <TechNoticeFeed techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={Boolean(lock?.navigationBusy)} onVisitMoved={onVisitMoved} earlierOnPage={false} />
     </div>
   );
 }

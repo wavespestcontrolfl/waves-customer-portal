@@ -300,8 +300,8 @@ describe('Screen 2 — reason and resolution', () => {
     expect(Array.from(daySelect.options).map((o) => o.value)).toEqual(['', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday']);
     const timeSelect = screen.getByLabelText('Preferred time');
     expect(timeSelect.tagName).toBe('SELECT');
-    expect(Array.from(timeSelect.options).map((o) => o.value)).toEqual(['', 'early_morning', 'morning', 'midday', 'afternoon']);
-    expect(screen.getByRole('option', { name: '1:00–5:00 PM' })).toBeInTheDocument();
+    expect(Array.from(timeSelect.options).map((o) => o.value)).toEqual(['', 'morning', 'afternoon']);
+    expect(screen.getByRole('option', { name: 'Afternoon' })).toBeInTheDocument();
     fireEvent.change(daySelect, { target: { value: 'friday' } });
     fireEvent.change(timeSelect, { target: { value: 'afternoon' } });
     api.cancelResolutionAccept.mockResolvedValue({ ok: true, receipt: { reference: 'CR-3', actionType: 'set_preferences', summary: 'Preferences updated.', effects: [], confirmationChannels: [] } });
