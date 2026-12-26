@@ -114,6 +114,8 @@ import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import MixSheet from "../../components/protocols/MixSheet";
+import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
@@ -7475,6 +7477,29 @@ function NoProductsNote({ card, products, D }) {
 
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
 // Tank and SOP open over it.
+// Roach, flea and bed bug visits are pest work.
+const mixLineOf = ({ serviceLine }) => (["lawn", "tree_shrub", "mosquito", "termite", "rodent"].includes(serviceLine) ? serviceLine : "pest");
+
+function VisitSheetButtons({ card, onOpen, D }) {
+  const sheets = [
+    !card.hideTank && ["tank", "Tank"],
+    ["mix", "Other products"],
+    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
+  ].filter(Boolean);
+  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>);
+}
+
+// What those buttons open, over the visit. The rates set in them are kept for its finish screen.
+function VisitSheets({ open, onOpen, card, lawn, D }) {
+  const onClose = () => onOpen(null);
+  const sheet = {
+    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[mixLineOf(card)]} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} colors={D} onOther={() => onOpen("mix")} onClose={onClose} />,
+    tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
+  }[open];
+  return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;
+}
+
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
 // "Use" ticks; `plan` is the lawn plan's read ({ data, error, retry }). Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
@@ -7498,7 +7523,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
   const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
-  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  const sheetButtons = <VisitSheetButtons card={card} onOpen={setOpenSheet} D={D} />;
   const productCard = (p, Frame = JobCardCollapsible) => (
     <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
@@ -7535,13 +7560,9 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
-      {openSheet === "tank" && (
-        <StopSheet title="Tank" onClose={closeSheet} D={D}>
-          <JobCardMixSection card={card} lawn={lawn} D={D} />
-        </StopSheet>
-      )}
+      <VisitSheets open={openSheet} onOpen={setOpenSheet} card={card} lawn={lawn} D={D} />
     </div>
   );
 }
@@ -24953,7 +24974,7 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
   speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
@@ -24982,8 +25003,8 @@ const PRODUCT_DESCRIPTIONS = {
   "medallion sc":
     "fungicide for large patch — different mode of action (FRAC 12)",
   medallion: "fungicide for large patch — different mode of action (FRAC 12)",
-  "torque sc": "fungicide for fall disease prevention (FRAC 3)",
-  torque: "fungicide for fall disease prevention (FRAC 3)",
+  "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
+  armada: "fungicide for fall disease prevention (FRAC 3+11)",
   velista: "fungicide for large patch rescue — SDHI mode of action (FRAC 7)",
   "sedgehammer plus": "kills nutsedge without damaging turf",
   sedgehammer: "kills nutsedge without damaging turf",

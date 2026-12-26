@@ -4,7 +4,7 @@
 // product of the mix came to. ounces = gallons / carrier x rate per 1,000 sq ft, both from the month's staged program rows (sent on the
 // plan item); the surfactant is a share of the tank. No area is ever worked out from the gallons. Shared by the lawn Complete sheet and
 // the lawn re-service sheet.
-import { measureUnit } from './fast-complete-products';
+import { hasOunceCup, measureUnit, rowAmount } from './fast-complete-products';
 import { surfactantSpotPlan } from './lawn-tank-warnings';
 
 export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2'], [3, '3'], [4, '4']];
@@ -94,18 +94,19 @@ export const mixName = (row) => (surfactantSpotPlan(row) ? 'surfactant' : String
 
 const UNIT_WORDS = { fl_oz: 'fl oz' };
 function amountWords(row) {
+  if (hasOunceCup(row.name)) return `${rowAmount(row)} ${mixName(row)}`;
   const amount = Number(row.totalAmount);
   const places = row.amountUnit === 'g' && amount >= 0.1 ? 1 : 2;
   return `${Number(amount.toFixed(places))} ${UNIT_WORDS[row.amountUnit] || row.amountUnit} ${mixName(row)}`;
 }
 
-/** "1.2 g Celsius, 0.4 g Certainty, 0.32 fl oz surfactant per gallon": what goes in each gallon; '' with no program rate on file. */
+/** "0.0425 oz Celsius, 0.4 g Certainty, 0.32 fl oz surfactant per gallon": what goes in each gallon; '' with no program rate on file. */
 export function perGallonLine(rows) {
   const each = rows.map((row) => ({ row, dose: gallonsDose({ ...row, unitPicked: false, sprayedGallons: 1 }) })).filter((item) => item.dose);
-  return each.length ? `${each.map(({ row, dose }) => amountWords({ ...row, totalAmount: dose.amount, amountUnit: dose.unit })).join(', ')} per gallon` : '';
+  return each.length ? `${each.map(({ row, dose }) => amountWords({ ...row, unitPicked: false, totalAmount: dose.amount, amountUnit: dose.unit })).join(', ')} per gallon` : '';
 }
 
-/** "3.6 g Celsius · 1.2 g Certainty · 0.96 fl oz surfactant", from the amounts the rows will record; '' with no gallons. */
+/** "0.128 oz Celsius · 1.2 g Certainty · 0.96 fl oz surfactant", from the amounts the rows will record; '' with no gallons. */
 export function resultLine(rows) {
   const worked = gallonsOf(rows[0]) ? rows.filter((row) => Number(row.totalAmount) > 0) : [];
   return worked.map(amountWords).join(' · ');

@@ -163,7 +163,7 @@ export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank
   return (
     <div role="group" aria-label={label} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
       {tanks.map((tank) => (
-        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} {unit}</button>
+        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank.toLocaleString("en-US")} {unit}</button>
       ))}
     </div>
   );

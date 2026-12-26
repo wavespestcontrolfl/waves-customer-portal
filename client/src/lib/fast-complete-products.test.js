@@ -30,8 +30,10 @@ describe('usualAmountFor', () => {
     const granule = { name: 'Advion Insect Granule', default_unit: 'lb/1000sf' };
     const usual = { usualAmount: 8, usualUnit: 'oz' };
     expect([usualAmountText(granule, usual), productUnits(granule, { common: usual }).unit]).toEqual(['0.5 lb', 'lb']);
-    const dry = { name: 'Celsius WG', default_unit: 'g/1000sf' };
-    expect(usualAmountText(dry, { usualAmount: 1, usualUnit: 'oz' })).toBe('28.35 g');
+    const usualOunce = { usualAmount: 1, usualUnit: 'oz' };
+    expect(usualAmountText({ name: 'Certainty Turf Herbicide', default_unit: 'g/1000sf' }, usualOunce)).toBe('28.35 g');
+    // Its cup is marked in ounces.
+    expect(usualAmountText({ name: 'Celsius WG', default_unit: 'g/1000sf' }, usualOunce)).toBe('1 oz');
   });
 
   test('nothing known is null', () => {

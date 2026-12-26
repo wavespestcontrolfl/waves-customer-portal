@@ -22,7 +22,12 @@ function amountText(amount, unit) {
   return `${Math.floor(value * 10000 + 1e-6) / 10000} ${ml ? 'fl oz' : String(unit || '').replace(/_/g, ' ')}`.trim();
 }
 
-function rowAmount({ perGallon, dose }) {
+// A row with its own amounts for each tank says them tank by tank: its gallon rate times the gallons is not what goes in.
+const tankAmounts = (tankSteps, unit) => Object.entries(tankSteps)
+  .map(([gallons, steps]) => `${amountText(steps[0], unit)} to ${amountText(steps.at(-1), unit)} in ${gallons} gal`).join(', ');
+
+function rowAmount({ perGallon, dose, tankSteps }) {
+  if (tankSteps) return tankAmounts(tankSteps, perGallon.unit);
   const low = perGallon && amountText(perGallon.amount, perGallon.unit);
   if (!low) return dose || null;
   const high = perGallon.amountMax > perGallon.amount ? amountText(perGallon.amountMax, perGallon.unit) : null;
@@ -76,7 +81,9 @@ const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShru
 
 // What may go down and how often, beside the amount: the same words the Job tab shows.
 // With several rows, each line names the place it is for.
-const rowLimits = (rows) => rows.flatMap((row) => [row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
+// A product that is one of several for the job (`oneOf`) says so, and what goes in the tank with another names it (`mixedWith`).
+const choiceNotes = ({ oneOf, mixedWith, highNote }) => [mixedWith ? `Goes only with ${mixedWith}` : oneOf && 'Use only one of the products for this job, never mixed', highNote && `High: ${highNote}`];
+const rowLimits = (rows) => rows.flatMap((row) => [...choiceNotes(row), row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
 // An add-on's own card: what was sold, its area, its limit, how often this home has had it, and its safety line, as on the Job tab.
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
 const limitsOf = ({ governed, yearUse }, rows) => [...new Set([...addOnFacts(governed), ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];

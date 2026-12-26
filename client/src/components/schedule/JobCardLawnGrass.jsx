@@ -5,6 +5,22 @@ const GRASS = [["st_augustine", "St. Augustine"], ["zoysia", "Zoysia"], ["bermud
 const MAX_SQFT = 1000000;
 const fieldLabel = { display: "grid", gap: 6, fontSize: 14, fontWeight: 500 };
 
+// Floratam is most lawns here. Some products go by the variety (server/config/speedzone-varieties.js).
+const VARIETIES = ["Floratam", "Bitterblue", "Captiva", "CitraBlue", "Common", "Palmetto", "ProVista", "Raleigh", "Seville"];
+
+function VarietyChoice({ value, onPick, D }) {
+  const known = VARIETIES.find((name) => name.toLowerCase() === value.toLowerCase());
+  return (
+    <label style={fieldLabel}>
+      <span>Variety</span>
+      <select value={known || value} onChange={(event) => onPick(event.target.value)} style={{ width: "100%", minHeight: 48, padding: "0 12px", borderRadius: 8, border: `1px solid ${D.inputBorder}`, background: D.input, color: D.text, fontSize: 16 }}>
+        <option value="">Not sure</option>
+        {[...VARIETIES, ...(value && !known ? [value] : [])].map((name) => <option key={name}>{name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function GrassChoices({ value, onPick, D }) {
   return (
     <div role="group" aria-label="Grass type" style={{ display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: 8 }}>
@@ -31,20 +47,32 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
   const onFile = lawnGrass.lawnSqft ? String(lawnGrass.lawnSqft) : "";
   const [picked, setPicked] = useState(null);
   const [size, setSize] = useState(onFile);
+  const varietyOnFile = lawnGrass.cultivar || "";
+  const [variety, setVariety] = useState(varietyOnFile);
+  const grass = picked || lawnGrass.grassType;
+  const isStAugustine = grass === "st_augustine";
+  // A variety belongs to its grass: a new grass starts with none, and the grass on file has its own back.
+  const pickGrass = (key) => {
+    if (key === grass) return;
+    setPicked(key);
+    setVariety(key === lawnGrass.grassType ? varietyOnFile : "");
+  };
+  const varied = variety !== varietyOnFile;
   const resized = size.trim() !== onFile;
-  const blocked = busy || !(picked || resized);
+  const blocked = busy || !(picked || resized || varied);
   const submit = (event) => {
     event.preventDefault();
     const sqft = Number(size.replace(/[,\s]/g, ""));
     if (resized && !(Number.isInteger(sqft) && sqft > 0 && sqft <= MAX_SQFT)) onError("Enter the lawn size as a whole number, like 4200.");
-    else onSave({ grass: picked, sqft: resized ? sqft : null });
+    else onSave({ grass: varied ? grass : picked, sqft: resized ? sqft : null, ...(varied && { variety: variety || null }) });
   };
   return (
     <form onSubmit={submit} style={{ display: "grid", gap: 12, width: "100%" }}>
       <div style={fieldLabel}>
         <span>Grass type</span>
-        <GrassChoices value={picked || lawnGrass.grassType} onPick={setPicked} D={D} />
+        <GrassChoices value={grass} onPick={pickGrass} D={D} />
       </div>
+      {isStAugustine && <VarietyChoice value={variety} onPick={setVariety} D={D} />}
       {!officeSize && (
         <label style={fieldLabel}>
           <span>Lawn size (sq ft)</span>
@@ -65,9 +93,9 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
   );
 }
 
-function boxText({ state, title, grassLabel, lawnSqft }, officeSize) {
-  if (state === "no_program") return [title, "Celsius and Blindside aren't labeled for Bahia. Enter the actual work."];
-  if (state === "saved") return [`${grassLabel} · ${lawnSqft.toLocaleString("en-US")} sq ft`, null];
+function boxText({ state, title, grassType, grassLabel, cultivar, lawnSqft }, officeSize) {
+  if (state === "no_program") return [title, "Enter the actual work."];
+  if (state === "saved") return [`${[grassLabel, grassType === "st_augustine" && cultivar].filter(Boolean).join(", ")} · ${lawnSqft.toLocaleString("en-US")}\u00a0sq\u00a0ft`, null];
   return [title, `The lawn plan needs it for the mix amounts.${officeSize ? " The office adds the lawn size." : ""}`];
 }
 
@@ -90,7 +118,7 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
   // Above the buttons, so it is on screen when one of them was just tapped.
   const problem = error && <div role="alert" style={{ color: D.red }}>{error}</div>;
 
-  const save = async ({ grass = null, sqft = null }) => {
+  const save = async ({ grass = null, sqft = null, variety }) => {
     setBusy(true);
     setError("");
     try {
@@ -100,6 +128,7 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
           active: true,
           // The plan reads track_key ahead of grass_type, so the old one never outlives a new grass type.
           ...(grass && { grass_type: grass, track_key: grass === "mixed" ? null : grass, grass_confirmed: true }),
+          ...(variety !== undefined && { cultivar: variety }),
           ...(sqft && { lawn_sqft: sqft }),
           ...(turf && { confirmed_as_of: turf.irrigation_home_changed_at ?? null }),
         }),
@@ -116,7 +145,7 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
   };
 
   return (
-    <section aria-label="Grass type and lawn size" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, border: `1px solid ${alarm ? D.red : D.border}`, borderRadius: 14, padding: 14, margin: "0 0 10px", fontSize: 14, lineHeight: 1.5, color: D.text, background: D.card }}>
+    <section aria-label="Grass type and lawn size" style={{ display: "flex", flexWrap: asking ? "wrap" : "nowrap", justifyContent: "space-between", alignItems: "center", gap: 12, border: `1px solid ${alarm ? D.red : D.border}`, borderRadius: 14, padding: 14, margin: "0 0 10px", fontSize: 14, lineHeight: 1.5, color: D.text, background: D.card }}>
       {replaced === lawnGrass ? <><div role="status">Saved. Updating the job card…</div>{problem}</> : (
         <>
           <div style={{ fontSize: 16 }}>
@@ -128,8 +157,8 @@ export default function JobCardLawnGrass({ lawnGrass, customerId, turf, request,
           ) : (
             <>
               {problem}
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" disabled={busy} onClick={() => setChanging(true)} style={action}>Change</button>
+              <div style={{ display: "flex", flexShrink: 0, gap: 8 }}>
+                <button type="button" disabled={busy} onClick={() => setChanging(true)} style={{ ...action, whiteSpace: "nowrap" }}>Change</button>
               </div>
             </>
           )}

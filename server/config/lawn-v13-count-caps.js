@@ -5,19 +5,14 @@
  *
  *   Celsius WG                2   stored row is the legacy 3 (compliance seed 20260401000020); the
  *                                 cap LOWERS it while the gate is on.
- *   Arena 50 WDG              2   new cap, no legacy value: while the gate is on a synthetic
- *                                 hard_block annual_max_apps limit is ADDED. The v13 chinch rate is
- *                                 0.147 oz per 1,000 sq ft (6.4 oz per acre), the low end of the label's
- *                                 turf range (6.4 to 12.8 oz per acre; "multiple applications can be made
- *                                 but do not exceed 12.8 oz per acre per year", 0.4 lb clothianidin per
- *                                 acre), so two passes reach the yearly limit. The 56 days (8 weeks)
- *                                 between passes is the company's own rule, not a label interval (it follows
- *                                 the manufacturer's former Florida recommendation). The label's limit is
- *                                 an AMOUNT, so the entry also carries annualAmount (0.294 oz per 1,000 sq ft
- *                                 a year, hard block): the lawn's recorded Arena rates plus the one being
- *                                 planned must fit it (an unreadable rate counts as the old 0.29 oz). An entry's
- *                                 minIntervalDays adds a synthetic hard_block min_interval_days limit the
- *                                 same way (a stored product-level row is raised to it, never lowered).
+ *   Arena 50 WDG              1   (effectiveCap) new cap, no legacy value: while the gate is on a synthetic
+ *                                 hard_block annual_max_apps limit is ADDED. Once a year at 0.2203 oz (6.2 g) per
+ *                                 1,000 sq ft (owner 2026-12-26). The label's limit is an AMOUNT ("do not exceed 12.8 oz per
+ *                                 acre per year", 0.294 oz per 1,000 sq ft, EPA 59639-152), so the entry also carries
+ *                                 annualAmount, a hard block (an unreadable rate counts as 0.29 oz, the whole year). An
+ *                                 entry's minIntervalDays adds a synthetic hard_block min_interval_days limit the same
+ *                                 way (a stored product-level row is raised to it, never lowered); Arena's 56 days keep a
+ *                                 December and a January application apart. `cap` stays 2 for the frozen migrations.
  *   Certainty Turf Herbicide  2   new cap: synthetic limit. Also minIntervalDays 28 (label: a sequential
  *                                 application "may be made 4 or more weeks after the initial treatment").
  *   Blindside Herbicide       2   new cap: synthetic limit. The v13 rate is 0.149 oz a pass (the label's warm-season
@@ -62,15 +57,14 @@ const V13_COUNT_CAPS = Object.freeze([
   {
     name: 'Arena 50 WDG',
     cap: 2,
-    description: `Arena 50 WDG: max 2 applications per lawn per year under the v13 lawn program (${LABEL}), at 0.147 oz per 1,000 sq ft (6.4 oz per acre, the low end of the label's turf range): two applications reach the label's yearly limit of 12.8 oz per acre (0.4 lb clothianidin per acre).`,
-    // The label's limit is an AMOUNT (12.8 oz per acre = 0.294 oz per 1,000 sq ft a year, 0.4 lb clothianidin per acre), so
-    // the count of 2 alone would let a lawn that took the old 0.29 oz rate take a second pass. A history row that cannot be
-    // sized counts at fallbackRate (the old rate = the whole year).
+    effectiveCap: 1,
+    description: 'Arena 50 WDG: 1 application per lawn per year under the v13 lawn program (owner 2026-12-26), at 6.2 g per 1,000 sq ft: a second would pass the label\'s yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre).',
+    // An earlier application that cannot be sized counts at fallbackRate (the old rate = the whole year).
     annualAmount: {
       cap: 0.294,
       unit: 'oz/1000sf/year',
       fallbackRate: 0.29,
-      description: 'Arena 50 WDG: no more than 12.8 oz per acre (0.294 oz per 1,000 sq ft) a year under the v13 lawn program, all applications on the lawn added up (label: 0.4 lb clothianidin per acre per year). An earlier application with no readable rate counts as 0.29 oz.',
+      description: 'Arena 50 WDG: no more than 8.3 g per 1,000 sq ft (12.8 oz per acre) a year under the v13 lawn program, all applications on the lawn added up (label). An earlier application with no readable rate counts as the whole year.',
     },
     minIntervalDays: 56,
     intervalDescription: `Arena 50 WDG: at least 56 days (8 weeks) between applications on a lawn under the v13 lawn program (${LABEL}; the company's own spacing, not a label interval).`,

@@ -47,8 +47,12 @@ const freshDb = (data = seed.SEED) => ({
 const stored = (db) => JSON.parse(db.pricing_config[0].data);
 
 describe('20261120201500 Arena spot material 1.45 -> 1.09', () => {
-  test('the new value is the code default: 0.147 oz per 1,000 sq ft at $296.88 for 40 oz', () => {
-    expect(migration.NEW_MATERIAL).toBe(areaAddOnPricingDefaults().items.lawn_insect_spot.materialPer1000);
+  test('the new value is 0.147 oz per 1,000 sq ft at $296.88 for 40 oz', () => {
+    // 20261226110000 starts from it and moves it to today's default.
+    const next = require('../models/migrations/20261226110000_arena_once_a_year');
+    expect(migration.NEW_MATERIAL).toBe(next.OLD.material);
+    expect(next.NEW.material).toBe(areaAddOnPricingDefaults().items.lawn_insect_spot.materialPer1000);
+    expect(next.NEW.material).toBeCloseTo((296.88 / 40) * next.NEW.rate, 1);
     expect(migration.NEW_MATERIAL).toBeCloseTo((296.88 / 40) * 0.147, 2);
     expect(migration.OLD_MATERIAL).toBe(seed.SEED.items.lawn_insect_spot.materialPer1000);
   });

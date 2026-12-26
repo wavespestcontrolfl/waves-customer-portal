@@ -35,7 +35,7 @@ describe('loadLawnGrass', () => {
 
   test('reads the turf profile; the size is the plan\'s, never the older figure on the customer row', async () => {
     const dbh = dbWith({ customer_turf_profiles: { grass_type: 'zoysia', grass_type_source: 'estimate' }, customers: { property_sqft: 9000 } });
-    expect(await loadLawnGrass({ ...visit, lawnSqft: 4200 }, dbh)).toEqual({ state: 'saved', title: null, covers: [], grassType: 'zoysia', grassLabel: 'Zoysia', lawnSqft: 4200 });
+    expect(await loadLawnGrass({ ...visit, lawnSqft: 4200 }, dbh)).toEqual({ state: 'saved', title: null, covers: [], otherGrasses: [], cultivar: null, speedzone: expect.objectContaining({ hold: true }), grassType: 'zoysia', grassLabel: 'Zoysia', lawnSqft: 4200 });
     expect(await loadLawnGrass({ ...visit, lawnSqft: null }, dbh)).toMatchObject({ title: 'No lawn size on file', grassType: 'zoysia', lawnSqft: null });
   });
 

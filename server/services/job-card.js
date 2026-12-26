@@ -74,7 +74,7 @@ const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normal
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
-const { loadLawnGrass } = require('./job-card-lawn-grass');
+const { loadLawnGrass, visitGrassProfile } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
@@ -1645,7 +1645,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
-      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, lawnSqft: gate.propertyLawnSqft }, dbh),
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceId: facts.serviceId, lawnSqft: gate.propertyLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -1669,9 +1669,10 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
 // A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
-function mistingSafetyField(program, effectiveProgramKey, note) {
-  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
-  return { safety: [note, ...program.safety_rules].filter(Boolean).map(String) };
+// `rules`: a visit's own safety lines, in place of the program's.
+function mistingSafetyField(program, effectiveProgramKey, note, rules = program?.safety_rules) {
+  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};
+  return { safety: [note, ...rules].filter(Boolean).map(String) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -1794,7 +1795,7 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
   const entries = [own, ...addons].filter(Boolean);
   const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
     .map((line) => ({ ...line, tankNeed: fullTankNeed(line, entries) }));
-  const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
+  const items = plannedProducts(mergeProductLines(settleChoices(lines, entries)).filter((line) => line.selected !== false));
   const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
   // Products are named and none is sure to be used: which ones is settled on site.
   const undecided = !items.length && entries.some((entry) => entry.lines.length || entryMixRateRows(entry).length);
@@ -1837,8 +1838,9 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote)),
+    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),
     source: 'Service template',
+    forPest: visit.forPest,
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
@@ -2150,7 +2152,7 @@ function fullTankNeed(line, entries) {
   const tank = NEED_TANKS.find((candidate) => rows.some((row) => rowMixesIn(row, candidate)));
   if (!tank) return null;
   const amounts = rows.filter((row) => rowMixesIn(row, tank))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
+    .map((row) => convertInventoryQuantity(row.tankSteps?.[tank.gallons]?.[0] ?? row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
   return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }
@@ -2210,7 +2212,7 @@ function mergeProductLines(lines) {
  * The label text of an area add-on for the card (protocols.json area_addon
  * `labelFacts`) and what the estimate sold (`scope`, the booked
  * area_addon_scope). The rate always shows, with the reason beside it as a warning while the spray check holds, the catalog
- * label is unverified, or a rate bound to one grass (the Arena 2(ee) rate) has
+ * label is unverified, or a rate bound to one grass (the Arena rate) has
  * no matching grass on the visit (owner 2026-11-26: warned, never blocked).
  * Area basis, limit and safety stay. `sold` and
  * `grass` are the "Sold: up to 2,000 sq ft of bed" and "Grass on the estimate:
@@ -2224,7 +2226,7 @@ function soldLine(governed, scope) {
 }
 
 const GRASS_NAMES = { st_augustine: 'St. Augustine' };
-// The grass restriction on a governed rate (the Arena 2(ee) rate is St. Augustine only), or null when it holds or the line has none.
+// The grass restriction on a governed rate (the Arena rate is St. Augustine only), or null when it holds or the line has none.
 // One text for the card and the tank search (owner 2026-11-26: a warning, never a block).
 function governedGrassWarning(governed, scope) {
   const required = governed?.requiresGrass;
@@ -2302,7 +2304,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       role: line.role || 'base',
       conditional: line.selected === false,
       // The primary lawn plan's "if needed" line (takes a Use tick) and the bermuda removal step (its lines tick together).
-      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix,
+      ...(line.planOption ? { planOption: true, selectionId: line.selectionId } : {}), visitMix: line.visitMix, visitAddOn: line.visitAddOn,
       ...(line.bermudaStep ? { bermudaStep: true } : {}),
       line: [line.substitutedFor ? `Substitute for ${line.substitutedFor}` : null, line.source ? `${line.source}: ${describeLine(line.raw)}` : describeLine(line.raw), ...line.extraLines.map(describeLine)].map((r) => clean(r, 120)).filter(Boolean).join(' · '),
       verdict: verdict.verdict,
@@ -2415,7 +2417,14 @@ function cautionChipLabel(verdict, name) {
 // day has nothing to say (owner 2026-12-21).
 function weatherIssue(sprayCheck, isToday, names = new Map()) {
   const caution = sprayCheck.verdicts.find((v) => v.verdict === 'caution' && v.level === 'warning') || sprayCheck.verdicts.find((v) => v.verdict === 'caution');
-  if (caution) return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, names.get(caution.productId)), product: names.get(caution.productId) || null, words: caution.reason };
+  if (caution) {
+    // Every product with a caution goes along (owner 2026-12-26), so one name never reads as "the others are fine". The
+    // short label names those with the same caution; the phone row scrolls them all, each with its own words.
+    const all = [caution, ...sprayCheck.verdicts.filter((v) => v.verdict === 'caution' && v !== caution)].filter((v) => names.get(v.productId));
+    const same = all.filter((v) => cautionChipLabel(v) === cautionChipLabel(caution)).map((v) => names.get(v.productId));
+    const several = all.map((v) => ({ product: names.get(v.productId), words: v.reason }));
+    return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, same.join(', ')), product: names.get(caution.productId) || null, words: caution.reason, ...(several.length > 1 ? { several } : {}) };
+  }
   if (!isToday) return null;
   if (sprayCheck.verdicts.some((v) => v.verdict === 'unknown')) return { kind: 'weather', status: 'unknown', label: 'Weather unknown' };
   return null;
@@ -2461,6 +2470,22 @@ function stockIssues(lines) {
   // A missing planned amount, or a planned unit that does not convert to the stock unit, is the protocol's
   // to state: the product card still shows the on-hand figure and the unit note (buildProductCards stockNote).
   return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
+}
+
+// Products that do the same job (mixRates `oneOf`) go on the truck as one: the first that is on hand, else the first that is not
+// known to be out, else the first; with what is mixed in its tank (`mixedWith`). Every other line stays as it is.
+function settleChoices(lines, entries) {
+  const rowOf = (line) => entryMixRateRows(entryForLine(line, entries)).find((row) => row.oneOf && String(row.productId) === String(line.product.id));
+  const tagged = lines.map((line) => ({ line, row: rowOf(line) }));
+  const chosen = new Map();
+  for (const { row } of tagged) {
+    if (!row || chosen.has(row.oneOf)) continue;
+    const options = tagged.filter((item) => item.row?.oneOf === row.oneOf && !item.row.mixedWith);
+    const left = ({ line }) => (line.product.inventory_on_hand == null ? null : Number(line.product.inventory_on_hand));
+    const pick = options.find((item) => left(item) > 0 && !stockForLine(item.line).short) || options.find((item) => left(item) > 0) || options.find((item) => left(item) === null) || options[0];
+    chosen.set(row.oneOf, pick?.row.product);
+  }
+  return tagged.filter(({ row }) => !row || [row.product, row.mixedWith].includes(chosen.get(row.oneOf))).map(({ line }) => line);
 }
 
 // One entry per product that is out, short or low, worst first: the phone's swipe row (owner 2026-12-22). The same reading
@@ -2649,7 +2674,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
   if (readinessOnly) {
-    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
+    const readiness = dispatchReadiness({ facts, lines: settleChoices(cardLines, procedureEntries), products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).
@@ -2694,7 +2719,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     notes: facts.notes,
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
-    products: cards,
+    products: require('../config/grass-notes').withGrassNotes(cards, lawnGrass),
     ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
@@ -2764,6 +2789,14 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   const minCarrier = strobeHandheldMinCarrier(product, plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000);
   const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
   return { planned, plannedRate, rowCarrier, minCarrier };
+}
+
+// A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
+async function withGrassHold(card, { onLawn, visit, dbh }) {
+  const { lawnHold } = require('../config/grass-notes');
+  if (!onLawn || !lawnHold(card.name)) return card;
+  const reason = lawnHold(card.name, await visitGrassProfile(visit, dbh));
+  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
 }
 
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
@@ -2837,7 +2870,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // The booked area add-ons' rates ride under their service names even when the lawn plan is the amount's source (owner 2026-11-26).
   const governedRows = addonLine?.governedRows || [];
   const plan = protocolLine && !lawnPlan?.error ? null : lawnPlan;
-  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.147 oz, not the catalog's 0.29 oz).
+  // A v13 spot row has no quantity, but it states the program's rate (Arena 0.2203 oz, not the catalog's 0.29 oz).
   const ratePer1000 = plannedRate ? plannedRate.ratePer1000 : product.default_rate_per_1000;
   const rateUnit = plannedRate?.rateUnit || product.rate_unit;
   // Pest / tree products whose label rate is per gallon of finished spray
@@ -2936,7 +2969,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   }[doseMode]();
   const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
-  return {
+  return withGrassHold({
     productId: product.id,
     name: product.name,
     // The known per-1,000 sq ft rate shows unless a protocol requires a direct dose (e.g. Merit 2F plant-size soil drench, where a catalog turf area rate is a different use).
@@ -2960,7 +2993,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     // from the answer, not its own list snapshot (Codex #4134 r1 P2).
     rig: pickedRig,
     order: packSizes ? orderFor(product, packSizes[product.id], null, { includePricing }) : null,
-  };
+  }, { onLawn: primaryIsLawn, visit: { serviceId, customerId: svc.customer_id }, dbh });
 }
 
 // The spray volume (gal per 1,000 sq ft) a card's own label rate is stated over, or null when the band is not the card's.

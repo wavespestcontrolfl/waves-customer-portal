@@ -92,6 +92,13 @@ async function currentTempF(svc) {
 // The surfactant is the member that states a concentration (a percent of the tank), not a rate.
 const isSurfactant = (item) => !!item.gates?.concentration;
 
+/** The add-ons a one-time weed visit's one tap is built from: the lead and the surfactant. What else the program mixes in (Certainty) stays its own add-on. */
+function goToAddOns(items) {
+  const group = weedMixGroup(items);
+  const extra = (group?.members || []).filter((item) => !isSurfactant(item));
+  return items.filter((item) => !extra.includes(item));
+}
+
 // Lead mode: the lead and its open members, with the surfactant judged by the air temperature.
 async function leadMix({ base, lead, members, isCapped, svc, readTemp = () => currentTempF(svc) }) {
   // A member at its own yearly cap stays off the tap, as the lead does.
@@ -307,5 +314,5 @@ function sprayedGallonsOf(structuredNotes, productId) {
 }
 
 module.exports = {
-  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf,
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf,
 };

@@ -335,6 +335,18 @@ describe('buildSprayCheck with rain rules', () => {
     expect(need([suspend], { name: 'Cockroach Control Service', serviceKey: 'cockroach_control' })).toBeNull();
   });
 
+  test('a product under either EPA number of its registration reads one rule, and Talak has its on-grade termite line', () => {
+    const at = (epa, windMph, service = 'Every 6 Weeks Lawn Care Service') => {
+      const product = { id: 'x', name: 'Spray', category: 'herbicide', formulation: 'SC', epa_reg_number: epa };
+      return buildSprayCheck({ products: [product], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([product], service) }).verdicts[0].verdict;
+    };
+    const ten = ['101563-141', '432-1507', '101563-327', '279-3411', '279-3295', '101563-284', '101563-315', '279-3383', '101563-142', '432-1513', '101563-196', '432-1591'];
+    expect(ten.filter((epa) => at(epa, 11) !== 'caution' || at(epa, 10) !== 'ok')).toEqual([]);
+    expect(['101563-143', '432-1514'].filter((epa) => at(epa, 16) !== 'caution' || at(epa, 15) !== 'ok')).toEqual([]);
+    expect(['101563-363', '279-3612'].filter((epa) => at(epa, 15) !== 'caution' || at(epa, 14) !== 'ok')).toEqual([]);
+    expect([at('91234-145', 12, 'Termite Treatment'), at('91234-145', 12, PEST)]).toEqual(['caution', 'ok']);
+  });
+
   test('Fludioxonil wind: the near-water line', () => {
     const flud = { id: 'f', name: 'Fludioxonil SC Fungicide', category: 'fungicide', epa_reg_number: '42750-255' };
     const at = (windMph) => buildSprayCheck({ products: [flud], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([flud], 'Every 6 Weeks Lawn Care Service') }).verdicts[0];
@@ -491,6 +503,20 @@ describe('the Dispatch weather chip', () => {
     expect(weatherIssue(buildSprayCheck({ products: [hot], hourly: hours([0, 0, 0], { temperatureF: 97 }), now: NOW, rainRules: rulesOn([hot], PEST) }), true))
       .toMatchObject({ kind: 'weather', status: 'caution', label: 'Temperature caution' });
     expect(chip([talak, alpine], [10, 10])).toBeNull();
+  });
+
+  test('every product with a caution goes along, each with its own words, and none that is within its limit', () => {
+    const blindside = { id: 'b', name: 'Blindside Herbicide', category: 'herbicide', epa_reg_number: '101563-327' };
+    const artavia = { id: 'v', name: 'Artavia 2 SC', category: 'fungicide', epa_reg_number: '91234-74' };
+    const products = [artavia, celsius, blindside];
+    const names = new Map(products.map((p) => [p.id, p.name]));
+    const at = (windMph) => weatherIssue(buildSprayCheck({ products, hourly: hours(Array(26).fill(0), { windMph }), now: NOW, rainRules: rulesOn(products, 'Every 6 Weeks Lawn Care Service') }), true, names);
+    const ten = (mph) => `${mph} mph wind at 2 PM. No spraying above 10 mph.`;
+    expect(at(12)).toMatchObject({ label: 'Wind caution · Celsius WG, Blindside Herbicide', words: ten(12), several: [{ product: 'Celsius WG', words: ten(12) }, { product: 'Blindside Herbicide', words: ten(12) }] });
+    expect(at(16).several).toEqual([
+      { product: 'Artavia 2 SC', words: '16 mph wind at 2 PM. No spraying above 15 mph.' }, { product: 'Celsius WG', words: ten(16) }, { product: 'Blindside Herbicide', words: ten(16) },
+    ]);
+    expect(at(10)).toBeNull();
   });
 
   test('a caution comes before "Weather unknown" (a missing forecast), and other days say nothing', () => {

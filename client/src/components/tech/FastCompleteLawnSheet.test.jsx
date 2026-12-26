@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
 import { keepExtrasOpen } from './openExtrasInTests';
+import { keepVisitRates } from '../../lib/visit-rates';
 
 keepExtrasOpen();
 
@@ -912,6 +913,30 @@ describe('products', () => {
     const sent = completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
     // The rate it was figured from is on the record (annual-limit checks sum it), in its base unit.
     expect(sent).toMatchObject({ applicationMethod: 'broadcast_spray', totalAmount: 10, amountUnit: 'fl_oz', areaValue: 5000, areaUnit: 'sqft', rate: 2, rateUnit: 'fl_oz' });
+  });
+
+  test('a product added by hand is figured from the rate it was mixed at on this visit, before the catalog rate', async () => {
+    keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'High', amount: 3, unit: 'fl oz', per: '1000', carrier: 2 } }, true);
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
+    await addProductByName('Talak 7.9%');
+    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('15');
+    await analyze();
+    await submit();
+    expect(completeCalls()[0].body.products.find((p) => p.productId === P_TALAK)).toMatchObject({ totalAmount: 15, rate: 3, rateUnit: 'fl_oz' });
+  });
+
+  test('a product listed per acre is figured per 1,000 sq ft, at the rate it was mixed at when the visit has one', async () => {
+    const perAcre = [{ ...CATALOG[0], default_rate_per_1000: 43.56, default_unit: 'fl_oz/acre' }, ...CATALOG.slice(1)];
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: perAcre } });
+    await addProductByName('Talak 7.9%');
+    // 43.56 fl oz an acre is 1 per 1,000 sq ft, on 5,000 sq ft.
+    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('5');
+    cleanup();
+    localStorage.clear();
+    keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'High', amount: 3, unit: 'fl oz', per: '1000', carrier: 2 } }, true);
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: perAcre } });
+    await addProductByName('Talak 7.9%');
+    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('15');
   });
 
   test('a granular product is figured in its dry unit, and a small liquid dose in fl oz', async () => {

@@ -1,0 +1,3 @@
+[
+  {"id":"a752f6fec5f266c5356c0310","module":"useYearUse.js","ui":{"file":"client/src/components/admin/useYearUse.js","line":18,"handler":"useYearUse"},"operation":{"method":"GET","endpoint":"/admin/schedule/:param/year-use","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"MNVIWrzXAKPnlVJzgIu5PkLhNE_7AckwPuDQrHWwYKY","exception":{"review":"client/src/components/protocols/MixSheet.test.jsx; client/src/components/admin/LawnMixSheet.test.jsx; server/tests/schedule-year-use-route.test.js; server/tests/product-year-use.db.test.js","reason":"Reads how much of a product's yearly limit this home has used, while a technician looks at its mix on the visit. It changes nothing. The Intelligence Bar has no tool for it."}}
+]

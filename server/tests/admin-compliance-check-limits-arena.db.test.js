@@ -63,22 +63,23 @@ describeDb('compliance check-limits: the Arena yearly amount in a proposal check
   }
   const amountBlocks = (res) => res.body.results[0].blocks.filter((b) => b.type === 'annual_max_rate');
 
-  test('after a prior 0.29 oz pass the proposal is not allowed: a hard block at 148.6%', async () => {
+  test('after a prior 0.29 oz pass the proposal is not allowed: a hard block at 173.6%', async () => {
     process.env.GATE_LAWN_V13 = 'true';
     const f = await customerWith([0.29]);
     const res = await post({ customerId: f.customerId, propertyId: f.property.id, products: [{ productId: arena.id, name: 'Arena 50 WDG' }] });
     expect(res.body.allowed).toBe(false);
     expect(amountBlocks(res)).toHaveLength(1);
-    expect(amountBlocks(res)[0].message).toMatch(/total 98\.6%.*brings it to 148\.6% — THIS APPLICATION WOULD EXCEED IT/);
+    expect(amountBlocks(res)[0].message).toMatch(/total 98\.6%.*brings it to 173\.6% — THIS APPLICATION WOULD EXCEED IT/);
   });
 
-  test('after a prior 0.147 oz pass the amount fits (50% + the 0.147 dose = 100%): no amount block; allowed unless the 56-day gap still holds', async () => {
+  test('after a prior 0.147 oz pass the 0.2203 dose no longer fits (124.9%), and the lawn has had its one application a year', async () => {
     process.env.GATE_LAWN_V13 = 'true';
     const f = await customerWith([0.147]);
     const res = await post({ customerId: f.customerId, propertyId: f.property.id, products: [{ productId: arena.id, name: 'Arena 50 WDG' }] });
-    expect(amountBlocks(res)).toEqual([]);
+    expect(amountBlocks(res)[0].message).toMatch(/brings it to 124\.9%/);
     const types = res.body.results[0].blocks.map((b) => b.type);
-    if (daysSinceJan1() >= 56) expect(res.body.allowed).toBe(true); else expect(types).toEqual(['min_interval_days']);
+    expect(res.body.allowed).toBe(false);
+    expect(types).toContain('annual_max_apps');
   });
 
   test('two prior 0.147 passes: the amount is full, the proposal is blocked', async () => {

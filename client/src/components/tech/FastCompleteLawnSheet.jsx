@@ -97,6 +97,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -842,7 +843,9 @@ const guideRowFields = (planned, guided, added = false) => ({
   ...(added && planned ? { protocolNote: protocolNoteOf(planned) } : {}),
 });
 
-function productRow(product, { planned = null, added = false, weedGroup = false, guided, spotRules = false }) {
+function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId }) {
+  // At the rate this visit's mix sheet was slid to.
+  const planned = atVisitRate(plan, visitId, product.id);
   const rawMethod = startMethodFor(product, planned?.applicationMethod || defaultApplicationMethodForLine(product, 'lawn'));
   // Held the way the server reads it, so the requirements table finds it.
   const method = normalizeApplicationMethod(rawMethod) || rawMethod;
@@ -853,6 +856,7 @@ function productRow(product, { planned = null, added = false, weedGroup = false,
   return {
     product,
     productId: product.id,
+    visitId,
     name: product.name,
     added,
     planned: !!planned,
@@ -974,14 +978,16 @@ function figuringRate(row) {
   // none falls back to the catalog's. A unit the row cannot express still figures nothing.
   const program = (row.spotRule || row.sodSwap) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
   const source = program || resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
-  const rate = Number(source?.rate);
   const rateUnit = String(source?.rateUnit || '').trim();
   const perAcre = /\/acre$/i.test(rateUnit);
-  if (!(rate > 0) || !rateUnit || (isPerBasisUnit(rateUnit) && !perAcre) || isMlUnit(rateUnit)) return null;
+  if (!rateUnit || (isPerBasisUnit(rateUnit) && !perAcre) || isMlUnit(rateUnit)) return null;
   // The base in the record's own spelling ("fl oz" and "fl_oz" are one unit;
   // shared/rate-units.json spells it fl_oz), so the figured rate is sendable.
   const base = rateUnit.split('/')[0].trim().toLowerCase().replace(/\s+/g, '_');
-  return { rate: perAcre ? Number(((rate * 1000) / SQFT_PER_ACRE).toFixed(4)) : rate, base };
+  const listed = perAcre ? Number(((source.rate * 1000) / SQFT_PER_ACRE).toFixed(4)) : Number(source.rate);
+  // The rate it was mixed at on this visit (per 1,000 sq ft) comes before the catalog's, for a product the plan does not have too.
+  const rate = visitRateIn(row.visitId, row.productId, base) || listed;
+  return rate > 0 ? { rate, base } : null;
 }
 
 // The area a row is figured on: the one it submits for a sqft method; a
@@ -1127,7 +1133,7 @@ function rowsForPlanned(items, ctx, catalog) {
   return items.map((item) => ({
     ...productRow(
       byId.get(String(item.productId).toLowerCase()) || { id: item.productId, name: item.name || 'Planned product' },
-      { planned: item, spotRules: !!ctx.spotRules },
+      { planned: item, spotRules: !!ctx.spotRules, visitId: ctx.visit?.id },
     ),
     sodSwap: item.sodSwap || null,
   }));
@@ -1144,6 +1150,7 @@ function withVoiceAmountFlags(row, patch) {
 function useProductRows(ctx, catalog, initialDraft = null) {
   const initialProductEdits = initialDraft?.productEdits || null;
   const spotRules = !!ctx.spotRules;
+  const visitId = ctx.visit?.id;
   // The products the technician added, removed or changed himself this session (a later re-read of the holds leaves his choice alone).
   const touched = useRef(new Set());
   const baselineIds = useRef([]);
@@ -1153,7 +1160,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     return applyLawnProductDraft(base, initialProductEdits, {
       catalog,
       // A weed mix row needs its plan item again: the program rate and the water it goes down in work out the ounces.
-      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules }), troubleSource: saved.troubleSource || null }),
+      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules, visitId }), troubleSource: saved.troubleSource || null }),
       touchedSet: touched.current,
     });
   });
@@ -1185,9 +1192,9 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     touched.current.add(String(product.id).toLowerCase());
     // GATE_LAWN_TROUBLE_AREAS: how the row was opened (a guide card or a tech tap) and the place the opening tap named.
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : joinMix(prev, {
-      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}), ...sprayed,
+      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules, visitId }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}), ...sprayed,
     })));
-  }, [spotRules]);
+  }, [spotRules, visitId]);
   const removeRow = useCallback((productId) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.filter((row) => row.productId !== productId));
